@@ -1,0 +1,24 @@
+name: lint
+
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: python3 script/lint --selftest
+      - run: python3 script/lint
+      - run: |
+          for t in script/*_test.py; do
+            [ -e "$t" ] || continue
+            python3 "$t"
+          done

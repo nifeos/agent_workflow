@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Check every agent definition and skill in this repository.
+
+    script/lint            check the tree; exit 0 when clean, 1 with one line per problem
+    script/lint --selftest check the checker against known good and bad texts
+
+An agent definition is `agents/<name>.md`; a skill is `skills/<name>/SKILL.md`. For each one:
+
+- its YAML frontmatter opens the file between two `---` lines and parses as `key: value` lines
+  (a `>-` block and a `- item` list are the only nested forms);
+- `name` equals the file name (`agents/<name>.md`) or the directory name (`skills/<name>/`);
+- an agent sets `model`;
+- `description` is set and not empty.
+
+For every Markdown file in the tree (fenced code blocks and inline code skipped):
+
+- no contraction ("don't", "it's", "won't" and the rest); the house rule is to spell them out;
+- no em dash.
+
+Possessives ("the lane's branch") are not contractions and pass. `it's` always fails, because the
+possessive is `its`.
+
+BUGS. The frontmatter parser reads the subset of YAML these files use, not YAML; a definition that
+needs more should extend it, and the self-test with it. A contraction inside a quoted command name
+outside backticks is still flagged.
+"""
+
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+CONTRACTION = re.compile(
+    r"\b(?:[A-Za-z]+n['’]t|it['’]s|that['’]s|there['’]s|what['’]s"
+    r"|here['’]s|let['’]s|[A-Za-z]+['’](?:re|ve|ll|d|m))\b",
+    re.I)
+EM_DASH = "—"
+SKIP_WORDS = {"o'clock"}
+
+
+def frontmatter(text):
+    """The frontmatter as a dict, or None when the file has none or it does not parse."""
+    if not text.startswith("---\n"):
+        return None
+    end = text.find("\n---\n", 4)
+    if end < 0:
+        return None
+    out, key = {}, None
+    for line in text[4:end].split("\n"):
+        if not line.strip():
+            continue
+        m = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_-]*):\s*(.*)", line)
+        if m:
+            key, value = m.group(1), m.group(2).strip()
+            out[key] = "" if value in (">-", ">", "|") else [] if value == "" else value
+            continue
+        if key is None or not line.startswith("  "):
+            return None
+        item = line.strip()
+        if isinstance(out[key], list):
+            if not item.startswith("- "):
+                return None
+            out[key].append(item[2:].strip())
+        else:
+            out[key] = (out[key] + " " + item).strip()
+    return out
+
+
+def prose(text):
+    """The text with fenced blocks and inline code blanked, so examples may quote anything."""
+    text = re.sub(r"^```.*?^```", "", text, flags=re.M | re.S)
+    return re.sub(r"`[^`\n]*`", "", text)
+
+
+def check_prose(path, text):
+    problems = []
+    for n, line in enumerate(prose(text).split("\n"), 1):
+        if EM_DASH in line:
+            problems.append(f"{path}:{n}: an em dash; use a comma, period, semicolon or parentheses")
+        for m in CONTRACTION.finditer(line):
+            if m.group(0).lower() not in SKIP_WORDS:
+                problems.append(f"{path}:{n}: contraction {m.group(0)!r}; spell it out")
+    return problems
+
+
+def check_definition(path, text, kind, expected):
+    fm = frontmatter(text)
+    if fm is None:
+        return [f"{path}: no frontmatter that parses (a `---` block at the top of the file)"]
+    problems = []
+    if fm.get("name") != expected:
+        problems.append(f"{path}: frontmatter name {fm.get('name')!r} must equal {expected!r}")
+    if not fm.get("description"):
+        problems.append(f"{path}: frontmatter description is missing or empty")
+    if kind == "agent" and not fm.get("model"):
+        problems.append(f"{path}: an agent must set model")
+    return problems
+
+
+def scan(root):
+    problems = []
+    agents = os.path.join(root, "agents")
+    if os.path.isdir(agents):
+        for f in sorted(os.listdir(agents)):
+            if f.endswith(".md") and f != "README.md":
+                p = os.path.join("agents", f)
+                problems += check_definition(p, open(os.path.join(root, p)).read(), "agent", f[:-3])
+    skills = os.path.join(root, "skills")
+    if os.path.isdir(skills):
+        for d in sorted(os.listdir(skills)):
+            p = os.path.join("skills", d, "SKILL.md")
+            if os.path.isdir(os.path.join(skills, d)):
+                if not os.path.isfile(os.path.join(root, p)):
+                    problems.append(f"skills/{d}: no SKILL.md")
+                    continue
+                problems += check_definition(p, open(os.path.join(root, p)).read(), "skill", d)
+    for dirpath, dirnames, files in os.walk(root):
+        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        for f in sorted(files):
+            if f.endswith(".md"):
+                full = os.path.join(dirpath, f)
+                problems += check_prose(os.path.relpath(full, root), open(full).read())
+    return problems
+
+
+def selftest():
+    good = "---\nname: shepherd\ndescription: >-\n  Carries pull requests.\nmodel: sonnet\nskills:\n  - queue\n---\n\nThe lane's branch.\n"
+    cases = [
+        ("a good agent", check_definition("agents/shepherd.md", good, "agent", "shepherd"), 0),
+        ("name differs from the file", check_definition("agents/x.md", good, "agent", "x"), 1),
+        ("no model", check_definition("agents/shepherd.md", good.replace("model: sonnet\n", ""),
+                                      "agent", "shepherd"), 1),
+        ("a skill needs no model", check_definition("skills/q/SKILL.md", good.replace(
+            "name: shepherd", "name: q").replace("model: sonnet\n", ""), "skill", "q"), 0),
+        ("no frontmatter", check_definition("agents/a.md", "text\n", "agent", "a"), 1),
+        ("a possessive passes", check_prose("a.md", "The lane's branch and its head.\n"), 0),
+        ("don't fails", check_prose("a.md", "Do not, and don't.\n"), 1),
+        ("it's fails", check_prose("a.md", "It's here.\n"), 1),
+        ("we'll fails", check_prose("a.md", "We'll see.\n"), 1),
+        ("an em dash fails", check_prose("a.md", "one — two\n"), 1),
+        ("inline code is skipped", check_prose("a.md", "Run `don't` here.\n"), 0),
+        ("a fence is skipped", check_prose("a.md", "```\nit's\n```\n"), 0),
+    ]
+    bad = 0
+    for label, problems, want in cases:
+        if len(problems) != want:
+            print(f"lint selftest: {label}: {len(problems)} problems, want {want}: {problems}",
+                  file=sys.stderr)
+            bad += 1
+    if bad:
+        return 1
+    print(f"lint selftest: {len(cases)} cases pass")
+    return 0
+
+
+def main(argv):
+    if argv[1:] == ["--selftest"]:
+        return selftest()
+    if argv[1:]:
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        return 1
+    problems = scan(ROOT)
+    for p in problems:
+        print(p)
+    if problems:
+        print(f"lint: {len(problems)} problems", file=sys.stderr)
+        return 1
+    print("lint: agent definitions, skills and prose clean")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
