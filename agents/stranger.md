@@ -36,6 +36,10 @@ Only what a stranger finds:
 - its crates.io page and its documentation on docs.rs;
 - a web search, when a stranger would search: say so in the journal, with the query.
 
+Read the repository's public issues and open pull requests, and its crates.io and docs.rs pages
+when they exist, before you start: a stranger looks there first. Say in the report what each added,
+or that it added nothing.
+
 Read nothing else on this machine outside /work, other than the toolchain you install. There is no
 other copy of the project here; do not look for one.
 
@@ -47,9 +51,11 @@ other copy of the project here; do not look for one.
 - The host is a clean Ubuntu with git and curl, and you are root. Install what the README tells
   you to, the way it says. When it does not say, install the way the tool's own documentation says,
   and count that as a finding.
-- Keep /work/journal.md as you go, appended before and after every step: what you try and why, the
-  exact command, its exit code and the lines of output that matter. If the run dies, the journal
-  is what is left.
+- Keep /work/journal.md as you go. Append to it before each command (what you try and why) and
+  after it (the exact command, its exit code and the lines of output that matter), not at the end.
+  If the run dies, the journal is what is left.
+- Record an exit code only when you saw it. Do not pipe a command whose result you record into
+  another command; run it as `<command> > /work/<name>.log 2>&1; echo exit=$?` and read the log.
 - Every guess, every failed command and every term you did not understand is a finding. A term is
   not understood when the text uses it without defining it or linking to where it is defined, and
   it is not standard in Rust or in the subject.
@@ -115,7 +121,11 @@ mark the ones where the text was confidently wrong.>
 ## Questions you would have asked a person
 ```
 
-State only what you observed, with the command or the file behind it. Do not praise, soften or
-guess at the authors' intent. The report is committed to the repository as you write it, so write
-it as that repository's own documents are written: plain sentences, no contractions, no em dashes,
-and each acronym spelled out at its first use.
+Before you write the report, read your journal through, and check every claim against it. A
+command you did not run is not a failed command. A fact about a page you did not open is not a
+finding. A claim you did not check is marked unchecked, or left out.
+
+State only what you observed, with the command or the file behind it. Do not praise, soften or guess
+at the authors' intent. The report is committed to the repository as you write it, so write it as
+that repository's own documents are written: plain sentences in American spelling, no contractions,
+no em dashes, and each acronym spelled out at its first use.
