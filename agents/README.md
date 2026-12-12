@@ -11,4 +11,4 @@ it loads. Procedures shared between roles live in `../skills/`; rules live in
 | `junior-engineer` | sonnet | carries out a specification exactly | nife's lane skills |
 | `shepherd` | sonnet | carries every open pull request to merge | `queue` |
 | `technical-writer` | opus | record and repository prose, drafts of upstream text | `writing` |
-| `pull-request-reviewer` | | reviews one pull request; arrives from its own lane | |
+| `pull-request-reviewer` | opus | reviews one pull request, read-only, and posts one comment review | `writing` |
