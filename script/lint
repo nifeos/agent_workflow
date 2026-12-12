@@ -12,6 +12,10 @@ An agent definition is `agents/<name>.md`; a skill is `skills/<name>/SKILL.md`. 
 - an agent sets `model`;
 - `description` is set and not empty.
 
+`agents/lane.md` and `agents/senior-engineer.md` are one definition under two launch names, so
+they must agree apart from the frontmatter `name:` line and the paragraph opening `Name:`, which
+records each name's own provenance.
+
 For every Markdown file in the tree (fenced code blocks and inline code skipped):
 
 - no contraction ("don't", "it's", "won't" and the rest); the house rule is to spell them out;
@@ -98,8 +102,27 @@ def check_definition(path, text, kind, expected):
     return problems
 
 
+SAME_AGENT = (("agents/lane.md", "agents/senior-engineer.md"),)
+
+
+def without_names(text):
+    """The definition with its `name:` line and its `Name:` paragraph removed."""
+    text = re.sub(r"^name: [^\n]*\n", "", text, count=1, flags=re.M)
+    return re.sub(r"(?:\A|\n\n)Name: .*?(?=\n\n|\Z)", "\n\n", text, flags=re.S)
+
+
+def check_same(alias, alias_text, definition, definition_text):
+    if without_names(alias_text) != without_names(definition_text):
+        return [f"{alias} and {definition} differ apart from name: and Name:; change both together"]
+    return []
+
+
 def scan(root):
     problems = []
+    for alias, definition in SAME_AGENT:
+        a, d = os.path.join(root, alias), os.path.join(root, definition)
+        if os.path.isfile(a) and os.path.isfile(d):
+            problems += check_same(alias, open(a).read(), definition, open(d).read())
     agents = os.path.join(root, "agents")
     if os.path.isdir(agents):
         for f in sorted(os.listdir(agents)):
@@ -141,6 +164,12 @@ def selftest():
         ("an em dash fails", check_prose("a.md", "one — two\n"), 1),
         ("inline code is skipped", check_prose("a.md", "Run `don't` here.\n"), 0),
         ("a fence is skipped", check_prose("a.md", "```\nit's\n```\n"), 0),
+        ("an alias that differs only in names agrees", check_same(
+            "l", "---\nname: l\n---\nBody.\n\nName: provisional.\n",
+            "s", "---\nname: s\n---\nBody.\n\nName: ratified 2026-12-12.\n"), 0),
+        ("an alias whose body differs fails", check_same(
+            "l", "---\nname: l\n---\nBody.\n\nName: provisional.\n",
+            "s", "---\nname: s\n---\nBody!\n\nName: ratified 2026-12-12.\n"), 1),
     ]
     bad = 0
     for label, problems, want in cases:

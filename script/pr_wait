@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""Wait until one pull request merges, or exit with the event that needs an agent.
+
+    script/pr_wait <owner>/<repo>#<N> [--interval SECONDS] [--timeout SECONDS]
+                       [--unarmed-minutes M]
+    script/pr_wait --selftest
+
+Exit 0 when the pull request has merged, printing `merged <owner>/<repo>#<N> <sha>`. Exit 2 on the
+first event that needs an agent, printing one line, `event <owner>/<repo>#<N> <kind> <detail>`.
+Exit 1 on bad usage, or when GitHub has not answered three polls in a row.
+
+Name: provisional, minted 2026-12-12 (UTC) by lane/first-agents-and-skills. Considered `pr-watch`
+(reads as `gh pr checks --watch`, which a polling hook refuses) and extending nife's
+helpers/nanny.py (that one watches nife's whole queue and enqueues; this one watches one pull
+request in any repository and changes nothing).
+
+# THE WATCHER CONTRACT
+
+No agent polls (agents/shepherd.md, skills/queue/SKILL.md). A watcher polls for it, and this is the
+watcher. It holds four promises, and an agent may rely on each:
+
+1. It polls no more often than once every 300 seconds. `--interval` below 300 is refused, because
+   every agent and script on the account shares one API budget, and fast loops have spent it and
+   then reported their own rate-limit errors as failures.
+2. It reads through GraphQL only, and reads merge-queue state as `mergeQueueEntry { state }`. It
+   never runs `gh run watch` or `gh pr checks --watch`.
+3. It changes nothing: no re-run, no arm, no enqueue, no label. Acting is the agent's job.
+4. It exits on the first event, so whoever started it in the background is woken with one line
+   that names the event. Start it again to keep watching.
+
+# THE EVENTS
+
+Each `<kind>` below is a word an agent can route on; the shepherd's routing table is keyed by it.
+
+| kind | when |
+|---|---|
+| `closed` | the pull request closed without merging |
+| `behind` | `mergeStateStatus` is BEHIND: main moved and the branch must take it in |
+| `dirty` | `mergeStateStatus` is DIRTY: a conflict with its base |
+| `check-failed` | a check on the head failed, timed out or needs action (drafts excluded, since nife's lint fails a draft on purpose) |
+| `queue-unmergeable` | its merge-queue entry reads UNMERGEABLE |
+| `ejected` | it was in the merge queue on an earlier poll, and now is neither queued nor merged |
+| `auto-merge-off` | it was armed on an earlier poll, and now is neither armed nor queued nor merged |
+| `unarmed` | it is ready (not a draft) and has been neither armed nor queued for `--unarmed-minutes` (default 30) |
+| `timeout` | `--timeout` seconds (default 21600, six hours) passed with none of the above |
+
+"Armed" means a merge-queue entry or a non-null `autoMergeRequest`. A queue entry alone counts,
+because GitHub clears `autoMergeRequest` when a pull request enters a merge queue.
+
+BUGS. A cancelled check is not an event, because a concurrency group cancels a superseded run on
+the same head as a matter of course; a required check cancelled for good shows up as `unarmed`
+or as a queue that never moves, not by name. A `behind` or `dirty` that GitHub reports while it
+recomputes after a push can fire once spuriously; the agent reads the pull request before it acts. An ejection between two polls that
+GitHub undoes within the same interval is not seen.
+"""
+
+import json
+import re
+import subprocess
+import sys
+import time
+
+MIN_INTERVAL = 300
+FAILED_CONCLUSIONS = {'FAILURE', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'}
+FAILED_STATES = {'FAILURE', 'ERROR'}
+
+QUERY = '''query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){
+pullRequest(number:$n){state isDraft mergeStateStatus mergeCommit{oid}
+autoMergeRequest{enabledAt} mergeQueueEntry{state}
+commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename
+... on CheckRun{name status conclusion} ... on StatusContext{context state}}}}}}}}}}'''
+
+
+def parse_target(text):
+    m = re.fullmatch(r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([0-9]+)', text)
+    if not m:
+        return None
+    return m.group(1), m.group(2), int(m.group(3))
+
+
+def snapshot(owner, name, number):
+    """One poll, reduced to the fields `classify` reads; None when GitHub gave no answer."""
+    out = subprocess.run(
+        ['gh', 'api', 'graphql', '-F', f'owner={owner}', '-F', f'name={name}',
+         '-F', f'n={number}', '-f', f'query={QUERY}'],
+        capture_output=True, text=True)
+    if out.returncode != 0:
+        return None
+    try:
+        pr = json.loads(out.stdout)['data']['repository']['pullRequest']
+    except (ValueError, KeyError, TypeError):
+        return None
+    if pr is None:
+        return None
+    failed = []
+    for node in pr['commits']['nodes']:
+        rollup = node['commit'].get('statusCheckRollup') or {}
+        for c in (rollup.get('contexts') or {}).get('nodes', []):
+            if c.get('__typename') == 'CheckRun' and c.get('conclusion') in FAILED_CONCLUSIONS:
+                failed.append(c['name'])
+            elif c.get('__typename') == 'StatusContext' and c.get('state') in FAILED_STATES:
+                failed.append(c['context'])
+    return {
+        'state': pr['state'],
+        'draft': pr['isDraft'],
+        'merge_state': pr['mergeStateStatus'],
+        'merge_commit': (pr.get('mergeCommit') or {}).get('oid'),
+        'armed': pr.get('autoMergeRequest') is not None,
+        'queue': (pr.get('mergeQueueEntry') or {}).get('state'),
+        'failed': sorted(set(failed)),
+    }
+
+
+def classify(snap, memory, now, unarmed_minutes):
+    """Return (outcome, memory). outcome is None, ('merged', sha) or ('event', kind, detail).
+
+    `memory` carries what earlier polls saw: whether it was queued or armed, and since when it has
+    been ready and unarmed. Pure, so the self-test drives it without GitHub.
+    """
+    memory = dict(memory)
+    if snap['state'] == 'MERGED':
+        return ('merged', snap['merge_commit'] or '-'), memory
+    if snap['state'] == 'CLOSED':
+        return ('event', 'closed', 'closed without merging'), memory
+    queued = snap['queue'] is not None
+    armed = snap['armed'] or queued
+    if snap['queue'] == 'UNMERGEABLE':
+        return ('event', 'queue-unmergeable', 'the merge queue reads its entry UNMERGEABLE'), memory
+    if snap['merge_state'] == 'DIRTY':
+        return ('event', 'dirty', 'conflicts with its base'), memory
+    if snap['merge_state'] == 'BEHIND':
+        return ('event', 'behind', 'its base moved and the branch must take it in'), memory
+    if snap['failed'] and not snap['draft']:
+        return ('event', 'check-failed', ','.join(snap['failed'])), memory
+    if memory.get('was_queued') and not queued:
+        return ('event', 'ejected', 'left the merge queue without merging'), memory
+    if memory.get('was_armed') and not armed:
+        return ('event', 'auto-merge-off', 'was armed, now is not'), memory
+    memory['was_queued'] = memory.get('was_queued') or queued
+    memory['was_armed'] = memory.get('was_armed') or armed
+    if snap['draft'] or armed:
+        memory.pop('unarmed_since', None)
+    else:
+        since = memory.setdefault('unarmed_since', now)
+        if now - since >= unarmed_minutes * 60:
+            minutes = int((now - since) // 60)
+            return ('event', 'unarmed', f'ready and not armed for {minutes} minutes'), memory
+    return None, memory
+
+
+def selftest():
+    def snap(**kw):
+        base = {'state': 'OPEN', 'draft': False, 'merge_state': 'BLOCKED', 'merge_commit': None,
+                'armed': False, 'queue': None, 'failed': []}
+        base.update(kw)
+        return base
+
+    cases = [
+        ('merged', snap(state='MERGED', merge_commit='abc'), {}, 0, ('merged', 'abc')),
+        ('closed', snap(state='CLOSED'), {}, 0, 'closed'),
+        ('dirty', snap(merge_state='DIRTY', armed=True), {}, 0, 'dirty'),
+        ('behind', snap(merge_state='BEHIND'), {}, 0, 'behind'),
+        ('failed check on a ready pull request', snap(failed=['lint'], armed=True), {}, 0,
+         'check-failed'),
+        ('failed check on a draft is not an event', snap(draft=True, failed=['lint']), {}, 0, None),
+        ('unmergeable queue entry', snap(queue='UNMERGEABLE'), {}, 0, 'queue-unmergeable'),
+        ('queued and waiting', snap(queue='QUEUED'), {}, 0, None),
+        ('queued with auto-merge cleared is still armed', snap(queue='QUEUED'),
+         {'was_armed': True}, 0, None),
+        ('ejected', snap(), {'was_queued': True, 'was_armed': True}, 0, 'ejected'),
+        ('auto-merge off', snap(), {'was_armed': True}, 0, 'auto-merge-off'),
+        ('armed, still armed', snap(armed=True), {'was_armed': True}, 0, None),
+        ('ready and unarmed, not yet long', snap(), {'unarmed_since': 0}, 29 * 60, None),
+        ('ready and unarmed for 30 minutes', snap(), {'unarmed_since': 0}, 30 * 60, 'unarmed'),
+        ('a draft is never unarmed', snap(draft=True), {'unarmed_since': 0}, 99 * 60, None),
+        ('clean and armed', snap(merge_state='CLEAN', armed=True), {}, 0, None),
+    ]
+    bad = 0
+    for label, s, mem, now, want in cases:
+        outcome, _ = classify(s, mem, now, 30)
+        got = outcome if outcome is None or outcome[0] == 'merged' else outcome[1]
+        if got != want:
+            print(f'pr_wait selftest: {label}: got {got!r}, want {want!r}', file=sys.stderr)
+            bad += 1
+    _, mem = classify(snap(), {}, 100, 30)
+    if mem.get('unarmed_since') != 100:
+        print('pr_wait selftest: the first unarmed poll does not start the clock', file=sys.stderr)
+        bad += 1
+    _, mem = classify(snap(armed=True), {'unarmed_since': 0}, 100, 30)
+    if 'unarmed_since' in mem or not mem.get('was_armed'):
+        print('pr_wait selftest: arming does not stop the clock and remember it', file=sys.stderr)
+        bad += 1
+    if parse_target('nifeos/agent_workflow#1') != ('nifeos', 'agent_workflow', 1) or parse_target('#1'):
+        print('pr_wait selftest: the target parser is wrong', file=sys.stderr)
+        bad += 1
+    if bad:
+        sys.exit(1)
+    print(f'pr_wait selftest: {len(cases) + 3} cases pass')
+
+
+def main(argv):
+    if argv[1:] == ['--selftest']:
+        selftest()
+        return 0
+    args = argv[1:]
+    opts = {'--interval': MIN_INTERVAL, '--timeout': 21600, '--unarmed-minutes': 30}
+    target = None
+    while args:
+        a = args.pop(0)
+        if a in opts and args:
+            try:
+                opts[a] = int(args.pop(0))
+            except ValueError:
+                target = None
+                break
+        elif target is None:
+            target = parse_target(a)
+            if target is None:
+                break
+        else:
+            target = None
+            break
+    if target is None:
+        print(__doc__.split('\n\n')[1], file=sys.stderr)
+        return 1
+    if opts['--interval'] < MIN_INTERVAL:
+        print(f'pr_wait: --interval {opts["--interval"]} is under {MIN_INTERVAL} seconds; '
+              'the watcher contract refuses it', file=sys.stderr)
+        return 1
+    owner, name, number = target
+    label = f'{owner}/{name}#{number}'
+    start = time.time()
+    memory = {}
+    misses = 0
+    while True:
+        snap = snapshot(owner, name, number)
+        now = time.time()
+        if snap is None:
+            misses += 1
+            if misses >= 3:
+                print(f'pr_wait: GitHub gave no answer for {label} three polls in a row',
+                      file=sys.stderr)
+                return 1
+        else:
+            misses = 0
+            outcome, memory = classify(snap, memory, now, opts['--unarmed-minutes'])
+            if outcome and outcome[0] == 'merged':
+                print(f'merged {label} {outcome[1]}')
+                return 0
+            if outcome:
+                print(f'event {label} {outcome[1]} {outcome[2]}')
+                return 2
+        if now - start >= opts['--timeout']:
+            print(f'event {label} timeout no event in {opts["--timeout"]} seconds')
+            return 2
+        time.sleep(opts['--interval'])
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))
