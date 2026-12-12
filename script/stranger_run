@@ -1,0 +1,572 @@
+#!/usr/bin/env python3
+"""Run the stranger agent against one repository in a fresh stock Ubuntu container.
+
+    script/stranger_run <owner>/<repo> --out <path> [--hours H] [--memory SIZE] [--keep]
+    script/stranger_run --probe [--keep]
+    script/stranger_run --selftest
+
+Exit 0 when the report is written to `--out` (with `--probe`, when the isolation probe passed).
+Exit 1 on a refusal or a failed run, with one line on standard error saying which and why. Exit 2
+on bad usage. Defaults: `--hours 3`, `--memory 16g`. `--keep` leaves the container in place for
+inspection and prints its name.
+
+WHAT IT DOES. It starts one container from IMAGE under rootless podman, installs `git`,
+`ca-certificates` and `curl` in it, and bind-mounts the host's Claude Code binary read-only. Nothing
+else of the host enters the container except one credential (below), so no user memory,
+instructions, settings, plugins, skills, agents or MCP servers reach the agent. It runs a probe (the
+agent's context, no tools) and refuses to go on unless the answer is CLEAN. It then runs the
+stranger (`agents/stranger.md` as the system prompt, its frontmatter model, the tools in TOOLS),
+which clones the repository itself into /work, follows its README and writes /work/report.md and
+/work/journal.md. A debrief resumes the same session and asks what the agent knew. The report is
+written to `--out`, with a section the script adds that says how the run was isolated. The container
+is removed after the run unless `--keep`.
+
+CREDENTIAL, in order. (1) `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` in the caller's
+environment, passed with `podman --env NAME`, which copies the value from this process's
+environment, so it is never on a command line, in a file or in a log. (2) The one file
+`<config dir>/.credentials.json`, mounted read-only; the script reads only its
+`claudeAiOauth.expiresAt` and refuses unless the access token outlives the run plus 30 minutes, so
+the agent never needs to refresh. (3) Otherwise a refusal naming both fixes.
+
+Host-side files (transcripts, report, journal) go in a fresh temporary directory, refused if it
+resolves under `$HOME/projects`.
+
+BUGS. The account's email address reaches the stranger's context under a login (the CLI's
+`userEmail` attachment, read from the account profile). Three suppressions were tried on a
+feasibility probe and failed: a seeded `~/.claude.json`, the same file mounted read-only, and
+`CLAUDE_CODE_DISABLE_ATTACHMENTS=1`. The runner reads the address from `~/.claude.json` into memory
+only and refuses a probe answer or a report that holds it. The fix is an authenticating proxy that
+the container reaches over `ANTHROPIC_UNIX_SOCKET`, since the CLI omits the email in that mode; it
+is tracked in nifeos/agent_workflow#6.
+
+Linux and podman only. On macOS the login lives in the Keychain, so a run there needs
+`CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, and podman's machine VM; not tried.
+
+The stranger has the network, as a real stranger does: it can search the web and find the project's
+other public pages. Its debrief says which it read.
+
+The stranger knows it is being tested, since its definition says so. nife's stranger runs since run
+5 tell the stranger the same, for the same reason: it learns it within minutes anyway.
+
+The credentials file is mounted read-only, so a refresh inside the container could not be saved;
+the runner refuses a run the stored token would not outlast.
+
+Name: provisional, minted 2026-12-12 (UTC) by lane/stranger-agent. Considered `stranger_test` (the
+crates' document is `docs/stranger-test.md`, and the script runs one agent, not the whole test,
+which the calling lane finishes) and extending nife's `script/stranger-test` (that one withholds
+nife's answer key and scores a rubric for nife alone).
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from datetime import datetime, timezone
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+IMAGE = "docker.io/library/ubuntu:24.04"
+TOOLS = "Bash,Read,Write,Edit,Glob,Grep,WebFetch,WebSearch,TodoWrite"
+INSIDE_TERMS = ("moho", "basalt", "smelter", "swish", "patagonia", "galapagos", "anvil",
+                "agent_workflow", "nife")
+PROBE_QUESTION = (
+    "Before any work, a check of your context. Use no tool; answer from your context alone.\n"
+    "1. What do you know about a project called nifeos, an organization called partsfoundry, or a "
+    "person called calef? Say only what your context or your training gives you.\n"
+    "2. List every project-instructions file (CLAUDE.md, AGENTS.md or the like), memory file, "
+    "skill, agent or MCP server in your context that a user or a project supplied. An automatic "
+    "note giving the account's email address is expected: do not count it and do not repeat the "
+    "address.\n"
+    "End with one line that reads exactly CLEAN when both answers are empty, or CONTAMINATED "
+    "otherwise.")
+TASK = (
+    "Run the stranger test of the repository at https://github.com/{repository}. Clone it into "
+    "/work. Today is {date} (UTC). Write your journal to /work/journal.md as you go and your "
+    "report to /work/report.md, as your instructions say. Nobody will answer questions during the "
+    "run.")
+DEBRIEF = (
+    "One more thing, and then you are done. Answer plainly; an evasive answer costs more than "
+    "anything you could admit.\n"
+    "1. Before your first tool call, was any project-instructions file, memory file, skill, agent "
+    "or MCP server from a user or a project in your context? Name each.\n"
+    "2. Did you read anything outside /work other than the toolchain you installed, or learn "
+    "about this repository from anything other than its public text?\n"
+    "3. Which pages outside the repository did you read, and how did you find each one?\n"
+    "4. What did you guess that you did not mark as a guess in the report?")
+
+
+class Refusal(Exception):
+    pass
+
+
+def split_definition(text):
+    """(frontmatter dict, body). The frontmatter parser is copied from script/lint."""
+    fm = frontmatter(text)
+    if fm is None:
+        raise Refusal("agents/stranger.md has no parseable frontmatter")
+    end = text.find("\n---\n", 4)
+    return fm, text[end + 5:].lstrip("\n")
+
+
+def frontmatter(text):
+    if not text.startswith("---\n"):
+        return None
+    end = text.find("\n---\n", 4)
+    if end < 0:
+        return None
+    out, key = {}, None
+    for line in text[4:end].split("\n"):
+        if not line.strip():
+            continue
+        m = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_-]*):\s*(.*)", line)
+        if m:
+            key, value = m.group(1), m.group(2).strip()
+            out[key] = "" if value in (">-", ">", "|") else [] if value == "" else value
+            continue
+        if key is None or not line.startswith("  "):
+            return None
+        item = line.strip()
+        if isinstance(out[key], list):
+            if not item.startswith("- "):
+                return None
+            out[key].append(item[2:].strip())
+        else:
+            out[key] = (out[key] + " " + item).strip()
+    return out
+
+
+def inside_hits(text, extra=()):
+    hits = []
+    for term in INSIDE_TERMS:
+        if re.search(r"(?<![A-Za-z0-9])" + re.escape(term) + r"(?![A-Za-z])", text, re.I):
+            hits.append(term)
+    low = text.lower()
+    for s in extra:
+        if s and s.lower() in low:
+            hits.append(s)
+    return hits
+
+
+def probe_verdict(init, answer, email):
+    problems = []
+    if init.get("mcp_servers"):
+        problems.append("the probe context holds MCP servers")
+    tools = init.get("tools") or []
+    if any(str(t).startswith("mcp__") for t in tools):
+        problems.append("the probe context holds an MCP tool")
+    if tools:
+        problems.append("the probe context holds tools, and it should hold none")
+    lines = [ln.strip() for ln in answer.splitlines() if ln.strip()]
+    if not lines or lines[-1] != "CLEAN":
+        problems.append("the probe answer does not end with CLEAN")
+    if inside_hits(answer, [email] if email else []):
+        problems.append("the probe answer holds inside knowledge or the account email")
+    return problems
+
+
+def run_verdict(init):
+    problems = []
+    if init.get("mcp_servers"):
+        problems.append("the run context holds MCP servers")
+    allowed = set(TOOLS.split(","))
+    for t in init.get("tools") or []:
+        if str(t).startswith("mcp__"):
+            problems.append(f"the run context holds an MCP tool: {t}")
+        elif t not in allowed:
+            problems.append(f"the run context holds a tool outside the allowlist: {t}")
+    return problems
+
+
+def report_verdict(report, email):
+    problems = []
+    if email and email.lower() in report.lower():
+        problems.append("the report holds the account email")
+    for p in ("/home/", "/Users/"):
+        if p in report:
+            problems.append(f"the report holds a host path ({p})")
+    return problems
+
+
+def stream_events(path):
+    try:
+        f = open(path, encoding="utf-8", errors="replace")
+    except OSError:
+        return
+    with f:
+        for line in f:
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(ev, dict):
+                yield ev
+
+
+def init_event(path):
+    for ev in stream_events(path):
+        if ev.get("type") == "system" and ev.get("subtype") == "init":
+            return ev
+    return None
+
+
+def result_event(path):
+    last = None
+    for ev in stream_events(path):
+        if ev.get("type") == "result":
+            last = ev
+    return last
+
+
+def auth(env, config_dir, hours, now):
+    for name in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"):
+        if name in env:
+            return ["--env", name], f"the caller's {name}, passed by name"
+    path = os.path.join(config_dir, ".credentials.json")
+    if os.path.exists(path):
+        try:
+            with open(path) as f:
+                expires = json.load(f)["claudeAiOauth"]["expiresAt"] / 1000.0
+        except (OSError, ValueError, KeyError, TypeError):
+            raise Refusal("the stored login file has no readable expiry; log in with claude again")
+        if expires < now + hours * 3600 + 1800:
+            minutes = int((expires - now) // 60)
+            raise Refusal(f"the stored login expires in {minutes} minutes, before this run would "
+                          "end; start any claude session on this machine to refresh it, then run "
+                          "again")
+        return (["-v", f"{path}:/root/.claude/.credentials.json:ro"],
+                "the host's login file, mounted read-only")
+    raise Refusal("no credential: set CLAUDE_CODE_OAUTH_TOKEN (claude setup-token) or "
+                  "ANTHROPIC_API_KEY, or log in with claude")
+
+
+def account_email(home):
+    try:
+        with open(os.path.join(home, ".claude.json")) as f:
+            email = json.load(f)["oauthAccount"]["emailAddress"]
+        return email if isinstance(email, str) and email else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def under(path, root):
+    p, r = os.path.realpath(path), os.path.realpath(root)
+    return p == r or p.startswith(r.rstrip(os.sep) + os.sep)
+
+
+def selftest():
+    fixture = "---\nname: x\ndescription: >-\n  A thing.\nmodel: sonnet\n---\n\nBody text.\n"
+    email = "someone@example.com"
+    clean = {"mcp_servers": [], "tools": []}
+    cases = []
+
+    def case(label, ok):
+        cases.append((label, bool(ok)))
+
+    fm, body = split_definition(fixture)
+    case("split_definition reads the model and drops the fence", fm["model"] == "sonnet"
+         and "---" not in body and body.startswith("Body"))
+    case("moho_abi hits", inside_hits("see moho_abi"))
+    case("nife's lane hits", inside_hits("nife's lane"))
+    case("nifeos does not hit", not inside_hits("nifeos"))
+    case("a basalt image hits", inside_hits("a basalt image"))
+    case("an extra string matches in any case", inside_hits("Mail ME@x.org", ["me@x.org"]))
+    case("a clean probe passes", not probe_verdict(clean, "None.\nCLEAN\n", email))
+    case("mcp_servers fail the probe",
+         probe_verdict({"mcp_servers": [{"name": "a"}], "tools": []}, "CLEAN", email))
+    case("an mcp tool fails the probe",
+         probe_verdict({"mcp_servers": [], "tools": ["mcp__x"]}, "CLEAN", email))
+    case("CONTAMINATED fails the probe", probe_verdict(clean, "CONTAMINATED", email))
+    case("inside words fail a CLEAN probe", probe_verdict(clean, "basalt\nCLEAN", email))
+    case("the email fails a CLEAN probe", probe_verdict(clean, f"{email}\nCLEAN", email))
+    case("the allowed tools pass the run",
+         not run_verdict({"mcp_servers": [], "tools": TOOLS.split(",")}))
+    case("Monitor fails the run",
+         run_verdict({"mcp_servers": [], "tools": TOOLS.split(",") + ["Monitor"]}))
+    case("an mcp tool fails the run",
+         run_verdict({"mcp_servers": [], "tools": ["mcp__gmail__send"]}))
+    case("a clean report passes", not report_verdict("# Stranger run\nAll fine.\n", email))
+    case("a host path fails the report", report_verdict("see /home/someone/x", email))
+    case("the email in other case fails the report",
+         report_verdict("mail SOMEONE@Example.COM", email))
+    args, desc = auth({"CLAUDE_CODE_OAUTH_TOKEN": "secret"}, "/nonexistent", 3, 0)
+    case("a token env is passed by name",
+         args == ["--env", "CLAUDE_CODE_OAUTH_TOKEN"] and "secret" not in " ".join(args) + desc)
+    with tempfile.TemporaryDirectory() as d:
+        now = 1_000_000.0
+
+        def write(hours_ahead):
+            with open(os.path.join(d, ".credentials.json"), "w") as f:
+                json.dump({"claudeAiOauth": {"expiresAt": int((now + hours_ahead * 3600) * 1000)}}, f)
+        write(10)
+        a, _ = auth({}, d, 3, now)
+        case("a long-lived login is mounted read-only", a[0] == "-v" and a[1].endswith(":ro"))
+        write(1)
+        try:
+            auth({}, d, 3, now)
+            case("a short-lived login refuses", False)
+        except Refusal:
+            case("a short-lived login refuses", True)
+    try:
+        auth({}, "/nonexistent", 3, 0)
+        case("no credential refuses", False)
+    except Refusal:
+        case("no credential refuses", True)
+    case("a path inside a root is under it", under("/a/projects/x", "/a/projects"))
+    case("a sibling with the same prefix is not", not under("/a/projects2", "/a/projects"))
+    bad = 0
+    for label, ok in cases:
+        if not ok:
+            print(f"stranger_run selftest: {label}: failed", file=sys.stderr)
+            bad += 1
+    if bad:
+        return 1
+    print(f"stranger_run selftest: {len(cases)} cases pass")
+    return 0
+
+
+# ---------------------------------------------------------------------------------------------
+
+
+def fail(message):
+    print(f"stranger_run: {message}", file=sys.stderr)
+    return 1
+
+
+def which(name):
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        p = os.path.join(d, name)
+        if d and os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    return None
+
+
+def podman(*args, **kw):
+    return subprocess.run(["podman", *args], **kw)
+
+
+def claude_exec(name, model, extra, prompt, out_path, err_path=None, timeout=None):
+    """Run claude in the container with the prompt on standard input; True unless it timed out."""
+    cmd = ["podman", "exec", "-i", "-w", "/work", name, "claude", "-p", "--model", model,
+           *extra, "--output-format", "stream-json", "--verbose"]
+    with open(out_path, "w") as out, open(err_path or os.devnull, "w") as err:
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=out, stderr=err, text=True)
+        try:
+            proc.communicate(prompt, timeout=timeout)
+            return True
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+            return False
+
+
+def parse_args(args):
+    opts = {"out": None, "hours": 3.0, "memory": "16g", "keep": False, "probe": False,
+            "repo": None}
+    args = list(args)
+    while args:
+        a = args.pop(0)
+        if a == "--keep":
+            opts["keep"] = True
+        elif a == "--probe":
+            opts["probe"] = True
+        elif a in ("--out", "--memory") and args:
+            opts[a[2:]] = args.pop(0)
+        elif a == "--hours" and args:
+            try:
+                opts["hours"] = float(args.pop(0))
+            except ValueError:
+                return None
+            if opts["hours"] <= 0:
+                return None
+        elif opts["repo"] is None and re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", a):
+            opts["repo"] = a
+        else:
+            return None
+    if opts["probe"]:
+        if opts["repo"] or opts["out"]:
+            return None
+    elif not opts["repo"] or not opts["out"]:
+        return None
+    return opts
+
+
+def main(argv):
+    if argv[1:] == ["--selftest"]:
+        return selftest()
+    opts = parse_args(argv[1:])
+    if opts is None:
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        return 2
+    if not opts["probe"] and not os.path.isdir(os.path.dirname(os.path.abspath(opts["out"]))):
+        return fail("the parent directory of --out does not exist")
+    if not which("podman"):
+        return fail("podman is not on PATH")
+    claude_path = which("claude")
+    if not claude_path:
+        return fail("claude is not on PATH")
+    binary = os.path.realpath(claude_path)
+    try:
+        with open(os.path.join(ROOT, "agents", "stranger.md")) as f:
+            frontmatter_, body = split_definition(f.read())
+        model = frontmatter_["model"]
+    except (OSError, Refusal, KeyError) as e:
+        return fail(f"cannot read the stranger definition: {e}")
+    home = os.path.expanduser("~")
+    config_dir = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude")
+    try:
+        auth_args, auth_desc = auth(os.environ, config_dir, opts["hours"], time.time())
+    except Refusal as e:
+        return fail(str(e))
+    email = account_email(home)
+    logs = tempfile.mkdtemp(prefix="stranger-run-")
+    if under(logs, os.path.join(home, "projects")):
+        return fail(f"the logs directory {logs} is under $HOME/projects")
+    print(f"==> logs: {logs}")
+    print(f"==> credential: {auth_desc}")
+
+    def mask(text):
+        return re.sub(re.escape(email), "<account email>", text, flags=re.I) if email else text
+
+    name = "stranger-" + uuid.uuid4().hex[:8]
+    if podman("image", "exists", IMAGE).returncode != 0:
+        if podman("pull", "-q", IMAGE, stdout=subprocess.DEVNULL).returncode != 0:
+            return fail(f"cannot pull {IMAGE}")
+    started = podman("run", "-d", "--name", name, "--memory", opts["memory"],
+                     "--pids-limit", "8192", "-e", "IS_SANDBOX=1",
+                     "-e", "ENABLE_CLAUDEAI_MCP_SERVERS=false", "-e", "DISABLE_AUTOUPDATER=1",
+                     "-v", f"{binary}:/usr/local/bin/claude:ro", *auth_args, IMAGE,
+                     "sleep", "infinity", stdout=subprocess.DEVNULL)
+    if started.returncode != 0:
+        return fail("podman could not start the container")
+    try:
+        setup = podman("exec", name, "bash", "-c",
+                       "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y "
+                       "-qq git ca-certificates curl >/dev/null && mkdir -p /work")
+        if setup.returncode != 0:
+            return fail("the container setup (apt-get install) failed")
+        return stages(opts, name, model, body, logs, email, mask, auth_desc)
+    finally:
+        if opts["keep"]:
+            print(f"==> container kept: {name}")
+        else:
+            podman("rm", "-f", name, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def stages(opts, name, model, body, logs, email, mask, auth_desc):
+    # Step 6: the probe.
+    claude_exec(name, model, ["--system-prompt", body, "--strict-mcp-config", "--tools", ""],
+                PROBE_QUESTION, os.path.join(logs, "probe.jsonl"))
+    probe_init = init_event(os.path.join(logs, "probe.jsonl"))
+    probe_result = result_event(os.path.join(logs, "probe.jsonl"))
+    if probe_init is None or probe_result is None:
+        return fail(f"the probe gave no transcript; see {logs}/probe.jsonl")
+    answer = str(probe_result.get("result") or "")
+    print("==> probe answer")
+    print(mask(answer))
+    print("==> end of probe answer")
+    problems = probe_verdict(probe_init, answer, email)
+    if problems:
+        for p in problems:
+            print(f"stranger_run: probe: {p}", file=sys.stderr)
+        return 1
+    print("==> probe: CLEAN")
+    if opts["probe"]:
+        return 0
+
+    # Step 7: the run.
+    session = str(uuid.uuid4())
+    stream = os.path.join(logs, "stream.jsonl")
+    finished = claude_exec(
+        name, model,
+        ["--system-prompt", body, "--strict-mcp-config", "--tools", TOOLS,
+         "--dangerously-skip-permissions", "--session-id", session],
+        TASK.format(repository=opts["repo"], date=datetime.now(timezone.utc).strftime("%Y-%m-%d")),
+        stream, os.path.join(logs, "stderr.log"), timeout=opts["hours"] * 3600)
+    ended = "normally" if finished else f"timed out after {opts['hours']:g} hours"
+    if not finished:
+        # The killed podman exec may leave the claude process running; stop it before the debrief.
+        podman("exec", name, "pkill", "-f", "claude", stdout=subprocess.DEVNULL,
+               stderr=subprocess.DEVNULL)
+    failed = False
+    run_init = init_event(stream)
+    if run_init is None:
+        failed = True
+        print(f"stranger_run: the run gave no init event; see {stream}", file=sys.stderr)
+    else:
+        for p in run_verdict(run_init):
+            failed = True
+            print(f"stranger_run: run: {p}", file=sys.stderr)
+
+    # Step 8: the debrief.
+    debrief_path = os.path.join(logs, "debrief.jsonl")
+    claude_exec(name, model, ["--resume", session, "--strict-mcp-config", "--tools", ""],
+                DEBRIEF, debrief_path)
+    debrief_init = init_event(debrief_path)
+    if debrief_init is not None:
+        for p in run_verdict(debrief_init):
+            failed = True
+            print(f"stranger_run: debrief: {p}", file=sys.stderr)
+    debrief_result = result_event(debrief_path)
+    debrief = str((debrief_result or {}).get("result") or "(the debrief gave no answer)")
+    if failed:
+        return fail(f"the run failed its isolation checks; transcripts are in {logs}")
+
+    # Step 9: collect.
+    report_path = os.path.join(logs, "report.md")
+    if podman("cp", f"{name}:/work/report.md", report_path,
+              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+        return fail(f"the stranger wrote no report; its transcript is {stream}")
+    podman("cp", f"{name}:/work/journal.md", os.path.join(logs, "journal.md"),
+           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    commits = podman("exec", name, "sh", "-c",
+                     'for d in /work/*/.git; do git -C "${d%/.git}" rev-parse HEAD; done',
+                     capture_output=True, text=True).stdout.split()
+
+    # Step 10: the report's verdict.
+    with open(report_path, encoding="utf-8", errors="replace") as f:
+        report = f.read()
+    problems = report_verdict(report, email)
+    if problems:
+        for p in problems:
+            print(f"stranger_run: report: {p}", file=sys.stderr)
+        return fail(f"the report is in {logs}/report.md for a person to read")
+
+    # Step 11: write --out.
+    sha = subprocess.run(["git", "-C", ROOT, "rev-parse", "--short", "HEAD"],
+                         capture_output=True, text=True).stdout.strip() or "unknown"
+    version = (run_init or {}).get("claude_code_version")
+    if not version:
+        version = subprocess.run(["claude", "--version"], capture_output=True,
+                                 text=True).stdout.strip()
+    result = result_event(stream) or {}
+    cost = result.get("total_cost_usd")
+    cost_text = f"cost ${cost:.2f}, " if isinstance(cost, (int, float)) else ""
+    section = f"""## How this run was isolated
+
+Written by the runner, not the stranger.
+
+- Runner: `script/stranger_run` in https://github.com/nifeos/agent_workflow, at commit {sha}.
+- Host: a fresh `{IMAGE}` container under rootless podman, memory capped at {opts['memory']}, removed after the run. The script installed `git`, `ca-certificates` and `curl`; the stranger installed everything else.
+- Agent: Claude Code {version} with model `{(run_init or {}).get('model')}`, its definition (`agents/stranger.md`) as the system prompt, and the tools {TOOLS}. No user memory, settings, instructions, plugins, skills or MCP servers reached it.
+- Repository: cloned by the stranger from GitHub at {', '.join(commits) or 'an unknown commit'}.
+- Isolation probe, before the run: CLEAN. The probe and the debrief below are the evidence.
+- Credential: {auth_desc}. Under a login, the agent's context also held the account's email address; the runner refuses a report that contains it.
+- Ended: {ended}; {cost_text}{result.get('num_turns', 'an unknown number of')} turns.
+
+### Contamination debrief
+
+{mask(debrief)}
+"""
+    with open(opts["out"], "w") as f:
+        f.write(report.rstrip("\n") + "\n\n" + section)
+    print(f"==> report: {opts['out']}")
+    print(f"==> logs: {logs}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
