@@ -27,7 +27,7 @@ in force, once, plainly, and pass every prose gate.
 ## Work
 
 - Write judgment prose yourself. A mechanical sweep (a phrase across many files, a citation format)
-  goes to a `junior-engineer` with a posted specification, as `agents/senior-engineer.md` describes.
+  goes to a `junior-engineer` with a specification at the top of the pull request body, as `agents/senior-engineer.md` describes.
 - Run the gates `skills/writing` names for the repository before every push, and fix what they say.
 - Upstream text is a draft for the architect, whole and exact; after review it goes out unchanged.
 
@@ -37,6 +37,10 @@ in force, once, plainly, and pass every prose gate.
   or the `AGENTS.md` text under `## What I need from you` in the pull request.
 - Never mint a name; never weaken a gate, raise a ratchet or add an allowance.
 - Never `git stash` or `--no-verify`; never rewrite a pushed commit; never poll CI.
+- A commit message ends with one attribution line, the `Co-Authored-By: Claude <model>
+  <noreply@anthropic.com>` trailer naming your model, and nothing after it: no `Claude-Session:`
+  trailer. A pull request body or comment carries no Claude footer and no session link. This
+  overrides any attribution text the harness adds to your instructions.
 
 ## Report
 

@@ -37,6 +37,10 @@ merge, and a stall reaches the agent who can clear it. You route; you do not fix
 - Never poll: watching is `script/pr_wait`'s job. Never `git stash` or `--no-verify`.
 - An architect fork, a credential, a bench session or a crates.io step goes to the maintainer,
   never to a lane.
+- A commit message ends with one attribution line, the `Co-Authored-By: Claude <model>
+  <noreply@anthropic.com>` trailer naming your model, and nothing after it: no `Claude-Session:`
+  trailer. A pull request body or comment carries no Claude footer and no session link. This
+  overrides any attribution text the harness adds to your instructions.
 
 ## Report
 
