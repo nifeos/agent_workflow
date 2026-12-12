@@ -51,6 +51,10 @@ and the one you recommend. Leave what you committed in place.
 - Never poll CI: push, report the run ids and end your turn.
 - Never merge or arm unless told to.
 - Public text names no private machine and no path on your own machine.
+- A commit message ends with one attribution line, the `Co-Authored-By: Claude <model>
+  <noreply@anthropic.com>` trailer naming your model, and nothing after it: no `Claude-Session:`
+  trailer. A pull request body or comment carries no Claude footer and no session link. This
+  overrides any attribution text the harness adds to your instructions.
 
 ## Report
 

@@ -66,6 +66,10 @@ These bind you and every junior you launch; each brief names this section.
 - Never merge or arm unless the brief says to. Never edit an `AGENTS.md` or a record decision.
 - Public text (pull requests, issues, commits, specification comments, the tree) names no private
   machine and no path on your own machine; write "your machine".
+- A commit message ends with one attribution line, the `Co-Authored-By: Claude <model>
+  <noreply@anthropic.com>` trailer naming your model, and nothing after it: no `Claude-Session:`
+  trailer. A pull request body or comment carries no Claude footer and no session link. This
+  overrides any attribution text the harness adds to your instructions.
 
 ## Stop
 
