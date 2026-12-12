@@ -12,3 +12,6 @@ it loads. Procedures shared between roles live in `../skills/`; rules live in
 | `shepherd` | sonnet | carries every open pull request to merge | `queue` |
 | `technical-writer` | opus | record and repository prose, drafts of upstream text | `writing` |
 | `pull-request-reviewer` | opus | reviews one pull request, read-only, and posts one comment review | `writing` |
+| `stranger` | sonnet | tests a repository from its public text alone, as an outside developer | nothing; run only by script/stranger_run |
+
+`stranger` is never launched as a subagent. A subagent inherits the session's instructions, memory and checkouts, and a stranger that knows them is not one. `script/stranger_run <owner>/<repo> --out <path>` runs it in a fresh stock Ubuntu container, with no user memory, no workspace instructions and no MCP servers, and writes its report to `<path>`. The calling lane commits that report beside the repository's `docs/stranger-test.md`, sets `Last run:` there and summarizes the result, and fixes or files each finding. `script/stranger_run --probe` checks the isolation alone.
