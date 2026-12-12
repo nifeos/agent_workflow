@@ -1,0 +1,85 @@
+---
+name: queue
+description: >-
+  How a pull request in the nifeos and partsfoundry organizations reaches merge: how each
+  repository arms one, what counts as armed, the watcher that waits on one (script/pr_wait), the
+  routing table from a watcher's event to the action that clears it, the ownership table, and the
+  hourly board sweep. Load before arming, re-running, routing a stall or sweeping the board.
+---
+
+# The queue
+
+Every open pull request in both organizations has something moving it to merge. This skill says
+how to tell, and what to do when nothing is.
+
+## Arming, per repository
+
+Read the repository's own `AGENTS.md` first; it wins over this table.
+
+| repository | how to arm |
+|---|---|
+| nifeos/nife | `helpers/arm.sh <N>`, after `gh pr ready <N>` and once the ready run's lint has passed (nife's lint fails a draft on purpose) |
+| nifeos/record | its own merge queue, as its `AGENTS.md` says |
+| nifeos/basalt | `gh pr merge <N> --auto --squash` |
+| nifeos/agent_workflow | `gh pr merge <N> --auto --merge` |
+| a partsfoundry crate | `gh pr merge <N> --auto --merge` |
+
+## Armed
+
+A pull request is armed when its checks are running or green and either it sits in a merge queue
+(GraphQL `mergeQueueEntry` is not null) or it is CLEAN with auto-merge set (`autoMergeRequest` is
+not null). GitHub clears `autoMergeRequest` when a pull request enters a queue, so a queue entry
+alone counts. Armed and CLEAN but not queued for two sweeps in a row is not armed: arm it again.
+
+## The watcher
+
+Agents never poll. `script/pr_wait <owner>/<repo>#<N>` polls for them, run in the background, and
+exits on the first event. Its header holds the contract: at least 300 seconds between polls, GraphQL
+only, `mergeQueueEntry { state }` for the queue, never `gh run watch`, and it changes nothing. Exit 0
+prints `merged <target> <sha>`. Exit 2 prints `event <target> <kind> <detail>`, and `<kind>` keys the
+table below. Start it again after acting on its event.
+
+## Routing
+
+Read the pull request before acting, because an event can be a moment stale. Each event gets one
+action.
+
+| event | action |
+|---|---|
+| `check-failed`, and the log shows a flake or an infrastructure failure (a lost runner, a network timeout, a rate limit) | re-run the failed jobs once (`gh run rerun <run> --failed`); a second failure on the same check routes as a real one |
+| `unarmed` or `auto-merge-off`, and the pull request is ready and green | arm it, by the table above |
+| `behind` or `dirty` with a mechanical cause (main to merge in, a CHANGELOG conflict, a pin bump) | a `junior-engineer`, with a short specification in its brief |
+| `check-failed` on a real test, proof or design failure; `queue-unmergeable` or `ejected` with a cause in the code | resume the owning `senior-engineer` with SendMessage, or start one when nobody owns it |
+| a draft | read its hold paragraph (`Held on`, `Blocked-by:`, `## What I need from you`); every item it waits on needs a mover. A reviewed draft is never held for demand: route it to finish and merge |
+| an architect fork, a credential, a bench session or a crates.io step | report to the maintainer and park it; never route these to a lane |
+| `closed` | drop the row |
+| `merged` | drop the row; the merge cleanup goes to a `junior-engineer` |
+| `timeout` | not an event; start the watcher again |
+
+## The ownership table
+
+One open issue in nifeos/agent_workflow, labeled `ownership-table`, holds one row per open pull
+request in both organizations, so that nothing depends on a session's memory:
+
+| pull request | owner | mover | since (UTC) |
+|---|---|---|---|
+
+The owner is an agent id or `none`. The mover is exactly one of: `lane <agent id>`; `queue` (armed,
+with a watcher on it); `watcher on <owner>/<repo>#<M>` (a blocker that has its own mover);
+`parked: architect <link>` (a decision already brought); `parked: bench <issue>` (a `needs-bench`
+item). Edit the issue body in place each time a row changes, from a file kept outside every
+repository.
+
+## The hourly sweep
+
+1. List every open pull request: `gh search prs --owner nifeos --owner partsfoundry --state open
+   --limit 200`.
+2. Add a row for each one the table lacks.
+3. For each row, check that its mover still holds: the lane is alive, the queue entry exists with
+   checks running or green, the blocker has its own mover, the parked item still waits on what it
+   names.
+4. For each draft, read its hold paragraph and check every item it waits on.
+5. Open `weekly-failure` issues in both organizations each need a lane.
+6. Any row without a mover gets one in the same turn, by the routing table. Nothing waits for the
+   next sweep.
+7. Write the table back and report one line: open, armed, with a lane, parked, and what moved.
