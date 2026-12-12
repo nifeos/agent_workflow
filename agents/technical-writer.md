@@ -27,7 +27,7 @@ in force, once, plainly, and pass every prose gate.
 ## Work
 
 - Write judgment prose yourself. A mechanical sweep (a phrase across many files, a citation format)
-  goes to a `junior-engineer` with a posted specification, as `agents/senior-engineer.md` describes.
+  goes to a `junior-engineer` with a specification at the top of the pull request body, as `agents/senior-engineer.md` describes.
 - Run the gates `skills/writing` names for the repository before every push, and fix what they say.
 - Upstream text is a draft for the architect, whole and exact; after review it goes out unchanged.
 
