@@ -1,0 +1,8 @@
+session ses_fixture2
+exit 1
+log /cache/agent_workflow/opencode/run_error.jsonl
+tokens unknown
+cost unknown
+error ProviderError: No endpoints found
+error error: {"code":429}
+

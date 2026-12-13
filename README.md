@@ -13,6 +13,7 @@ on those repositories is split between agents reads them as the job descriptions
   limits, its report and the skills it loads.
 - `skills/<name>/SKILL.md`: procedures that more than one role follows.
 - `script/`: the checks this repository runs on itself, and the scripts the agents run.
+- `opencode/`: the opencode configuration a junior engineer runs under (`script/opencode_junior`).
 
 The rules every text follows (spelling, contractions, citations, how a decision is recorded) are
 not here. They live in the nifeos design record, in
@@ -26,7 +27,8 @@ skill links to them and never restates them.
 that an agent sets `model`, and that no Markdown file holds a contraction or an em dash. CI runs it
 on every pull request, and a pull request merges only when it passes. `script/lint` also runs
 `script/hooks/refuse-rule-breaks --selftest`, `script/lane_measures --selftest`,
-`script/starting_context --selftest` and `script/agent_id --selftest`.
+`script/starting_context --selftest`, `script/opencode_junior --selftest`,
+`script/opencode_junior check` and `script/agent_id --selftest`.
 `script/stranger_run --selftest` checks the stranger runner's verdicts without starting a container.
 A pull request merges with a merge commit whose message is the pull request's title and body, so the
 specification at the top of the body lands in git history; every nifeos repository uses the same
@@ -81,6 +83,13 @@ echo '{"tool_name":"Bash","agent_id":"a1","tool_input":{"command":": lane-owner"
 ```
 
 It prints the owner string inside a JSON object and exits 0.
+
+Under opencode the same script runs through `opencode/plugins/rule_hook`, before every shell tool
+call, with `"harness": "opencode"` in the event; an opencode session's owner string is
+`opencode@<host>/<session id>`. The plugin loads only when opencode runs with `OPENCODE_CONFIG_DIR`
+at this repository's `opencode/`, which `script/opencode_junior` sets; the machine's global opencode
+configuration does not change. Unlike Claude Code, the plugin refuses the command when the hook
+cannot run.
 
 The prose in `agents/*.md` stays the rule, because the hook covers only machines where it is wired;
 force-push and branch deletion are also refused on the server by a ruleset.

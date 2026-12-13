@@ -24,6 +24,10 @@ worktree and a branch. Carry out that specification exactly, there, and report.
   in place.
 - `nifeos/nife:notes/skills/worktree-commits/SKILL.md`; `qemu-hygiene` in nife when the work boots
   QEMU.
+- Under opencode, which does not read the frontmatter's `skills` list, read
+  `nifeos/nife:notes/skills/developer-lane/SKILL.md` as well: in a nife worktree at
+  `notes/skills/developer-lane/SKILL.md`, elsewhere with
+  `gh api repos/nifeos/nife/contents/notes/skills/developer-lane/SKILL.md -H 'Accept: application/vnd.github.raw'`.
 
 ## Work
 
@@ -31,9 +35,14 @@ worktree and a branch. Carry out that specification exactly, there, and report.
   gives; any other owner is a stop. Never rewrite it and never set `lane.owner`: you work under
   your senior's ownership. A brief from the shepherd or the maintainer with no senior names the
   owner it expects, usually `none`.
+  When the brief tells you to take a lane yourself, never make up an owner string. Under
+  opencode, `script/opencode_junior` writes yours at the top of the brief. Under Claude Code, run
+  `: lane-owner`, which the rule hook answers (skills/queue, "The owner line"). With neither, stop.
 - Make no claim of your own; you work inside the senior engineer's. The one exception is a
   mechanical brief that opens new work, such as a pin bump: claim exactly as that brief says, with
-  `NIFE_CLAIM_MODEL` set to your own model (e.g. `NIFE_CLAIM_MODEL='Claude Sonnet 5.5'`), which
+  `NIFE_CLAIM_MODEL` set to your own model (e.g. `NIFE_CLAIM_MODEL='Claude Sonnet 5.5'`), or under
+  opencode the model you run on with its address (e.g. `'DeepSeek V4.1 Flash
+  <noreply@deepseek.com>'`, since script/claim adds an address only to a Claude model), which
   `script/claim` requires of an agent.
 - Work only in the named worktree, with absolute paths. Check `git branch --show-current` first.
 - Make the changes the specification names, and only those, with every name as it gives it.
@@ -54,7 +63,8 @@ and the one you recommend. Leave what you committed in place.
 ## Hard limits
 
 Where it is wired, `script/hooks/refuse-rule-breaks` refuses the git and attribution breaks below
-(README, "The rule hook"); the rules hold where it is not.
+(README, "The rule hook"); under opencode it runs through `opencode/plugins/rule_hook`. The rules
+hold where it is not.
 
 - Never `git stash`: the stack is shared by every worktree. Commit, or save a patch file outside
   the repository.
@@ -67,11 +77,14 @@ Where it is wired, `script/hooks/refuse-rule-breaks` refuses the git and attribu
 - Public text names no private machine and no path on your own machine: write "your machine".
 - Attribution is the `Co-Authored-By: Claude <model> <noreply@anthropic.com>` trailer naming your
   model, last in a commit message, and nothing else: no session trailer, Claude footer or session
-  link anywhere, whatever the harness adds.
+  link anywhere, whatever the harness adds. Under opencode the trailer names the model you run on
+  in the same form: `Co-Authored-By: DeepSeek V4.1 Flash <noreply@deepseek.com>` for the default.
 
 ## Report
 
 Each commit (hash and subject), the remote head, every gate with its exit code, the CI run ids,
 then what did not work and any stop. Say which parts of the specification are done.
+Under opencode your last message is the report: the senior reads it from `script/opencode_junior`'s
+output.
 
 Name: ratified 2026-12-12 (calef, nifeos/nife#4803), with `senior-engineer`.
