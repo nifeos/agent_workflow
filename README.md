@@ -54,6 +54,10 @@ it with the agent's owner string.
 It matches only where a command can start, so a heredoc, an `echo` or a `grep` that mentions these
 words passes. Its header lists what it does not catch (`BUGS`).
 
+The same script gives each Claude Code agent its ID ("Agent IDs" below), when it is wired as well
+on the Agent tool, on `PostToolUse` for the Agent tool and on `SessionStart`. It never refuses for
+that work: a failure prints one line on stderr and the call goes on.
+
 Wire it once per machine in the user-level settings, `~/.claude/settings.json`, so it covers every
 checkout and every agent. Merge this block into an existing `hooks` key, never replacing it:
 
@@ -62,7 +66,22 @@ checkout and every agent. Merge this block into an existing `hooks` key, never r
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "Bash|Agent",
+        "hooks": [
+          { "type": "command", "command": "/path/to/agent_workflow/script/hooks/refuse-rule-breaks" }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Agent",
+        "hooks": [
+          { "type": "command", "command": "/path/to/agent_workflow/script/hooks/refuse-rule-breaks" }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
         "hooks": [
           { "type": "command", "command": "/path/to/agent_workflow/script/hooks/refuse-rule-breaks" }
         ]
@@ -86,6 +105,14 @@ echo '{"tool_name":"Bash","agent_id":"a1","tool_input":{"command":": lane-owner"
 ```
 
 It prints the owner string inside a JSON object and exits 0.
+
+```
+echo '{"hook_event_name":"SessionStart","session_id":"check","source":"startup"}' | AGENT_WORKFLOW_LEDGER=/path/to/scratch/agents.jsonl /path/to/agent_workflow/script/hooks/refuse-rule-breaks
+```
+
+It prints a JSON object whose `additionalContext` begins with the line `Agent: <uuid> · Parent:
+none` (JSON writes the dot as `\u00b7`), exits 0, and writes that row to the scratch ledger, which
+you then delete.
 
 Under opencode the same script runs through `opencode/plugins/rule_hook`, before every shell tool
 call, with `"harness": "opencode"` in the event; an opencode session's owner string is
@@ -150,10 +177,17 @@ the user's state directory (`$XDG_STATE_HOME/agent_workflow/agents.jsonl`, which
 `~/.local/state/agent_workflow/agents.jsonl` by default), and never in a repository. It holds no
 prompt, brief or path.
 
-`script/agent_id show <uuid or handle>` prints one agent: its row, how to send it a message, the
-chain of agents above it and the tree below it. A launcher with no hook to mint for it runs
+Under Claude Code, the rule hook mints the IDs where it is wired ("The rule hook"): a top-level
+session gets its row and its line when it starts, each Agent call gets the child's line put at the
+top of its prompt, and the child's handle is bound once it runs. A launcher with no hook to mint for
+it (an opencode junior's senior, or a machine where the hook is not wired) runs
 `script/agent_id new --parent <its own uuid> --line` and puts the printed line at the top of the
-brief. The commands and the ledger's format are at the top of `script/agent_id`.
+brief; the hook keeps a line it finds there.
+
+`script/agent_id show <uuid or handle>` prints one agent: its row, how to send it a message, the
+chain of agents above it and the tree below it. The commands and the ledger's format are at the top
+of `script/agent_id`; how the hook mints and binds is at the top of
+`script/hooks/refuse-rule-breaks`.
 
 ## License
 
