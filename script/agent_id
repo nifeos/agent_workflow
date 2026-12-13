@@ -437,7 +437,9 @@ def selftest():
                 os.chdir(saved)
             check("30 ledger path with no directory", ok30)
 
-            check("31 pathlib ledger", raises(mint, pathlib.Path(p), uuid7(), "claude-code"))
+            check("31 pathlib ledger",
+                  raises(mint, pathlib.Path(p), uuid7(), "claude-code")
+                  and raises(bind, pathlib.Path(p), uuid7(), "zz"))
     except Exception as error:
         failures.append("selftest stopped early: " + type(error).__name__ + ": " + str(error))
 
