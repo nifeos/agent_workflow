@@ -1,0 +1,49 @@
+{
+ "rateLimit": {
+  "cost": 11,
+  "remaining": 4000
+ },
+ "search": {
+  "issueCount": 3,
+  "pageInfo": {
+   "hasNextPage": false,
+   "endCursor": "c2"
+  },
+  "nodes": [
+   {
+    "repository": {
+     "nameWithOwner": "partsfoundry/dtb"
+    },
+    "number": 20,
+    "title": "lane b",
+    "body": "**Lane:** `lane/b`",
+    "state": "MERGED",
+    "createdAt": "2026-12-05T00:00:00Z",
+    "mergedAt": "2026-12-07T00:00:00Z",
+    "closedAt": "2026-12-07T00:00:00Z",
+    "commits": {
+     "nodes": [
+      {
+       "commit": {
+        "oid": "0000000000000000000000000000000000000006",
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        },
+        "checkSuites": {
+         "nodes": [
+          {
+           "conclusion": "SUCCESS"
+          }
+         ]
+        }
+       }
+      }
+     ]
+    },
+    "timelineItems": {
+     "nodes": []
+    }
+   }
+  ]
+ }
+}

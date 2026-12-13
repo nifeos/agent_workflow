@@ -1,0 +1,606 @@
+#!/usr/bin/env python3
+"""Measure how lanes perform, from what GitHub shows and what only a lane knows.
+
+    script/lane_measures summary [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--records DIR]
+    script/lane_measures record <owner>/<repo>#<N> --model MODEL --junior-stops STOPS
+                         --plan-findings V --plan-real V --code-findings V --code-real V [--dry-run]
+    script/lane_measures check [--records DIR]
+    script/lane_measures --selftest
+
+`summary` reads the pull requests closed in nifeos and partsfoundry from `--since` to `--until`
+(both inclusive UTC dates; `--until` defaults to yesterday, `--since` to six days before it; a range
+over 31 days is refused), joins them to the lane records, and prints one paragraph and a Markdown
+table of five rows (plan review, no plan review, lane without a record, not a lane, all). Per pull
+request it counts pushes before green, failed runs, draft-to-merge hours, follow-ups and reverts.
+The maintainer brings the output to the architect each week. A pull request whose title starts with
+`Lane record: ` is a record pull request, not work, and is dropped before anything is counted.
+
+`record` writes one lane's record, the file `lane_records/<owner>/<repo>/<N>.txt` (format in
+`lane_records/README.md`), by opening and arming a small pull request in nifeos/agent_workflow
+(branch `lane-record/<owner>-<repo>-<N>`, title `Lane record: <owner>/<repo>#<N>`), so a lane
+working in another repository needs no checkout of this one. `--model` names the model as the
+attribution trailer does (`'Claude Opus 5.5'`). `--dry-run` validates the line and prints
+`would record <path>: <line>` without any network call. A record of a pull request in a private
+repository is refused, since a record is public text. Recording again replaces the old line.
+
+`check` parses every record under `--records` (default `lane_records/` at the repository root) and
+prints one line per problem, or `lane_measures: <n> lane records clean`. It uses no network.
+`script/lint` runs it.
+
+`--selftest` runs the parser, the line builder, the record reader and the summary over recorded
+fixtures in `script/fixtures/lane_measures/`, with no network, and prints
+`lane_measures selftest: <n> cases pass`.
+
+Exit 0 on success. Exit 1 on bad usage or any failure, with one line per problem on stderr.
+
+Name: provisional, minted 2026-12-13 (UTC) by lane/lane-measures (#29).
+
+# THE API CONTRACT
+
+It shares one API budget with every agent and script on the account, so:
+
+1. `summary` runs one GraphQL query per page of 25 pull requests (about 11 points a page), and one
+   search per day of the range, because a search returns at most 1000 results and one day of work
+   (184 pull requests on 2026-12-12) stays under that. A day over 1000 is named on stderr.
+2. It does not poll and does not loop on a timer. It runs once and exits, and prints the queries it
+   ran and their cost on stderr.
+3. It changes nothing, except that `record` creates one branch, one commit and one pull request in
+   nifeos/agent_workflow and arms that pull request.
+
+BUGS. Only the newest 40 commits of a pull request, the first 50 check suites of each, and the
+newest 100 cross-references are read. A follow-up is any later pull request that mentions this
+one, a fix or not. Private repositories are left out. A revert made without a pull request is not
+seen. nife's lint fails a draft on purpose, so in nife every draft head is red: pushes before green
+counts draft pushes, and failed runs count the draft refusals. A re-run of a failed suite replaces
+it in place and is not counted again. Follow-ups and reverts count only those already made when the
+summary runs. The search returns at most 1000 pull requests a day.
+"""
+
+import argparse
+import base64
+import contextlib
+import datetime
+import difflib
+import io
+import json
+import os
+import re
+import statistics
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FIXTURES = os.path.join(ROOT, 'script', 'fixtures', 'lane_measures')
+HOME_REPO = 'nifeos/agent_workflow'
+RECORD_PREFIX = 'Lane record: '
+CAUSES = ('specification-gap', 'wrong-code', 'environment', 'other')
+FAILED_CONCLUSIONS = {'FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ACTION_REQUIRED'}
+ROWS = ('plan review', 'no plan review', 'lane, no record', 'not a lane', 'all')
+HEADER = ('group', 'merged', 'closed', 'pushes before green', 'failed runs', 'draft to merge',
+          'follow-ups', 'reverts', 'junior stops', 'plan real/found', 'code real/found')
+MAX_DAYS = 31
+
+RECORD_LINE = re.compile(r'(\S+) junior_stops=(\S+) plan_findings=(\S+) plan_real=(\S+) '
+                         r'code_findings=(\S+) code_real=(\S+)')
+RECORD_PATH = re.compile(r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/([0-9]+)\.txt')
+
+SEARCH_QUERY = '''query($q:String!,$after:String){
+ rateLimit{cost remaining}
+ search(query:$q,type:ISSUE,first:25,after:$after){issueCount pageInfo{hasNextPage endCursor}
+  nodes{... on PullRequest{repository{nameWithOwner} number title body state createdAt mergedAt closedAt
+   commits(last:40){nodes{commit{oid statusCheckRollup{state} checkSuites(first:50){nodes{conclusion}}}}}
+   timelineItems(itemTypes:[CROSS_REFERENCED_EVENT],last:100){nodes{... on CrossReferencedEvent{source{__typename ... on PullRequest{repository{nameWithOwner} number title createdAt}}}}}
+ }}}}'''
+
+RECORD_QUERY = '''query($owner:String!,$name:String!,$n:Int!,$path:String!,$branch:String!){
+ target: repository(owner:$owner,name:$name){isPrivate pullRequest(number:$n){url}}
+ home: repository(owner:"nifeos",name:"agent_workflow"){id defaultBranchRef{target{oid}}
+  object(expression:$path){... on Blob{text}}
+  ref(qualifiedName:$branch){target{oid} associatedPullRequests(states:OPEN,first:1){nodes{url}}}}
+}'''
+
+CREATE_REF = '''mutation($input:CreateRefInput!){createRef(input:$input){ref{target{oid}}}}'''
+COMMIT = '''mutation($input:CreateCommitOnBranchInput!){createCommitOnBranch(input:$input){commit{oid}}}'''
+
+
+def parse_target(text):
+    m = re.fullmatch(r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([0-9]+)', text)
+    if not m:
+        return None
+    return m.group(1), m.group(2), int(m.group(3))
+
+
+# ---- the record -------------------------------------------------------------------------------
+
+def parse_record(relpath, text):
+    """`(record, problems)` for one record file; `record` is None when there are problems."""
+    if not text.endswith('\n') or text.count('\n') != 1:
+        return None, [f'{relpath}: a record is exactly one line ending in a newline']
+    m = RECORD_LINE.fullmatch(text[:-1])
+    if not m:
+        return None, [f'{relpath}: the line is not `<owner>/<repo>#<N> junior_stops=<stops> '
+                      'plan_findings=<v> plan_real=<v> code_findings=<v> code_real=<v>` '
+                      'in that order']
+    pull_request, stops, *reviews = m.groups()
+    problems = []
+    path = RECORD_PATH.fullmatch(relpath)
+    if not path or pull_request != f'{path.group(1)}/{path.group(2)}#{path.group(3)}':
+        problems.append(f'{relpath}: the pull request {pull_request} differs from the path')
+    causes = [] if stops == 'none' else stops.split(',')
+    for cause in causes:
+        if cause not in CAUSES:
+            problems.append(f'{relpath}: unknown stop cause {cause!r}')
+    values = {}
+    for label, (found, real) in (('plan', reviews[0:2]), ('code', reviews[2:4])):
+        numbers = [re.fullmatch(r'[0-9]+', v) is not None for v in (found, real)]
+        if (found == '-') != (real == '-') or not all(
+                n or v == '-' for n, v in zip(numbers, (found, real))):
+            problems.append(f'{relpath}: {label} findings and real must both be `-` or both '
+                            'decimal integers')
+        elif found != '-' and int(real) > int(found):
+            problems.append(f'{relpath}: {label}_real {real} exceeds {label}_findings {found}')
+        values[label] = (None if found == '-' else int(found) if numbers[0] else None,
+                         None if real == '-' else int(real) if numbers[1] else None)
+    if problems:
+        return None, problems
+    return {'pull_request': pull_request, 'stops': causes,
+            'plan_findings': values['plan'][0], 'plan_real': values['plan'][1],
+            'code_findings': values['code'][0], 'code_real': values['code'][1]}, []
+
+
+def build_line(pull_request, stops, plan_findings, plan_real, code_findings, code_real):
+    return (f'{pull_request} junior_stops={stops} plan_findings={plan_findings} '
+            f'plan_real={plan_real} code_findings={code_findings} code_real={code_real}\n')
+
+
+def read_records(directory):
+    """`(records_by_pull_request, problems)` for every file under `directory`."""
+    records, problems = {}, []
+    if not os.path.isdir(directory):
+        return records, problems
+    for dirpath, dirnames, files in os.walk(directory):
+        dirnames.sort()
+        for f in sorted(files):
+            rel = os.path.relpath(os.path.join(dirpath, f), directory)
+            if rel == 'README.md':
+                continue
+            if not RECORD_PATH.fullmatch(rel):
+                problems.append(f'{rel}: not a record; a record is at <owner>/<repo>/<N>.txt')
+                continue
+            with open(os.path.join(dirpath, f)) as fh:
+                record, bad = parse_record(rel, fh.read())
+            problems += bad
+            if record:
+                records[record['pull_request']] = record
+    return records, problems
+
+
+# ---- the summary ------------------------------------------------------------------------------
+
+def parse_time(text):
+    return datetime.datetime.strptime(text, '%Y-%m-%dT%H:%M:%SZ')
+
+
+def measure(node, records):
+    """One pull request reduced to the numbers the table adds up."""
+    key = f'{node["repository"]["nameWithOwner"]}#{node["number"]}'
+    body = node.get('body') or ''
+    commits = [c['commit'] for c in (node.get('commits') or {}).get('nodes') or []]
+    heads = [c for c in commits if c.get('statusCheckRollup')]
+    green = [i for i, c in enumerate(heads) if c['statusCheckRollup']['state'] == 'SUCCESS']
+    failed = sum(1 for c in commits for s in (c.get('checkSuites') or {}).get('nodes') or []
+                 if s.get('conclusion') in FAILED_CONCLUSIONS)
+    merged = node.get('mergedAt') is not None
+    hours = None
+    followups, reverts = 0, 0
+    if merged:
+        hours = (parse_time(node['mergedAt']) - parse_time(node['createdAt'])).total_seconds() / 3600
+        for item in (node.get('timelineItems') or {}).get('nodes') or []:
+            src = item.get('source') or {}
+            if src.get('__typename') != 'PullRequest':
+                continue
+            if f'{src["repository"]["nameWithOwner"]}#{src["number"]}' == key:
+                continue
+            if parse_time(src['createdAt']) <= parse_time(node['mergedAt']):
+                continue
+            if src['title'].startswith(RECORD_PREFIX):
+                continue
+            if re.match(r'Revert\b', src['title']):
+                reverts += 1
+            else:
+                followups += 1
+    return {'key': key, 'lane': body.split('\n', 1)[0].startswith('**Lane:**'),
+            'record': records.get(key), 'merged': merged,
+            'closed': node.get('state') == 'CLOSED' and not merged,
+            'pushes': green[0] if green else None, 'failed': failed, 'hours': hours,
+            'followups': followups, 'reverts': reverts}
+
+
+def row_of(pr):
+    record = pr['record']
+    if record and record['plan_findings'] is not None:
+        return 'plan review'
+    if record:
+        return 'no plan review'
+    return 'lane, no record' if pr['lane'] else 'not a lane'
+
+
+def median(values, fmt):
+    return fmt.format(statistics.median(values)) if values else '-'
+
+
+def ratio(records, field):
+    have = [r for r in records if r[f'{field}_findings'] is not None]
+    if not have:
+        return '-'
+    return f'{sum(r[f"{field}_real"] for r in have)}/{sum(r[f"{field}_findings"] for r in have)}'
+
+
+def table_row(name, prs):
+    records = [p['record'] for p in prs if p['record']]
+    stops = str(sum(len(r['stops']) for r in records)) if records else '-'
+    return (name, str(sum(p['merged'] for p in prs)), str(sum(p['closed'] for p in prs)),
+            median([p['pushes'] for p in prs if p['pushes'] is not None], '{:g}'),
+            str(sum(p['failed'] for p in prs)),
+            median([p['hours'] for p in prs if p['hours'] is not None], '{:.1f} h'),
+            str(sum(p['followups'] for p in prs)), str(sum(p['reverts'] for p in prs)),
+            stops, ratio(records, 'plan'), ratio(records, 'code'))
+
+
+def fetch_pages(fetch, since, until):
+    """Every closed pull request of the range, a search a day, a query a page."""
+    nodes, queries, cost, remaining = [], 0, 0, None
+    day = since
+    while day <= until:
+        q = f'is:pr is:closed is:public org:nifeos org:partsfoundry closed:{day}..{day}'
+        after = None
+        while True:
+            data = fetch({'q': q, 'after': after})
+            queries += 1
+            cost += data['rateLimit']['cost']
+            remaining = data['rateLimit']['remaining']
+            search = data['search']
+            if after is None and search['issueCount'] > 1000:
+                print(f'lane_measures: {day} has {search["issueCount"]} pull requests; '
+                      'the search returns the first 1000', file=sys.stderr)
+            nodes += [n for n in search['nodes'] if n and 'number' in n]
+            if not search['pageInfo']['hasNextPage']:
+                break
+            after = search['pageInfo']['endCursor']
+        day += datetime.timedelta(days=1)
+    print(f'lane_measures: {queries} queries, cost {cost}, {remaining} remaining', file=sys.stderr)
+    return nodes
+
+
+def summarize(fetch, since, until, records):
+    """The summary text: a paragraph, a blank line, the table; ends with a newline."""
+    nodes = [n for n in fetch_pages(fetch, since, until)
+             if not n['title'].startswith(RECORD_PREFIX)]
+    prs = [measure(n, records) for n in nodes]
+    lanes = [p for p in prs if p['lane'] or p['record']]
+    recorded = [p['record'] for p in prs if p['record']]
+    causes = {c: sum(r['stops'].count(c) for r in recorded) for c in CAUSES}
+    reverted = sorted(p['key'] for p in prs if p['reverts'])
+    reverts = sum(p['reverts'] for p in prs)
+
+    def total(field):
+        return sum(r[field] for r in recorded if r[field] is not None)
+
+    paragraph = (
+        f'From {since} to {until} (UTC), {len(prs)} pull requests closed in nifeos and '
+        f'partsfoundry: {sum(p["merged"] for p in prs)} merged, {sum(p["closed"] for p in prs)} '
+        f'closed unmerged. Lanes: {len(lanes)}, of which {len(recorded)} have a lane record. '
+        f'Junior stops: {sum(causes.values())} (specification gap {causes["specification-gap"]}, '
+        f'wrong code {causes["wrong-code"]}, environment {causes["environment"]}, '
+        f'other {causes["other"]}). Plan review findings: {total("plan_findings")}, real '
+        f'{total("plan_real")}. Code review findings: {total("code_findings")}, real '
+        f'{total("code_real")}. Follow-ups: {sum(p["followups"] for p in prs)}. '
+        f'Reverts: {reverts}' + (f' ({", ".join(reverted)})' if reverts else '') + '.')
+    rows = [table_row(name, [p for p in prs if name == 'all' or row_of(p) == name])
+            for name in ROWS]
+    table = ['| ' + ' | '.join(HEADER) + ' |', '|' + '---|' * len(HEADER)]
+    table += ['| ' + ' | '.join(r) + ' |' for r in rows]
+    return paragraph + '\n\n' + '\n'.join(table) + '\n'
+
+
+def live_fetch(variables):
+    cmd = ['gh', 'api', 'graphql', '-f', f'query={SEARCH_QUERY}', '-f', f'q={variables["q"]}']
+    if variables['after'] is not None:
+        cmd += ['-f', f'after={variables["after"]}']
+    out = subprocess.run(cmd, capture_output=True, text=True)
+    if out.returncode != 0:
+        raise RuntimeError(f'gh api graphql failed: {out.stderr.strip() or out.stdout.strip()}')
+    return json.loads(out.stdout)['data']
+
+
+# ---- record: the pull request -----------------------------------------------------------------
+
+def graphql(query, variables):
+    body = json.dumps({'query': query, 'variables': variables})
+    out = subprocess.run(['gh', 'api', 'graphql', '--input', '-'], input=body,
+                         capture_output=True, text=True)
+    if out.returncode != 0:
+        raise RuntimeError(out.stderr.strip() or out.stdout.strip())
+    reply = json.loads(out.stdout)
+    if reply.get('errors'):
+        raise RuntimeError(json.dumps(reply['errors']))
+    return reply['data']
+
+
+def record_pull_request(owner, name, number, model, line):
+    """Open and arm the record's pull request; returns an exit code."""
+    path = f'lane_records/{owner}/{name}/{number}.txt'
+    branch = f'lane-record/{owner}-{name}-{number}'
+    headline = f'{RECORD_PREFIX}{owner}/{name}#{number}'
+    try:
+        data = graphql(RECORD_QUERY, {'owner': owner, 'name': name, 'n': number,
+                                      'path': f'main:{path}', 'branch': f'refs/heads/{branch}'})
+    except (RuntimeError, ValueError) as err:
+        print(f'lane_measures: the lookup failed: {err}', file=sys.stderr)
+        return 1
+    target, home = data.get('target'), data.get('home')
+    if not target or not (target.get('pullRequest') or {}).get('url'):
+        print(f'lane_measures: {owner}/{name}#{number} is not a pull request', file=sys.stderr)
+        return 1
+    if target['isPrivate']:
+        print(f'lane_measures: {owner}/{name} is private; a record is public text',
+              file=sys.stderr)
+        return 1
+    if (home.get('object') or {}).get('text') == line:
+        print(f'lane_measures: {path} already holds this line')
+        return 0
+    ref = home.get('ref')
+    left = []
+    step = 'step 4 (the branch)'
+    try:
+        if ref:
+            head = ref['target']['oid']
+        else:
+            head = home['defaultBranchRef']['target']['oid']
+            graphql(CREATE_REF, {'input': {'repositoryId': home['id'],
+                                           'name': f'refs/heads/{branch}', 'oid': head}})
+            left.append(f'branch {branch}')
+        step = 'step 5 (the commit)'
+        graphql(COMMIT, {'input': {
+            'branch': {'repositoryNameWithOwner': HOME_REPO, 'branchName': branch},
+            'message': {'headline': headline,
+                        'body': f'{line.rstrip(chr(10))}\n\nCo-Authored-By: {model} '
+                                '<noreply@anthropic.com>'},
+            'fileChanges': {'additions': [
+                {'path': path, 'contents': base64.b64encode(line.encode()).decode()}]},
+            'expectedHeadOid': head}})
+        left.append(f'a commit on {branch}')
+        existing = ((ref or {}).get('associatedPullRequests') or {}).get('nodes') or []
+        if existing:
+            url = existing[0]['url']
+        else:
+            step = 'step 6 (the pull request)'
+            body = ('Records a lane for the weekly summary (`script/lane_measures`; format in '
+                    '`lane_records/README.md`).\n\n```\n' + line + '```')
+            out = subprocess.run(['gh', 'pr', 'create', '--repo', HOME_REPO, '--base', 'main',
+                                  '--head', branch, '--title', headline, '--body', body],
+                                 capture_output=True, text=True)
+            if out.returncode != 0:
+                raise RuntimeError(out.stderr.strip())
+            url = out.stdout.strip().splitlines()[-1]
+            left.append(f'pull request {url}')
+        step = 'step 7 (arming)'
+        out = subprocess.run(['gh', 'pr', 'merge', url, '--auto', '--merge'],
+                             capture_output=True, text=True)
+        if out.returncode != 0:
+            raise RuntimeError(out.stderr.strip())
+    except (RuntimeError, ValueError, KeyError, IndexError) as err:
+        print(f'lane_measures: {step} failed: {err}', file=sys.stderr)
+        print('lane_measures: left behind: ' + (', '.join(left) or 'nothing'), file=sys.stderr)
+        return 1
+    print(f'recorded {path} {url}')
+    return 0
+
+
+# ---- the command line -------------------------------------------------------------------------
+
+class Usage(Exception):
+    pass
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise Usage(message)
+
+
+def make_parser():
+    top = Parser(prog='script/lane_measures', add_help=False)
+    sub = top.add_subparsers(dest='command')
+    summary = sub.add_parser('summary', add_help=False)
+    summary.add_argument('--since')
+    summary.add_argument('--until')
+    summary.add_argument('--records')
+    record = sub.add_parser('record', add_help=False)
+    record.add_argument('target')
+    record.add_argument('--model', required=True)
+    record.add_argument('--junior-stops', required=True)
+    record.add_argument('--plan-findings', required=True)
+    record.add_argument('--plan-real', required=True)
+    record.add_argument('--code-findings', required=True)
+    record.add_argument('--code-real', required=True)
+    record.add_argument('--dry-run', action='store_true')
+    check = sub.add_parser('check', add_help=False)
+    check.add_argument('--records')
+    return top
+
+
+def parse_date(text):
+    if not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', text):
+        raise Usage(f'{text!r} is not a YYYY-MM-DD date')
+    try:
+        return datetime.date.fromisoformat(text)
+    except ValueError:
+        raise Usage(f'{text!r} is not a date')
+
+
+def run_summary(args):
+    records_dir = args.records or os.path.join(ROOT, 'lane_records')
+    until = (parse_date(args.until) if args.until
+             else datetime.datetime.now(datetime.timezone.utc).date() - datetime.timedelta(days=1))
+    since = parse_date(args.since) if args.since else until - datetime.timedelta(days=6)
+    if since > until:
+        raise Usage(f'--since {since} is after --until {until}')
+    if (until - since).days + 1 > MAX_DAYS:
+        raise Usage(f'the range is over {MAX_DAYS} days; the cost grows with the range')
+    records, problems = read_records(records_dir)
+    if problems:
+        for p in problems:
+            print(p, file=sys.stderr)
+        return 1
+    try:
+        text = summarize(live_fetch, since, until, records)
+    except (RuntimeError, ValueError, KeyError) as err:
+        print(f'lane_measures: the summary failed: {err}', file=sys.stderr)
+        return 1
+    sys.stdout.write(text)
+    return 0
+
+
+def run_record(args):
+    target = parse_target(args.target)
+    if not target:
+        raise Usage(f'{args.target!r} is not <owner>/<repo>#<N>')
+    if not args.model.startswith('Claude '):
+        raise Usage("--model names the model as the attribution trailer does, 'Claude Opus 5.5'")
+    owner, name, number = target
+    line = build_line(f'{owner}/{name}#{number}', args.junior_stops, args.plan_findings,
+                      args.plan_real, args.code_findings, args.code_real)
+    relpath = f'{owner}/{name}/{number}.txt'
+    record, problems = parse_record(relpath, line)
+    if problems:
+        for p in problems:
+            print(p, file=sys.stderr)
+        return 1
+    if args.dry_run:
+        print(f'would record lane_records/{relpath}: {line.rstrip(chr(10))}')
+        return 0
+    return record_pull_request(owner, name, number, args.model, line)
+
+
+def run_check(args):
+    records, problems = read_records(args.records or os.path.join(ROOT, 'lane_records'))
+    if problems:
+        for p in problems:
+            print(p, file=sys.stderr)
+        return 1
+    print(f'lane_measures: {len(records)} lane records clean')
+    return 0
+
+
+def main(argv):
+    if argv[1:] == ['--selftest']:
+        return selftest()
+    try:
+        args = make_parser().parse_args(argv[1:])
+        if args.command == 'summary':
+            return run_summary(args)
+        if args.command == 'record':
+            return run_record(args)
+        if args.command == 'check':
+            return run_check(args)
+        raise Usage('a subcommand is needed')
+    except Usage as err:
+        print(f'lane_measures: {err}', file=sys.stderr)
+        print(__doc__.split('\n\n')[1], file=sys.stderr)
+        return 1
+
+
+# ---- the self-test ----------------------------------------------------------------------------
+
+EXAMPLE = ('nifeos/nife#4900 junior_stops=specification-gap,environment plan_findings=3 '
+           'plan_real=2 code_findings=- code_real=-\n')
+
+
+def selftest():
+    failures = []
+    cases = 0
+
+    def expect(label, got, want):
+        nonlocal cases
+        cases += 1
+        if got != want:
+            failures.append(f'{label}: got {got!r}, want {want!r}')
+
+    ex = EXAMPLE
+    parse_cases = [
+        ('the example line', 'nifeos/nife/4900.txt', ex, 0),
+        ('all reviews -', 'nifeos/nife/4900.txt', ex.replace('plan_findings=3 plan_real=2',
+                                                             'plan_findings=- plan_real=-'), 0),
+        ('junior_stops=none', 'nifeos/nife/4900.txt',
+         ex.replace('specification-gap,environment', 'none'), 0),
+        ('plan_real above plan_findings', 'nifeos/nife/4900.txt',
+         ex.replace('plan_real=2', 'plan_real=4'), 1),
+        ('plan_findings - with plan_real 3', 'nifeos/nife/4900.txt',
+         ex.replace('plan_findings=3 plan_real=2', 'plan_findings=- plan_real=3'), 1),
+        ('cause typo', 'nifeos/nife/4900.txt', ex.replace('environment', 'typo'), 1),
+        ('pull request differs from the path', 'nifeos/nife/4.txt',
+         ex.replace('#4900', '#5'), 1),
+        ('two lines', 'nifeos/nife/4900.txt', ex + ex, 1),
+        ('plan_real before plan_findings', 'nifeos/nife/4900.txt',
+         ex.replace('plan_findings=3 plan_real=2', 'plan_real=2 plan_findings=3'), 1),
+        ('no final newline', 'nifeos/nife/4900.txt', ex[:-1], 1),
+    ]
+    for label, rel, text, want in parse_cases:
+        record, problems = parse_record(rel, text)
+        expect(f'parse_record: {label}', len(problems), want)
+        if want == 0:
+            expect(f'parse_record: {label} gives a record', record is not None, True)
+    expect('build_line', build_line('nifeos/nife#4900', 'specification-gap,environment',
+                                    '3', '2', '-', '-'), EXAMPLE)
+
+    calls = []
+    served = {}
+
+    def fake(variables):
+        day = re.search(r'closed:(\S+)\.\.', variables['q']).group(1)
+        k = served.get(day, 0) + 1
+        want_after = None if k == 1 else served[day + ' cursor']
+        if variables['after'] != want_after:
+            raise AssertionError(f'{day} page {k}: after {variables["after"]!r}, '
+                                 f'want {want_after!r}')
+        served[day] = k
+        calls.append((day, k))
+        with open(os.path.join(FIXTURES, f'search_{day}_{k}.json')) as f:
+            data = json.load(f)
+        served[day + ' cursor'] = data['search']['pageInfo']['endCursor']
+        return data
+
+    records, problems = read_records(os.path.join(FIXTURES, 'lane_records'))
+    expect('read_records: fixtures records', len(records), 4)
+    expect('read_records: fixtures problems', problems, [])
+    err = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(err):
+            got = summarize(fake, datetime.date(2026, 12, 7), datetime.date(2026, 12, 8), records)
+    except (AssertionError, OSError, KeyError, ValueError) as e:
+        got = f'summarize raised {e!r}\n'
+    with open(os.path.join(FIXTURES, 'expected_summary.md')) as f:
+        want = f.read()
+    cases += 1
+    if got != want:
+        failures.append('summarize: the summary differs from expected_summary.md:\n' + ''.join(
+            difflib.unified_diff(want.splitlines(True), got.splitlines(True),
+                                 'expected_summary.md', 'got')))
+    expect('summarize: three queries', len(calls), 3)
+    with tempfile.TemporaryDirectory() as tmp:
+        os.makedirs(os.path.join(tmp, 'nifeos', 'nife'))
+        with open(os.path.join(tmp, 'nifeos', 'nife', 'x.txt'), 'w') as f:
+            f.write(EXAMPLE)
+        found, bad = read_records(tmp)
+        expect('read_records: a misnamed file is one problem', len(bad), 1)
+    if failures:
+        for f in failures:
+            print(f'lane_measures selftest: {f}', file=sys.stderr)
+        return 1
+    print(f'lane_measures selftest: {cases} cases pass')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

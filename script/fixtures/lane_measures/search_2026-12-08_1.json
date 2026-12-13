@@ -1,0 +1,147 @@
+{
+ "rateLimit": {
+  "cost": 11,
+  "remaining": 4000
+ },
+ "search": {
+  "issueCount": 3,
+  "pageInfo": {
+   "hasNextPage": false,
+   "endCursor": "c3"
+  },
+  "nodes": [
+   {
+    "repository": {
+     "nameWithOwner": "nifeos/record"
+    },
+    "number": 30,
+    "title": "lane c",
+    "body": "**Lane:** `lane/c`",
+    "state": "CLOSED",
+    "createdAt": "2026-12-07T20:00:00Z",
+    "mergedAt": null,
+    "closedAt": "2026-12-08T02:00:00Z",
+    "commits": {
+     "nodes": [
+      {
+       "commit": {
+        "oid": "0000000000000000000000000000000000000007",
+        "statusCheckRollup": {
+         "state": "FAILURE"
+        },
+        "checkSuites": {
+         "nodes": [
+          {
+           "conclusion": "FAILURE"
+          }
+         ]
+        }
+       }
+      }
+     ]
+    },
+    "timelineItems": {
+     "nodes": [
+      {
+       "source": {
+        "__typename": "PullRequest",
+        "repository": {
+         "nameWithOwner": "nifeos/record"
+        },
+        "number": 31,
+        "title": "Redo #30",
+        "createdAt": "2026-12-08T05:00:00Z"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "repository": {
+     "nameWithOwner": "nifeos/nife"
+    },
+    "number": 103,
+    "title": "lane d",
+    "body": "**Lane:** `lane/d`",
+    "state": "MERGED",
+    "createdAt": "2026-12-08T00:00:00Z",
+    "mergedAt": "2026-12-08T06:00:00Z",
+    "closedAt": "2026-12-08T06:00:00Z",
+    "commits": {
+     "nodes": [
+      {
+       "commit": {
+        "oid": "0000000000000000000000000000000000000008",
+        "statusCheckRollup": {
+         "state": "FAILURE"
+        },
+        "checkSuites": {
+         "nodes": [
+          {
+           "conclusion": "FAILURE"
+          },
+          {
+           "conclusion": "SUCCESS"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "0000000000000000000000000000000000000009",
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        },
+        "checkSuites": {
+         "nodes": [
+          {
+           "conclusion": "SUCCESS"
+          }
+         ]
+        }
+       }
+      }
+     ]
+    },
+    "timelineItems": {
+     "nodes": []
+    }
+   },
+   {
+    "repository": {
+     "nameWithOwner": "nifeos/agent_workflow"
+    },
+    "number": 51,
+    "title": "Lane record: nifeos/nife#103",
+    "body": "Records a lane for the weekly summary.",
+    "state": "MERGED",
+    "createdAt": "2026-12-08T07:00:00Z",
+    "mergedAt": "2026-12-08T07:10:00Z",
+    "closedAt": "2026-12-08T07:10:00Z",
+    "commits": {
+     "nodes": [
+      {
+       "commit": {
+        "oid": "000000000000000000000000000000000000000a",
+        "statusCheckRollup": {
+         "state": "FAILURE"
+        },
+        "checkSuites": {
+         "nodes": [
+          {
+           "conclusion": "FAILURE"
+          }
+         ]
+        }
+       }
+      }
+     ]
+    },
+    "timelineItems": {
+     "nodes": []
+    }
+   }
+  ]
+ }
+}
