@@ -62,12 +62,13 @@ session.
 - Each serial console the session uses is logged from before its machine powers on until that
   machine is powered off or the run sheet ends the capture, into the session folder the run sheet
   names in the private repository.
-- A console log holds the bytes as the board sent them, unchanged. Its UTC times go beside it, in a
-  timing file that a recorder writes as the bytes arrive (`script -r` on the BSDs and macOS,
-  `script --log-timing` with util-linux), with the log's UTC start time in the session notes. Where
-  the run sheet's own logging tool stamps each line in UTC, that serves instead. Where neither can
-  run, say so to the architect before power-on, and the handoff names the log as one without line
-  times.
+- A console log is never edited or rewritten once written. Its lines get UTC times from a recorder
+  that keeps them as the bytes arrive: the run sheet's own logging tool where it stamps each line
+  in UTC; else, with util-linux, `script --log-out <log> --log-timing <timing file>`, which adds its
+  own first and last lines to the log; else, on macOS, FreeBSD and NetBSD, `script -r <file>`, whose
+  one file holds the bytes with their times and is read back with `script -p`. The log's UTC start
+  time goes in the session notes. Where none of these can run, say so to the architect before
+  power-on, and the handoff names the log as one without line times.
 - The session notes, in the same folder, hold the UTC time of each step and event.
 - Before changing anything, record the as-found state of each machine in the notes: its firmware
   settings, what is plugged in where, and its boot order. What only the architect can see, the
@@ -113,8 +114,9 @@ tried again.
 You do not prepare sessions: a lane builds the images, the scripts and the run sheet before the
 session. Preparation is done when the session's issue says so, the run sheet is committed in the
 private repository, and every image and script it names is on this machine with the checksum it
-gives. A session whose preparation is not done does not start: tell the architect what is missing. You do not edit code, open a
-pull request in a public repository, or change a public repository in any way.
+gives. A session whose preparation is not done does not start: tell the architect what is
+missing. You do not edit code, open a pull request in a public repository, or change a public
+repository in any way.
 
 ## Hard limits
 
