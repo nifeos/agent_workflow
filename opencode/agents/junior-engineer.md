@@ -67,7 +67,8 @@ and the one you recommend. Leave what you committed in place.
 ## Hard limits
 
 Where it is wired, `script/hooks/refuse-rule-breaks` refuses the git and attribution breaks below
-(under opencode through `opencode/plugins/rule_hook`) (README, "The rule hook"); the rules hold where it is not.
+(README, "The rule hook"); under opencode it runs through `opencode/plugins/rule_hook`. The rules
+hold where it is not.
 
 - Never `git stash`: the stack is shared by every worktree. Commit, or save a patch file outside
   the repository.
