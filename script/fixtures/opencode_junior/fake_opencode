@@ -16,6 +16,11 @@ directory when $PWD is unset. Every other command fails.
 When $FAKE_OPENCODE_ORPHAN is set it starts, in its own session,
 `sh -c 'sleep 300 & echo $! > "$FAKE_OPENCODE_PID_FILE"'` instead and waits for that `sh` to exit,
 which leaves the `sleep` an orphan; the pid file names the orphan.
+
+When $FAKE_OPENCODE_ZOMBIE is set it starts, in its own session,
+`sh -c 'sh -c "exit 0" & echo $! > "$FAKE_OPENCODE_PID_FILE"'` and waits for that outer `sh` to
+exit, which leaves the inner `sh` an orphan that has exited; the pid file names it. It then sleeps
+the number of seconds the variable holds and exits 3.
 """
 import json
 import os
@@ -46,6 +51,12 @@ if say is not None:
     print(json.dumps({'type': 'text', 'sessionID': session,
                       'part': {'type': 'text', 'text': say.replace('\\n', '\n')}}), flush=True)
     sys.exit(0)
+zombie = os.environ.get('FAKE_OPENCODE_ZOMBIE')
+if zombie:
+    subprocess.run(['sh', '-c', 'sh -c "exit 0" & echo $! > "$FAKE_OPENCODE_PID_FILE"'],
+                   check=False, start_new_session=True)
+    time.sleep(float(zombie))
+    sys.exit(3)
 if os.environ.get('FAKE_OPENCODE_ORPHAN'):
     subprocess.run(['sh', '-c', 'sleep 300 & echo $! > "$FAKE_OPENCODE_PID_FILE"'], check=False,
                    start_new_session=True)
