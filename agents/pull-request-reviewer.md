@@ -133,6 +133,11 @@ specification names at the base, and the code around it, and check each item:
    surface, a new dependency), a ruling it contradicts.
 7. **Design files.** It names the design files in the tree the change updates (record milestones
    and decisions, a crate's module documentation, README and `BUGS`), and none is missing.
+8. **Size.** Estimate the lines the specification will change, added and removed, and say how you
+   made the estimate. Generated files, lock files, vendored code and falsification patches do not
+   count. Over about 400 changed lines is a Blocking finding unless the specification already
+   splits the work into pull requests that each land on main on their own, or records why it
+   cannot be split. A split that parts a kernel change from its tests and proofs is a finding too.
 
 Each finding says what the junior would have to guess, where in the specification, the evidence
 (a file and line at the base, a ruling, a rule) and the specification text that would settle it.
