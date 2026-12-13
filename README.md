@@ -28,7 +28,8 @@ that an agent sets `model`, and that no Markdown file holds a contraction or an 
 on every pull request, and a pull request merges only when it passes. `script/lint` also runs
 `script/hooks/refuse-rule-breaks --selftest`, `script/lane_measures --selftest`,
 `script/starting_context --selftest`, `script/opencode_junior --selftest`,
-`script/opencode_junior check`, `script/agent_id --selftest` and `script/senior_model --selftest`.
+`script/opencode_junior check`, `script/agent_id --selftest`, `script/senior_model --selftest` and
+`script/stale_lanes --selftest`.
 CI also runs `script/opencode_junior --selftest` on macOS, where a detached junior's double fork,
 `setsid` and lock must behave as on Linux. `script/stranger_run --selftest` checks the stranger
 runner's verdicts without starting a container. A pull request merges with a merge commit whose
@@ -110,6 +111,18 @@ follow-ups and reverts.
 
 The cost is one GraphQL query per 25 pull requests, about 11 points each, and one search per day of
 the range.
+
+## Stalled lanes
+
+`script/stale_lanes` lists the open pull requests in nifeos and partsfoundry whose lane looks
+stalled: the owner line names an owner, neither the head commit nor the body has changed for 20
+minutes (`--minutes N`), no check is running on the head, and there is no merge-queue entry. It
+prints one line each, with the owner, the minutes idle and the last `WAITING` reason, and exits 1
+when it lists any. The shepherd's hourly sweep runs it (`skills/queue/SKILL.md`), and each pull
+request it lists has no mover until someone confirms its owner; a listing alone never releases an
+owner line. Private repositories are left out.
+
+It runs one GraphQL search, about 2 points per 50 pull requests, and changes nothing.
 
 ## Starting context
 
