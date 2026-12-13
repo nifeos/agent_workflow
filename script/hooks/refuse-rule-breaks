@@ -398,6 +398,8 @@ CASES = [
     ("grep -rn 'Claude-Session:' .", None), ("git log --grep=Claude-Session:", None),
     ('gh pr comment 3 --body "the rule bans the \\`Claude-Session:\\` trailer"', None),
     ("git stashed", None), ("ls -la 2>&1 | head", None),
+    ('gh pr comment 3 --body "see \\`claude.ai/code/session_x\\` for the shape"', None),
+    ("gh pr edit 3 --body-file fenced.md", None),
     # extra passes
     ("git push origin x &", None), ("git commit -m 'git commit --amend'", None),
     ("git commit -am x", None), ("git pull --rebase=no", None),
@@ -413,6 +415,7 @@ def selftest():
         "session.txt": f"subject\n\nbody\n\n{SESSION}\n",
         "quoted.md": "The `Claude-Session:` trailer and the `claude.ai/code/session_` link "
                      "are refused.\n",
+        "fenced.md": "Body.\n\n```\nClaude-Session: https://claude.ai/code/session_x\n```\n",
         "sub/msg.txt": f"subject\n\nbody\n\n{SESSION}\n",
     }
     failures = 0
