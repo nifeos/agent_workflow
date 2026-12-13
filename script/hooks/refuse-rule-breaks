@@ -17,6 +17,8 @@
 #   attribution   a Claude-Session trailer, a "Generated with Claude Code" footer or a
 #                 claude.ai/code/session_ link in a commit message, pull request, review, issue or
 #                 comment text. The Co-Authored-By trailer alone passes.
+#   owner         a `git commit` or `git push` in a worktree whose open pull request names
+#                 another owner
 #
 # How matching works. Unlike refuse-ci-polling, which runs anchored regexes over the whole string,
 # this hook splits the command into simple commands and tokenizes each, so a flag is judged only
@@ -29,6 +31,16 @@
 #      token. For git, skip global options and read the subcommand.
 #   4. Judge the arguments up to `--`, rule by rule, first match wins. Long options match by
 #      unambiguous prefix, as git accepts them.
+#
+# Owner check. After the rules above pass, a `git commit` or `git push` is compared with the
+# `**Owner:**` on the first line of its worktree's open pull request (skills/queue/SKILL.md, "The
+# owner line"). The hook knows who is calling from the event: `agent_id` for a subagent, else
+# `session-<session_id>` for a top-level session; a `junior-engineer` works under its senior's
+# ownership. The body is read with one `gh pr list`, cached per worktree and branch for 300
+# seconds; a cached body is used only to allow, so a refusal is always decided on a fresh read.
+# Offline, no pull request, no owner, or no identity: allow. Commands that are neither commit nor
+# push never call git or gh. The command `: lane-owner` does nothing in a shell; the hook answers
+# it with the caller's owner string (`additionalContext`), so an agent can learn its own id.
 #
 # Exit 0 allows (prints nothing); exit 2 refuses with one message on stderr, which Claude Code
 # feeds back to the model. A parse failure, a tool other than Bash or an empty command allows.
@@ -54,12 +66,23 @@
 #   - `gh api` posting a body through stdin from a pipe (not a heredoc in the command) is not read;
 #   - the hook sees only the Bash tool: a commit made by another tool, or a push from a shell
 #     outside Claude Code, is not checked. The rulesets on the server are what catch a force-push
-#     and a deletion there.
+#     and a deletion there;
+#   - a `git push <remote> <other branch>` is checked against the current branch's pull request,
+#     not the pushed one;
+#   - `cd` inside a subshell or a quoted script is not followed;
+#   - a quoted `-C` path is read as `_q_` and the event's `cwd` is used;
+#   - an owner taken in the last 300 seconds may be missed for that long by a cached allow;
+#   - opencode runs no Claude Code hook; a repository's own git hooks, comparing the owner line
+#     with `git config lane.owner`, are what cover it (skills/queue/SKILL.md, "The owner line").
+import hashlib
 import json
 import os
 import re
+import socket
+import subprocess
 import sys
 import tempfile
+import time
 
 SEE = "(nifeos/agent_workflow agents/*.md, Hard limits)"
 
@@ -103,6 +126,13 @@ RULES = {
         "delete those lines; keep the `Co-Authored-By` trailer as the last line of a commit "
         "message, and nothing on a pull request, review, issue or comment"),
 }
+
+HARNESS = "claude-code"
+CACHE_SECONDS = 300
+OWNER_LINE = re.compile(r"\*\*Owner:\*\*\s*`?([^`\s]+)`?")
+_OWNER_FORM = re.compile(r"^([^@/\s]+)@([^/\s]+)/(\S+)$")
+_COMMIT_PUSH = re.compile(r"\bgit\b[^;&|\n]*\b(?:commit|push)\b")
+_CD = re.compile(r"(?:^|[;&|(\n]\s*)cd\s+(?:'([^']*)'|\"([^\"]*)\"|([^\s;&|()]+))")
 
 _HEREDOC = re.compile(
     r"<<-?\s*(?P<q>['\"]?)(?P<tag>[A-Za-z_][A-Za-z0-9_]*)(?P=q)[^\n]*\n"
@@ -330,6 +360,174 @@ def refusal(command, cwd):
     return None
 
 
+def local_host():
+    return socket.gethostname().split(".")[0].lower()
+
+
+def identity(event):
+    """(agent, junior): who is calling, from the hook event."""
+    agent_id, session_id = event.get("agent_id"), event.get("session_id")
+    if isinstance(agent_id, str) and agent_id:
+        agent = agent_id
+    elif isinstance(session_id, str) and session_id:
+        agent = "session-" + session_id
+    else:
+        agent = None
+    return agent, event.get("agent_type") == "junior-engineer"
+
+
+def parse_owner(body):
+    """(harness, host, agent) from the first line of a pull request body, or None."""
+    first = body.split("\n", 1)[0] if isinstance(body, str) else ""
+    m = OWNER_LINE.search(first)
+    if not m or m.group(1) == "none":
+        return None
+    parts = _OWNER_FORM.match(m.group(1))
+    return parts.groups() if parts else None
+
+
+def owner_dir(command, cwd, cdirs):
+    """The directory a git commit or push in `command` runs in."""
+    if cdirs:
+        path = cdirs[-1]
+    else:
+        path = None
+        hit = _COMMIT_PUSH.search(command)
+        limit = hit.start() if hit else len(command)
+        for m in _CD.finditer(command):
+            if m.start() < limit:
+                path = next(g for g in m.groups() if g is not None)
+    if not path or path == "_q_":
+        return cwd
+    return os.path.join(cwd, os.path.expanduser(os.path.expandvars(path)))
+
+
+def _git_out(directory, args, run):
+    done = run(["git", "-C", directory] + args, capture_output=True, text=True, timeout=2)
+    if done.returncode != 0:
+        raise OSError("git failed")
+    return done.stdout.strip()
+
+
+def pr_body(directory, run=subprocess.run):
+    """The open pull request's body for the branch checked out in `directory`.
+
+    The body, "" when the branch has no open pull request, None when it cannot be read."""
+    try:
+        _git_out(directory, ["rev-parse", "--show-toplevel"], run)
+        branch = _git_out(directory, ["rev-parse", "--abbrev-ref", "HEAD"], run)
+        if not branch or branch == "HEAD":
+            return None
+        done = run(["gh", "pr", "list", "--head", branch, "--state", "open", "--json", "body",
+                    "--limit", "1"], capture_output=True, text=True, timeout=3, cwd=directory)
+        if done.returncode != 0:
+            return None
+        items = json.loads(done.stdout)
+        if not isinstance(items, list):
+            return None
+        if not items:
+            return ""
+        body = items[0].get("body") if isinstance(items[0], dict) else None
+        return body if isinstance(body, str) else None
+    except (OSError, ValueError, subprocess.SubprocessError, AttributeError):
+        return None
+
+
+def owner_cache_dir():
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    return os.path.join(base, "agent_workflow", "lane-owner")
+
+
+def _cache_path(directory, cache_dir):
+    try:
+        top = _git_out(directory, ["rev-parse", "--show-toplevel"], subprocess.run)
+        branch = _git_out(directory, ["rev-parse", "--abbrev-ref", "HEAD"], subprocess.run)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        top, branch = directory, ""
+    key = hashlib.sha256((top + "\0" + branch).encode("utf-8")).hexdigest()
+    return os.path.join(cache_dir, key + ".json")
+
+
+def _cache_read(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return float(data["at"]), data["body"] if isinstance(data["body"], str) else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None, None
+
+
+def _cache_write(path, body, now):
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"at": now, "body": body}, f)
+    except OSError:
+        pass
+
+
+def _clash(body, ours, junior, host):
+    """The owner string that bars us, or None."""
+    owner = parse_owner(body)
+    if owner is None:
+        return None
+    harness, owner_host, agent = owner
+    if harness != HARNESS or owner_host != host:
+        return "%s@%s/%s" % owner
+    if junior or agent == ours:
+        return None
+    return "%s@%s/%s" % owner
+
+
+def owner_refusal(command, cwd, event, host, lookup, cache_dir=None, now=None):
+    """The refusal message when a commit or push here belongs to another owner, else None."""
+    for tokens in simple_commands(command):
+        program, rest = program_of(tokens)
+        if program != "git":
+            continue
+        sub, _, _, cdirs = parse_git(rest)
+        if sub not in ("commit", "push"):
+            continue
+        ours, junior = identity(event)
+        if ours is None:
+            return None
+        directory = owner_dir(command, cwd, cdirs)
+        cache_dir = cache_dir or owner_cache_dir()
+        now = time.time() if now is None else now
+        path = _cache_path(directory, cache_dir)
+        at, cached = _cache_read(path)
+        if (cached is not None and now - at < CACHE_SECONDS
+                and _clash(cached, ours, junior, host) is None):
+            return None
+        body = lookup(directory)
+        if body is None:
+            return None
+        _cache_write(path, body, now)
+        clash = _clash(body, ours, junior, host)
+        if clash is None:
+            return None
+        return (f"refuse-rule-breaks [owner]: this worktree's pull request is owned by {clash}, "
+                f"not by {HARNESS}@{host}/{ours}. Why: two agents committing to one lane write "
+                "competing commits (nifeos/nife#4851). Instead: stop and report the owner line; "
+                "the maintainer or the shepherd releases a lane (skills/queue, \"The owner "
+                f"line\"). {SEE}")
+    return None
+
+
+def lane_owner_answer(command, host, event):
+    """The hook output for `: lane-owner`, or None when `command` does not ask it."""
+    if not any(t == [":", "lane-owner"] for t in simple_commands(command)):
+        return None
+    agent, _ = identity(event)
+    if agent is None:
+        who = "The hook sees no agent or session id, so it cannot tell your lane owner string."
+    else:
+        who = (f"Your lane owner string is {HARNESS}@{host}/{agent}. Write it on the pull "
+               "request's **Lane:** line as skills/queue says, and set git config --worktree "
+               "lane.owner to it.")
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": who}}
+
+
 HEREDOC_MSG = "git commit -m \"$(cat <<'EOF'\nsubject\n\n{}\nEOF\n)\""
 TRAILER = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 SESSION = "Claude-Session: https://claude.ai/code/session_x"
@@ -407,6 +605,111 @@ CASES = [
 ]
 
 
+OWNER = "claude-code@example-host/"
+COMMIT = "git commit -m x"
+# (command, event, body the fake lookup returns, expected rule id, expected lookups)
+OWNER_CASES = [
+    (COMMIT, {"agent_id": "a1"}, f"**Lane:** `b` - **Owner:** `{OWNER}a1` since t", None, 1),
+    (COMMIT, {"agent_id": "a1"}, f"**Lane:** `b` - **Owner:** `{OWNER}a2` since t", "owner", 1),
+    ("git push", {"agent_id": "a1"}, f"**Owner:** `{OWNER}a2`", "owner", 1),
+    ("git -C /w commit -m x", {"agent_id": "a1"}, f"**Owner:** `{OWNER}a2`", "owner", 1),
+    ("cd /w && git commit -m x", {"agent_id": "a1"}, f"**Owner:** `{OWNER}a2`", "owner", 1),
+    (COMMIT, {"agent_id": "a1"}, "**Lane:** `b` \u00b7 **Owner:** `none` since t", None, 1),
+    (COMMIT, {"agent_id": "a1"}, "**Lane:** `b`", None, 1),
+    (COMMIT, {"agent_id": "a1"}, "", None, 1),
+    (COMMIT, {"agent_id": "a1"}, None, None, 1),
+    (COMMIT, {"agent_id": "a1"}, "# Title\n**Owner:** `claude-code@example-host/a2`", None, 1),
+    (COMMIT, {"agent_id": "a1"}, "**Owner:** `opencode@example-host/a1`", "owner", 1),
+    (COMMIT, {"agent_id": "a1"}, "**Owner:** `claude-code@other-host/a1`", "owner", 1),
+    (COMMIT, {"agent_id": "j1", "agent_type": "junior-engineer"}, f"**Owner:** `{OWNER}a1`",
+     None, 1),
+    (COMMIT, {"agent_id": "j1", "agent_type": "junior-engineer"},
+     "**Owner:** `claude-code@other-host/a1`", "owner", 1),
+    (COMMIT, {"session_id": "s1"}, f"**Owner:** `{OWNER}session-s1`", None, 1),
+    (COMMIT, {"session_id": "s1"}, f"**Owner:** `{OWNER}a1`", "owner", 1),
+    (COMMIT, {}, f"**Owner:** `{OWNER}a1`", None, 0),
+    ("git status", {"agent_id": "a1"}, f"**Owner:** `{OWNER}a2`", None, 0),
+    ("git log", {"agent_id": "a1"}, f"**Owner:** `{OWNER}a2`", None, 0),
+    ("git merge origin/main", {"agent_id": "a1"}, f"**Owner:** `{OWNER}a2`", None, 0),
+    ("echo git commit", {"agent_id": "a1"}, f"**Owner:** `{OWNER}a2`", None, 0),
+]
+
+
+def owner_selftest():
+    """(cases run, failures) for the owner check."""
+    run = failures = 0
+
+    def check(label, got, want):
+        nonlocal run, failures
+        run += 1
+        if got != want:
+            print(f"{label}: expected {want!r}, got {got!r}", file=sys.stderr)
+            failures += 1
+
+    def fake(body, seen):
+        def lookup(directory):
+            seen.append(directory)
+            return body
+        return lookup
+
+    with tempfile.TemporaryDirectory() as tmp:
+        for n, (command, event, body, want, lookups) in enumerate(OWNER_CASES):
+            seen = []
+            cache = os.path.join(tmp, f"c{n}")
+            msg = owner_refusal(command, "/cwd", event, "example-host", fake(body, seen),
+                                cache, 1000.0)
+            check(f"owner {command!r} {event}", "owner" if msg else None, want)
+            check(f"owner lookups {command!r} {event}", len(seen), lookups)
+            if command.startswith(("git -C /w", "cd /w")):
+                check(f"owner directory {command!r}", seen, ["/w"])
+        mine = f"**Owner:** `{OWNER}a1`"
+        theirs = f"**Owner:** `{OWNER}a2`"
+        event = {"agent_id": "a1"}
+        # two commits within the cache window: one lookup
+        seen, cache = [], os.path.join(tmp, "window")
+        first = owner_refusal(COMMIT, "/cwd", event, "example-host", fake(mine, seen), cache,
+                              1000.0)
+        second = owner_refusal(COMMIT, "/cwd", event, "example-host", fake(mine, seen), cache,
+                               1100.0)
+        check("two commits allowed", (first, second), (None, None))
+        check("two commits, lookups", len(seen), 1)
+        # a cached refusal is never trusted: the fresh read decides
+        seen, cache = [], os.path.join(tmp, "stale-owner")
+        path = _cache_path("/cwd", cache)
+        _cache_write(path, theirs, 1000.0)
+        got = owner_refusal(COMMIT, "/cwd", event, "example-host", fake(mine, seen), cache,
+                            1010.0)
+        check("cached refusal, fresh allow", got, None)
+        check("cached refusal, lookups", len(seen), 1)
+        # an old cache is read again
+        seen, cache = [], os.path.join(tmp, "old")
+        _cache_write(_cache_path("/cwd", cache), mine, 1000.0)
+        owner_refusal(COMMIT, "/cwd", event, "example-host", fake(mine, seen), cache,
+                      1000.0 + CACHE_SECONDS + 1)
+        check("old cache, lookups", len(seen), 1)
+        # the cache is rewritten by a fresh read
+        at, body = _cache_read(_cache_path("/cwd", cache))
+        check("cache rewritten", (at, body), (1000.0 + CACHE_SECONDS + 1, mine))
+
+    answer = lane_owner_answer(": lane-owner", "example-host", {"agent_id": "a1"})
+    text = answer["hookSpecificOutput"]["additionalContext"] if answer else ""
+    check(": lane-owner names the owner", "claude-code@example-host/a1" in text, True)
+    check("other commands are not answered", lane_owner_answer("git status", "h", {}), None)
+
+    def raising(*args, **kwargs):
+        raise subprocess.TimeoutExpired("gh", 3)
+
+    def failing(*args, **kwargs):
+        return subprocess.CompletedProcess(args[0], 1, "", "")
+
+    def bad_json(*args, **kwargs):
+        return subprocess.CompletedProcess(args[0], 0, "not json", "")
+
+    for label, fake_run in (("timeout", raising), ("non-zero", failing), ("bad json", bad_json)):
+        check(f"pr_body {label}", pr_body("/w", fake_run), None)
+    return run, failures
+
+
 def selftest():
     fixtures = {
         "clean.md": f"Body.\n\n{TRAILER}\n",
@@ -431,11 +734,13 @@ def selftest():
             if got != want:
                 print(f"{command!r}: expected {want}, got {got}", file=sys.stderr)
                 failures += 1
+    owner_run, owner_failures = owner_selftest()
+    total, failures = len(CASES) + owner_run, failures + owner_failures
     if failures:
-        print(f"refuse-rule-breaks --selftest: {failures} of {len(CASES)} cases failed",
+        print(f"refuse-rule-breaks --selftest: {failures} of {total} cases failed",
               file=sys.stderr)
         return 1
-    print(f"refuse-rule-breaks --selftest: {len(CASES)} cases passed")
+    print(f"refuse-rule-breaks --selftest: {total} cases passed")
     return 0
 
 
@@ -453,9 +758,19 @@ def main():
     if not isinstance(command, str) or not command:
         return
     cwd = event.get("cwd")
-    hit = refusal(command, cwd if isinstance(cwd, str) else os.getcwd())
+    cwd = cwd if isinstance(cwd, str) else os.getcwd()
+    hit = refusal(command, cwd)
     if hit:
         print(hit[1], file=sys.stderr)
+        sys.exit(2)
+    host = local_host()
+    answer = lane_owner_answer(command, host, event)
+    if answer:
+        print(json.dumps(answer))
+        return
+    msg = owner_refusal(command, cwd, event, host, pr_body)
+    if msg:
+        print(msg, file=sys.stderr)
         sys.exit(2)
 
 

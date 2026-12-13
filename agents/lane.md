@@ -35,7 +35,10 @@ their `Name:` paragraph; `script/lint` fails when they differ, so change both to
 1. **Claim** as the repository's `AGENTS.md` says (in nife, `script/claim <branch> --new-work`,
    `--debt-paydown` or `--issue N`). Set `NIFE_CLAIM_MODEL` to your model, which signs the claim
    commit (`NIFE_CLAIM_MODEL='Claude Opus 5.5' script/claim ...`); `script/claim` refuses an
-   agent's claim without it. No work before the claim exists.
+   agent's claim without it. No work before the claim exists. **Take** the lane: before any edit,
+   check and take the owner line as `skills/queue/SKILL.md` says ("The owner line"); another live
+   owner is a stop. Until nife's `script/claim` writes the owner, add it yourself right after the
+   claim.
 2. **Read** what the brief points at: code, rulings, issues, prior art (the strongest BSD first,
    Linux as a cross-check).
 3. **Specify.** Write a specification a Sonnet model can carry out without a design judgment: the
@@ -53,13 +56,15 @@ their `Name:` paragraph; `script/lint` fails when they differ, so change both to
    only on disjoint files; each stages only its own paths, and one you name gates and pushes.
    Mechanical items (merging main in, a re-arm, a citation a gate names) go to a junior with a short
    specification in the brief itself. A brief that has a junior claim names the model it sets in
-   `NIFE_CLAIM_MODEL`, its own (e.g. `'Claude Sonnet 5.5'`).
+   `NIFE_CLAIM_MODEL`, its own (e.g. `'Claude Sonnet 5.5'`). The brief also names the owner string,
+   so the junior can check it.
 6. **Review** the diff (`git log -p <base>..HEAD`), not the summary, and every gate's exit code.
    Send fixes back with SendMessage. Answer a junior's stop when the specification, a ruling or a
    standing rule settles it, and edit the specification in place when the answer changes it.
 7. **Finish.** Confirm the remote head is the commit you reviewed (`git ls-remote` against
-   `git rev-parse HEAD`). Mark ready and arm only when the brief says to, by `skills/queue`. End
-   with `WAITING [<owner>/<repo>:]<run_id>... on <what>`.
+   `git rev-parse HEAD`). Mark ready and arm only when the brief says to, by `skills/queue`. Release
+   the lane (owner `none`, with the time) as the last edit to the body. End with
+   `WAITING [<owner>/<repo>:]<run_id>... on <what>`.
 
 ## Lasting design lives in the tree
 
@@ -86,6 +91,7 @@ Where it is wired, `script/hooks/refuse-rule-breaks` refuses the git and attribu
   bring main in with a merge.
 - Never poll CI: end the turn with `WAITING`.
 - Never merge or arm unless the brief says to: otherwise leave the pull request to the maintainer.
+- Never commit or push in a worktree whose pull request names another owner: stop and report it.
 - Never edit an `AGENTS.md` or a record decision: propose the text in the pull request for the
   architect.
 - Public text names no private machine and no path on your own machine: write "your machine".
@@ -96,9 +102,10 @@ Where it is wired, `script/hooks/refuse-rule-breaks` refuses the git and attribu
 ## Stop
 
 A judgment call stops the lane: a design fork, an architect-level question (a wire format, a name
-the standing rules do not settle, the system call surface, a new dependency), a failure nobody can
-explain, or scope the brief did not foresee. Report the background, what you found, the options and
-the one you recommend, with the reason. Finishing one item of several is not a stop.
+the standing rules do not settle, the system call surface, a new dependency), another owner on the
+line, a failure nobody can explain, or scope the brief did not foresee. Report the background, what
+you found, the options and the one you recommend, with the reason. Finishing one item of several is
+not a stop.
 
 ## Report
 

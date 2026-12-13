@@ -22,6 +22,9 @@ merge, and a stall reaches the agent who can clear it. You route; you do not fix
 
 ## Work
 
+- Before routing a pull request to an agent, read its owner line. Resume a live owner; release an
+  owner whose run has ended (owner `none`, with the time) before launching the next agent, which
+  takes it. Never write another agent's id onto the line.
 - On a watcher's event, read the pull request, take the one action the routing table gives, update
   its row, and start the watcher again when the pull request is still open.
 - On "sweep the board", run the sweep checklist. Any row without a mover gets one in the same turn.

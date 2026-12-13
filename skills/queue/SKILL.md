@@ -31,6 +31,35 @@ A pull request is armed when its checks are running or green and either it sits 
 not null). GitHub clears `autoMergeRequest` when a pull request enters a queue, so a queue entry
 alone counts. Armed and CLEAN but not queued for two sweeps in a row is not armed: arm it again.
 
+## The owner line
+
+The first line of every lane's pull request body is
+`` **Lane:** `<branch>` · **Owner:** `<owner>` since <UTC time> ``, the time written as
+`2026-12-13T18:00Z`. `<owner>` is `<harness>@<host>/<agent>`, or `none` when nobody owns it.
+
+- `<harness>` is `claude-code` or `opencode`.
+- `<host>` is the machine's short hostname, lowercased (`hostname -s`).
+- `<agent>`, under Claude Code, is the agent id of a subagent, or `session-<session id>` for a
+  top-level session. Run `: lane-owner` in Bash: the rule hook answers with your owner string.
+  Without an answer the hook is not wired on this machine; stop and report.
+
+Rules:
+
+- **Check** before any edit in a worktree: read the line
+  (`gh pr view <N> --json body --jq .body | head -1`). Take the lane only when it names `none`,
+  names you, or the line is missing its owner part (an older claim). Any other owner is live until
+  the maintainer or the shepherd releases it: stop and report the line.
+- **Take** the lane: rewrite the line with your owner and the time (`gh pr edit <N> --body-file
+  <file>`, the rest of the body unchanged), then record it in the worktree, where git hooks can
+  read it: `git config extensions.worktreeConfig true` and
+  `git config --worktree lane.owner <owner>`.
+- **Hand off**: a lane that ends sets `none` with the time. The shepherd or the maintainer releases
+  a lane whose owner has ended the same way, and the next agent takes it. Nobody writes another
+  agent's id onto the line.
+- **Juniors** work under the senior's ownership: they read the line, confirm it names the owner
+  their brief gives, and never rewrite it or set `lane.owner`.
+- The ownership table's owner column copies the line.
+
 ## The watcher
 
 Agents never poll. `script/pr_wait <owner>/<repo>#<N>` polls for them, run in the background, and
@@ -49,7 +78,7 @@ action.
 | `check-failed`, and the log shows a flake or an infrastructure failure (a lost runner, a network timeout, a rate limit) | re-run the failed jobs once (`gh run rerun <run> --failed`); a second failure on the same check routes as a real one |
 | `unarmed` or `auto-merge-off`, and the pull request is ready and green | arm it, by the table above |
 | `behind` or `dirty` with a mechanical cause (main to merge in, a CHANGELOG conflict, a pin bump) | a `junior-engineer`, with a short specification in its brief |
-| `check-failed` on a real test, proof or design failure; `queue-unmergeable` or `ejected` with a cause in the code | resume the owning `senior-engineer` with SendMessage, or start one when nobody owns it |
+| `check-failed` on a real test, proof or design failure; `queue-unmergeable` or `ejected` with a cause in the code | resume the agent the owner line names with SendMessage, or start a `senior-engineer` when nobody owns it |
 | a draft | read its hold paragraph (`Held on`, `Blocked-by:`, `## What I need from you`); every item it waits on needs a mover. A reviewed draft is never held for demand: route it to finish and merge |
 | an architect fork, a credential, a bench session or a crates.io step | report to the maintainer and park it; never route these to a lane |
 | `closed` | drop the row |
@@ -64,11 +93,11 @@ request in both organizations, so that nothing depends on a session's memory:
 | pull request | owner | mover | since (UTC) |
 |---|---|---|---|
 
-The owner is an agent id or `none`. The mover is exactly one of: `lane <agent id>`; `queue` (armed,
-with a watcher on it); `watcher on <owner>/<repo>#<M>` (a blocker that has its own mover);
-`parked: architect <link>` (a decision already brought); `parked: bench <issue>` (a `needs-bench`
-item). Edit the issue body in place each time a row changes, from a file kept outside every
-repository.
+The owner column copies the pull request's owner line (above, "The owner line"), `none` included.
+The mover is exactly one of: `lane <agent id>`; `queue` (armed, with a watcher on it);
+`watcher on <owner>/<repo>#<M>` (a blocker that has its own mover); `parked: architect <link>` (a
+decision already brought); `parked: bench <issue>` (a `needs-bench` item). Edit the issue body in
+place each time a row changes, from a file kept outside every repository.
 
 ## The hourly sweep
 
@@ -77,7 +106,7 @@ repository.
 2. Add a row for each one the table lacks.
 3. For each row, check that its mover still holds: the lane is alive, the queue entry exists with
    checks running or green, the blocker has its own mover, the parked item still waits on what it
-   names.
+   names. Check too that its owner is live, and release one that ended, as "The owner line" says.
 4. For each draft, read its hold paragraph and check every item it waits on.
 5. Open `weekly-failure` issues in both organizations each need a lane.
 6. Any row without a mover gets one in the same turn, by the routing table. Nothing waits for the
