@@ -21,11 +21,11 @@ For every Markdown file in the tree (fenced code blocks and inline code skipped)
 - no contraction ("don't", "it's", "won't" and the rest); the house rule is to spell them out;
 - no em dash.
 
-- `script/hooks/refuse-rule-breaks`, when present, is executable and passes its own `--selftest`
-  (`script/lint --selftest` tests the checker only and does not run it).
-
 Possessives ("the lane's branch") are not contractions and pass. `it's` always fails, because the
 possessive is `its`.
+
+When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass its own `--selftest`;
+`script/lint --selftest` tests the checker only and does not run it.
 
 BUGS. The frontmatter parser reads the subset of YAML these files use, not YAML; a definition that
 needs more should extend it, and the self-test with it. A contraction inside a quoted command name
