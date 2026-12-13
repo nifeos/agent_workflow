@@ -1,0 +1,576 @@
+#!/usr/bin/env python3
+"""Run a junior engineer on opencode, and say what it did.
+
+    script/opencode_junior start <worktree> <brief-file> [--model PROVIDER/MODEL] [--title TITLE]
+                                 [--timeout SECONDS]
+    script/opencode_junior continue <worktree> <session> <message-file> [--model PROVIDER/MODEL]
+                                 [--timeout SECONDS]
+    script/opencode_junior agent
+    script/opencode_junior check
+    script/opencode_junior --selftest
+
+A senior engineer runs `start` as a background command and is notified when it exits; the output
+names the session, the exit code, the log, the tokens, the cost and the junior's last message (its
+report). `continue` sends the same junior another message, as SendMessage continues a Claude Code
+agent. Nothing in the machine's global opencode configuration changes: the launcher runs opencode
+with `OPENCODE_CONFIG_DIR` at this repository's `opencode/`, which holds the model pin, the
+`junior-engineer` agent and the `rule_hook` plugin.
+
+The opencode binary is `$OPENCODE_BIN` when set, else `opencode` on `PATH`, else
+`~/.opencode/bin/opencode`; none found is exit 1 with `opencode_junior: opencode not found`.
+
+`start` runs, in the worktree, with stdin from /dev/null:
+`opencode run --standalone --agent junior-engineer --format json --title <title> [--model <m>]
+<brief text>`. The title defaults to `junior <basename of worktree>`; with a title, opencode calls
+no title model. `--model` is passed only when given; the default is the agent's `model:`
+(`openrouter/deepseek/deepseek-v4.1-flash`). It never passes `--auto`: the agent's permissions deny
+every tool they do not allow, so nothing asks.
+
+`continue` first runs `opencode session export <session>` in the worktree and refuses, with
+`opencode_junior: no session <session> in <worktree>`, unless that exits 0 with JSON whose `info.id`
+is the session and whose `info.location.directory` is the worktree (both by realpath); opencode's
+`--session` would otherwise start a new junior with no brief. Then it runs the same command as
+`start` with `--session <session>` and the message text, and no `--title`.
+
+Both write opencode's stdout to `<cache>/agent_workflow/opencode/<UTC yyyymmddThhmmssZ>-<pid>.jsonl`
+and its stderr to the same path with `.err` (`<cache>` is `$XDG_CACHE_HOME` or `~/.cache`). Both
+kill the process group and record `exit timeout` after `--timeout` seconds (default 7200). Then
+they print, to stdout:
+
+    session <id>
+    exit <opencode exit code, or timeout>
+    log <the .jsonl path>
+    tokens input=<n> output=<n> reasoning=<n> cache_read=<n> cache_write=<n>
+    cost <info.cost as opencode prints it>
+    error <type>: <message>      (one per error event)
+
+    <the junior's last message>
+
+`<id>` is the `sessionID` of the first event that has one. With none, only the `exit` and `log`
+lines and the last 20 lines of the `.err` file are printed, and the exit is 1. `tokens` and `cost`
+come from `opencode session export <id>` (no `--standalone`; it reads the store a standalone run
+wrote); when export fails both read `unknown`. The last message is `part.text` of the last event of
+type `text`. The exit is opencode's, or 1 on timeout.
+
+`agent` writes `opencode/agents/junior-engineer.md` from `agents/junior-engineer.md`: the source's
+`description`, opencode's frontmatter (mode, model, an ordered permissions list whose first rule
+denies everything and whose later rules allow read, glob, grep, edit, shell, external_directory,
+skill and webfetch), a comment saying the file is generated, a blank line, and the source's body
+byte for byte from its first non-blank line after the frontmatter.
+
+`check` exits 1 with one line per problem when the generated agent is not what `agent` would write,
+or when `opencode/opencode.json` does not pin the default model to exactly one provider with
+`allow_fallbacks` false; else it prints `opencode_junior: clean`. It needs no network and no opencode.
+
+`--selftest` runs the summary over a recorded stream and export in
+`script/fixtures/opencode_junior/`, the summary of a stream with no session id and of one with
+`error` events, `agent` over a fixture source, and `check` on a stale agent and an unpinned
+configuration, and prints `opencode_junior selftest: <n> cases pass`. No network and no opencode.
+
+Exit 0 on success. Exit 1 on bad usage or any failure.
+
+Name: provisional, minted 2026-12-13 (UTC) in nifeos/agent_workflow#37.
+
+BUGS. `opencode run` with stdin left open hangs at start with no output, so the launcher gives it
+/dev/null. `--model` other than the default runs without a pinned provider unless
+`opencode/opencode.json` pins it. `continue` does not check that the session belongs to that
+worktree beyond the export's directory. The last message is the last text event, so a junior that
+ends on a tool error reports its previous text. The brief or message is one command-line argument,
+so the operating system's limit on one argument bounds its size.
+"""
+
+import contextlib
+import datetime
+import io
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CONFIG_DIR = os.path.join(ROOT, 'opencode')
+SOURCE = os.path.join(ROOT, 'agents', 'junior-engineer.md')
+TARGET = os.path.join(CONFIG_DIR, 'agents', 'junior-engineer.md')
+FIXTURES = os.path.join(ROOT, 'script', 'fixtures', 'opencode_junior')
+DEFAULT_MODEL = 'openrouter/deepseek/deepseek-v4.1-flash'
+AGENT = 'junior-engineer'
+DEFAULT_TIMEOUT = 7200
+
+GENERATED = ('<!-- Generated from agents/junior-engineer.md by script/opencode_junior agent. '
+             'Edit that file, then run it again. -->')
+PERMISSIONS = ('read', 'glob', 'grep', 'edit', 'shell', 'external_directory', 'skill', 'webfetch')
+
+
+class Failure(Exception):
+    pass
+
+
+# ---- the agent ---------------------------------------------------------------------------------
+
+def split_source(text):
+    """`(description_lines, body)` of an agent definition."""
+    lines = text.split('\n')
+    if not lines or lines[0] != '---':
+        raise Failure('the source has no frontmatter')
+    try:
+        end = lines.index('---', 1)
+    except ValueError:
+        raise Failure('the source frontmatter does not end')
+    front = lines[1:end]
+    if 'description: >-' not in front:
+        raise Failure('the source has no `description: >-` block')
+    i = front.index('description: >-') + 1
+    description = []
+    while i < len(front) and front[i].startswith('  '):
+        description.append(front[i])
+        i += 1
+    rest = lines[end + 1:]
+    while rest and rest[0].strip() == '':
+        rest = rest[1:]
+    return description, '\n'.join(rest)
+
+
+def agent_text(source_text):
+    description, body = split_source(source_text)
+    out = ['---', 'description: >-', *description, 'mode: primary', f'model: {DEFAULT_MODEL}',
+           'permissions:', '  - { action: "*", resource: "*", effect: deny }']
+    out += [f'  - {{ action: {a}, resource: "*", effect: allow }}' for a in PERMISSIONS]
+    out += ['---', GENERATED, '']
+    return '\n'.join(out) + '\n' + body
+
+
+def check_problems(source, target, config):
+    problems = []
+    try:
+        with open(source, encoding='utf-8') as f:
+            want = agent_text(f.read())
+    except (OSError, Failure) as err:
+        return [f'opencode_junior: cannot read {source}: {err}']
+    try:
+        with open(target, encoding='utf-8') as f:
+            have = f.read()
+    except OSError:
+        have = None
+    if have != want:
+        problems.append('opencode_junior: opencode/agents/junior-engineer.md is stale; '
+                        'run script/opencode_junior agent')
+    provider, _, model = DEFAULT_MODEL.partition('/')
+    try:
+        with open(config, encoding='utf-8') as f:
+            body = json.load(f)['providers'][provider]['models'][model]['body']['provider']
+        order = body['order']
+        pinned = (isinstance(order, list) and len(order) == 1 and isinstance(order[0], str)
+                  and order[0] != '' and body['allow_fallbacks'] is False)
+    except (OSError, ValueError, KeyError, TypeError):
+        pinned = False
+    if not pinned:
+        problems.append(f'opencode_junior: opencode/opencode.json does not pin {DEFAULT_MODEL} to '
+                        'one provider with allow_fallbacks false')
+    return problems
+
+
+# ---- the summary -------------------------------------------------------------------------------
+
+def read_events(path):
+    events = []
+    try:
+        with open(path, encoding='utf-8', errors='replace') as f:
+            for line in f:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(event, dict):
+                    events.append(event)
+    except OSError:
+        pass
+    return events
+
+
+def parse_export(text):
+    """`info` of an export, or None."""
+    try:
+        data = json.loads(text, parse_float=str)
+    except ValueError:
+        start = text.find('{')
+        if start < 0:
+            return None
+        try:
+            data = json.loads(text[start:], parse_float=str)
+        except ValueError:
+            return None
+    info = data.get('info') if isinstance(data, dict) else None
+    return info if isinstance(info, dict) else None
+
+
+def tail(path, n=20):
+    try:
+        with open(path, encoding='utf-8', errors='replace') as f:
+            return f.read().splitlines()[-n:]
+    except OSError:
+        return []
+
+
+def summary(events, code, log_path, info, err_path):
+    """`(text, exit)` for a finished run; `code` is opencode's exit code or 'timeout'."""
+    exit_code = 1 if code == 'timeout' else code
+    session = next((e['sessionID'] for e in events
+                    if isinstance(e.get('sessionID'), str) and e['sessionID']), None)
+    if session is None:
+        lines = [f'exit {code}', f'log {log_path}', *tail(err_path)]
+        return '\n'.join(lines) + '\n', 1
+    lines = [f'session {session}', f'exit {code}', f'log {log_path}']
+    tokens = info.get('tokens') if info else None
+    cost = info.get('cost') if info else None
+    try:
+        cache = tokens['cache']
+        lines.append('tokens input={} output={} reasoning={} cache_read={} cache_write={}'.format(
+            tokens['input'], tokens['output'], tokens['reasoning'], cache['read'], cache['write']))
+        lines.append(f'cost {cost}' if cost is not None else 'cost unknown')
+    except (KeyError, TypeError):
+        lines += ['tokens unknown', f'cost {cost}' if cost is not None else 'cost unknown']
+    for e in events:
+        if e.get('type') != 'error':
+            continue
+        err = e.get('error')
+        kind = err.get('type') if isinstance(err, dict) else None
+        message = err.get('message') if isinstance(err, dict) else None
+        if not isinstance(kind, str):
+            kind = 'error'
+        if not isinstance(message, str):
+            message = json.dumps(err, separators=(',', ':'))
+        lines.append(f'error {kind}: {message}')
+    last = ''
+    for e in events:
+        part = e.get('part')
+        if e.get('type') == 'text' and isinstance(part, dict) and isinstance(part.get('text'), str):
+            last = part['text']
+    text = '\n'.join(lines) + '\n\n' + (last + '\n' if last else '')
+    return text, exit_code
+
+
+# ---- running opencode --------------------------------------------------------------------------
+
+def find_binary():
+    env = os.environ.get('OPENCODE_BIN')
+    if env:
+        return env
+    found = shutil.which('opencode')
+    if found:
+        return found
+    home = os.path.expanduser('~/.opencode/bin/opencode')
+    if os.access(home, os.X_OK):
+        return home
+    raise Failure('opencode not found')
+
+
+def opencode_env():
+    env = dict(os.environ)
+    env['OPENCODE_CONFIG_DIR'] = CONFIG_DIR
+    return env
+
+
+def export_session(binary, session, cwd):
+    """The `info` of the session's export, or None when export fails."""
+    try:
+        r = subprocess.run([binary, 'session', 'export', session], cwd=cwd, env=opencode_env(),
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    return parse_export(r.stdout)
+
+
+def log_paths():
+    base = os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache')
+    directory = os.path.join(base, 'agent_workflow', 'opencode')
+    os.makedirs(directory, exist_ok=True)
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    log = os.path.join(directory, f'{stamp}-{os.getpid()}.jsonl')
+    return log, log[:-len('.jsonl')] + '.err'
+
+
+def run_junior(binary, worktree, args, timeout):
+    log, err = log_paths()
+    command = [binary, 'run', '--standalone', '--agent', AGENT, '--format', 'json', *args]
+    with open(log, 'wb') as out, open(err, 'wb') as errf:
+        proc = subprocess.Popen(command, cwd=worktree, env=opencode_env(),
+                                stdin=subprocess.DEVNULL, stdout=out, stderr=errf,
+                                start_new_session=True)
+        try:
+            code = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            code = 'timeout'
+    events = read_events(log)
+    session = next((e['sessionID'] for e in events
+                    if isinstance(e.get('sessionID'), str) and e['sessionID']), None)
+    info = export_session(binary, session, worktree) if session else None
+    text, exit_code = summary(events, code, log, info, err)
+    sys.stdout.write(text)
+    return exit_code
+
+
+def model_args(model):
+    return ['--model', model] if model else []
+
+
+def read_text(path, what):
+    try:
+        with open(path, encoding='utf-8') as f:
+            return f.read()
+    except OSError as err:
+        raise Failure(f'cannot read the {what} {path}: {err.strerror}')
+
+
+def need_directory(worktree):
+    if not os.path.isdir(worktree):
+        raise Failure(f'{worktree} is not a directory')
+
+
+def run_start(args):
+    binary = find_binary()
+    need_directory(args.worktree)
+    brief = read_text(args.brief, 'brief')
+    title = args.title or f'junior {os.path.basename(os.path.abspath(args.worktree))}'
+    return run_junior(binary, args.worktree,
+                      ['--title', title, *model_args(args.model), brief], args.timeout)
+
+
+def run_continue(args):
+    binary = find_binary()
+    need_directory(args.worktree)
+    message = read_text(args.message, 'message')
+    info = export_session(binary, args.session, args.worktree)
+    location = info.get('location') if info else None
+    directory = location.get('directory') if isinstance(location, dict) else None
+    if (not info or info.get('id') != args.session or not isinstance(directory, str)
+            or os.path.realpath(directory) != os.path.realpath(args.worktree)):
+        raise Failure(f'no session {args.session} in {args.worktree}')
+    return run_junior(binary, args.worktree,
+                      ['--session', args.session, *model_args(args.model), message], args.timeout)
+
+
+def run_agent():
+    with open(SOURCE, encoding='utf-8') as f:
+        text = agent_text(f.read())
+    os.makedirs(os.path.dirname(TARGET), exist_ok=True)
+    with open(TARGET, 'w', encoding='utf-8') as f:
+        f.write(text)
+    return 0
+
+
+def run_check(source=SOURCE, target=TARGET, config=os.path.join(CONFIG_DIR, 'opencode.json')):
+    problems = check_problems(source, target, config)
+    for p in problems:
+        print(p, file=sys.stderr)
+    if problems:
+        return 1
+    print('opencode_junior: clean')
+    return 0
+
+
+# ---- the command line --------------------------------------------------------------------------
+
+USAGE = __doc__.split('\n\n')[1]
+
+
+def parse(argv):
+    """`(command, namespace)`; raises Failure on bad usage."""
+    class Namespace:
+        model = None
+        title = None
+        timeout = DEFAULT_TIMEOUT
+
+    if not argv:
+        raise Failure('a subcommand is needed')
+    command, rest = argv[0], argv[1:]
+    positional = {'start': ('worktree', 'brief'), 'continue': ('worktree', 'session', 'message'),
+                  'agent': (), 'check': ()}
+    if command not in positional:
+        raise Failure(f'unknown subcommand {command!r}')
+    flags = {'start': ('--model', '--title', '--timeout'), 'continue': ('--model', '--timeout'),
+             'agent': (), 'check': ()}[command]
+    ns = Namespace()
+    values = []
+    i = 0
+    while i < len(rest):
+        arg = rest[i]
+        if arg.startswith('--'):
+            if arg not in flags or i + 1 >= len(rest):
+                raise Failure(f'bad option {arg}')
+            value = rest[i + 1]
+            i += 2
+            if arg == '--timeout':
+                try:
+                    ns.timeout = float(value)
+                except ValueError:
+                    raise Failure(f'bad --timeout {value!r}')
+                if ns.timeout <= 0:
+                    raise Failure(f'bad --timeout {value!r}')
+            else:
+                setattr(ns, arg[2:], value)
+        else:
+            values.append(arg)
+            i += 1
+    if len(values) != len(positional[command]):
+        raise Failure(f'{command} takes {" ".join(positional[command]) or "no arguments"}')
+    for name, value in zip(positional[command], values):
+        setattr(ns, name, value)
+    return command, ns
+
+
+def main(argv):
+    if argv[1:] == ['--selftest']:
+        return selftest()
+    try:
+        command, ns = parse(argv[1:])
+        if command == 'start':
+            return run_start(ns)
+        if command == 'continue':
+            return run_continue(ns)
+        if command == 'agent':
+            return run_agent()
+        return run_check()
+    except Failure as err:
+        print(f'opencode_junior: {err}', file=sys.stderr)
+        if 'not found' not in str(err):
+            print(USAGE, file=sys.stderr)
+        return 1
+
+
+# ---- the self-test -----------------------------------------------------------------------------
+
+def selftest():
+    failures = []
+    cases = 0
+
+    def expect(label, got, want):
+        nonlocal cases
+        cases += 1
+        if got != want:
+            failures.append(f'{label}: got {got!r}, want {want!r}')
+
+    def fixture(name):
+        with open(os.path.join(FIXTURES, name), encoding='utf-8') as f:
+            return f.read()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        err_path = os.path.join(tmp, 'run.err')
+        with open(err_path, 'w') as f:
+            f.write(''.join(f'line {i}\n' for i in range(1, 31)))
+
+        def stream(name):
+            path = os.path.join(tmp, name)
+            with open(path, 'w') as f:
+                f.write(fixture(name))
+            return read_events(path)
+
+        info = parse_export(fixture('export.json'))
+        events = stream('run.jsonl')
+        expect('events read', len(events), 5)
+        expect('export info id', info and info['id'], 'ses_fixture1')
+        text, code = summary(events, 0, '/cache/agent_workflow/opencode/run.jsonl', info, err_path)
+        expect('summary text', text, fixture('expected_summary.txt'))
+        expect('summary exit', code, 0)
+        text, code = summary(events, 3, '/cache/agent_workflow/opencode/run.jsonl', info, err_path)
+        expect('summary exit follows opencode', code, 3)
+        expect('summary exit line', text.split('\n')[1], 'exit 3')
+        text, code = summary(events, 'timeout', '/l.jsonl', info, err_path)
+        expect('summary timeout line', text.split('\n')[1], 'exit timeout')
+        expect('summary timeout exit', code, 1)
+        text, code = summary(events, 0, '/l.jsonl', None, err_path)
+        expect('summary without export',
+               text.split('\n')[3:5], ['tokens unknown', 'cost unknown'])
+        expect('summary without export exit', code, 0)
+
+        errors = stream('run_error.jsonl')
+        text, code = summary(errors, 1, '/cache/agent_workflow/opencode/run_error.jsonl', None,
+                             err_path)
+        expect('error summary text', text, fixture('expected_error.txt'))
+        expect('error summary exit', code, 1)
+
+        text, code = summary([{'type': 'step_start'}], 1, '/l.jsonl', None, err_path)
+        expect('no session text', text,
+               'exit 1\nlog /l.jsonl\n' + ''.join(f'line {i}\n' for i in range(11, 31)))
+        expect('no session exit', code, 1)
+        text, code = summary([], 0, '/l.jsonl', None, os.path.join(tmp, 'absent.err'))
+        expect('no session, no err', (text, code), ('exit 0\nlog /l.jsonl\n', 1))
+
+        expect('export after noise', parse_export('note\n' + fixture('export.json'))['id'],
+               'ses_fixture1')
+        expect('export garbage', parse_export('not json'), None)
+
+        source = os.path.join(tmp, 'source.md')
+        target = os.path.join(tmp, 'target.md')
+        config = os.path.join(tmp, 'opencode.json')
+        with open(source, 'w') as f:
+            f.write(fixture('agent_source.md'))
+        expect('agent text', agent_text(fixture('agent_source.md')), fixture('agent_expected.md'))
+        expect('agent text is stable',
+               agent_text(fixture('agent_source.md')),
+               agent_text(fixture('agent_source.md')))
+        with open(target, 'w') as f:
+            f.write(fixture('agent_expected.md'))
+        with open(config, 'w') as f:
+            f.write(fixture('config_pinned.json'))
+        expect('check clean', check_problems(source, target, config), [])
+        for label, name in (('unpinned', 'config_unpinned.json'),
+                            ('fallbacks on', 'config_fallbacks.json'),
+                            ('two providers', 'config_two.json')):
+            with open(config, 'w') as f:
+                f.write(fixture(name))
+            expect(f'check {label}', len(check_problems(source, target, config)), 1)
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = run_check(source, target, config)
+            expect(f'check {label} exit', code, 1)
+            expect(f'check {label} stdout', out.getvalue(), '')
+        with open(config, 'w') as f:
+            f.write(fixture('config_pinned.json'))
+        with open(target, 'w') as f:
+            f.write(fixture('agent_expected.md') + 'edited\n')
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = run_check(source, target, config)
+        expect('check stale exit', code, 1)
+        expect('check stale line', err.getvalue(),
+               'opencode_junior: opencode/agents/junior-engineer.md is stale; '
+               'run script/opencode_junior agent\n')
+        os.remove(target)
+        expect('check missing target', len(check_problems(source, target, config)), 1)
+        with open(target, 'w') as f:
+            f.write(fixture('agent_expected.md'))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = run_check(source, target, config)
+        expect('check clean exit', (code, out.getvalue()), (0, 'opencode_junior: clean\n'))
+
+    for argv, want in ((['start', '/w', 'b'], 'start'), (['agent'], 'agent'),
+                       (['continue', '/w', 'ses_1', 'm', '--timeout', '5'], 'continue')):
+        expect(f'parse {argv[0]}', parse(argv)[0], want)
+    for argv in ([], ['start', '/w'], ['start', '/w', 'b', '--auto'], ['agent', 'x'],
+                 ['continue', '/w', 's', 'm', '--title', 't'], ['start', '/w', 'b', '--timeout', '0']):
+        try:
+            parse(argv)
+            got = 'parsed'
+        except Failure:
+            got = 'refused'
+        expect(f'parse refuses {argv}', got, 'refused')
+
+    if failures:
+        for f in failures:
+            print(f'opencode_junior selftest: {f}', file=sys.stderr)
+        return 1
+    print(f'opencode_junior selftest: {cases} cases pass')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

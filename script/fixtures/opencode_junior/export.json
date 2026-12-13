@@ -1,0 +1,10 @@
+{
+  "info": {
+    "id": "ses_fixture1",
+    "title": "junior repo",
+    "location": { "directory": "/work/repo" },
+    "cost": 0.0012345,
+    "tokens": { "input": 15000, "output": 420, "reasoning": 310, "cache": { "read": 7808, "write": 0 } }
+  },
+  "messages": []
+}
