@@ -130,10 +130,11 @@ is sent as text, not read as a flag.
 `error` events, `agent` over a fixture source, and `check` on a stale agent and an unpinned
 configuration, `descendants` on a hand-written process table, the commands file, mint, the parser's
 new forms, the outcome and the return brief, and three runs against `fake_opencode` (a timeout, a
-SIGTERM and an orphaned job) that must leave no grandchild alive and, as foreground runs, hold
-their lock, let it go, and are refused while another holds it, and detached runs against
-`fake_opencode` (done, stopped, a SIGTERM, a dead launcher continued, and the refusals), and prints
-`opencode_junior selftest: <n> cases pass`. No network and no real opencode.
+SIGTERM and an orphaned job) that must leave no grandchild alive (the SIGTERM run also holds its
+lock while it runs and lets it go when it ends), a foreground start and a foreground continue
+refused while another run holds the session's lock, and detached runs against `fake_opencode` (done,
+stopped, a SIGTERM, a dead launcher continued, and the refusals), and prints `opencode_junior
+selftest: <n> cases pass`. No network and no real opencode.
 
 Exit 0 on success, 2 when `wait` times out, and 1 on bad usage or any failure.
 
@@ -790,12 +791,12 @@ def run_start(args):
 
 
 def run_continue(args):
+    if not re.fullmatch(SESSION_FORM, args.session):
+        raise Failure(f'bad session {args.session!r}')
     binary = find_binary()
     need_directory(args.worktree)
     message = read_text(args.message, 'message')
     if args.detach:
-        if not re.fullmatch(SESSION_FORM, args.session):
-            raise Failure(f'bad session {args.session!r}')
         state = read_state(session_path(args.session, '.json'))
         if state is None:
             raise Failure(f'no detached session {args.session}')
@@ -1156,6 +1157,17 @@ def selftest_tree(expect):
             expect('a held lock refuses a foreground continue',
                    (r.returncode, 'opencode_junior: the session lock is held' in r.stderr),
                    (1, True))
+
+            r = subprocess.run([os.path.abspath(__file__), 'continue', tmp, '../escaped', brief,
+                                '--timeout', '2'],
+                               env=dict(env, FAKE_OPENCODE_EXPORT='1'),
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                               timeout=60)
+            expect('a bad session refuses a foreground continue',
+                   (r.returncode, 'opencode_junior: bad session' in r.stderr,
+                    os.path.exists(os.path.join(tmp, 'agent_workflow', 'opencode',
+                                                'escaped.lock'))),
+                   (1, True, False))
         finally:
             for launcher in launchers:
                 if launcher.poll() is None:
