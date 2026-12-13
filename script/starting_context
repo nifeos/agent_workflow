@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure what an agent holds in context before it reads its brief, from Claude Code session records.
+"""Measure what an agent holds in context before it reads its brief, from session records.
 
     script/starting_context transcripts [--root DIR] [--since YYYY-MM-DD] [--until YYYY-MM-DD]
                             [--min-agents N] [--json]
@@ -26,8 +26,9 @@ come from the `api-request-shape` record. Attachment records add their rendered 
 `agent_listing_delta` to `agents_listing`; `mcp_instructions_delta` to `mcp`; `instructions` split
 between `instructions` and `memory` in proportion to the length of its `AutoMem` files and of the
 rest; any other type to `other`. `brief` is the phase 1 user text; a phase 1 user record with
-`isMeta` whose content starts with `<command-message>` is a skill the lane's definition preloads
-and adds to `preloaded_skills`, and any other one to `other` (both count in phase 1). Phase 2 user records are tool results and count nowhere.
+`isMeta` whose content starts with `<command-message>` is a skill the agent's definition preloads
+and adds to `preloaded_skills`, and any other one to `other` (both count in phase 1).
+Phase 2 user records are tool results and count nowhere.
 
 THE TOKEN METHOD. `ratio` is the measured start (the first assistant record's `input_tokens`,
 `cache_creation_input_tokens` and `cache_read_input_tokens`, a missing key counting 0) divided by
@@ -38,9 +39,9 @@ the characters of phase 1; each part's tokens are its characters in both phases 
 THE OUTPUT. One row per (model family, role) with at least `--min-agents` agents (default 5), then
 an `all` row per family over every kept agent of it: `model role agents`, then the medians of
 `total system tools deferred_tools skills preloaded_skills agents_listing mcp instructions memory
-brief other` in
-thousands of tokens (one decimal), then of `tool_count skill_count skill_copies` as integers
-(rounded half up in the table; `--json` keeps the median itself, so 2.5 stays 2.5). A footer line gives the kept and skipped counts. `--json` prints one object
+brief other` in thousands of tokens (one decimal), then of `tool_count skill_count skill_copies`
+as integers (rounded half up in the table; `--json` keeps the median itself, so 2.5 stays 2.5). A
+footer line gives the kept and skipped counts. `--json` prints one object
 `{since, until, kept, skipped, rows}` instead, with the numbers unrounded.
 
 THE PRIVACY RULE. It prints numbers, model families, role names and counts. It never prints any text
@@ -74,7 +75,8 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIXTURES = os.path.join(ROOT, 'script', 'fixtures', 'starting_context', 'projects')
-PARTS = ('system', 'tools', 'deferred_tools', 'skills', 'preloaded_skills', 'agents_listing', 'mcp', 'instructions',
+PARTS = ('system', 'tools', 'deferred_tools', 'skills', 'preloaded_skills', 'agents_listing',
+         'mcp', 'instructions',
          'memory', 'brief', 'other')
 COUNTS = ('tool_count', 'skill_count', 'skill_copies')
 COLUMNS = ('model', 'role', 'agents', 'total') + PARTS + COUNTS
@@ -151,7 +153,7 @@ def read_agent(path):
                 if seen is None:
                     seen = m.get('id')
                     model = m.get('model')
-                    u = m.get('usage') or {}
+                    u = m.get('usage') if isinstance(m.get('usage'), dict) else {}
                     start = sum(u.get(k) or 0 for k in (
                         'input_tokens', 'cache_creation_input_tokens',
                         'cache_read_input_tokens'))
@@ -161,9 +163,11 @@ def read_agent(path):
             added = {}
             if kind == 'api-request-shape' and not shaped:
                 shaped = True
-                shape = r.get('shape') or {}
-                added['system'] = sum(len(s.get('text') or '') for s in shape.get('system') or [])
-                tools = shape.get('tools') or []
+                shape = r.get('shape') if isinstance(r.get('shape'), dict) else {}
+                system = shape.get('system')
+                added['system'] = sum(len(e.get('text') or '') for e in system
+                                      if isinstance(e, dict)) if isinstance(system, list) else 0
+                tools = shape.get('tools') if isinstance(shape.get('tools'), list) else []
                 added['tools'] = len(json.dumps(tools, separators=(',', ':')))
                 counts['tool_count'] = len(tools)
             elif isinstance(r.get('attachment'), dict):
@@ -204,7 +208,7 @@ def read_agent(path):
                     phase1 += v
     if first_date is None:
         return None, None
-    if not shaped or start is None or phase1 == 0:
+    if not shaped or not start or phase1 == 0:
         return first_date, None
     ratio = start / phase1
     tokens = {k: v * ratio for k, v in parts.items()}
@@ -358,17 +362,19 @@ def selftest():
     # starts at 200 + 500 = 700 tokens, ratio 0.35; its tokens are 385, 35, 280, total 700.
     # Agent A has 1300 system + 200 tools + 700 brief + 700 skills + 1100 instructions (half
     # memory) + 600 preloaded skill + 100 other meta + 230 mcp + 170 environment (other) + 90
-    # instructions without file content (all instructions) = 5190 characters and starts at
-    # 100 + 700 + 757 = 1557 tokens, ratio 0.3; with 400 characters of agent listing in phase 2
-    # its tokens are system 390, tools 60, skills 210, preloaded 180, agents_listing 120, mcp 69,
-    # instructions 165 + 27 = 192, memory 165, brief 210, other 30 + 51 = 81, total
-    # 5590 * 0.3 = 1677. The string-message record counts nowhere.
+    # instructions without file content (all instructions) + 140 deferred tools = 5330 characters
+    # and starts at 100 + 700 + 799 = 1599 tokens, ratio 0.3; with 400 characters of agent listing
+    # in phase 2 its tokens are system 390, tools 60, deferred 42, skills 210, preloaded 180,
+    # agents_listing 120, mcp 69, instructions 165 + 27 = 192, memory 165, brief 210, other
+    # 30 + 51 = 81, total 5730 * 0.3 = 1719. The string-message record counts nowhere.
     header = list(COLUMNS)
     want = {
         ('opus', 'top-level'): ['opus', 'top-level', '1', '0.7', '0.4',
-                                '0.0', '0.0', '0.0', '0.0', '0.0', '0.0', '0.0', '0.0', '0.3', '0.0', '2', '0', '0'],
+                                '0.0', '0.0', '0.0', '0.0',
+                                '0.0', '0.0', '0.0', '0.0', '0.3', '0.0', '2', '0', '0'],
         ('opus', 'all'): ['opus', 'all', '1', '0.7', '0.4',
-                          '0.0', '0.0', '0.0', '0.0', '0.0', '0.0', '0.0', '0.0', '0.3', '0.0', '2', '0', '0'],
+                          '0.0', '0.0', '0.0', '0.0',
+                          '0.0', '0.0', '0.0', '0.0', '0.3', '0.0', '2', '0', '0'],
         ('sonnet', 'junior-engineer'): ['sonnet', 'junior-engineer', '1', '1.7', '0.4', '0.1',
                                         '0.0', '0.2', '0.2', '0.1', '0.1', '0.2', '0.2', '0.2',
                                         '0.1', '3', '3', '1'],
@@ -377,14 +383,14 @@ def selftest():
     }
     exact = {  # thousands of tokens, unrounded
         'opus': {'total': 0.7, 'system': 0.385, 'tools': 0.035, 'brief': 0.28, 'tool_count': 2},
-        'sonnet': {'total': 1.677, 'system': 0.39, 'tools': 0.06, 'skills': 0.21,
-                   'preloaded_skills': 0.18, 'agents_listing': 0.12, 'mcp': 0.069,
+        'sonnet': {'total': 1.719, 'system': 0.39, 'tools': 0.06, 'deferred_tools': 0.042,
+                   'skills': 0.21, 'preloaded_skills': 0.18, 'agents_listing': 0.12, 'mcp': 0.069,
                    'instructions': 0.192, 'memory': 0.165, 'brief': 0.21, 'other': 0.081,
                    'tool_count': 3, 'skill_count': 3, 'skill_copies': 1},
     }
     order = [('opus', 'top-level'), ('opus', 'all'), ('sonnet', 'junior-engineer'),
              ('sonnet', 'all')]
-    footer = 'starting_context: 2 agents from 2026-12-01 to 2026-12-13; 1 skipped'
+    footer = 'starting_context: 2 agents from 2026-12-01 to 2026-12-13; 2 skipped'
 
     code, table = run('--min-agents', '1')
     lines = table.split('\n')
@@ -403,7 +409,7 @@ def selftest():
     except ValueError:
         doc = {}
     expect('json: counts', [doc.get('kept'), doc.get('skipped'), doc.get('since'),
-                            doc.get('until')], [2, 1, '2026-12-01', '2026-12-13'])
+                            doc.get('until')], [2, 2, '2026-12-01', '2026-12-13'])
     rows = doc.get('rows', [])
     expect('json: row count', len(rows), len(order))
     for r, key in zip(rows, order):
