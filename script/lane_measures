@@ -93,10 +93,11 @@ SEARCH_QUERY = '''query($q:String!,$after:String){
    timelineItems(itemTypes:[CROSS_REFERENCED_EVENT],last:100){nodes{... on CrossReferencedEvent{source{__typename ... on PullRequest{repository{nameWithOwner} number title createdAt}}}}}
  }}}}'''
 
-RECORD_QUERY = '''query($owner:String!,$name:String!,$n:Int!,$path:String!,$branch:String!){
- target: repository(owner:$owner,name:$name){isPrivate pullRequest(number:$n){url}}
+RECORD_QUERY = '''query($owner:String!,$name:String!,$n:Int!,$path:String!,$branch_path:String!,$branch:String!){
+ target: repository(owner:$owner,name:$name){nameWithOwner isPrivate pullRequest(number:$n){url}}
  home: repository(owner:"nifeos",name:"agent_workflow"){id defaultBranchRef{target{oid}}
   object(expression:$path){... on Blob{text}}
+  branch_file: object(expression:$branch_path){... on Blob{text}}
   ref(qualifiedName:$branch){target{oid} associatedPullRequests(states:OPEN,first:1){nodes{url}}}}
 }'''
 
@@ -335,7 +336,9 @@ def record_pull_request(owner, name, number, model, line):
     headline = f'{RECORD_PREFIX}{owner}/{name}#{number}'
     try:
         data = graphql(RECORD_QUERY, {'owner': owner, 'name': name, 'n': number,
-                                      'path': f'main:{path}', 'branch': f'refs/heads/{branch}'})
+                                      'path': f'main:{path}',
+                                      'branch_path': f'{branch}:{path}',
+                                      'branch': f'refs/heads/{branch}'})
     except (RuntimeError, ValueError) as err:
         print(f'lane_measures: the lookup failed: {err}', file=sys.stderr)
         return 1
@@ -347,7 +350,14 @@ def record_pull_request(owner, name, number, model, line):
         print(f'lane_measures: {owner}/{name} is private; a record is public text',
               file=sys.stderr)
         return 1
-    if (home.get('object') or {}).get('text') == line:
+    if target.get('nameWithOwner') != f'{owner}/{name}':
+        print(f'lane_measures: GitHub spells it {target.get("nameWithOwner")}; record that',
+              file=sys.stderr)
+        return 1
+    open_record = (((home.get('ref') or {}).get('associatedPullRequests') or {}).get('nodes')
+                   or [])
+    current = home.get('branch_file') if open_record else home.get('object')
+    if (current or {}).get('text') == line:
         print(f'lane_measures: {path} already holds this line')
         return 0
     ref = home.get('ref')
