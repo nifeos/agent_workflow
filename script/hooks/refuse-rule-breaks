@@ -1,0 +1,460 @@
+#!/usr/bin/env python3
+# Provisional name, minted 2026-12-13 (UTC) in nifeos/agent_workflow#20. It says what the hook does
+# (refuses rule breaks), in the shape of nife's helpers/hooks/refuse-ci-polling, which it may later
+# absorb.
+#
+# A Claude Code PreToolUse hook on Bash, wired once per machine in user-level settings (README,
+# "The rule hook"). The prose in agents/*.md is the rule; this hook is the mechanism that fires
+# without being remembered. It refuses, before the command runs:
+#
+#   id            what is refused
+#   stash         `git stash`, in any form
+#   no-verify     skipping hooks: --no-verify, `git commit -n`, `-c core.hooksPath=`
+#   amend         `git commit --amend`
+#   rebase        `git rebase`, and `git pull --rebase`
+#   reset         `git reset` with --hard, --soft, --keep, --merge, or a revision with ~, ^ or @{
+#   force-push    `git push` with --force, -f, --force-with-lease, --force-if-includes, or +refspec
+#   attribution   a Claude-Session trailer, a "Generated with Claude Code" footer or a
+#                 claude.ai/code/session_ link in a commit message, pull request, review, issue or
+#                 comment text. The Co-Authored-By trailer alone passes.
+#
+# How matching works. Unlike refuse-ci-polling, which runs anchored regexes over the whole string,
+# this hook splits the command into simple commands and tokenizes each, so a flag is judged only
+# inside the command that carries it (`git push origin x && rm -f y` is not a force-push).
+#   1. strip_noise: heredoc bodies are dropped; quoted spans become `_q_`; each innermost command
+#      substitution becomes `_q_` and its text is appended as a line of its own, so it is still
+#      judged as a command.
+#   2. Split at `;`, newline, `&&`, `||`, `|`, `(`, `)`, a backtick and a lone `&`.
+#   3. Skip assignments and keywords (`if`, `then`, `env`, `sudo`, ...); the program is the next
+#      token. For git, skip global options and read the subcommand.
+#   4. Judge the arguments up to `--`, rule by rule, first match wins. Long options match by
+#      unambiguous prefix, as git accepts them.
+#
+# Exit 0 allows (prints nothing); exit 2 refuses with one message on stderr, which Claude Code
+# feeds back to the model. A parse failure, a tool other than Bash or an empty command allows.
+# `--selftest` reads no stdin, runs the cases below and exits 1 on any mismatch.
+#
+# BUGS:
+#   - a command inside a quoted string run by `bash -c`, `sh -c`, `eval` or `xargs` is data to this
+#     hook and passes;
+#   - a command substitution inside double quotes (`"$(git stash)"`) is data to this hook and
+#     passes;
+#   - a git alias that expands to a refused command passes;
+#   - `git reset <sha>` and `git reset <branch>` move HEAD under the default `--mixed` mode and
+#     pass; only a revision spelled with `~`, `^` or `@{` is caught;
+#   - a quoted `+refspec` passes (`"+main"` becomes `_q_`);
+#   - `$'...'` quoting is read as a plain single-quoted span, so an escaped quote inside it ends
+#     the span early;
+#   - the attribution check reads the whole raw command once one attribution-carrying command is
+#     in it, so `grep -r 'Claude-Session:' . ; git commit -m ok` is refused; quote the marker in
+#     backticks or split the call;
+#   - a `--body-file` or `-F` path written relative to a directory the same command `cd`s into
+#     first is resolved against the event's `cwd`, not that directory, and is skipped when it does
+#     not exist there;
+#   - `gh api` posting a body through stdin from a pipe (not a heredoc in the command) is not read;
+#   - the hook sees only the Bash tool: a commit made by another tool, or a push from a shell
+#     outside Claude Code, is not checked. The rulesets on the server are what catch a force-push
+#     and a deletion there.
+import json
+import os
+import re
+import sys
+import tempfile
+
+SEE = "(nifeos/agent_workflow agents/*.md, Hard limits)"
+
+RULES = {
+    "stash": (
+        "never `git stash`, in any form",
+        "the stash stack is per repository, so every worktree on the machine shares it, and one "
+        "lane's pop takes another lane's work",
+        "commit the work, or save it as a patch file outside the repository "
+        "(`git diff > <scratch>/<lane>.patch`, later `git apply`)"),
+    "no-verify": (
+        "never skip the hooks (`--no-verify`, `git commit -n`, `-c core.hooksPath=`)",
+        "a hook that refuses is a gate, and skipping it lands what the gate would stop",
+        "fix what the hook reports and commit again; if the hook is wrong, stop and report it"),
+    "amend": (
+        "never amend, even before the first push",
+        "the commit a hook or a review forced is information the next reader needs, and an agent "
+        "cannot always tell whether its last commit reached the remote",
+        "make the fix a new commit whose message names the commit it corrects"),
+    "rebase": (
+        "never rebase, including `git pull --rebase`",
+        "it rewrites commits that the remote, a review or another worktree may already hold",
+        "bring main in with `git merge origin/main`"),
+    "reset": (
+        "never reset a branch to another commit (`--hard`, `--soft`, `--keep`, `--merge`, or a "
+        "revision such as `HEAD~1`)",
+        "it drops or rewrites commits that the remote, a review or another worktree may already "
+        "hold",
+        "a fix is a new commit; to unstage a file, use `git restore --staged <path>`"),
+    "force-push": (
+        "never force-push (`--force`, `-f`, `--force-with-lease`, `--force-if-includes`, a `+` "
+        "refspec)",
+        "it replaces commits on the remote that others may have read, reviewed or built on",
+        "push a new commit; when a push is refused as not a fast-forward, `git fetch`, `git "
+        "merge`, then push"),
+    "attribution": (
+        "a commit message, pull request, review, issue or comment carries no `Claude-Session:` "
+        "trailer, no \"Generated with Claude Code\" footer and no `claude.ai/code/session_` link",
+        "attribution is the `Co-Authored-By: Claude <model> <noreply@anthropic.com>` trailer alone "
+        "(ruled 2026-12-12); the footer and the link point at a private session",
+        "delete those lines; keep the `Co-Authored-By` trailer as the last line of a commit "
+        "message, and nothing on a pull request, review, issue or comment"),
+}
+
+_HEREDOC = re.compile(
+    r"<<-?\s*(?P<q>['\"]?)(?P<tag>[A-Za-z_][A-Za-z0-9_]*)(?P=q)[^\n]*\n"
+    r"(?:.*\n)*?"
+    r"[ \t]*(?P=tag)\b[^\n]*(?:\n|$)"
+)
+_SUBST = re.compile(r"\$\(([^()]*)\)")
+_BACKTICK = re.compile(r"`([^`]*)`")
+_SPLIT = re.compile(r";|\n|&&|\|\||\||\(|\)|`|(?<![<>&])&(?![&>])")
+_ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*")
+_CLUSTER = re.compile(r"-[A-Za-z0-9]+")
+_SPECIAL = set(";&|()`$<>'\"\\ \t\n")
+_SKIP = {"!", "{", "}", "if", "then", "else", "elif", "do", "while", "until", "time", "command",
+         "exec", "nohup", "env", "sudo"}
+_GIT_NO_VALUE = {"-P", "--no-pager", "--paginate", "-p", "--bare", "--no-replace-objects",
+                 "--literal-pathspecs"}
+
+
+def strip_noise(command):
+    """The command with data (heredoc bodies, quoted spans, substitutions) taken out of it."""
+    text = _HEREDOC.sub("\n", command)
+    out, i, n = [], 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\":
+            if i + 1 < n:
+                nxt = text[i + 1]
+                out.append(" " if nxt == "\n" else "_" if nxt in _SPECIAL else nxt)
+            i += 2
+        elif ch == "'":
+            end = text.find("'", i + 1)
+            i = n if end < 0 else end + 1
+            out.append("_q_")
+        elif ch == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                i += 2 if text[i] == "\\" else 1
+            i += 1
+            out.append("_q_")
+        else:
+            out.append(ch)
+            i += 1
+    text = "".join(out)
+    extra = []
+    while True:
+        m = _SUBST.search(text) or _BACKTICK.search(text)
+        if not m:
+            break
+        extra.append(m.group(1))
+        text = text[:m.start()] + "_q_" + text[m.end():]
+    return "\n".join([text] + extra)
+
+
+def simple_commands(command):
+    """The tokens of each simple command in `command`, data stripped."""
+    return [p.split() for p in _SPLIT.split(strip_noise(command)) if p.split()]
+
+
+def long_opt(token, full, minlen):
+    """(matched, value) when `token` is `--name[=value]` with name a prefix of `full`."""
+    if not token.startswith("--") or token == "--":
+        return False, None
+    name, _, value = token[2:].partition("=")
+    if len(name) >= minlen and full.startswith(name):
+        return True, (value if "=" in token else None)
+    return False, None
+
+
+def has_long(args, full, minlen):
+    return any(long_opt(a, full, minlen)[0] for a in args)
+
+
+def clusters(args):
+    return [a[1:] for a in args if _CLUSTER.fullmatch(a)]
+
+
+def before(cluster, wanted, stops):
+    """True when `wanted` appears in `cluster` before the first of `stops`."""
+    for ch in cluster:
+        if ch == wanted:
+            return True
+        if ch in stops:
+            return False
+    return False
+
+
+def program_of(tokens):
+    """(program basename, remaining tokens), or (None, [])."""
+    i = 0
+    while i < len(tokens) and (tokens[i] in _SKIP or _ASSIGN.fullmatch(tokens[i])):
+        i += 1
+    if i >= len(tokens):
+        return None, []
+    return os.path.basename(tokens[i]), tokens[i + 1:]
+
+
+def parse_git(rest):
+    """(subcommand, args, -c values, -C directories) after git's global options."""
+    cvals, cdirs, i = [], [], 0
+    while i < len(rest) and rest[i].startswith("-"):
+        tok = rest[i]
+        if tok in ("-C", "-c") and i + 1 < len(rest):
+            (cdirs if tok == "-C" else cvals).append(rest[i + 1])
+            i += 2
+        else:
+            i += 1
+    if i >= len(rest):
+        return None, [], cvals, cdirs
+    return rest[i], rest[i + 1:], cvals, cdirs
+
+
+def judge_git(sub, args, cvals):
+    args = args[:args.index("--")] if "--" in args else args
+    opts = [a for a in args if not a.startswith("-")]
+    if any(v.split("=")[0].lower() == "core.hookspath" for v in cvals):
+        return "no-verify"
+    if has_long(args, "no-verify", 4):
+        return "no-verify"
+    if sub == "commit" and any(before(c, "n", "mFcCt") for c in clusters(args)):
+        return "no-verify"
+    if sub == "stash":
+        return "stash"
+    if sub == "commit" and has_long(args, "amend", 3):
+        return "amend"
+    if sub == "rebase":
+        return "rebase"
+    if sub == "pull":
+        for a in args:
+            hit, value = long_opt(a, "rebase", 3)
+            if hit and value not in ("false", "no", "0"):
+                return "rebase"
+        if any("r" in c for c in clusters(args)):
+            return "rebase"
+    if sub == "reset":
+        if any(has_long(args, full, 3) for full in ("hard", "soft", "keep", "merge")):
+            return "reset"
+        if any("~" in a or "^" in a or "@{" in a for a in opts):
+            return "reset"
+    if sub == "push":
+        if any(has_long(args, full, 3) for full in ("force", "force-with-lease",
+                                                     "force-if-includes")):
+            return "force-push"
+        if any(before(c, "f", "o") for c in clusters(args)):
+            return "force-push"
+        if any(a.startswith("+") for a in opts):
+            return "force-push"
+    return None
+
+
+_GH_SUBS = {("pr", "create"), ("pr", "edit"), ("pr", "comment"), ("pr", "review"),
+            ("issue", "create"), ("issue", "edit"), ("issue", "comment")}
+_GH_API_FLAGS = ("-f", "-F", "--field", "--raw-field", "--input")
+_FILE_OPT = re.compile(
+    r"(?:^|(?<=\s))(?:-F|--file|--body-file|--input)(?:\s+|=)"
+    r"(?:'([^']*)'|\"([^\"]*)\"|([^\s;&|()]+))")
+_API_FIELD = re.compile(
+    r"(?:^|(?<=\s))[A-Za-z0-9_.\[\]-]+=@(?:'([^']*)'|\"([^\"]*)\"|([^\s;&|()]+))")
+_FENCE = re.compile(r"^```.*?^```", re.M | re.S)
+_INLINE = re.compile(r"`[^`\n]*`")
+_MARKERS = (
+    re.compile(r"(?m)(?:^|['\"])[ \t]*Claude-Session:"),
+    re.compile(r"(?i)generated with \[?claude code"),
+    re.compile(r"claude\.ai/code/session_"),
+)
+
+
+def carries_attribution(program, rest, sub):
+    if program == "git":
+        return sub in ("commit", "merge")
+    if program != "gh":
+        return False
+    words = [t for t in rest if not t.startswith("-")]
+    if tuple(words[:2]) in _GH_SUBS:
+        return True
+    if words[:1] == ["api"]:
+        return any(t in _GH_API_FLAGS or t.startswith(("--field=", "--raw-field=", "--input="))
+                   for t in rest)
+    return False
+
+
+def marker_in(text):
+    text = _INLINE.sub("", _FENCE.sub("", text))
+    return any(p.search(text) for p in _MARKERS)
+
+
+def attribution_texts(command, cwd, cdirs):
+    base = cwd
+    if cdirs:
+        base = os.path.join(cwd, os.path.expanduser(os.path.expandvars(cdirs[-1])))
+    texts = [command]
+    for pattern in (_FILE_OPT, _API_FIELD):
+        for m in pattern.finditer(command):
+            path = next(g for g in m.groups() if g is not None)
+            if path == "-":
+                continue
+            path = os.path.join(base, os.path.expanduser(os.path.expandvars(path)))
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    texts.append(f.read())
+            except OSError:
+                pass
+    return texts
+
+
+def message(rule_id):
+    rule, why, instead = RULES[rule_id]
+    return f"refuse-rule-breaks [{rule_id}]: {rule}. Why: {why}. Instead: {instead}. {SEE}"
+
+
+def refusal(command, cwd):
+    """(id, message) for the first rule `command` breaks, or None to allow it."""
+    for tokens in simple_commands(command):
+        program, rest = program_of(tokens)
+        if program not in ("git", "gh"):
+            continue
+        sub, args, cvals, cdirs = None, [], [], []
+        if program == "git":
+            sub, args, cvals, cdirs = parse_git(rest)
+            rule_id = judge_git(sub, args, cvals)
+            if rule_id:
+                return rule_id, message(rule_id)
+        if carries_attribution(program, rest, sub):
+            if any(marker_in(t) for t in attribution_texts(command, cwd, cdirs)):
+                return "attribution", message("attribution")
+    return None
+
+
+HEREDOC_MSG = "git commit -m \"$(cat <<'EOF'\nsubject\n\n{}\nEOF\n)\""
+TRAILER = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+SESSION = "Claude-Session: https://claude.ai/code/session_x"
+
+CASES = [
+    ("git stash", "stash"), ("git stash push -m wip", "stash"), ("git stash pop", "stash"),
+    ("git stash list", "stash"), ("git -C /x stash", "stash"), ("cd /x && git stash", "stash"),
+    ("echo hi; git stash", "stash"), ("if true; then git stash; fi", "stash"),
+    ("GIT_DIR=/x git stash", "stash"), ("/usr/bin/git stash", "stash"),
+    ("{ git stash; }", "stash"), ("x=$(git stash)", "stash"), ("x=`git stash`", "stash"),
+    ("git commit --no-verify -m x", "no-verify"), ("git commit -n -m x", "no-verify"),
+    ("git commit -anm x", "no-verify"), ("git push --no-verify", "no-verify"),
+    ("git push --no-veri origin x", "no-verify"),
+    ("git merge --no-verify origin/main", "no-verify"),
+    ("git -c core.hooksPath=/dev/null commit -m x", "no-verify"),
+    ("git commit --amend", "amend"), ("git commit --amend --no-edit", "amend"),
+    ("git commit --amen -m x", "amend"), ('git -C "/a b" commit --amend', "amend"),
+    ("git -C $(pwd) commit --amend", "amend"),
+    ("git rebase main", "rebase"), ("git rebase -i HEAD~3", "rebase"),
+    ("git rebase --continue", "rebase"), ("git pull --rebase", "rebase"),
+    ("git pull -r origin main", "rebase"), ("git pull --rebase=merges", "rebase"),
+    ("git reset --hard origin/main", "reset"), ("git reset --soft HEAD~1", "reset"),
+    ("git reset HEAD~1", "reset"), ("git reset HEAD^", "reset"),
+    ("git reset --keep @{u}", "reset"),
+    ("git push --force", "force-push"), ("git push -f origin x", "force-push"),
+    ("git push -uf origin x", "force-push"),
+    ("git push --force-with-lease origin x", "force-push"),
+    ("git push --force-if-includes", "force-push"), ("git push origin +x", "force-push"),
+    ("git push origin +HEAD:main", "force-push"), ("true && git push --force", "force-push"),
+    (HEREDOC_MSG.format(SESSION), "attribution"),
+    ('git commit -m "subject" -m "Claude-Session: x"', "attribution"),
+    ("git commit -F session.txt", "attribution"),
+    ("git -C sub commit -F msg.txt", "attribution"),
+    ("gh pr create --title t --body-file footer.md", "attribution"),
+    ("gh pr edit 3 --body-file=footer.md", "attribution"),
+    ('gh pr comment 3 --body "see https://claude.ai/code/session_x"', "attribution"),
+    ('gh pr review 3 --comment -b "ok\\n\\nGenerated with Claude Code"', "attribution"),
+    ("gh issue create -t t -F footer.md", "attribution"),
+    ("gh issue comment 3 --body-file footer.md", "attribution"),
+    ("gh api repos/o/r/issues/3/comments -F body=@footer.md", "attribution"),
+    ("gh api repos/o/r/pulls/3/reviews --input footer.md", "attribution"),
+    # extra refusals
+    ("git commit -F session.txt && git push", "attribution"),
+    ("git stash; git push --force", "stash"),
+    ("git push --no-force-with-lease --force", "force-push"),
+    ("env FOO=1 git rebase main", "rebase"),
+    ("git commit -m x --no-verify", "no-verify"),
+    # passes
+    ("git status", None), ("git commit -m x", None), ("git commit -F clean.md", None),
+    (HEREDOC_MSG.format(TRAILER), None), ("git push -u origin HEAD", None),
+    ("git push --no-force-with-lease", None), ("git push origin x && rm -f y", None),
+    ("git push -o ci.skip origin x", None), ("git pull --no-rebase", None),
+    ("git pull --rebase=false", None), ("git pull --ff-only", None),
+    ("git merge origin/main", None), ('git merge --no-ff -m "merge main" origin/main', None),
+    ("git reset", None), ("git reset -- src/a.rs", None), ("git reset HEAD src/a.rs", None),
+    ("git restore --staged src/a.rs", None), ("git log --format=%H -n 3", None),
+    ('git commit -m "fix" --allow-empty', None),
+    ("gh pr create --title t --body-file clean.md", None),
+    ("gh pr edit 3 --body-file quoted.md", None), ("gh pr view 3", None),
+    ("gh api repos/o/r/pulls/3", None), ("gh pr comment 3 --body-file missing.md", None),
+    ("echo git stash", None), ('echo "git stash; git push --force"', None),
+    ("printf 'git commit --amend\\n'", None), ('grep -rn "git rebase" .', None),
+    ("grep -rn git.stash agents/", None),
+    ("cat <<'EOF'\nnever git stash, never git push --force\nEOF\n", None),
+    ("cat <<EOF > note.md\ngit rebase main\nEOF\n", None),
+    ("grep -rn 'Claude-Session:' .", None), ("git log --grep=Claude-Session:", None),
+    ('gh pr comment 3 --body "the rule bans the \\`Claude-Session:\\` trailer"', None),
+    ("git stashed", None), ("ls -la 2>&1 | head", None),
+    # extra passes
+    ("git push origin x &", None), ("git commit -m 'git commit --amend'", None),
+    ("git commit -am x", None), ("git pull --rebase=no", None),
+    ("git log -n 3 && git status", None), ("make -f Makefile", None),
+]
+
+
+def selftest():
+    fixtures = {
+        "clean.md": f"Body.\n\n{TRAILER}\n",
+        "footer.md": "Body.\n\n\U0001F916 Generated with "
+                     "[Claude Code](https://claude.com/claude-code)\n",
+        "session.txt": f"subject\n\nbody\n\n{SESSION}\n",
+        "quoted.md": "The `Claude-Session:` trailer and the `claude.ai/code/session_` link "
+                     "are refused.\n",
+        "sub/msg.txt": f"subject\n\nbody\n\n{SESSION}\n",
+    }
+    failures = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, body in fixtures.items():
+            path = os.path.join(tmp, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(body)
+        for command, want in CASES:
+            hit = refusal(command, tmp)
+            got = hit[0] if hit else None
+            if got != want:
+                print(f"{command!r}: expected {want}, got {got}", file=sys.stderr)
+                failures += 1
+    if failures:
+        print(f"refuse-rule-breaks --selftest: {failures} of {len(CASES)} cases failed",
+              file=sys.stderr)
+        return 1
+    print(f"refuse-rule-breaks --selftest: {len(CASES)} cases passed")
+    return 0
+
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "--selftest":
+        sys.exit(selftest())
+    try:
+        event = json.load(sys.stdin)
+    except (ValueError, OSError):
+        return
+    if not isinstance(event, dict) or event.get("tool_name") != "Bash":
+        return
+    tool_input = event.get("tool_input")
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    if not isinstance(command, str) or not command:
+        return
+    cwd = event.get("cwd")
+    hit = refusal(command, cwd if isinstance(cwd, str) else os.getcwd())
+    if hit:
+        print(hit[1], file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()
