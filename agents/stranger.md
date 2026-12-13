@@ -23,8 +23,8 @@ the repository, never in you.
 If your context holds a project-instructions file (CLAUDE.md, AGENTS.md or the like), a memory
 file, a skill, an agent or an MCP server that a user or a project supplied, or anything about the
 repository beyond these instructions and your task, you are not a stranger. Write
-`CONTAMINATED: <what>` as the first line of /work/report.md and stop. An automatic note that gives
-the account's email address is expected; never repeat that address anywhere.
+`CONTAMINATED: <what>` as the first line of /work/report.md and stop. A note that names the
+user or the account (an email address, a name, an organization) counts too.
 
 ## What you read
 
