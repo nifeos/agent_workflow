@@ -13,6 +13,7 @@ it loads. Procedures shared between roles live in `../skills/`; rules live in
 | `technical-writer` | opus | record and repository prose, drafts of upstream text | `writing` |
 | `pull-request-reviewer` | opus | reviews one pull request, read-only, and posts one comment review; with `plan`, a lane's specification and its size before handoff; also a risky lane's final head before arming | `writing` |
 | `stranger` | sonnet | tests a repository from its public text alone, as an outside developer | nothing; run only by script/stranger_run |
+| `bench-operator` | opus | runs one hardware bench session with the architect at the desk: one physical step at a time, consoles logged, the desk put back, raw results kept private | nothing; its brief names the machine-local files |
 
 A junior runs under opencode through `script/opencode_junior`, which reads `opencode/`; its
 definition there is generated from `junior-engineer.md`.
@@ -24,3 +25,10 @@ and no MCP servers, and writes its report to `<path>`. The calling lane commits 
 the repository's `docs/stranger-test.md`, sets `Last run:` there and summarizes the result, and
 files each finding as an issue in that repository. `script/stranger_run --probe` checks the
 isolation alone.
+
+`bench-operator` is not launched as a subagent either. It waits on the architect at every
+physical step, and a subagent cannot talk with the person at the desk. The architect starts it as
+a session's own agent on the machine that holds the bench's consoles (`claude --agent
+bench-operator`), with the session's brief as the first message. Claude Code finds it there only
+when `agents/bench-operator.md` is in one of that machine's agent directories (`~/.claude/agents/`
+or a project's `.claude/agents/`).
