@@ -27,7 +27,8 @@ skill links to them and never restates them.
 that an agent sets `model`, and that no Markdown file holds a contraction or an em dash. CI runs it
 on every pull request, and a pull request merges only when it passes. `script/lint` also runs
 `script/hooks/refuse-rule-breaks --selftest`, `script/lane_measures --selftest`,
-`script/opencode_junior --selftest` and `script/opencode_junior check`.
+`script/starting_context --selftest`, `script/opencode_junior --selftest` and
+`script/opencode_junior check`.
 `script/stranger_run --selftest` checks the stranger runner's verdicts without starting a container.
 A pull request merges with a merge commit whose message is the pull request's title and body, so the
 specification at the top of the body lands in git history; every nifeos repository uses the same
@@ -107,6 +108,18 @@ follow-ups and reverts.
 
 The cost is one GraphQL query per 25 pull requests, about 11 points each, and one search per day of
 the range.
+
+## Starting context
+
+Every agent starts with a good deal in context before it reads its brief (#40): the system prompt,
+the tool list, the skill and agent listings, the instructions files and memory.
+`script/starting_context transcripts` reads Claude Code session records and prints, for each model
+family and role, the median size of each of those parts in thousands of tokens. It prints only
+numbers, model families, role names and counts, never text read from a record.
+
+The maintainer runs it after a change to a definition, a skill or an instructions file, and with the
+weekly lane measures, to see drift. The format and the token method are at the top of
+`script/starting_context`.
 
 ## License
 

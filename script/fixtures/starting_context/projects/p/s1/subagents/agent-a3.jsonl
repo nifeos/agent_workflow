@@ -1,0 +1,2 @@
+{"type": "api-request-shape", "timestamp": "2026-12-10T10:00:00.000Z", "shape": {"system": [{"text": "FIXTURE-TEXT-NEVER-PRINTED-s1xxxxxxxxxxxxxxxxxxxxx"}, {"text": "FIXTURE-TEXT-NEVER-PRINTED-s2xxxxxxxxxxxxxxxxxxxxx"}], "tools": [{"name": "FIXTURE-TEXT-NEVER-PRINTED-t0xxxxxxxxxxxxxxxxxx"}]}}
+{"type": "user", "timestamp": "2026-12-10T10:00:00.000Z", "message": {"content": "FIXTURE-TEXT-NEVER-PRINTED-briefxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}}

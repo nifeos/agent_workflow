@@ -1,0 +1,455 @@
+#!/usr/bin/env python3
+"""Measure what an agent holds in context before it reads its brief, from session records.
+
+    script/starting_context transcripts [--root DIR] [--since YYYY-MM-DD] [--until YYYY-MM-DD]
+                            [--min-agents N] [--json]
+    script/starting_context --selftest
+
+Every agent starts at about 46k tokens before its brief (#40). This is the repeatable measurement,
+so a trim to a definition, a skill or an instructions file can be measured before and after. The
+maintainer runs it after such a change, and with the weekly lane measures, to see drift.
+
+`transcripts` reads the session records under `--root` (default `~/.claude/projects`): every
+`<root>/*/*.jsonl` is a top-level session and every `<root>/*/*/subagents/agent-*.jsonl` a
+subagent; one file is one agent. The role of a subagent is `agentType` in the sibling
+`agent-<id>.meta.json`, or `unknown`; a top-level session is `top-level`. Lines that do not parse
+are skipped. The agent's start is the records up to the second distinct `message.id` among its
+assistant records: phase 1 is before the first assistant record, phase 2 is after it. An agent is
+kept when the UTC date of its first timestamp is from `--since` to `--until` (both inclusive;
+`--until` defaults to today, `--since` to six days before it). An agent with no `api-request-shape`
+record, no assistant record or an empty phase 1 is skipped and counted.
+
+THE PARTS, in characters: `system` and `tools` (the JSON text of the tool list, with `tool_count`)
+come from the `api-request-shape` record. Attachment records add their rendered characters by
+`attachment.type`: `deferred_tools_delta` to `deferred_tools`; `skill_listing` to `skills` (with
+`skill_count` and `skill_copies`, the names whose part before the first `:` holds `-worktrees/`);
+`agent_listing_delta` to `agents_listing`; `mcp_instructions_delta` to `mcp`; `instructions` split
+between `instructions` and `memory` in proportion to the length of its `AutoMem` files and of the
+rest; any other type to `other`. `brief` is the phase 1 user text; a phase 1 user record with
+`isMeta` whose content starts with `<command-message>` is a skill the agent's definition preloads
+and adds to `preloaded_skills`, and any other one to `other` (both count in phase 1).
+Phase 2 user records are tool results and count nowhere.
+
+THE TOKEN METHOD. `ratio` is the measured start (the first assistant record's `input_tokens`,
+`cache_creation_input_tokens` and `cache_read_input_tokens`, a missing key counting 0) divided by
+the characters of phase 1; each part's tokens are its characters in both phases times `ratio`, and
+`total` is their sum. The model family comes from the first assistant record: `opus`, `sonnet`,
+`haiku` or `other`.
+
+THE OUTPUT. One row per (model family, role) with at least `--min-agents` agents (default 5), then
+an `all` row per family over every kept agent of it: `model role agents`, then the medians of
+`total system tools deferred_tools skills preloaded_skills agents_listing mcp instructions memory
+brief other` in thousands of tokens (one decimal), then of `tool_count skill_count skill_copies`
+as integers (rounded half up in the table; `--json` keeps the median itself, so 2.5 stays 2.5). A
+footer line gives the kept and skipped counts. `--json` prints one object
+`{since, until, kept, skipped, rows}` instead, with the numbers unrounded.
+
+THE PRIVACY RULE. It prints numbers, model families, role names and counts. It never prints any text
+read from a transcript: no message, no file content, no skill or tool name, no path.
+
+`--selftest` runs over `script/fixtures/starting_context/projects/`, with no network and no home
+directory read, and prints `starting_context selftest: <n> cases pass`.
+
+Exit 0 on success, also when no agent is kept. Exit 1 on bad usage (one line on stderr) or a failed
+self-test.
+
+BUGS. A file is read whole line by line until the stop, so a very large first phase is read in
+full. A timestamp that does not parse as an ISO 8601 date makes the agent skipped. Only the first
+`api-request-shape` record counts. The tokens are the same ratio for every part, so a part that
+tokenizes denser than the rest is misreported.
+
+Name: provisional, minted 2026-12-13 (UTC) by lane/starting-context (#40). The part and column
+names are provisional too.
+"""
+
+import contextlib
+import datetime
+import glob
+import io
+import json
+import math
+import os
+import re
+import statistics
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FIXTURES = os.path.join(ROOT, 'script', 'fixtures', 'starting_context', 'projects')
+PARTS = ('system', 'tools', 'deferred_tools', 'skills', 'preloaded_skills', 'agents_listing',
+         'mcp', 'instructions',
+         'memory', 'brief', 'other')
+COUNTS = ('tool_count', 'skill_count', 'skill_copies')
+COLUMNS = ('model', 'role', 'agents', 'total') + PARTS + COUNTS
+ATTACHMENT_PART = {'deferred_tools_delta': 'deferred_tools', 'skill_listing': 'skills',
+                   'agent_listing_delta': 'agents_listing', 'mcp_instructions_delta': 'mcp'}
+FAMILIES = ('opus', 'sonnet', 'haiku', 'other')
+
+
+class Usage(Exception):
+    pass
+
+
+def family(model):
+    for name in FAMILIES[:3]:
+        if name in (model or ''):
+            return name
+    return 'other'
+
+
+def message_of(record):
+    m = record.get('message')
+    return m if isinstance(m, dict) else {}
+
+
+def rendered(record):
+    return sum(len(x.get('content') or '') for x in record.get('rendered') or []
+               if isinstance(x, dict))
+
+
+def text_length(content):
+    if isinstance(content, str):
+        return len(content)
+    if isinstance(content, list):
+        return sum(len(b['text']) for b in content
+                   if isinstance(b, dict) and isinstance(b.get('text'), str))
+    return 0
+
+
+def date_of(stamp):
+    try:
+        t = datetime.datetime.fromisoformat(str(stamp).replace('Z', '+00:00'))
+    except ValueError:
+        return None
+    if t.tzinfo is not None:
+        t = t.astimezone(datetime.timezone.utc)
+    return t.date()
+
+
+def read_agent(path):
+    """The measurements of one file, `(date, data)`; `data` is None when the agent is skipped."""
+    parts = dict.fromkeys(PARTS, 0)
+    counts = dict.fromkeys(COUNTS, 0)
+    phase1 = 0
+    seen = None
+    first_date = None
+    stamped = False
+    model = start = None
+    shaped = False
+    with open(path, encoding='utf-8', errors='replace') as f:
+        for line in f:
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(r, dict):
+                continue
+            if not stamped and 'timestamp' in r:
+                stamped = True
+                first_date = date_of(r['timestamp'])
+            kind = r.get('type')
+            in_phase1 = start is None
+            if kind == 'assistant':
+                m = message_of(r)
+                if seen is None:
+                    seen = m.get('id')
+                    model = m.get('model')
+                    u = m.get('usage') if isinstance(m.get('usage'), dict) else {}
+                    start = sum(u.get(k) or 0 for k in (
+                        'input_tokens', 'cache_creation_input_tokens',
+                        'cache_read_input_tokens'))
+                elif m.get('id') != seen:
+                    break
+                continue
+            added = {}
+            if kind == 'api-request-shape' and not shaped:
+                shaped = True
+                shape = r.get('shape') if isinstance(r.get('shape'), dict) else {}
+                system = shape.get('system')
+                added['system'] = sum(len(e.get('text') or '') for e in system
+                                      if isinstance(e, dict)) if isinstance(system, list) else 0
+                tools = shape.get('tools') if isinstance(shape.get('tools'), list) else []
+                added['tools'] = len(json.dumps(tools, separators=(',', ':')))
+                counts['tool_count'] = len(tools)
+            elif isinstance(r.get('attachment'), dict):
+                a = r['attachment']
+                chars = rendered(r)
+                part = ATTACHMENT_PART.get(a.get('type'))
+                if a.get('type') == 'skill_listing':
+                    names = a.get('names') or []
+                    counts['skill_count'] += len(names)
+                    counts['skill_copies'] += sum(
+                        1 for n in names if '-worktrees/' in str(n).split(':', 1)[0])
+                if a.get('type') == 'instructions':
+                    files = a.get('files') or []
+                    mem = sum(len(x.get('content') or '') for x in files
+                              if isinstance(x, dict) and x.get('type') == 'AutoMem')
+                    rest = sum(len(x.get('content') or '') for x in files
+                               if isinstance(x, dict) and x.get('type') != 'AutoMem')
+                    share = mem / (mem + rest) if mem + rest else 0
+                    added['memory'] = chars * share
+                    added['instructions'] = chars - chars * share
+                else:
+                    added[part or 'other'] = chars
+            elif kind == 'user' and in_phase1:
+                n = text_length(message_of(r).get('content'))
+                content = message_of(r).get('content')
+                if isinstance(content, list):
+                    content = ''.join(b['text'] for b in content
+                                      if isinstance(b, dict) and isinstance(b.get('text'), str))
+                if not r.get('isMeta'):
+                    added['brief'] = n
+                elif isinstance(content, str) and content.startswith('<command-message>'):
+                    added['preloaded_skills'] = n
+                else:
+                    added['other'] = n
+            for k, v in added.items():
+                parts[k] += v
+                if in_phase1:
+                    phase1 += v
+    if first_date is None:
+        return None, None
+    if not shaped or not start or phase1 == 0:
+        return first_date, None
+    ratio = start / phase1
+    tokens = {k: v * ratio for k, v in parts.items()}
+    data = {'model': family(model), 'total': sum(tokens.values()), **tokens, **counts}
+    return first_date, data
+
+
+def agent_files(root):
+    top = glob.glob(os.path.join(root, '*', '*.jsonl'))
+    sub = glob.glob(os.path.join(root, '*', '*', 'subagents', 'agent-*.jsonl'))
+    return sorted(top), sorted(sub)
+
+
+def role_of(path, subagent):
+    if not subagent:
+        return 'top-level'
+    try:
+        with open(path[:-len('.jsonl')] + '.meta.json', encoding='utf-8') as f:
+            role = json.load(f).get('agentType')
+    except (OSError, ValueError, AttributeError):
+        return 'unknown'
+    return role if isinstance(role, str) and role else 'unknown'
+
+
+def median_row(model, role, group):
+    row = {'model': model, 'role': role, 'agents': len(group)}
+    for k in ('total',) + PARTS:
+        row[k] = statistics.median(g[k] for g in group) / 1000
+    for k in COUNTS:
+        row[k] = statistics.median(g[k] for g in group)
+    return row
+
+
+def collect(root, since, until, min_agents):
+    kept, skipped = [], 0
+    top, sub = agent_files(root)
+    for path, is_sub in [(p, False) for p in top] + [(p, True) for p in sub]:
+        day, data = read_agent(path)
+        if day is None or not since <= day <= until:
+            if day is None:
+                skipped += 1
+            continue
+        if data is None:
+            skipped += 1
+            continue
+        data['role'] = role_of(path, is_sub)
+        kept.append(data)
+    rows = []
+    for model in sorted({k['model'] for k in kept}):
+        mine = [k for k in kept if k['model'] == model]
+        for role in sorted({k['role'] for k in mine}):
+            group = [k for k in mine if k['role'] == role]
+            if len(group) >= min_agents:
+                rows.append(median_row(model, role, group))
+        rows.append(median_row(model, 'all', mine))
+    # `all` last within a model, then role
+    rows.sort(key=lambda r: (r['model'], r['role'] == 'all', r['role']))
+    return rows, len(kept), skipped
+
+
+def cell(column, value):
+    if column in ('model', 'role'):
+        return value
+    if column == 'agents':
+        return str(value)
+    if column in COUNTS:
+        return str(math.floor(value + 0.5))
+    return f'{value:.1f}'
+
+
+def render(rows, kept, skipped, since, until):
+    grid = [list(COLUMNS)] + [[cell(c, r[c]) for c in COLUMNS] for r in rows]
+    widths = [max(len(g[i]) for g in grid) for i in range(len(COLUMNS))]
+    lines = [' '.join(v.ljust(w) if i < 2 else v.rjust(w)
+                      for i, (v, w) in enumerate(zip(g, widths))).rstrip() for g in grid]
+    lines.append(f'starting_context: {kept} agents from {since} to {until}; {skipped} skipped')
+    return '\n'.join(lines) + '\n'
+
+
+def parse_date(text, flag):
+    if not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', text):
+        raise Usage(f'{flag} wants YYYY-MM-DD')
+    try:
+        return datetime.date.fromisoformat(text)
+    except ValueError:
+        raise Usage(f'{flag} wants YYYY-MM-DD')
+
+
+def transcripts(args):
+    opts = {'--root': os.path.expanduser('~/.claude/projects'), '--since': None, '--until': None,
+            '--min-agents': '5'}
+    as_json = False
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == '--json':
+            as_json = True
+        elif a in opts and i + 1 < len(args):
+            opts[a] = args[i + 1]
+            i += 1
+        else:
+            raise Usage(f'unknown or incomplete argument {a!r}')
+        i += 1
+    until = parse_date(opts['--until'], '--until') if opts['--until'] else (
+        datetime.datetime.now(datetime.timezone.utc).date())
+    since = parse_date(opts['--since'], '--since') if opts['--since'] else (
+        until - datetime.timedelta(days=6))
+    if not re.fullmatch(r'[0-9]+', opts['--min-agents']):
+        raise Usage('--min-agents wants a number')
+    rows, kept, skipped = collect(opts['--root'], since, until, int(opts['--min-agents']))
+    if as_json:
+        return json.dumps({'since': str(since), 'until': str(until), 'kept': kept,
+                           'skipped': skipped, 'rows': [{c: r[c] for c in COLUMNS} for r in rows]},
+                          indent=2) + '\n'
+    return render(rows, kept, skipped, since, until)
+
+
+def main(argv):
+    args = argv[1:]
+    try:
+        if args == ['--selftest']:
+            return selftest()
+        if not args or args[0] != 'transcripts':
+            raise Usage('usage: starting_context transcripts [--root DIR] [--since YYYY-MM-DD] '
+                        '[--until YYYY-MM-DD] [--min-agents N] [--json] | --selftest')
+        sys.stdout.write(transcripts(args[1:]))
+        return 0
+    except Usage as e:
+        print(f'starting_context: {e}', file=sys.stderr)
+        return 1
+
+
+def selftest():
+    failures = []
+    cases = 0
+
+    def expect(label, got, want):
+        nonlocal cases
+        cases += 1
+        if got != want:
+            failures.append(f'{label}: got {got!r}, want {want!r}')
+
+    def run(*extra):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main(['starting_context', 'transcripts', '--root', FIXTURES,
+                         '--since', '2026-12-01', '--until', '2026-12-13', *extra])
+        return code, out.getvalue()
+
+    # By hand: the top-level session has 1100 system + 100 tools + 800 brief = 2000 characters and
+    # starts at 200 + 500 = 700 tokens, ratio 0.35; its tokens are 385, 35, 280, total 700.
+    # Agent A has 1300 system + 200 tools + 700 brief + 700 skills + 1100 instructions (half
+    # memory) + 600 preloaded skill + 100 other meta + 230 mcp + 170 environment (other) + 90
+    # instructions without file content (all instructions) + 140 deferred tools = 5330 characters
+    # and starts at 100 + 700 + 799 = 1599 tokens, ratio 0.3; with 400 characters of agent listing
+    # in phase 2 its tokens are system 390, tools 60, deferred 42, skills 210, preloaded 180,
+    # agents_listing 120, mcp 69, instructions 165 + 27 = 192, memory 165, brief 210, other
+    # 30 + 51 = 81, total 5730 * 0.3 = 1719. The string-message record counts nowhere.
+    header = list(COLUMNS)
+    want = {
+        ('opus', 'top-level'): ['opus', 'top-level', '1', '0.7', '0.4',
+                                '0.0', '0.0', '0.0', '0.0',
+                                '0.0', '0.0', '0.0', '0.0', '0.3', '0.0', '2', '0', '0'],
+        ('opus', 'all'): ['opus', 'all', '1', '0.7', '0.4',
+                          '0.0', '0.0', '0.0', '0.0',
+                          '0.0', '0.0', '0.0', '0.0', '0.3', '0.0', '2', '0', '0'],
+        ('sonnet', 'junior-engineer'): ['sonnet', 'junior-engineer', '1', '1.7', '0.4', '0.1',
+                                        '0.0', '0.2', '0.2', '0.1', '0.1', '0.2', '0.2', '0.2',
+                                        '0.1', '3', '3', '1'],
+        ('sonnet', 'all'): ['sonnet', 'all', '1', '1.7', '0.4', '0.1', '0.0', '0.2', '0.2', '0.1',
+                            '0.1', '0.2', '0.2', '0.2', '0.1', '3', '3', '1'],
+    }
+    exact = {  # thousands of tokens, unrounded
+        'opus': {'total': 0.7, 'system': 0.385, 'tools': 0.035, 'brief': 0.28, 'tool_count': 2},
+        'sonnet': {'total': 1.719, 'system': 0.39, 'tools': 0.06, 'deferred_tools': 0.042,
+                   'skills': 0.21, 'preloaded_skills': 0.18, 'agents_listing': 0.12, 'mcp': 0.069,
+                   'instructions': 0.192, 'memory': 0.165, 'brief': 0.21, 'other': 0.081,
+                   'tool_count': 3, 'skill_count': 3, 'skill_copies': 1},
+    }
+    order = [('opus', 'top-level'), ('opus', 'all'), ('sonnet', 'junior-engineer'),
+             ('sonnet', 'all')]
+    footer = 'starting_context: 2 agents from 2026-12-01 to 2026-12-13; 2 skipped'
+
+    code, table = run('--min-agents', '1')
+    lines = table.split('\n')
+    expect('table: exit', code, 0)
+    expect('table: header', lines[0].split(), header)
+    expect('table: row count', len(lines), 1 + len(order) + 2)
+    for k, key in enumerate(order, 1):
+        expect(f'table: {key[0]} {key[1]}', lines[k].split() if k < len(lines) else None,
+               want[key])
+    expect('table: footer', lines[len(order) + 1], footer)
+
+    code, js = run('--min-agents', '1', '--json')
+    expect('json: exit', code, 0)
+    try:
+        doc = json.loads(js)
+    except ValueError:
+        doc = {}
+    expect('json: counts', [doc.get('kept'), doc.get('skipped'), doc.get('since'),
+                            doc.get('until')], [2, 2, '2026-12-01', '2026-12-13'])
+    rows = doc.get('rows', [])
+    expect('json: row count', len(rows), len(order))
+    for r, key in zip(rows, order):
+        want_row = {c: 0 for c in COLUMNS[3:]}
+        want_row.update(exact[key[0]])
+        bad = [c for c in COLUMNS[3:] if not math.isclose(r.get(c, -1), want_row[c], abs_tol=1e-9)]
+        expect(f'json: {key[0]} {key[1]} numbers', (bad, r.get('model'), r.get('role')),
+               ([], key[0], key[1]))
+
+    two = median_row('x', 'y', [{k: 0 for k in ('total',) + PARTS + COUNTS} | {'skill_count': n}
+                                for n in (2, 3)])
+    expect('median_row: keeps the median', two['skill_count'], 2.5)
+    expect('table: half up, not round()', cell('skill_count', two['skill_count']), '3')
+
+    for label, text in (('table', table), ('json', js)):
+        expect(f'privacy: {label} has no fixture text', 'FIXTURE-TEXT-NEVER-PRINTED' in text, False)
+        expect(f'privacy: {label} has no path', 'projects/' in text, False)
+
+    code, short = run('--min-agents', '2')
+    rows = [l.split()[:2] for l in short.split('\n')[1:-2]]
+    expect('min-agents 2: only the all rows', rows, [['opus', 'all'], ['sonnet', 'all']])
+
+    code, text = run('--since', '2026-12-11', '--min-agents', '1')
+    expect('an empty range exits 0 with a footer', (code, text.split('\n')[-2]),
+           (0, 'starting_context: 0 agents from 2026-12-11 to 2026-12-13; 0 skipped'))
+
+    for label, argv in (('no mode', ['starting_context']),
+                        ('bad date', ['starting_context', 'transcripts', '--since', 'x'])):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = main(argv)
+        expect(f'usage: {label}', (code, err.getvalue().count('\n')), (1, 1))
+
+    if failures:
+        for f in failures:
+            print(f'starting_context selftest: {f}', file=sys.stderr)
+        return 1
+    print(f'starting_context selftest: {cases} cases pass')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))
