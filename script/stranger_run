@@ -547,21 +547,23 @@ def proxy_cases(case):
              and seen[0][0].get("host") == "api.anthropic.com" and seen[0][1] == b"hello"
              and out.startswith(b"HTTP/1.1 200") and out.endswith(b"part-one part-two")
              and b"real-secret" not in out)
-        count = len(seen)
+        before = len(seen)
         out = send(oauth, request("POST", "/v1/messages",
                                   [("Authorization", "Bearer other"), ("Content-Length", "0")]))
         case("the proxy refuses a request without the placeholder",
-             out.startswith(b"HTTP/1.1 403") and len(seen) == count)
+             out.startswith(b"HTTP/1.1 403") and len(seen) == before)
+        before = len(seen)
         out = send(oauth, request("GET", "/api/oauth/profile",
                                   [("Authorization", f"Bearer {PLACEHOLDER}")]))
         case("the proxy refuses an account path", out.startswith(b"HTTP/1.1 403")
-             and len(seen) == count)
+             and len(seen) == before)
         keyed, _ = start("api_key")
+        before = len(seen)
         send(keyed, request("POST", "/v1/messages", [("x-api-key", PLACEHOLDER),
                                                       ("Content-Length", "2")], b"hi"))
         case("the proxy replaces x-api-key for an API key",
-             len(seen) == count + 1 and seen[-1][0].get("x-api-key") == "real-secret"
-             and "authorization" not in seen[-1][0])
+             len(seen) > before and seen[-1][0].get("x-api-key") == "real-secret"
+             and "authorization" not in seen[-1][0] and seen[-1][1] == b"hi")
         send(oauth, request("POST", "/v1/messages",
                             [("Authorization", f"Bearer {PLACEHOLDER}"),
                              ("Transfer-Encoding", "chunked")],
