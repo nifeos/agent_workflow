@@ -93,11 +93,11 @@ request in both organizations, so that nothing depends on a session's memory:
 | pull request | owner | mover | since (UTC) |
 |---|---|---|---|
 
-The owner column copies the pull request's owner line (below), `none` included. The mover is exactly one of: `lane <agent id>`; `queue` (armed,
-with a watcher on it); `watcher on <owner>/<repo>#<M>` (a blocker that has its own mover);
-`parked: architect <link>` (a decision already brought); `parked: bench <issue>` (a `needs-bench`
-item). Edit the issue body in place each time a row changes, from a file kept outside every
-repository.
+The owner column copies the pull request's owner line (above, "The owner line"), `none` included.
+The mover is exactly one of: `lane <agent id>`; `queue` (armed, with a watcher on it);
+`watcher on <owner>/<repo>#<M>` (a blocker that has its own mover); `parked: architect <link>` (a
+decision already brought); `parked: bench <issue>` (a `needs-bench` item). Edit the issue body in
+place each time a row changes, from a file kept outside every repository.
 
 ## The hourly sweep
 

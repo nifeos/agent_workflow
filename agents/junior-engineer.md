@@ -27,7 +27,7 @@ worktree and a branch. Carry out that specification exactly, there, and report.
 
 ## Work
 
-- Before any edit, read the pull request's **Lane:** line. It must name the owner your brief
+- Before any edit, read the pull request's `**Lane:**` line. It must name the owner your brief
   gives; any other owner is a stop. Never rewrite it and never set `lane.owner`: you work under
   your senior's ownership. A brief from the shepherd or the maintainer with no senior names the
   owner it expects, usually `none`.

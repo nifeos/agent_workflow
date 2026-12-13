@@ -103,8 +103,9 @@ Where it is wired, `script/hooks/refuse-rule-breaks` refuses the git and attribu
 
 A judgment call stops the lane: a design fork, an architect-level question (a wire format, a name
 the standing rules do not settle, the system call surface, a new dependency), another owner on the
-line, a failure nobody can explain, or scope the brief did not foresee. Report the background, what you found, the options and
-the one you recommend, with the reason. Finishing one item of several is not a stop.
+line, a failure nobody can explain, or scope the brief did not foresee. Report the background, what
+you found, the options and the one you recommend, with the reason. Finishing one item of several is
+not a stop.
 
 ## Report
 
