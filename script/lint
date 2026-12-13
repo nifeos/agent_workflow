@@ -27,8 +27,8 @@ possessive is `its`.
 When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass its own `--selftest`;
 `script/lint --selftest` tests the checker only and does not run it. Likewise, when
 `script/lane_measures`, `script/starting_context`, `script/opencode_junior`, `script/agent_id`,
-`script/senior_model` or `script/stale_lanes` exists, it must be executable and `--selftest` must
-exit 0, and likewise for `script/opencode_junior`'s `check`.
+`script/senior_model`, `script/stale_lanes` or `script/trial_log` exists, it must be executable and
+`--selftest` must exit 0, and likewise for `script/opencode_junior`'s `check`.
 
 BUGS. The frontmatter parser reads the subset of YAML these files use, not YAML; a definition that
 needs more should extend it, and the self-test with it. A contraction inside a quoted command name
@@ -161,7 +161,8 @@ def scan(root):
             problems.append(f"script/hooks/refuse-rule-breaks --selftest failed "
                             f"(exit {run.returncode})")
             problems += [f"  {line}" for line in run.stderr.split("\n") if line.strip()]
-    for name in ("lane_measures", "starting_context", "agent_id", "senior_model", "stale_lanes"):
+    for name in ("lane_measures", "starting_context", "agent_id", "senior_model", "stale_lanes",
+                 "trial_log"):
         script = os.path.join(root, "script", name)
         if os.path.isfile(script):
             if not os.access(script, os.X_OK):

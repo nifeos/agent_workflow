@@ -28,8 +28,8 @@ that an agent sets `model`, and that no Markdown file holds a contraction or an 
 on every pull request, and a pull request merges only when it passes. `script/lint` also runs
 `script/hooks/refuse-rule-breaks --selftest`, `script/lane_measures --selftest`,
 `script/starting_context --selftest`, `script/opencode_junior --selftest`,
-`script/opencode_junior check`, `script/agent_id --selftest`, `script/senior_model --selftest` and
-`script/stale_lanes --selftest`.
+`script/opencode_junior check`, `script/agent_id --selftest`, `script/senior_model --selftest`,
+`script/stale_lanes --selftest` and `script/trial_log --selftest`.
 CI also runs `script/opencode_junior --selftest` on macOS, where a detached junior's double fork,
 `setsid` and lock must behave as on Linux. `script/stranger_run --selftest` checks the stranger
 runner's verdicts without starting a container. A pull request merges with a merge commit whose
@@ -139,6 +139,16 @@ follow-ups and reverts.
 
 The cost is one GraphQL query per 25 pull requests, about 11 points each, and one search per day of
 the range.
+
+## The trial log
+
+Lanes in the senior-model trial, and their launcher, write the maintainers' private trial log only
+through `script/trial_log`: a lane adds its row with `append`, and the launcher fills the cost
+cells with `set`. Both take one advisory lock, on the sidecar file `<log>.lock`, so a row appended
+while `set` replaces the log is not lost. The log's path is passed as `--log <path>` or in
+`TRIAL_LOG`, and the repository never names it. The log is never committed (the maintainer commits
+it), and neither is the sidecar. The commands and every refusal are at the top of
+`script/trial_log`.
 
 ## Stalled lanes
 
