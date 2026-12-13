@@ -2,8 +2,11 @@
 """A stand-in for opencode in script/opencode_junior's self-test; not a model.
 
 `run` writes one event with a sessionID, starts a grandchild `sleep 300` in its own session,
-writes the grandchild's pid to the file named by $FAKE_OPENCODE_PID_FILE, and sleeps. Any other
-command (the session export) fails.
+writes the grandchild's pid to the file named by $FAKE_OPENCODE_PID_FILE, and sleeps.
+
+`session export <id>`, when $FAKE_OPENCODE_EXPORT is set, writes a padded export of the session to
+stdout: all of it when stdout is a regular file, and only its first 262,144 bytes when it is not,
+as opencode 2.2.0 does. Every other command fails.
 
 When $FAKE_OPENCODE_ORPHAN is set it starts, in its own session,
 `sh -c 'sleep 300 & echo $! > "$FAKE_OPENCODE_PID_FILE"'` instead and waits for that `sh` to exit,
@@ -11,9 +14,22 @@ which leaves the `sleep` an orphan; the pid file names the orphan.
 """
 import json
 import os
+import stat
 import subprocess
 import sys
 import time
+
+if sys.argv[1:3] == ['session', 'export'] and os.environ.get('FAKE_OPENCODE_EXPORT'):
+    session = sys.argv[3] if len(sys.argv) > 3 else ''
+    text = json.dumps({'info': {'id': session, 'cost': 0.25,
+                                'tokens': {'input': 1, 'output': 2, 'reasoning': 3,
+                                           'cache': {'read': 4, 'write': 5}}},
+                       'pad': 'x' * 300000})
+    if stat.S_ISREG(os.fstat(1).st_mode):
+        sys.stdout.write(text)
+    else:
+        sys.stdout.write(text[:262144])
+    sys.exit(0)
 
 if sys.argv[1:2] != ['run']:
     sys.exit(1)
