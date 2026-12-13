@@ -104,6 +104,11 @@
 #   - a PID file an earlier command wrote is trusted: `kill "$(cat <file>)"` passes whatever the
 #     file holds, and so does one the same command had a program outside `_WRITERS` write;
 #   - `echo $! | tee <file>` is refused though it is safe; write `echo $! > <file>`;
+#   - a PID file this command writes is refused unless `echo $!` or `printf <format> $!` alone
+#     wrote it: `echo "$pid" > f`, a write inside a quoted `sh -c` script and a temporary file
+#     moved into place are refused though safe; read the file in a later Bash call;
+#   - paths are compared as written, after `os.path.normpath`: `$D/f` and `${D}/f`, or a relative
+#     path and its absolute form, are different files to the hook;
 #   - `xargs` options that take a value are a fixed GNU and BSD list; an option outside it may
 #     hide the program `xargs` runs;
 #   - `read pid < file; kill "$pid"` is refused though it is safe; write `kill "$(cat file)"`;
@@ -180,7 +185,7 @@ RULES = {
         "never `kill` a process you did not start: a number, `$(pgrep ...)`, `$$`, `$PPID` or a "
         "variable this command did not set from `$!` or a PID file; and a PID file is refused when "
         "its path is `-`, `/dev/...` or `/proc/...`, or when this command wrote it before reading "
-        "it from anything but `echo $!`",
+        "it from anything but `echo $!` or `printf <format> $!` (read it in a later Bash call)",
         "a PID found by searching or typed in may belong to another agent, and killing it stops "
         "that agent's work",
         KILL_INSTEAD),
@@ -354,8 +359,9 @@ _PID_ASSIGN = re.compile(r"(" + _NAME + r")=(_pid_bang_|_pid_file_)")
 _JOB = re.compile(r"%(?:\d+|[%+-])")
 _REDIRECT = re.compile(r"(?:\d+|&)?(?:>>?|<|>&|<&)(\S*)")
 _SEGMENT = re.compile(r"\|\||&&|(?<![<>&])[|&](?![>&])|[;\n()`]")
-_WRITE = re.compile(r"(?:\d+|&)?>>?[|&]?\s*(\"[^\"]*\"|'[^']*'|[^\s;&|<>()`]+)")
+_WRITE = re.compile(r"(?:(?<!\d)\d+|&)?>>?[|&]?\s*(\"[^\"]*\"|'[^']*'|[^\s;&|<>()`]+)")
 _OUTPUT_OPT = re.compile(r"(?:of=|--output=|--target-directory=)(.+)")
+_DESTINATION = ("cp", "install", "ln", "mv")
 _KILL_LIST = ("-l", "-L", "--list", "--table")
 _KILL_VALUE = ("-s", "-n", "--signal")
 _BY_NAME = ("pkill", "killall", "killall5", "skill")
@@ -384,10 +390,29 @@ def _echo_bang(program, args):
     return program == "printf" and len(args) == 2 and args[1] in _BANG
 
 
+def _written_args(program, args):
+    """The arguments of `program` in _WRITERS that name a file it writes: the destination of
+    `cp`, `install`, `ln` and `mv` (`-t <dir>`, `--target-directory=<dir>` or the last operand),
+    the `-o`/`--output` value of `sort`, the `of=` of `dd`, and every operand of the rest."""
+    for i, arg in enumerate(args):
+        value = _OUTPUT_OPT.fullmatch(arg)
+        if value and (arg.startswith("of=") == (program == "dd")):
+            return [value.group(1)]
+        if arg in ("-t", "-o") and i + 1 < len(args) and program in (*_DESTINATION, "sort"):
+            if (arg == "-o") == (program == "sort"):
+                return [args[i + 1]]
+    operands = [a for a in args if not a.startswith("-")]
+    if program in _DESTINATION:
+        return operands[-1:]
+    if program in ("dd", "sort"):
+        return []
+    return operands
+
+
 def _writes(command):
     """{path: offset of its first write} for the files `command` writes: each redirection target,
     unless the simple command is `echo $!` or `printf <format> $!`, and each word handed to a
-    program in _WRITERS (`tee p`, `dd of=p`, `sort --output=p`)."""
+    program in _WRITERS names as a file it writes (`tee p`, `dd of=p`, `sort --output=p`)."""
     seen, start = {}, 0
     for sep in [*_SEGMENT.finditer(command), None]:
         end = sep.start() if sep else len(command)
@@ -396,7 +421,7 @@ def _writes(command):
         program, args = program_of([_bare(w) for w in _WRITE.sub(" ", segment).split()])
         found = [] if _echo_bang(program, args) else targets
         if program in _WRITERS:
-            found += [(start, (_OUTPUT_OPT.fullmatch(a) or [a, a])[1]) for a in args]
+            found += [(start, path) for path in _written_args(program, args)]
         for offset, path in found:
             seen.setdefault(_norm(path), offset)
         start = sep.end() if sep else end
@@ -926,6 +951,14 @@ CASES = [
     ('qemu-system-aarch64 -daemonize -pidfile q.pid; kill "$(cat q.pid)"', None),
     ('kill "$(cat w.pid)"; pgrep x > w.pid', None),
     ('sleep 9 & echo "$!" > ./w.pid; kill $(cat w.pid)', None),
+    # kill: review round 4
+    ('sleep 9 & echo $! > w.pid; cp w.pid backup; kill "$(cat w.pid)"', None),
+    ('sort -n w.pid; kill "$(cat w.pid)"', None),
+    ('pgrep x > t; mv t w.pid; kill "$(cat w.pid)"', "kill-foreign"),
+    ('pgrep x | sort -o w.pid; kill "$(cat w.pid)"', "kill-foreign"),
+    ('cp t -t /x; kill "$(cat /x)"', "kill-foreign"),
+    ("pgrep x 2>p.pid; kill $(cat p.pid)", "kill-foreign"),
+    ("echo " + "1" * 20000, None),
     # kill: order
     ("git stash; pkill x", "stash"),
 ]
@@ -1059,6 +1092,11 @@ def owner_selftest():
     return run, failures
 
 
+# A case that takes longer is a failure: the hook judges every Bash command, so a slow
+# pattern is a stall on every call.
+CASE_SECONDS = 0.5
+
+
 def selftest():
     fixtures = {
         "clean.md": f"Body.\n\n{TRAILER}\n",
@@ -1078,10 +1116,13 @@ def selftest():
             with open(path, "w", encoding="utf-8") as f:
                 f.write(body)
         for command, want in CASES:
+            began = time.monotonic()
             hit = refusal(command, tmp)
             got = hit[0] if hit else None
-            if got != want:
-                print(f"{command!r}: expected {want}, got {got}", file=sys.stderr)
+            took = time.monotonic() - began
+            if got != want or took > CASE_SECONDS:
+                print(f"{command[:60]!r}: expected {want}, got {got} in {took:.2f} s",
+                      file=sys.stderr)
                 failures += 1
     owner_run, owner_failures = owner_selftest()
     total, failures = len(CASES) + owner_run, failures + owner_failures
