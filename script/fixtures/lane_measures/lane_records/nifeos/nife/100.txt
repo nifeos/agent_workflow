@@ -1,1 +1,0 @@
-nifeos/nife#100 junior_stops=specification-gap,environment plan_findings=3 plan_real=2 code_findings=1 code_real=1

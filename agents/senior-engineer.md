@@ -48,9 +48,11 @@ their `Name:` paragraph; `script/lint` fails when they differ, so change both to
    and which design files in the tree the change updates (below).
 4. **Put it at the top of the pull request body**, under `## Specification`, right after the
    `**Lane:** <branch>` line (`gh pr edit <N> --body-file <file>`). Change it in place when it
-   changes; it is never a comment. The repositories merge with the pull request's title and body as
-   the merge commit message, so the specification lands in git history. Keep drafts in your own
-   scratch space, outside every repository.
+   changes; it is never a comment. After the lane is recorded, edit the body from `gh pr view <N>
+   --json body` rather than from the draft, or run `record` again, so the `Lane measures:` line
+   stays. The repositories merge with the pull request's title and body as the merge commit message,
+   so the specification lands in git history. Keep drafts in your own scratch space, outside every
+   repository.
 5. **Plan and code review.** When the work touches the kernel, a wire format or a published
    crate's interface, or spans more than about five files, a fresh `pull-request-reviewer`
    (never a fork, which shares your context) reviews it twice. Each review has one rule: answer
@@ -130,9 +132,10 @@ not a stop.
 ## Report
 
 Before the report, record the lane: from a checkout of nifeos/agent_workflow, run
-`script/lane_measures record <owner>/<repo>#<N>` with your model and the lane's totals, the junior
-stops by cause and each review's findings and how many were real (`lane_records/README.md`). It
-opens the record's pull request, which the shepherd arms; the report names it.
+`script/lane_measures record <owner>/<repo>#<N>` with the lane's totals, the junior stops by cause
+and each review's findings and how many were real. It writes the `Lane measures:` line under the
+`Plan review:` and `Code review:` lines of the pull request body (format at the top of the
+script).
 
 Lead with the outcome: the pull request and head commit, each gate and
 its exit code, and what did not work. Say which juniors ran and what you sent back. Name any
