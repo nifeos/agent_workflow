@@ -32,10 +32,11 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/stale_lanes --selftest` and `script/owner_state --selftest`.
 CI also runs `script/opencode_junior --selftest` and `script/owner_state --selftest` on macOS,
 where a detached junior's double fork, `setsid` and lock, and the `ps` output
-`script/owner_state` reads, must behave as on Linux. `script/stranger_run --selftest` checks the stranger
-runner's verdicts without starting a container. A pull request merges with a merge commit whose
-message is the pull request's title and body, so the specification at the top of the body lands in
-git history; every nifeos repository uses the same setting.
+`script/owner_state` reads, must behave as on Linux.
+`script/stranger_run --selftest` checks the stranger runner's verdicts without starting a container.
+A pull request merges with a merge commit whose message is the pull request's title and body, so the
+specification at the top of the body lands in git history; every nifeos repository uses the same
+setting.
 
 ## The rule hook
 
