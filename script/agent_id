@@ -14,7 +14,7 @@ for it: `script/agent_id new --parent <its own uuid> --line`. `--harness` defaul
 `already bound <uuid> <handle>` when it was bound to that handle before. `show` prints one agent,
 found by UUID or by handle: its row, how to send it a message, its ancestors (nearest first) and its
 descendants (a tree, two spaces of indent per level). `--ledger` defaults to `default_ledger()`.
-The rule hook that mints at launch (#46) imports the functions below.
+The rule hook, `script/hooks/refuse-rule-breaks`, imports the functions below to mint at launch.
 
 WHAT AN AGENT ID IS. A Claude Code subagent never sees its own agent ID, so a junior used to make
 up an owner string (#44). Each agent therefore gets a UUIDv7 when it is launched, written by hand
@@ -43,7 +43,7 @@ directory created 0700 when this script makes it. It never lives in a repository
 the keys above: no prompt, brief, description or path. Nothing from the ledger goes into public text
 except an agent's own UUID.
 
-THE FUNCTIONS (#46 imports them with `importlib.machinery.SourceFileLoader`):
+THE FUNCTIONS (the rule hook loads them with `importlib.machinery.SourceFileLoader`):
   default_ledger(env)   the ledger path.
   uuid7(ms, rand)       a UUIDv7 string.
   utc_now()             the time as `YYYY-MM-DDTHH:MM:SSZ`.
@@ -76,8 +76,9 @@ an agent `show` cannot find, an empty `--ledger`, or a ledger or file error, wit
 BUGS.
 - Rows are only appended, and nothing prunes the ledger.
 - `flock` serializes writers on one machine, but not over a network file system.
-- A handle is bound once and never moved. A resumed or forked Claude Code session is a new root
-  row, so the old one stays.
+- A handle is bound once and never moved. A resumed Claude Code session keeps its session ID and so
+  its root row; a forked one (`--fork-session`) has a new session ID, and is a new root row with no
+  link to the session it came from.
 - `mint` and `bind` read the ledger before they take the lock to append, so two callers at once can
   both pass a check: two agents can be given one handle, or one agent two handles. `agents` keeps
   the first binding, so readers agree, but the later row is dead.
