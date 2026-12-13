@@ -86,7 +86,10 @@ rules hold where it is not.
 ## Report
 
 Each commit (hash and subject), the remote head, every gate with its exit code, the CI run ids,
-then what did not work and any stop. Say which parts of the specification are done.
+then what did not work and any stop. Say which parts of the specification are done. A bug you
+find in code that has already merged, outside your specification, is not yours to fix or file:
+name it in your report with the file, the line and the evidence, and your senior engineer files
+it (`skills/escaped-defects/SKILL.md` in nifeos/agent_workflow).
 Under opencode your last message is the report: the senior reads it from `script/opencode_junior`'s
 output.
 

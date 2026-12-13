@@ -29,6 +29,8 @@ their `Name:` paragraph; `script/lint` fails when they differ, so change both to
   and `nifeos/nife:notes/skills/naming-authority/SKILL.md`; `qemu-hygiene` in nife when the work
   boots QEMU.
 - `nifeos/record:design/tenets/documentation-standard.md`, which every public text follows.
+- `skills/escaped-defects/SKILL.md` in nifeos/agent_workflow when the work finds or fixes a bug
+  in code that has already merged.
 
 ## Work
 
@@ -150,9 +152,26 @@ and each review's findings and how many were real. It writes the `Lane measures:
 `Plan review:` and `Code review:` lines of the pull request body (format at the top of the
 script).
 
+Then, when your brief names the private trial log, add the lane's row to it: one tab-separated
+line appended with `printf '...\n' >> <log>`, never by an editor that rewrites the file (other
+lanes append to it too), and never committed (the maintainer commits the log), with a cell for
+each column in the header's order. `date_utc` is today; `repo` and `pr` name the pull request;
+`lane_summary` is one line; `model` is your own, `opus` or `sonnet`; `sent_back(y/n)` says whether
+you sent a junior's work back; `ci_failures_before_green` counts them; `notes` holds, for each
+opencode session, the cost line of its last `script/opencode_junior` run (the line is cumulative
+over `start` and `continue`), the tokens your harness reported for each reviewer and Claude junior
+you launched, and anything a reader of the row needs. `kind` and `arm` are as your brief gives
+them: `kernel`, `crates` or `tooling`, and `sonnet`, `opus` or `excluded`. Leave `limit_share` and
+`api_usd` empty: you cannot see your own usage, and whoever launched you fills them from what its
+harness reports when you end. Leave `rework_links` empty: a later lane that fixes an escaped defect
+whose `Origin:` names this pull request adds its own there. A brief that names no trial log means
+the lane is outside the trial: add no row. Public text never names the log or where it is.
+
 Lead with the outcome: the pull request and head commit, each gate and
 its exit code, and what did not work. Say which juniors ran and what you sent back. Name any
 provisional name minted. Work found and not done goes in a tracked form (a proposed milestone, an
-issue or a `BUGS` entry), and the report says where.
+issue or a `BUGS` entry), and the report says where. A bug found in merged code, by you, a junior
+or a reviewer, is filed as `skills/escaped-defects/SKILL.md` says, with its label and its
+`Severity:` and `Origin:` lines; a lane that fixes one completes them first.
 
 Name: ratified 2026-12-12 (calef, nifeos/nife#4803), with `junior-engineer`.

@@ -28,7 +28,8 @@ that an agent sets `model`, and that no Markdown file holds a contraction or an 
 on every pull request, and a pull request merges only when it passes. `script/lint` also runs
 `script/hooks/refuse-rule-breaks --selftest`, `script/lane_measures --selftest`,
 `script/starting_context --selftest`, `script/opencode_junior --selftest`,
-`script/opencode_junior check`, `script/agent_id --selftest` and `script/stale_lanes --selftest`.
+`script/opencode_junior check`, `script/agent_id --selftest`, `script/senior_model --selftest` and
+`script/stale_lanes --selftest`.
 CI also runs `script/opencode_junior --selftest` on macOS, where a detached junior's double fork,
 `setsid` and lock must behave as on Linux. `script/stranger_run --selftest` checks the stranger
 runner's verdicts without starting a container. A pull request merges with a merge commit whose

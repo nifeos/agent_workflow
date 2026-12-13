@@ -39,15 +39,18 @@ merge, and a stall reaches the agent who can clear it. You route; you do not fix
   CHANGELOG conflict, a pin bump), it is a real failure: route it to the senior engineer. A design
   question, a stall whose cause you cannot name, or a pull request the table has no row for goes
   to the maintainer.
+- A failure whose cause is a bug already merged on a default branch is an escaped defect: route it
+  to a `senior-engineer`, whose brief says to find or file its issue as
+  `skills/escaped-defects/SKILL.md` in nifeos/agent_workflow says, before the fix.
 
 ## Stalled lanes
 
 `script/stale_lanes` in nifeos/agent_workflow lists the open pull requests in both organizations
 whose owner line names an owner, whose head and body have not changed for 20 minutes
 (`--minutes N` to change it), and which have no check running and no merge-queue entry. It prints
-one line each, `<owner>/<repo>#<N> <owner> idle <minutes>m`, with the last `WAITING` reason the
-body or the newest comment states, and exits 1 when it lists any, 0 when none. Its header holds
-the exact rules.
+one line each, `<owner>/<repo>#<N> <owner> idle <minutes>m`, with the last `WAITING` reason, taken
+from the newest of the last five comments that states one, else from the body, and exits 1 when it
+lists any, 0 when none. Its header holds the exact rules.
 
 A pull request it lists has no mover until someone confirms its owner, whatever its row says. A
 listing is not evidence that the owner's run ended: the script cannot see a senior waiting on a
