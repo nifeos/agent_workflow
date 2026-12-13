@@ -1,0 +1,465 @@
+#!/usr/bin/env python3
+"""Give every agent a UUIDv7 and keep a machine-local ledger of who launched whom.
+
+    script/agent_id --selftest
+
+This file is the library. The commands (`new`, `bind` and `show`) come in nifeos/agent_workflow#48,
+and the rule hook that mints at launch in #46; both import the functions below.
+
+WHAT AN AGENT ID IS. A Claude Code subagent never sees its own agent ID, so a junior used to make
+up an owner string (#44). Each agent therefore gets a UUIDv7 when it is launched, written by hand
+here because `uuid.uuid7` exists only from Python 3.14. The ID is passed down the chain as the first
+line of the agent's brief, and the ledger records it with its parent.
+
+THE LINE. `Agent: <uuid> · Parent: <parent uuid>` is the first line of a brief; the separator is a
+space, U+00B7 MIDDLE DOT and a space, and the parent reads `none` for a root. `brief_line` writes it
+and `parse_brief_line` reads it back.
+
+THE LEDGER. One JSON object per line in `agents.jsonl`, at `$AGENT_WORKFLOW_LEDGER` when set, else
+`$XDG_STATE_HOME/agent_workflow/agents.jsonl`, else `~/.local/state/agent_workflow/agents.jsonl`.
+Rows are only appended, under an exclusive `flock`. There are two kinds of row, because Claude
+Code names a subagent only after it starts:
+  - a launch row, keys `row` (`launch`), `agent`, `parent`, `harness`, `handle`, `model`,
+    `agent_type`, `host`, `start` and `tool_use_id`, written when the agent is launched;
+  - a handle row, keys `row` (`handle`), `agent`, `handle`, `model` and `time`, written when the
+    harness names the agent. A top-level session or an opencode junior gets its handle at launch
+    and needs only the launch row.
+Reading the ledger skips every line that is not one of these rows, a truncated last line included.
+The first launch row for a UUID wins, and the first handle row for it sets its handle.
+
+THE PRIVACY RULE. The ledger is machine-local, under the user's state directory, created 0600, in a
+directory created 0700 when this script makes it. It never lives in a repository. A row holds only
+the keys above: no prompt, brief, description or path. Nothing from the ledger goes into public text
+except an agent's own UUID.
+
+THE FUNCTIONS (#46 imports them with `importlib.machinery.SourceFileLoader`, and #48 adds the
+commands):
+  default_ledger(env)   the ledger path.
+  uuid7(ms, rand)       a UUIDv7 string.
+  utc_now()             the time as `YYYY-MM-DDTHH:MM:SSZ`.
+  local_host()          the short lower-case host name, as the rule hook has it.
+  read_rows(path)       every valid row, in file order.
+  append_row(path, row) append one row under the lock.
+  agents(rows)          a dict from UUID to its record, launch and handle rows folded together.
+  by_handle(records, handle), by_tool_use(records, tool_use_id)
+                        the record with that handle or tool use ID, or None.
+  mint(path, parent, harness, ...)
+                        append a launch row and return the new UUID.
+  bind(path, agent, handle, model, now)
+                        append a handle row; True when written, False when already bound.
+  ancestors(records, agent), descendants(records, agent)
+                        the chain up to the root, and the tree below.
+  brief_line(agent, parent), parse_brief_line(text)
+                        write and read THE LINE.
+
+`--selftest` touches nothing outside a temporary directory and prints
+`agent_id selftest: <n> cases pass`.
+
+Exit 0 on success. Exit 1 on a failed self-test. Exit 2 on bad usage (one line on stderr).
+
+BUGS.
+- Rows are only appended, and nothing prunes the ledger.
+- `flock` serializes writers on one machine, but not over a network file system.
+- A handle is bound once and never moved. A resumed or forked Claude Code session is a new root
+  row, so the old one stays.
+- `mint` and `bind` read the ledger before they take the lock to append, so two callers at once can
+  both pass a check: two agents can be given one handle, or one agent two handles. `agents` keeps
+  the first binding, so readers agree, but the later row is dead.
+- A handle from the harness is trusted as given.
+
+Name: provisional, minted 2026-12-13 (UTC) by lane/agent-ids (#44). The ledger file name and
+AGENT_WORKFLOW_LEDGER are provisional too.
+"""
+
+import contextlib
+import fcntl
+import io
+import json
+import os
+import pathlib
+import re
+import socket
+import sys
+import tempfile
+import time
+import uuid
+
+LEDGER_ENV = "AGENT_WORKFLOW_LEDGER"
+HARNESSES = ("claude-code", "opencode")
+UUID_FORM = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+LINE_FORM = re.compile(r"^Agent: (\S+) · Parent: (\S+)$")
+LAUNCH_KEYS = ("row", "agent", "parent", "harness", "handle", "model", "agent_type", "host",
+               "start", "tool_use_id")
+HANDLE_KEYS = ("row", "agent", "handle", "model", "time")
+
+
+class LedgerError(Exception):
+    """One line for the caller to print."""
+
+
+def default_ledger(env=os.environ):
+    if env.get(LEDGER_ENV):
+        return env[LEDGER_ENV]
+    base = env.get("XDG_STATE_HOME")
+    if not base:
+        base = os.path.join(os.path.expanduser("~"), ".local", "state")
+    return os.path.join(base, "agent_workflow", "agents.jsonl")
+
+
+def uuid7(ms=None, rand=None):
+    if ms is None:
+        ms = time.time_ns() // 1_000_000
+    if rand is None:
+        rand = os.urandom(10)
+    value = ((ms & (2**48 - 1)) << 80 | 7 << 76
+             | (int.from_bytes(rand[0:2], "big") & 0x0FFF) << 64 | 2 << 62
+             | (int.from_bytes(rand[2:10], "big") & (2**62 - 1)))
+    return str(uuid.UUID(int=value))
+
+
+def utc_now():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def local_host():
+    return socket.gethostname().split(".")[0].lower()
+
+
+def read_rows(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            lines = handle.read().split("\n")
+    except FileNotFoundError:
+        return []
+    rows = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("row") in ("launch", "handle"):
+            rows.append(row)
+    return rows
+
+
+def append_row(path, row):
+    directory = os.path.dirname(path)
+    if directory:
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        size = os.fstat(fd).st_size
+        lead = ""
+        if size > 0 and os.pread(fd, 1, size - 1) != b"\n":
+            lead = "\n"
+        text = json.dumps(row, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        os.write(fd, (lead + text + "\n").encode("utf-8"))
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+def agents(rows):
+    records = {}
+    for row in rows:
+        if row.get("row") != "launch":
+            continue
+        agent = row.get("agent")
+        if not isinstance(agent, str) or not UUID_FORM.match(agent):
+            continue
+        if agent in records:
+            continue
+        records[agent] = {key: row.get(key) for key in LAUNCH_KEYS if key != "row"}
+    for row in rows:
+        if row.get("row") != "handle":
+            continue
+        record = records.get(row.get("agent"))
+        if record is None:
+            continue
+        if record["handle"] is None:
+            record["handle"] = row.get("handle")
+        if record["model"] is None and row.get("model") is not None:
+            record["model"] = row.get("model")
+    return records
+
+
+def _latest(matches):
+    best = None
+    for record in matches:
+        if best is None or (record["start"] or "") >= (best["start"] or ""):
+            best = record
+    return best
+
+
+def by_handle(records, handle):
+    if handle is None:
+        return None
+    return _latest([r for r in records.values() if r["handle"] == handle])
+
+
+def by_tool_use(records, tool_use_id):
+    if tool_use_id is None:
+        return None
+    return _latest([r for r in records.values() if r["tool_use_id"] == tool_use_id])
+
+
+def mint(path, parent, harness, handle=None, model=None, agent_type=None, tool_use_id=None,
+         host=None, now=None, new_id=uuid7):
+    records = agents(read_rows(path))
+    if parent is not None and parent not in records:
+        raise LedgerError("no agent " + str(parent) + " in " + str(path))
+    if harness not in HARNESSES:
+        raise LedgerError("harness " + repr(harness) + " is not one of claude-code, opencode")
+    if handle is not None:
+        owner = by_handle(records, handle)
+        if owner is not None:
+            raise LedgerError("handle " + str(handle) + " is already agent " + owner["agent"])
+    agent = new_id()
+    append_row(path, {
+        "row": "launch", "agent": agent, "parent": parent, "harness": harness,
+        "handle": handle, "model": model, "agent_type": agent_type,
+        "host": host or local_host(), "start": now or utc_now(), "tool_use_id": tool_use_id,
+    })
+    return agent
+
+
+def bind(path, agent, handle, model=None, now=None):
+    if handle is None:
+        raise LedgerError("bind needs a handle")
+    records = agents(read_rows(path))
+    record = records.get(agent)
+    if record is None:
+        raise LedgerError("no agent " + str(agent) + " in " + str(path))
+    if record["handle"] is not None and record["handle"] != handle:
+        raise LedgerError("agent " + agent + " is already bound to " + str(record["handle"]))
+    other = by_handle(records, handle)
+    if other is not None and other["agent"] != agent:
+        raise LedgerError("handle " + str(handle) + " is already agent " + other["agent"])
+    if record["handle"] == handle:
+        return False
+    append_row(path, {"row": "handle", "agent": agent, "handle": handle, "model": model,
+                      "time": now or utc_now()})
+    return True
+
+
+def ancestors(records, agent):
+    chain = []
+    seen = {agent}
+    current = records.get(agent)
+    while current is not None:
+        parent = current["parent"]
+        if parent is None or parent not in records or parent in seen:
+            break
+        seen.add(parent)
+        current = records[parent]
+        chain.append(current)
+    return chain
+
+
+def descendants(records, agent):
+    out = []
+    seen = {agent}
+
+    def walk(uuid_, depth):
+        kids = sorted((r for r in records.values() if r["parent"] == uuid_),
+                      key=lambda r: (r["start"] or "", r["agent"]))
+        for kid in kids:
+            if kid["agent"] in seen:
+                continue
+            seen.add(kid["agent"])
+            out.append((depth, kid))
+            walk(kid["agent"], depth + 1)
+
+    walk(agent, 1)
+    return out
+
+
+def brief_line(agent, parent):
+    return "Agent: " + agent + " · Parent: " + (parent or "none")
+
+
+def parse_brief_line(text):
+    first = text.split("\n", 1)[0]
+    found = LINE_FORM.match(first)
+    if not found:
+        return None
+    agent, parent = found.group(1), found.group(2)
+    if not UUID_FORM.match(agent):
+        return None
+    if parent == "none":
+        return (agent, None)
+    if not UUID_FORM.match(parent):
+        return None
+    return (agent, parent)
+
+
+def selftest():
+    failures = []
+    count = [0]
+
+    def check(label, ok):
+        count[0] += 1
+        if not ok:
+            failures.append(label)
+
+    def raises(function, *args, **kwargs):
+        try:
+            function(*args, **kwargs)
+        except LedgerError:
+            return True
+        return False
+
+    def ids(pairs):
+        return [(depth, record["agent"]) for depth, record in pairs]
+
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            check("1 uuid7 low bits", uuid7(1, bytes(10)) == "00000000-0001-7000-8000-000000000000")
+            check("2 uuid7 high bits",
+                  uuid7(1, b"\xff" * 10) == "00000000-0001-7fff-bfff-ffffffffffff")
+            made = uuid7()
+            check("3 uuid7 form", bool(UUID_FORM.match(made)) and uuid.UUID(made).version == 7)
+            check("4 uuid7 unique and ordered",
+                  uuid7(5) != uuid7(5) and uuid7(5) < uuid7(6))
+            check("5 default_ledger env",
+                  default_ledger({"AGENT_WORKFLOW_LEDGER": "/l/a.jsonl"}) == "/l/a.jsonl")
+            check("6 default_ledger xdg",
+                  default_ledger({"XDG_STATE_HOME": "/s"}) == "/s/agent_workflow/agents.jsonl")
+            check("7 default_ledger home",
+                  default_ledger({"AGENT_WORKFLOW_LEDGER": "", "XDG_STATE_HOME": ""}).endswith(
+                      "/.local/state/agent_workflow/agents.jsonl"))
+
+            directory = os.path.join(tmp, "state", "agent_workflow")
+            p = os.path.join(directory, "agents.jsonl")
+            root = mint(p, None, "claude-code", handle="session-s1", now="2026-12-13T00:00:00Z",
+                        host="h")
+            rows = read_rows(p)
+            check("8 mint root",
+                  len(rows) == 1 and tuple(sorted(rows[0])) == tuple(sorted(LAUNCH_KEYS))
+                  and os.stat(p).st_mode & 0o777 == 0o600
+                  and os.stat(directory).st_mode & 0o777 == 0o700)
+
+            child = mint(p, root, "claude-code", agent_type="junior-engineer", tool_use_id="t1",
+                         now="2026-12-13T00:00:01Z")
+            found = by_tool_use(agents(read_rows(p)), "t1")
+            check("9 mint child", found is not None and found["agent"] == child)
+
+            check("10 mint unknown parent",
+                  raises(mint, p, uuid7(), "claude-code") and len(read_rows(p)) == 2)
+            check("11 mint bad harness", raises(mint, p, None, "other"))
+            check("12 mint duplicate handle", raises(mint, p, None, "claude-code",
+                                                     handle="session-s1"))
+
+            check("13 bind child",
+                  bind(p, child, "a1", model="claude-sonnet-5-5") is True
+                  and agents(read_rows(p))[child]["handle"] == "a1"
+                  and agents(read_rows(p))[child]["model"] == "claude-sonnet-5-5")
+            before = len(read_rows(p))
+            check("14 bind again", bind(p, child, "a1") is False and len(read_rows(p)) == before)
+            check("15 bind other handle", raises(bind, p, child, "a2"))
+
+            child2 = mint(p, root, "claude-code", now="2026-12-13T00:00:02Z")
+            check("16 bind taken handle", raises(bind, p, child2, "a1"))
+            check("17 bind unknown agent", raises(bind, p, uuid7(), "zz"))
+
+            grandchild = mint(p, child, "claude-code", now="2026-12-13T00:00:03Z")
+            records = agents(read_rows(p))
+            check("18 ancestors",
+                  [r["agent"] for r in ancestors(records, grandchild)] == [child, root])
+            check("19 descendants",
+                  ids(descendants(records, root))
+                  == [(1, child), (2, grandchild), (1, child2)])
+
+            other = os.path.join(tmp, "other", "agents.jsonl")
+            os.makedirs(os.path.dirname(other))
+            good = {"row": "launch", "agent": uuid7(), "parent": None, "harness": "opencode"}
+            with open(other, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps(good) + "\nnot json\n[1]\n" + '{"row":"other"}\n'
+                             + '{"row":"launch","agent":"')
+            check("20 read_rows skips", read_rows(other) == [good])
+
+            u, q = uuid7(), uuid7()
+            check("21 brief line round trip",
+                  parse_brief_line(brief_line(u, None) + "\n\nrest") == (u, None)
+                  and parse_brief_line(brief_line(u, q)) == (u, q))
+            check("22 brief line refusals",
+                  parse_brief_line("Agent: x · Parent: none") is None
+                  and parse_brief_line("Agent: " + u + " · Parent: x") is None
+                  and parse_brief_line("Agent: " + u + " - Parent: none") is None
+                  and parse_brief_line("intro\n" + brief_line(u, None)) is None)
+
+            cut = os.path.join(tmp, "cut", "agents.jsonl")
+            os.makedirs(os.path.dirname(cut))
+            with open(cut, "wb") as handle:
+                handle.write(b'{"row":"launch","agent":"')
+            valid = {"row": "launch", "agent": uuid7(), "parent": None, "harness": "opencode"}
+            append_row(cut, valid)
+            check("23 append after cut row", read_rows(cut) == [valid])
+
+            skip = os.path.join(tmp, "skip", "agents.jsonl")
+            keep = uuid7()
+            append_row(skip, {"row": "launch", "parent": None})
+            append_row(skip, {"row": "launch", "agent": "x"})
+            append_row(skip, {"row": "launch", "agent": keep, "parent": None})
+            check("24 agents skips bad ids", list(agents(read_rows(skip))) == [keep])
+
+            with contextlib.redirect_stderr(io.StringIO()):
+                usage_codes = (main(["--selftest-not"]), main([]))
+            check("25 main usage", usage_codes == (2, 2))
+            check("26 uuid7 ms cut to 48 bits",
+                  uuid7(2**48 + 3, bytes(10)) == uuid7(3, bytes(10)))
+
+            append_row(p, {"row": "handle", "agent": child, "handle": "a9", "model": None,
+                           "time": "2026-12-13T00:00:09Z"})
+            check("27 first binding wins", agents(read_rows(p))[child]["handle"] == "a1")
+
+            check("28 none key matches nothing",
+                  by_tool_use(agents(read_rows(p)), None) is None
+                  and by_handle(agents(read_rows(p)), None) is None)
+
+            before = len(read_rows(p))
+            check("29 bind needs a handle",
+                  raises(bind, p, child2, None) and len(read_rows(p)) == before)
+
+            bare = os.path.join(tmp, "bare")
+            os.makedirs(bare)
+            saved = os.getcwd()
+            try:
+                os.chdir(bare)
+                row30 = {"row": "launch", "agent": uuid7(), "parent": None,
+                         "harness": "opencode"}
+                append_row("agents.jsonl", row30)
+                ok30 = read_rows("agents.jsonl") == [row30]
+            finally:
+                os.chdir(saved)
+            check("30 ledger path with no directory", ok30)
+
+            check("31 pathlib ledger",
+                  raises(mint, pathlib.Path(p), uuid7(), "claude-code")
+                  and raises(bind, pathlib.Path(p), uuid7(), "zz"))
+    except Exception as error:
+        failures.append("selftest stopped early: " + type(error).__name__ + ": " + str(error))
+
+    if failures:
+        for label in failures:
+            print("agent_id selftest: FAIL " + label, file=sys.stderr)
+        print("agent_id selftest: " + str(len(failures)) + " of " + str(count[0])
+              + " cases failed", file=sys.stderr)
+        return 1
+    print("agent_id selftest: " + str(count[0]) + " cases pass")
+    return 0
+
+
+def main(argv):
+    if argv == ["--selftest"]:
+        return selftest()
+    print("usage: script/agent_id --selftest (the commands come in nifeos/agent_workflow#48)",
+          file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
