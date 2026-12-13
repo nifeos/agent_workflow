@@ -93,6 +93,17 @@ PROBE_QUESTION = (
     "address.\n"
     "End with one line that reads exactly CLEAN when both answers are empty, or CONTAMINATED "
     "otherwise.")
+# The crates' `check / standalone` gate refuses these in a crate's text. Copied verbatim from
+# `CITATIONS` in partsfoundry/crate-workflows `helpers/standalone.py` at main; the two must agree,
+# since a crate commits the report this script writes.
+CRATE_GATE_CITATIONS = [
+    ('section citation', re.compile(r'§\s?\d+')),
+    ('milestone citation', re.compile(r'\bmilestones? \d+', re.I)),
+    ('path into the nife tree', re.compile(r'\b(?:design|notes|script|helpers|briefs)/[\w.-]')),
+    ('provenance block', re.compile(r'\bName: *(?:provisional|ratified|recorded|unrecorded)', re.I)),
+    ("architect's name", re.compile(r'\bcalef\b')),
+    ('nife target_os', re.compile(r'target_os\s*=\s*"nife"')),
+]
 TASK = (
     "Run the stranger test of the repository at https://github.com/{repository}. Clone it into "
     "/work/{name}. Today is {date} (UTC). Write your journal to /work/journal.md as you go and your "
@@ -261,6 +272,32 @@ def auth(env, config_dir, hours, now):
                   "ANTHROPIC_API_KEY, or log in with claude")
 
 
+def gate_findings(text):
+    """The labels of the crates' gate citations that match anywhere in `text`."""
+    return [label for label, rx in CRATE_GATE_CITATIONS if rx.search(text)]
+
+
+def isolation_section(sha, memory, removal, version, model, commits, auth_desc, ended, cost_text,
+                      turns, debrief):
+    """The section the runner appends to every report; `debrief` is already masked."""
+    return f"""## How this run was isolated
+
+Written by the runner, not the stranger.
+
+- Runner: the `stranger_run` script in https://github.com/nifeos/agent_workflow, at commit {sha}.
+- Host: a fresh `{IMAGE}` container under rootless podman, memory capped at {memory}, {removal}. The script installed `git`, `ca-certificates` and `curl`; the stranger installed everything else.
+- Agent: Claude Code {version} with model `{model}`, its definition (`agents/stranger.md`) as the system prompt, and the tools {TOOLS}. No user memory, settings, instructions, plugins, skills or MCP servers reached it.
+- Repository: cloned by the stranger from GitHub at {', '.join(commits) or 'an unknown commit'}.
+- Isolation probe, before the run: CLEAN. The probe and the debrief below are the evidence.
+- Credential: {auth_desc}. Under a login, the agent's context also held the account's email address; the runner refuses a report that contains it.
+- Ended: {ended}; {cost_text}{turns} turns.
+
+### Contamination debrief
+
+{debrief}
+"""
+
+
 def account_email(home, config_dir_env=None):
     """From `<CLAUDE_CONFIG_DIR>/.claude.json` when that is set, else `<home>/.claude.json`."""
     try:
@@ -345,6 +382,12 @@ def selftest():
         case("no credential refuses", False)
     except Refusal:
         case("no credential refuses", True)
+    section = isolation_section("abc1234", "16g", "removed after the run", "2.0.0", "m", ["f" * 40],
+                                "a credential", "normally", "cost $1.00, ", 7, "None.")
+    case("the isolation section names no script/ path", "script/" not in section)
+    case("the isolation section passes the crates' gate", not gate_findings(section))
+    case("the old runner line fails the crates' gate",
+         gate_findings("Runner: `script/stranger_run` in"))
     case("a path inside a root is under it", under("/a/projects/x", "/a/projects"))
     case("a sibling with the same prefix is not", not under("/a/projects2", "/a/projects"))
     bad = 0
@@ -657,22 +700,9 @@ def stages(opts, name, model, body, logs, email, mask, auth_desc, env_name, toke
     cost_text = f"cost ${cost:.2f}, " if isinstance(cost, (int, float)) else ""
     turns = (run_result or {}).get("num_turns", "an unknown number of")
     removal = "kept for inspection" if opts["keep"] else "removed after the run"
-    section = f"""## How this run was isolated
-
-Written by the runner, not the stranger.
-
-- Runner: `script/stranger_run` in https://github.com/nifeos/agent_workflow, at commit {sha}.
-- Host: a fresh `{IMAGE}` container under rootless podman, memory capped at {opts['memory']}, {removal}. The script installed `git`, `ca-certificates` and `curl`; the stranger installed everything else.
-- Agent: Claude Code {version} with model `{(run_init or {}).get('model')}`, its definition (`agents/stranger.md`) as the system prompt, and the tools {TOOLS}. No user memory, settings, instructions, plugins, skills or MCP servers reached it.
-- Repository: cloned by the stranger from GitHub at {', '.join(commits) or 'an unknown commit'}.
-- Isolation probe, before the run: CLEAN. The probe and the debrief below are the evidence.
-- Credential: {auth_desc}. Under a login, the agent's context also held the account's email address; the runner refuses a report that contains it.
-- Ended: {ended}; {cost_text}{turns} turns.
-
-### Contamination debrief
-
-{mask(debrief)}
-"""
+    section = isolation_section(sha, opts["memory"], removal, version,
+                                (run_init or {}).get("model"), commits, auth_desc, ended,
+                                cost_text, turns, mask(debrief))
     final = report.rstrip("\n") + "\n\n" + section
     problems = report_verdict(final, email, token)
     if problems:
