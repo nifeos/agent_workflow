@@ -36,8 +36,10 @@ permissions deny every tool they do not allow, so nothing asks.
 `continue` first runs `opencode session export <session>` in the worktree and refuses, with
 `opencode_junior: no session <session> in <worktree>`, unless that exits 0 with JSON whose `info.id`
 is the session and whose `info.location.directory` is the worktree (both by realpath); opencode's
-`--session` would otherwise start a new junior with no brief. Then it runs the same command as
-`start` with `--session <session>` and the message text, and no `--title`.
+`--session` would otherwise start a new junior with no brief. It refuses, with `opencode_junior: bad
+session '<session>'`, a session that is not `ses_` and 26 letters or digits, since the session names
+its lock file. Then it runs the same command as `start` with `--session <session>` and the message
+text, and no `--title`.
 
 Both write opencode's stdout to `<cache>/agent_workflow/opencode/<UTC yyyymmddThhmmssZ>-<pid>.jsonl`
 and its stderr to the same path with `.err` (`<cache>` is `$XDG_CACHE_HOME` or `~/.cache`). Both
@@ -96,6 +98,11 @@ the launcher is gone, whatever became of its pid. `start --detach` needs
 made and whose launcher is gone; a `--model` it is given is recorded, and without one it keeps the
 session's model.
 
+Every run holds that lock, detached or not: a foreground `start` or `continue` takes
+`<session>.lock` before opencode starts and lets it go when opencode ends, and refuses with
+`the session lock is held` while another run of the session holds it. So a lock that can be
+taken means no run of that session is alive, however it was started.
+
 `wait <session>` waits, reading the state file and testing the lock, until the detached junior ends
 or `--timeout` seconds pass (default 86400; `0` reads once). When the junior has ended, it prints
 the return brief and exits 0. The brief's first line is
@@ -127,8 +134,11 @@ is sent as text, not read as a flag.
 `error` events, `agent` over a fixture source, and `check` on a stale agent and an unpinned
 configuration, `descendants` on a hand-written process table, the commands file, mint, the parser's
 new forms, the outcome and the return brief, and three runs against `fake_opencode` (a timeout, a
-SIGTERM and an orphaned job) that must leave no grandchild alive, and detached runs against
-`fake_opencode` (done, stopped, a SIGTERM, a dead launcher continued, and the refusals), and prints
+SIGTERM and an orphaned job) that must leave no grandchild alive (the SIGTERM run also holds its
+lock while it runs and lets it go when it ends), a foreground start and a foreground continue
+refused while another run holds the session's lock (one of opencode's own mixed-case ids among
+them), a foreground continue of a malformed id refused, and detached runs against `fake_opencode`
+(done, stopped, a SIGTERM, a dead launcher continued, and the refusals), and prints
 `opencode_junior selftest: <n> cases pass`. No network and no real opencode.
 
 On Linux it also runs `reap_orphans` in process, where it must collect a finished child and
@@ -194,6 +204,8 @@ COMMAND_WIDTH = 2000
 DEFAULT_WAIT = 86400
 WAIT_POLL = 2
 SESSION_FORM = r'ses_[0-9a-f]{26}'
+# any opencode session id: opencode's own (mixed case) or this launcher's
+ANY_SESSION_FORM = r'ses_[0-9A-Za-z]{26}'
 PULL_REQUEST_FORM = r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([1-9][0-9]*)'
 
 GENERATED = ('<!-- Generated from agents/junior-engineer.md by script/opencode_junior agent. '
@@ -808,7 +820,11 @@ def run_start(args):
     run_args = ['--session', session, '--title', title, *model_args(args.model),
                 '--', note + '\n\n' + brief]
     if not args.detach:
-        text, exit_code, code = run_junior(binary, args.worktree, run_args, args.timeout)
+        fd = take_lock(session_path(session, '.lock'))
+        try:
+            text, exit_code, code = run_junior(binary, args.worktree, run_args, args.timeout)
+        finally:
+            os.close(fd)
         sys.stdout.write(text)
         return exit_code
     state = {'session': session, 'owner': f'opencode@{local_host()}/{session}',
@@ -824,12 +840,12 @@ def run_start(args):
 
 
 def run_continue(args):
+    if not re.fullmatch(ANY_SESSION_FORM, args.session):
+        raise Failure(f'bad session {args.session!r}')
     binary = find_binary()
     need_directory(args.worktree)
     message = read_text(args.message, 'message')
     if args.detach:
-        if not re.fullmatch(SESSION_FORM, args.session):
-            raise Failure(f'bad session {args.session!r}')
         state = read_state(session_path(args.session, '.json'))
         if state is None:
             raise Failure(f'no detached session {args.session}')
@@ -842,9 +858,13 @@ def run_continue(args):
             or os.path.realpath(directory) != os.path.realpath(args.worktree)):
         raise Failure(f'no session {args.session} in {args.worktree}')
     if not args.detach:
-        text, exit_code, code = run_junior(
-            binary, args.worktree,
-            ['--session', args.session, *model_args(args.model), '--', message], args.timeout)
+        fd = take_lock(session_path(args.session, '.lock'))
+        try:
+            text, exit_code, code = run_junior(
+                binary, args.worktree,
+                ['--session', args.session, *model_args(args.model), '--', message], args.timeout)
+        finally:
+            os.close(fd)
         sys.stdout.write(text)
         return exit_code
     model = args.model or state['model']
@@ -1096,6 +1116,26 @@ def selftest_tree(expect):
         expect('export through a file', got, ('0.25', 5))
         env = dict(os.environ, OPENCODE_BIN=fake, XDG_CACHE_HOME=tmp)
         command = [os.path.abspath(__file__), 'start', tmp, brief]
+        sessions = os.path.join(tmp, 'agent_workflow', 'opencode', 'sessions')
+        os.makedirs(sessions, exist_ok=True)
+
+        def lock_held(path):
+            """True while another process holds the lock at `path`."""
+            fd = os.open(path, os.O_RDWR)
+            try:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return True
+                fcntl.flock(fd, fcntl.LOCK_UN)
+                return False
+            finally:
+                os.close(fd)
+
+        def held_locks():
+            return [name for name in sorted(os.listdir(sessions))
+                    if name.endswith('.lock') and lock_held(os.path.join(sessions, name))]
+
         pids, launchers = [], []
         try:
             env['FAKE_OPENCODE_PID_FILE'] = os.path.join(tmp, 'timeout.pid')
@@ -1119,11 +1159,13 @@ def selftest_tree(expect):
                 time.sleep(0.05)
             with open(env['FAKE_OPENCODE_PID_FILE']) as f:
                 pids.append(int(f.read() or 0))
+            expect('foreground start holds its lock', len(held_locks()), 1)
             launcher.send_signal(signal.SIGTERM)
             out, _ = launcher.communicate(timeout=30)
             expect('SIGTERM exit', launcher.returncode, 143)
             expect('SIGTERM line', 'exit signal SIGTERM' in out.split('\n'), True)
             expect('SIGTERM kills the grandchild', gone(pids[-1]), True)
+            expect('foreground start lets its lock go', held_locks(), [])
 
             env['FAKE_OPENCODE_PID_FILE'] = os.path.join(tmp, 'orphan.pid')
             env['FAKE_OPENCODE_ORPHAN'] = '1'
@@ -1134,6 +1176,64 @@ def selftest_tree(expect):
                 pids.append(int(f.read()))
             if sys.platform.startswith('linux'):
                 expect('timeout kills the orphan', gone(pids[-1]), True)
+
+            one = 'ses_' + '0' * 25 + '1'
+            fd = os.open(os.path.join(sessions, one + '.lock'), os.O_RDWR | os.O_CREAT, 0o600)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                r = subprocess.run(command + ['--session', one, '--timeout', '2'], env=env,
+                                   stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                   timeout=60)
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+                os.close(fd)
+            expect('a held lock refuses a foreground start',
+                   (r.returncode, 'opencode_junior: the session lock is held' in r.stderr),
+                   (1, True))
+
+            two = 'ses_' + '0' * 25 + '2'
+            fd = os.open(os.path.join(sessions, two + '.lock'), os.O_RDWR | os.O_CREAT, 0o600)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                r = subprocess.run([os.path.abspath(__file__), 'continue', tmp, two, brief,
+                                    '--timeout', '2'],
+                                   env=dict(env, FAKE_OPENCODE_EXPORT='1'),
+                                   stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                   timeout=60)
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+                os.close(fd)
+            expect('a held lock refuses a foreground continue',
+                   (r.returncode, 'opencode_junior: the session lock is held' in r.stderr),
+                   (1, True))
+
+            r = subprocess.run([os.path.abspath(__file__), 'continue', tmp, '../escaped', brief,
+                                '--timeout', '2'],
+                               env=dict(env, FAKE_OPENCODE_EXPORT='1'),
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                               timeout=60)
+            expect('a bad session refuses a foreground continue',
+                   (r.returncode, 'opencode_junior: bad session' in r.stderr,
+                    os.path.exists(os.path.join(tmp, 'agent_workflow', 'opencode',
+                                                'escaped.lock'))),
+                   (1, True, False))
+
+            opencode_id = 'ses_4f3a2b1c0d9eAbCdEfGhIjKlMn'
+            fd = os.open(os.path.join(sessions, opencode_id + '.lock'), os.O_RDWR | os.O_CREAT,
+                         0o600)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                r = subprocess.run([os.path.abspath(__file__), 'continue', tmp, opencode_id,
+                                    brief, '--timeout', '2'],
+                                   env=dict(env, FAKE_OPENCODE_EXPORT='1'),
+                                   stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                   timeout=60)
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+                os.close(fd)
+            expect('a held lock refuses a foreground continue of an opencode id',
+                   (r.returncode, 'opencode_junior: the session lock is held' in r.stderr),
+                   (1, True))
         finally:
             for launcher in launchers:
                 if launcher.poll() is None:

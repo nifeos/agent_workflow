@@ -28,10 +28,11 @@ that an agent sets `model`, and that no Markdown file holds a contraction or an 
 on every pull request, and a pull request merges only when it passes. `script/lint` also runs
 `script/hooks/refuse-rule-breaks --selftest`, `script/lane_measures --selftest`,
 `script/starting_context --selftest`, `script/opencode_junior --selftest`,
-`script/opencode_junior check`, `script/agent_id --selftest`, `script/senior_model --selftest` and
-`script/stale_lanes --selftest`.
-CI also runs `script/opencode_junior --selftest` on macOS, where a detached junior's double fork,
-`setsid` and lock must behave as on Linux. `script/stranger_run --selftest` checks the stranger
+`script/opencode_junior check`, `script/agent_id --selftest`, `script/senior_model --selftest`,
+`script/stale_lanes --selftest` and `script/trial_log --selftest`.
+CI also runs `script/opencode_junior --selftest` and `script/trial_log --selftest` on macOS, where
+a detached junior's double fork, `setsid` and lock must behave as on Linux, and `fcntl.flock` must
+behave as it does there. `script/stranger_run --selftest` checks the stranger
 runner's verdicts without starting a container. A pull request merges with a merge commit whose
 message is the pull request's title and body, so the specification at the top of the body lands in
 git history; every nifeos repository uses the same setting.
@@ -46,10 +47,12 @@ request, review, issue or comment text. The `Co-Authored-By` trailer passes. A r
 rule, why, and what to do instead.
 
 The hook also refuses `git commit` and `git push` in a worktree whose open pull request names
-another owner (`skills/queue/SKILL.md`, "The owner line"). It reads the owner with one cached `gh`
-lookup per commit or push, allows when offline or when no pull request exists, and lets a
-`junior-engineer` work under its senior. `: lane-owner` prints nothing in a shell; the hook answers
-it with the agent's owner string.
+another owner (`skills/queue/SKILL.md`, "The owner line"), or, once this machine's ledger knows the
+caller, an owner that is not an agent's UUID in that ledger ("Agent IDs" below). It reads the owner
+with one cached `gh` lookup per commit or push, allows when offline or when no pull request exists,
+and lets a junior work under its senior: a `junior-engineer` whose ancestors in the ledger include
+the owner. `: lane-owner` prints nothing in a shell; the hook answers it with the agent's owner
+string.
 
 It matches only where a command can start, so a heredoc, an `echo` or a `grep` that mentions these
 words passes. Its header lists what it does not catch (`BUGS`).
@@ -140,6 +143,16 @@ follow-ups and reverts.
 The cost is one GraphQL query per 25 pull requests, about 11 points each, and one search per day of
 the range.
 
+## The trial log
+
+Lanes in the senior-model trial, and their launcher, write the maintainers' private trial log only
+through `script/trial_log`: a lane adds its row with `append`, and the launcher fills the cost
+cells with `set`. Both take one advisory lock, on the sidecar file `<log>.lock`, so a row appended
+while `set` replaces the log is not lost. The log's path is passed as `--log <path>` or in
+`TRIAL_LOG`, and the repository never names it. The log is never committed (the maintainer commits
+it), and neither is the sidecar. The commands and every refusal are at the top of
+`script/trial_log`.
+
 ## Stalled lanes
 
 `script/stale_lanes` lists the open pull requests in nifeos and partsfoundry whose lane looks
@@ -184,6 +197,15 @@ top of its prompt, and the child's handle is bound once it runs. A launcher with
 it (an opencode junior's senior, or a machine where the hook is not wired) runs
 `script/agent_id new --parent <its own uuid> --line` and puts the printed line at the top of the
 brief; the hook keeps a line it finds there.
+
+An owner line names its agent by this UUID: `: lane-owner` answers with
+`<harness>@<host>/<uuid>` once the ledger knows the caller. Where it does not (the hook wired on
+Bash alone, which writes no rows), the answer names the agent's handle instead, and the owner check
+works by handle, letting any `junior-engineer` commit under it. Once the ledger knows the caller,
+a line that names a handle is refused, and its owner takes the line again with the UUID. Until
+`script/opencode_junior` mints a row for each junior (#79), an opencode junior has no ID, and once
+its senior's line names a UUID, the hook refuses its commits: wire `SessionStart` and the Agent
+tool after #79 merges.
 
 `script/agent_id show <uuid or handle>` prints one agent: its row, how to send it a message, the
 chain of agents above it and the tree below it. The commands and the ledger's format are at the top

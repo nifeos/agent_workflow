@@ -39,19 +39,22 @@ The first line of every lane's pull request body is
 
 - `<harness>` is `claude-code` or `opencode`.
 - `<host>` is the machine's short hostname, lowercased (`hostname -s`).
-- `<agent>`, under Claude Code, is the agent id of a subagent, or `session-<session id>` for a
-  top-level session. Run `: lane-owner` in Bash: the rule hook answers with your owner string.
-  Without an answer the hook is not wired on this machine; stop and report.
-- `<agent>`, under opencode, is the session id (`ses_...`), which opencode sets in its shell as
-  `$OPENCODE_SESSION_ID`. `: lane-owner` answers there too when opencode runs with
-  agent_workflow's configuration (`script/opencode_junior`).
+- `<agent>` is your UUID in this machine's agent ledger (README, "Agent IDs"). Run
+  `: lane-owner` in Bash: the rule hook answers with your owner string. Without an answer the hook
+  is not wired on this machine; stop and report. It answers under opencode too when opencode runs
+  with agent_workflow's configuration (`script/opencode_junior`).
+- Where the ledger has no ID for you (the hook wired on Bash alone), `: lane-owner` says so and
+  answers with your handle, which is then your `<agent>`: under Claude Code, the agent id of a
+  subagent, or `session-<session id>` for a top-level session; under opencode, the session id
+  (`ses_...`, `$OPENCODE_SESSION_ID` in its shell).
 
 Rules:
 
 - **Check** before any edit in a worktree: read the line
   (`gh pr view <N> --json body --jq .body | head -1`). Take the lane only when it names `none`,
-  names you, or the line is missing its owner part (an older claim). Any other owner is live until
-  the maintainer or the shepherd releases it: stop and report the line.
+  names you, or the line is missing its owner part (an older claim). A line that names you by your
+  handle while `: lane-owner` gives your UUID is yours: take it again with the UUID. Any other owner
+  is live until the maintainer or the shepherd releases it: stop and report the line.
 - **Take** the lane: rewrite the line with your owner and the time (`gh pr edit <N> --body-file
   <file>`, the rest of the body unchanged), then record it in the worktree, where git hooks can
   read it: `git config extensions.worktreeConfig true` and
@@ -61,7 +64,9 @@ Rules:
   agent's id onto the line. A pull request parked for the architect or the bench has its owner set
   to `none`, with the time, when it is parked.
 - **Juniors** work under the senior's ownership: they read the line, confirm it names the owner
-  their brief gives, and never rewrite it or set `lane.owner`.
+  their brief gives, and never rewrite it or set `lane.owner`. The rule hook lets a
+  `junior-engineer` commit under an owner whose UUID is among its ancestors in the ledger, or under
+  any owner named by a handle.
 - The ownership table's owner column copies the line.
 
 ## The watcher

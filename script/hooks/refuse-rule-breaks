@@ -21,7 +21,8 @@
 #                 claude.ai/code/session_ link in a commit message, pull request, review, issue or
 #                 comment text. The Co-Authored-By trailer alone passes.
 #   owner         a `git commit` or `git push` in a worktree whose open pull request names
-#                 another owner
+#                 another owner, or, once the ledger knows the caller, an owner that is not an
+#                 agent's UUID in it
 #   kill-by-name  `pkill`, `killall`, `killall5`, `skill` and `fuser -k` or `--kill` in any form,
 #                 and `xargs` into one, through any wrapper the hook skips (`sudo`, `env`, ...)
 #   kill-foreign  `kill` with a target other than its own `$!`, a PID file read with `cat` or
@@ -68,6 +69,16 @@
 # are neither commit nor push never call git or gh. The command `: lane-owner` does nothing in a
 # shell; the hook answers it with the caller's owner string (`additionalContext`), so an agent can
 # learn its own id.
+# The owner names its agent by its UUID in the ledger of "Agent IDs" below (#47). `ledger_view`
+# finds the caller there by its handle and harness, with its ancestors. An owner that names a UUID
+# allows that agent and a `junior-engineer` below it, so a junior works under its senior; it is
+# refused as invalid when the ledger has no agent of that UUID and harness, and as another
+# owner's when the ledger does not know the caller. An owner that names a handle (a line taken
+# before the ledger knew its agent) is judged as in the paragraph above while the ledger does not
+# know the caller; once it does, the line is refused as invalid, except to a `junior-engineer`, and
+# the refusal tells the agent whose handle it is to take the line again. `: lane-owner` answers
+# with the UUID once the ledger knows the caller, else with the handle. An unreadable ledger is an
+# empty one.
 #
 # Agent IDs (README, "Agent IDs"). Under Claude Code the hook keeps each agent's row in the ledger
 # of `script/agent_id`, which it loads with `importlib`, so that no launcher has to remember to
@@ -152,6 +163,10 @@
 #     uuid> --line`;
 #   - a foreground subagent that calls neither Bash nor Agent is bound only when it returns
 #     (PostToolUse), and one stopped before then keeps an unbound row;
+#   - while the ledger does not know the caller (the hook wired on Bash alone, or an opencode
+#     junior, which `script/opencode_junior` does not yet mint), an owner that names a handle is
+#     checked by the handle alone, and any `junior-engineer`, known to the ledger or not, commits
+#     under it;
 #   - SessionStart may carry no `model` (it has none under `claude -p`), and the root row then
 #     says `unknown`;
 #   - each Bash call loads `script/agent_id` and reads the ledger, wired for Agent IDs or not: about
@@ -778,22 +793,60 @@ def _cache_write(path, body, now):
         pass
 
 
-def _clash(body, harness, ours, junior, host):
-    """The owner string that bars us, or None."""
+_UUID_FORM = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+NO_VIEW = ({}, None, frozenset())
+
+
+def _clash(body, harness, ours, junior, host, view=NO_VIEW):
+    """None when the owner line lets us commit, else (kind, owner string): kind `other` when
+    another agent owns the lane, `invalid` when the line does not name an agent by its UUID in the
+    ledger. `view` is what `ledger_view` returns."""
     owner = parse_owner(body)
     if owner is None:
         return None
+    known, me, above = view
     o_harness, o_host, o_agent = owner
+    named = "%s@%s/%s" % owner
     if o_host != host:
-        return "%s@%s/%s" % owner
+        return ("other", named)
+    if _UUID_FORM.match(o_agent):
+        if known.get(o_agent) != o_harness:
+            return ("invalid", named)
+        if me is not None and (me == o_agent or (junior and o_agent in above)):
+            return None
+        return ("other", named)
+    if me is not None and not junior:
+        return ("invalid", named)
     if junior:
         return None
     if o_harness == harness and o_agent == ours:
         return None
-    return "%s@%s/%s" % owner
+    return ("other", named)
 
 
-def owner_refusal(command, cwd, event, host, lookup, cache_dir=None, now=None):
+def _owner_message(clash, harness, ours, host, view):
+    kind, named = clash
+    me = view[1]
+    you = f"{harness}@{host}/{me or ours}"
+    if kind == "other":
+        return (f"refuse-rule-breaks [owner]: this worktree's pull request is owned by {named}, "
+                f"not by {you}. Why: two agents committing to one lane write competing commits "
+                "(nifeos/nife#4851). Instead: stop and report the owner line; the maintainer or "
+                "the shepherd releases a lane (skills/queue, \"The owner line\"). " + SEE)
+    if named == f"{harness}@{host}/{ours}":
+        return (f"refuse-rule-breaks [owner]: this worktree's pull request names its owner "
+                f"{named} by your handle, but this machine's agent ledger knows you as {you}. "
+                "Why: an owner line names its agent by the UUID in the ledger, so that a junior "
+                "can be checked against its senior (#47). Instead: take the line again with the "
+                "string `: lane-owner` gives (skills/queue, \"The owner line\"). " + SEE)
+    return (f"refuse-rule-breaks [owner]: this worktree's pull request names the owner {named}, "
+            "which is not an agent in this machine's agent ledger. Why: an owner line names its "
+            "agent by the UUID in the ledger, so that a junior can be checked against its senior "
+            "(#47). Instead: stop and report the owner line; the maintainer or the shepherd "
+            "releases it (skills/queue, \"The owner line\"). " + SEE)
+
+
+def owner_refusal(command, cwd, event, host, lookup, cache_dir=None, now=None, read_view=None):
     """The refusal message when a commit or push here belongs to another owner, else None."""
     for tokens in simple_commands(command):
         program, rest = program_of(tokens)
@@ -805,38 +858,41 @@ def owner_refusal(command, cwd, event, host, lookup, cache_dir=None, now=None):
         harness, ours, junior = identity(event)
         if ours is None:
             return None
+        view = (read_view or ledger_view)(event)
         directory = owner_dir(command, cwd, cdirs)
         cache_dir = cache_dir or owner_cache_dir()
         now = time.time() if now is None else now
         path = _cache_path(directory, cache_dir)
         at, cached = _cache_read(path)
         if (cached is not None and now - at < CACHE_SECONDS
-                and _clash(cached, harness, ours, junior, host) is None):
+                and _clash(cached, harness, ours, junior, host, view) is None):
             return None
         body = lookup(directory)
         if body is None:
             return None
         _cache_write(path, body, now)
-        clash = _clash(body, harness, ours, junior, host)
+        clash = _clash(body, harness, ours, junior, host, view)
         if clash is None:
             return None
-        return (f"refuse-rule-breaks [owner]: this worktree's pull request is owned by {clash}, "
-                f"not by {harness}@{host}/{ours}. Why: two agents committing to one lane write "
-                "competing commits (nifeos/nife#4851). Instead: stop and report the owner line; "
-                "the maintainer or the shepherd releases a lane (skills/queue, \"The owner "
-                f"line\"). {SEE}")
+        return _owner_message(clash, harness, ours, host, view)
     return None
 
 
-def lane_owner_answer(command, host, event):
+def lane_owner_answer(command, host, event, read_view=None):
     """The hook output for `: lane-owner`, or None when `command` does not ask it."""
     if not any(t == [":", "lane-owner"] for t in simple_commands(command)):
         return None
     harness, agent, _ = identity(event)
+    me = (read_view or ledger_view)(event)[1] if agent is not None else None
     if agent is None:
         who = "The hook sees no agent or session id, so it cannot tell your lane owner string."
+    elif me is not None:
+        who = (f"Your lane owner string is {harness}@{host}/{me}. Write it on the pull "
+               "request's **Lane:** line as skills/queue says, and set git config --worktree "
+               "lane.owner to it.")
     else:
-        who = (f"Your lane owner string is {harness}@{host}/{agent}. Write it on the pull "
+        who = (f"Your lane owner string is {harness}@{host}/{agent}, your handle: this machine's "
+               "agent ledger has no ID for you (README, \"Agent IDs\"). Write it on the pull "
                "request's **Lane:** line as skills/queue says, and set git config --worktree "
                "lane.owner to it.")
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": who}}
@@ -997,6 +1053,27 @@ def session_answer(ids, ledger, event):
             "parent's, from this machine's agent ledger; `script/agent_id show " + me["agent"]
             + "` in nifeos/agent_workflow prints the chain.")
     return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
+
+
+def ledger_view(event, load=load_agent_id, env=os.environ):
+    """(known, me, above) for the owner check: every agent in the ledger as a dict from its UUID
+    to its harness, the caller's UUID or None, and the UUIDs of the caller's ancestors. The caller
+    is the agent whose handle and harness are the event's; an unreadable ledger is an empty one."""
+    harness, handle, _ = identity(event)
+    try:
+        ids = load()
+        if ids is None:
+            return NO_VIEW
+        records = ids.agents(ids.read_rows(ids.default_ledger(env)))
+    except Exception as error:
+        print(f"refuse-rule-breaks [agent-id]: {type(error).__name__}: {error}", file=sys.stderr)
+        return NO_VIEW
+    known = {uuid_: record["harness"] for uuid_, record in records.items()}
+    record = ids.by_handle(records, handle)
+    if record is None or record["harness"] != harness:
+        return known, None, frozenset()
+    above = frozenset(r["agent"] for r in ids.ancestors(records, record["agent"]))
+    return known, record["agent"], above
 
 
 def session_known(ids, ledger, event):
@@ -1328,6 +1405,102 @@ def owner_selftest():
     return run, failures
 
 
+U1 = "019b1a2c-0000-7000-8000-000000000001"
+U2 = "019b1a2c-0000-7000-8000-000000000002"
+U3 = "019b1a2c-0000-7000-8000-000000000003"
+U9 = "019b1a2c-0000-7000-8000-000000000009"
+KNOWN = {U1: "claude-code", U2: "claude-code", U3: "opencode"}
+JUNIOR = {"agent_id": "j1", "agent_type": "junior-engineer"}
+OCJ = {"session_id": "ses_j", "harness": H, "agent_type": "junior-engineer"}
+# (event, body, view, expected: None, "other" or "invalid")
+OWNER_UUID_CASES = [
+    ({"agent_id": "a1"}, f"**Owner:** `{OWNER}{U1}`", (KNOWN, U1, frozenset()), None),
+    ({"agent_id": "a2"}, f"**Owner:** `{OWNER}{U1}`", (KNOWN, U2, frozenset()), "other"),
+    (JUNIOR, f"**Owner:** `{OWNER}{U1}`", (KNOWN, U2, frozenset({U1})), None),
+    (OCJ, f"**Owner:** `{OWNER}{U1}`", (KNOWN, U3, frozenset({U2, U1})), None),
+    (JUNIOR, f"**Owner:** `{OWNER}{U1}`", (KNOWN, U2, frozenset()), "other"),
+    ({"agent_id": "a2"}, f"**Owner:** `{OWNER}{U1}`", (KNOWN, U2, frozenset({U1})), "other"),
+    ({"agent_id": "a1"}, f"**Owner:** `{OWNER}{U9}`", (KNOWN, U1, frozenset()), "invalid"),
+    ({"agent_id": "a1"}, f"**Owner:** `{OC}{U1}`", (KNOWN, U1, frozenset()), "invalid"),
+    ({"agent_id": "a1"}, f"**Owner:** `{OWNER}{U1}`", (KNOWN, None, frozenset()), "other"),
+    (JUNIOR, f"**Owner:** `{OWNER}{U1}`", (KNOWN, None, frozenset()), "other"),
+    ({"agent_id": "a1"}, f"**Owner:** `{OWNER}{U1}`", NO_VIEW, "invalid"),
+    ({"agent_id": "a1"}, f"**Owner:** `{OWNER}a1`", (KNOWN, U1, frozenset()), "invalid"),
+    ({"agent_id": "a1"}, f"**Owner:** `{OWNER}a2`", (KNOWN, U1, frozenset()), "invalid"),
+    (JUNIOR, f"**Owner:** `{OWNER}a1`", (KNOWN, U2, frozenset()), None),
+    ({"agent_id": "a1"}, f"**Owner:** `{OWNER}a1`", (KNOWN, None, frozenset()), None),
+    ({"agent_id": "a1"}, "**Owner:** `none`", (KNOWN, U1, frozenset()), None),
+    ({"agent_id": "a1"}, f"**Owner:** `claude-code@other-host/{U1}`", (KNOWN, U1, frozenset()),
+     "other"),
+]
+
+
+def owner_uuid_selftest():
+    """(cases run, failures) for the owner check against the agent ledger (#47)."""
+    run = failures = 0
+
+    def check(label, got, want):
+        nonlocal run, failures
+        run += 1
+        if got != want:
+            print(f"{label}: expected {want!r}, got {got!r}", file=sys.stderr)
+            failures += 1
+
+    for event, body, view, want in OWNER_UUID_CASES:
+        harness, ours, junior = identity(event)
+        clash = _clash(body, harness, ours, junior, "example-host", view)
+        check(f"owner uuid {event} {body!r} {view[1:]}", clash[0] if clash else None, want)
+        with tempfile.TemporaryDirectory() as cache:
+            msg = owner_refusal(COMMIT, "/cwd", event, "example-host", lambda d: body, cache,
+                                1000.0, read_view=lambda e: view)
+        check(f"owner uuid refusal {event} {body!r}", bool(msg), want is not None)
+    with tempfile.TemporaryDirectory() as cache:
+        msg = owner_refusal(COMMIT, "/cwd", {"agent_id": "a1"}, "example-host",
+                            lambda d: f"**Owner:** `{OWNER}a1`", cache, 1000.0,
+                            read_view=lambda e: (KNOWN, U1, frozenset()))
+    check("own handle: take the line again", "take the line again" in (msg or ""), True)
+    check("own handle: names the UUID", f"{OWNER}{U1}" in (msg or ""), True)
+    with tempfile.TemporaryDirectory() as cache:
+        msg = owner_refusal(COMMIT, "/cwd", {"agent_id": "a1"}, "example-host",
+                            lambda d: f"**Owner:** `{OWNER}{U9}`", cache, 1000.0,
+                            read_view=lambda e: (KNOWN, U1, frozenset()))
+    check("unknown UUID: stop", "not an agent in this machine's agent ledger" in (msg or ""), True)
+    answer = lane_owner_answer(": lane-owner", "example-host", {"agent_id": "a1"},
+                               read_view=lambda e: (KNOWN, U1, frozenset()))
+    text = answer["hookSpecificOutput"]["additionalContext"] if answer else ""
+    check(": lane-owner names the UUID", f"string is {OWNER}{U1}." in text, True)
+    answer = lane_owner_answer(": lane-owner", "example-host", {"agent_id": "a1"},
+                               read_view=lambda e: NO_VIEW)
+    text = answer["hookSpecificOutput"]["additionalContext"] if answer else ""
+    check(": lane-owner without an ID names the handle",
+          (f"string is {OWNER}a1, your handle" in text, "no ID for you" in text), (True, True))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        ids = load_agent_id()
+        ledger = os.path.join(tmp, "agents.jsonl")
+        env = {"AGENT_WORKFLOW_LEDGER": ledger}
+        check("view of an absent ledger", ledger_view({"agent_id": "a1"}, env=env),
+              ({}, None, frozenset()))
+        root = ids.mint(ledger, None, "claude-code", handle="session-s1")
+        child = ids.mint(ledger, root, "claude-code", handle="a1")
+        junior = ids.mint(ledger, child, "opencode", handle="ses_j")
+        want = {root: "claude-code", child: "claude-code", junior: "opencode"}
+        check("view of a subagent", ledger_view({"agent_id": "a1", "session_id": "s1"}, env=env),
+              (want, child, frozenset({root})))
+        check("view of a session", ledger_view({"session_id": "s1"}, env=env),
+              (want, root, frozenset()))
+        check("view of an opencode junior",
+              ledger_view({"session_id": "ses_j", "harness": H}, env=env),
+              (want, junior, frozenset({child, root})))
+        check("view across harnesses", ledger_view({"agent_id": "ses_j"}, env=env)[1:],
+              (None, frozenset()))
+        check("view of an unknown handle", ledger_view({"agent_id": "a9"}, env=env)[1:],
+              (None, frozenset()))
+        check("view with no agent_id module", ledger_view({"agent_id": "a1"}, load=lambda: None,
+                                                          env=env), NO_VIEW)
+    return run, failures
+
+
 # A case that takes longer is a failure: the hook judges every Bash command, so a slow
 # pattern is a stall on every call.
 def agent_id_selftest():
@@ -1586,10 +1759,20 @@ def selftest():
                 print(f"{command[:60]!r}: expected {want}, got {got} in {took:.2f} s",
                       file=sys.stderr)
                 failures += 1
-    owner_run, owner_failures = owner_selftest()
+    saved = os.environ.get("AGENT_WORKFLOW_LEDGER")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["AGENT_WORKFLOW_LEDGER"] = os.path.join(tmp, "agents.jsonl")
+        try:
+            owner_run, owner_failures = owner_selftest()
+        finally:
+            if saved is None:
+                del os.environ["AGENT_WORKFLOW_LEDGER"]
+            else:
+                os.environ["AGENT_WORKFLOW_LEDGER"] = saved
+    uuid_run, uuid_failures = owner_uuid_selftest()
     ids_run, ids_failures = agent_id_selftest()
-    total = len(CASES) + owner_run + ids_run
-    failures += owner_failures + ids_failures
+    total = len(CASES) + owner_run + uuid_run + ids_run
+    failures += owner_failures + uuid_failures + ids_failures
     if failures:
         print(f"refuse-rule-breaks --selftest: {failures} of {total} cases failed",
               file=sys.stderr)

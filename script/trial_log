@@ -1,0 +1,885 @@
+#!/usr/bin/env python3
+"""Write the maintainers' private trial log, one lock around each change.
+
+    script/trial_log append [--log PATH] [--lock-timeout SECONDS] -- CELL...
+    script/trial_log set    [--log PATH] [--lock-timeout SECONDS] --match COLUMN=VALUE ... -- ASSIGN...
+    script/trial_log --selftest
+
+The log is a tab-separated file whose first line is the header, the column names. A lane appends
+its row with `append`; the launcher fills the cost cells with `set`. Both take the same advisory
+lock, so a row appended while `set` replaces the file is not lost.
+
+The path is `--log PATH`, else `TRIAL_LOG`, else the command refuses. The helper never creates the
+log: it refuses a missing file, so a wrong path cannot start a second log. The path is taken
+through `os.path.realpath`, so a writer that names the log through a symbolic link and one that
+names the real file take the same lock and edit the same file.
+
+The lock is `fcntl.flock(LOCK_EX)` on the sidecar `<log>.lock`, not on the log itself: `set`
+replaces the log by rename, and a lock on the old inode would protect nothing. `fcntl.flock` is in
+the Python standard library on Linux and macOS (macOS has no util-linux `flock(1)`). The sidecar is
+created empty, never written to and never deleted; it is not part of the repository, and the
+maintainer who commits the log leaves it out of the commit. The wait for the lock retries
+`LOCK_EX | LOCK_NB` every 0.05 seconds and refuses once `--lock-timeout` whole seconds (default 30)
+pass, with `trial_log: could not lock <path>.lock within <n> seconds`.
+
+`--` ends the options, so a cell may start with `-`. A cell never holds a tab, a newline or a
+carriage return. An `ASSIGN` is `COLUMN=VALUE`, which replaces the cell, or `COLUMN+=VALUE`, which
+adds to it: an empty cell becomes VALUE, otherwise the cell, one space and VALUE. That is how a
+second lane adds its link to `rework_links` without erasing the first.
+
+`append` refuses when the number of cells differs from the number of header columns (the message
+names both numbers), when a cell holds a tab, a newline or a carriage return, and, when the header
+has the columns `repo` and `pr`, when a row already holds the same two values (a lane that resumes
+records with `set`). It appends the row with one `os.write` on a descriptor opened
+`O_WRONLY | O_APPEND`, fsyncs it, and prints `trial_log: appended row <n>`, `<n>` the row's line
+number with the header as line 1.
+
+`set` finds the rows (not the header) where every `--match COLUMN=VALUE` holds, a match being
+string equality of the whole cell, and refuses unless exactly one row matches (the message says how
+many do). It refuses a column absent from the header, a value holding a tab, a newline or a
+carriage return, and an argument with no `=`. A matched row with fewer cells than the header has
+columns is refused, not edited. It writes the whole file to a temporary file in the log's directory,
+copies the original's mode, fsyncs and replaces the log with it, so no reader sees half a file and
+every other line is written back byte for byte. The temporary file is removed on any failure. It
+prints `trial_log: set <n> cells in row <n>`.
+
+Success exits 0 and prints one line on stdout. Every refusal exits 1, prints one line on stderr
+naming the problem, and writes nothing.
+
+`--selftest` runs every case against temporary files with no network call and prints
+`trial_log selftest: <n> cases pass`, or one line per failing case on stderr and exits 1. It covers
+append and set and their refusals, the mode and the inode, a log named through a symbolic link, the
+lock timeout against a child process, a race that first shows its own scenario loses a row without
+the lock, and 6 processes appending while the parent waits for the first appended row, runs `set`
+in a loop until every child has exited, and runs it once more.
+
+Name: provisional, minted 2026-12-13 (UTC) by lane/trial-log-lock (#75).
+
+BUGS. A writer that appends to the log without this script, a bare `printf '...\\n' >>`, takes no
+lock, so `set` can still replace the file under it. Nothing enforces the helper; the lane
+definitions and the maintainer skill name it. The sidecar `<log>.lock` sits beside the log and
+outlives it: deleting the log leaves the sidecar, and it is not committed. A lock taken through one
+hard link of the log does not exclude a writer that names another hard link, since
+`os.path.realpath` resolves symbolic links only. The selftest changes `RACE_PAUSE` and `time.sleep`
+for the length of its race case.
+"""
+
+import contextlib
+import errno
+import fcntl
+import io
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+DEFAULT_LOCK_TIMEOUT = 30
+LOCK_POLL = 0.05
+RACE_PAUSE = 0.0
+
+
+class TrialLogError(Exception):
+    """A refusal: main prints the message on stderr and exits 1."""
+
+
+@contextlib.contextmanager
+def locked(path, timeout=None):
+    """Hold the sidecar lock of the log at `path`, already resolved, for the block."""
+    if timeout is None:
+        timeout = DEFAULT_LOCK_TIMEOUT
+    lock_path = path + ".lock"
+    try:
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
+    except OSError as e:
+        raise TrialLogError(f"cannot open {lock_path}: {e.strerror or e}")
+    try:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as e:
+                if e.errno not in (errno.EACCES, errno.EAGAIN):
+                    raise TrialLogError(f"cannot lock {lock_path}: {e.strerror or e}")
+                if time.monotonic() >= deadline:
+                    raise TrialLogError(
+                        f"could not lock {lock_path} within {timeout} seconds")
+                time.sleep(LOCK_POLL)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
+def resolve(path):
+    """The log's real path; a symbolic link resolves so every writer takes the same lock."""
+    if not path:
+        raise TrialLogError("no log path: pass --log or set TRIAL_LOG")
+    return os.path.realpath(path)
+
+
+def read_log(path):
+    """The log's lines, the header first; raises TrialLogError on a missing or malformed log."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except FileNotFoundError:
+        raise TrialLogError(f"no log at {path}")
+    except IsADirectoryError:
+        raise TrialLogError(f"{path} is a directory")
+    except OSError as e:
+        raise TrialLogError(f"cannot read {path}: {e.strerror or e}")
+    if not data:
+        raise TrialLogError(f"the log {path} is empty")
+    if not data.endswith(b"\n"):
+        raise TrialLogError(f"the log {path} does not end with a newline")
+    return data.decode("utf-8", "surrogateescape")[:-1].split("\n")
+
+
+def check_cell(value, what):
+    """Refuse `value` when it holds a tab, a newline or a carriage return."""
+    for char, name in (("\t", "a tab"), ("\n", "a newline"), ("\r", "a carriage return")):
+        if char in value:
+            raise TrialLogError(f"{what} holds {name}: {value!r}")
+
+
+def whole_seconds(text):
+    """`text` as a count of whole seconds, or a refusal."""
+    try:
+        seconds = int(text)
+    except ValueError:
+        raise TrialLogError(f"--lock-timeout needs whole seconds, not {text!r}")
+    if seconds < 0:
+        raise TrialLogError(f"--lock-timeout is negative: {text}")
+    return seconds
+
+
+def split_arg(arg):
+    """`COLUMN=VALUE` or `COLUMN+=VALUE` as (column, value, add), or a refusal."""
+    if "=" not in arg:
+        raise TrialLogError(f"{arg!r} has no =; write COLUMN=VALUE")
+    column, _, value = arg.partition("=")
+    add = column.endswith("+")
+    if add:
+        column = column[:-1]
+    if not column:
+        raise TrialLogError(f"{arg!r} names no column")
+    return column, value, add
+
+
+def write_atomic(path, data):
+    """Replace the log at `path` with `data` through a temporary file in its directory."""
+    directory = os.path.dirname(path) or "."
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".trial_log.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, stat.S_IMODE(os.stat(path).st_mode))
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    try:
+        dir_fd = os.open(directory, os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+    except OSError:
+        pass
+
+
+def append_row(path, cells, timeout=None, lock=locked):
+    """Append one row under the lock; return its 1-based line number, the header counting as 1."""
+    path = resolve(path)
+    read_log(path)
+    with lock(path, timeout):
+        lines = read_log(path)
+        columns = lines[0].split("\t")
+        if len(cells) != len(columns):
+            raise TrialLogError(
+                f"the row has {len(cells)} cells but the header has {len(columns)} columns")
+        for cell in cells:
+            check_cell(cell, "a cell")
+        if "repo" in columns and "pr" in columns:
+            i, j = columns.index("repo"), columns.index("pr")
+            for number, line in enumerate(lines[1:], 2):
+                row = line.split("\t")
+                if len(row) > max(i, j) and row[i] == cells[i] and row[j] == cells[j]:
+                    raise TrialLogError(
+                        f"row {number} already holds repo={cells[i]} pr={cells[j]}; "
+                        "use set to change it")
+        line = ("\t".join(cells) + "\n").encode("utf-8", "surrogateescape")
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_APPEND)
+            try:
+                os.write(fd, line)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        except OSError as e:
+            raise TrialLogError(f"could not write {path}: {e.strerror or e}")
+        return len(lines) + 1
+
+
+def set_cells(path, matches, assigns, timeout=None, lock=locked):
+    """Set the assigned cells of the one row every match holds; return (cells set, row number)."""
+    path = resolve(path)
+    read_log(path)
+    with lock(path, timeout):
+        lines = read_log(path)
+        columns = lines[0].split("\t")
+        if not matches:
+            raise TrialLogError("set needs at least one --match")
+        if not assigns:
+            raise TrialLogError("set needs at least one ASSIGN after --")
+        wanted = []
+        for arg in matches:
+            column, value, add = split_arg(arg)
+            if add:
+                raise TrialLogError(f"a match is COLUMN=VALUE, not COLUMN+=VALUE: {arg!r}")
+            if column not in columns:
+                raise TrialLogError(f"column {column!r} is not in the header")
+            check_cell(value, f"the value of {column}")
+            wanted.append((columns.index(column), value))
+        changes = []
+        for arg in assigns:
+            column, value, add = split_arg(arg)
+            if column not in columns:
+                raise TrialLogError(f"column {column!r} is not in the header")
+            check_cell(value, f"the value of {column}")
+            changes.append((columns.index(column), value, add))
+        found = []
+        for number, line in enumerate(lines[1:], 2):
+            row = line.split("\t")
+            holds = True
+            for index, value in wanted:
+                if index >= len(row) or row[index] != value:
+                    holds = False
+                    break
+            if holds:
+                found.append((number, row))
+        if len(found) != 1:
+            raise TrialLogError(f"{len(found)} rows match; a match must select exactly one row")
+        number, row = found[0]
+        if len(row) < len(columns):
+            raise TrialLogError(f"row {number} has {len(row)} cells, fewer than the header's "
+                                f"{len(columns)} columns")
+        for index, value, add in changes:
+            if add:
+                row[index] = value if row[index] == "" else row[index] + " " + value
+            else:
+                row[index] = value
+        lines[number - 1] = "\t".join(row)
+        data = ("\n".join(lines) + "\n").encode("utf-8", "surrogateescape")
+        time.sleep(RACE_PAUSE)
+        try:
+            write_atomic(path, data)
+        except OSError as e:
+            raise TrialLogError(f"could not write {path}: {e.strerror or e}")
+        return len(changes), number
+
+
+def parse(args, with_matches):
+    """The options before `--` and the arguments after it: (log, timeout, matches, rest)."""
+    log, timeout, matches, i = None, None, [], 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--":
+            return log, timeout, matches, args[i + 1:]
+        if arg not in ("--log", "--lock-timeout", "--match"):
+            raise TrialLogError(f"unknown option {arg!r}: -- ends the options")
+        if i + 1 >= len(args):
+            raise TrialLogError(f"{arg} needs a value")
+        value = args[i + 1]
+        if arg == "--log":
+            log = value
+        elif arg == "--lock-timeout":
+            timeout = whole_seconds(value)
+        elif with_matches:
+            matches.append(value)
+        else:
+            raise TrialLogError("--match is for set, not append")
+        i += 2
+    raise TrialLogError("missing -- before the arguments")
+
+
+def main(argv):
+    if argv[1:] == ["--selftest"]:
+        return selftest()
+    try:
+        if len(argv) < 2:
+            raise TrialLogError("no subcommand: expected append, set or --selftest")
+        command, rest = argv[1], argv[2:]
+        if command == "append":
+            log, timeout, _, cells = parse(rest, with_matches=False)
+            if log is None:
+                log = os.environ.get("TRIAL_LOG")
+            print(f"trial_log: appended row {append_row(log, cells, timeout)}")
+        elif command == "set":
+            log, timeout, matches, assigns = parse(rest, with_matches=True)
+            if log is None:
+                log = os.environ.get("TRIAL_LOG")
+            count, row = set_cells(log, matches, assigns, timeout)
+            print(f"trial_log: set {count} cells in row {row}")
+        else:
+            raise TrialLogError(f"unknown subcommand {command!r}: expected append, set "
+                                "or --selftest")
+    except TrialLogError as e:
+        print(f"trial_log: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+HEADER = "repo\tpr\tnotes\n"
+
+
+def write_log(directory, text, name="log.tsv"):
+    """A log in `directory` holding `text`; its path."""
+    path = os.path.join(directory, name)
+    with open(path, "wb") as f:
+        f.write(text.encode("utf-8"))
+    return path
+
+
+def slurp(path):
+    """The bytes of `path`."""
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def run(argv):
+    """Run main on `argv` with the output captured: (code, stdout, stderr)."""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = main(["trial_log"] + argv)
+    return code, out.getvalue(), err.getvalue()
+
+
+def refused(argv, fragment, path=None, before=None):
+    """Assert that `argv` is refused with one stderr line holding `fragment`, and changes nothing."""
+    code, out, err = run(argv)
+    assert code == 1, f"{argv} exited {code}, want 1: {out!r} {err!r}"
+    assert out == "", f"{argv} printed on stdout: {out!r}"
+    assert err.startswith("trial_log: "), f"{argv} stderr: {err!r}"
+    assert err.count("\n") == 1, f"{argv} printed more than one line: {err!r}"
+    assert fragment in err, f"{argv} stderr {err.strip()!r} does not hold {fragment!r}"
+    if path is not None and before is not None:
+        assert slurp(path) == before, f"{argv} changed the log"
+
+
+def case_append_lands():
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, HEADER)
+        code, out, err = run(["append", "--log", log, "--", "a", "1", "first"])
+        assert code == 0, (code, out, err)
+        assert out == "trial_log: appended row 2\n", out
+        assert slurp(log) == (HEADER + "a\t1\tfirst\n").encode()
+
+
+def case_append_row_number():
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, HEADER + "a\t1\tfirst\n")
+        code, out, err = run(["append", "--log", log, "--", "b", "2", "second"])
+        assert code == 0, (code, out, err)
+        assert out == "trial_log: appended row 3\n", out
+
+
+def case_append_wrong_cell_count():
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, HEADER)
+        before = slurp(log)
+        refused(["append", "--log", log, "--", "a", "1"],
+                "2 cells but the header has 3 columns", log, before)
+
+
+def case_append_bad_cells():
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, HEADER)
+        before = slurp(log)
+        refused(["append", "--log", log, "--", "a", "1", "x\ty"], "holds a tab", log, before)
+        refused(["append", "--log", log, "--", "a", "1", "x\ny"], "holds a newline", log, before)
+        refused(["append", "--log", log, "--", "a", "1", "x\ry"],
+                "holds a carriage return", log, before)
+
+
+def case_append_missing_log():
+    with tempfile.TemporaryDirectory() as d:
+        log = os.path.join(d, "absent.tsv")
+        refused(["append", "--log", log, "--", "a", "1", "x"], "no log at")
+
+
+def case_missing_log_leaves_no_lock():
+    with tempfile.TemporaryDirectory() as d:
+        log = os.path.join(d, "absent.tsv")
+        refused(["append", "--log", log, "--", "a", "1", "x"], "no log at")
+        assert not os.path.lexists(log + ".lock"), "the refusal left a lock file"
+        refused(["set", "--log", log, "--match", "repo=a", "--", "notes=x"], "no log at")
+        assert not os.path.lexists(log + ".lock"), "the refusal left a lock file"
+        assert os.listdir(d) == [], os.listdir(d)
+
+
+def case_missing_directory():
+    with tempfile.TemporaryDirectory() as d:
+        log = os.path.join(d, "absent-dir", "log.tsv")
+        refused(["append", "--log", log, "--", "a", "1", "x"], "no log at")
+        refused(["set", "--log", log, "--match", "repo=a", "--", "notes=x"], "no log at")
+        assert not os.path.exists(os.path.dirname(log))
+
+
+def case_read_only_log():
+    if os.geteuid() == 0:
+        print("trial_log selftest: case_read_only_log skipped, the process is root",
+              file=sys.stderr)
+        return
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, HEADER + "seed\t0\tstart\n")
+        before = slurp(log)
+        os.chmod(log, 0o444)
+        refused(["append", "--log", log, "--", "a", "1", "x"], "could not write", log, before)
+
+
+def case_flock_error():
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, HEADER)
+        before = slurp(log)
+        real_flock = fcntl.flock
+
+        def refuse(fd, operation):
+            raise OSError(errno.EIO, "Input/output error")
+
+        fcntl.flock = refuse
+        try:
+            refused(["append", "--log", log, "--", "a", "1", "x"],
+                    "cannot lock " + os.path.realpath(log) + ".lock: Input/output error",
+                    log, before)
+        finally:
+            fcntl.flock = real_flock
+
+
+def case_directory_open_error():
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, HEADER + "seed\t0\tstart\n")
+        directory = os.path.dirname(os.path.realpath(log))
+        real_open = os.open
+
+        def refuse(path, *args, **kwargs):
+            if path == directory:
+                raise PermissionError(errno.EACCES, "Permission denied")
+            return real_open(path, *args, **kwargs)
+
+        os.open = refuse
+        try:
+            code, out, err = run(["set", "--log", log, "--match", "repo=seed", "--",
+                                  "notes=done"])
+        finally:
+            os.open = real_open
+        assert code == 0, (code, out, err)
+        assert slurp(log) == (HEADER + "seed\t0\tdone\n").encode()
+
+
+def case_append_empty_log():
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, "")
+        before = slurp(log)
+        refused(["append", "--log", log, "--", "a", "1", "x"], "is empty", log, before)
+
+
+def case_append_no_final_newline():
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, "repo\tpr\tnotes")
+        before = slurp(log)
+        refused(["append", "--log", log, "--", "a", "1", "x"],
+                "does not end with a newline", log, before)
+
+
+def case_append_duplicate_row():
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, HEADER + "a\t1\tfirst\n")
+        before = slurp(log)
+        refused(["append", "--log", log, "--", "a", "1", "again"],
+                "use set to change it", log, before)
+
+
+def case_append_no_path():
+    saved = os.environ.pop("TRIAL_LOG", None)
+    try:
+        refused(["append", "--", "a", "1", "x"], "no log path: pass --log or set TRIAL_LOG")
+    finally:
+        if saved is not None:
+            os.environ["TRIAL_LOG"] = saved
+
+
+def case_append_env_path():
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, HEADER)
+        saved = os.environ.get("TRIAL_LOG")
+        os.environ["TRIAL_LOG"] = log
+        try:
+            code, out, err = run(["append", "--", "a", "1", "x"])
+        finally:
+            if saved is None:
+                os.environ.pop("TRIAL_LOG", None)
+            else:
+                os.environ["TRIAL_LOG"] = saved
+        assert code == 0, (code, out, err)
+        assert slurp(log) == (HEADER + "a\t1\tx\n").encode()
+
+
+def case_append_log_option_wins():
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, HEADER, "main.tsv")
+        other = write_log(d, HEADER, "other.tsv")
+        other_before = slurp(other)
+        saved = os.environ.get("TRIAL_LOG")
+        os.environ["TRIAL_LOG"] = other
+        try:
+            code, out, err = run(["append", "--log", log, "--", "a", "1", "x"])
+        finally:
+            if saved is None:
+                os.environ.pop("TRIAL_LOG", None)
+            else:
+                os.environ["TRIAL_LOG"] = saved
+        assert code == 0, (code, out, err)
+        assert slurp(log) == (HEADER + "a\t1\tx\n").encode()
+        assert slurp(other) == other_before
+
+
+def case_set_one_cell():
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, HEADER + "seed\t0\tstart\n")
+        code, out, err = run(["set", "--log", log, "--match", "repo=seed",
+                              "--match", "pr=0", "--", "notes=done"])
+        assert code == 0, (code, out, err)
+        assert out == "trial_log: set 1 cells in row 2\n", out
+        assert slurp(log) == (HEADER + "seed\t0\tdone\n").encode()
+
+
+def case_set_two_cells():
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, HEADER + "seed\t0\tstart\n")
+        code, out, err = run(["set", "--log", log, "--match", "repo=seed",
+                              "--match", "pr=0", "--", "notes=done", "pr=1"])
+        assert code == 0, (code, out, err)
+        assert out == "trial_log: set 2 cells in row 2\n", out
+        assert slurp(log) == (HEADER + "seed\t1\tdone\n").encode()
+
+
+def case_set_no_match():
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, HEADER + "seed\t0\tstart\n")
+        before = slurp(log)
+        refused(["set", "--log", log, "--match", "repo=absent", "--", "notes=x"],
+                "0 rows match", log, before)
+
+
+def case_set_two_matches():
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, HEADER + "same\t0\tone\nsame\t1\ttwo\n")
+        before = slurp(log)
+        refused(["set", "--log", log, "--match", "repo=same", "--", "notes=x"],
+                "2 rows match", log, before)
+
+
+def case_set_unknown_column():
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, HEADER + "seed\t0\tstart\n")
+        before = slurp(log)
+        refused(["set", "--log", log, "--match", "colour=red", "--", "notes=x"],
+                "column 'colour' is not in the header", log, before)
+
+
+def case_set_tab_value():
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, HEADER + "seed\t0\tstart\n")
+        before = slurp(log)
+        refused(["set", "--log", log, "--match", "repo=seed", "--", "notes=a\tb"],
+                "holds a tab", log, before)
+
+
+def case_set_no_equals():
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, HEADER + "seed\t0\tstart\n")
+        before = slurp(log)
+        refused(["set", "--log", log, "--match", "repo", "--", "notes=x"], "has no =", log, before)
+        refused(["set", "--log", log, "--match", "repo=seed", "--", "notes"], "has no =",
+                log, before)
+
+
+def case_set_keeps_mode():
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, HEADER + "seed\t0\tstart\n")
+        os.chmod(log, 0o640)
+        code, out, err = run(["set", "--log", log, "--match", "repo=seed", "--", "notes=done"])
+        assert code == 0, (code, out, err)
+        assert stat.S_IMODE(os.stat(log).st_mode) == 0o640
+
+
+def case_set_short_matched_row():
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, HEADER + "seed\t0\n")
+        before = slurp(log)
+        refused(["set", "--log", log, "--match", "repo=seed", "--match", "pr=0", "--",
+                 "notes=x"], "fewer than the header's 3 columns", log, before)
+
+
+def case_set_short_other_row():
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, HEADER + "seed\t0\tstart\nshort\t9\n")
+        code, out, err = run(["set", "--log", log, "--match", "repo=seed", "--", "notes=done"])
+        assert code == 0, (code, out, err)
+        assert slurp(log) == (HEADER + "seed\t0\tdone\nshort\t9\n").encode()
+
+
+def case_set_add_to_cell():
+    with tempfile.TemporaryDirectory() as d:
+        head = "repo\tpr\trework_links\n"
+        empty = write_log(d, head + "seed\t0\t\n", "empty.tsv")
+        code, out, err = run(["set", "--log", empty, "--match", "repo=seed", "--",
+                              "rework_links+=L1"])
+        assert code == 0, (code, out, err)
+        assert slurp(empty) == (head + "seed\t0\tL1\n").encode()
+        filled = write_log(d, head + "seed\t0\tL1\n", "filled.tsv")
+        code, out, err = run(["set", "--log", filled, "--match", "repo=seed", "--",
+                              "rework_links+=L2"])
+        assert code == 0, (code, out, err)
+        assert slurp(filled) == (head + "seed\t0\tL1 L2\n").encode()
+
+
+def case_set_through_symlink():
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, HEADER + "seed\t0\tstart\n")
+        real = os.path.realpath(log)
+        link = os.path.join(d, "link.tsv")
+        os.symlink(log, link)
+        code, out, err = run(["set", "--log", link, "--match", "repo=seed", "--",
+                              "notes=via-link"])
+        assert code == 0, (code, out, err)
+        assert os.path.islink(link), "the link was replaced by a file"
+        assert slurp(log) == (HEADER + "seed\t0\tvia-link\n").encode()
+        assert os.path.exists(real + ".lock")
+        assert not os.path.lexists(link + ".lock")
+        with locked(real, 5):
+            refused(["append", "--log", link, "--lock-timeout", "1", "--", "a", "1", "x"],
+                    "could not lock " + real + ".lock within 1 seconds")
+        code, out, err = run(["append", "--log", link, "--", "a", "1", "x"])
+        assert code == 0, (code, out, err)
+        assert os.path.islink(link)
+        assert slurp(log).endswith(b"a\t1\tx\n")
+
+
+def case_set_leaves_lock_and_new_inode():
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, HEADER + "seed\t0\tstart\n")
+        before_inode = os.stat(log).st_ino
+        code, out, err = run(["set", "--log", log, "--match", "repo=seed", "--", "notes=done"])
+        assert code == 0, (code, out, err)
+        assert sorted(os.listdir(d)) == sorted([os.path.basename(log),
+                                                os.path.basename(log) + ".lock"]), os.listdir(d)
+        assert os.stat(log).st_ino != before_inode, "the log was rewritten, not replaced"
+
+
+def case_set_replace_failure():
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, HEADER + "seed\t0\tstart\n")
+        before = slurp(log)
+        before_inode = os.stat(log).st_ino
+        real_replace = os.replace
+
+        def refuse(*args, **kwargs):
+            raise OSError(errno.EIO, "Input/output error")
+
+        os.replace = refuse
+        try:
+            refused(["set", "--log", log, "--match", "repo=seed", "--", "notes=done"],
+                    "could not write", log, before)
+        finally:
+            os.replace = real_replace
+        assert os.stat(log).st_ino == before_inode
+        assert sorted(os.listdir(d)) == sorted([os.path.basename(log),
+                                                os.path.basename(log) + ".lock"]), os.listdir(d)
+
+
+def case_lock_timeout():
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, HEADER)
+        log = os.path.realpath(log)
+        holder = subprocess.Popen(
+            [sys.executable, "-c",
+             "import fcntl, os, sys\n"
+             "fd = os.open(sys.argv[1], os.O_CREAT | os.O_RDWR, 0o644)\n"
+             "fcntl.flock(fd, fcntl.LOCK_EX)\n"
+             "print('ready', flush=True)\n"
+             "sys.stdin.read()\n",
+             log + ".lock"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        try:
+            assert holder.stdout.readline().strip() == "ready", "the child did not take the lock"
+            refused(["append", "--log", log, "--lock-timeout", "1", "--", "a", "1", "x"],
+                    "could not lock " + log + ".lock within 1 seconds")
+        finally:
+            holder.stdin.close()
+            holder.wait(timeout=30)
+        code, out, err = run(["append", "--log", log, "--", "a", "1", "x"])
+        assert code == 0, (code, out, err)
+
+
+def case_race():
+    global RACE_PAUSE
+    unlocked = lambda path, timeout: contextlib.nullcontext()
+    real_sleep = time.sleep
+    for lock, loses in ((unlocked, True), (locked, False)):
+        with tempfile.TemporaryDirectory() as d:
+            log = write_log(d, HEADER + "seed\t0\tstart\n")
+            started = threading.Event()
+            errors = []
+
+            def pause(seconds):
+                started.set()
+                real_sleep(seconds)
+
+            def do_set():
+                try:
+                    set_cells(log, ["repo=seed"], ["notes=set"], timeout=10, lock=lock)
+                except BaseException as e:
+                    errors.append(e)
+
+            def do_append():
+                started.wait(10)
+                try:
+                    append_row(log, ["new", "1", "x"], timeout=10, lock=lock)
+                except BaseException as e:
+                    errors.append(e)
+
+            setter = threading.Thread(target=do_set)
+            appender = threading.Thread(target=do_append)
+            try:
+                RACE_PAUSE = 0.3
+                time.sleep = pause
+                setter.start()
+                appender.start()
+                setter.join(30)
+                appender.join(30)
+            finally:
+                time.sleep = real_sleep
+                RACE_PAUSE = 0.0
+            assert not errors, errors
+            text = slurp(log).decode()
+            assert "seed\t0\tset\n" in text, text
+            if loses:
+                assert "new\t1\tx\n" not in text, (
+                    "the unlocked run kept the appended row, so this case cannot detect the bug")
+            else:
+                assert "new\t1\tx\n" in text, text
+
+
+def case_stress():
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, HEADER + "seed\t0\tstart\n")
+        script = os.path.abspath(__file__)
+        loop = (
+            "import subprocess, sys\n"
+            "script, log, tag = sys.argv[1:]\n"
+            "for k in range(10):\n"
+            "    r = subprocess.run([sys.executable, script, 'append', '--log', log, '--',\n"
+            "                        'w', '%s-%d' % (tag, k), 'row'])\n"
+            "    if r.returncode:\n"
+            "        sys.exit(r.returncode)\n"
+        )
+        children = [subprocess.Popen([sys.executable, "-c", loop, script, log, f"p{p}"],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    for p in range(6)]
+        deadline = time.monotonic() + 10
+        while len(slurp(log).decode().split("\n")) <= 3:
+            if time.monotonic() >= deadline:
+                raise AssertionError("no child appended a row within 10 seconds")
+            time.sleep(0.01)
+        notes = 0
+        while any(child.poll() is None for child in children):
+            notes += 1
+            code, out, err = run(["set", "--log", log, "--match", "repo=seed", "--match",
+                                  "pr=0", "--", f"notes={notes}"])
+            assert code == 0, (code, out, err)
+        for child in children:
+            assert child.wait(timeout=120) == 0, f"a child appending exited {child.returncode}"
+        notes += 1
+        code, out, err = run(["set", "--log", log, "--match", "repo=seed", "--match",
+                              "pr=0", "--", f"notes={notes}"])
+        assert code == 0, (code, out, err)
+        text = slurp(log).decode()
+        assert text.endswith("\n"), "the log does not end with a newline"
+        lines = text[:-1].split("\n")
+        assert lines[0] == "repo\tpr\tnotes", lines[0]
+        assert lines[1] == f"seed\t0\t{notes}", lines[1]
+        rows = lines[2:]
+        assert len(rows) == 60, len(rows)
+        assert len(set(rows)) == 60, "a row was written twice"
+        assert sorted(rows) == sorted(f"w\tp{p}-{k}\trow" for p in range(6) for k in range(10))
+
+
+def selftest():
+    """Check every case against temporary files with no network call; 0 when all pass, else 1."""
+    cases = [
+        case_append_lands,
+        case_append_row_number,
+        case_append_wrong_cell_count,
+        case_append_bad_cells,
+        case_append_missing_log,
+        case_missing_log_leaves_no_lock,
+        case_missing_directory,
+        case_read_only_log,
+        case_flock_error,
+        case_directory_open_error,
+        case_append_empty_log,
+        case_append_no_final_newline,
+        case_append_duplicate_row,
+        case_append_no_path,
+        case_append_env_path,
+        case_append_log_option_wins,
+        case_set_one_cell,
+        case_set_two_cells,
+        case_set_no_match,
+        case_set_two_matches,
+        case_set_unknown_column,
+        case_set_tab_value,
+        case_set_no_equals,
+        case_set_keeps_mode,
+        case_set_short_matched_row,
+        case_set_short_other_row,
+        case_set_add_to_cell,
+        case_set_through_symlink,
+        case_set_leaves_lock_and_new_inode,
+        case_set_replace_failure,
+        case_lock_timeout,
+        case_race,
+        case_stress,
+    ]
+    failed = 0
+    for case in cases:
+        try:
+            case()
+        except AssertionError as e:
+            failed += 1
+            print(f"trial_log selftest: {case.__name__}: {e}", file=sys.stderr)
+        except Exception as e:
+            failed += 1
+            print(f"trial_log selftest: {case.__name__}: {type(e).__name__}: {e}",
+                  file=sys.stderr)
+    if failed:
+        return 1
+    print(f"trial_log selftest: {len(cases)} cases pass")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
