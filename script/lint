@@ -25,7 +25,8 @@ Possessives ("the lane's branch") are not contractions and pass. `it's` always f
 possessive is `its`.
 
 When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass its own `--selftest`;
-`script/lint --selftest` tests the checker only and does not run it.
+`script/lint --selftest` tests the checker only and does not run it. Likewise, when
+`script/lane_measures` exists, it must be executable and both `--selftest` and `check` must exit 0.
 
 BUGS. The frontmatter parser reads the subset of YAML these files use, not YAML; a definition that
 needs more should extend it, and the self-test with it. A contraction inside a quoted command name
@@ -157,6 +158,15 @@ def scan(root):
             problems.append(f"script/hooks/refuse-rule-breaks --selftest failed "
                             f"(exit {run.returncode})")
             problems += [f"  {line}" for line in run.stderr.split("\n") if line.strip()]
+    measures = os.path.join(root, "script", "lane_measures")
+    if os.path.isfile(measures):
+        if not os.access(measures, os.X_OK):
+            problems.append("script/lane_measures: not executable")
+        for arg in ("--selftest", "check"):
+            run = subprocess.run([sys.executable, measures, arg], capture_output=True, text=True)
+            if run.returncode != 0:
+                problems.append(f"script/lane_measures {arg} failed (exit {run.returncode})")
+                problems += [f"  {line}" for line in run.stderr.split("\n") if line.strip()]
     return problems
 
 

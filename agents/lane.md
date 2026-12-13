@@ -129,6 +129,11 @@ not a stop.
 
 ## Report
 
+Before the report, record the lane: from a checkout of nifeos/agent_workflow, run
+`script/lane_measures record <owner>/<repo>#<N>` with your model and the lane's totals, the junior
+stops by cause and each review's findings and how many were real (`lane_records/README.md`). It
+opens the record's pull request, which the shepherd arms; the report names it.
+
 Lead with the outcome: the pull request and head commit, each gate and
 its exit code, and what did not work. Say which juniors ran and what you sent back. Name any
 provisional name minted. Work found and not done goes in a tracked form (a proposed milestone, an
