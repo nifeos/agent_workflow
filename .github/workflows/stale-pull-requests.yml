@@ -1,0 +1,59 @@
+name: stale pull requests
+
+on:
+  workflow_call:
+    inputs:
+      idle-days:
+        description: Days without activity before a pull request is labelled stalled (fractions allowed).
+        type: number
+        default: 1
+      operations-per-run:
+        description: The most GitHub API operations one run may spend (actions/stale's own input).
+        type: number
+        default: 300
+
+jobs:
+  stale:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+      pull-requests: write
+    concurrency:
+      group: stale-pull-requests
+      cancel-in-progress: false
+    steps:
+      - name: Create the stalled label when it is missing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          if ! gh api "repos/$REPOSITORY/labels/stalled" --silent 2>/dev/null; then
+            gh label create stalled --repo "$REPOSITORY" --color fbca04 \
+              --description "No activity for the idle period: the lane owner reports or releases"
+          fi
+      - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11
+        with:
+          days-before-issue-stale: -1
+          days-before-issue-close: -1
+          days-before-pr-stale: ${{ inputs.idle-days }}
+          days-before-pr-close: -1
+          stale-pr-label: stalled
+          stale-pr-message: >-
+            No activity for the idle period: the owner on this pull request's **Lane:** line,
+            please report progress here or release the lane (owner `none`).
+          remove-pr-stale-when-updated: true
+          exempt-pr-labels: needs-architect,needs-bench,architect-ruled
+          exempt-draft-pr: false
+          operations-per-run: ${{ inputs.operations-per-run }}
+      - name: Remove stalled from pull requests that carry an exempt label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          gh pr list --repo "$REPOSITORY" --state open --label stalled --limit 500 \
+            --json number,labels \
+            --jq '.[] | select(any(.labels[].name; . == "needs-architect" or . == "needs-bench" or . == "architect-ruled")) | .number' |
+          while read -r number; do
+            gh api -X DELETE "repos/$REPOSITORY/issues/$number/labels/stalled" --silent
+          done

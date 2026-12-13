@@ -123,6 +123,56 @@ The maintainer runs it after a change to a definition, a skill or an instruction
 weekly lane measures, to see drift. The format and the token method are at the top of
 `script/starting_context`.
 
+## Stale pull requests
+
+`.github/workflows/stale-pull-requests.yml` is a reusable workflow that labels a pull request
+`stalled` when nothing has happened on it for the idle period, and each time it does, comments
+asking the owner on its **Lane:** line (`skills/queue/SKILL.md`, "The owner line") to report
+progress or release the lane. Any activity (a push, a comment, a body edit, a label) removes the
+label on the next run. It runs
+`actions/stale` on a hosted runner with the built-in `GITHUB_TOKEN`, and:
+
+- acts on pull requests only, drafts included, and never on issues;
+- never closes anything;
+- skips pull requests labelled `needs-architect`, `needs-bench` or `architect-ruled`, and removes
+  `stalled` from one that gains such a label;
+- creates the `stalled` label when the repository lacks it.
+
+Its inputs are `idle-days` (default 1; fractions such as `0.5` work) and `operations-per-run`
+(default 300, the most API calls one run may spend). agent_workflow calls it every hour from
+`.github/workflows/schedule-stale-pull-requests.yml`. Another repository adds this file, with the
+reference pinned to a full commit of this repository's `main`:
+
+```yaml
+name: schedule stale pull requests
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  stale:
+    uses: nifeos/agent_workflow/.github/workflows/stale-pull-requests.yml@<commit>
+    permissions:
+      issues: write
+      pull-requests: write
+```
+
+Limits:
+
+- A pull request waiting in the merge queue is not exempt: `actions/stale` can exempt by label,
+  milestone, assignee and draft state, not by queue entry. One that waits longer than the idle
+  period is labelled; the label does not take it out of the queue.
+- `actions/stale` keeps its place between runs in an Actions cache entry, and replacing that entry
+  needs `actions: write`, which this workflow does not grant. A run that stops at
+  `operations-per-run` (its log says `No more operations left`) therefore leaves a saved place that
+  later runs cannot replace, and the pull requests it covered are skipped until the entry is
+  deleted. Keep `operations-per-run` above what one run spends, and if that line appears, raise it
+  and delete the `_state` cache entry (`gh cache delete _state`).
+
 ## License
 
 Dual licensed under the MIT license ([LICENSE-MIT](LICENSE-MIT)) and the Apache License, version
