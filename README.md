@@ -148,7 +148,9 @@ brief. The commands and the ledger's format are at the top of `script/agent_id`.
 `stalled` when nothing has happened on it for the idle period, and each time it does, comments
 asking the owner on its **Lane:** line (`skills/queue/SKILL.md`, "The owner line") to report
 progress or release the lane. Any activity (a push, a comment, a body edit, a label) removes the
-label on the next run. It runs
+label on the next run: the workflow's last step removes it from a pull request updated more than a
+minute after the label went on, because `actions/stale` alone misses an update that makes no issue
+event, such as a push (actions/stale#1378). It runs
 `actions/stale` on a hosted runner with the built-in `GITHUB_TOKEN`, and:
 
 - acts on pull requests only, drafts included, and never on issues;

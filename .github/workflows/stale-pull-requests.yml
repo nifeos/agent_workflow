@@ -24,6 +24,7 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Create the stalled label when it is missing
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
@@ -46,14 +47,24 @@ jobs:
           exempt-pr-labels: needs-architect,needs-bench,architect-ruled
           exempt-draft-pr: false
           operations-per-run: ${{ inputs.operations-per-run }}
-      - name: Remove stalled from pull requests that carry an exempt label
+      - name: Remove stalled where the action leaves it
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
         run: |
           gh pr list --repo "$REPOSITORY" --state open --label stalled --limit 500 \
-            --json number,labels \
-            --jq '.[] | select(any(.labels[].name; . == "needs-architect" or . == "needs-bench" or . == "architect-ruled")) | .number' |
-          while read -r number; do
+            --json number,labels,updatedAt \
+            --jq '.[] | [.number, .updatedAt, ([.labels[].name | select(. == "needs-architect" or . == "needs-bench" or . == "architect-ruled")] | length)] | @tsv' |
+          while IFS=$'\t' read -r number updated exempt; do
+            if [ "$exempt" -eq 0 ]; then
+              labelled=$(gh api --paginate "repos/$REPOSITORY/issues/$number/events" \
+                --jq '.[] | select(.event == "labeled" and .label.name == "stalled") | .created_at' |
+                tail -n 1)
+              if [ -z "$labelled" ] ||
+                [ $(( $(date -d "$updated" +%s) - $(date -d "$labelled" +%s) )) -le 60 ]; then
+                continue
+              fi
+            fi
             gh api -X DELETE "repos/$REPOSITORY/issues/$number/labels/stalled" --silent
           done
