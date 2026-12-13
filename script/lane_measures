@@ -16,10 +16,9 @@ follow-ups and reverts. The maintainer brings the output to the architect each w
 line is malformed counts as having no measures, and one line on stderr names the pull request and
 the problem.
 
-`record` writes one lane's measures line into the body of the pull request it names, so a lane
-working in another repository needs no checkout of this one. It reads the body, places the line
-(see the format below), and writes the body back with `gh pr edit`; recording again replaces the
-line. `--dry-run` validates the line and prints it without any network call.
+`record` writes one lane's measures line into the body of the pull request it names. It reads the
+body, places the line (see the format below), and writes the body back with `gh pr edit`; recording
+again replaces the line. `--dry-run` validates the line and prints it without any network call.
 
 `check` reads a pull request body from `FILE`, or from stdin when `FILE` is absent or `-`, and uses
 no network. A valid line prints `lane_measures: clean: <line>`; no line, or a malformed one, prints
@@ -480,15 +479,17 @@ def run_record(args):
 
 
 def run_check(args):
-    if args.file is None or args.file == '-':
-        text = sys.stdin.buffer.read().decode()
-    else:
-        try:
+    from_stdin = args.file is None or args.file == '-'
+    try:
+        if from_stdin:
+            text = sys.stdin.buffer.read().decode()
+        else:
             with open(args.file, 'rb') as f:
                 text = f.read().decode()
-        except (OSError, ValueError) as err:
-            print(f'lane_measures: cannot read {args.file}: {err}', file=sys.stderr)
-            return 1
+    except (OSError, ValueError) as err:
+        print(f'lane_measures: cannot read {"stdin" if from_stdin else args.file}: {err}',
+              file=sys.stderr)
+        return 1
     measures, problems = measures_of(text)
     if problems:
         for p in problems:
