@@ -102,7 +102,7 @@ def locked(path, timeout=None):
                 break
             except OSError as e:
                 if e.errno not in (errno.EACCES, errno.EAGAIN):
-                    raise
+                    raise TrialLogError(f"cannot lock {lock_path}: {e.strerror or e}")
                 if time.monotonic() >= deadline:
                     raise TrialLogError(
                         f"could not lock {lock_path} within {timeout} seconds")
@@ -190,9 +190,12 @@ def write_atomic(path, data):
         raise
     dir_fd = os.open(directory, os.O_RDONLY)
     try:
-        os.fsync(dir_fd)
-    finally:
-        os.close(dir_fd)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+    except OSError:
+        pass
 
 
 def append_row(path, cells, timeout=None, lock=locked):
@@ -216,12 +219,15 @@ def append_row(path, cells, timeout=None, lock=locked):
                         f"row {number} already holds repo={cells[i]} pr={cells[j]}; "
                         "use set to change it")
         line = ("\t".join(cells) + "\n").encode("utf-8", "surrogateescape")
-        fd = os.open(path, os.O_WRONLY | os.O_APPEND)
         try:
-            os.write(fd, line)
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+            fd = os.open(path, os.O_WRONLY | os.O_APPEND)
+            try:
+                os.write(fd, line)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        except OSError as e:
+            raise TrialLogError(f"could not write {path}: {e.strerror or e}")
         return len(lines) + 1
 
 
@@ -428,6 +434,36 @@ def case_missing_directory():
         refused(["append", "--log", log, "--", "a", "1", "x"], "no log at")
         refused(["set", "--log", log, "--match", "repo=a", "--", "notes=x"], "no log at")
         assert not os.path.exists(os.path.dirname(log))
+
+
+def case_read_only_log():
+    if os.geteuid() == 0:
+        print("trial_log selftest: case_read_only_log skipped, the process is root",
+              file=sys.stderr)
+        return
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, HEADER + "seed\t0\tstart\n")
+        before = slurp(log)
+        os.chmod(log, 0o444)
+        refused(["append", "--log", log, "--", "a", "1", "x"], "could not write", log, before)
+
+
+def case_flock_error():
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, HEADER)
+        before = slurp(log)
+        real_flock = fcntl.flock
+
+        def refuse(fd, operation):
+            raise OSError(errno.EIO, "Input/output error")
+
+        fcntl.flock = refuse
+        try:
+            refused(["append", "--log", log, "--", "a", "1", "x"],
+                    "cannot lock " + os.path.realpath(log) + ".lock: Input/output error",
+                    log, before)
+        finally:
+            fcntl.flock = real_flock
 
 
 def case_append_empty_log():
@@ -741,17 +777,28 @@ def case_stress():
         children = [subprocess.Popen([sys.executable, "-c", loop, script, log, f"p{p}"],
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     for p in range(6)]
-        for k in range(1, 21):
+        deadline = time.monotonic() + 10
+        while len(slurp(log).decode().split("\n")) <= 3:
+            if time.monotonic() >= deadline:
+                raise AssertionError("no child appended a row within 10 seconds")
+            time.sleep(0.01)
+        notes = 0
+        while any(child.poll() is None for child in children):
+            notes += 1
             code, out, err = run(["set", "--log", log, "--match", "repo=seed", "--match",
-                                  "pr=0", "--", f"notes={k}"])
+                                  "pr=0", "--", f"notes={notes}"])
             assert code == 0, (code, out, err)
         for child in children:
             assert child.wait(timeout=120) == 0, f"a child appending exited {child.returncode}"
+        notes += 1
+        code, out, err = run(["set", "--log", log, "--match", "repo=seed", "--match",
+                              "pr=0", "--", f"notes={notes}"])
+        assert code == 0, (code, out, err)
         text = slurp(log).decode()
         assert text.endswith("\n"), "the log does not end with a newline"
         lines = text[:-1].split("\n")
         assert lines[0] == "repo\tpr\tnotes", lines[0]
-        assert lines[1] == "seed\t0\t20", lines[1]
+        assert lines[1] == f"seed\t0\t{notes}", lines[1]
         rows = lines[2:]
         assert len(rows) == 60, len(rows)
         assert len(set(rows)) == 60, "a row was written twice"
@@ -768,6 +815,8 @@ def selftest():
         case_append_missing_log,
         case_missing_log_leaves_no_lock,
         case_missing_directory,
+        case_read_only_log,
+        case_flock_error,
         case_append_empty_log,
         case_append_no_final_newline,
         case_append_duplicate_row,

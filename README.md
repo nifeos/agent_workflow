@@ -30,8 +30,9 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/starting_context --selftest`, `script/opencode_junior --selftest`,
 `script/opencode_junior check`, `script/agent_id --selftest`, `script/senior_model --selftest`,
 `script/stale_lanes --selftest` and `script/trial_log --selftest`.
-CI also runs `script/opencode_junior --selftest` on macOS, where a detached junior's double fork,
-`setsid` and lock must behave as on Linux. `script/stranger_run --selftest` checks the stranger
+CI also runs `script/opencode_junior --selftest` and `script/trial_log --selftest` on macOS, where
+a detached junior's double fork, `setsid` and lock must behave as on Linux, and `fcntl.flock` must
+behave as it does there. `script/stranger_run --selftest` checks the stranger
 runner's verdicts without starting a container. A pull request merges with a merge commit whose
 message is the pull request's title and body, so the specification at the top of the body lands in
 git history; every nifeos repository uses the same setting.
