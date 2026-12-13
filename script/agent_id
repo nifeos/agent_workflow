@@ -1,10 +1,20 @@
 #!/usr/bin/env python3
 """Give every agent a UUIDv7 and keep a machine-local ledger of who launched whom.
 
+    script/agent_id new --parent <uuid|none> [--harness claude-code|opencode] [--handle H]
+                        [--model M] [--agent-type T] [--line] [--ledger PATH]
+    script/agent_id bind <uuid> <handle> [--model M] [--ledger PATH]
+    script/agent_id show <uuid|handle> [--ledger PATH]
     script/agent_id --selftest
 
-This file is the library. The commands (`new`, `bind` and `show`) come in nifeos/agent_workflow#48,
-and the rule hook that mints at launch in #46; both import the functions below.
+`new` mints an agent's UUID and appends its launch row; it prints the UUID, or with `--line` THE
+LINE for the top of the agent's brief. It is the launch path for a launcher that has no hook to mint
+for it: `script/agent_id new --parent <its own uuid> --line`. `--harness` defaults to `claude-code`.
+`bind` records the handle the harness gave an agent, and prints `bound <uuid> <handle>`, or
+`already bound <uuid> <handle>` when it was bound to that handle before. `show` prints one agent,
+found by UUID or by handle: its row, how to send it a message, its ancestors (nearest first) and its
+descendants (a tree, two spaces of indent per level). `--ledger` defaults to `default_ledger()`.
+The rule hook that mints at launch (#46) imports the functions below.
 
 WHAT AN AGENT ID IS. A Claude Code subagent never sees its own agent ID, so a junior used to make
 up an owner string (#44). Each agent therefore gets a UUIDv7 when it is launched, written by hand
@@ -32,8 +42,7 @@ directory created 0700 when this script makes it. It never lives in a repository
 the keys above: no prompt, brief, description or path. Nothing from the ledger goes into public text
 except an agent's own UUID.
 
-THE FUNCTIONS (#46 imports them with `importlib.machinery.SourceFileLoader`, and #48 adds the
-commands):
+THE FUNCTIONS (#46 imports them with `importlib.machinery.SourceFileLoader`):
   default_ledger(env)   the ledger path.
   uuid7(ms, rand)       a UUIDv7 string.
   utc_now()             the time as `YYYY-MM-DDTHH:MM:SSZ`.
@@ -51,11 +60,17 @@ commands):
                         the chain up to the root, and the tree below.
   brief_line(agent, parent), parse_brief_line(text)
                         write and read THE LINE.
+  resolve(records, key) the record whose UUID, else whose handle, is `key`, or None.
+  message_hint(record)  how to send the agent a message, for `show`.
+  show_text(records, record)
+                        what `show` prints, without the final newline.
 
 `--selftest` touches nothing outside a temporary directory and prints
 `agent_id selftest: <n> cases pass`.
 
-Exit 0 on success. Exit 1 on a failed self-test. Exit 2 on bad usage (one line on stderr).
+Exit 0 on success. Exit 1 on a failed self-test, a `--parent` that is neither `none` nor a UUIDv7,
+an agent `show` cannot find, an empty `--ledger`, or a ledger or file error, with one line
+`agent_id: <message>` on stderr. Exit 2 on bad usage, with argparse's message on stderr.
 
 BUGS.
 - Rows are only appended, and nothing prunes the ledger.
@@ -71,6 +86,7 @@ Name: provisional, minted 2026-12-13 (UTC) by lane/agent-ids (#44). The ledger f
 AGENT_WORKFLOW_LEDGER are provisional too.
 """
 
+import argparse
 import contextlib
 import fcntl
 import io
@@ -296,6 +312,51 @@ def parse_brief_line(text):
     return (agent, parent)
 
 
+def resolve(records, key):
+    if key in records:
+        return records[key]
+    return by_handle(records, key)
+
+
+def message_hint(record):
+    handle = record["handle"]
+    if handle is None:
+        return "unknown (no handle bound)"
+    if record["harness"] == "opencode":
+        return "script/opencode_junior continue <worktree> " + handle + " <message-file>"
+    if handle.startswith("session-"):
+        return "claude --resume " + handle[len("session-"):]
+    return "SendMessage to " + handle
+
+
+def show_text(records, record):
+    def field(label, value):
+        return f"{label:<12}" + value
+
+    def entry(indent, other):
+        return (indent + other["agent"] + "  " + (other["agent_type"] or "none") + "  "
+                + (other["start"] or "unknown"))
+
+    up = ancestors(records, record["agent"])
+    down = descendants(records, record["agent"])
+    lines = [
+        field("agent", record["agent"]),
+        field("parent", record["parent"] or "none"),
+        field("harness", record["harness"] or "unknown"),
+        field("handle", record["handle"] or "unbound"),
+        field("model", record["model"] or "unknown"),
+        field("type", record["agent_type"] or "none"),
+        field("host", record["host"] or "unknown"),
+        field("start", record["start"] or "unknown"),
+        field("message", message_hint(record)),
+        field("ancestors", str(len(up))),
+    ]
+    lines += [entry("  ", other) for other in up]
+    lines.append(field("descendants", str(len(down))))
+    lines += [entry("  " * depth, other) for depth, other in down]
+    return "\n".join(lines)
+
+
 def selftest():
     failures = []
     count = [0]
@@ -440,6 +501,113 @@ def selftest():
             check("31 pathlib ledger",
                   raises(mint, pathlib.Path(p), uuid7(), "claude-code")
                   and raises(bind, pathlib.Path(p), uuid7(), "zz"))
+
+            def run(args):
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = main(args)
+                return code, out.getvalue(), err.getvalue()
+
+            a = uuid7(1, bytes(10))
+            b = uuid7(2, bytes(10))
+            c = uuid7(3, bytes(10))
+            d = uuid7(4, bytes(10))
+            fixed = {
+                a: {"agent": a, "parent": None, "harness": "claude-code", "handle": "session-s9",
+                    "model": "claude-opus-5-5", "agent_type": None, "host": "h",
+                    "start": "2026-12-13T00:00:00Z", "tool_use_id": None},
+                b: {"agent": b, "parent": a, "harness": "claude-code", "handle": "a7",
+                    "model": None, "agent_type": "senior-engineer", "host": "h",
+                    "start": "2026-12-13T00:00:01Z", "tool_use_id": "t7"},
+                c: {"agent": c, "parent": b, "harness": "opencode", "handle": "ses_x",
+                    "model": None, "agent_type": "junior-engineer", "host": "h",
+                    "start": "2026-12-13T00:00:02Z", "tool_use_id": None},
+                d: {"agent": d, "parent": c, "harness": "claude-code", "handle": None,
+                    "model": None, "agent_type": None, "host": "h", "start": None,
+                    "tool_use_id": None},
+            }
+            e = uuid7(5, bytes(10))
+            odd = dict(fixed[c], agent=e, parent=None, handle="session-z")
+            check("32 show_text", show_text(fixed, fixed[b]) == "\n".join([
+                "agent       " + b,
+                "parent      " + a,
+                "harness     claude-code",
+                "handle      a7",
+                "model       unknown",
+                "type        senior-engineer",
+                "host        h",
+                "start       2026-12-13T00:00:01Z",
+                "message     SendMessage to a7",
+                "ancestors   1",
+                "  " + a + "  none  2026-12-13T00:00:00Z",
+                "descendants 2",
+                "  " + c + "  junior-engineer  2026-12-13T00:00:02Z",
+                "    " + d + "  none  unknown",
+            ]))
+            check("33 message_hint forms",
+                  message_hint(fixed[a]) == "claude --resume s9"
+                  and message_hint(fixed[b]) == "SendMessage to a7"
+                  and message_hint(fixed[c])
+                  == "script/opencode_junior continue <worktree> ses_x <message-file>"
+                  and message_hint(fixed[d]) == "unknown (no handle bound)"
+                  and message_hint(odd)
+                  == "script/opencode_junior continue <worktree> session-z <message-file>")
+            spelled = {a: dict(fixed[a], handle=b), b: fixed[b]}
+            check("34 resolve", resolve(fixed, b) is fixed[b] and resolve(fixed, "a7") is fixed[b]
+                  and resolve(fixed, "nope") is None and resolve(spelled, b) is fixed[b])
+
+            q = os.path.join(tmp, "commands", "agents.jsonl")
+            code, out, err = run(["new", "--parent", "nope", "--ledger", q])
+            check("35 new bad parent",
+                  (code, out, err) == (1, "", "agent_id: --parent must be a UUIDv7 or none\n")
+                  and run(["new", "--parent", "none", "--ledger", ""])
+                  == (1, "", "agent_id: --ledger is empty\n")
+                  and read_rows(q) == [])
+            code, out, err = run(["new", "--parent", "none", "--handle", "session-c1", "--line",
+                                  "--ledger", q])
+            made = parse_brief_line(out)
+            check("36 new --line",
+                  code == 0 and err == "" and out.count("\n") == 1 and made is not None
+                  and made[1] is None
+                  and (resolve(agents(read_rows(q)), "session-c1") or {}).get("agent") == made[0])
+            top = made[0] if made else "none"
+            code, out, err = run(["new", "--parent", top, "--harness", "opencode",
+                                  "--agent-type", "junior-engineer", "--model", "m1",
+                                  "--ledger", q])
+            kid = out.strip()
+            made = agents(read_rows(q)).get(kid, {})
+            check("37 new prints the UUID",
+                  code == 0 and bool(UUID_FORM.match(kid)) and made.get("parent") == top
+                  and made.get("harness") == "opencode"
+                  and made.get("agent_type") == "junior-engineer" and made.get("model") == "m1")
+            stranger = uuid7()
+            check("38 new unknown parent",
+                  run(["new", "--parent", stranger, "--ledger", q])
+                  == (1, "", "agent_id: no agent " + stranger + " in " + q + "\n"))
+            loose = run(["new", "--parent", top, "--ledger", q])[1].strip()
+            check("39 bind command",
+                  run(["bind", loose, "ses_k", "--model", "m2", "--ledger", q])[:2]
+                  == (0, "bound " + loose + " ses_k\n")
+                  and agents(read_rows(q))[loose]["model"] == "m2"
+                  and run(["bind", loose, "ses_k", "--ledger", q])[:2]
+                  == (0, "already bound " + loose + " ses_k\n")
+                  and run(["bind", loose, "ses_other", "--ledger", q])[0] == 1)
+            by_id = run(["show", loose, "--ledger", q])
+            by_name = run(["show", "ses_k", "--ledger", q])
+            check("40 show by UUID and by handle",
+                  by_id == by_name and by_id[0] == 0
+                  and by_id[1]
+                  == show_text(agents(read_rows(q)), agents(read_rows(q))[loose]) + "\n")
+            code, out, err = run(["show", "missing", "--ledger", q])
+            folder = run(["show", "x", "--ledger", tmp])
+            check("41 show missing",
+                  (code, out) == (1, "") and err == "agent_id: no agent missing in " + q + "\n"
+                  and folder[:2] == (1, "") and folder[2].startswith("agent_id: ")
+                  and folder[2].count("\n") == 1)
+            check("42 usage errors exit 2",
+                  run(["new", "--parent", "none", "--harness", "other", "--ledger", q])[0] == 2
+                  and run(["new", "--ledger", q])[0] == 2
+                  and run(["bind", kid, "--ledger", q])[0] == 2)
     except Exception as error:
         failures.append("selftest stopped early: " + type(error).__name__ + ": " + str(error))
 
@@ -453,12 +621,63 @@ def selftest():
     return 0
 
 
+def parser():
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--ledger", default=None, help="the ledger (default: default_ledger())")
+    top = argparse.ArgumentParser(prog="script/agent_id",
+                                  description="Mint, bind and show agent UUIDs.")
+    commands = top.add_subparsers(dest="command", required=True)
+    new = commands.add_parser("new", parents=[common], help="mint an agent's UUID")
+    new.add_argument("--parent", required=True, help="the launcher's UUID, or none")
+    new.add_argument("--harness", choices=HARNESSES, default="claude-code")
+    new.add_argument("--handle")
+    new.add_argument("--model")
+    new.add_argument("--agent-type")
+    new.add_argument("--line", action="store_true", help="print THE LINE, not the UUID")
+    bind_ = commands.add_parser("bind", parents=[common], help="record an agent's handle")
+    bind_.add_argument("agent")
+    bind_.add_argument("handle")
+    bind_.add_argument("--model")
+    show = commands.add_parser("show", parents=[common], help="print one agent and its chain")
+    show.add_argument("key", help="a UUID or a handle")
+    return top
+
+
+def run_command(options):
+    if options.ledger == "":
+        raise LedgerError("--ledger is empty")
+    ledger = default_ledger() if options.ledger is None else options.ledger
+    if options.command == "new":
+        if options.parent != "none" and not UUID_FORM.match(options.parent):
+            raise LedgerError("--parent must be a UUIDv7 or none")
+        parent = None if options.parent == "none" else options.parent
+        agent = mint(ledger, parent, options.harness, handle=options.handle,
+                     model=options.model, agent_type=options.agent_type)
+        print(brief_line(agent, parent) if options.line else agent)
+    elif options.command == "bind":
+        written = bind(ledger, options.agent, options.handle, model=options.model)
+        print(("bound " if written else "already bound ") + options.agent + " " + options.handle)
+    else:
+        records = agents(read_rows(ledger))
+        record = resolve(records, options.key)
+        if record is None:
+            raise LedgerError("no agent " + options.key + " in " + str(ledger))
+        print(show_text(records, record))
+    return 0
+
+
 def main(argv):
     if argv == ["--selftest"]:
         return selftest()
-    print("usage: script/agent_id --selftest (the commands come in nifeos/agent_workflow#48)",
-          file=sys.stderr)
-    return 2
+    try:
+        options = parser().parse_args(argv)
+    except SystemExit as stop:
+        return stop.code if isinstance(stop.code, int) else 2
+    try:
+        return run_command(options)
+    except (LedgerError, OSError) as error:
+        print("agent_id: " + str(error), file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
