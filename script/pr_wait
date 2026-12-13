@@ -21,7 +21,8 @@ watcher. It holds four promises, and an agent may rely on each:
 
 1. It polls no more often than once every 300 seconds. `--interval` below 300 is refused, because
    every agent and script on the account shares one API budget, and fast loops have spent it and
-   then reported their own rate-limit errors as failures.
+   then reported their own rate-limit errors as failures. A poll reads every page of the head's
+   checks, one request a page.
 2. It reads through GraphQL only, and reads merge-queue state as `mergeQueueEntry { state }`. It
    never runs `gh run watch` or `gh pr checks --watch`.
 3. It changes nothing: no re-run, no arm, no enqueue, no label. Acting is the agent's job.
@@ -37,7 +38,7 @@ Each `<kind>` below is a word an agent can route on; the shepherd's routing tabl
 | `closed` | the pull request closed without merging |
 | `behind` | `mergeStateStatus` is BEHIND: main moved and the branch must take it in |
 | `dirty` | `mergeStateStatus` is DIRTY: a conflict with its base |
-| `check-failed` | the newest run of a check on the head failed, timed out or needs action (drafts excluded, since nife's lint fails a draft on purpose, and so is that refusal, "draft: lint not run", once the pull request is ready; an older run's failure is ignored once a newer run of that check exists or is queued) |
+| `check-failed` | the newest run of a check on the head failed, timed out or needs action (drafts excluded, since nife's lint fails a draft on purpose, and so is that refusal, "draft: lint not run", read from the check run's annotations, once the pull request is ready; an older run's failure is ignored once a newer run of that check exists or is queued) |
 | `queue-unmergeable` | its merge-queue entry reads UNMERGEABLE |
 | `ejected` | it was in the merge queue on an earlier poll, and now is neither queued nor merged |
 | `auto-merge-off` | it was armed on an earlier poll, and now is neither armed nor queued nor merged |
@@ -47,11 +48,13 @@ Each `<kind>` below is a word an agent can route on; the shepherd's routing tabl
 "Armed" means a merge-queue entry or a non-null `autoMergeRequest`. A queue entry alone counts,
 because GitHub clears `autoMergeRequest` when a pull request enters a merge queue.
 
-BUGS. A cancelled check is not an event, because a concurrency group cancels a superseded run on
-the same head as a matter of course; a required check cancelled for good shows up as `unarmed`
-or as a queue that never moves, not by name. A `behind` or `dirty` that GitHub reports while it
-recomputes after a push can fire once spuriously; the agent reads the pull request before it acts. An ejection between two polls that
-GitHub undoes within the same interval is not seen.
+BUGS. A cancelled check is not an event, because a concurrency group cancels a superseded run on the
+same head as a matter of course; a required check cancelled for good shows up as `unarmed` or as a
+queue that never moves, not by name. A `behind` or `dirty` that GitHub reports while it recomputes
+after a push can fire once spuriously; the agent reads the pull request before it acts. An ejection
+between two polls that GitHub undoes within the same interval is not seen. The draft refusal is
+looked for in a check run's first five annotations; a refusal written after five others is not seen,
+and its run is reported as a failure.
 """
 
 import json
@@ -66,11 +69,11 @@ DRAFT_REFUSAL = 'draft: lint not run'
 FAILED_CONCLUSIONS = {'FAILURE', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'}
 FAILED_STATES = {'FAILURE', 'ERROR'}
 
-QUERY = '''query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){
+QUERY = '''query($owner:String!,$name:String!,$n:Int!,$after:String){repository(owner:$owner,name:$name){
 pullRequest(number:$n){state isDraft mergeStateStatus mergeCommit{oid}
 autoMergeRequest{enabledAt} mergeQueueEntry{state}
-commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename
-... on CheckRun{name status conclusion startedAt title summary} ... on StatusContext{context state}}}}}}}}}}'''
+commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{__typename
+... on CheckRun{name status conclusion startedAt annotations(first:5){nodes{title message}}} ... on StatusContext{context state}}}}}}}}}}'''
 
 
 def parse_target(text):
@@ -80,21 +83,64 @@ def parse_target(text):
     return m.group(1), m.group(2), int(m.group(3))
 
 
+def read_pull_request(fetch):
+    """The `pullRequest` object with every check on the head, or None when a call gave no answer.
+
+    `fetch` takes a cursor (None for the first page) and returns one `pullRequest` object or None.
+    GraphQL gives at most 100 checks a page, and a head can carry more (nifeos/nife#4829 carried
+    116), so a check's newest run can sit past the first page.
+    """
+    def contexts(pr):
+        commits = (pr.get('commits') or {}).get('nodes') or []
+        if not commits:
+            return None
+        rollup = (commits[0].get('commit') or {}).get('statusCheckRollup')
+        return (rollup or {}).get('contexts')
+
+    first = fetch(None)
+    if first is None:
+        return None
+    page = first
+    while True:
+        info = (contexts(page) or {}).get('pageInfo') or {}
+        if not info.get('hasNextPage') or not info.get('endCursor'):
+            return first
+        page = fetch(info['endCursor'])
+        if page is None:
+            return None
+        contexts(first)['nodes'].extend((contexts(page) or {}).get('nodes') or [])
+
+
 def snapshot(owner, name, number):
     """One poll, reduced to the fields `classify` reads; None when GitHub gave no answer."""
-    out = subprocess.run(
-        ['gh', 'api', 'graphql', '-F', f'owner={owner}', '-F', f'name={name}',
-         '-F', f'n={number}', '-f', f'query={QUERY}'],
-        capture_output=True, text=True)
-    if out.returncode != 0:
-        return None
-    try:
-        pr = json.loads(out.stdout)['data']['repository']['pullRequest']
-    except (ValueError, KeyError, TypeError):
-        return None
+    def fetch(after):
+        cmd = ['gh', 'api', 'graphql', '-F', f'owner={owner}', '-F', f'name={name}',
+               '-F', f'n={number}', '-f', f'query={QUERY}']
+        if after is not None:
+            cmd += ['-F', f'after={after}']
+        out = subprocess.run(cmd, capture_output=True, text=True)
+        if out.returncode != 0:
+            return None
+        try:
+            return json.loads(out.stdout)['data']['repository']['pullRequest']
+        except (ValueError, KeyError, TypeError):
+            return None
+
+    pr = read_pull_request(fetch)
     if pr is None:
         return None
     return reduce_pr(pr)
+
+
+def is_draft_refusal(check_run):
+    """True when an annotation of the check run carries nife's draft refusal.
+
+    GitHub Actions writes nife's draft refusal as an annotation (`::error title=...::`) and leaves
+    the check run's title and summary null, so the refusal is looked for there.
+    """
+    nodes = ((check_run.get('annotations') or {}).get('nodes')) or []
+    return any(DRAFT_REFUSAL in (a.get('title') or '') or DRAFT_REFUSAL in (a.get('message') or '')
+               for a in nodes)
 
 
 def failed_checks(nodes, draft=False):
@@ -106,7 +152,7 @@ def failed_checks(nodes, draft=False):
     no `startedAt` and counts as the newest.
 
     Until the ready run of a check reports, the draft's refusal is still the newest completed run.
-    On a pull request that is no longer a draft, a failed run whose title or summary is nife's
+    On a pull request that is no longer a draft, a failed run with an annotation carrying nife's
     draft refusal is skipped, so the check is not reported and the watcher waits for its next run.
     Every other failure stays visible.
     """
@@ -116,7 +162,7 @@ def failed_checks(nodes, draft=False):
             name = c['name']
             failed = c.get('conclusion') in FAILED_CONCLUSIONS
             key = c.get('startedAt') or '9999'
-            if failed and not draft and DRAFT_REFUSAL in f"{c.get('title')} {c.get('summary')}":
+            if failed and not draft and is_draft_refusal(c):
                 continue
         elif c.get('__typename') == 'StatusContext':
             name = c['context']
@@ -236,22 +282,40 @@ def selftest():
         ('real failure on the newest run', 'real_failure_on_newest_run.json', 'check-failed'),
         ('stale draft refusal on a ready pull request', 'draft_refusal_on_ready_pull_request.json',
          None),
+        ('checks past the first page', 'checks_past_first_page_1.json', None),
     ]
     for label, name, want in fixture_cases:
-        with open(os.path.join(fixtures, name)) as f:
-            s = reduce_pr(json.load(f)['data']['repository']['pullRequest'])
+        pages = {None: name}
+        if name == 'checks_past_first_page_1.json':
+            pages['MTAw'] = 'checks_past_first_page_2.json'
+
+        def fetch(after, pages=pages):
+            if after not in pages:
+                return None
+            with open(os.path.join(fixtures, pages[after])) as f:
+                return json.load(f)['data']['repository']['pullRequest']
+        s = reduce_pr(read_pull_request(fetch))
         outcome, _ = classify(s, {}, 0, 30)
         got = outcome[1] if outcome else None
         if got != want:
             print(f'pr_wait selftest: {label}: got {got!r}, want {want!r}', file=sys.stderr)
             bad += 1
     refusal = [{'__typename': 'CheckRun', 'name': 'lint', 'conclusion': 'FAILURE',
-                'startedAt': '2026-12-13T10:00:00Z', 'title': DRAFT_REFUSAL, 'summary': ''}]
-    real = [dict(refusal[0], title='lint failed', summary='2 problems')]
+                'startedAt': '2026-12-13T10:00:00Z',
+                'annotations': {'nodes': [
+                    {'title': '', 'message': 'Process completed with exit code 1.'},
+                    {'title': DRAFT_REFUSAL,
+                     'message': 'This pull request is a draft. '
+                                'Mark it ready and its ready run lints it.'}]}}]
+    real = [dict(refusal[0], annotations={'nodes': [
+        {'title': '', 'message': 'Process completed with exit code 1.'}]})]
     for label, nodes, draft, want in [
             ('draft refusal on a ready pull request is skipped', refusal, False, []),
-            ('draft refusal in the summary is skipped', [dict(refusal[0], title='x',
-                                                              summary=DRAFT_REFUSAL)], False, []),
+            ('draft refusal in an annotation message is skipped',
+             [dict(refusal[0], annotations={'nodes': [{'title': None, 'message': DRAFT_REFUSAL}]})],
+             False, []),
+            ('a refusal in the title alone is not an annotation',
+             [dict(real[0], title=DRAFT_REFUSAL)], False, ['lint']),
             ('draft refusal on a draft stays out as before', refusal, True, ['lint']),
             ('a real lint failure stays visible', real, False, ['lint']),
             ('a real failure after a draft refusal stays visible',
@@ -262,7 +326,7 @@ def selftest():
             bad += 1
     if bad:
         sys.exit(1)
-    print(f'pr_wait selftest: {len(cases) + 3 + 5 + len(fixture_cases)} cases pass')
+    print(f'pr_wait selftest: {len(cases) + 3 + 6 + len(fixture_cases)} cases pass')
 
 
 def main(argv):

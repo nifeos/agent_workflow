@@ -1,0 +1,59 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "state": "OPEN",
+        "isDraft": false,
+        "mergeStateStatus": "BLOCKED",
+        "mergeCommit": null,
+        "autoMergeRequest": {
+          "enabledAt": "2026-12-13T10:05:00Z"
+        },
+        "mergeQueueEntry": null,
+        "commits": {
+          "nodes": [
+            {
+              "commit": {
+                "statusCheckRollup": {
+                  "contexts": {
+                    "pageInfo": {
+                      "hasNextPage": true,
+                      "endCursor": "MTAw"
+                    },
+                    "nodes": [
+                      {
+                        "__typename": "CheckRun",
+                        "name": "lint",
+                        "status": "COMPLETED",
+                        "conclusion": "FAILURE",
+                        "startedAt": "2026-12-13T10:00:00Z",
+                        "annotations": {
+                          "nodes": [
+                            {
+                              "title": "",
+                              "message": "Process completed with exit code 1."
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "__typename": "CheckRun",
+                        "name": "build",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "startedAt": "2026-12-13T10:00:05Z",
+                        "annotations": {
+                          "nodes": []
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -16,6 +16,10 @@
               "commit": {
                 "statusCheckRollup": {
                   "contexts": {
+                    "pageInfo": {
+                      "hasNextPage": false,
+                      "endCursor": "MQ"
+                    },
                     "nodes": [
                       {
                         "__typename": "CheckRun",
@@ -23,15 +27,28 @@
                         "status": "COMPLETED",
                         "conclusion": "FAILURE",
                         "startedAt": "2026-12-13T10:00:00Z",
-                        "title": "draft: lint not run",
-                        "summary": "lint does not run on a draft pull request"
+                        "annotations": {
+                          "nodes": [
+                            {
+                              "title": "",
+                              "message": "Process completed with exit code 1."
+                            },
+                            {
+                              "title": "draft: lint not run",
+                              "message": "This pull request is a draft. Mark it ready and its ready run lints it."
+                            }
+                          ]
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "build",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "startedAt": "2026-12-13T10:00:05Z"
+                        "startedAt": "2026-12-13T10:00:05Z",
+                        "annotations": {
+                          "nodes": []
+                        }
                       }
                     ]
                   }

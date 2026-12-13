@@ -16,27 +16,45 @@
               "commit": {
                 "statusCheckRollup": {
                   "contexts": {
+                    "pageInfo": {
+                      "hasNextPage": false,
+                      "endCursor": "MQ"
+                    },
                     "nodes": [
                       {
                         "__typename": "CheckRun",
                         "name": "lint",
                         "status": "COMPLETED",
                         "conclusion": "FAILURE",
-                        "startedAt": "2026-12-13T10:00:00Z"
+                        "startedAt": "2026-12-13T10:00:00Z",
+                        "annotations": {
+                          "nodes": [
+                            {
+                              "title": "",
+                              "message": "Process completed with exit code 1."
+                            }
+                          ]
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "build",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "startedAt": "2026-12-13T10:00:05Z"
+                        "startedAt": "2026-12-13T10:00:05Z",
+                        "annotations": {
+                          "nodes": []
+                        }
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "lint",
                         "status": "QUEUED",
                         "conclusion": null,
-                        "startedAt": null
+                        "startedAt": null,
+                        "annotations": {
+                          "nodes": []
+                        }
                       }
                     ]
                   }
