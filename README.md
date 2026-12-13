@@ -54,9 +54,10 @@ it with the agent's owner string.
 It matches only where a command can start, so a heredoc, an `echo` or a `grep` that mentions these
 words passes. Its header lists what it does not catch (`BUGS`).
 
-The same script gives each Claude Code agent its ID ("Agent IDs" below), when it is wired as well
-on the Agent tool, on `PostToolUse` for the Agent tool and on `SessionStart`. It never refuses for
-that work: a failure prints one line on stderr and the call goes on.
+The same script gives each Claude Code agent its ID ("Agent IDs" below), once it is wired as well
+on the Agent tool, on `PostToolUse` for the Agent tool and on `SessionStart`. Wired on Bash alone it
+writes nothing to the ledger, since a Bash call records only in a session `SessionStart` has given a
+row. It never refuses for that work: a failure prints one line on stderr and the call goes on.
 
 Wire it once per machine in the user-level settings, `~/.claude/settings.json`, so it covers every
 checkout and every agent. Merge this block into an existing `hooks` key, never replacing it:

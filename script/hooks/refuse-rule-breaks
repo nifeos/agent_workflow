@@ -87,10 +87,11 @@
 #     file's `toolUseId`, else to the agent its transcript's first user record names on its first
 #     line; when neither is in the ledger, it gets a row of its own, under the agent its meta file
 #     names as `parentAgentId`, else under the session. PostToolUse on the Agent tool binds
-#     `tool_response.agentId` to the row of its `tool_use_id`, at launch for a background agent and
-#     at the end for a foreground one;
-#   - the caller of any Bash or Agent call: a top-level session the ledger does not know gets its
-#     root row then.
+#     `tool_response.agentId` to the row of its `tool_use_id`, else to the agent its prompt's
+#     first line names, at launch for a background agent and at the end for a foreground one;
+#   - the caller of an Agent call: a top-level session the ledger does not know gets its root row
+#     then. A Bash call binds or mints only in a session the ledger has a root row for, so the hook
+#     wired on Bash alone writes nothing to the ledger.
 # The ledger is `script/agent_id`'s default (`$AGENT_WORKFLOW_LEDGER`, else the user's state
 # directory). Opencode events are left alone. This work never refuses and never fails a call: an
 # error prints one line, `refuse-rule-breaks [agent-id]: ...`, on stderr, and the call goes on.
@@ -153,8 +154,8 @@
 #     (PostToolUse), and one stopped before then keeps an unbound row;
 #   - SessionStart may carry no `model` (it has none under `claude -p`), and the root row then
 #     says `unknown`;
-#   - the ledger is read whole on each Bash or Agent call; at 10,000 rows that adds about a quarter
-#     of a second to the call;
+#   - each Bash call loads `script/agent_id` and reads the ledger, wired for Agent IDs or not: about
+#     40 ms with an empty ledger, and about a quarter of a second more at 10,000 rows;
 #   - the subagent files' location is read from Claude Code's layout, which its documentation does
 #     not promise; when it moves, a subagent is bound only when it returns (PostToolUse), and each
 #     agent it launches before then has its line say `Parent: none`.
@@ -998,6 +999,13 @@ def session_answer(ids, ledger, event):
     return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
 
 
+def session_known(ids, ledger, event):
+    """Whether the ledger has a root row for the event's session, which SessionStart writes."""
+    session = _text(event.get("session_id"))
+    return session is not None and ids.by_handle(ids.agents(ids.read_rows(ledger)),
+                                                 "session-" + session) is not None
+
+
 def agent_id_answer(event, load=load_agent_id, env=os.environ):
     """Do the Agent ID work for one event, and return the hook output or None. It never raises:
     a failure prints one line on stderr and leaves the call as it was."""
@@ -1015,7 +1023,7 @@ def agent_id_answer(event, load=load_agent_id, env=os.environ):
             return launch_answer(ids, ledger, event)
         if name == "PostToolUse" and tool == "Agent":
             bind_launched(ids, ledger, event)
-        elif name == "PreToolUse" and tool == "Bash":
+        elif name == "PreToolUse" and tool == "Bash" and session_known(ids, ledger, event):
             caller(ids, ledger, event)
     except Exception as error:
         print(f"refuse-rule-breaks [agent-id]: {type(error).__name__}: {error}", file=sys.stderr)
@@ -1516,12 +1524,13 @@ def agent_id_cases(ids, tmp, check):
           code == 0 and err_ == ""
           and json.loads(out)["hookSpecificOutput"]["updatedInput"]["prompt"]
           .endswith("\n\nDo the work."))
-    code, out, err_ = hook(dict(bash, agent_id=None, session_id="s10",
+    meta("a18", toolUseId="t9")
+    code, out, err_ = hook(dict(bash, agent_id="a18", session_id="s9",
                                 transcript_path=transcript,
                                 tool_input={"command": "git stash"}))
-    check("18 a Bash call still refuses, and writes its session's root row",
+    check("18 a Bash call still refuses, and binds its subagent",
           code == 2 and out == "" and err_.startswith("refuse-rule-breaks [stash]: ")
-          and ids.by_handle(records(), "session-s10") is not None)
+          and ids.by_tool_use(records(), "t9")["handle"] == "a18")
 
     copy = os.path.join(tmp, "copy")
     os.makedirs(copy)
@@ -1537,6 +1546,14 @@ def agent_id_cases(ids, tmp, check):
             "tool_response": {"status": "completed", "agentId": "a20"}})
     check("20 PostToolUse binds an agent its prompt's line names",
           records()[own20]["handle"] == "a20")
+
+    before = rows()
+    meta("a21", toolUseId="t-none")
+    answer(dict(bash, session_id="s21", agent_id=None))
+    answer(dict(bash, session_id="s21", agent_id="a21"))
+    check("21 a Bash call in a session the ledger does not know writes nothing",
+          rows() == before and ids.by_handle(records(), "session-s21") is None
+          and ids.by_handle(records(), "a21") is None)
 
 
 CASE_SECONDS = 0.5
