@@ -70,7 +70,7 @@ jobs:
           gh pr list --repo "$REPOSITORY" --state open --label stalled --limit 500 \
             --json number,labels,updatedAt |
           jq -r --arg exempt "$EXEMPT" \
-            '($exempt | split(",")) as $names | .[] | [.number, .updatedAt, ([.labels[].name | select(IN($names[]))] | length)] | @tsv' |
+            '($exempt | ascii_downcase | split(",")) as $names | .[] | [.number, .updatedAt, ([.labels[].name | ascii_downcase | select(IN($names[]))] | length)] | @tsv' |
           while IFS=$'\t' read -r number updated exempt; do
             if [ "$exempt" -eq 0 ]; then
               labelled=$(gh api --paginate "repos/$REPOSITORY/issues/$number/events" \
