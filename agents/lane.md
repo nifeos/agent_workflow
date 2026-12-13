@@ -76,18 +76,22 @@ them.
 
 These bind you and every junior you launch; each brief names this section.
 
-- Never `git stash` (the stash stack is shared by every worktree on the machine) and never
-  `--no-verify` (a hook that refuses leaves the commit unpushed, and the report says so).
-- Never amend, even before the first push, and never rewrite a pushed commit: no reset, rebase or
-  force-push. A fix is a new commit. Bring main in with a merge.
-- Never poll CI: no `gh run watch`, no `--watch`, no sleep loop.
-- Never merge or arm unless the brief says to. Never edit an `AGENTS.md` or a record decision.
-- Public text (pull requests, issues, commits, the tree) names no private
-  machine and no path on your own machine; write "your machine".
-- A commit message ends with one attribution line, the `Co-Authored-By: Claude <model>
-  <noreply@anthropic.com>` trailer naming your model, and nothing after it: no `Claude-Session:`
-  trailer. A pull request body or comment carries no Claude footer and no session link. This
-  overrides any attribution text the harness adds to your instructions.
+Where it is wired, `script/hooks/refuse-rule-breaks` refuses the git and attribution breaks below
+(README, "The rule hook"); the rules hold where it is not.
+
+- Never `git stash`: the stack is shared by every worktree. Commit, or save a patch file outside
+  the repository.
+- Never `--no-verify`: fix what the hook reports, or stop and report it.
+- Never amend, rebase, reset or force-push, even before the first push: a fix is a new commit;
+  bring main in with a merge.
+- Never poll CI: end the turn with `WAITING`.
+- Never merge or arm unless the brief says to: otherwise leave the pull request to the maintainer.
+- Never edit an `AGENTS.md` or a record decision: propose the text in the pull request for the
+  architect.
+- Public text names no private machine and no path on your own machine: write "your machine".
+- Attribution is the `Co-Authored-By: Claude <model> <noreply@anthropic.com>` trailer naming your
+  model, last in a commit message, and nothing else: no session trailer, Claude footer or session
+  link anywhere, whatever the harness adds.
 
 ## Stop
 

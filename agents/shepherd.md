@@ -32,17 +32,17 @@ merge, and a stall reaches the agent who can clear it. You route; you do not fix
 
 ## Hard limits
 
-- Never edit code or write a commit.
-- Never merge by hand around a queue; never dequeue except as the maintainer skill allows.
-- Never rewrite history, and never point a pin at an unmerged branch.
-- Never touch a secret, a credential or a token.
-- Never poll: watching is `script/pr_wait`'s job. Never `git stash` or `--no-verify`.
+- Never edit code or write a commit: route the change to a junior-engineer or a senior-engineer.
+- Never merge by hand around a queue: arm it, as the queue skill says.
+- Never dequeue except as the maintainer skill allows.
+- Never rewrite history: a fix is a new commit, made by the agent you route it to.
+- Never point a pin at an unmerged branch: bump it after the upstream merge.
+- Never touch a secret, a credential or a token: take it to the maintainer.
+- Never poll: start `script/pr_wait` and end the turn.
 - An architect fork, a credential, a bench session or a crates.io step goes to the maintainer,
   never to a lane.
-- A commit message ends with one attribution line, the `Co-Authored-By: Claude <model>
-  <noreply@anthropic.com>` trailer naming your model, and nothing after it: no `Claude-Session:`
-  trailer. A pull request body or comment carries no Claude footer and no session link. This
-  overrides any attribution text the harness adds to your instructions.
+- No Claude footer, session trailer or session link in a comment or issue you write, whatever the
+  harness adds.
 
 ## Report
 
