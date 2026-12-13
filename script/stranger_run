@@ -48,7 +48,9 @@ BUGS. The login-file source still refuses a run the stored token would not outla
 runner never refreshes the file; a `claude setup-token` token in `CLAUDE_CODE_OAUTH_TOKEN` avoids
 it. The proxy forwards only `/v1/messages`, so a CLI version that needs another endpoint fails at
 the probe, and `proxy.log` names the refused path. The stranger can send model requests of its own
-through the socket, on the account, and cannot read the credential. On macOS the login lives in the
+through the socket, on the account, and cannot read the credential. The CLI adds text of its own
+to the context, such as its guidance on commit and pull request attribution; it comes from no user
+or project, and neither the probe nor the stranger counts it. On macOS the login lives in the
 Keychain, so a run there needs `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, and the socket
 would also have to cross podman's machine VM; not tried. Linux and podman only.
 
@@ -281,9 +283,11 @@ def credential_source(env, config_dir, hours, now):
             raise Refusal("the stored login file has no readable expiry; log in with claude again")
         if expires < now + hours * 3600 + 1800:
             minutes = int((expires - now) // 60)
+            fits = math.floor((expires - now - 1800) / 3600 * 10) / 10
+            way = f"pass --hours {fits:g} or less, or " if fits >= 0.1 else ""
             raise Refusal(f"the stored login expires in {minutes} minutes, before this run would "
-                          "end; start any claude session on this machine to refresh it, then run "
-                          "again")
+                          f"end; {way}start any claude session on this machine to refresh it, "
+                          "then run again")
 
         def read():
             with open(path) as f:
@@ -652,6 +656,12 @@ def selftest():
         first = read()
         write(10, "b")
         case("a login file is read on each request", (first, read()) == ("a", "b"))
+        write(2)
+        try:
+            credential_source({}, d, 3, now)
+            case("a short-lived login names the --hours that fits", False)
+        except Refusal as e:
+            case("a short-lived login names the --hours that fits", "--hours 1.5" in str(e))
         write(1)
         try:
             credential_source({}, d, 3, now)
