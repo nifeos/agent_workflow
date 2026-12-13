@@ -106,7 +106,8 @@ session's directory from `$PWD`, not from the working directory, so the launcher
 worktree as well. The minted session id is random, not opencode's time-ordered form, so
 `opencode session list` does not order these sessions by start time. On macOS there is no
 subreaper, so a job that a command puts in the background and leaves survives a timeout, a signal
-and a normal exit.
+and a normal exit. `opencode session export` cuts its output short when stdout is a pipe (opencode
+2.2.0: at 256 KiB or a little more), so the launcher sends it to a file.
 """
 
 import contextlib
@@ -361,13 +362,17 @@ def opencode_env(worktree):
 def export_session(binary, session, cwd):
     """The `info` of the session's export, or None when export fails."""
     try:
-        r = subprocess.run([binary, 'session', 'export', session], cwd=cwd, env=opencode_env(cwd),
-                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+        with tempfile.TemporaryFile(mode='w+', encoding='utf-8') as out:
+            r = subprocess.run([binary, 'session', 'export', session], cwd=cwd,
+                               env=opencode_env(cwd), stdin=subprocess.DEVNULL, stdout=out,
+                               stderr=subprocess.DEVNULL, timeout=120)
+            out.seek(0)
+            text = out.read()
     except (OSError, subprocess.SubprocessError):
         return None
     if r.returncode != 0:
         return None
-    return parse_export(r.stdout)
+    return parse_export(text)
 
 
 def log_paths():
@@ -681,6 +686,19 @@ def selftest_tree(expect):
         brief = os.path.join(tmp, 'brief.md')
         with open(brief, 'w') as f:
             f.write('do the thing')
+        previous = os.environ.get('FAKE_OPENCODE_EXPORT')
+        os.environ['FAKE_OPENCODE_EXPORT'] = '1'
+        try:
+            info = export_session(fake, 'ses_e', tmp)
+        finally:
+            if previous is None:
+                del os.environ['FAKE_OPENCODE_EXPORT']
+            else:
+                os.environ['FAKE_OPENCODE_EXPORT'] = previous
+        got = None
+        if isinstance(info, dict):
+            got = (info.get('cost'), info.get('tokens', {}).get('cache', {}).get('write'))
+        expect('export through a file', got, ('0.25', 5))
         env = dict(os.environ, OPENCODE_BIN=fake, XDG_CACHE_HOME=tmp)
         command = [os.path.abspath(__file__), 'start', tmp, brief]
         pids, launchers = [], []
