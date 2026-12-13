@@ -1,0 +1,5 @@
+{"type":"step_start","timestamp":1,"sessionID":"ses_fixture1","part":{"type":"step-start"}}
+{"type":"text","timestamp":2,"sessionID":"ses_fixture1","part":{"type":"text","text":"I will read the file first."}}
+{"type":"tool_use","timestamp":3,"sessionID":"ses_fixture1","part":{"type":"tool","tool":"shell","state":{"status":"completed","input":{"command":"cat /work/repo/notes.txt"},"output":"one\n"}}}
+{"type":"step_finish","timestamp":4,"sessionID":"ses_fixture1","part":{"type":"step-finish","reason":"tool-calls"}}
+{"type":"text","timestamp":5,"sessionID":"ses_fixture1","part":{"type":"text","text":"Done.\nCommit 1234567 added a line to notes.txt in /work/repo."}}

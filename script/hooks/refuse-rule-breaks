@@ -3,9 +3,11 @@
 # (refuses rule breaks), in the shape of nife's helpers/hooks/refuse-ci-polling, which it may later
 # absorb.
 #
-# A Claude Code PreToolUse hook on Bash, wired once per machine in user-level settings (README,
-# "The rule hook"). The prose in agents/*.md is the rule; this hook is the mechanism that fires
-# without being remembered. It refuses, before the command runs:
+# A Claude Code PreToolUse hook on Bash, wired once per machine in user-level settings (README, "The
+# rule hook"). Under opencode, `opencode/plugins/rule_hook` sends it the same event for each shell
+# tool call, with `"harness": "opencode"` (README, "The rule hook"). The prose in agents/*.md is the
+# rule; this hook is the mechanism that fires without being remembered. It refuses, before the
+# command runs:
 #
 #   id            what is refused
 #   stash         `git stash`, in any form
@@ -34,13 +36,15 @@
 #
 # Owner check. After the rules above pass, a `git commit` or `git push` is compared with the
 # `**Owner:**` on the first line of its worktree's open pull request (skills/queue/SKILL.md, "The
-# owner line"). The hook knows who is calling from the event: `agent_id` for a subagent, else
-# `session-<session_id>` for a top-level session; a `junior-engineer` works under its senior's
-# ownership. The body is read with one `gh pr list`, cached per worktree and branch for 300
-# seconds; a cached body is used only to allow, so a refusal is always decided on a fresh read.
-# Offline, no pull request, no owner, or no identity: allow. Commands that are neither commit nor
-# push never call git or gh. The command `: lane-owner` does nothing in a shell; the hook answers
-# it with the caller's owner string (`additionalContext`), so an agent can learn its own id.
+# owner line"). The hook knows who is calling from the event: under Claude Code, `agent_id` for a
+# subagent, else `session-<session_id>` for a top-level session; under opencode (`"harness":
+# "opencode"`), the `session_id` itself. A `junior-engineer` works under its senior's ownership on
+# the same host, whatever harness either runs on. The body is read with one `gh pr list`, cached per
+# worktree and branch for 300 seconds; a cached body is used only to allow, so a refusal is always
+# decided on a fresh read. Offline, no pull request, no owner, or no identity: allow. Commands that
+# are neither commit nor push never call git or gh. The command `: lane-owner` does nothing in a
+# shell; the hook answers it with the caller's owner string (`additionalContext`), so an agent can
+# learn its own id.
 #
 # Exit 0 allows (prints nothing); exit 2 refuses with one message on stderr, which Claude Code
 # feeds back to the model. A parse failure, a tool other than Bash or an empty command allows.
@@ -72,8 +76,9 @@
 #   - `cd` inside a subshell or a quoted script is not followed;
 #   - a quoted `-C` path is read as `_q_` and the event's `cwd` is used;
 #   - an owner taken in the last 300 seconds may be missed for that long by a cached allow;
-#   - opencode runs no Claude Code hook; a repository's own git hooks, comparing the owner line
-#     with `git config lane.owner`, are what cover it (skills/queue/SKILL.md, "The owner line").
+#   - under opencode the hook runs only where opencode was started with agent_workflow's
+#     configuration (`OPENCODE_CONFIG_DIR`, set by `script/opencode_junior`), and the `cwd` it is
+#     given is the session's directory; a `cd` in the command is followed as under Claude Code.
 import hashlib
 import json
 import os
@@ -121,8 +126,10 @@ RULES = {
     "attribution": (
         "a commit message, pull request, review, issue or comment carries no `Claude-Session:` "
         "trailer, no \"Generated with Claude Code\" footer and no `claude.ai/code/session_` link",
-        "attribution is the `Co-Authored-By: Claude <model> <noreply@anthropic.com>` trailer alone "
-        "(ruled 2026-12-12); the footer and the link point at a private session",
+        "attribution is the `Co-Authored-By` trailer naming the model that wrote the commit alone "
+        "(`Co-Authored-By: Claude <model> <noreply@anthropic.com>`, or under opencode "
+        "`Co-Authored-By: DeepSeek V4.1 Flash <noreply@deepseek.com>`) (ruled 2026-12-12); the "
+        "footer and the link point at a private session",
         "delete those lines; keep the `Co-Authored-By` trailer as the last line of a commit "
         "message, and nothing on a pull request, review, issue or comment"),
 }
@@ -365,15 +372,20 @@ def local_host():
 
 
 def identity(event):
-    """(agent, junior): who is calling, from the hook event."""
+    """(harness, agent, junior): who is calling, from the hook event."""
+    harness = event.get("harness", HARNESS)
+    if harness not in ("claude-code", "opencode"):
+        return None, None, False
     agent_id, session_id = event.get("agent_id"), event.get("session_id")
-    if isinstance(agent_id, str) and agent_id:
+    if harness == "opencode":
+        agent = session_id if isinstance(session_id, str) and session_id else None
+    elif isinstance(agent_id, str) and agent_id:
         agent = agent_id
     elif isinstance(session_id, str) and session_id:
         agent = "session-" + session_id
     else:
         agent = None
-    return agent, event.get("agent_type") == "junior-engineer"
+    return harness, agent, event.get("agent_type") == "junior-engineer"
 
 
 def parse_owner(body):
@@ -466,15 +478,17 @@ def _cache_write(path, body, now):
         pass
 
 
-def _clash(body, ours, junior, host):
+def _clash(body, harness, ours, junior, host):
     """The owner string that bars us, or None."""
     owner = parse_owner(body)
     if owner is None:
         return None
-    harness, owner_host, agent = owner
-    if harness != HARNESS or owner_host != host:
+    o_harness, o_host, o_agent = owner
+    if o_host != host:
         return "%s@%s/%s" % owner
-    if junior or agent == ours:
+    if junior:
+        return None
+    if o_harness == harness and o_agent == ours:
         return None
     return "%s@%s/%s" % owner
 
@@ -488,7 +502,7 @@ def owner_refusal(command, cwd, event, host, lookup, cache_dir=None, now=None):
         sub, _, _, cdirs = parse_git(rest)
         if sub not in ("commit", "push"):
             continue
-        ours, junior = identity(event)
+        harness, ours, junior = identity(event)
         if ours is None:
             return None
         directory = owner_dir(command, cwd, cdirs)
@@ -497,17 +511,17 @@ def owner_refusal(command, cwd, event, host, lookup, cache_dir=None, now=None):
         path = _cache_path(directory, cache_dir)
         at, cached = _cache_read(path)
         if (cached is not None and now - at < CACHE_SECONDS
-                and _clash(cached, ours, junior, host) is None):
+                and _clash(cached, harness, ours, junior, host) is None):
             return None
         body = lookup(directory)
         if body is None:
             return None
         _cache_write(path, body, now)
-        clash = _clash(body, ours, junior, host)
+        clash = _clash(body, harness, ours, junior, host)
         if clash is None:
             return None
         return (f"refuse-rule-breaks [owner]: this worktree's pull request is owned by {clash}, "
-                f"not by {HARNESS}@{host}/{ours}. Why: two agents committing to one lane write "
+                f"not by {harness}@{host}/{ours}. Why: two agents committing to one lane write "
                 "competing commits (nifeos/nife#4851). Instead: stop and report the owner line; "
                 "the maintainer or the shepherd releases a lane (skills/queue, \"The owner "
                 f"line\"). {SEE}")
@@ -518,11 +532,11 @@ def lane_owner_answer(command, host, event):
     """The hook output for `: lane-owner`, or None when `command` does not ask it."""
     if not any(t == [":", "lane-owner"] for t in simple_commands(command)):
         return None
-    agent, _ = identity(event)
+    harness, agent, _ = identity(event)
     if agent is None:
         who = "The hook sees no agent or session id, so it cannot tell your lane owner string."
     else:
-        who = (f"Your lane owner string is {HARNESS}@{host}/{agent}. Write it on the pull "
+        who = (f"Your lane owner string is {harness}@{host}/{agent}. Write it on the pull "
                "request's **Lane:** line as skills/queue says, and set git config --worktree "
                "lane.owner to it.")
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": who}}
@@ -607,6 +621,8 @@ CASES = [
 
 OWNER = "claude-code@example-host/"
 COMMIT = "git commit -m x"
+H = "opencode"
+OC = "opencode@example-host/"
 # (command, event, body the fake lookup returns, expected rule id, expected lookups)
 OWNER_CASES = [
     (COMMIT, {"agent_id": "a1"}, f"**Lane:** `b` - **Owner:** `{OWNER}a1` since t", None, 1),
@@ -632,6 +648,18 @@ OWNER_CASES = [
     ("git log", {"agent_id": "a1"}, f"**Owner:** `{OWNER}a2`", None, 0),
     ("git merge origin/main", {"agent_id": "a1"}, f"**Owner:** `{OWNER}a2`", None, 0),
     ("echo git commit", {"agent_id": "a1"}, f"**Owner:** `{OWNER}a2`", None, 0),
+    (COMMIT, {"session_id": "s1", "harness": H}, f"**Owner:** `{OC}s1`", None, 1),
+    (COMMIT, {"session_id": "s1", "harness": H}, f"**Owner:** `{OC}s2`", "owner", 1),
+    (COMMIT, {"session_id": "s1", "harness": H}, f"**Owner:** `{OWNER}s1`", "owner", 1),
+    (COMMIT, {"session_id": "s1", "harness": H}, f"**Owner:** `{OC}session-s1`", "owner", 1),
+    (COMMIT, {"session_id": "s1", "harness": H, "agent_type": "junior-engineer"},
+     f"**Owner:** `{OWNER}a1`", None, 1),
+    (COMMIT, {"session_id": "s1", "harness": H, "agent_type": "junior-engineer"},
+     "**Owner:** `claude-code@other-host/a1`", "owner", 1),
+    (COMMIT, {"agent_id": "j1", "agent_type": "junior-engineer"}, f"**Owner:** `{OC}s1`",
+     None, 1),
+    (COMMIT, {"harness": H}, f"**Owner:** `{OC}s1`", None, 0),
+    (COMMIT, {"session_id": "s1", "harness": "other"}, f"**Owner:** `{OC}s1`", None, 0),
 ]
 
 
@@ -658,7 +686,7 @@ def owner_selftest():
             cache = os.path.join(tmp, f"c{n}")
             msg = owner_refusal(command, "/cwd", event, "example-host", fake(body, seen),
                                 cache, 1000.0)
-            check(f"owner {command!r} {event}", "owner" if msg else None, want)
+            check(f"owner {command!r} {event} {body!r}", "owner" if msg else None, want)
             check(f"owner lookups {command!r} {event}", len(seen), lookups)
             if command.startswith(("git -C /w", "cd /w")):
                 check(f"owner directory {command!r}", seen, ["/w"])
@@ -694,6 +722,15 @@ def owner_selftest():
     answer = lane_owner_answer(": lane-owner", "example-host", {"agent_id": "a1"})
     text = answer["hookSpecificOutput"]["additionalContext"] if answer else ""
     check(": lane-owner names the owner", "claude-code@example-host/a1" in text, True)
+    answer = lane_owner_answer(": lane-owner", "example-host",
+                               {"session_id": "ses_1", "harness": "opencode"})
+    text = answer["hookSpecificOutput"]["additionalContext"] if answer else ""
+    check(": lane-owner names the opencode owner", "opencode@example-host/ses_1" in text, True)
+    with tempfile.TemporaryDirectory() as cache:
+        msg = owner_refusal(COMMIT, "/cwd", {"session_id": "s1", "harness": "opencode"},
+                            "example-host", lambda d: f"**Owner:** `{OC}s2`", cache, 1000.0)
+    check("opencode refusal names the caller", "not by opencode@example-host/s1" in (msg or ""),
+          True)
     check("other commands are not answered", lane_owner_answer("git status", "h", {}), None)
 
     def raising(*args, **kwargs):

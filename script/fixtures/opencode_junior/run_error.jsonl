@@ -1,0 +1,3 @@
+{"type":"step_start","timestamp":1,"sessionID":"ses_fixture2","part":{"type":"step-start"}}
+{"type":"error","timestamp":2,"sessionID":"ses_fixture2","error":{"type":"ProviderError","message":"No endpoints found"}}
+{"type":"error","timestamp":3,"sessionID":"ses_fixture2","error":{"code":429}}

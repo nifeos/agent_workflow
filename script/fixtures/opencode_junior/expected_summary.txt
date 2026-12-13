@@ -1,0 +1,8 @@
+session ses_fixture1
+exit 0
+log /cache/agent_workflow/opencode/run.jsonl
+tokens input=15000 output=420 reasoning=310 cache_read=7808 cache_write=0
+cost 0.0012345
+
+Done.
+Commit 1234567 added a line to notes.txt in /work/repo.

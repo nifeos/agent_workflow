@@ -42,6 +42,9 @@ The first line of every lane's pull request body is
 - `<agent>`, under Claude Code, is the agent id of a subagent, or `session-<session id>` for a
   top-level session. Run `: lane-owner` in Bash: the rule hook answers with your owner string.
   Without an answer the hook is not wired on this machine; stop and report.
+- `<agent>`, under opencode, is the session id (`ses_...`), which opencode sets in its shell as
+  `$OPENCODE_SESSION_ID`. `: lane-owner` answers there too when opencode runs with
+  agent_workflow's configuration (`script/opencode_junior`).
 
 Rules:
 
