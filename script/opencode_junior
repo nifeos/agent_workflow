@@ -24,10 +24,11 @@ The opencode binary is `$OPENCODE_BIN` when set, else `opencode` on `PATH`, else
 <title> [--model <m>] -- <note> <brief text>`. The minted id is `ses_` and 26 random hexadecimal
 digits; opencode creates a session with that id when none has it. The note is a paragraph, then a
 blank line, before the brief: `Launcher note (script/opencode_junior): your own owner string is
-opencode@<host>/<session>. ...` (see `owner_note`), so the junior knows its own owner string. The title defaults to `junior <basename of worktree>`; with a title, opencode calls
-no title model. `--model` is passed only when given; the default is the agent's `model:`
-(`openrouter/deepseek/deepseek-v4.1-flash-1017`). It never passes `--auto`: the agent's permissions deny
-every tool they do not allow, so nothing asks.
+opencode@<host>/<session>. ...` (see `owner_note`), so the junior knows its own owner string. The
+title defaults to `junior <basename of worktree>`; with a title, opencode calls no title model.
+`--model` is passed only when given; the default is the agent's `model:`
+(`openrouter/deepseek/deepseek-v4.1-flash-1017`). It never passes `--auto`: the agent's
+permissions deny every tool they do not allow, so nothing asks.
 
 `continue` first runs `opencode session export <session>` in the worktree and refuses, with
 `opencode_junior: no session <session> in <worktree>`, unless that exits 0 with JSON whose `info.id`
@@ -39,9 +40,11 @@ Both write opencode's stdout to `<cache>/agent_workflow/opencode/<UTC yyyymmddTh
 and its stderr to the same path with `.err` (`<cache>` is `$XDG_CACHE_HOME` or `~/.cache`). Both
 kill the whole process tree (every descendant of opencode, then its process group: opencode 2.2.0
 gives each shell command its own process group) and record `exit timeout` after `--timeout` seconds
-(default 7200). On SIGTERM, SIGINT or SIGHUP they kill the tree the same way, record
-`exit signal <NAME>` (for example `exit signal SIGTERM`), and exit `128 + signal number`. Then they
-print, to stdout:
+(default 7200). On Linux the launcher is a subreaper (`prctl(PR_SET_CHILD_SUBREAPER)`), so a job
+that a command backgrounds and leaves, reparented away from opencode's tree, is killed too, and so
+is any process left after opencode exits normally. On SIGTERM, SIGINT or SIGHUP they kill the
+tree the same way, record `exit signal <NAME>` (for example `exit signal SIGTERM`), and exit
+`128 + signal number`. Then they print, to stdout:
 
     session <id>
     exit <opencode exit code, or timeout>
@@ -68,7 +71,8 @@ byte for byte from its first non-blank line after the frontmatter.
 
 `check` exits 1 with one line per problem when the generated agent is not what `agent` would write,
 or when `opencode/opencode.json` does not pin the default model to exactly one provider with
-`allow_fallbacks` false; else it prints `opencode_junior: clean`. It needs no network and no opencode.
+`allow_fallbacks` false; else it prints `opencode_junior: clean`. It needs no network and no
+opencode.
 
 `start` and `continue` put `--` right before the brief or message, so a text that begins with `--`
 is sent as text, not read as a flag.
@@ -77,7 +81,8 @@ is sent as text, not read as a flag.
 `script/fixtures/opencode_junior/`, the summary of a stream with no session id and of one with
 `error` events, `agent` over a fixture source, and `check` on a stale agent and an unpinned
 configuration, `descendants` on a hand-written process table, and two runs against
-`fake_opencode` (a timeout and a SIGTERM) that must leave no grandchild alive, and prints `opencode_junior selftest: <n> cases pass`. No network and no real opencode.
+`fake_opencode` (a timeout and a SIGTERM) that must leave no grandchild alive, and prints
+`opencode_junior selftest: <n> cases pass`. No network and no real opencode.
 
 Exit 0 on success. Exit 1 on bad usage or any failure.
 
@@ -91,7 +96,9 @@ ends on a tool error reports its previous text. The brief or message is one comm
 so the operating system's limit on one argument bounds its size. opencode 2.2.0 takes the
 session's directory from `$PWD`, not from the working directory, so the launcher sets `PWD` to the
 worktree as well. The minted session id is random, not opencode's time-ordered form, so
-`opencode session list` does not order these sessions by start time.
+`opencode session list` does not order these sessions by start time. On macOS there is no
+subreaper, so a job that a command puts in the background and leaves survives a timeout, a signal
+and a normal exit.
 """
 
 import contextlib
@@ -344,14 +351,50 @@ def descendants(pid, table):
     return found
 
 
-def kill_tree(pid):
+def become_subreaper():
+    """Make this process the reaper of its orphaned descendants (Linux only).
+
+    Calls `prctl(PR_SET_CHILD_SUBREAPER, 1)`; True when it returned 0. False, and nothing changed,
+    on any other system or when the call fails."""
+    if not sys.platform.startswith('linux'):
+        return False
+    try:
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        return libc.prctl(36, 1, 0, 0, 0) == 0
+    except (OSError, AttributeError):
+        return False
+
+
+def kill_tree(pid, orphans=False):
     """SIGKILL every descendant of `pid` (each shell command has its own process group), then the
-    process group of `pid`."""
-    for victim in descendants(pid, process_table()):
+    process group of `pid`. With `orphans`, also every descendant of this process other than this
+    process: jobs reparented to it as the subreaper, which it then reaps."""
+    victims = descendants(pid, process_table())
+    if orphans:
+        victims |= descendants(os.getpid(), process_table())
+        victims.discard(os.getpid())
+    for victim in victims:
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.kill(victim, signal.SIGKILL)
     with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(pid, signal.SIGKILL)
+    if orphans:
+        for victim in victims - {pid}:
+            reap(victim)
+
+
+def reap(victim):
+    """Wait, for up to one second, until the killed `victim` is gone: as the subreaper, this process
+    is its parent once opencode's tree has died, and a zombie stays until it is waited for."""
+    for _ in range(20):
+        try:
+            if os.waitpid(victim, os.WNOHANG) != (0, 0):
+                return
+        except ChildProcessError:
+            if not alive(victim):
+                return
+        time.sleep(0.05)
 
 
 class Interrupted(Exception):
@@ -364,6 +407,7 @@ SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 
 
 def run_junior(binary, worktree, args, timeout):
+    become_subreaper()
     log, err = log_paths()
     command = [binary, 'run', '--standalone', '--agent', AGENT, '--format', 'json', *args]
     interrupted = None
@@ -373,20 +417,22 @@ def run_junior(binary, worktree, args, timeout):
                                 start_new_session=True)
 
         def handler(signum, frame):
-            kill_tree(proc.pid)
+            kill_tree(proc.pid, orphans=True)
             raise Interrupted(signum)
 
         previous = {sig: signal.signal(sig, handler) for sig in SIGNALS}
         try:
             code = proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            kill_tree(proc.pid)
+            kill_tree(proc.pid, orphans=True)
             proc.wait()
             code = 'timeout'
         except Interrupted as stop:
             proc.wait()
             interrupted = stop.signum
             code = f'signal {signal.Signals(interrupted).name}'
+        else:
+            kill_tree(proc.pid, orphans=True)
         finally:
             for sig, old in previous.items():
                 signal.signal(sig, old)
@@ -567,7 +613,8 @@ def gone(pid):
 
 
 def selftest_tree(expect):
-    """Runs this script against fake_opencode: a timeout and a SIGTERM must kill the grandchild."""
+    """Runs this script against fake_opencode: a timeout, a SIGTERM and an orphaned job must leave
+    nothing alive (the orphan only on Linux)."""
     fake = os.path.join(FIXTURES, 'fake_opencode')
     with tempfile.TemporaryDirectory() as tmp:
         brief = os.path.join(tmp, 'brief.md')
@@ -603,6 +650,16 @@ def selftest_tree(expect):
             expect('SIGTERM exit', launcher.returncode, 143)
             expect('SIGTERM line', 'exit signal SIGTERM' in out.split('\n'), True)
             expect('SIGTERM kills the grandchild', gone(pids[-1]), True)
+
+            env['FAKE_OPENCODE_PID_FILE'] = os.path.join(tmp, 'orphan.pid')
+            env['FAKE_OPENCODE_ORPHAN'] = '1'
+            r = subprocess.run(command + ['--timeout', '2'], env=env, stdin=subprocess.DEVNULL,
+                               capture_output=True, text=True, timeout=60)
+            expect('orphan timeout exit', r.returncode, 1)
+            with open(env['FAKE_OPENCODE_PID_FILE']) as f:
+                pids.append(int(f.read()))
+            if sys.platform.startswith('linux'):
+                expect('timeout kills the orphan', gone(pids[-1]), True)
         finally:
             for launcher in launchers:
                 if launcher.poll() is None:
@@ -752,11 +809,12 @@ def selftest():
                 return 0
 
         real_popen, real_find = subprocess.Popen, find_binary
-        real_export, real_stdout = export_session, sys.stdout
+        real_export, real_stdout, real_kill = export_session, sys.stdout, kill_tree
         real_cache = os.environ.get('XDG_CACHE_HOME')
         subprocess.Popen = Recorder
         globals()['find_binary'] = lambda: 'opencode'
         globals()['export_session'] = lambda *a: None
+        globals()['kill_tree'] = lambda *a, **k: None
         os.environ['XDG_CACHE_HOME'] = tmp
         sys.stdout = io.StringIO()
         try:
@@ -770,6 +828,7 @@ def selftest():
             subprocess.Popen = real_popen
             globals()['find_binary'] = real_find
             globals()['export_session'] = real_export
+            globals()['kill_tree'] = real_kill
             if real_cache is None:
                 del os.environ['XDG_CACHE_HOME']
             else:
