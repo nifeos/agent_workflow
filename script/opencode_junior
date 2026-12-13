@@ -20,8 +20,11 @@ The opencode binary is `$OPENCODE_BIN` when set, else `opencode` on `PATH`, else
 `~/.opencode/bin/opencode`; none found is exit 1 with `opencode_junior: opencode not found`.
 
 `start` runs, in the worktree, with stdin from /dev/null and `PWD` set to the worktree:
-`opencode run --standalone --agent junior-engineer --format json --title <title> [--model <m>]
-<brief text>`. The title defaults to `junior <basename of worktree>`; with a title, opencode calls
+`opencode run --standalone --agent junior-engineer --format json --session <minted id> --title
+<title> [--model <m>] <note> <brief text>`. The minted id is `ses_` and 26 random hexadecimal
+digits; opencode creates a session with that id when none has it. The note is a paragraph, then a
+blank line, before the brief: `Launcher note (script/opencode_junior): your own owner string is
+opencode@<host>/<session>. ...` (see `owner_note`), so the junior knows its own owner string. The title defaults to `junior <basename of worktree>`; with a title, opencode calls
 no title model. `--model` is passed only when given; the default is the agent's `model:`
 (`openrouter/deepseek/deepseek-v4.1-flash-1017`). It never passes `--auto`: the agent's permissions deny
 every tool they do not allow, so nothing asks.
@@ -78,7 +81,8 @@ worktree beyond the export's directory. The last message is the last text event,
 ends on a tool error reports its previous text. The brief or message is one command-line argument,
 so the operating system's limit on one argument bounds its size. opencode 2.2.0 takes the
 session's directory from `$PWD`, not from the working directory, so the launcher sets `PWD` to the
-worktree as well.
+worktree as well. The minted session id is random, not opencode's time-ordered form, so
+`opencode session list` does not order these sessions by start time.
 """
 
 import contextlib
@@ -86,7 +90,10 @@ import datetime
 import io
 import json
 import os
+import re
+import secrets
 import shutil
+import socket
 import signal
 import subprocess
 import sys
@@ -337,13 +344,30 @@ def need_directory(worktree):
         raise Failure(f'{worktree} is not a directory')
 
 
+def mint_session():
+    return 'ses_' + secrets.token_hex(13)
+
+
+def local_host():
+    return socket.gethostname().split('.')[0].lower()
+
+
+def owner_note(host, session):
+    return (f'Launcher note (script/opencode_junior): your own owner string is '
+            f'opencode@{host}/{session}. The lane\'s owner is the one your brief names; use your '
+            f'own string only where the brief tells you to take a lane.')
+
+
 def run_start(args):
     binary = find_binary()
     need_directory(args.worktree)
     brief = read_text(args.brief, 'brief')
     title = args.title or f'junior {os.path.basename(os.path.abspath(args.worktree))}'
+    session = mint_session()
+    note = owner_note(local_host(), session)
     return run_junior(binary, args.worktree,
-                      ['--title', title, *model_args(args.model), brief], args.timeout)
+                      ['--session', session, '--title', title, *model_args(args.model),
+                       note + '\n\n' + brief], args.timeout)
 
 
 def run_continue(args):
@@ -567,6 +591,58 @@ def selftest():
             got = 'refused'
         expect(f'parse refuses {argv}', got, 'refused')
 
+    expect('mint matches', re.fullmatch(r'ses_[0-9a-f]{26}', mint_session()) is not None, True)
+    expect('mint differs', mint_session() != mint_session(), True)
+    expect('owner note', owner_note('h', 'ses_x'),
+           'Launcher note (script/opencode_junior): your own owner string is opencode@h/ses_x. '
+           "The lane's owner is the one your brief names; use your own string only where the "
+           'brief tells you to take a lane.')
+    with tempfile.TemporaryDirectory() as tmp:
+        brief = os.path.join(tmp, 'brief.md')
+        with open(brief, 'w') as f:
+            f.write('do the thing')
+        recorded = []
+
+        class Recorder:
+            def __init__(self, command, **kwargs):
+                recorded.append(command)
+                self.pid = 0
+
+            def wait(self, timeout=None):
+                return 0
+
+        real_popen, real_find = subprocess.Popen, find_binary
+        real_export, real_stdout = export_session, sys.stdout
+        real_cache = os.environ.get('XDG_CACHE_HOME')
+        subprocess.Popen = Recorder
+        globals()['find_binary'] = lambda: 'opencode'
+        globals()['export_session'] = lambda *a: None
+        os.environ['XDG_CACHE_HOME'] = tmp
+        sys.stdout = io.StringIO()
+        try:
+            class Args:
+                worktree, title, model, timeout = tmp, None, None, 5
+
+            Args.brief = brief
+            run_start(Args)
+        finally:
+            sys.stdout = real_stdout
+            subprocess.Popen = real_popen
+            globals()['find_binary'] = real_find
+            globals()['export_session'] = real_export
+            if real_cache is None:
+                del os.environ['XDG_CACHE_HOME']
+            else:
+                os.environ['XDG_CACHE_HOME'] = real_cache
+        command = recorded[0] if recorded else []
+        at = command.index('--session') if '--session' in command else -1
+        minted = command[at + 1] if at >= 0 else ''
+        expect('start passes --session', re.fullmatch(r'ses_[0-9a-f]{26}', minted) is not None,
+               True)
+        message = command[-1] if command else ''
+        expect('start message opens with the note',
+               message.split('\n\n')[0], owner_note(local_host(), minted))
+        expect('start message keeps the brief', message.split('\n\n', 1)[1:], ['do the thing'])
     expect('env PWD', opencode_env('/some/dir')['PWD'], '/some/dir')
     expect('env PWD absolute', os.path.isabs(opencode_env('rel')['PWD']), True)
 
