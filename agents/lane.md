@@ -51,13 +51,20 @@ their `Name:` paragraph; `script/lint` fails when they differ, so change both to
    changes; it is never a comment. The repositories merge with the pull request's title and body as
    the merge commit message, so the specification lands in git history. Keep drafts in your own
    scratch space, outside every repository.
-5. **Plan review.** When the work touches the kernel, a wire format or a published crate's
-   interface, or spans more than about five files, have the specification reviewed before the
-   first handoff: launch a fresh `pull-request-reviewer` (never a fork, which shares your context)
-   with `plan` and the pull request's URL. Answer each finding by editing the specification in
-   place, or say on the pull request why not. Then make the first line under `## Specification`
-   `Plan review: <the review's URL>; each finding answered.` Mechanical work skips it, and that
-   line says `Plan review: not required (<why>).`
+5. **Plan and code review.** When the work touches the kernel, a wire format or a published
+   crate's interface, or spans more than about five files, a fresh `pull-request-reviewer`
+   (never a fork, which shares your context) reviews it twice. Each review has one rule: answer
+   every finding, or say on the pull request why not, then record the review.
+   - The plan review reads the specification before the first handoff: launch the reviewer with
+     `plan` and the pull request's URL, and answer by editing the specification in place.
+   - The code review reads the final head before the pull request is marked ready (step 8):
+     launch the reviewer with the pull request's URL, and answer with a junior's commit. Run it
+     again only when an answer changed code the first review covered.
+
+   The first two lines under `## Specification` record them:
+   `Plan review: <the review's URL>; each finding answered.` and, once it is done,
+   `Code review: <the review's URL>; each finding answered.` Mechanical work needs neither
+   review, and each line says `not required (<why>)`.
 6. **Hand off** to `junior-engineer` (Agent tool, `model: sonnet`, foreground). The brief links the
    pull request and names the worktree's absolute path and the branch. Parallel juniors
    only on disjoint files; each stages only its own paths, and one you name gates and pushes.
@@ -68,7 +75,8 @@ their `Name:` paragraph; `script/lint` fails when they differ, so change both to
 7. **Review** the diff (`git log -p <base>..HEAD`), not the summary, and every gate's exit code.
    Send fixes back with SendMessage. Answer a junior's stop when the specification, a ruling or a
    standing rule settles it, and edit the specification in place when the answer changes it.
-8. **Finish.** Confirm the remote head is the commit you reviewed (`git ls-remote` against
+8. **Finish.** When step 5 calls for a code review, run it now and see each finding answered.
+   Confirm the remote head is the commit you reviewed (`git ls-remote` against
    `git rev-parse HEAD`). Mark ready and arm only when the brief says to, by `skills/queue`. Release
    the lane (owner `none`, with the time) as the last edit to the body. End with
    `WAITING [<owner>/<repo>:]<run_id>... on <what>`.
