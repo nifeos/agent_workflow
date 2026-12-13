@@ -34,7 +34,8 @@ Code names a subagent only after it starts:
   - a handle row, keys `row` (`handle`), `agent`, `handle`, `model` and `time`, written when the
     harness names the agent. A top-level session or an opencode junior gets its handle at launch
     and needs only the launch row.
-Reading the ledger skips every line that is not one of these rows, a truncated last line included.
+Reading the ledger skips every line that is not one of these rows, a truncated last line included,
+and every row with a value that is neither a string nor null; an empty handle is refused on write.
 The first launch row for a UUID wins, and the first handle row for it sets its handle.
 
 THE PRIVACY RULE. The ledger is machine-local, under the user's state directory, created 0600, in a
@@ -178,10 +179,14 @@ def append_row(path, row):
             os.close(fd)
 
 
+def _plain(row, keys):
+    return all(row.get(key) is None or isinstance(row.get(key), str) for key in keys)
+
+
 def agents(rows):
     records = {}
     for row in rows:
-        if row.get("row") != "launch":
+        if row.get("row") != "launch" or not _plain(row, LAUNCH_KEYS):
             continue
         agent = row.get("agent")
         if not isinstance(agent, str) or not UUID_FORM.match(agent):
@@ -190,7 +195,7 @@ def agents(rows):
             continue
         records[agent] = {key: row.get(key) for key in LAUNCH_KEYS if key != "row"}
     for row in rows:
-        if row.get("row") != "handle":
+        if row.get("row") != "handle" or not _plain(row, HANDLE_KEYS) or not row.get("handle"):
             continue
         record = records.get(row.get("agent"))
         if record is None:
@@ -229,6 +234,8 @@ def mint(path, parent, harness, handle=None, model=None, agent_type=None, tool_u
         raise LedgerError("no agent " + str(parent) + " in " + str(path))
     if harness not in HARNESSES:
         raise LedgerError("harness " + repr(harness) + " is not one of claude-code, opencode")
+    if handle == "":
+        raise LedgerError("the handle is empty")
     if handle is not None:
         owner = by_handle(records, handle)
         if owner is not None:
@@ -243,7 +250,7 @@ def mint(path, parent, harness, handle=None, model=None, agent_type=None, tool_u
 
 
 def bind(path, agent, handle, model=None, now=None):
-    if handle is None:
+    if not handle:
         raise LedgerError("bind needs a handle")
     records = agents(read_rows(path))
     record = records.get(agent)
@@ -608,6 +615,46 @@ def selftest():
                   run(["new", "--parent", "none", "--harness", "other", "--ledger", q])[0] == 2
                   and run(["new", "--ledger", q])[0] == 2
                   and run(["bind", kid, "--ledger", q])[0] == 2)
+            rows43 = len(read_rows(q))
+            check("43 empty handle refused",
+                  raises(mint, q, None, "claude-code", handle="")
+                  and raises(bind, q, kid, "")
+                  and run(["new", "--parent", "none", "--handle", "", "--ledger", q])
+                  == (1, "", "agent_id: the handle is empty\n")
+                  and run(["bind", kid, "", "--ledger", q])
+                  == (1, "", "agent_id: bind needs a handle\n")
+                  and len(read_rows(q)) == rows43)
+            check("44 show_text ancestors nearest first", show_text(fixed, fixed[d]) == "\n".join([
+                "agent       " + d,
+                "parent      " + c,
+                "harness     claude-code",
+                "handle      unbound",
+                "model       unknown",
+                "type        none",
+                "host        h",
+                "start       unknown",
+                "message     unknown (no handle bound)",
+                "ancestors   3",
+                "  " + c + "  junior-engineer  2026-12-13T00:00:02Z",
+                "  " + b + "  senior-engineer  2026-12-13T00:00:01Z",
+                "  " + a + "  none  2026-12-13T00:00:00Z",
+                "descendants 0",
+            ]))
+            r = os.path.join(tmp, "typed", "agents.jsonl")
+            good, bad1, bad2 = uuid7(), uuid7(), uuid7()
+            base = {"row": "launch", "parent": None, "harness": "claude-code", "handle": None}
+            append_row(r, dict(base, agent=bad1, handle=7))
+            append_row(r, dict(base, agent=bad2, start=["x"]))
+            append_row(r, dict(base, agent=good))
+            append_row(r, {"row": "handle", "agent": good, "handle": {"x": 1}})
+            append_row(r, {"row": "handle", "agent": good, "handle": ""})
+            append_row(r, {"row": "handle", "agent": good, "handle": "h1", "model": 5})
+            typed = agents(read_rows(r))
+            shown = run(["show", good, "--ledger", r])
+            check("45 rows with values that are not strings are skipped",
+                  sorted(typed) == [good] and typed[good]["handle"] is None
+                  and shown[0] == 0 and shown[2] == ""
+                  and "handle      unbound" in shown[1].split("\n"))
     except Exception as error:
         failures.append("selftest stopped early: " + type(error).__name__ + ": " + str(error))
 
