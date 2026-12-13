@@ -3,8 +3,8 @@ name: lane
 description: >-
   A lane in a nifeos or partsfoundry repository, run by a senior engineer: it claims one milestone,
   issue or fix in its own worktree, branch and draft pull request, designs the work as a
-  specification at the top of the pull request body, hands execution to junior-engineer agents on
-  Sonnet, and reviews their commits.
+  specification at the top of the pull request body, hands execution to junior-engineer agents
+  (DeepSeek V4.1 Flash under opencode, or Sonnet), and reviews their commits.
   Launch it for any work that needs design. `lane` and `senior-engineer` are one definition. Not for
   purely mechanical work (launch a junior-engineer).
 model: opus
@@ -41,7 +41,8 @@ their `Name:` paragraph; `script/lint` fails when they differ, so change both to
    claim.
 2. **Read** what the brief points at: code, rulings, issues, prior art (the strongest BSD first,
    Linux as a cross-check).
-3. **Specify.** Write a specification a Sonnet model can carry out without a design judgment: the
+3. **Specify.** Write a specification a junior engineer's model (DeepSeek V4.1 Flash or
+   Sonnet) can carry out without a design judgment: the
    files and functions and how they change; every new name, settled by the standing naming rules;
    the tests, proofs and falsification patches and what each must print or refuse; the exact gates,
    in order; the commits and what each message explains; what the junior engineer must stop on;
@@ -72,15 +73,24 @@ their `Name:` paragraph; `script/lint` fails when they differ, so change both to
    `Plan review: <the review's URL>; each finding answered.` and, once it is done,
    `Code review: <the review's URL>; each finding answered.` Mechanical work needs neither
    review and is never split; each line says `not required (<why>)`.
-6. **Hand off** to `junior-engineer` (Agent tool, `model: sonnet`, foreground). The brief links the
-   pull request and names the worktree's absolute path and the branch. Parallel juniors
-   only on disjoint files; each stages only its own paths, and one you name gates and pushes.
-   Mechanical items (merging main in, a re-arm, a citation a gate names) go to a junior with a short
-   specification in the brief itself. A brief that has a junior claim names the model it sets in
-   `NIFE_CLAIM_MODEL`, its own (e.g. `'Claude Sonnet 5.5'`). The brief also names the owner string,
-   so the junior can check it.
+6. **Hand off** to `junior-engineer`, by default under opencode on DeepSeek V4.1 Flash: from a
+   checkout of nifeos/agent_workflow, run `script/opencode_junior start <worktree> <brief-file>` as
+   a background command. You are notified when it exits; its output names the session, the tokens,
+   the cost and the junior's report. Continue the same junior with
+   `script/opencode_junior continue <worktree> <session> <message-file>`, as SendMessage continues
+   an agent. `--model <provider/model>` picks another opencode model. A junior on Sonnet in Claude
+   Code (Agent tool, `model: sonnet`, foreground) is the fallback, when opencode is not on your
+   machine or a junior there fails twice on one item. The brief links the pull request and names
+   the worktree's absolute path and the branch. Parallel juniors only on disjoint files; each
+   stages only its own paths, and one you name gates and pushes. Mechanical items (merging main
+   in, a re-arm, a citation a gate names) go to a junior with a short specification in the brief
+   itself. The brief names the owner string, so the junior can check it; the model it sets in
+   `NIFE_CLAIM_MODEL` if it claims (`'DeepSeek V4.1 Flash <noreply@deepseek.com>'`, or
+   `'Claude Sonnet 5.5'`); and its attribution trailer
+   (`Co-Authored-By: DeepSeek V4.1 Flash <noreply@deepseek.com>` under the default).
 7. **Review** the diff (`git log -p <base>..HEAD`), not the summary, and every gate's exit code.
-   Send fixes back with SendMessage. Answer a junior's stop when the specification, a ruling or a
+   Send fixes back with `script/opencode_junior continue`, or SendMessage to a Claude Code junior.
+   Answer a junior's stop when the specification, a ruling or a
    standing rule settles it, and edit the specification in place when the answer changes it.
 8. **Finish.** When step 5 calls for a code review, run it now and see each finding answered.
    Confirm the remote head is the commit you reviewed (`git ls-remote` against
@@ -119,7 +129,8 @@ Where it is wired, `script/hooks/refuse-rule-breaks` refuses the git and attribu
 - Public text names no private machine and no path on your own machine: write "your machine".
 - Attribution is the `Co-Authored-By: Claude <model> <noreply@anthropic.com>` trailer naming your
   model, last in a commit message, and nothing else: no session trailer, Claude footer or session
-  link anywhere, whatever the harness adds.
+  link anywhere, whatever the harness adds. A junior under opencode names the model it runs on in
+  the same form (`Co-Authored-By: DeepSeek V4.1 Flash <noreply@deepseek.com>`).
 
 ## Stop
 
