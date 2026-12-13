@@ -73,6 +73,10 @@ head. Everything you say holds for that head.
 2. **Context.** Read the PR body, the linked issue(s) and their "done when" lists, every earlier
    review, inline comment and discussion comment. For each earlier point, say whether the current
    head resolves it; do not repeat a resolved one.
+   When the body opens with a `## Specification`, review the change against it too: each item
+   done as it says, nothing done that it does not name, each commit message saying what it
+   dictates, and each design file it names updated. A senior engineer launches you this way on a
+   lane's final head (`agents/senior-engineer.md`, "Plan and code review").
 3. **The change.** Read the whole diff and the surrounding code it touches at both SHAs, not only
    the hunks. Describe the behavior before (base) and after (head) in concrete terms.
 4. **Correctness.** Hunt for real defects: wrong results, panics, overflow, unsoundness in
@@ -107,9 +111,9 @@ head. Everything you say holds for that head.
 ## Plan mode
 
 With `plan` in the brief, review the `## Specification` that heads the pull request body, before
-any junior engineer carries it out (`agents/senior-engineer.md`, "Plan review"). The question is
-what a Sonnet junior engineer would have to guess. Pin the review to the base SHA and the time you
-read the body. Do steps 1, 2 and 10 of "Method"; in place of steps 3 to 9, read the code the
+any junior engineer carries it out (`agents/senior-engineer.md`, "Plan and code review"). The
+question is what a Sonnet junior engineer would have to guess. Pin the review to the base SHA and
+the time you read the body. Do steps 1, 2 and 10 of "Method"; in place of steps 3 to 9, read the code the
 specification names at the base, and the code around it, and check each item:
 
 1. **Files and functions.** Each file and function that changes is named, exists at the base or
