@@ -4,10 +4,11 @@
 # absorb.
 #
 # A Claude Code PreToolUse hook on Bash, wired once per machine in user-level settings (README, "The
-# rule hook"). Under opencode, `opencode/plugins/rule_hook` sends it the same event for each shell
-# tool call, with `"harness": "opencode"` (README, "The rule hook"). The prose in agents/*.md is the
-# rule; this hook is the mechanism that fires without being remembered. It refuses, before the
-# command runs:
+# rule hook"). Wired as well on the Agent tool, on PostToolUse for the Agent tool and on
+# SessionStart, it gives each agent its ID ("Agent IDs" below). Under opencode,
+# `opencode/plugins/rule_hook` sends it the same event for each shell tool call, with `"harness":
+# "opencode"` (README, "The rule hook"). The prose in agents/*.md is the rule; this hook is the
+# mechanism that fires without being remembered. It refuses, before the command runs:
 #
 #   id            what is refused
 #   stash         `git stash`, in any form
@@ -68,8 +69,36 @@
 # shell; the hook answers it with the caller's owner string (`additionalContext`), so an agent can
 # learn its own id.
 #
-# Exit 0 allows (prints nothing); exit 2 refuses with one message on stderr, which Claude Code
-# feeds back to the model. A parse failure, a tool other than Bash or an empty command allows.
+# Agent IDs (README, "Agent IDs"). Under Claude Code the hook keeps each agent's row in the ledger
+# of `script/agent_id`, which it loads with `importlib`, so that no launcher has to remember to
+# mint:
+#   - SessionStart: a top-level session gets a root row (parent none, handle `session-<session_id>`)
+#     the first time, and its line as `additionalContext` each time;
+#   - PreToolUse on the Agent tool: the hook mints the child (parent the caller, `agent_type` from
+#     `subagent_type`, the event's `tool_use_id`, and no model: `tool_input.model` is an alias or
+#     absent, so the binding records the model the agent runs on) and answers with
+#     `updatedInput`, the whole `tool_input` with the line and a blank line put before `prompt`, and
+#     no `permissionDecision`. A prompt whose first line already names an unbound agent in the
+#     ledger (`script/agent_id new --line`) is left as it is;
+#   - binding: Claude Code names a subagent only once it runs, and writes its `agent-<agent_id>`
+#     files (`.meta.json`, with the launching `toolUseId`, and `.jsonl`, its transcript) in
+#     `<session transcript without .jsonl>/subagents/` only after SubagentStart. So the subagent's
+#     own first Bash or Agent call binds its handle, to the row whose `tool_use_id` is the meta
+#     file's `toolUseId`, else to the agent its transcript's first user record names on its first
+#     line; when neither is in the ledger, it gets a row of its own, under the agent its meta file
+#     names as `parentAgentId`, else under the session. PostToolUse on the Agent tool binds
+#     `tool_response.agentId` to the row of its `tool_use_id`, else to the agent its prompt's
+#     first line names, at launch for a background agent and at the end for a foreground one;
+#   - the caller of an Agent call: a top-level session the ledger does not know gets its root row
+#     then. A Bash call binds or mints only in a session the ledger has a root row for, so the hook
+#     wired on Bash alone writes nothing to the ledger.
+# The ledger is `script/agent_id`'s default (`$AGENT_WORKFLOW_LEDGER`, else the user's state
+# directory). Opencode events are left alone. This work never refuses and never fails a call: an
+# error prints one line, `refuse-rule-breaks [agent-id]: ...`, on stderr, and the call goes on.
+#
+# Exit 0 allows; it prints nothing, or a JSON answer for `: lane-owner` and the Agent ID events.
+# Exit 2 refuses with one message on stderr, which Claude Code feeds back to the model. A parse
+# failure, a tool other than Bash or an empty command allows.
 # `--selftest` reads no stdin, runs the cases below and exits 1 on any mismatch.
 #
 # BUGS:
@@ -115,11 +144,30 @@
 #   - `kill $(jobs -p)` is refused though it names only this shell's jobs; use `kill %1`;
 #   - a `kill` under a wrapper the hook does not skip (`timeout`, `nice`, `setsid`) passes;
 #   - `kill -0 <pid>` on a foreign PID is refused though it sends no signal; use `ps -p <pid>`;
-#   - the harness's own stop for a background task is not a Bash command and is not judged.
+#   - the harness's own stop for a background task is not a Bash command and is not judged;
+#   - in auto mode, Claude Code can deny an Agent call whose input this hook changed, and a repeated
+#     identical call then runs without `updatedInput`: that child has no line in its brief, though
+#     its row is minted and bound as usual, and the row minted for the denied call stays unbound.
+#     Its launcher can put a line in the brief by hand with `script/agent_id new --parent <its own
+#     uuid> --line`;
+#   - a foreground subagent that calls neither Bash nor Agent is bound only when it returns
+#     (PostToolUse), and one stopped before then keeps an unbound row;
+#   - SessionStart may carry no `model` (it has none under `claude -p`), and the root row then
+#     says `unknown`;
+#   - each Bash call loads `script/agent_id` and reads the ledger, wired for Agent IDs or not: about
+#     40 ms with an empty ledger, and about a quarter of a second more at 10,000 rows;
+#   - the subagent files' location is read from Claude Code's layout, which its documentation does
+#     not promise; when it moves, a subagent is bound only when it returns (PostToolUse), and each
+#     agent it launches before then has its line say `Parent: none`.
+import contextlib
 import hashlib
+import importlib.machinery
+import importlib.util
+import io
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -794,6 +842,194 @@ def lane_owner_answer(command, host, event):
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": who}}
 
 
+# Agent IDs. See "Agent IDs" at the top of this file.
+AGENT_ID_PATH = os.path.join(os.path.dirname(os.path.realpath(__file__)), os.pardir, "agent_id")
+
+
+def load_agent_id(path=AGENT_ID_PATH):
+    """script/agent_id as a module, or None when it cannot be loaded. It writes no `__pycache__`
+    beside the script, which would be an untracked file in the checkout."""
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader("agent_id", path)
+        spec = importlib.util.spec_from_loader("agent_id", loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    except Exception:
+        return None
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
+def _text(value):
+    """`value` when it is a non-empty string, else None."""
+    return value if isinstance(value, str) and value else None
+
+
+def _read_json(path):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            value = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _first_prompt(path):
+    """The text of the first user record of a transcript, or ""."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(record, dict) or record.get("type") != "user":
+                    continue
+                message = record.get("message")
+                content = message.get("content") if isinstance(message, dict) else None
+                if isinstance(content, list):
+                    content = next((block.get("text") for block in content
+                                    if isinstance(block, dict) and block.get("type") == "text"),
+                                   None)
+                return content if isinstance(content, str) else ""
+    except OSError:
+        pass
+    return ""
+
+
+def subagent_files(event, agent_id):
+    """(meta, transcript): the paths Claude Code writes for a subagent once it has started, in the
+    `subagents` directory beside the session's transcript; (None, None) without one."""
+    transcript = _text(event.get("transcript_path"))
+    if transcript is None or not transcript.endswith(".jsonl"):
+        return None, None
+    base = os.path.join(transcript[:-len(".jsonl")], "subagents", "agent-" + agent_id)
+    return base + ".meta.json", base + ".jsonl"
+
+
+def caller(ids, ledger, event):
+    """The ledger record of the Claude Code agent this event comes from, written first when the
+    ledger does not know it yet; None when the hook cannot tell who it is."""
+    harness, handle, _ = identity(event)
+    if harness != HARNESS or handle is None:
+        return None
+    records = ids.agents(ids.read_rows(ledger))
+    if ids.by_handle(records, handle) is not None:
+        return ids.by_handle(records, handle)
+    model = _text(event.get("model"))
+    agent_id = _text(event.get("agent_id"))
+    if agent_id is None:
+        ids.mint(ledger, None, HARNESS, handle=handle, model=model)
+        return ids.by_handle(ids.agents(ids.read_rows(ledger)), handle)
+    meta_path, transcript = subagent_files(event, agent_id)
+    meta = _read_json(meta_path) if meta_path else None
+    if meta is None:
+        return None
+    tool_use = _text(meta.get("toolUseId"))
+    launched = ids.by_tool_use(records, tool_use)
+    if launched is None:
+        line = ids.parse_brief_line(_first_prompt(transcript))
+        launched = records.get(line[0]) if line else None
+    if launched is not None and launched["handle"] is None:
+        ids.bind(ledger, launched["agent"], handle, model=model)
+    else:
+        above = _text(meta.get("parentAgentId"))
+        session = _text(event.get("session_id"))
+        if above is None and session is not None:
+            above = "session-" + session
+        parent = ids.by_handle(records, above)
+        ids.mint(ledger, parent["agent"] if parent else None, HARNESS, handle=handle, model=model,
+                 agent_type=_text(event.get("agent_type")) or _text(meta.get("agentType")),
+                 tool_use_id=None if launched is not None else tool_use)
+    return ids.by_handle(ids.agents(ids.read_rows(ledger)), handle)
+
+
+def launch_answer(ids, ledger, event):
+    """The hook output for a PreToolUse event on the Agent tool: the whole input, with the child's
+    line and a blank line put before its prompt; None when the prompt keeps its own line."""
+    tool_input = event.get("tool_input")
+    if not isinstance(tool_input, dict) or not isinstance(tool_input.get("prompt"), str):
+        return None
+    me = caller(ids, ledger, event)
+    parent = me["agent"] if me else None
+    prompt = tool_input["prompt"]
+    line = ids.parse_brief_line(prompt)
+    if line is not None:
+        named = ids.agents(ids.read_rows(ledger)).get(line[0])
+        if named is not None and named["handle"] is None:
+            return None
+    agent = ids.mint(ledger, parent, HARNESS, agent_type=_text(tool_input.get("subagent_type")),
+                     tool_use_id=_text(event.get("tool_use_id")))
+    changed = dict(tool_input, prompt=ids.brief_line(agent, parent) + "\n\n" + prompt)
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": changed}}
+
+
+def bind_launched(ids, ledger, event):
+    """Bind the handle in a PostToolUse event on the Agent tool to the agent its call launched:
+    the row with its tool use ID, else the agent its prompt's first line names."""
+    response = event.get("tool_response")
+    if not isinstance(response, dict):
+        return
+    handle = _text(response.get("agentId"))
+    records = ids.agents(ids.read_rows(ledger))
+    launched = ids.by_tool_use(records, _text(event.get("tool_use_id")))
+    if launched is None:
+        tool_input = event.get("tool_input")
+        prompt = tool_input.get("prompt") if isinstance(tool_input, dict) else None
+        line = ids.parse_brief_line(prompt) if isinstance(prompt, str) else None
+        launched = records.get(line[0]) if line else None
+    if handle is None or launched is None or launched["handle"] is not None:
+        return
+    if ids.by_handle(records, handle) is not None:
+        return
+    ids.bind(ledger, launched["agent"], handle, model=_text(response.get("resolvedModel")))
+
+
+def session_answer(ids, ledger, event):
+    """The hook output for SessionStart: the session's own line, as context."""
+    me = caller(ids, ledger, event)
+    if me is None:
+        return None
+    text = (ids.brief_line(me["agent"], me["parent"]) + "\nThat is your agent ID and your "
+            "parent's, from this machine's agent ledger; `script/agent_id show " + me["agent"]
+            + "` in nifeos/agent_workflow prints the chain.")
+    return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
+
+
+def session_known(ids, ledger, event):
+    """Whether the ledger has a root row for the event's session, which SessionStart writes."""
+    session = _text(event.get("session_id"))
+    return session is not None and ids.by_handle(ids.agents(ids.read_rows(ledger)),
+                                                 "session-" + session) is not None
+
+
+def agent_id_answer(event, load=load_agent_id, env=os.environ):
+    """Do the Agent ID work for one event, and return the hook output or None. It never raises:
+    a failure prints one line on stderr and leaves the call as it was."""
+    if identity(event)[0] != HARNESS:
+        return None
+    try:
+        ids = load()
+        if ids is None:
+            return None
+        ledger = ids.default_ledger(env)
+        name, tool = event.get("hook_event_name", "PreToolUse"), event.get("tool_name")
+        if name == "SessionStart":
+            return session_answer(ids, ledger, event)
+        if name == "PreToolUse" and tool == "Agent":
+            return launch_answer(ids, ledger, event)
+        if name == "PostToolUse" and tool == "Agent":
+            bind_launched(ids, ledger, event)
+        elif name == "PreToolUse" and tool == "Bash" and session_known(ids, ledger, event):
+            caller(ids, ledger, event)
+    except Exception as error:
+        print(f"refuse-rule-breaks [agent-id]: {type(error).__name__}: {error}", file=sys.stderr)
+    return None
+
+
 HEREDOC_MSG = "git commit -m \"$(cat <<'EOF'\nsubject\n\n{}\nEOF\n)\""
 TRAILER = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 SESSION = "Claude-Session: https://claude.ai/code/session_x"
@@ -1094,6 +1330,232 @@ def owner_selftest():
 
 # A case that takes longer is a failure: the hook judges every Bash command, so a slow
 # pattern is a stall on every call.
+def agent_id_selftest():
+    """(cases run, failures) for the Agent ID work, in a temporary directory: never the real
+    ledger."""
+    run = failures = 0
+
+    def check(label, ok):
+        nonlocal run, failures
+        run += 1
+        if not ok:
+            print(f"agent-id {label}: failed", file=sys.stderr)
+            failures += 1
+
+    ids = load_agent_id()
+    if ids is None:
+        print("agent-id: script/agent_id did not load", file=sys.stderr)
+        return 1, 1
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            agent_id_cases(ids, tmp, check)
+        except Exception as error:
+            print(f"agent-id selftest stopped early: {type(error).__name__}: {error}",
+                  file=sys.stderr)
+            run, failures = run + 1, failures + 1
+    return run, failures
+
+
+def agent_id_cases(ids, tmp, check):
+    """The Agent ID cases, numbered; `check(label, ok)` counts each."""
+    ledger = os.path.join(tmp, "state", "agents.jsonl")
+    env = {ids.LEDGER_ENV: ledger}
+    transcript = os.path.join(tmp, "s1.jsonl")
+    subagents = os.path.join(tmp, "s1", "subagents")
+    os.makedirs(subagents)
+
+    def answer(event):
+        return agent_id_answer(dict(event, transcript_path=transcript), env=env)
+
+    def records():
+        return ids.agents(ids.read_rows(ledger))
+
+    def rows():
+        return len(ids.read_rows(ledger))
+
+    def meta(agent_id, **fields):
+        with open(os.path.join(subagents, f"agent-{agent_id}.meta.json"), "w",
+                  encoding="utf-8") as handle:
+            json.dump(fields, handle)
+
+    def first_record(agent_id, content):
+        with open(os.path.join(subagents, f"agent-{agent_id}.jsonl"), "w",
+                  encoding="utf-8") as handle:
+            handle.write(json.dumps({"type": "summary"}) + "\n")
+            handle.write(json.dumps({"type": "user", "message": {"role": "user",
+                                                                  "content": content}}) + "\n")
+
+    start = {"hook_event_name": "SessionStart", "session_id": "s1", "source": "startup",
+             "model": "claude-opus-5-5"}
+    got = answer(start)
+    root = ids.by_handle(records(), "session-s1")
+    context = (got or {}).get("hookSpecificOutput", {})
+    check("1 SessionStart mints the root",
+          root is not None and root["parent"] is None and root["harness"] == "claude-code"
+          and root["model"] == "claude-opus-5-5" and rows() == 1
+          and context.get("hookEventName") == "SessionStart"
+          and ids.parse_brief_line(context.get("additionalContext", ""))
+          == (root["agent"], None))
+    check("2 SessionStart on resume reuses the root",
+          answer(dict(start, source="resume")) == got and rows() == 1)
+
+    launch = {"hook_event_name": "PreToolUse", "tool_name": "Agent", "session_id": "s1",
+              "tool_use_id": "t1",
+              "tool_input": {"description": "d", "prompt": "Do the work.",
+                             "subagent_type": "junior-engineer", "model": "sonnet",
+                             "run_in_background": False}}
+    got = answer(launch)
+    child = ids.by_tool_use(records(), "t1")
+    out = (got or {}).get("hookSpecificOutput", {})
+    changed = out.get("updatedInput", {})
+    check("3 an Agent call gets a line and a launch row",
+          child is not None and child["parent"] == root["agent"]
+          and child["agent_type"] == "junior-engineer" and child["model"] is None
+          and child["handle"] is None and rows() == 2
+          and set(out) == {"hookEventName", "updatedInput"}
+          and dict(changed, prompt="Do the work.") == launch["tool_input"]
+          and changed.get("prompt") == ids.brief_line(child["agent"], root["agent"])
+          + "\n\nDo the work.")
+
+    kept = ids.mint(ledger, root["agent"], "claude-code")
+    own = dict(launch, tool_use_id="t2",
+               tool_input=dict(launch["tool_input"],
+                               prompt=ids.brief_line(kept, root["agent"]) + "\n\nWork."))
+    check("4 an unbound line in the prompt is kept",
+          answer(own) is None and rows() == 3 and ids.by_tool_use(records(), "t2") is None)
+
+    stale = dict(launch, tool_use_id="t2b",
+                 tool_input=dict(launch["tool_input"],
+                                 prompt=ids.brief_line(child["agent"], None) + "\n\nWork."))
+    ids.bind(ledger, child["agent"], "a-bound")
+    got = answer(stale)
+    fresh = ids.by_tool_use(records(), "t2b")
+    check("5 a line naming a bound agent is replaced",
+          fresh is not None and fresh["agent"] != child["agent"]
+          and got["hookSpecificOutput"]["updatedInput"]["prompt"]
+          == ids.brief_line(fresh["agent"], root["agent"]) + "\n\n"
+          + stale["tool_input"]["prompt"])
+
+    child3 = ids.by_tool_use(records(), "t2b")
+    meta("a3", toolUseId="t2b", agentType="junior-engineer", model="sonnet")
+    bash = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "session_id": "s1",
+            "agent_id": "a3", "agent_type": "junior-engineer", "model": "claude-sonnet-5-5",
+            "tool_input": {"command": "ls"}}
+    before = rows()
+    check("6 a subagent's first Bash call binds its handle",
+          answer(bash) is None and records()[child3["agent"]]["handle"] == "a3"
+          and records()[child3["agent"]]["model"] == "claude-sonnet-5-5"
+          and rows() == before + 1)
+    check("7 a later call writes nothing", answer(bash) is None and rows() == before + 1)
+
+    nested = dict(launch, agent_id="a3", agent_type="junior-engineer", tool_use_id="t4",
+                  tool_input=dict(launch["tool_input"], prompt="Inner."))
+    answer(nested)
+    grandchild = ids.by_tool_use(records(), "t4")
+    check("8 a subagent's Agent call names it the parent",
+          grandchild is not None and grandchild["parent"] == child3["agent"])
+
+    meta("a5", toolUseId="t-none")
+    first_record("a5", [{"type": "text", "text": ids.brief_line(kept, root["agent"])
+                         + "\n\nWork."}])
+    answer(dict(bash, agent_id="a5"))
+    check("9 the brief line in the transcript binds when the tool use ID matches nothing",
+          records()[kept]["handle"] == "a5")
+
+    meta("a6", toolUseId="t-unknown", parentAgentId="a3", agentType="Explore")
+    first_record("a6", "No line here.")
+    answer(dict(bash, agent_id="a6", agent_type="Explore", model="claude-haiku-5-5"))
+    late = ids.by_handle(records(), "a6")
+    check("10 an agent the ledger never saw gets a row under its parent",
+          late is not None and late["parent"] == child3["agent"]
+          and late["agent_type"] == "Explore" and late["model"] == "claude-haiku-5-5"
+          and late["tool_use_id"] == "t-unknown")
+
+    before = rows()
+    check("11 no meta file: nothing written",
+          answer(dict(bash, agent_id="a7")) is None and rows() == before
+          and ids.by_handle(records(), "a7") is None)
+
+    plain = {key: value for key, value in launch["tool_input"].items() if key != "model"}
+    answer(dict(launch, tool_use_id="t8", tool_input=plain))
+    done = {"hook_event_name": "PostToolUse", "tool_name": "Agent", "session_id": "s1",
+            "tool_use_id": "t8", "tool_input": plain,
+            "tool_response": {"status": "completed", "agentId": "a8",
+                              "resolvedModel": "claude-sonnet-5-5"}}
+    answer(done)
+    bound = ids.by_tool_use(records(), "t8")
+    before = rows()
+    answer(done)
+    check("12 PostToolUse binds the launched agent once",
+          bound["handle"] == "a8" and bound["model"] == "claude-sonnet-5-5"
+          and rows() == before)
+
+    before = rows()
+    check("13 opencode events are left alone",
+          answer(dict(bash, harness="opencode", session_id="ses_x")) is None
+          and answer(dict(launch, harness="opencode")) is None and rows() == before)
+
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        broken = agent_id_answer(dict(launch, transcript_path=transcript),
+                                 env={ids.LEDGER_ENV: tmp})
+    check("14 a ledger failure allows the call and prints one line",
+          broken is None and err.getvalue().count("\n") == 1
+          and err.getvalue().startswith("refuse-rule-breaks [agent-id]: "))
+    check("15 no agent_id script: nothing done",
+          load_agent_id(os.path.join(tmp, "missing")) is None
+          and agent_id_answer(launch, load=lambda: None, env=env) is None)
+
+    script = os.path.realpath(__file__)
+    hook_env = dict(os.environ, **env)
+
+    def hook(event):
+        done_ = subprocess.run([sys.executable, script], input=json.dumps(event),
+                               capture_output=True, text=True, env=hook_env, timeout=30)
+        return done_.returncode, done_.stdout, done_.stderr
+
+    code, out, err_ = hook(dict(start, session_id="s9", transcript_path=transcript))
+    check("16 the hook answers SessionStart",
+          code == 0 and err_ == ""
+          and json.loads(out)["hookSpecificOutput"]["hookEventName"] == "SessionStart")
+    code, out, err_ = hook(dict(launch, session_id="s9", tool_use_id="t9",
+                                transcript_path=transcript))
+    check("17 the hook answers an Agent call",
+          code == 0 and err_ == ""
+          and json.loads(out)["hookSpecificOutput"]["updatedInput"]["prompt"]
+          .endswith("\n\nDo the work."))
+    meta("a18", toolUseId="t9")
+    code, out, err_ = hook(dict(bash, agent_id="a18", session_id="s9",
+                                transcript_path=transcript,
+                                tool_input={"command": "git stash"}))
+    check("18 a Bash call still refuses, and binds its subagent",
+          code == 2 and out == "" and err_.startswith("refuse-rule-breaks [stash]: ")
+          and ids.by_tool_use(records(), "t9")["handle"] == "a18")
+
+    copy = os.path.join(tmp, "copy")
+    os.makedirs(copy)
+    shutil.copy(AGENT_ID_PATH, os.path.join(copy, "agent_id"))
+    check("19 loading script/agent_id writes no __pycache__",
+          load_agent_id(os.path.join(copy, "agent_id")) is not None
+          and os.listdir(copy) == ["agent_id"])
+
+    own20 = ids.mint(ledger, root["agent"], "claude-code")
+    answer({"hook_event_name": "PostToolUse", "tool_name": "Agent", "session_id": "s1",
+            "tool_use_id": "t20",
+            "tool_input": dict(plain, prompt=ids.brief_line(own20, root["agent"]) + "\n\nWork."),
+            "tool_response": {"status": "completed", "agentId": "a20"}})
+    check("20 PostToolUse binds an agent its prompt's line names",
+          records()[own20]["handle"] == "a20")
+
+    before = rows()
+    meta("a21", toolUseId="t-none")
+    answer(dict(bash, session_id="s21", agent_id=None))
+    answer(dict(bash, session_id="s21", agent_id="a21"))
+    check("21 a Bash call in a session the ledger does not know writes nothing",
+          rows() == before and ids.by_handle(records(), "session-s21") is None
+          and ids.by_handle(records(), "a21") is None)
+
+
 CASE_SECONDS = 0.5
 
 
@@ -1125,7 +1587,9 @@ def selftest():
                       file=sys.stderr)
                 failures += 1
     owner_run, owner_failures = owner_selftest()
-    total, failures = len(CASES) + owner_run, failures + owner_failures
+    ids_run, ids_failures = agent_id_selftest()
+    total = len(CASES) + owner_run + ids_run
+    failures += owner_failures + ids_failures
     if failures:
         print(f"refuse-rule-breaks --selftest: {failures} of {total} cases failed",
               file=sys.stderr)
@@ -1141,8 +1605,15 @@ def main():
         event = json.load(sys.stdin)
     except (ValueError, OSError):
         return
-    if not isinstance(event, dict) or event.get("tool_name") != "Bash":
+    if not isinstance(event, dict):
         return
+    name = event.get("hook_event_name", "PreToolUse")
+    if name != "PreToolUse" or event.get("tool_name") != "Bash":
+        answer = agent_id_answer(event)
+        if answer:
+            print(json.dumps(answer))
+        return
+    agent_id_answer(event)
     tool_input = event.get("tool_input")
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str) or not command:
