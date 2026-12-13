@@ -27,7 +27,7 @@ merge, and a stall reaches the agent who can clear it. You route; you do not fix
   takes it. Never write another agent's id onto the line.
 - On a watcher's event, read the pull request, take the one action the routing table gives, update
   its row, and start the watcher again when the pull request is still open.
-- On "sweep the board", run the sweep checklist, which starts with `script/stale_lanes` (below).
+- On "sweep the board", run the sweep checklist, whose step 2 runs `script/stale_lanes` (below).
   Any row without a mover gets one in the same turn.
 - Launch a `junior-engineer` for a cause the routing table calls mechanical, and resume the owning
   `senior-engineer` (or start one) for every other cause, with a brief that links the pull request
@@ -52,9 +52,9 @@ the exact rules.
 A pull request it lists has no mover until someone confirms its owner, whatever its row says. A
 listing is not evidence that the owner's run ended: the script cannot see a senior waiting on a
 review or a junior at work. When its `WAITING` names runs that have all finished and you
-launched the owner, resume it. Otherwise report the pull request to the maintainer, who knows
-which agents are live, and route it as the maintainer says. Never release an owner line on a
-listing alone. A parked pull request has its owner released when it is parked
+launched the owner in this session, resume it. Otherwise report the pull request to the
+maintainer, who knows which agents are live, and route it as the maintainer says. Never release
+an owner line on a listing alone. A parked pull request has its owner released when it is parked
 (`skills/queue/SKILL.md`, "The owner line").
 
 ## Hard limits

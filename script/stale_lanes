@@ -19,18 +19,19 @@ It prints one line per stalled pull request, the longest idle first (then by `<o
 
     <owner>/<repo>#<N> <owner string> idle <minutes>m[ waiting <reason>]
 
-`<reason>` is the text after `WAITING ` on the last line that states one (below) in the pull
-request's newest comment, else in its body; with neither, the ` waiting` part is left out.
+`<reason>` is the text after `WAITING ` on the last line that states one (below) in the newest of
+its last five comments that states one, else in its body; with neither, the ` waiting` part is
+left out.
 
 A line states a WAITING reason when, outside a fenced code block, it starts with `WAITING ` once its
 leading spaces and any leading `>`, `-` and `*` characters (and the spaces between them) are
 removed. The reason is the rest of the line, its runs of whitespace made single spaces, trimmed, and
 cut to 120 characters with `...` added when longer.
 
-Exit 0 when no pull request is stalled, 1 when any is, 2 on bad usage or when GitHub gives no
-answer (one line on stderr). `--selftest` runs the checks over the fixtures in
-`script/fixtures/stale_lanes/` with no network call and prints `stale_lanes selftest: <n> cases
-pass`, or one line per failing case on stderr and exits 1.
+Exit 0 when no pull request is stalled, 1 when any is, 2 on bad usage, when GitHub gives no answer,
+or when its answer has an unexpected shape (one line on stderr). `--selftest` runs the checks over
+the fixtures in `script/fixtures/stale_lanes/` with no network call and prints
+`stale_lanes selftest: <n> cases pass`, or one line per failing case on stderr and exits 1.
 
 Name: provisional, minted 2026-12-13 (UTC) by lane/stale-lanes (#64).
 
@@ -38,20 +39,21 @@ Name: provisional, minted 2026-12-13 (UTC) by lane/stale-lanes (#64).
 
 It shares one API budget with every agent and script on the account, so:
 
-1. It runs one GraphQL search, `is:pr is:open is:public archived:false org:nifeos org:partsfoundry`,
-   50 pull requests a page (about 2 points a page), through `gh api graphql`. It never runs `gh pr checks`,
-   whose gh 2.106.0 has no `--json`, nor `gh pr view --json`, which has no `mergeQueueEntry`.
+1. It runs one GraphQL search,
+   `is:pr is:open is:public archived:false org:nifeos org:partsfoundry`, 50 pull requests a page
+   (about 2 points a page), through `gh api graphql`. It never runs `gh pr checks`, whose gh
+   2.106.0 has no `--json`, nor `gh pr view --json`, which has no `mergeQueueEntry`.
 2. It does not poll and does not loop on a timer: it runs once and exits.
 3. It changes nothing.
 
-BUGS. A commit's `committedDate` is when it was made, not when it was pushed, so a commit made long
-before its push reads as old. A comment on the pull request is not activity: only the head commit
-and the body count, so a lane that talks only in comments reads as idle. A search returns at most
-1000 pull requests; past that, one line on stderr names the count and the rest are not read. Private repositories are left out on purpose (`is:public`), since a
-WAITING reason from one could carry machine-local text into the public ownership table; a lane
-there is swept by hand. Only
-the newest comment is read for a WAITING reason. An owner line anywhere but the body's first line is
-not read.
+BUGS. A commit's `committedDate` is when it was made, not when it was pushed, so a commit made
+long before its push reads as old. A comment on the pull request is not activity: only the head
+commit and the body count, so a lane that talks only in comments reads as idle. A search returns
+at most 1000 pull requests; past that, one line on stderr names the count and the rest are not
+read. Private repositories are left out on purpose (`is:public`), since a WAITING reason from one
+could carry machine-local text into the public ownership table; a lane there is swept by hand.
+Only the last five comments are read for a WAITING reason. An owner line anywhere but the body's
+first line is not read.
 """
 
 import contextlib
@@ -71,7 +73,7 @@ REASON_LIMIT = 120
 SEARCH_QUERY = '''query($q:String!,$after:String){search(query:$q,type:ISSUE,first:50,after:$after){issueCount pageInfo{hasNextPage endCursor}
 nodes{... on PullRequest{number isDraft createdAt lastEditedAt body repository{nameWithOwner}
 mergeQueueEntry{state}
-comments(last:1){nodes{body}}
+comments(last:5){nodes{body}}
 commits(last:1){nodes{commit{oid committedDate statusCheckRollup{contexts(first:1){checkRunCountsByState{state count} statusContextCountsByState{state count}}}}}}}}}}'''
 
 
@@ -149,7 +151,7 @@ def assess(node, now, minutes):
     A node is skipped when it carries no number, when its owner line names no owner or `none`, when
     it has a merge-queue entry, when it has no head commit, when a check on that head is running, or
     when the newer of the head commit and the body is under `minutes` old. The reason is the newest
-    comment's last WAITING reason, else the body's.
+    of the last five comments that states one, else the body's.
     """
     if not node.get('number'):
         return None
@@ -170,7 +172,11 @@ def assess(node, now, minutes):
     if idle < minutes:
         return None
     comments = (node.get('comments') or {}).get('nodes') or []
-    reason = waiting_reason(comments[-1].get('body') or '') if comments else None
+    reason = None
+    for comment in reversed(comments):
+        reason = waiting_reason(comment.get('body') or '')
+        if reason is not None:
+            break
     if reason is None:
         reason = waiting_reason(node.get('body') or '')
     target = f"{node['repository']['nameWithOwner']}#{node['number']}"
@@ -227,7 +233,10 @@ def live_fetch(after):
     cmd = ['gh', 'api', 'graphql', '-f', 'query=' + SEARCH_QUERY, '-f', 'q=' + search]
     if after is not None:
         cmd += ['-f', 'after=' + after]
-    out = subprocess.run(cmd, capture_output=True, text=True)
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True)
+    except OSError as error:
+        raise RuntimeError(str(error))
     if out.returncode != 0:
         raise RuntimeError(out.stderr.strip())
     try:
@@ -246,8 +255,9 @@ def main(argv):
 
     `--selftest` alone runs `selftest` and returns its value. Otherwise the only accepted
     arguments are none, or `--minutes N` with N a decimal integer of at least 1; anything else
-    prints the usage block to stderr. A `RuntimeError` from `collect` prints `GitHub gave no
-    answer` and returns 2. Each stalled tuple is printed by `format_line`.
+    prints the usage block to stderr. A `RuntimeError`, `KeyError`, `TypeError` or `ValueError` from
+    `collect` prints `GitHub gave no answer` and returns 2. Each stalled tuple is printed by
+    `format_line`.
     """
     if argv[1:] == ['--selftest']:
         return selftest()
@@ -262,7 +272,7 @@ def main(argv):
         return 2
     try:
         stalled = collect(live_fetch, datetime.datetime.now(datetime.timezone.utc), minutes)
-    except RuntimeError as error:
+    except (RuntimeError, KeyError, TypeError, ValueError) as error:
         print(f'stale_lanes: GitHub gave no answer: {error}', file=sys.stderr)
         return 2
     for item in stalled:
@@ -362,6 +372,11 @@ def selftest():
     check(10, 'body reason when the comment has none', assess(node(
         body=owner_line + '\nWAITING 1 on body\n',
         comments={'nodes': [{'body': 'Pushed.'}]}), now, 20), stalled(60, '1 on body'))
+    check(10, 'newest comment that states one', assess(node(
+        body=owner_line + '\nWAITING 1 on body\n',
+        comments={'nodes': [{'body': 'WAITING 2 on older'},
+                            {'body': 'Stalled: no activity.'}]}), now, 20),
+        stalled(60, '2 on older'))
     fixtures = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures', 'stale_lanes')
 
     def fixture_fetch(after):
@@ -385,6 +400,19 @@ def selftest():
         with contextlib.redirect_stderr(stderr):
             got = main(argv)
         check(12, ' '.join(argv[1:]), (got, bool(stderr.getvalue())), (2, True))
+
+    def malformed_fetch(after):
+        broken = node()
+        del broken['repository']
+        return {'search': {'issueCount': 1,
+                           'pageInfo': {'hasNextPage': False, 'endCursor': None},
+                           'nodes': [broken]}}
+    try:
+        collect(malformed_fetch, now, 20)
+        raised = False
+    except (RuntimeError, KeyError, TypeError, ValueError):
+        raised = True
+    check(13, 'a malformed node raises what main catches', raised, True)
 
     bad = 0
     for case, label, got, want in checks:

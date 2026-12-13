@@ -109,9 +109,10 @@ place each time a row changes, from a file kept outside every repository.
    --limit 200`.
 2. Run `script/stale_lanes` from a checkout of nifeos/agent_workflow. Each pull request it lists
    has no mover until someone confirms its owner, whatever its row says, and is routed in step 7:
-   resume the owner when you launched it and its `WAITING` names runs that have all finished;
-   otherwise report it to the maintainer. A listing alone never releases an owner line.
-3. Add a row for each one the table lacks.
+   resume the owner when you launched it in this session and its `WAITING` names runs that have
+   all finished; otherwise report it to the maintainer. A listing alone never releases an owner
+   line.
+3. Add a row for each pull request step 1 found that the table lacks.
 4. For each row, check that its mover still holds: the lane is alive, the queue entry exists with
    checks running or green, the blocker has its own mover, the parked item still waits on what it
    names. Check too that its owner is live, and release one that ended, as "The owner line" says.
