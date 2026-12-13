@@ -19,7 +19,7 @@ with `OPENCODE_CONFIG_DIR` at this repository's `opencode/`, which holds the mod
 The opencode binary is `$OPENCODE_BIN` when set, else `opencode` on `PATH`, else
 `~/.opencode/bin/opencode`; none found is exit 1 with `opencode_junior: opencode not found`.
 
-`start` runs, in the worktree, with stdin from /dev/null:
+`start` runs, in the worktree, with stdin from /dev/null and `PWD` set to the worktree:
 `opencode run --standalone --agent junior-engineer --format json --title <title> [--model <m>]
 <brief text>`. The title defaults to `junior <basename of worktree>`; with a title, opencode calls
 no title model. `--model` is passed only when given; the default is the agent's `model:`
@@ -76,7 +76,9 @@ BUGS. `opencode run` with stdin left open hangs at start with no output, so the 
 `opencode/opencode.json` pins it. `continue` does not check that the session belongs to that
 worktree beyond the export's directory. The last message is the last text event, so a junior that
 ends on a tool error reports its previous text. The brief or message is one command-line argument,
-so the operating system's limit on one argument bounds its size.
+so the operating system's limit on one argument bounds its size. opencode 2.2.0 takes the
+session's directory from `$PWD`, not from the working directory, so the launcher sets `PWD` to the
+worktree as well.
 """
 
 import contextlib
@@ -267,16 +269,17 @@ def find_binary():
     raise Failure('opencode not found')
 
 
-def opencode_env():
+def opencode_env(worktree):
     env = dict(os.environ)
     env['OPENCODE_CONFIG_DIR'] = CONFIG_DIR
+    env['PWD'] = os.path.abspath(worktree)
     return env
 
 
 def export_session(binary, session, cwd):
     """The `info` of the session's export, or None when export fails."""
     try:
-        r = subprocess.run([binary, 'session', 'export', session], cwd=cwd, env=opencode_env(),
+        r = subprocess.run([binary, 'session', 'export', session], cwd=cwd, env=opencode_env(cwd),
                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -298,7 +301,7 @@ def run_junior(binary, worktree, args, timeout):
     log, err = log_paths()
     command = [binary, 'run', '--standalone', '--agent', AGENT, '--format', 'json', *args]
     with open(log, 'wb') as out, open(err, 'wb') as errf:
-        proc = subprocess.Popen(command, cwd=worktree, env=opencode_env(),
+        proc = subprocess.Popen(command, cwd=worktree, env=opencode_env(worktree),
                                 stdin=subprocess.DEVNULL, stdout=out, stderr=errf,
                                 start_new_session=True)
         try:
@@ -563,6 +566,9 @@ def selftest():
         except Failure:
             got = 'refused'
         expect(f'parse refuses {argv}', got, 'refused')
+
+    expect('env PWD', opencode_env('/some/dir')['PWD'], '/some/dir')
+    expect('env PWD absolute', os.path.isabs(opencode_env('rel')['PWD']), True)
 
     if failures:
         for f in failures:
