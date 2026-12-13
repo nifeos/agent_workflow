@@ -83,7 +83,7 @@ action.
 | `behind` or `dirty` with a mechanical cause (main to merge in, a CHANGELOG conflict, a pin bump) | a `junior-engineer`, with a short specification in its brief |
 | `check-failed` on a real test, proof or design failure; `queue-unmergeable` or `ejected` with a cause in the code | resume the agent the owner line names with SendMessage, or start a `senior-engineer` when nobody owns it |
 | a draft | read its hold paragraph (`Held on`, `Blocked-by:`, `## What I need from you`); every item it waits on needs a mover. A reviewed draft is never held for demand: route it to finish and merge |
-| an architect fork, a credential, a bench session or a crates.io step | report to the maintainer and park it; never route these to a lane |
+| an architect fork, a credential, a bench session or a crates.io step | report to the maintainer and park it; never route these to a lane. A bench session runs under `bench-operator` (`agents/bench-operator.md`), with the architect at the desk |
 | `closed` | drop the row |
 | `merged` | drop the row; the merge cleanup goes to a `junior-engineer` |
 | `timeout` | not an event; start the watcher again |
