@@ -48,12 +48,13 @@ Each `<kind>` below is a word an agent can route on; the shepherd's routing tabl
 "Armed" means a merge-queue entry or a non-null `autoMergeRequest`. A queue entry alone counts,
 because GitHub clears `autoMergeRequest` when a pull request enters a merge queue.
 
-BUGS. A cancelled check is not an event, because a concurrency group cancels a superseded run on
-the same head as a matter of course; a required check cancelled for good shows up as `unarmed`
-or as a queue that never moves, not by name. A `behind` or `dirty` that GitHub reports while it
-recomputes after a push can fire once spuriously; the agent reads the pull request before it acts. An ejection between two polls that
-GitHub undoes within the same interval is not seen. The draft refusal is looked for in a check run's first five
-annotations; a refusal written after five others is not seen, and its run is reported as a failure.
+BUGS. A cancelled check is not an event, because a concurrency group cancels a superseded run on the
+same head as a matter of course; a required check cancelled for good shows up as `unarmed` or as a
+queue that never moves, not by name. A `behind` or `dirty` that GitHub reports while it recomputes
+after a push can fire once spuriously; the agent reads the pull request before it acts. An ejection
+between two polls that GitHub undoes within the same interval is not seen. The draft refusal is
+looked for in a check run's first five annotations; a refusal written after five others is not seen,
+and its run is reported as a failure.
 """
 
 import json
@@ -107,8 +108,7 @@ def read_pull_request(fetch):
         page = fetch(info['endCursor'])
         if page is None:
             return None
-        if page is not first:
-            contexts(first)['nodes'].extend((contexts(page) or {}).get('nodes') or [])
+        contexts(first)['nodes'].extend((contexts(page) or {}).get('nodes') or [])
 
 
 def snapshot(owner, name, number):
@@ -305,7 +305,8 @@ def selftest():
                 'annotations': {'nodes': [
                     {'title': '', 'message': 'Process completed with exit code 1.'},
                     {'title': DRAFT_REFUSAL,
-                     'message': 'This pull request is a draft. Mark it ready and its ready run lints it.'}]}}]
+                     'message': 'This pull request is a draft. '
+                                'Mark it ready and its ready run lints it.'}]}}]
     real = [dict(refusal[0], annotations={'nodes': [
         {'title': '', 'message': 'Process completed with exit code 1.'}]})]
     for label, nodes, draft, want in [
