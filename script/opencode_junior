@@ -65,7 +65,9 @@ are the session's totals so far: after `continue` they include every earlier tur
 one turn alone is the difference from the previous output. They come from `opencode session export
 <id>` (no `--standalone`; it reads the store a standalone run wrote); when export fails both read
 `unknown`. The last message is `part.text` of the last event of
-type `text`. The exit is opencode's, or 1 on timeout.
+type `text`. The exit is opencode's, or 1 on timeout. An error's message is folded onto one line,
+and blank lines of opencode's stderr are left out, so the first blank line of the summary starts
+the junior's last message.
 
 Both also write `<log base>.commands`, the commands file: one line for each shell command the
 junior ran, `<exit>\\t<command>`. `<exit>` is the exit code of the whole shell call, which is its
@@ -145,11 +147,12 @@ and a normal exit. `opencode session export` cuts its output short when stdout i
 2.2.0: at 256 KiB or a little more), so the launcher sends it to a file. The state file and the lock
 are local to the machine, so only a waiter on the junior's own host sees the junior end. A detached
 launcher killed with SIGKILL leaves its state reading running; `wait` finds the lock free and
-reports `launcher gone`, while an opencode it started may still run. A detached junior outlives its
-caller only when the caller runs without a process-namespace sandbox (Claude Code's Bash sandbox
-gives each call its own); in one, the launcher dies with the call and `wait` reports `launcher
-gone`. A `continue --detach` with `--model` records that model, and later detached `continue`s of
-the session run on it.
+reports `launcher gone`, while an opencode it started may still run. A `continue --detach` of that
+session then starts a second opencode beside it; check `ps` for the first before continuing. A
+detached junior outlives its caller only when the caller runs without a process-namespace sandbox
+(Claude Code's Bash sandbox gives each call its own); in one, the launcher dies with the call and
+`wait` reports `launcher gone`. A `continue --detach` with `--model` records that model, and later
+detached `continue`s of the session run on it.
 """
 
 import contextlib
@@ -305,7 +308,8 @@ def summary(events, code, log_path, info, err_path):
     session = next((e['sessionID'] for e in events
                     if isinstance(e.get('sessionID'), str) and e['sessionID']), None)
     if session is None:
-        lines = [f'exit {code}', f'log {log_path}', *tail(err_path)]
+        lines = [f'exit {code}', f'log {log_path}',
+                 *(line for line in tail(err_path) if line.strip())]
         return '\n'.join(lines) + '\n', 1
     commands = command_log(events)
     failed = sum(1 for entry in map(command_entry, events)
@@ -331,7 +335,8 @@ def summary(events, code, log_path, info, err_path):
             kind = 'error'
         if not isinstance(message, str):
             message = json.dumps(err, separators=(',', ':'))
-        lines.append(f'error {kind}: {message}')
+        lines.append(f'error {kind}: ' + ' '.join(
+            part.strip() for part in message.splitlines() if part.strip()))
     last = ''
     for e in events:
         part = e.get('part')
@@ -1327,6 +1332,20 @@ def selftest():
         expect('no session exit', code, 1)
         text, code = summary([], 0, '/l.jsonl', None, os.path.join(tmp, 'absent.err'))
         expect('no session, no err', (text, code), ('exit 0\nlog /l.jsonl\n', 1))
+
+        events = [{'type': 'step_start', 'sessionID': 'ses_f'},
+                  {'type': 'error', 'error': {'type': 'APIError',
+                                              'message': 'rate limited\n\nretrying'}},
+                  {'type': 'text', 'part': {'type': 'text', 'text': 'Outcome: done'}}]
+        text, code = summary(events, 0, '/l.jsonl', None, os.path.join(tmp, 'absent.err'))
+        expect('summary folds an error',
+               ('error APIError: rate limited retrying' in text.split('\n'),
+                outcome({'status': 'ended', 'exit': 0, 'summary': text})), (True, 'done'))
+        blank = os.path.join(tmp, 'blank.err')
+        with open(blank, 'w') as f:
+            f.write('a\n\n  \nb\n')
+        expect('no session drops blank stderr', summary([], 1, '/l.jsonl', None, blank)[0],
+               'exit 1\nlog /l.jsonl\na\nb\n')
 
         expect('export after noise', parse_export('note\n' + fixture('export.json'))['id'],
                'ses_fixture1')
