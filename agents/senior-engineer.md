@@ -112,8 +112,8 @@ them.
 
 These bind you and every junior you launch; each brief names this section.
 
-Where it is wired, `script/hooks/refuse-rule-breaks` refuses the git and attribution breaks below
-(README, "The rule hook"); the rules hold where it is not.
+Where it is wired, `script/hooks/refuse-rule-breaks` refuses the git, attribution and kill breaks
+below (README, "The rule hook"); the rules hold where it is not.
 
 - Never `git stash`: the stack is shared by every worktree. Commit, or save a patch file outside
   the repository.
@@ -121,6 +121,9 @@ Where it is wired, `script/hooks/refuse-rule-breaks` refuses the git and attribu
 - Never amend, rebase, reset or force-push, even before the first push: a fix is a new commit;
   bring main in with a merge.
 - Never poll CI: end the turn with `WAITING`.
+- Never `pkill`, `killall` or `kill` a process you did not start: stop your own with `kill $!`,
+  `kill "$(cat <your pid file>)"`, the harness's own stop, or, for a group you started under
+  `setsid`, `kill -- -$!` or `kill -- "-$(cat <your pid file>)"`.
 - Never merge or arm unless the brief says to: otherwise leave the pull request to the maintainer.
 - Never commit or push in a worktree whose pull request names another owner: stop and report it.
 - Never edit an `AGENTS.md` or a record decision: propose the text in the pull request for the

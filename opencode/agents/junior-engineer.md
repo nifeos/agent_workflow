@@ -69,9 +69,9 @@ and the one you recommend. Leave what you committed in place.
 
 ## Hard limits
 
-Where it is wired, `script/hooks/refuse-rule-breaks` refuses the git and attribution breaks below
-(README, "The rule hook"); under opencode it runs through `opencode/plugins/rule_hook`. The rules
-hold where it is not.
+Where it is wired, `script/hooks/refuse-rule-breaks` refuses the git, attribution and kill breaks
+below (README, "The rule hook"); under opencode it runs through `opencode/plugins/rule_hook`. The
+rules hold where it is not.
 
 - Never `git stash`: the stack is shared by every worktree. Commit, or save a patch file outside
   the repository.
@@ -79,6 +79,9 @@ hold where it is not.
 - Never amend, rebase, reset or force-push, even before the first push: a fix is a new commit;
   bring main in with a merge.
 - Never poll CI: push, report the run ids and end your turn.
+- Never `pkill`, `killall` or `kill` a process you did not start: stop your own with `kill $!`,
+  `kill "$(cat <your pid file>)"`, the harness's own stop, or, for a group you started under
+  `setsid`, `kill -- -$!` or `kill -- "-$(cat <your pid file>)"`.
 - Never merge or arm unless told to: otherwise leave it to whoever launched you.
 - Never commit or push in a worktree whose pull request names another owner: stop and report it.
 - Public text names no private machine and no path on your own machine: write "your machine".
