@@ -26,7 +26,8 @@ come from the `api-request-shape` record. Attachment records add their rendered 
 `agent_listing_delta` to `agents_listing`; `mcp_instructions_delta` to `mcp`; `instructions` split
 between `instructions` and `memory` in proportion to the length of its `AutoMem` files and of the
 rest; any other type to `other`. `brief` is the phase 1 user text; a phase 1 user record with
-`isMeta` adds to `other` (and to phase 1). Phase 2 user records are tool results and count nowhere.
+`isMeta` whose content starts with `<command-message>` is a skill the lane's definition preloads
+and adds to `preloaded_skills`, and any other one to `other` (both count in phase 1). Phase 2 user records are tool results and count nowhere.
 
 THE TOKEN METHOD. `ratio` is the measured start (the first assistant record's `input_tokens`,
 `cache_creation_input_tokens` and `cache_read_input_tokens`, a missing key counting 0) divided by
@@ -36,7 +37,8 @@ the characters of phase 1; each part's tokens are its characters in both phases 
 
 THE OUTPUT. One row per (model family, role) with at least `--min-agents` agents (default 5), then
 an `all` row per family over every kept agent of it: `model role agents`, then the medians of
-`total system tools deferred_tools skills agents_listing mcp instructions memory brief other` in
+`total system tools deferred_tools skills preloaded_skills agents_listing mcp instructions memory
+brief other` in
 thousands of tokens (one decimal), then of `tool_count skill_count skill_copies` as integers
 (rounded half up). A footer line gives the kept and skipped counts. `--json` prints one object
 `{since, until, kept, skipped, rows}` instead, with the numbers unrounded.
@@ -71,7 +73,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIXTURES = os.path.join(ROOT, 'script', 'fixtures', 'starting_context', 'projects')
-PARTS = ('system', 'tools', 'deferred_tools', 'skills', 'agents_listing', 'mcp', 'instructions',
+PARTS = ('system', 'tools', 'deferred_tools', 'skills', 'preloaded_skills', 'agents_listing', 'mcp', 'instructions',
          'memory', 'brief', 'other')
 COUNTS = ('tool_count', 'skill_count', 'skill_copies')
 COLUMNS = ('model', 'role', 'agents', 'total') + PARTS + COUNTS
@@ -180,7 +182,16 @@ def read_agent(path):
                     added[part or 'other'] = chars
             elif kind == 'user' and in_phase1:
                 n = text_length((r.get('message') or {}).get('content'))
-                added['other' if r.get('isMeta') else 'brief'] = n
+                content = (r.get('message') or {}).get('content')
+                if isinstance(content, list):
+                    content = ''.join(b['text'] for b in content
+                                      if isinstance(b, dict) and isinstance(b.get('text'), str))
+                if not r.get('isMeta'):
+                    added['brief'] = n
+                elif isinstance(content, str) and content.startswith('<command-message>'):
+                    added['preloaded_skills'] = n
+                else:
+                    added['other'] = n
             for k, v in added.items():
                 parts[k] += v
                 if in_phase1:
@@ -338,20 +349,21 @@ def selftest():
     # By hand: the top-level session has 1100 system + 100 tools + 800 brief = 2000 characters and
     # starts at 200 + 500 = 700 tokens, ratio 0.35; its tokens are 385, 35, 280, total 700.
     # Agent A has 1300 system + 200 tools + 700 brief + 700 skills + 1100 instructions (half
-    # memory) = 4000 characters and starts at 100 + 700 + 400 = 1200 tokens, ratio 0.3; with 400
-    # characters of agent listing in phase 2 its tokens are 390, 60, 210, 210, 165, 165, 120,
-    # total 4400 * 0.3 = 1320.
+    # memory) + 600 preloaded skill + 100 other meta = 4700 characters and starts at
+    # 100 + 700 + 610 = 1410 tokens, ratio 0.3; with 400 characters of agent listing in phase 2
+    # its tokens are 390, 60, 210, 210, 180 preloaded, 165, 165, 120, 30 other, total
+    # 5100 * 0.3 = 1530.
     header = list(COLUMNS)
     want = {
         ('opus', 'top-level'): ['opus', 'top-level', '1', '0.7', '0.4', '0.0', '0.0', '0.0', '0.0',
-                                '0.0', '0.0', '0.0', '0.3', '0.0', '2', '0', '0'],
+                                '0.0', '0.0', '0.0', '0.0', '0.3', '0.0', '2', '0', '0'],
         ('opus', 'all'): ['opus', 'all', '1', '0.7', '0.4', '0.0', '0.0', '0.0', '0.0', '0.0',
-                          '0.0', '0.0', '0.3', '0.0', '2', '0', '0'],
-        ('sonnet', 'junior-engineer'): ['sonnet', 'junior-engineer', '1', '1.3', '0.4', '0.1',
-                                        '0.0', '0.2', '0.1', '0.0', '0.2', '0.2', '0.2', '0.0',
-                                        '3', '3', '1'],
-        ('sonnet', 'all'): ['sonnet', 'all', '1', '1.3', '0.4', '0.1', '0.0', '0.2', '0.1', '0.0',
-                            '0.2', '0.2', '0.2', '0.0', '3', '3', '1'],
+                          '0.0', '0.0', '0.0', '0.3', '0.0', '2', '0', '0'],
+        ('sonnet', 'junior-engineer'): ['sonnet', 'junior-engineer', '1', '1.5', '0.4', '0.1',
+                                        '0.0', '0.2', '0.2', '0.1', '0.0', '0.2', '0.2', '0.2',
+                                        '0.0', '3', '3', '1'],
+        ('sonnet', 'all'): ['sonnet', 'all', '1', '1.5', '0.4', '0.1', '0.0', '0.2', '0.2', '0.1',
+                            '0.0', '0.2', '0.2', '0.2', '0.0', '3', '3', '1'],
     }
     order = [('opus', 'top-level'), ('opus', 'all'), ('sonnet', 'junior-engineer'),
              ('sonnet', 'all')]
