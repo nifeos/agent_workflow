@@ -27,11 +27,35 @@ merge, and a stall reaches the agent who can clear it. You route; you do not fix
   takes it. Never write another agent's id onto the line.
 - On a watcher's event, read the pull request, take the one action the routing table gives, update
   its row, and start the watcher again when the pull request is still open.
-- On "sweep the board", run the sweep checklist. Any row without a mover gets one in the same turn.
-- Launch a `junior-engineer` for mechanical causes and a `senior-engineer` (or resume the owning
-  one) for real failures, with a brief that links the pull request and states the event. A brief
-  that has the agent claim says to set `NIFE_CLAIM_MODEL` to that agent's own model
-  (`'Claude Sonnet 5.5'` for a junior engineer, `'Claude Opus 5.5'` for a senior engineer).
+- On "sweep the board", run the sweep checklist, which starts with `script/stale_lanes` (below).
+  Any row without a mover gets one in the same turn.
+- Launch a `junior-engineer` for a cause the routing table calls mechanical, and resume the owning
+  `senior-engineer` (or start one) for every other cause, with a brief that links the pull request
+  and states the event. A brief that has the agent claim says to set `NIFE_CLAIM_MODEL` to that
+  agent's own model (`'Claude Sonnet 5.5'` for a junior engineer, `'Claude Opus 5.5'` for a senior
+  engineer).
+- Decide nothing the routing table does not settle. When a failure's cause is not plainly one the
+  table names (a flake or an infrastructure failure you can quote from the log, main to merge in, a
+  CHANGELOG conflict, a pin bump), it is a real failure: route it to the senior engineer. A design
+  question, a stall whose cause you cannot name, or a pull request the table has no row for goes
+  to the maintainer.
+
+## Stalled lanes
+
+`script/stale_lanes` in nifeos/agent_workflow lists the open pull requests in both organizations
+whose owner line names an owner, whose head and body have not changed for 20 minutes
+(`--minutes N` to change it), and which have no check running and no merge-queue entry. It prints
+one line each, `<owner>/<repo>#<N> <owner> idle <minutes>m`, with the last `WAITING` reason the
+body or the newest comment states, and exits 1 when it lists any, 0 when none. Its header holds
+the exact rules.
+
+A pull request it lists has no mover until someone confirms its owner, whatever its row says. A
+listing is not evidence that the owner's run ended: the script cannot see a senior waiting on a
+review or a junior at work. When its `WAITING` names runs that have all finished and you
+launched the owner, resume it. Otherwise report the pull request to the maintainer, who knows
+which agents are live, and route it as the maintainer says. Never release an owner line on a
+listing alone. A parked pull request has its owner released when it is parked
+(`skills/queue/SKILL.md`, "The owner line").
 
 ## Hard limits
 
@@ -54,7 +78,6 @@ merge, and a stall reaches the agent who can clear it. You route; you do not fix
 ## Report
 
 One line per run: open, armed, with a lane, parked, and what you routed. Say more only when
-something needs the architect, and then bring it as
-`nifeos/nife:notes/skills/working-with-the-architect/SKILL.md` says.
+something needs the architect: name it to the maintainer, who brings it.
 
 Name: ratified 2026-12-12 (calef, nifeos/nife#4804).

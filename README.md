@@ -111,6 +111,18 @@ follow-ups and reverts.
 The cost is one GraphQL query per 25 pull requests, about 11 points each, and one search per day of
 the range.
 
+## Stalled lanes
+
+`script/stale_lanes` lists the open pull requests in nifeos and partsfoundry whose lane looks
+stalled: the owner line names an owner, neither the head commit nor the body has changed for 20
+minutes (`--minutes N`), no check is running on the head, and there is no merge-queue entry. It
+prints one line each, with the owner, the minutes idle and the last `WAITING` reason, and exits 1
+when it lists any. The shepherd's hourly sweep runs it (`skills/queue/SKILL.md`), and each pull
+request it lists has no mover until someone confirms its owner; a listing alone never releases an
+owner line. Private repositories are left out.
+
+It runs one GraphQL search, about 2 points per 50 pull requests, and changes nothing.
+
 ## Starting context
 
 Every agent starts with a good deal in context before it reads its brief (#40): the system prompt,

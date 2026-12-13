@@ -58,7 +58,8 @@ Rules:
   `git config --worktree lane.owner <owner>`.
 - **Hand off**: a lane that ends sets `none` with the time. The shepherd or the maintainer releases
   a lane whose owner has ended the same way, and the next agent takes it. Nobody writes another
-  agent's id onto the line.
+  agent's id onto the line. A pull request parked for the architect or the bench has its owner set
+  to `none`, with the time, when it is parked.
 - **Juniors** work under the senior's ownership: they read the line, confirm it names the owner
   their brief gives, and never rewrite it or set `lane.owner`.
 - The ownership table's owner column copies the line.
@@ -106,12 +107,16 @@ place each time a row changes, from a file kept outside every repository.
 
 1. List every open pull request: `gh search prs --owner nifeos --owner partsfoundry --state open
    --limit 200`.
-2. Add a row for each one the table lacks.
-3. For each row, check that its mover still holds: the lane is alive, the queue entry exists with
+2. Run `script/stale_lanes` from a checkout of nifeos/agent_workflow. Each pull request it lists
+   has no mover until someone confirms its owner, whatever its row says, and is routed in step 7:
+   resume the owner when you launched it and its `WAITING` names runs that have all finished;
+   otherwise report it to the maintainer. A listing alone never releases an owner line.
+3. Add a row for each one the table lacks.
+4. For each row, check that its mover still holds: the lane is alive, the queue entry exists with
    checks running or green, the blocker has its own mover, the parked item still waits on what it
    names. Check too that its owner is live, and release one that ended, as "The owner line" says.
-4. For each draft, read its hold paragraph and check every item it waits on.
-5. Open `weekly-failure` issues in both organizations each need a lane.
-6. Any row without a mover gets one in the same turn, by the routing table. Nothing waits for the
-   next sweep.
-7. Write the table back and report one line: open, armed, with a lane, parked, and what moved.
+5. For each draft, read its hold paragraph and check every item it waits on.
+6. Open `weekly-failure` issues in both organizations each need a lane.
+7. Any row without a mover gets one in the same turn, by the routing table. A pull request
+   `script/stale_lanes` listed is such a row. Nothing waits for the next sweep.
+8. Write the table back and report one line: open, armed, with a lane, parked, and what moved.
