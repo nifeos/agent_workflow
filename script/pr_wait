@@ -37,7 +37,7 @@ Each `<kind>` below is a word an agent can route on; the shepherd's routing tabl
 | `closed` | the pull request closed without merging |
 | `behind` | `mergeStateStatus` is BEHIND: main moved and the branch must take it in |
 | `dirty` | `mergeStateStatus` is DIRTY: a conflict with its base |
-| `check-failed` | the newest run of a check on the head failed, timed out or needs action (drafts excluded, since nife's lint fails a draft on purpose; an older run's failure is ignored once a newer run of that check exists or is queued) |
+| `check-failed` | the newest run of a check on the head failed, timed out or needs action (drafts excluded, since nife's lint fails a draft on purpose, and so is that refusal, "draft: lint not run", once the pull request is ready; an older run's failure is ignored once a newer run of that check exists or is queued) |
 | `queue-unmergeable` | its merge-queue entry reads UNMERGEABLE |
 | `ejected` | it was in the merge queue on an earlier poll, and now is neither queued nor merged |
 | `auto-merge-off` | it was armed on an earlier poll, and now is neither armed nor queued nor merged |
@@ -62,6 +62,7 @@ import sys
 import time
 
 MIN_INTERVAL = 300
+DRAFT_REFUSAL = 'draft: lint not run'
 FAILED_CONCLUSIONS = {'FAILURE', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'}
 FAILED_STATES = {'FAILURE', 'ERROR'}
 
@@ -69,7 +70,7 @@ QUERY = '''query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,n
 pullRequest(number:$n){state isDraft mergeStateStatus mergeCommit{oid}
 autoMergeRequest{enabledAt} mergeQueueEntry{state}
 commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename
-... on CheckRun{name status conclusion startedAt} ... on StatusContext{context state}}}}}}}}}}'''
+... on CheckRun{name status conclusion startedAt title summary} ... on StatusContext{context state}}}}}}}}}}'''
 
 
 def parse_target(text):
@@ -96,13 +97,18 @@ def snapshot(owner, name, number):
     return reduce_pr(pr)
 
 
-def failed_checks(nodes):
+def failed_checks(nodes, draft=False):
     """Names of the checks whose newest run failed.
 
     A name can have several runs on one head commit: a draft's run, then the ready run. Only the
     newest speaks for the check, so a failure left by an older run (nife's lint fails a draft on
     purpose) is not a failure once a newer run exists or is queued. A run that has not started has
     no `startedAt` and counts as the newest.
+
+    Until the ready run of a check reports, the draft's refusal is still the newest completed run.
+    On a pull request that is no longer a draft, a failed run whose title or summary is nife's
+    draft refusal is skipped, so the check is not reported and the watcher waits for its next run.
+    Every other failure stays visible.
     """
     newest = {}
     for c in nodes:
@@ -110,6 +116,8 @@ def failed_checks(nodes):
             name = c['name']
             failed = c.get('conclusion') in FAILED_CONCLUSIONS
             key = c.get('startedAt') or '9999'
+            if failed and not draft and DRAFT_REFUSAL in f"{c.get('title')} {c.get('summary')}":
+                continue
         elif c.get('__typename') == 'StatusContext':
             name = c['context']
             failed = c.get('state') in FAILED_STATES
@@ -134,7 +142,7 @@ def reduce_pr(pr):
         'merge_commit': (pr.get('mergeCommit') or {}).get('oid'),
         'armed': pr.get('autoMergeRequest') is not None,
         'queue': (pr.get('mergeQueueEntry') or {}).get('state'),
-        'failed': failed_checks(nodes),
+        'failed': failed_checks(nodes, pr['isDraft']),
     }
 
 
@@ -226,6 +234,8 @@ def selftest():
         ('draft lint failure, then a passing ready run', 'draft_failure_then_passing_run.json',
          None),
         ('real failure on the newest run', 'real_failure_on_newest_run.json', 'check-failed'),
+        ('stale draft refusal on a ready pull request', 'draft_refusal_on_ready_pull_request.json',
+         None),
     ]
     for label, name, want in fixture_cases:
         with open(os.path.join(fixtures, name)) as f:
@@ -235,9 +245,24 @@ def selftest():
         if got != want:
             print(f'pr_wait selftest: {label}: got {got!r}, want {want!r}', file=sys.stderr)
             bad += 1
+    refusal = [{'__typename': 'CheckRun', 'name': 'lint', 'conclusion': 'FAILURE',
+                'startedAt': '2026-12-13T10:00:00Z', 'title': DRAFT_REFUSAL, 'summary': ''}]
+    real = [dict(refusal[0], title='lint failed', summary='2 problems')]
+    for label, nodes, draft, want in [
+            ('draft refusal on a ready pull request is skipped', refusal, False, []),
+            ('draft refusal in the summary is skipped', [dict(refusal[0], title='x',
+                                                              summary=DRAFT_REFUSAL)], False, []),
+            ('draft refusal on a draft stays out as before', refusal, True, ['lint']),
+            ('a real lint failure stays visible', real, False, ['lint']),
+            ('a real failure after a draft refusal stays visible',
+             refusal + [dict(real[0], startedAt='2026-12-13T10:06:00Z')], False, ['lint'])]:
+        got = failed_checks(nodes, draft)
+        if got != want:
+            print(f'pr_wait selftest: {label}: got {got!r}, want {want!r}', file=sys.stderr)
+            bad += 1
     if bad:
         sys.exit(1)
-    print(f'pr_wait selftest: {len(cases) + 3 + len(fixture_cases)} cases pass')
+    print(f'pr_wait selftest: {len(cases) + 3 + 5 + len(fixture_cases)} cases pass')
 
 
 def main(argv):
