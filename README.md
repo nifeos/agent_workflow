@@ -28,12 +28,12 @@ that an agent sets `model`, and that no Markdown file holds a contraction or an 
 on every pull request, and a pull request merges only when it passes. `script/lint` also runs
 `script/hooks/refuse-rule-breaks --selftest`, `script/lane_measures --selftest`,
 `script/starting_context --selftest`, `script/opencode_junior --selftest`,
-`script/opencode_junior check` and `script/agent_id --selftest`. CI also runs
-`script/opencode_junior --selftest` on macOS, where a detached junior's double fork, `setsid` and
-lock must behave as on Linux. `script/stranger_run --selftest` checks the stranger runner's
-verdicts without starting a container. A pull request merges with a merge commit whose message is
-the pull request's title and body, so the specification at the top of the body lands in git
-history; every nifeos repository uses the same setting.
+`script/opencode_junior check`, `script/agent_id --selftest` and `script/senior_model --selftest`.
+CI also runs `script/opencode_junior --selftest` on macOS, where a detached junior's double fork,
+`setsid` and lock must behave as on Linux. `script/stranger_run --selftest` checks the stranger
+runner's verdicts without starting a container. A pull request merges with a merge commit whose
+message is the pull request's title and body, so the specification at the top of the body lands in
+git history; every nifeos repository uses the same setting.
 
 ## The rule hook
 
@@ -122,6 +122,25 @@ numbers, model families, role names and counts, never text read from a record.
 The maintainer runs it after a change to a definition, a skill or an instructions file, and with the
 weekly lane measures, to see drift. The format and the token method are at the top of
 `script/starting_context`.
+
+## Agent IDs
+
+An agent's ID is a UUIDv7, minted when the agent is launched (#44), so that it can name itself and
+be traced back to the session that started it. The launcher puts it in the first line of the
+agent's brief, `Agent: <uuid> · Parent: <parent uuid>`, with `none` as the parent of a top-level
+session.
+
+`script/agent_id` keeps a ledger of these IDs: one row per launch (the UUID, its parent, the
+harness, the model, the role, the host and the start time) and one row when the harness names the
+agent (its handle, the ID the harness itself uses to message it). The ledger is machine-local, in
+the user's state directory (`$XDG_STATE_HOME/agent_workflow/agents.jsonl`, which is
+`~/.local/state/agent_workflow/agents.jsonl` by default), and never in a repository. It holds no
+prompt, brief or path.
+
+`script/agent_id show <uuid or handle>` prints one agent: its row, how to send it a message, the
+chain of agents above it and the tree below it. A launcher with no hook to mint for it runs
+`script/agent_id new --parent <its own uuid> --line` and puts the printed line at the top of the
+brief. The commands and the ledger's format are at the top of `script/agent_id`.
 
 ## Stale pull requests
 
