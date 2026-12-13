@@ -46,10 +46,12 @@ request, review, issue or comment text. The `Co-Authored-By` trailer passes. A r
 rule, why, and what to do instead.
 
 The hook also refuses `git commit` and `git push` in a worktree whose open pull request names
-another owner (`skills/queue/SKILL.md`, "The owner line"). It reads the owner with one cached `gh`
-lookup per commit or push, allows when offline or when no pull request exists, and lets a
-`junior-engineer` work under its senior. `: lane-owner` prints nothing in a shell; the hook answers
-it with the agent's owner string.
+another owner (`skills/queue/SKILL.md`, "The owner line"), or, once this machine's ledger knows the
+caller, an owner that is not an agent's UUID in that ledger ("Agent IDs" below). It reads the owner
+with one cached `gh` lookup per commit or push, allows when offline or when no pull request exists,
+and lets a junior work under its senior: a `junior-engineer` whose ancestors in the ledger include
+the owner. `: lane-owner` prints nothing in a shell; the hook answers it with the agent's owner
+string.
 
 It matches only where a command can start, so a heredoc, an `echo` or a `grep` that mentions these
 words passes. Its header lists what it does not catch (`BUGS`).
@@ -194,6 +196,15 @@ top of its prompt, and the child's handle is bound once it runs. A launcher with
 it (an opencode junior's senior, or a machine where the hook is not wired) runs
 `script/agent_id new --parent <its own uuid> --line` and puts the printed line at the top of the
 brief; the hook keeps a line it finds there.
+
+An owner line names its agent by this UUID: `: lane-owner` answers with
+`<harness>@<host>/<uuid>` once the ledger knows the caller. Where it does not (the hook wired on
+Bash alone, which writes no rows), the answer names the agent's handle instead, and the owner check
+works by handle, letting any `junior-engineer` commit under it. Once the ledger knows the caller,
+a line that names a handle is refused, and its owner takes the line again with the UUID. Until
+`script/opencode_junior` mints a row for each junior (#79), an opencode junior has no ID, and once
+its senior's line names a UUID, the hook refuses its commits: wire `SessionStart` and the Agent
+tool after #79 merges.
 
 `script/agent_id show <uuid or handle>` prints one agent: its row, how to send it a message, the
 chain of agents above it and the tree below it. The commands and the ledger's format are at the top
