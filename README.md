@@ -25,10 +25,11 @@ skill links to them and never restates them.
 `script/lint` checks that each definition's frontmatter parses, that its `name` matches its file,
 that an agent sets `model`, and that no Markdown file holds a contraction or an em dash. CI runs it
 on every pull request, and a pull request merges only when it passes. `script/lint` also runs
-`script/hooks/refuse-rule-breaks --selftest`. `script/stranger_run --selftest` checks the stranger
-runner's verdicts without starting a container. A pull request merges with a merge commit whose
-message is the pull request's title and body, so the specification at the top of the body lands in
-git history; every nifeos repository uses the same setting.
+`script/hooks/refuse-rule-breaks --selftest` and `script/lane_measures --selftest`.
+`script/stranger_run --selftest` checks the stranger runner's verdicts without starting a container.
+A pull request merges with a merge commit whose message is the pull request's title and body, so the
+specification at the top of the body lands in git history; every nifeos repository uses the same
+setting.
 
 ## The rule hook
 
@@ -82,6 +83,21 @@ It prints the owner string inside a JSON object and exits 0.
 
 The prose in `agents/*.md` stays the rule, because the hook covers only machines where it is wired;
 force-push and branch deletion are also refused on the server by a ruleset.
+
+## Lane measures
+
+The senior engineer records each lane before its report (`agents/senior-engineer.md`, "Report"):
+the junior stops by cause, and each review's findings and how many were real.
+`script/lane_measures record` writes that as the `Lane measures:` line of the pull request body,
+beside the plan review and code review lines. The format is at the top of `script/lane_measures`.
+
+The maintainer runs `script/lane_measures summary` each week and brings its paragraph and table to
+the architect. It reads that line from each body, with what GitHub shows about the closed pull
+requests of nifeos and partsfoundry: pushes before green, failed runs, draft-to-merge time,
+follow-ups and reverts.
+
+The cost is one GraphQL query per 25 pull requests, about 11 points each, and one search per day of
+the range.
 
 ## License
 

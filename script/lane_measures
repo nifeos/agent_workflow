@@ -1,0 +1,652 @@
+#!/usr/bin/env python3
+"""Measure how lanes perform, from what GitHub shows and what only a lane knows.
+
+    script/lane_measures summary [--since YYYY-MM-DD] [--until YYYY-MM-DD]
+    script/lane_measures record <owner>/<repo>#<N> --junior-stops STOPS
+                         --plan-findings V --plan-real V --code-findings V --code-real V [--dry-run]
+    script/lane_measures check [FILE]
+    script/lane_measures --selftest
+
+`summary` reads the pull requests closed in nifeos and partsfoundry from `--since` to `--until`
+(both inclusive UTC dates; `--until` defaults to yesterday, `--since` to six days before it; a range
+over 31 days is refused), reads each one's `Lane measures:` line from its body, and prints one
+paragraph and a Markdown table of five rows (plan review, no plan review, lane without measures, not
+a lane, all). Per pull request it counts pushes before green, failed runs, draft-to-merge hours,
+follow-ups and reverts. The maintainer brings the output to the architect each week. A body whose
+line is malformed counts as having no measures, and one line on stderr names the pull request and
+the problem.
+
+`record` writes one lane's measures line into the body of the pull request it names. It reads the
+body, places the line (see the format below), and writes the body back with `gh pr edit`; recording
+again replaces the line. `--dry-run` validates the line and prints it without any network call.
+
+`check` reads a pull request body from `FILE`, or from stdin when `FILE` is absent or `-`, and uses
+no network. A valid line prints `lane_measures: clean: <line>`; no line, or a malformed one, prints
+one line per problem on stderr and exits 1. For example:
+`gh pr view <N> --json body --jq .body | script/lane_measures check`.
+
+`--selftest` runs `parse_measures`, `measures_of`, `place_measures`, `check` and the summary over
+recorded fixtures in `script/fixtures/lane_measures/`, with no network, and prints
+`lane_measures selftest: <n> cases pass`.
+
+Exit 0 on success. Exit 1 on bad usage or any failure, with one line per problem on stderr.
+
+THE FORMAT. The measures are one line of the pull request body:
+
+    Lane measures: junior_stops=<none|cause,...> plan_findings=<v> plan_real=<v> code_findings=<v> code_real=<v>
+
+with the fields in this order, separated by single spaces.
+
+- `<stops>` is `none`, or one cause per stop joined by commas, each one of `specification-gap`,
+  `wrong-code`, `environment`, `other`. A cause may repeat; order is free.
+- `<v>` is a decimal integer `0` or more, or `-` when that review was not required. A review's
+  `findings` and `real` are both `-` or both integers, and `real` is at most `findings`.
+- A line may sit in a body without a `**Lane:**` line; the summary groups the pull request by its
+  line all the same.
+- The values are totals over the pull request's whole life. A lane resumed after it recorded
+  records again, and the new line replaces the old.
+- The line holds no machine-local fact: no machine name, no path, no address. It is public text.
+
+Where it is. The header run of a body is found thus: split the body into lines on `\n`, dropping
+one trailing `\r` from each line (bodies edited on github.com use `\r\n`); find the first line
+equal to `## Specification`; skip the blank lines after it; the header run is the consecutive
+non-blank lines from there. The measures line is the line of the header run that starts with
+`Lane measures: `. A `Lane measures: ` line anywhere else (a fenced example, a quote) is ignored. In
+a body made by the lane definitions the header run is the `Plan review:` and `Code review:` lines,
+so the measures line sits beside them. `record` replaces the header run's measures line, else
+inserts the line after its last `Plan review:` or `Code review:` line, else before its first line.
+
+Name: provisional, minted 2026-12-13 (UTC) by lane/lane-measures (#29).
+
+# THE API CONTRACT
+
+It shares one API budget with every agent and script on the account, so:
+
+1. `summary` runs one GraphQL query per page of 25 pull requests (about 11 points a page), and one
+   search per day of the range, because a search returns at most 1000 results and one day of work
+   (184 pull requests on 2026-12-12) stays under that. A day over 1000 is named on stderr.
+2. It does not poll and does not loop on a timer. It runs once and exits, and prints the queries it
+   ran and their cost on stderr.
+3. It changes nothing, except that `record` changes only the body of the pull request it names.
+
+BUGS. `record` reads and rewrites the whole body, so an edit made to the body between its read and
+its write is lost; run it when nobody else is editing the body. The record pull requests #34 and #36
+(2026-12-13), made before ruling B, count as `not a lane`. Only the newest 40 commits of a pull
+request, the first 50 check suites of each, and the newest 100 cross-references are read. A
+follow-up is any later pull request that mentions this one, a fix or not. Private repositories are
+left out. A revert made without a pull request is not seen. nife's lint fails a draft on purpose, so
+in nife every draft head is red: pushes before green counts draft pushes, and failed runs count the
+draft refusals. A re-run of a failed suite replaces it in place and is not counted again. Follow-ups
+and reverts count only those already made when the summary runs. The search returns at most 1000
+pull requests a day.
+"""
+
+import argparse
+import contextlib
+import datetime
+import difflib
+import io
+import json
+import os
+import re
+import statistics
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FIXTURES = os.path.join(ROOT, 'script', 'fixtures', 'lane_measures')
+MEASURES_PREFIX = 'Lane measures: '
+CAUSES = ('specification-gap', 'wrong-code', 'environment', 'other')
+FAILED_CONCLUSIONS = {'FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ACTION_REQUIRED'}
+ROWS = ('plan review', 'no plan review', 'lane, no measures', 'not a lane', 'all')
+HEADER = ('group', 'merged', 'closed', 'pushes before green', 'failed runs', 'draft to merge',
+          'follow-ups', 'reverts', 'junior stops', 'plan real/found', 'code real/found')
+MAX_DAYS = 31
+
+MEASURES_LINE = re.compile(r'Lane measures: junior_stops=(\S+) plan_findings=(\S+) plan_real=(\S+) '
+                           r'code_findings=(\S+) code_real=(\S+)')
+
+SEARCH_QUERY = '''query($q:String!,$after:String){
+ rateLimit{cost remaining}
+ search(query:$q,type:ISSUE,first:25,after:$after){issueCount pageInfo{hasNextPage endCursor}
+  nodes{... on PullRequest{repository{nameWithOwner} number title body state createdAt mergedAt closedAt
+   commits(last:40){nodes{commit{oid statusCheckRollup{state} checkSuites(first:50){nodes{conclusion}}}}}
+   timelineItems(itemTypes:[CROSS_REFERENCED_EVENT],last:100){nodes{... on CrossReferencedEvent{source{__typename ... on PullRequest{repository{nameWithOwner} number title createdAt}}}}}
+ }}}}'''
+
+BODY_QUERY = (
+    'query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name)'
+    '{pullRequest(number:$n){body}}}')
+
+
+def parse_target(text):
+    m = re.fullmatch(r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([0-9]+)', text)
+    if not m:
+        return None
+    return m.group(1), m.group(2), int(m.group(3))
+
+
+# ---- the measures line -----------------------------------------------------------------------
+
+def parse_measures(line):
+    """`(measures, problems)` for one line without its ending; `measures` is None on problems."""
+    m = MEASURES_LINE.fullmatch(line)
+    if not m:
+        return None, ['the line is not `Lane measures: junior_stops=<stops> plan_findings=<v> '
+                      'plan_real=<v> code_findings=<v> code_real=<v>` in that order']
+    stops, *reviews = m.groups()
+    problems = []
+    causes = [] if stops == 'none' else stops.split(',')
+    for cause in causes:
+        if cause not in CAUSES:
+            problems.append(f'unknown stop cause {cause!r}')
+    values = {}
+    for label, (found, real) in (('plan', reviews[0:2]), ('code', reviews[2:4])):
+        numbers = [re.fullmatch(r'[0-9]+', v) is not None for v in (found, real)]
+        if (found == '-') != (real == '-') or not all(
+                n or v == '-' for n, v in zip(numbers, (found, real))):
+            problems.append(f'{label} findings and real must both be `-` or both decimal integers')
+        elif found != '-' and int(real) > int(found):
+            problems.append(f'{label}_real {real} exceeds {label}_findings {found}')
+        values[label] = (None if found == '-' else int(found) if numbers[0] else None,
+                         None if real == '-' else int(real) if numbers[1] else None)
+    if problems:
+        return None, problems
+    return {'stops': causes,
+            'plan_findings': values['plan'][0], 'plan_real': values['plan'][1],
+            'code_findings': values['code'][0], 'code_real': values['code'][1]}, []
+
+
+def texts_of(body):
+    """The body's lines on `\\n`, each without one trailing `\\r`."""
+    return [t[:-1] if t.endswith('\r') else t for t in body.split('\n')]
+
+
+def header_run(lines):
+    """`(start, end)`, the half-open index range of the header run, or None.
+
+    The run is the consecutive non-blank lines after the first `## Specification` line and the
+    blank lines that follow it."""
+    try:
+        i = lines.index('## Specification')
+    except ValueError:
+        return None
+    start = i + 1
+    while start < len(lines) and lines[start].strip() == '':
+        start += 1
+    if start >= len(lines):
+        return None
+    end = start
+    while end < len(lines) and lines[end].strip() != '':
+        end += 1
+    return start, end
+
+
+def measures_of(body):
+    """`(measures, problems)` for the measures line in the body's header run."""
+    lines = texts_of(body)
+    run = header_run(lines)
+    if run is None:
+        return None, []
+    found = [l for l in lines[run[0]:run[1]] if l.startswith(MEASURES_PREFIX)]
+    if not found:
+        return None, []
+    if len(found) > 1:
+        return None, ['two Lane measures lines']
+    return parse_measures(found[0])
+
+
+def build_line(stops, plan_findings, plan_real, code_findings, code_real):
+    return (f'{MEASURES_PREFIX}junior_stops={stops} plan_findings={plan_findings} '
+            f'plan_real={plan_real} code_findings={code_findings} code_real={code_real}')
+
+
+def place_measures(body, line):
+    """`(new_body, problem)`: the body with `line` in its header run, every other byte as it was."""
+    parts = body.split('\n')
+    texts = texts_of(body)
+    run = header_run(texts)
+    if run is None:
+        return None, 'the body has no ## Specification section with a line under it'
+    start, end = run
+    own = [i for i in range(start, end) if texts[i].startswith(MEASURES_PREFIX)]
+    if len(own) > 1:
+        return None, 'two Lane measures lines'
+    if own:
+        i = own[0]
+        parts[i] = line + ('\r' if parts[i].endswith('\r') else '')
+        return '\n'.join(parts), None
+    reviews = [i for i in range(start, end)
+               if texts[i].startswith(('Plan review:', 'Code review:'))]
+    before = reviews[-1] if reviews else start - 1
+    parts.insert(before + 1, line + ('\r' if parts[before].endswith('\r') else ''))
+    return '\n'.join(parts), None
+
+
+# ---- the summary ------------------------------------------------------------------------------
+
+def parse_time(text):
+    return datetime.datetime.strptime(text, '%Y-%m-%dT%H:%M:%SZ')
+
+
+def measure(node):
+    """One pull request reduced to the numbers the table adds up."""
+    key = f'{node["repository"]["nameWithOwner"]}#{node["number"]}'
+    body = node.get('body') or ''
+    measures, problems = measures_of(body)
+    for problem in problems:
+        print(f'lane_measures: {key}: {problem}', file=sys.stderr)
+    commits = [c['commit'] for c in (node.get('commits') or {}).get('nodes') or []]
+    heads = [c for c in commits if c.get('statusCheckRollup')]
+    green = [i for i, c in enumerate(heads) if c['statusCheckRollup']['state'] == 'SUCCESS']
+    failed = sum(1 for c in commits for s in (c.get('checkSuites') or {}).get('nodes') or []
+                 if s.get('conclusion') in FAILED_CONCLUSIONS)
+    merged = node.get('mergedAt') is not None
+    hours = None
+    followups, reverts = 0, 0
+    if merged:
+        hours = (parse_time(node['mergedAt']) - parse_time(node['createdAt'])).total_seconds() / 3600
+        for item in (node.get('timelineItems') or {}).get('nodes') or []:
+            src = item.get('source') or {}
+            if src.get('__typename') != 'PullRequest':
+                continue
+            if f'{src["repository"]["nameWithOwner"]}#{src["number"]}' == key:
+                continue
+            if parse_time(src['createdAt']) <= parse_time(node['mergedAt']):
+                continue
+            if re.match(r'Revert\b', src['title']):
+                reverts += 1
+            else:
+                followups += 1
+    return {'key': key, 'lane': body.split('\n', 1)[0].startswith('**Lane:**'),
+            'measures': measures, 'merged': merged,
+            'closed': node.get('state') == 'CLOSED' and not merged,
+            'pushes': green[0] if green else None, 'failed': failed, 'hours': hours,
+            'followups': followups, 'reverts': reverts}
+
+
+def row_of(pr):
+    measures = pr['measures']
+    if measures and measures['plan_findings'] is not None:
+        return 'plan review'
+    if measures:
+        return 'no plan review'
+    return 'lane, no measures' if pr['lane'] else 'not a lane'
+
+
+def median(values, fmt):
+    return fmt.format(statistics.median(values)) if values else '-'
+
+
+def ratio(records, field):
+    have = [r for r in records if r[f'{field}_findings'] is not None]
+    if not have:
+        return '-'
+    return f'{sum(r[f"{field}_real"] for r in have)}/{sum(r[f"{field}_findings"] for r in have)}'
+
+
+def table_row(name, prs):
+    records = [p['measures'] for p in prs if p['measures']]
+    stops = str(sum(len(r['stops']) for r in records)) if records else '-'
+    return (name, str(sum(p['merged'] for p in prs)), str(sum(p['closed'] for p in prs)),
+            median([p['pushes'] for p in prs if p['pushes'] is not None], '{:g}'),
+            str(sum(p['failed'] for p in prs)),
+            median([p['hours'] for p in prs if p['hours'] is not None], '{:.1f} h'),
+            str(sum(p['followups'] for p in prs)), str(sum(p['reverts'] for p in prs)),
+            stops, ratio(records, 'plan'), ratio(records, 'code'))
+
+
+def fetch_pages(fetch, since, until):
+    """Every closed pull request of the range, a search a day, a query a page."""
+    nodes, queries, cost, remaining = [], 0, 0, None
+    day = since
+    while day <= until:
+        q = f'is:pr is:closed is:public org:nifeos org:partsfoundry closed:{day}..{day}'
+        after = None
+        while True:
+            data = fetch({'q': q, 'after': after})
+            queries += 1
+            cost += data['rateLimit']['cost']
+            remaining = data['rateLimit']['remaining']
+            search = data['search']
+            if after is None and search['issueCount'] > 1000:
+                print(f'lane_measures: {day} has {search["issueCount"]} pull requests; '
+                      'the search returns the first 1000', file=sys.stderr)
+            nodes += [n for n in search['nodes'] if n and 'number' in n]
+            if not search['pageInfo']['hasNextPage']:
+                break
+            after = search['pageInfo']['endCursor']
+        day += datetime.timedelta(days=1)
+    print(f'lane_measures: {queries} queries, cost {cost}, {remaining} remaining', file=sys.stderr)
+    return nodes
+
+
+def summarize(fetch, since, until):
+    """The summary text: a paragraph, a blank line, the table; ends with a newline."""
+    prs = [measure(n) for n in fetch_pages(fetch, since, until)]
+    lanes = [p for p in prs if p['lane'] or p['measures']]
+    recorded = [p['measures'] for p in prs if p['measures']]
+    causes = {c: sum(r['stops'].count(c) for r in recorded) for c in CAUSES}
+    reverted = sorted(p['key'] for p in prs if p['reverts'])
+    reverts = sum(p['reverts'] for p in prs)
+
+    def total(field):
+        return sum(r[field] for r in recorded if r[field] is not None)
+
+    paragraph = (
+        f'From {since} to {until} (UTC), {len(prs)} pull requests closed in nifeos and '
+        f'partsfoundry: {sum(p["merged"] for p in prs)} merged, {sum(p["closed"] for p in prs)} '
+        f'closed unmerged. Lanes: {len(lanes)}, of which {len(recorded)} have a Lane measures line. '
+        f'Junior stops: {sum(causes.values())} (specification gap {causes["specification-gap"]}, '
+        f'wrong code {causes["wrong-code"]}, environment {causes["environment"]}, '
+        f'other {causes["other"]}). Plan review findings: {total("plan_findings")}, real '
+        f'{total("plan_real")}. Code review findings: {total("code_findings")}, real '
+        f'{total("code_real")}. Follow-ups: {sum(p["followups"] for p in prs)}. '
+        f'Reverts: {reverts}' + (f' ({", ".join(reverted)})' if reverts else '') + '.')
+    rows = [table_row(name, [p for p in prs if name == 'all' or row_of(p) == name])
+            for name in ROWS]
+    table = ['| ' + ' | '.join(HEADER) + ' |', '|' + '---|' * len(HEADER)]
+    table += ['| ' + ' | '.join(r) + ' |' for r in rows]
+    return paragraph + '\n\n' + '\n'.join(table) + '\n'
+
+
+def live_fetch(variables):
+    cmd = ['gh', 'api', 'graphql', '-f', f'query={SEARCH_QUERY}', '-f', f'q={variables["q"]}']
+    if variables['after'] is not None:
+        cmd += ['-f', f'after={variables["after"]}']
+    out = subprocess.run(cmd, capture_output=True, text=True)
+    if out.returncode != 0:
+        raise RuntimeError(f'gh api graphql failed: {out.stderr.strip() or out.stdout.strip()}')
+    return json.loads(out.stdout)['data']
+
+
+# ---- record: the pull request body -----------------------------------------------------------
+
+def graphql(query, variables):
+    body = json.dumps({'query': query, 'variables': variables})
+    out = subprocess.run(['gh', 'api', 'graphql', '--input', '-'], input=body,
+                         capture_output=True, text=True)
+    if out.returncode != 0:
+        raise RuntimeError(out.stderr.strip() or out.stdout.strip())
+    reply = json.loads(out.stdout)
+    if reply.get('errors'):
+        raise RuntimeError(json.dumps(reply['errors']))
+    return reply['data']
+
+
+def record_body(owner, name, number, line):
+    """Place `line` in the body of the pull request; returns an exit code."""
+    target = f'{owner}/{name}#{number}'
+    try:
+        data = graphql(BODY_QUERY, {'owner': owner, 'name': name, 'n': number})
+    except (RuntimeError, ValueError) as err:
+        print(f'lane_measures: {target}: the lookup failed: {err}', file=sys.stderr)
+        return 1
+    pull_request = ((data or {}).get('repository') or {}).get('pullRequest')
+    if not pull_request:
+        print(f'lane_measures: {target} is not a pull request', file=sys.stderr)
+        return 1
+    body = pull_request.get('body') or ''
+    new_body, problem = place_measures(body, line)
+    if problem:
+        print(f'lane_measures: {target}: {problem}', file=sys.stderr)
+        return 1
+    if new_body == body:
+        print(f'lane_measures: {target} already holds this line')
+        return 0
+    out = subprocess.run(['gh', 'pr', 'edit', str(number), '--repo', f'{owner}/{name}',
+                          '--body-file', '-'], input=new_body.encode(), capture_output=True)
+    if out.returncode != 0:
+        print(f'lane_measures: gh pr edit failed: {out.stderr.decode().strip()}', file=sys.stderr)
+        return 1
+    print(f'recorded {target}: {line}')
+    return 0
+
+
+# ---- the command line -------------------------------------------------------------------------
+
+class Usage(Exception):
+    pass
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise Usage(message)
+
+
+def make_parser():
+    top = Parser(prog='script/lane_measures', add_help=False)
+    sub = top.add_subparsers(dest='command')
+    summary = sub.add_parser('summary', add_help=False)
+    summary.add_argument('--since')
+    summary.add_argument('--until')
+    record = sub.add_parser('record', add_help=False)
+    record.add_argument('target')
+    record.add_argument('--junior-stops', required=True)
+    record.add_argument('--plan-findings', required=True)
+    record.add_argument('--plan-real', required=True)
+    record.add_argument('--code-findings', required=True)
+    record.add_argument('--code-real', required=True)
+    record.add_argument('--dry-run', action='store_true')
+    check = sub.add_parser('check', add_help=False)
+    check.add_argument('file', nargs='?')
+    return top
+
+
+def parse_date(text):
+    if not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', text):
+        raise Usage(f'{text!r} is not a YYYY-MM-DD date')
+    try:
+        return datetime.date.fromisoformat(text)
+    except ValueError:
+        raise Usage(f'{text!r} is not a date')
+
+
+def run_summary(args):
+    until = (parse_date(args.until) if args.until
+             else datetime.datetime.now(datetime.timezone.utc).date() - datetime.timedelta(days=1))
+    since = parse_date(args.since) if args.since else until - datetime.timedelta(days=6)
+    if since > until:
+        raise Usage(f'--since {since} is after --until {until}')
+    if (until - since).days + 1 > MAX_DAYS:
+        raise Usage(f'the range is over {MAX_DAYS} days; the cost grows with the range')
+    try:
+        text = summarize(live_fetch, since, until)
+    except (RuntimeError, ValueError, KeyError) as err:
+        print(f'lane_measures: the summary failed: {err}', file=sys.stderr)
+        return 1
+    sys.stdout.write(text)
+    return 0
+
+
+def run_record(args):
+    target = parse_target(args.target)
+    if not target:
+        raise Usage(f'{args.target!r} is not <owner>/<repo>#<N>')
+    owner, name, number = target
+    line = build_line(args.junior_stops, args.plan_findings, args.plan_real,
+                      args.code_findings, args.code_real)
+    measures, problems = parse_measures(line)
+    if problems:
+        for p in problems:
+            print(f'lane_measures: {p}', file=sys.stderr)
+        return 1
+    if args.dry_run:
+        print(line)
+        return 0
+    return record_body(owner, name, number, line)
+
+
+def run_check(args):
+    from_stdin = args.file is None or args.file == '-'
+    try:
+        if from_stdin:
+            text = sys.stdin.buffer.read().decode()
+        else:
+            with open(args.file, 'rb') as f:
+                text = f.read().decode()
+    except (OSError, ValueError) as err:
+        print(f'lane_measures: cannot read {"stdin" if from_stdin else args.file}: {err}',
+              file=sys.stderr)
+        return 1
+    measures, problems = measures_of(text)
+    if problems:
+        for p in problems:
+            print(f'lane_measures: {p}', file=sys.stderr)
+        return 1
+    if measures is None:
+        print('lane_measures: no Lane measures line under ## Specification', file=sys.stderr)
+        return 1
+    lines = texts_of(text)
+    start, end = header_run(lines)
+    found = [l for l in lines[start:end] if l.startswith(MEASURES_PREFIX)]
+    print(f'lane_measures: clean: {found[0]}')
+    return 0
+
+
+def main(argv):
+    if argv[1:] == ['--selftest']:
+        return selftest()
+    try:
+        args = make_parser().parse_args(argv[1:])
+        if args.command == 'summary':
+            return run_summary(args)
+        if args.command == 'record':
+            return run_record(args)
+        if args.command == 'check':
+            return run_check(args)
+        raise Usage('a subcommand is needed')
+    except Usage as err:
+        print(f'lane_measures: {err}', file=sys.stderr)
+        print(__doc__.split('\n\n')[1], file=sys.stderr)
+        return 1
+
+
+# ---- the self-test ----------------------------------------------------------------------------
+
+EXAMPLE = ('Lane measures: junior_stops=specification-gap,environment plan_findings=3 '
+           'plan_real=2 code_findings=- code_real=-')
+
+
+def selftest():
+    failures = []
+    cases = 0
+
+    def expect(label, got, want):
+        nonlocal cases
+        cases += 1
+        if got != want:
+            failures.append(f'{label}: got {got!r}, want {want!r}')
+
+    ex = EXAMPLE
+    parse_cases = [
+        ('the example line', ex, 0),
+        ('all reviews -', ex.replace('plan_findings=3 plan_real=2', 'plan_findings=- plan_real=-'),
+         0),
+        ('junior_stops=none', ex.replace('specification-gap,environment', 'none'), 0),
+        ('plan_real above plan_findings', ex.replace('plan_real=2', 'plan_real=4'), 1),
+        ('plan_findings - with plan_real 3',
+         ex.replace('plan_findings=3 plan_real=2', 'plan_findings=- plan_real=3'), 1),
+        ('cause typo', ex.replace('environment', 'typo'), 1),
+        ('plan_real before plan_findings',
+         ex.replace('plan_findings=3 plan_real=2', 'plan_real=2 plan_findings=3'), 1),
+    ]
+    for label, text, want in parse_cases:
+        measures, problems = parse_measures(text)
+        expect(f'parse_measures: {label}', len(problems), want)
+        if want == 0:
+            expect(f'parse_measures: {label} gives measures', measures is not None, True)
+    expect('build_line', build_line('specification-gap,environment', '3', '2', '-', '-'), EXAMPLE)
+
+    spec = '## Specification\n\n'
+    of_cases = [
+        ('a line under the header', spec + 'Plan review: x.\n' + ex + '\n', True, 0),
+        ('with \\r\\n endings', (spec + 'Plan review: x.\n' + ex + '\n').replace('\n', '\r\n'),
+         True, 0),
+        ('no section', ex, False, 0),
+        ('after a blank line', spec + 'Plan review: x.\n\n' + ex + '\n', False, 0),
+        ('two lines', spec + 'Plan review: x.\n' + ex + '\n' + ex + '\n', False, 1),
+    ]
+    for label, body, found, bad in of_cases:
+        measures, problems = measures_of(body)
+        expect(f'measures_of: {label}', (measures is not None, len(problems)), (found, bad))
+
+    first = 'A\n\n## Specification\n\nPlan review: p.\nCode review: c.\n\nRest.\n'
+    first_want = ('A\n\n## Specification\n\nPlan review: p.\nCode review: c.\n' + ex
+                  + '\n\nRest.\n')
+    place_cases = [
+        ('after the review lines', first, first_want),
+        ('no final newline', spec + 'Plan review: p.\n\nRest.',
+         spec + 'Plan review: p.\n' + ex + '\n\nRest.'),
+        ('replaced in place', first_want.replace('junior_stops=specification-gap,environment',
+                                                 'junior_stops=none'), first_want),
+        ('with \\r\\n endings', first.replace('\n', '\r\n'), first_want.replace('\n', '\r\n')),
+        ('before the run when it has no review line', spec + 'Some text.\n',
+         spec + ex + '\nSome text.\n'),
+        ('mixed endings', '## Specification\r\n\r\nPlan review: p.\r\nRest\n\nMore.\n',
+         '## Specification\r\n\r\nPlan review: p.\r\n' + ex + '\r\nRest\n\nMore.\n'),
+    ]
+    for label, body, want in place_cases:
+        expect(f'place_measures: {label}', place_measures(body, ex), (want, None))
+    new_body, problem = place_measures('No section.\n', ex)
+    expect('place_measures: no section', (new_body, problem is not None), (None, True))
+
+    calls = []
+    served = {}
+
+    def fake(variables):
+        day = re.search(r'closed:(\S+)\.\.', variables['q']).group(1)
+        k = served.get(day, 0) + 1
+        want_after = None if k == 1 else served[day + ' cursor']
+        if variables['after'] != want_after:
+            raise AssertionError(f'{day} page {k}: after {variables["after"]!r}, '
+                                 f'want {want_after!r}')
+        served[day] = k
+        calls.append((day, k))
+        with open(os.path.join(FIXTURES, f'search_{day}_{k}.json')) as f:
+            data = json.load(f)
+        served[day + ' cursor'] = data['search']['pageInfo']['endCursor']
+        return data
+
+    err = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(err):
+            got = summarize(fake, datetime.date(2026, 12, 7), datetime.date(2026, 12, 8))
+    except (AssertionError, OSError, KeyError, ValueError) as e:
+        got = f'summarize raised {e!r}\n'
+    with open(os.path.join(FIXTURES, 'expected_summary.md')) as f:
+        want = f.read()
+    cases += 1
+    if got != want:
+        failures.append('summarize: the summary differs from expected_summary.md:\n' + ''.join(
+            difflib.unified_diff(want.splitlines(True), got.splitlines(True),
+                                 'expected_summary.md', 'got')))
+    expect('summarize: three queries', len(calls), 3)
+    warnings = [l for l in err.getvalue().split('\n')
+                if l.startswith('lane_measures: nifeos/record#30: ')]
+    expect('summarize: one warning for nifeos/record#30', len(warnings), 1)
+    with tempfile.TemporaryDirectory() as tmp:
+        for label, text, want in (('a good body', first_want, 0), ('no section', 'No section.\n', 1)):
+            path = os.path.join(tmp, 'body.md')
+            with open(path, 'w') as f:
+                f.write(text)
+            out, errors = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(errors):
+                code = main(['lane_measures', 'check', path])
+            expect(f'check: {label}', code, want)
+            if want == 0:
+                expect('check: clean line', out.getvalue(), f'lane_measures: clean: {EXAMPLE}\n')
+            else:
+                expect('check: no line on stderr', errors.getvalue(),
+                       'lane_measures: no Lane measures line under ## Specification\n')
+    if failures:
+        for f in failures:
+            print(f'lane_measures selftest: {f}', file=sys.stderr)
+        return 1
+    print(f'lane_measures selftest: {cases} cases pass')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

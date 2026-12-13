@@ -1,0 +1,167 @@
+{
+ "rateLimit": {
+  "cost": 11,
+  "remaining": 4000
+ },
+ "search": {
+  "issueCount": 3,
+  "pageInfo": {
+   "hasNextPage": true,
+   "endCursor": "c1"
+  },
+  "nodes": [
+   {
+    "repository": {
+     "nameWithOwner": "nifeos/nife"
+    },
+    "number": 100,
+    "title": "lane a",
+    "body": "**Lane:** `lane/a`\n\n## Specification\n\nPlan review: x; each finding answered.\nCode review: y; each finding answered.\nLane measures: junior_stops=specification-gap,environment plan_findings=3 plan_real=2 code_findings=1 code_real=1\n\nThe rest.\n",
+    "state": "MERGED",
+    "createdAt": "2026-12-06T10:00:00Z",
+    "mergedAt": "2026-12-07T12:00:00Z",
+    "closedAt": "2026-12-07T12:00:00Z",
+    "commits": {
+     "nodes": [
+      {
+       "commit": {
+        "oid": "0000000000000000000000000000000000000001",
+        "statusCheckRollup": {
+         "state": "FAILURE"
+        },
+        "checkSuites": {
+         "nodes": [
+          {
+           "conclusion": "FAILURE"
+          },
+          {
+           "conclusion": "SUCCESS"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "0000000000000000000000000000000000000002",
+        "statusCheckRollup": null,
+        "checkSuites": {
+         "nodes": []
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "0000000000000000000000000000000000000003",
+        "statusCheckRollup": {
+         "state": "FAILURE"
+        },
+        "checkSuites": {
+         "nodes": [
+          {
+           "conclusion": "TIMED_OUT"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "commit": {
+        "oid": "0000000000000000000000000000000000000004",
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        },
+        "checkSuites": {
+         "nodes": [
+          {
+           "conclusion": "SUCCESS"
+          },
+          {
+           "conclusion": null
+          }
+         ]
+        }
+       }
+      }
+     ]
+    },
+    "timelineItems": {
+     "nodes": [
+      {
+       "source": {
+        "__typename": "PullRequest",
+        "repository": {
+         "nameWithOwner": "nifeos/nife"
+        },
+        "number": 101,
+        "title": "Fix the thing from #100",
+        "createdAt": "2026-12-08T09:00:00Z"
+       }
+      },
+      {
+       "source": {
+        "__typename": "PullRequest",
+        "repository": {
+         "nameWithOwner": "nifeos/nife"
+        },
+        "number": 102,
+        "title": "Revert \"lane a\"",
+        "createdAt": "2026-12-09T00:00:00Z"
+       }
+      },
+      {
+       "source": {
+        "__typename": "PullRequest",
+        "repository": {
+         "nameWithOwner": "nifeos/nife"
+        },
+        "number": 99,
+        "title": "Earlier",
+        "createdAt": "2026-12-06T09:00:00Z"
+       }
+      },
+      {
+       "source": {
+        "__typename": "Issue"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "repository": {
+     "nameWithOwner": "nifeos/basalt"
+    },
+    "number": 7,
+    "title": "Bump the nife pin",
+    "body": "Bumps the nife pin.",
+    "state": "MERGED",
+    "createdAt": "2026-12-07T01:00:00Z",
+    "mergedAt": "2026-12-07T03:00:00Z",
+    "closedAt": "2026-12-07T03:00:00Z",
+    "commits": {
+     "nodes": [
+      {
+       "commit": {
+        "oid": "0000000000000000000000000000000000000005",
+        "statusCheckRollup": {
+         "state": "SUCCESS"
+        },
+        "checkSuites": {
+         "nodes": [
+          {
+           "conclusion": "SUCCESS"
+          }
+         ]
+        }
+       }
+      }
+     ]
+    },
+    "timelineItems": {
+     "nodes": []
+    }
+   }
+  ]
+ }
+}
