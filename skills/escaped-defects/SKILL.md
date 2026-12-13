@@ -1,0 +1,98 @@
+---
+name: escaped-defects
+description: >-
+  How a bug found in merged code is filed and traced in the nifeos and partsfoundry organizations:
+  the escaped-defect label, the Severity line and the one rubric every reporter uses, the Origin
+  line that names the pull request that introduced the bug and that lane's senior model, the fix
+  lane that completes them, and the private advisory a security finding keeps. Load before filing
+  or fixing a bug in code that has already merged, and before reporting one found in review.
+---
+
+# Escaped defects
+
+An escaped defect is a bug found in code that has already merged to a repository's default
+branch. Each one is traced to the pull request that let it through, so that the rate at which lanes
+let bugs escape can be counted for every kind of lane and every model. This holds in every nifeos
+and partsfoundry repository.
+
+## What counts
+
+- A bug: the code does what its documentation, its specification or a standard it implements says
+  it must not, or fails to do what they say it does.
+- In merged code: on the default branch, released or not.
+- Not an escaped defect: a finding on an open pull request's own diff; a limitation that the code's
+  `BUGS` section or documentation stated when it merged; a feature not yet built; a runner or
+  service outage with no cause in the code.
+
+## The issue
+
+The issue for an escaped defect, in the repository that owns the code, carries three things:
+
+1. The label `escaped-defect`.
+2. A `Severity:` line: `Severity: high`, `Severity: medium` or `Severity: low`, by the rubric below.
+3. An `Origin:` line naming the pull request that introduced the bug, its merge commit, and that
+   lane's senior model:
+   `Origin: <owner>/<repo>#<N> (merge <sha7>); senior: <model>`.
+
+The two lines open the body, `Severity:` first, each on its own line.
+
+## Severity
+
+One rubric for every reporter. When two levels fit, take the higher.
+
+- **high**: it loses or corrupts data; breaks a trust boundary or isolation; crashes or hangs the
+  kernel, a service, or a published crate's caller in ordinary use; or lets a test, proof or gate
+  pass on code that carries a high defect of the kind that check exists to catch.
+- **medium**: a wrong result or a failure that has a workaround or needs uncommon input; an error
+  where the call should succeed; a gate that passes on code it should refuse, where what it misses
+  is not high, or that fails on correct code; a script or an instruction that leads a lane into
+  wrong work.
+- **low**: no wrong result: a misleading message or document, a missing check that no caller
+  reaches today, or a loss of speed with no effect on correctness.
+
+A serious defect, in the senior-model trial (nifeos/agent_workflow#60), is a `high` one.
+
+## Finding the origin
+
+1. Find the lines that carry the bug, at the commit where it was found. For a missing check, take
+   the lines where the check belongs.
+2. `git blame -w -C -L <first>,<last> <commit> -- <file>` names the commit that wrote them. Read it
+   (`git show <sha>`) and confirm that it brought the wrong behavior in. A commit that only moved
+   or reformatted the lines is not the origin: blame again from its parent,
+   `git blame -w -C -L <first>,<last> <sha>^ -- <file>`.
+3. The pull request that carried that commit:
+   `gh api repos/<owner>/<repo>/commits/<sha>/pulls --jq '.[].number'`. Its merge commit:
+   `gh pr view <N> -R <owner>/<repo> --json mergeCommit --jq .mergeCommit.oid`.
+4. The senior model: the model that the `Co-Authored-By:` trailer of the pull request's claim
+   commit names. The claim commit is its first commit,
+   `gh pr view <N> -R <owner>/<repo> --json commits --jq '.commits[0].messageHeadline, .commits[0].messageBody'`,
+   when that headline begins `Claim ` or `claim:`. Write the model as the trailer names it, such
+   as `Claude Opus 5.5`. A pull request with no claim commit, a person's or a bot's, is
+   `senior: none`. A claim commit whose trailer names no model (`Claude Code` alone, or no
+   trailer) is `senior: unknown`; the maintainer may fill it in from the private trial log. A lane
+   a junior claimed for mechanical work names that junior's model.
+
+When the bug lies in how two pull requests meet, name the later one: its review was the one that
+could have seen both. When the bug came in with no pull request, write
+`Origin: <owner>/<repo>@<sha7> (no pull request); senior: none`. When blame cannot settle it,
+write `Origin: unknown (<why, in one clause>)`.
+
+## Who files, and who completes
+
+- Whoever finds the bug files the issue, with all three, in the repository that owns the code.
+- A junior engineer files nothing: it names the bug in its report, with the file, the line and the
+  evidence, and its senior engineer files it.
+- A pull request reviewer files nothing: its finding marks the defect pre-existing and proposes
+  the `Severity:` and `Origin:` lines, and the senior engineer who launched it files it.
+- A lane that fixes an escaped defect reads the issue first. When the label, the `Severity:` line
+  or the `Origin:` line is missing, it adds them before its first commit: the label with
+  `gh issue edit <N> --add-label escaped-defect`, the lines by editing the body from
+  `gh issue view <N> --json body --jq .body`. A fix with no issue opens one first. The fix's pull
+  request body says `Fixes <owner>/<repo>#<N>`.
+
+## Security findings
+
+A bug that breaks a trust boundary or is otherwise a vulnerability is never filed as a public
+issue, labeled or not. It goes through the repository's private security advisory, and its
+`Severity:` and `Origin:` lines go in the advisory's text. The maintainers count escaped defects
+from the advisories as well as from the label.

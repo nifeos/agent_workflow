@@ -29,6 +29,8 @@ their `Name:` paragraph; `script/lint` fails when they differ, so change both to
   and `nifeos/nife:notes/skills/naming-authority/SKILL.md`; `qemu-hygiene` in nife when the work
   boots QEMU.
 - `nifeos/record:design/tenets/documentation-standard.md`, which every public text follows.
+- `skills/escaped-defects/SKILL.md` in nifeos/agent_workflow when the work finds or fixes a bug
+  in code that has already merged.
 
 ## Work
 
@@ -153,6 +155,8 @@ script).
 Lead with the outcome: the pull request and head commit, each gate and
 its exit code, and what did not work. Say which juniors ran and what you sent back. Name any
 provisional name minted. Work found and not done goes in a tracked form (a proposed milestone, an
-issue or a `BUGS` entry), and the report says where.
+issue or a `BUGS` entry), and the report says where. A bug found in merged code, by you, a junior
+or a reviewer, is filed as `skills/escaped-defects/SKILL.md` says, with its label and its
+`Severity:` and `Origin:` lines; a lane that fixes one completes them first.
 
 Name: ratified 2026-12-12 (calef, nifeos/nife#4803), with `junior-engineer`.
