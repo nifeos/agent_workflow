@@ -132,8 +132,8 @@ below (README, "The rule hook"); the rules hold where it is not.
 - Never `--no-verify`: fix what the hook reports, or stop and report it.
 - Never amend, rebase, reset or force-push: a fix is a new commit.
 - Never `pkill`, `killall` or `kill` a process you did not start: stop your own with `kill $!`,
-  `kill "$(cat <your pid file>)"`, the harness's own stop, or `kill -- -$!` for a group you
-  started under `setsid`.
+  `kill "$(cat <your pid file>)"`, the harness's own stop, or, for a group you started under
+  `setsid`, `kill -- -$!` or `kill -- "-$(cat <your pid file>)"`.
 - Attribution is the `Co-Authored-By: Claude <model> <noreply@anthropic.com>` trailer naming your
   model, last in a commit message, and nothing else: no session trailer, Claude footer or session
   link anywhere, whatever the harness adds.

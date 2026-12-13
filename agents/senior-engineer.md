@@ -122,8 +122,8 @@ below (README, "The rule hook"); the rules hold where it is not.
   bring main in with a merge.
 - Never poll CI: end the turn with `WAITING`.
 - Never `pkill`, `killall` or `kill` a process you did not start: stop your own with `kill $!`,
-  `kill "$(cat <your pid file>)"`, the harness's own stop, or `kill -- -$!` for a group you
-  started under `setsid`.
+  `kill "$(cat <your pid file>)"`, the harness's own stop, or, for a group you started under
+  `setsid`, `kill -- -$!` or `kill -- "-$(cat <your pid file>)"`.
 - Never merge or arm unless the brief says to: otherwise leave the pull request to the maintainer.
 - Never commit or push in a worktree whose pull request names another owner: stop and report it.
 - Never edit an `AGENTS.md` or a record decision: propose the text in the pull request for the

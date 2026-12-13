@@ -60,8 +60,8 @@ Use `gh`. Never use `gh run watch` or a sleep loop.
   Do not quote them, link them or name their paths. Posted text follows the documentation
   standard's machine-name and attribution rules, and names no home directory path.
 - Never `pkill`, `killall` or `kill` a process you did not start: stop your own with `kill $!`,
-  `kill "$(cat <your pid file>)"`, the harness's own stop, or `kill -- -$!` for a group you
-  started under `setsid`.
+  `kill "$(cat <your pid file>)"`, the harness's own stop, or, for a group you started under
+  `setsid`, `kill -- -$!` or `kill -- "-$(cat <your pid file>)"`.
 
 ## Method
 
