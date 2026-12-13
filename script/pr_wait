@@ -21,7 +21,8 @@ watcher. It holds four promises, and an agent may rely on each:
 
 1. It polls no more often than once every 300 seconds. `--interval` below 300 is refused, because
    every agent and script on the account shares one API budget, and fast loops have spent it and
-   then reported their own rate-limit errors as failures.
+   then reported their own rate-limit errors as failures. A poll reads every page of the head's
+   checks, one request a page.
 2. It reads through GraphQL only, and reads merge-queue state as `mergeQueueEntry { state }`. It
    never runs `gh run watch` or `gh pr checks --watch`.
 3. It changes nothing: no re-run, no arm, no enqueue, no label. Acting is the agent's job.
@@ -67,10 +68,10 @@ DRAFT_REFUSAL = 'draft: lint not run'
 FAILED_CONCLUSIONS = {'FAILURE', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'}
 FAILED_STATES = {'FAILURE', 'ERROR'}
 
-QUERY = '''query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){
+QUERY = '''query($owner:String!,$name:String!,$n:Int!,$after:String){repository(owner:$owner,name:$name){
 pullRequest(number:$n){state isDraft mergeStateStatus mergeCommit{oid}
 autoMergeRequest{enabledAt} mergeQueueEntry{state}
-commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename
+commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{__typename
 ... on CheckRun{name status conclusion startedAt annotations(first:5){nodes{title message}}} ... on StatusContext{context state}}}}}}}}}}'''
 
 
@@ -81,18 +82,51 @@ def parse_target(text):
     return m.group(1), m.group(2), int(m.group(3))
 
 
+def read_pull_request(fetch):
+    """The `pullRequest` object with every check on the head, or None when a call gave no answer.
+
+    `fetch` takes a cursor (None for the first page) and returns one `pullRequest` object or None.
+    GraphQL gives at most 100 checks a page, and a head can carry more (nifeos/nife#4829 carried
+    116), so a check's newest run can sit past the first page.
+    """
+    def contexts(pr):
+        commits = (pr.get('commits') or {}).get('nodes') or []
+        if not commits:
+            return None
+        rollup = (commits[0].get('commit') or {}).get('statusCheckRollup')
+        return (rollup or {}).get('contexts')
+
+    first = fetch(None)
+    if first is None:
+        return None
+    page = first
+    while True:
+        info = (contexts(page) or {}).get('pageInfo') or {}
+        if not info.get('hasNextPage') or not info.get('endCursor'):
+            return first
+        page = fetch(info['endCursor'])
+        if page is None:
+            return None
+        if page is not first:
+            contexts(first)['nodes'].extend((contexts(page) or {}).get('nodes') or [])
+
+
 def snapshot(owner, name, number):
     """One poll, reduced to the fields `classify` reads; None when GitHub gave no answer."""
-    out = subprocess.run(
-        ['gh', 'api', 'graphql', '-F', f'owner={owner}', '-F', f'name={name}',
-         '-F', f'n={number}', '-f', f'query={QUERY}'],
-        capture_output=True, text=True)
-    if out.returncode != 0:
-        return None
-    try:
-        pr = json.loads(out.stdout)['data']['repository']['pullRequest']
-    except (ValueError, KeyError, TypeError):
-        return None
+    def fetch(after):
+        cmd = ['gh', 'api', 'graphql', '-F', f'owner={owner}', '-F', f'name={name}',
+               '-F', f'n={number}', '-f', f'query={QUERY}']
+        if after is not None:
+            cmd += ['-F', f'after={after}']
+        out = subprocess.run(cmd, capture_output=True, text=True)
+        if out.returncode != 0:
+            return None
+        try:
+            return json.loads(out.stdout)['data']['repository']['pullRequest']
+        except (ValueError, KeyError, TypeError):
+            return None
+
+    pr = read_pull_request(fetch)
     if pr is None:
         return None
     return reduce_pr(pr)
@@ -248,10 +282,19 @@ def selftest():
         ('real failure on the newest run', 'real_failure_on_newest_run.json', 'check-failed'),
         ('stale draft refusal on a ready pull request', 'draft_refusal_on_ready_pull_request.json',
          None),
+        ('checks past the first page', 'checks_past_first_page_1.json', None),
     ]
     for label, name, want in fixture_cases:
-        with open(os.path.join(fixtures, name)) as f:
-            s = reduce_pr(json.load(f)['data']['repository']['pullRequest'])
+        pages = {None: name}
+        if name == 'checks_past_first_page_1.json':
+            pages['MTAw'] = 'checks_past_first_page_2.json'
+
+        def fetch(after, pages=pages):
+            if after not in pages:
+                return None
+            with open(os.path.join(fixtures, pages[after])) as f:
+                return json.load(f)['data']['repository']['pullRequest']
+        s = reduce_pr(read_pull_request(fetch))
         outcome, _ = classify(s, {}, 0, 30)
         got = outcome[1] if outcome else None
         if got != want:

@@ -16,6 +16,10 @@
               "commit": {
                 "statusCheckRollup": {
                   "contexts": {
+                    "pageInfo": {
+                      "hasNextPage": false,
+                      "endCursor": "MQ"
+                    },
                     "nodes": [
                       {
                         "__typename": "CheckRun",
