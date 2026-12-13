@@ -29,14 +29,14 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/hooks/refuse-rule-breaks --selftest`, `script/lane_measures --selftest`,
 `script/starting_context --selftest`, `script/opencode_junior --selftest`,
 `script/opencode_junior check`, `script/agent_id --selftest`, `script/senior_model --selftest`,
-`script/stale_lanes --selftest` and `script/owner_state --selftest`.
-CI also runs `script/opencode_junior --selftest` and `script/owner_state --selftest` on macOS,
-where a detached junior's double fork, `setsid` and lock, and the `ps` output
-`script/owner_state` reads, must behave as on Linux.
-`script/stranger_run --selftest` checks the stranger runner's verdicts without starting a container.
-A pull request merges with a merge commit whose message is the pull request's title and body, so the
-specification at the top of the body lands in git history; every nifeos repository uses the same
-setting.
+`script/stale_lanes --selftest`, `script/trial_log --selftest` and `script/owner_state --selftest`.
+CI also runs `script/opencode_junior --selftest`, `script/trial_log --selftest` and
+`script/owner_state --selftest` on macOS, where a detached junior's double fork, `setsid` and lock
+must behave as on Linux, `fcntl.flock` must behave as it does there, and so must the `ps` output
+`script/owner_state` reads. `script/stranger_run --selftest` checks the stranger runner's verdicts
+without starting a container. A pull request merges with a merge commit whose message is the pull
+request's title and body, so the specification at the top of the body lands in git history; every
+nifeos repository uses the same setting.
 
 ## The rule hook
 
@@ -143,6 +143,16 @@ follow-ups and reverts.
 
 The cost is one GraphQL query per 25 pull requests, about 11 points each, and one search per day of
 the range.
+
+## The trial log
+
+Lanes in the senior-model trial, and their launcher, write the maintainers' private trial log only
+through `script/trial_log`: a lane adds its row with `append`, and the launcher fills the cost
+cells with `set`. Both take one advisory lock, on the sidecar file `<log>.lock`, so a row appended
+while `set` replaces the log is not lost. The log's path is passed as `--log <path>` or in
+`TRIAL_LOG`, and the repository never names it. The log is never committed (the maintainer commits
+it), and neither is the sidecar. The commands and every refusal are at the top of
+`script/trial_log`.
 
 ## Stalled lanes
 
