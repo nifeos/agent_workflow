@@ -407,12 +407,21 @@ def selftest():
         return {'search': {'issueCount': 1,
                            'pageInfo': {'hasNextPage': False, 'endCursor': None},
                            'nodes': [broken]}}
+    stderr = io.StringIO()
+    global live_fetch
+    saved = live_fetch
+    live_fetch = malformed_fetch
     try:
-        collect(malformed_fetch, now, 20)
-        raised = False
-    except (RuntimeError, KeyError, TypeError, ValueError):
-        raised = True
-    check(13, 'a malformed node raises what main catches', raised, True)
+        with contextlib.redirect_stderr(stderr):
+            got = main(['stale_lanes'])
+    except (RuntimeError, KeyError, TypeError, ValueError) as error:
+        got = f'raised {error!r}'
+    finally:
+        live_fetch = saved
+    lines = stderr.getvalue().splitlines()
+    check(13, 'a malformed node makes main exit 2',
+          (got, len(lines), bool(lines) and lines[0].startswith(
+              'stale_lanes: GitHub gave no answer')), (2, 1, True))
 
     bad = 0
     for case, label, got, want in checks:
