@@ -1,6 +1,7 @@
 session ses_fixture1
 exit 0
 log /cache/agent_workflow/opencode/run.jsonl
+commands /cache/agent_workflow/opencode/run.commands total=1 failed=0
 tokens input=15000 output=420 reasoning=310 cache_read=7808 cache_write=0
 cost 0.0012345
 

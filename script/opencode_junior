@@ -49,6 +49,7 @@ tree the same way, record `exit signal <NAME>` (for example `exit signal SIGTERM
     session <id>
     exit <opencode exit code, or timeout>
     log <the .jsonl path>
+    commands <the .commands path> total=<n> failed=<m>
     tokens input=<n> output=<n> reasoning=<n> cache_read=<n> cache_write=<n>
     cost <info.cost as opencode prints it>
     error <type>: <message>      (one per error event)
@@ -62,6 +63,14 @@ one turn alone is the difference from the previous output. They come from `openc
 <id>` (no `--standalone`; it reads the store a standalone run wrote); when export fails both read
 `unknown`. The last message is `part.text` of the last event of
 type `text`. The exit is opencode's, or 1 on timeout.
+
+Both also write `<log base>.commands`, the commands file: one line for each shell command the
+junior ran, `<exit>\\t<command>`. `<exit>` is the exit code of the whole shell call, which is its
+last command's, or `-` when opencode did not give one; a gate counts only from a line that runs it
+alone. In `<command>`, a backslash, a newline and a tab are written `\\\\`, `\\n` and `\\t`, and
+a command over 2000 characters is cut to 1997 and ends in `...`. The file holds no output. It is
+the gate log a senior reads instead of the junior's transcript. In the summary's `commands` line,
+`<n>` counts the lines and `<m>` the exit codes other than 0.
 
 `agent` writes `opencode/agents/junior-engineer.md` from `agents/junior-engineer.md`: the source's
 `description`, opencode's frontmatter (mode, model, an ordered permissions list whose first rule
@@ -80,7 +89,7 @@ is sent as text, not read as a flag.
 `--selftest` runs the summary over a recorded stream and export in
 `script/fixtures/opencode_junior/`, the summary of a stream with no session id and of one with
 `error` events, `agent` over a fixture source, and `check` on a stale agent and an unpinned
-configuration, `descendants` on a hand-written process table, and three runs
+configuration, `descendants` on a hand-written process table, the commands file, and three runs
 against `fake_opencode` (a timeout, a SIGTERM and an orphaned job) that must leave no grandchild
 alive, and prints `opencode_junior selftest: <n> cases pass`. No network and no real opencode.
 
@@ -98,7 +107,8 @@ session's directory from `$PWD`, not from the working directory, so the launcher
 worktree as well. The minted session id is random, not opencode's time-ordered form, so
 `opencode session list` does not order these sessions by start time. On macOS there is no
 subreaper, so a job that a command puts in the background and leaves survives a timeout, a signal
-and a normal exit.
+and a normal exit. `opencode session export` cuts its output short when stdout is a pipe (opencode
+2.2.0: at 256 KiB or a little more), so the launcher sends it to a file.
 """
 
 import contextlib
@@ -124,6 +134,7 @@ FIXTURES = os.path.join(ROOT, 'script', 'fixtures', 'opencode_junior')
 DEFAULT_MODEL = 'openrouter/deepseek/deepseek-v4.1-flash-1017'
 AGENT = 'junior-engineer'
 DEFAULT_TIMEOUT = 7200
+COMMAND_WIDTH = 2000
 
 GENERATED = ('<!-- Generated from agents/junior-engineer.md by script/opencode_junior agent. '
              'Edit that file, then run it again. -->')
@@ -248,7 +259,11 @@ def summary(events, code, log_path, info, err_path):
     if session is None:
         lines = [f'exit {code}', f'log {log_path}', *tail(err_path)]
         return '\n'.join(lines) + '\n', 1
-    lines = [f'session {session}', f'exit {code}', f'log {log_path}']
+    commands = command_log(events)
+    failed = sum(1 for entry in map(command_entry, events)
+                 if entry is not None and entry[0] not in ('0', '-'))
+    lines = [f'session {session}', f'exit {code}', f'log {log_path}',
+             f'commands {commands_path(log_path)} total={len(commands)} failed={failed}']
     tokens = info.get('tokens') if info else None
     cost = info.get('cost') if info else None
     try:
@@ -278,6 +293,51 @@ def summary(events, code, log_path, info, err_path):
     return text, exit_code
 
 
+def command_entry(event):
+    """`(exit, command)` for an event that ran a shell command, else None."""
+    if not isinstance(event, dict) or event.get('type') != 'tool_use':
+        return None
+    part = event.get('part')
+    if not isinstance(part, dict) or part.get('tool') != 'shell':
+        return None
+    state = part.get('state')
+    if not isinstance(state, dict):
+        return None
+    inputs = state.get('input')
+    command = inputs.get('command') if isinstance(inputs, dict) else None
+    if not isinstance(command, str):
+        return None
+    metadata = state.get('metadata')
+    metadata = metadata.get('metadata') if isinstance(metadata, dict) else None
+    exit_code = metadata.get('exit') if isinstance(metadata, dict) else None
+    if not isinstance(exit_code, int) or isinstance(exit_code, bool):
+        exit_code = '-'
+    else:
+        exit_code = str(exit_code)
+    return exit_code, command
+
+
+def command_log(events):
+    """One `<exit>\\t<command>` line for each shell command the junior ran, in order."""
+    lines = []
+    for entry in map(command_entry, events):
+        if entry is None:
+            continue
+        exit_code, command = entry
+        text = command.replace('\\', '\\\\').replace('\n', '\\n').replace('\t', '\\t')
+        if len(text) > COMMAND_WIDTH:
+            text = text[:COMMAND_WIDTH - 3] + '...'
+        lines.append(f'{exit_code}\t{text}')
+    return lines
+
+
+def commands_path(log_path):
+    """The commands file beside a run's log: `<log base>.commands`."""
+    if log_path.endswith('.jsonl'):
+        return log_path[:-len('.jsonl')] + '.commands'
+    return log_path + '.commands'
+
+
 # ---- running opencode --------------------------------------------------------------------------
 
 def find_binary():
@@ -303,13 +363,17 @@ def opencode_env(worktree):
 def export_session(binary, session, cwd):
     """The `info` of the session's export, or None when export fails."""
     try:
-        r = subprocess.run([binary, 'session', 'export', session], cwd=cwd, env=opencode_env(cwd),
-                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+        with tempfile.TemporaryFile(mode='w+', encoding='utf-8') as out:
+            r = subprocess.run([binary, 'session', 'export', session], cwd=cwd,
+                               env=opencode_env(cwd), stdin=subprocess.DEVNULL, stdout=out,
+                               stderr=subprocess.DEVNULL, timeout=120)
+            out.seek(0)
+            text = out.read()
     except (OSError, subprocess.SubprocessError):
         return None
     if r.returncode != 0:
         return None
-    return parse_export(r.stdout)
+    return parse_export(text)
 
 
 def log_paths():
@@ -437,6 +501,9 @@ def run_junior(binary, worktree, args, timeout):
             for sig, old in previous.items():
                 signal.signal(sig, old)
     events = read_events(log)
+    with open(commands_path(log), 'w', encoding='utf-8') as f:
+        for line in command_log(events):
+            f.write(line + '\n')
     session = next((e['sessionID'] for e in events
                     if isinstance(e.get('sessionID'), str) and e['sessionID']), None)
     info = export_session(binary, session, worktree) if session else None
@@ -620,6 +687,19 @@ def selftest_tree(expect):
         brief = os.path.join(tmp, 'brief.md')
         with open(brief, 'w') as f:
             f.write('do the thing')
+        previous = os.environ.get('FAKE_OPENCODE_EXPORT')
+        os.environ['FAKE_OPENCODE_EXPORT'] = '1'
+        try:
+            info = export_session(fake, 'ses_e', tmp)
+        finally:
+            if previous is None:
+                del os.environ['FAKE_OPENCODE_EXPORT']
+            else:
+                os.environ['FAKE_OPENCODE_EXPORT'] = previous
+        got = None
+        if isinstance(info, dict):
+            got = (info.get('cost'), info.get('tokens', {}).get('cache', {}).get('write'))
+        expect('export through a file', got, ('0.25', 5))
         env = dict(os.environ, OPENCODE_BIN=fake, XDG_CACHE_HOME=tmp)
         command = [os.path.abspath(__file__), 'start', tmp, brief]
         pids, launchers = [], []
@@ -711,7 +791,7 @@ def selftest():
         expect('summary timeout exit', code, 1)
         text, code = summary(events, 0, '/l.jsonl', None, err_path)
         expect('summary without export',
-               text.split('\n')[3:5], ['tokens unknown', 'cost unknown'])
+               text.split('\n')[4:6], ['tokens unknown', 'cost unknown'])
         expect('summary without export exit', code, 0)
 
         errors = stream('run_error.jsonl')
@@ -719,6 +799,39 @@ def selftest():
                              err_path)
         expect('error summary text', text, fixture('expected_error.txt'))
         expect('error summary exit', code, 1)
+
+        E = [
+            {'type': 'tool_use', 'part': {'tool': 'shell', 'state': {
+                'input': {'command': 'script/lint'},
+                'metadata': {'metadata': {'exit': 0}}}}},
+            {'type': 'tool_use', 'part': {'tool': 'shell', 'state': {
+                'input': {'command': "printf 'a\tb'\necho \\x"},
+                'metadata': {'metadata': {'exit': 1}}}}},
+            {'type': 'tool_use', 'part': {'tool': 'edit', 'state': {'input': {'command': 'no'}}}},
+            {'type': 'tool_use',
+             'part': {'tool': 'shell', 'state': {'input': {'command': 'git push'}}}},
+            {'type': 'tool_use', 'part': {'tool': 'shell', 'state': {
+                'input': {'command': 'true'}, 'metadata': {'metadata': {'exit': True}}}}},
+            {'type': 'tool_use', 'part': {'tool': 'shell', 'state': {'input': {}}}},
+            {'type': 'tool_use', 'part': 'shell'},
+            {'type': 'text',
+             'part': {'tool': 'shell', 'state': {'input': {'command': 'no'}}}},
+        ]
+        L = ['0\tscript/lint', "1\tprintf 'a\\tb'\\necho \\\\x", '-\tgit push', '-\ttrue']
+        expect('command log', command_log(E), L)
+        cut = [{'type': 'tool_use', 'part': {'tool': 'shell', 'state': {
+            'input': {'command': 'x' * (COMMAND_WIDTH + 1)}}}}]
+        expect('command log cut', command_log(cut),
+               ['-\t' + 'x' * (COMMAND_WIDTH - 3) + '...'])
+        whole = [{'type': 'tool_use', 'part': {'tool': 'shell', 'state': {
+            'input': {'command': 'x' * COMMAND_WIDTH}}}}]
+        expect('command log width', command_log(whole), ['-\t' + 'x' * COMMAND_WIDTH])
+        expect('commands path jsonl', commands_path('/c/a.jsonl'), '/c/a.commands')
+        expect('commands path other', commands_path('/c/a.log'), '/c/a.log.commands')
+        E = [{'type': 'step_start', 'sessionID': 'ses_c'}] + E
+        text, code = summary(E, 0, '/l.jsonl', None, err_path)
+        expect('summary failed count', text.split('\n')[3],
+               'commands /l.commands total=4 failed=1')
 
         text, code = summary([{'type': 'step_start'}], 1, '/l.jsonl', None, err_path)
         expect('no session text', text,
