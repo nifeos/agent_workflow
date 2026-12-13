@@ -19,9 +19,9 @@ A junior runs under opencode through `script/opencode_junior`, which reads `open
 definition there is generated from `junior-engineer.md`.
 
 In the senior-model trial (#60), whoever launches a new lane picks its senior's model with
-`script/senior_model <agent-uuid> <kind>`; excluded lanes stay on opus, and the script's help lists
-them. A bug found in merged code is filed and traced as `skills/escaped-defects/SKILL.md` says,
-whoever finds it.
+`script/senior_model <agent-uuid> <kind>`; excluded lanes stay on opus, and the documentation at
+the top of the script lists them. A bug found in merged code is filed and traced as
+`skills/escaped-defects/SKILL.md` says, whoever finds it.
 
 `stranger` is never launched as a subagent. A subagent inherits the session's instructions, memory
 and checkouts, and a stranger that knows them is not one. `script/stranger_run <owner>/<repo> --out

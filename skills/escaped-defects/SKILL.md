@@ -85,7 +85,8 @@ write `Origin: unknown (<why, in one clause>)`.
 - A pull request reviewer files nothing: its finding marks the defect pre-existing and proposes
   the `Severity:` and `Origin:` lines, and the senior engineer who launched it files it.
 - A lane that fixes an escaped defect reads the issue first. When the label, the `Severity:` line
-  or the `Origin:` line is missing, it adds them before its first commit: the label with
+  or the `Origin:` line is missing, or a line is not in the form above, it adds them or rewrites
+  the line in that form before its first commit: the label with
   `gh issue edit <N> --add-label escaped-defect`, the lines by editing the body from
   `gh issue view <N> --json body --jq .body`. A fix with no issue opens one first. The fix's pull
   request body says `Fixes <owner>/<repo>#<N>`.

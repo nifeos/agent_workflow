@@ -34,7 +34,7 @@ merge, and a stall reaches the agent who can clear it. You route; you do not fix
   (`'Claude Sonnet 5.5'` for a junior engineer, `'Claude Opus 5.5'` for a senior engineer).
 - A failure whose cause is a bug already merged on a default branch is an escaped defect: route it
   to a `senior-engineer`, whose brief says to find or file its issue as
-  `skills/escaped-defects/SKILL.md` in this repository says, before the fix.
+  `skills/escaped-defects/SKILL.md` in nifeos/agent_workflow says, before the fix.
 
 ## Hard limits
 
