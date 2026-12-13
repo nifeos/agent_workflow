@@ -27,9 +27,10 @@ Code names a subagent only after it starts:
 Reading the ledger skips every line that is not one of these rows, a truncated last line included.
 The first launch row for a UUID wins, and the first handle row for it sets its handle.
 
-THE PRIVACY RULE. The ledger is machine-local, under the user's state directory, created 0600 in a
-0700 directory. It never lives in a repository. A row holds only the keys above: no prompt, brief,
-description or path. Nothing from the ledger goes into public text except an agent's own UUID.
+THE PRIVACY RULE. The ledger is machine-local, under the user's state directory, created 0600, in a
+directory created 0700 when this script makes it. It never lives in a repository. A row holds only
+the keys above: no prompt, brief, description or path. Nothing from the ledger goes into public text
+except an agent's own UUID.
 
 THE FUNCTIONS (#46 imports them with `importlib.machinery.SourceFileLoader`, and #48 adds the
 commands):
@@ -70,9 +71,12 @@ Name: provisional, minted 2026-12-13 (UTC) by lane/agent-ids (#44). The ledger f
 AGENT_WORKFLOW_LEDGER are provisional too.
 """
 
+import contextlib
 import fcntl
+import io
 import json
 import os
+import pathlib
 import re
 import socket
 import sys
@@ -139,7 +143,9 @@ def read_rows(path):
 
 
 def append_row(path, row):
-    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    directory = os.path.dirname(path)
+    if directory:
+        os.makedirs(directory, mode=0o700, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
@@ -189,10 +195,14 @@ def _latest(matches):
 
 
 def by_handle(records, handle):
+    if handle is None:
+        return None
     return _latest([r for r in records.values() if r["handle"] == handle])
 
 
 def by_tool_use(records, tool_use_id):
+    if tool_use_id is None:
+        return None
     return _latest([r for r in records.values() if r["tool_use_id"] == tool_use_id])
 
 
@@ -200,7 +210,7 @@ def mint(path, parent, harness, handle=None, model=None, agent_type=None, tool_u
          host=None, now=None, new_id=uuid7):
     records = agents(read_rows(path))
     if parent is not None and parent not in records:
-        raise LedgerError("no agent " + str(parent) + " in " + path)
+        raise LedgerError("no agent " + str(parent) + " in " + str(path))
     if harness not in HARNESSES:
         raise LedgerError("harness " + repr(harness) + " is not one of claude-code, opencode")
     if handle is not None:
@@ -217,10 +227,12 @@ def mint(path, parent, harness, handle=None, model=None, agent_type=None, tool_u
 
 
 def bind(path, agent, handle, model=None, now=None):
+    if handle is None:
+        raise LedgerError("bind needs a handle")
     records = agents(read_rows(path))
     record = records.get(agent)
     if record is None:
-        raise LedgerError("no agent " + str(agent) + " in " + path)
+        raise LedgerError("no agent " + str(agent) + " in " + str(path))
     if record["handle"] is not None and record["handle"] != handle:
         raise LedgerError("agent " + agent + " is already bound to " + str(record["handle"]))
     other = by_handle(records, handle)
@@ -394,13 +406,38 @@ def selftest():
             append_row(skip, {"row": "launch", "agent": keep, "parent": None})
             check("24 agents skips bad ids", list(agents(read_rows(skip))) == [keep])
 
-            check("25 main usage", main(["--selftest-not"]) == 2 and main([]) == 2)
+            with contextlib.redirect_stderr(io.StringIO()):
+                usage_codes = (main(["--selftest-not"]), main([]))
+            check("25 main usage", usage_codes == (2, 2))
             check("26 uuid7 ms cut to 48 bits",
                   uuid7(2**48 + 3, bytes(10)) == uuid7(3, bytes(10)))
 
             append_row(p, {"row": "handle", "agent": child, "handle": "a9", "model": None,
                            "time": "2026-12-13T00:00:09Z"})
             check("27 first binding wins", agents(read_rows(p))[child]["handle"] == "a1")
+
+            check("28 none key matches nothing",
+                  by_tool_use(agents(read_rows(p)), None) is None
+                  and by_handle(agents(read_rows(p)), None) is None)
+
+            before = len(read_rows(p))
+            check("29 bind needs a handle",
+                  raises(bind, p, child2, None) and len(read_rows(p)) == before)
+
+            bare = os.path.join(tmp, "bare")
+            os.makedirs(bare)
+            saved = os.getcwd()
+            try:
+                os.chdir(bare)
+                row30 = {"row": "launch", "agent": uuid7(), "parent": None,
+                         "harness": "opencode"}
+                append_row("agents.jsonl", row30)
+                ok30 = read_rows("agents.jsonl") == [row30]
+            finally:
+                os.chdir(saved)
+            check("30 ledger path with no directory", ok30)
+
+            check("31 pathlib ledger", raises(mint, pathlib.Path(p), uuid7(), "claude-code"))
     except Exception as error:
         failures.append("selftest stopped early: " + type(error).__name__ + ": " + str(error))
 
