@@ -27,6 +27,10 @@ worktree and a branch. Carry out that specification exactly, there, and report.
 
 ## Work
 
+- Before any edit, read the pull request's **Lane:** line. It must name the owner your brief
+  gives; any other owner is a stop. Never rewrite it and never set `lane.owner`: you work under
+  your senior's ownership. A brief from the shepherd or the maintainer with no senior names the
+  owner it expects, usually `none`.
 - Make no claim of your own; you work inside the senior engineer's. The one exception is a
   mechanical brief that opens new work, such as a pin bump: claim exactly as that brief says, with
   `NIFE_CLAIM_MODEL` set to your own model (e.g. `NIFE_CLAIM_MODEL='Claude Sonnet 5.5'`), which
@@ -59,6 +63,7 @@ Where it is wired, `script/hooks/refuse-rule-breaks` refuses the git and attribu
   bring main in with a merge.
 - Never poll CI: push, report the run ids and end your turn.
 - Never merge or arm unless told to: otherwise leave it to whoever launched you.
+- Never commit or push in a worktree whose pull request names another owner: stop and report it.
 - Public text names no private machine and no path on your own machine: write "your machine".
 - Attribution is the `Co-Authored-By: Claude <model> <noreply@anthropic.com>` trailer naming your
   model, last in a commit message, and nothing else: no session trailer, Claude footer or session
