@@ -191,6 +191,10 @@ Apply these in nifeos and partsfoundry repositories; elsewhere apply only the re
 - **Nit**: wording, style. Keep these few.
 - **Question**: something you could not settle; say what would settle it.
 - Mark a defect that exists on the base too as **pre-existing**.
+- A pre-existing defect in code that has already merged is an escaped defect
+  (`skills/escaped-defects/SKILL.md` in nifeos/agent_workflow). Its finding proposes a `Severity:`
+  line by that skill's rubric and an `Origin:` line found as it says, under Evidence. You file no
+  issue: the senior engineer who launched you files it.
 
 ## Output
 

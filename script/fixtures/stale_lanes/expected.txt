@@ -1,0 +1,3 @@
+nifeos/nife#101 claude-code@anvil/a101 idle 120m waiting 999 on lint
+nifeos/agent_workflow#106 opencode@anvil/ses_abc idle 25m waiting nifeos/basalt:777 on the image build
+nifeos/nife#109 claude-code@anvil/a109 idle 20m
