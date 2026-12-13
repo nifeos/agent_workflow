@@ -87,7 +87,8 @@ def check_prose(path, text):
     problems = []
     for n, line in enumerate(prose(text).split("\n"), 1):
         if EM_DASH in line:
-            problems.append(f"{path}:{n}: an em dash; use a comma, period, semicolon or parentheses")
+            problems.append(
+                f"{path}:{n}: an em dash; use a comma, period, semicolon or parentheses")
         for m in CONTRACTION.finditer(line):
             if m.group(0).lower() not in SKIP_WORDS:
                 problems.append(f"{path}:{n}: contraction {m.group(0)!r}; spell it out")

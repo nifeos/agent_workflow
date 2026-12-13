@@ -126,8 +126,10 @@ RULES = {
     "attribution": (
         "a commit message, pull request, review, issue or comment carries no `Claude-Session:` "
         "trailer, no \"Generated with Claude Code\" footer and no `claude.ai/code/session_` link",
-        "attribution is the `Co-Authored-By: Claude <model> <noreply@anthropic.com>` trailer alone "
-        "(ruled 2026-12-12); the footer and the link point at a private session",
+        "attribution is the `Co-Authored-By` trailer naming the model that wrote the commit alone "
+        "(`Co-Authored-By: Claude <model> <noreply@anthropic.com>`, or under opencode "
+        "`Co-Authored-By: DeepSeek V4.1 Flash <noreply@deepseek.com>`) (ruled 2026-12-12); the "
+        "footer and the link point at a private session",
         "delete those lines; keep the `Co-Authored-By` trailer as the last line of a commit "
         "message, and nothing on a pull request, review, issue or comment"),
 }
