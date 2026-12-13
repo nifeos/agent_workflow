@@ -40,7 +40,7 @@ an `all` row per family over every kept agent of it: `model role agents`, then t
 `total system tools deferred_tools skills preloaded_skills agents_listing mcp instructions memory
 brief other` in
 thousands of tokens (one decimal), then of `tool_count skill_count skill_copies` as integers
-(rounded half up). A footer line gives the kept and skipped counts. `--json` prints one object
+(rounded half up in the table; `--json` keeps the median itself, so 2.5 stays 2.5). A footer line gives the kept and skipped counts. `--json` prints one object
 `{since, until, kept, skipped, rows}` instead, with the numbers unrounded.
 
 THE PRIVACY RULE. It prints numbers, model families, role names and counts. It never prints any text
@@ -57,7 +57,8 @@ full. A timestamp that does not parse as an ISO 8601 date makes the agent skippe
 `api-request-shape` record counts. The tokens are the same ratio for every part, so a part that
 tokenizes denser than the rest is misreported.
 
-Name: provisional, minted 2026-12-13 (UTC) by lane/starting-context (#40).
+Name: provisional, minted 2026-12-13 (UTC) by lane/starting-context (#40). The part and column
+names are provisional too.
 """
 
 import contextlib
@@ -91,6 +92,11 @@ def family(model):
         if name in (model or ''):
             return name
     return 'other'
+
+
+def message_of(record):
+    m = record.get('message')
+    return m if isinstance(m, dict) else {}
 
 
 def rendered(record):
@@ -141,7 +147,7 @@ def read_agent(path):
             kind = r.get('type')
             in_phase1 = start is None
             if kind == 'assistant':
-                m = r.get('message') or {}
+                m = message_of(r)
                 if seen is None:
                     seen = m.get('id')
                     model = m.get('model')
@@ -181,8 +187,8 @@ def read_agent(path):
                 else:
                     added[part or 'other'] = chars
             elif kind == 'user' and in_phase1:
-                n = text_length((r.get('message') or {}).get('content'))
-                content = (r.get('message') or {}).get('content')
+                n = text_length(message_of(r).get('content'))
+                content = message_of(r).get('content')
                 if isinstance(content, list):
                     content = ''.join(b['text'] for b in content
                                       if isinstance(b, dict) and isinstance(b.get('text'), str))
@@ -228,7 +234,7 @@ def median_row(model, role, group):
     for k in ('total',) + PARTS:
         row[k] = statistics.median(g[k] for g in group) / 1000
     for k in COUNTS:
-        row[k] = math.floor(statistics.median(g[k] for g in group) + 0.5)
+        row[k] = statistics.median(g[k] for g in group)
     return row
 
 
@@ -262,8 +268,10 @@ def collect(root, since, until, min_agents):
 def cell(column, value):
     if column in ('model', 'role'):
         return value
-    if column in ('agents',) + COUNTS:
+    if column == 'agents':
         return str(value)
+    if column in COUNTS:
+        return str(math.floor(value + 0.5))
     return f'{value:.1f}'
 
 
@@ -349,21 +357,30 @@ def selftest():
     # By hand: the top-level session has 1100 system + 100 tools + 800 brief = 2000 characters and
     # starts at 200 + 500 = 700 tokens, ratio 0.35; its tokens are 385, 35, 280, total 700.
     # Agent A has 1300 system + 200 tools + 700 brief + 700 skills + 1100 instructions (half
-    # memory) + 600 preloaded skill + 100 other meta = 4700 characters and starts at
-    # 100 + 700 + 610 = 1410 tokens, ratio 0.3; with 400 characters of agent listing in phase 2
-    # its tokens are 390, 60, 210, 210, 180 preloaded, 165, 165, 120, 30 other, total
-    # 5100 * 0.3 = 1530.
+    # memory) + 600 preloaded skill + 100 other meta + 230 mcp + 170 environment (other) + 90
+    # instructions without file content (all instructions) = 5190 characters and starts at
+    # 100 + 700 + 757 = 1557 tokens, ratio 0.3; with 400 characters of agent listing in phase 2
+    # its tokens are system 390, tools 60, skills 210, preloaded 180, agents_listing 120, mcp 69,
+    # instructions 165 + 27 = 192, memory 165, brief 210, other 30 + 51 = 81, total
+    # 5590 * 0.3 = 1677. The string-message record counts nowhere.
     header = list(COLUMNS)
     want = {
-        ('opus', 'top-level'): ['opus', 'top-level', '1', '0.7', '0.4', '0.0', '0.0', '0.0', '0.0',
-                                '0.0', '0.0', '0.0', '0.0', '0.3', '0.0', '2', '0', '0'],
-        ('opus', 'all'): ['opus', 'all', '1', '0.7', '0.4', '0.0', '0.0', '0.0', '0.0', '0.0',
-                          '0.0', '0.0', '0.0', '0.3', '0.0', '2', '0', '0'],
-        ('sonnet', 'junior-engineer'): ['sonnet', 'junior-engineer', '1', '1.5', '0.4', '0.1',
-                                        '0.0', '0.2', '0.2', '0.1', '0.0', '0.2', '0.2', '0.2',
-                                        '0.0', '3', '3', '1'],
-        ('sonnet', 'all'): ['sonnet', 'all', '1', '1.5', '0.4', '0.1', '0.0', '0.2', '0.2', '0.1',
-                            '0.0', '0.2', '0.2', '0.2', '0.0', '3', '3', '1'],
+        ('opus', 'top-level'): ['opus', 'top-level', '1', '0.7', '0.4',
+                                '0.0', '0.0', '0.0', '0.0', '0.0', '0.0', '0.0', '0.0', '0.3', '0.0', '2', '0', '0'],
+        ('opus', 'all'): ['opus', 'all', '1', '0.7', '0.4',
+                          '0.0', '0.0', '0.0', '0.0', '0.0', '0.0', '0.0', '0.0', '0.3', '0.0', '2', '0', '0'],
+        ('sonnet', 'junior-engineer'): ['sonnet', 'junior-engineer', '1', '1.7', '0.4', '0.1',
+                                        '0.0', '0.2', '0.2', '0.1', '0.1', '0.2', '0.2', '0.2',
+                                        '0.1', '3', '3', '1'],
+        ('sonnet', 'all'): ['sonnet', 'all', '1', '1.7', '0.4', '0.1', '0.0', '0.2', '0.2', '0.1',
+                            '0.1', '0.2', '0.2', '0.2', '0.1', '3', '3', '1'],
+    }
+    exact = {  # thousands of tokens, unrounded
+        'opus': {'total': 0.7, 'system': 0.385, 'tools': 0.035, 'brief': 0.28, 'tool_count': 2},
+        'sonnet': {'total': 1.677, 'system': 0.39, 'tools': 0.06, 'skills': 0.21,
+                   'preloaded_skills': 0.18, 'agents_listing': 0.12, 'mcp': 0.069,
+                   'instructions': 0.192, 'memory': 0.165, 'brief': 0.21, 'other': 0.081,
+                   'tool_count': 3, 'skill_count': 3, 'skill_copies': 1},
     }
     order = [('opus', 'top-level'), ('opus', 'all'), ('sonnet', 'junior-engineer'),
              ('sonnet', 'all')]
@@ -387,8 +404,19 @@ def selftest():
         doc = {}
     expect('json: counts', [doc.get('kept'), doc.get('skipped'), doc.get('since'),
                             doc.get('until')], [2, 1, '2026-12-01', '2026-12-13'])
-    got = [[cell(c, r[c]) for c in COLUMNS] for r in doc.get('rows', [])]
-    expect('json: agrees with the table', got, [want[k] for k in order])
+    rows = doc.get('rows', [])
+    expect('json: row count', len(rows), len(order))
+    for r, key in zip(rows, order):
+        want_row = {c: 0 for c in COLUMNS[3:]}
+        want_row.update(exact[key[0]])
+        bad = [c for c in COLUMNS[3:] if not math.isclose(r.get(c, -1), want_row[c], abs_tol=1e-9)]
+        expect(f'json: {key[0]} {key[1]} numbers', (bad, r.get('model'), r.get('role')),
+               ([], key[0], key[1]))
+
+    two = median_row('x', 'y', [{k: 0 for k in ('total',) + PARTS + COUNTS} | {'skill_count': n}
+                                for n in (2, 3)])
+    expect('median_row: keeps the median', two['skill_count'], 2.5)
+    expect('table: half up, not round()', cell('skill_count', two['skill_count']), '3')
 
     for label, text in (('table', table), ('json', js)):
         expect(f'privacy: {label} has no fixture text', 'FIXTURE-TEXT-NEVER-PRINTED' in text, False)
