@@ -36,8 +36,10 @@ permissions deny every tool they do not allow, so nothing asks.
 `continue` first runs `opencode session export <session>` in the worktree and refuses, with
 `opencode_junior: no session <session> in <worktree>`, unless that exits 0 with JSON whose `info.id`
 is the session and whose `info.location.directory` is the worktree (both by realpath); opencode's
-`--session` would otherwise start a new junior with no brief. Then it runs the same command as
-`start` with `--session <session>` and the message text, and no `--title`.
+`--session` would otherwise start a new junior with no brief. It refuses, with `opencode_junior: bad
+session '<session>'`, a session that is not `ses_` and 26 letters or digits, since the session names
+its lock file. Then it runs the same command as `start` with `--session <session>` and the message
+text, and no `--title`.
 
 Both write opencode's stdout to `<cache>/agent_workflow/opencode/<UTC yyyymmddThhmmssZ>-<pid>.jsonl`
 and its stderr to the same path with `.err` (`<cache>` is `$XDG_CACHE_HOME` or `~/.cache`). Both
@@ -132,9 +134,10 @@ configuration, `descendants` on a hand-written process table, the commands file,
 new forms, the outcome and the return brief, and three runs against `fake_opencode` (a timeout, a
 SIGTERM and an orphaned job) that must leave no grandchild alive (the SIGTERM run also holds its
 lock while it runs and lets it go when it ends), a foreground start and a foreground continue
-refused while another run holds the session's lock, and detached runs against `fake_opencode` (done,
-stopped, a SIGTERM, a dead launcher continued, and the refusals), and prints `opencode_junior
-selftest: <n> cases pass`. No network and no real opencode.
+refused while another run holds the session's lock (one of opencode's own mixed-case ids among
+them), a foreground continue of a malformed id refused, and detached runs against `fake_opencode`
+(done, stopped, a SIGTERM, a dead launcher continued, and the refusals), and prints
+`opencode_junior selftest: <n> cases pass`. No network and no real opencode.
 
 Exit 0 on success, 2 when `wait` times out, and 1 on bad usage or any failure.
 
@@ -192,6 +195,8 @@ COMMAND_WIDTH = 2000
 DEFAULT_WAIT = 86400
 WAIT_POLL = 2
 SESSION_FORM = r'ses_[0-9a-f]{26}'
+# any opencode session id: opencode's own (mixed case) or this launcher's
+ANY_SESSION_FORM = r'ses_[0-9A-Za-z]{26}'
 PULL_REQUEST_FORM = r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([1-9][0-9]*)'
 
 GENERATED = ('<!-- Generated from agents/junior-engineer.md by script/opencode_junior agent. '
@@ -791,7 +796,7 @@ def run_start(args):
 
 
 def run_continue(args):
-    if not re.fullmatch(SESSION_FORM, args.session):
+    if not re.fullmatch(ANY_SESSION_FORM, args.session):
         raise Failure(f'bad session {args.session!r}')
     binary = find_binary()
     need_directory(args.worktree)
@@ -1168,6 +1173,23 @@ def selftest_tree(expect):
                     os.path.exists(os.path.join(tmp, 'agent_workflow', 'opencode',
                                                 'escaped.lock'))),
                    (1, True, False))
+
+            opencode_id = 'ses_4f3a2b1c0d9eAbCdEfGhIjKlMn'
+            fd = os.open(os.path.join(sessions, opencode_id + '.lock'), os.O_RDWR | os.O_CREAT,
+                         0o600)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                r = subprocess.run([os.path.abspath(__file__), 'continue', tmp, opencode_id,
+                                    brief, '--timeout', '2'],
+                                   env=dict(env, FAKE_OPENCODE_EXPORT='1'),
+                                   stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                   timeout=60)
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+                os.close(fd)
+            expect('a held lock refuses a foreground continue of an opencode id',
+                   (r.returncode, 'opencode_junior: the session lock is held' in r.stderr),
+                   (1, True))
         finally:
             for launcher in launchers:
                 if launcher.poll() is None:
