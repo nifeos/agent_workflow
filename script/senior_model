@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Pick the senior engineer's model for a new lane in the senior-model trial.
+
+    script/senior_model <agent-uuid> <kind>
+    script/senior_model --selftest
+
+<agent-uuid> is the new lane's agent id: a UUIDv7 in lower-case canonical form, as script/agent_id
+makes one (its `new` command is nifeos/agent_workflow#62). <kind> is the lane's kind, by what its
+diff changes:
+
+- `kernel`: nifeos/nife code under the kernel, its crates or its programs;
+- `crates`: a library crate's repository (every partsfoundry repository, and nifeos's moho_abi and
+  subtree_scope);
+- `tooling`: everything else: scripts, helpers, CI and gates in any repository, nifeos/nife lanes
+  that change only those or prose, agent_workflow, basalt, record, nifeos.org and fuzz-host.
+
+A lane that spans two kinds takes the first of kernel, crates, tooling that it touches. It prints
+`sonnet` or `opus` and a newline, and exits 0.
+
+THE RULE. Take the SHA-256 digest of the UTF-8 text `<agent-uuid> <kind>`, one space between. The
+low bit of its first byte is 1 for `sonnet` and 0 for `opus`. The same UUID and kind give the same
+model on any machine, so anyone can check a lane's arm from its id, and across many lanes each kind
+splits about evenly.
+
+EXCLUDED LANES. The launcher, not this script, decides whether a new lane is in the trial, and it
+never calls the script for an excluded lane, which runs on opus: trust boundaries and security
+fixes, wire formats and on-disk layouts, upstream submissions, publish preparation, and lanes whose
+issue or pull request carries `needs-architect`. The script knows nothing of a lane's subject and
+cannot tell. Plan and code reviews, junior engineers and the technical writer are outside the trial.
+
+Exit 1 on bad usage: a wrong number of arguments, an id that is not a lower-case canonical UUIDv7,
+or a kind not in the list. One line on stderr names the problem and the usage.
+
+`--selftest` checks the rule against fixed vectors, checks that 3000 generated ids split each kind
+between 1410 and 1590 `sonnet`, and checks each refusal, with no network. It prints
+`senior_model selftest: <n> cases pass`.
+
+BUGS. The split is a coin for each lane, not a balanced allocation: over 10 to 15 lanes a kind can
+lean well away from half. The trial accepts that (nifeos/agent_workflow#60).
+
+Name: provisional, minted 2026-12-13 (UTC) by lane/trial-setup (#60).
+"""
+
+import contextlib
+import hashlib
+import io
+import re
+import sys
+
+KINDS = ("kernel", "crates", "tooling")
+UUID7 = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+
+USAGE = "usage: script/senior_model <agent-uuid> <kind>"
+
+
+def arm(agent, kind):
+    """The model for this lane and kind: the low bit of the digest's first byte."""
+    digest = hashlib.sha256(f"{agent} {kind}".encode("utf-8")).digest()
+    return "sonnet" if digest[0] & 1 else "opus"
+
+
+def problem(args):
+    """One line naming what is wrong with the arguments, or None when they are valid."""
+    if len(args) != 2:
+        return "expected two arguments, <agent-uuid> <kind>"
+    agent, kind = args
+    if not UUID7.fullmatch(agent):
+        return f"<agent-uuid> must be a lower-case canonical UUIDv7: {agent}"
+    if kind not in KINDS:
+        return f"<kind> must be kernel, crates or tooling: {kind}"
+    return None
+
+
+def selftest():
+    failures = []
+    count = [0]
+
+    def check(label, got, want):
+        count[0] += 1
+        if got != want:
+            failures.append(label)
+            print(f"senior_model selftest: {label}: got {got}, want {want}", file=sys.stderr)
+
+    vectors = (
+        ("019b1a2c-3d4e-7f60-8a1b-2c3d4e5f6a7b", ("sonnet", "sonnet", "opus")),
+        ("019b1a2c-3d4e-7f60-8a1b-2c3d4e5f6a7c", ("opus", "opus", "sonnet")),
+        ("00000000-0000-7000-8000-000000000000", ("opus", "sonnet", "opus")),
+        ("ffffffff-ffff-7fff-bfff-ffffffffffff", ("sonnet", "opus", "opus")),
+        ("019b1f00-0000-7abc-9def-0123456789ab", ("sonnet", "sonnet", "opus")),
+        ("019b2000-1111-7222-8333-444455556666", ("sonnet", "sonnet", "sonnet")),
+    )
+    for agent, models in vectors:
+        for kind, model in zip(KINDS, models):
+            check(f"{agent} {kind}", arm(agent, kind), model)
+
+    for kind in KINDS:
+        sons = 0
+        for i in range(3000):
+            h = hashlib.sha256(str(i).encode()).hexdigest()
+            ident = f"{h[:8]}-{h[8:12]}-7{h[13:16]}-8{h[17:20]}-{h[20:32]}"
+            sons += arm(ident, kind) == "sonnet"
+        check(f"balance {kind}: {sons} sonnet of 3000", 1410 <= sons <= 1590, True)
+
+    first = vectors[0][0]
+    refusals = (
+        ("no arguments", []),
+        ("one argument", [first]),
+        ("three arguments", [first, "kernel", "tooling"]),
+        ("upper-case id", [first.upper(), "kernel"]),
+        ("version 4 id", [first[:14] + "4" + first[15:], "kernel"]),
+        ("capitalized kind", [first, "Kernel"]),
+        ("unknown kind", [first, "docs"]),
+    )
+    for label, args in refusals:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(["senior_model", *args])
+        check(label, (code, out.getvalue(), len(err.getvalue().splitlines())), (1, "", 2))
+
+    if failures:
+        return 1
+    print(f"senior_model selftest: {count[0]} cases pass")
+    return 0
+
+
+def main(argv):
+    if argv[1:] == ["--selftest"]:
+        return selftest()
+    found = problem(argv[1:])
+    if found is not None:
+        print(f"senior_model: {found}", file=sys.stderr)
+        print(USAGE, file=sys.stderr)
+        return 1
+    print(arm(argv[1], argv[2]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
