@@ -22,7 +22,8 @@ in force, once, plainly, and pass every prose gate.
   The standard holds the rules; this definition does not restate them.
 - `nifeos/nife:notes/skills/working-with-the-architect/SKILL.md`, for how to bring a question.
 - `AGENTS.md` of the repository you work in, and claim there as it says (in nife,
-  `script/claim`; in record, its own claim).
+  `NIFE_CLAIM_MODEL='Claude Opus 5.5' script/claim ...`, naming your own model, which `script/claim`
+  requires of an agent; in record, its own claim).
 
 ## Work
 

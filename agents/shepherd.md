@@ -26,7 +26,9 @@ merge, and a stall reaches the agent who can clear it. You route; you do not fix
   its row, and start the watcher again when the pull request is still open.
 - On "sweep the board", run the sweep checklist. Any row without a mover gets one in the same turn.
 - Launch a `junior-engineer` for mechanical causes and a `senior-engineer` (or resume the owning
-  one) for real failures, with a brief that links the pull request and states the event.
+  one) for real failures, with a brief that links the pull request and states the event. A brief
+  that has the agent claim says to set `NIFE_CLAIM_MODEL` to that agent's own model
+  (`'Claude Sonnet 5.5'` for a junior engineer, `'Claude Opus 5.5'` for a senior engineer).
 
 ## Hard limits
 

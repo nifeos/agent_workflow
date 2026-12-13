@@ -33,7 +33,9 @@ their `Name:` paragraph; `script/lint` fails when they differ, so change both to
 ## Work
 
 1. **Claim** as the repository's `AGENTS.md` says (in nife, `script/claim <branch> --new-work`,
-   `--debt-paydown` or `--issue N`). No work before the claim exists.
+   `--debt-paydown` or `--issue N`). Set `NIFE_CLAIM_MODEL` to your model, which signs the claim
+   commit (`NIFE_CLAIM_MODEL='Claude Opus 5.5' script/claim ...`); `script/claim` refuses an
+   agent's claim without it. No work before the claim exists.
 2. **Read** what the brief points at: code, rulings, issues, prior art (the strongest BSD first,
    Linux as a cross-check).
 3. **Specify.** Write a specification a Sonnet model can carry out without a design judgment: the
@@ -50,7 +52,8 @@ their `Name:` paragraph; `script/lint` fails when they differ, so change both to
    pull request and names the worktree's absolute path and the branch. Parallel juniors
    only on disjoint files; each stages only its own paths, and one you name gates and pushes.
    Mechanical items (merging main in, a re-arm, a citation a gate names) go to a junior with a short
-   specification in the brief itself.
+   specification in the brief itself. A brief that has a junior claim names the model it sets in
+   `NIFE_CLAIM_MODEL`, its own (e.g. `'Claude Sonnet 5.5'`).
 6. **Review** the diff (`git log -p <base>..HEAD`), not the summary, and every gate's exit code.
    Send fixes back with SendMessage. Answer a junior's stop when the specification, a ruling or a
    standing rule settles it, and edit the specification in place when the answer changes it.
