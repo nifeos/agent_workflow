@@ -11,6 +11,10 @@ on:
         description: The most GitHub API operations one run may spend (actions/stale's own input).
         type: number
         default: 300
+      exempt-labels:
+        description: Labels, separated by commas or newlines, that exempt a pull request in addition to needs-architect, needs-bench and architect-ruled.
+        type: string
+        default: ''
 
 jobs:
   stale:
@@ -23,6 +27,15 @@ jobs:
       group: stale-pull-requests
       cancel-in-progress: false
     steps:
+      - name: List the exempt labels
+        id: exempt
+        shell: bash
+        env:
+          EXTRA: ${{ inputs.exempt-labels }}
+        run: |
+          labels=$(jq -rn --arg extra "$EXTRA" \
+            '["needs-architect", "needs-bench", "architect-ruled"] + ($extra | split("[,\n]"; null) | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) | join(",")')
+          echo "labels=$labels" >> "$GITHUB_OUTPUT"
       - name: Create the stalled label when it is missing
         shell: bash
         env:
@@ -44,7 +57,7 @@ jobs:
             No activity for the idle period: the owner on this pull request's **Lane:** line,
             please report progress here or release the lane (owner `none`).
           remove-pr-stale-when-updated: true
-          exempt-pr-labels: needs-architect,needs-bench,architect-ruled
+          exempt-pr-labels: ${{ steps.exempt.outputs.labels }}
           exempt-draft-pr: false
           operations-per-run: ${{ inputs.operations-per-run }}
       - name: Remove stalled where the action leaves it
@@ -52,10 +65,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
+          EXEMPT: ${{ steps.exempt.outputs.labels }}
         run: |
           gh pr list --repo "$REPOSITORY" --state open --label stalled --limit 500 \
-            --json number,labels,updatedAt \
-            --jq '.[] | [.number, .updatedAt, ([.labels[].name | select(. == "needs-architect" or . == "needs-bench" or . == "architect-ruled")] | length)] | @tsv' |
+            --json number,labels,updatedAt |
+          jq -r --arg exempt "$EXEMPT" \
+            '($exempt | split(",")) as $names | .[] | [.number, .updatedAt, ([.labels[].name | select(IN($names[]))] | length)] | @tsv' |
           while IFS=$'\t' read -r number updated exempt; do
             if [ "$exempt" -eq 0 ]; then
               labelled=$(gh api --paginate "repos/$REPOSITORY/issues/$number/events" \
