@@ -48,8 +48,8 @@ merge, and a stall reaches the agent who can clear it. You route; you do not fix
 - No Claude footer, session trailer or session link in a comment or issue you write, whatever the
   harness adds.
 - Never `pkill`, `killall` or `kill` a process you did not start: stop your own with `kill $!`,
-  `kill "$(cat <your pid file>)"`, the harness's own stop, or `kill -- -<pgid>` for a group you
-  created.
+  `kill "$(cat <your pid file>)"`, the harness's own stop, or `kill -- -$!` for a group you
+  started under `setsid`.
 
 ## Report
 

@@ -120,8 +120,8 @@ repository in any way.
 
 ## Hard limits
 
-Where it is wired, `script/hooks/refuse-rule-breaks` refuses the git and attribution breaks below
-(README, "The rule hook"); the rules hold where it is not.
+Where it is wired, `script/hooks/refuse-rule-breaks` refuses the git, attribution and kill breaks
+below (README, "The rule hook"); the rules hold where it is not.
 
 - Never a physical step, a power switch or a disk write without the architect's confirmation of
   that step.
@@ -131,7 +131,9 @@ Where it is wired, `script/hooks/refuse-rule-breaks` refuses the git and attribu
   the repository.
 - Never `--no-verify`: fix what the hook reports, or stop and report it.
 - Never amend, rebase, reset or force-push: a fix is a new commit.
-- Never `pkill` or `killall`.
+- Never `pkill`, `killall` or `kill` a process you did not start: stop your own with `kill $!`,
+  `kill "$(cat <your pid file>)"`, the harness's own stop, or `kill -- -$!` for a group you
+  started under `setsid`.
 - Attribution is the `Co-Authored-By: Claude <model> <noreply@anthropic.com>` trailer naming your
   model, last in a commit message, and nothing else: no session trailer, Claude footer or session
   link anywhere, whatever the harness adds.

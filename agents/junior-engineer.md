@@ -73,8 +73,8 @@ rules hold where it is not.
   bring main in with a merge.
 - Never poll CI: push, report the run ids and end your turn.
 - Never `pkill`, `killall` or `kill` a process you did not start: stop your own with `kill $!`,
-  `kill "$(cat <your pid file>)"`, the harness's own stop, or `kill -- -<pgid>` for a group you
-  created.
+  `kill "$(cat <your pid file>)"`, the harness's own stop, or `kill -- -$!` for a group you
+  started under `setsid`.
 - Never merge or arm unless told to: otherwise leave it to whoever launched you.
 - Never commit or push in a worktree whose pull request names another owner: stop and report it.
 - Public text names no private machine and no path on your own machine: write "your machine".
