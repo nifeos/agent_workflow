@@ -50,9 +50,9 @@ their `Name:` paragraph; `script/lint` fails when they differ, so change both to
    `**Lane:** <branch>` line (`gh pr edit <N> --body-file <file>`). Change it in place when it
    changes; it is never a comment. After the lane is recorded, edit the body from `gh pr view <N>
    --json body` rather than from the draft, or run `record` again, so the `Lane measures:` line
-   stays. The repositories merge with the pull request's title and body as
-   the merge commit message, so the specification lands in git history. Keep drafts in your own
-   scratch space, outside every repository.
+   stays. The repositories merge with the pull request's title and body as the merge commit message,
+   so the specification lands in git history. Keep drafts in your own scratch space, outside every
+   repository.
 5. **Plan and code review.** When the work touches the kernel, a wire format or a published
    crate's interface, or spans more than about five files, a fresh `pull-request-reviewer`
    (never a fork, which shares your context) reviews it twice. Each review has one rule: answer

@@ -72,13 +72,14 @@ It shares one API budget with every agent and script on the account, so:
 
 BUGS. `record` reads and rewrites the whole body, so an edit made to the body between its read and
 its write is lost; run it when nobody else is editing the body. The record pull requests #34 and #36
-(2026-12-13), made before ruling B, count as `not a lane`. Only the newest 40 commits of a pull request, the first 50 check suites of each, and the
-newest 100 cross-references are read. A follow-up is any later pull request that mentions this
-one, a fix or not. Private repositories are left out. A revert made without a pull request is not
-seen. nife's lint fails a draft on purpose, so in nife every draft head is red: pushes before green
-counts draft pushes, and failed runs count the draft refusals. A re-run of a failed suite replaces
-it in place and is not counted again. Follow-ups and reverts count only those already made when the
-summary runs. The search returns at most 1000 pull requests a day.
+(2026-12-13), made before ruling B, count as `not a lane`. Only the newest 40 commits of a pull
+request, the first 50 check suites of each, and the newest 100 cross-references are read. A
+follow-up is any later pull request that mentions this one, a fix or not. Private repositories are
+left out. A revert made without a pull request is not seen. nife's lint fails a draft on purpose, so
+in nife every draft head is red: pushes before green counts draft pushes, and failed runs count the
+draft refusals. A re-run of a failed suite replaces it in place and is not counted again. Follow-ups
+and reverts count only those already made when the summary runs. The search returns at most 1000
+pull requests a day.
 """
 
 import argparse
