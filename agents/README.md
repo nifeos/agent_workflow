@@ -6,7 +6,7 @@ it loads. Procedures shared between roles live in `../skills/`; rules live in
 
 | agent | model | role | loads |
 |---|---|---|---|
-| `senior-engineer` | opus | runs a lane: claims, specifies, gets a risky specification and final head reviewed, hands off, reviews | nife's lane skills |
+| `senior-engineer` | opus | runs a lane: claims, specifies, gets a risky specification and final head reviewed, splits large work, hands off, reviews | nife's lane skills |
 | `lane` | opus | the same definition under its older launch name | nife's lane skills |
 | `junior-engineer` | sonnet | carries out a specification exactly | nife's lane skills |
 | `shepherd` | sonnet | carries every open pull request to merge | `queue` |
