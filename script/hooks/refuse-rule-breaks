@@ -21,7 +21,8 @@
 #                 claude.ai/code/session_ link in a commit message, pull request, review, issue or
 #                 comment text. The Co-Authored-By trailer alone passes.
 #   owner         a `git commit` or `git push` in a worktree whose open pull request names
-#                 another owner, or an owner that is not an agent's UUID in the ledger
+#                 another owner, or, once the ledger knows the caller, an owner that is not an
+#                 agent's UUID in it
 #   kill-by-name  `pkill`, `killall`, `killall5`, `skill` and `fuser -k` or `--kill` in any form,
 #                 and `xargs` into one, through any wrapper the hook skips (`sudo`, `env`, ...)
 #   kill-foreign  `kill` with a target other than its own `$!`, a PID file read with `cat` or

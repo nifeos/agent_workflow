@@ -46,11 +46,12 @@ request, review, issue or comment text. The `Co-Authored-By` trailer passes. A r
 rule, why, and what to do instead.
 
 The hook also refuses `git commit` and `git push` in a worktree whose open pull request names
-another owner (`skills/queue/SKILL.md`, "The owner line"), or an owner that is not an agent's UUID
-in this machine's ledger ("Agent IDs" below). It reads the owner with one cached `gh` lookup per
-commit or push, allows when offline or when no pull request exists, and lets a junior work under
-its senior: a `junior-engineer` whose ancestors in the ledger include the owner. `: lane-owner` prints nothing
-in a shell; the hook answers it with the agent's owner string.
+another owner (`skills/queue/SKILL.md`, "The owner line"), or, once this machine's ledger knows the
+caller, an owner that is not an agent's UUID in that ledger ("Agent IDs" below). It reads the owner
+with one cached `gh` lookup per commit or push, allows when offline or when no pull request exists,
+and lets a junior work under its senior: a `junior-engineer` whose ancestors in the ledger include
+the owner. `: lane-owner` prints nothing in a shell; the hook answers it with the agent's owner
+string.
 
 It matches only where a command can start, so a heredoc, an `echo` or a `grep` that mentions these
 words passes. Its header lists what it does not catch (`BUGS`).
