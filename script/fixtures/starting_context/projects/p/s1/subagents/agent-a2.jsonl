@@ -1,0 +1,4 @@
+{"type": "api-request-shape", "timestamp": "2020-01-01T00:00:00.000Z", "shape": {"system": [{"text": "FIXTURE-TEXT-NEVER-PRINTED-s1xxxxxxxxxxxxxxxxxxxxx"}, {"text": "FIXTURE-TEXT-NEVER-PRINTED-s2xxxxxxxxxxxxxxxxxxxxx"}], "tools": [{"name": "FIXTURE-TEXT-NEVER-PRINTED-t0xxxxxxxxxxxxxxxxxx"}]}}
+{"type": "user", "timestamp": "2020-01-01T00:00:00.000Z", "message": {"content": "FIXTURE-TEXT-NEVER-PRINTED-briefxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}}
+{"type": "assistant", "timestamp": "2020-01-01T00:00:00.000Z", "message": {"id": "m1", "usage": {"input_tokens": 50}, "model": "claude-opus-5-5"}}
+{"type": "assistant", "timestamp": "2020-01-01T00:00:00.000Z", "message": {"id": "m2", "usage": {"input_tokens": 1}, "model": "claude-opus-5-5"}}
