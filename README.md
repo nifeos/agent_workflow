@@ -91,7 +91,7 @@ force-push and branch deletion are also refused on the server by a ruleset.
 The senior engineer records each lane before its report (`agents/senior-engineer.md`, "Report"):
 the junior stops by cause, and each review's findings and how many were real.
 `script/lane_measures record` writes that as one file in `lane_records/` through a small pull
-request it opens and arms. The format is in `lane_records/README.md`.
+request it opens and the shepherd arms. The format is in `lane_records/README.md`.
 
 The maintainer runs `script/lane_measures summary` each week and brings its paragraph and table to
 the architect. It joins the records to what GitHub shows about the closed pull requests of nifeos

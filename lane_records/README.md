@@ -43,9 +43,10 @@ script/lane_measures record nifeos/nife#4900 --model 'Claude Opus 5.5' \
 ```
 
 It opens a pull request titled `Lane record: nifeos/nife#4900` on the branch
-`lane-record/nifeos-nife-4900` and arms it, so the lane needs no worktree here. Add `--dry-run` to
-check the line without any network call. A record of a pull request in a private repository is
-refused.
+`lane-record/nifeos-nife-4900`, so the lane needs no worktree here; the shepherd arms it. Add
+`--dry-run` to check the line without any network call. A record of a pull request in a private
+repository is refused. A spelling of `<owner>/<repo>` other than GitHub's is refused, since the
+summary keys on GitHub's spelling.
 
 A record holds no machine-local fact: no machine name, no path, no address. It is public text.
 

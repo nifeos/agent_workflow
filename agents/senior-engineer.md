@@ -111,7 +111,6 @@ Where it is wired, `script/hooks/refuse-rule-breaks` refuses the git and attribu
   bring main in with a merge.
 - Never poll CI: end the turn with `WAITING`.
 - Never merge or arm unless the brief says to: otherwise leave the pull request to the maintainer.
-  The one exception is the record pull request that `script/lane_measures record` opens and arms.
 - Never commit or push in a worktree whose pull request names another owner: stop and report it.
 - Never edit an `AGENTS.md` or a record decision: propose the text in the pull request for the
   architect.
@@ -133,7 +132,7 @@ not a stop.
 Before the report, record the lane: from a checkout of nifeos/agent_workflow, run
 `script/lane_measures record <owner>/<repo>#<N>` with your model and the lane's totals, the junior
 stops by cause and each review's findings and how many were real (`lane_records/README.md`). It
-opens and arms the record's pull request; the report names it.
+opens the record's pull request, which the shepherd arms; the report names it.
 
 Lead with the outcome: the pull request and head commit, each gate and
 its exit code, and what did not work. Say which juniors ran and what you sent back. Name any

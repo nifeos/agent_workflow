@@ -16,12 +16,14 @@ The maintainer brings the output to the architect each week. A pull request whos
 `Lane record: ` is a record pull request, not work, and is dropped before anything is counted.
 
 `record` writes one lane's record, the file `lane_records/<owner>/<repo>/<N>.txt` (format in
-`lane_records/README.md`), by opening and arming a small pull request in nifeos/agent_workflow
-(branch `lane-record/<owner>-<repo>-<N>`, title `Lane record: <owner>/<repo>#<N>`), so a lane
-working in another repository needs no checkout of this one. `--model` names the model as the
-attribution trailer does (`'Claude Opus 5.5'`). `--dry-run` validates the line and prints
-`would record <path>: <line>` without any network call. A record of a pull request in a private
-repository is refused, since a record is public text. Recording again replaces the old line.
+`lane_records/README.md`), by opening a small pull request in nifeos/agent_workflow
+(branch `lane-record/<owner>-<repo>-<N>`, title `Lane record: <owner>/<repo>#<N>`) which the
+shepherd arms (skills/queue, routing `unarmed`), so a lane working in another repository needs no
+checkout of this one. `--model` names the model as the attribution trailer does
+(`'Claude Opus 5.5'`). `--dry-run` validates the line and prints `would record <path>: <line>`
+without any network call. A record of a pull request in a private
+repository is refused, since a record is public text. A spelling of `<owner>/<repo>` other than
+GitHub's is refused, since the summary keys on GitHub's. Recording again replaces the old line.
 
 `check` parses every record under `--records` (default `lane_records/` at the repository root) and
 prints one line per problem, or `lane_measures: <n> lane records clean`. It uses no network.
@@ -45,7 +47,7 @@ It shares one API budget with every agent and script on the account, so:
 2. It does not poll and does not loop on a timer. It runs once and exits, and prints the queries it
    ran and their cost on stderr.
 3. It changes nothing, except that `record` creates one branch, one commit and one pull request in
-   nifeos/agent_workflow and arms that pull request.
+   nifeos/agent_workflow.
 
 BUGS. Only the newest 40 commits of a pull request, the first 50 check suites of each, and the
 newest 100 cross-references are read. A follow-up is any later pull request that mentions this
@@ -330,7 +332,7 @@ def graphql(query, variables):
 
 
 def record_pull_request(owner, name, number, model, line):
-    """Open and arm the record's pull request; returns an exit code."""
+    """Open the record's pull request; returns an exit code."""
     path = f'lane_records/{owner}/{name}/{number}.txt'
     branch = f'lane-record/{owner}-{name}-{number}'
     headline = f'{RECORD_PREFIX}{owner}/{name}#{number}'
@@ -395,11 +397,6 @@ def record_pull_request(owner, name, number, model, line):
                 raise RuntimeError(out.stderr.strip())
             url = out.stdout.strip().splitlines()[-1]
             left.append(f'pull request {url}')
-        step = 'step 7 (arming)'
-        out = subprocess.run(['gh', 'pr', 'merge', url, '--auto', '--merge'],
-                             capture_output=True, text=True)
-        if out.returncode != 0:
-            raise RuntimeError(out.stderr.strip())
     except (RuntimeError, ValueError, KeyError, IndexError) as err:
         print(f'lane_measures: {step} failed: {err}', file=sys.stderr)
         print('lane_measures: left behind: ' + (', '.join(left) or 'nothing'), file=sys.stderr)
