@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Run a junior engineer on opencode, and say what it did.
 
+    script/opencode_junior mint
     script/opencode_junior start <worktree> <brief-file> [--model PROVIDER/MODEL] [--title TITLE]
-                                 [--timeout SECONDS]
+                                 [--timeout SECONDS] [--session ID]
+                                 [--detach --pull-request OWNER/REPO#N]
     script/opencode_junior continue <worktree> <session> <message-file> [--model PROVIDER/MODEL]
-                                 [--timeout SECONDS]
+                                 [--timeout SECONDS] [--detach]
+    script/opencode_junior wait <session> [--timeout SECONDS]
     script/opencode_junior agent
     script/opencode_junior check
     script/opencode_junior --selftest
@@ -72,6 +75,35 @@ a command over 2000 characters is cut to 1997 and ends in `...`. The file holds 
 the gate log a senior reads instead of the junior's transcript. In the summary's `commands` line,
 `<n>` counts the lines and `<m>` the exit codes other than 0.
 
+`mint` prints `session <id>` and `owner opencode@<host>/<id>` for a new session id, and starts
+nothing. `start --session <id>` uses that id (`ses_` and 26 lowercase hexadecimal digits, with no
+state file yet), so a senior can write the junior's owner string on the lane before the junior
+starts.
+
+`--detach` runs the launcher in a new session (a double fork and `setsid`), away from the caller,
+and returns once it is running; it prints `session <id>` and `state <path>`. The state file,
+`<cache>/agent_workflow/opencode/sessions/<session>.json`, holds the session, the owner string, the
+worktree, its branch, the pull request, the model, the base commit (`HEAD` at the detached `start`),
+the run count, the status, the launcher's pid, the times, the exit and the summary text. Beside it,
+the launcher holds an exclusive `flock` on `<session>.lock` for its whole life, as FreeBSD's
+`pidfile(3)` does, and writes its own output to `<session>.launcher`. A lock that can be taken means
+the launcher is gone, whatever became of its pid. `start --detach` needs
+`--pull-request <owner>/<repo>#<N>`. `continue --detach` needs a session that a detached `start`
+made and whose launcher is gone; a `--model` it is given is recorded, and without one it keeps the
+session's model.
+
+`wait <session>` waits, reading the state file and testing the lock, until the detached junior ends
+or `--timeout` seconds pass (default 86400; `0` reads once). When the junior has ended, it prints
+the return brief and exits 0. The brief's first line is
+`junior <session> <outcome> <owner>/<repo>#<N>`. The outcome is `done` when the first line of the
+junior's last message is `Outcome: done` and opencode exited 0, `stopped` when it is
+`Outcome: stopped`, and `failed` otherwise. A state that reads running while its lock is free counts
+as `failed`, with `exit launcher gone`. After the first line the brief gives the pull request's URL,
+the worktree, the branch, the junior's session, owner, model, run and exit, the commits
+`<base>..<head>`, the launcher's summary lines, the junior's last message, and one line saying what
+the senior it wakes does. At the timeout it prints `junior <session> running <owner>/<repo>#<N>` and
+exits 2. `wait` changes nothing.
+
 `agent` writes `opencode/agents/junior-engineer.md` from `agents/junior-engineer.md`: the source's
 `description`, opencode's frontmatter (mode, model, an ordered permissions list whose first rule
 denies everything and whose later rules allow read, glob, grep, edit, shell, external_directory,
@@ -89,11 +121,13 @@ is sent as text, not read as a flag.
 `--selftest` runs the summary over a recorded stream and export in
 `script/fixtures/opencode_junior/`, the summary of a stream with no session id and of one with
 `error` events, `agent` over a fixture source, and `check` on a stale agent and an unpinned
-configuration, `descendants` on a hand-written process table, the commands file, and three runs
-against `fake_opencode` (a timeout, a SIGTERM and an orphaned job) that must leave no grandchild
-alive, and prints `opencode_junior selftest: <n> cases pass`. No network and no real opencode.
+configuration, `descendants` on a hand-written process table, the commands file, mint, the parser's
+new forms, the outcome and the return brief, and three runs against `fake_opencode` (a timeout, a
+SIGTERM and an orphaned job) that must leave no grandchild alive, and detached runs against
+`fake_opencode` (done, stopped, a SIGTERM, a dead launcher continued, and the refusals), and prints
+`opencode_junior selftest: <n> cases pass`. No network and no real opencode.
 
-Exit 0 on success. Exit 1 on bad usage or any failure.
+Exit 0 on success, 2 when `wait` times out, and 1 on bad usage or any failure.
 
 Name: provisional, minted 2026-12-13 (UTC) in nifeos/agent_workflow#37.
 
@@ -108,16 +142,25 @@ worktree as well. The minted session id is random, not opencode's time-ordered f
 `opencode session list` does not order these sessions by start time. On macOS there is no
 subreaper, so a job that a command puts in the background and leaves survives a timeout, a signal
 and a normal exit. `opencode session export` cuts its output short when stdout is a pipe (opencode
-2.2.0: at 256 KiB or a little more), so the launcher sends it to a file.
+2.2.0: at 256 KiB or a little more), so the launcher sends it to a file. The state file and the lock
+are local to the machine, so only a waiter on the junior's own host sees the junior end. A detached
+launcher killed with SIGKILL leaves its state reading running; `wait` finds the lock free and
+reports `launcher gone`, while an opencode it started may still run. A detached junior outlives its
+caller only when the caller runs without a process-namespace sandbox (Claude Code's Bash sandbox
+gives each call its own); in one, the launcher dies with the call and `wait` reports `launcher
+gone`. A `continue --detach` with `--model` records that model, and later detached `continue`s of
+the session run on it.
 """
 
 import contextlib
 import datetime
+import fcntl
 import io
 import json
 import os
 import re
 import secrets
+import select
 import shutil
 import socket
 import signal
@@ -125,6 +168,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG_DIR = os.path.join(ROOT, 'opencode')
@@ -135,6 +179,10 @@ DEFAULT_MODEL = 'openrouter/deepseek/deepseek-v4.1-flash-1017'
 AGENT = 'junior-engineer'
 DEFAULT_TIMEOUT = 7200
 COMMAND_WIDTH = 2000
+DEFAULT_WAIT = 86400
+WAIT_POLL = 2
+SESSION_FORM = r'ses_[0-9a-f]{26}'
+PULL_REQUEST_FORM = r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([1-9][0-9]*)'
 
 GENERATED = ('<!-- Generated from agents/junior-engineer.md by script/opencode_junior agent. '
              'Edit that file, then run it again. -->')
@@ -376,13 +424,92 @@ def export_session(binary, session, cwd):
     return parse_export(text)
 
 
-def log_paths():
+def cache_dir():
     base = os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache')
-    directory = os.path.join(base, 'agent_workflow', 'opencode')
+    return os.path.join(base, 'agent_workflow', 'opencode')
+
+
+def log_paths():
+    directory = cache_dir()
     os.makedirs(directory, exist_ok=True)
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     log = os.path.join(directory, f'{stamp}-{os.getpid()}.jsonl')
     return log, log[:-len('.jsonl')] + '.err'
+
+
+def session_path(session, suffix):
+    return os.path.join(cache_dir(), 'sessions', session + suffix)
+
+
+def utc_now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def git_out(worktree, *args):
+    try:
+        r = subprocess.run(['git', '-C', worktree, *args], stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return ''
+    if r.returncode != 0:
+        return ''
+    return r.stdout.strip()
+
+
+def write_state(path, state):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + '.tmp', 'w', encoding='utf-8') as f:
+        f.write(json.dumps(state, indent=2, sort_keys=True) + '\n')
+    os.replace(path + '.tmp', path)
+
+
+def read_state(path):
+    try:
+        with open(path, encoding='utf-8') as f:
+            state = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return state if isinstance(state, dict) else None
+
+
+def take_lock(path):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    for _ in range(40):
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            time.sleep(0.05)
+        else:
+            return fd
+    os.close(fd)
+    raise Failure('the session lock is held')
+
+
+def launcher_running(session):
+    try:
+        fd = os.open(session_path(session, '.lock'), os.O_RDWR)
+    except FileNotFoundError:
+        return False
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return False
+    finally:
+        os.close(fd)
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 def process_table():
@@ -508,8 +635,80 @@ def run_junior(binary, worktree, args, timeout):
                     if isinstance(e.get('sessionID'), str) and e['sessionID']), None)
     info = export_session(binary, session, worktree) if session else None
     text, exit_code = summary(events, code, log, info, err)
-    sys.stdout.write(text)
-    return 128 + interrupted if interrupted else exit_code
+    return text, 128 + interrupted if interrupted else exit_code, code
+
+
+def detach(path, state, work):
+    sys.stdout.flush()
+    sys.stderr.flush()
+    reader, writer = os.pipe()
+    pid = os.fork()
+    if pid != 0:
+        os.close(writer)
+        deadline = time.monotonic() + 30
+        data = b''
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            ready, _, _ = select.select([reader], [], [], remaining)
+            if not ready:
+                break
+            chunk = os.read(reader, 64)
+            if not chunk:
+                break
+            data += chunk
+        os.close(reader)
+        os.waitpid(pid, 0)
+        if data == b'ok\n':
+            print(f"session {state['session']}")
+            print(f'state {path}')
+            return 0
+        raise Failure('the detached launcher did not start')
+    code = 1
+    try:
+        os.close(reader)
+        os.setsid()
+        if os.fork() != 0:
+            code = 0
+        else:
+            code = launch(path, state, work, writer)
+    except BaseException:
+        pass
+    finally:
+        os._exit(code)
+
+
+def launch(path, state, work, writer):
+    started = False
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        null = os.open(os.devnull, os.O_RDONLY)
+        out = os.open(path[:-len('.json')] + '.launcher',
+                      os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        os.dup2(null, 0)
+        os.dup2(out, 1)
+        os.dup2(out, 2)
+        take_lock(path[:-len('.json')] + '.lock')
+        state['launcher_pid'] = os.getpid()
+        write_state(path, state)
+        os.write(writer, b'ok\n')
+        os.close(writer)
+        started = True
+        text, exit_code, code = work()
+        state.update(status='ended', ended=utc_now(), exit=code, summary=text)
+        write_state(path, state)
+        return exit_code
+    except BaseException as err:
+        with contextlib.suppress(BaseException):
+            traceback.print_exc()
+            sys.stderr.flush()
+        if started:
+            state.update(status='ended', ended=utc_now(), exit='launcher error',
+                         summary=f'launcher error: {err}')
+            with contextlib.suppress(BaseException):
+                write_state(path, state)
+        return 1
 
 
 def model_args(model):
@@ -547,27 +746,72 @@ def run_start(args):
     binary = find_binary()
     need_directory(args.worktree)
     brief = read_text(args.brief, 'brief')
+    if args.session:
+        if not re.fullmatch(SESSION_FORM, args.session):
+            raise Failure(f'bad --session {args.session!r}')
+        if os.path.exists(session_path(args.session, '.json')):
+            raise Failure(f'session {args.session} already has a state file')
+        session = args.session
+    else:
+        session = mint_session()
     title = args.title or f'junior {os.path.basename(os.path.abspath(args.worktree))}'
-    session = mint_session()
     note = owner_note(local_host(), session)
-    return run_junior(binary, args.worktree,
-                      ['--session', session, '--title', title, *model_args(args.model),
-                       '--', note + '\n\n' + brief], args.timeout)
+    run_args = ['--session', session, '--title', title, *model_args(args.model),
+                '--', note + '\n\n' + brief]
+    if not args.detach:
+        text, exit_code, code = run_junior(binary, args.worktree, run_args, args.timeout)
+        sys.stdout.write(text)
+        return exit_code
+    state = {'session': session, 'owner': f'opencode@{local_host()}/{session}',
+             'worktree': os.path.realpath(args.worktree),
+             'branch': git_out(args.worktree, 'branch', '--show-current'),
+             'pull_request': args.pull_request,
+             'model': args.model or DEFAULT_MODEL,
+             'base': git_out(args.worktree, 'rev-parse', 'HEAD'),
+             'runs': 1, 'status': 'running', 'launcher_pid': None,
+             'started': utc_now(), 'ended': None, 'exit': None, 'summary': None}
+    return detach(session_path(session, '.json'), state,
+                  lambda: run_junior(binary, args.worktree, run_args, args.timeout))
 
 
 def run_continue(args):
     binary = find_binary()
     need_directory(args.worktree)
     message = read_text(args.message, 'message')
+    if args.detach:
+        if not re.fullmatch(SESSION_FORM, args.session):
+            raise Failure(f'bad session {args.session!r}')
+        state = read_state(session_path(args.session, '.json'))
+        if state is None:
+            raise Failure(f'no detached session {args.session}')
+        if launcher_running(args.session):
+            raise Failure(f'session {args.session} is still running')
     info = export_session(binary, args.session, args.worktree)
     location = info.get('location') if info else None
     directory = location.get('directory') if isinstance(location, dict) else None
     if (not info or info.get('id') != args.session or not isinstance(directory, str)
             or os.path.realpath(directory) != os.path.realpath(args.worktree)):
         raise Failure(f'no session {args.session} in {args.worktree}')
-    return run_junior(binary, args.worktree,
-                      ['--session', args.session, *model_args(args.model), '--', message],
-                      args.timeout)
+    if not args.detach:
+        text, exit_code, code = run_junior(
+            binary, args.worktree,
+            ['--session', args.session, *model_args(args.model), '--', message], args.timeout)
+        sys.stdout.write(text)
+        return exit_code
+    model = args.model or state['model']
+    run_args = ['--session', args.session,
+                *model_args(model if model != DEFAULT_MODEL else None), '--', message]
+    state.update(runs=state['runs'] + 1, status='running', model=model, started=utc_now(),
+                 ended=None, exit=None, summary=None, launcher_pid=None)
+    return detach(session_path(args.session, '.json'), state,
+                  lambda: run_junior(binary, args.worktree, run_args, args.timeout))
+
+
+def run_mint():
+    session = mint_session()
+    print(f'session {session}')
+    print(f'owner opencode@{local_host()}/{session}')
+    return 0
 
 
 def run_agent():
@@ -589,6 +833,94 @@ def run_check(source=SOURCE, target=TARGET, config=os.path.join(CONFIG_DIR, 'ope
     return 0
 
 
+# ---- waiting -----------------------------------------------------------------------------------
+
+INSTRUCTIONS = {
+    'done': 'You are the returning senior engineer: follow "Return" in agents/senior-engineer.md '
+            'of nifeos/agent_workflow. Judge the diff (git -C {worktree} log -p {base}..{head}) '
+            'and the commands file named above against the specification. Do not read the '
+            'junior\'s log or session.',
+    'stopped': 'You are a senior engineer answering the junior\'s stop: follow "Answer a stop" in '
+               'agents/senior-engineer.md of nifeos/agent_workflow. The stop is the message above. '
+               'Do not read the junior\'s log or session.',
+    'failed': 'You are a senior engineer: the junior ended without "Outcome: done" or "Outcome: '
+              'stopped". Follow "Answer a stop" in agents/senior-engineer.md of '
+              'nifeos/agent_workflow, from the exit and error lines above. Do not read the '
+              'junior\'s log or session.',
+}
+
+
+def last_message(state):
+    text = state.get('summary')
+    if not isinstance(text, str) or '\n\n' not in text:
+        return ''
+    return text.split('\n\n', 1)[1]
+
+
+def outcome(state):
+    if state['status'] == 'running':
+        return 'running'
+    line = last_message(state).split('\n', 1)[0].strip()
+    if line == 'Outcome: stopped':
+        return 'stopped'
+    if line == 'Outcome: done' and state['exit'] == 0:
+        return 'done'
+    return 'failed'
+
+
+def return_brief(state, head):
+    def show(value):
+        return value if value else 'unknown'
+
+    owner, repo, number = re.fullmatch(PULL_REQUEST_FORM, state['pull_request']).groups()
+    word = outcome(state)
+    lines = [f"junior {state['session']} {word} {state['pull_request']}", '',
+             f'Pull request: https://github.com/{owner}/{repo}/pull/{number}',
+             f"Worktree: {state['worktree']}",
+             f"Branch: {show(state['branch'])}",
+             f"Junior: session {state['session']}, owner {state['owner']}, model {state['model']}, "
+             f"run {state['runs']}, exit {'none' if state['exit'] is None else state['exit']}",
+             f"Commits: {show(state['base'])}..{show(head)}"]
+    head_lines = []
+    if isinstance(state['summary'], str):
+        head_lines = state['summary'].split('\n\n', 1)[0].rstrip('\n').split('\n')
+    if head_lines in ([], ['']):
+        lines.append('Launcher summary: none')
+    else:
+        lines += ['Launcher summary:'] + head_lines
+    lines += ['', "The junior's last message:", '',
+              last_message(state).rstrip('\n') or '(none)', '', INSTRUCTIONS[word].format(
+                  worktree=state['worktree'], base=show(state['base']), head=show(head))]
+    return '\n'.join(lines) + '\n'
+
+
+def run_wait(args):
+    if not re.fullmatch(SESSION_FORM, args.session):
+        raise Failure(f'bad session {args.session!r}')
+    path = session_path(args.session, '.json')
+    deadline = time.monotonic() + args.timeout
+    while True:
+        state = read_state(path)
+        if state is None:
+            raise Failure(f'no detached session {args.session}')
+        if state['status'] == 'ended':
+            print(return_brief(state, git_out(state['worktree'], 'rev-parse', 'HEAD')), end='')
+            return 0
+        if not launcher_running(args.session):
+            state = read_state(path)
+            if state is None:
+                raise Failure(f'no detached session {args.session}')
+            if state['status'] != 'ended':
+                state = dict(state, status='ended', exit='launcher gone', summary=None)
+            print(return_brief(state, git_out(state['worktree'], 'rev-parse', 'HEAD')), end='')
+            return 0
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            print(f'junior {args.session} running {state["pull_request"]}')
+            return 2
+        time.sleep(min(WAIT_POLL, remaining))
+
+
 # ---- the command line --------------------------------------------------------------------------
 
 USAGE = __doc__.split('\n\n')[1]
@@ -599,23 +931,31 @@ def parse(argv):
     class Namespace:
         model = None
         title = None
-        timeout = DEFAULT_TIMEOUT
+        timeout = None
+        session = None
+        detach = False
+        pull_request = None
 
     if not argv:
         raise Failure('a subcommand is needed')
     command, rest = argv[0], argv[1:]
     positional = {'start': ('worktree', 'brief'), 'continue': ('worktree', 'session', 'message'),
-                  'agent': (), 'check': ()}
+                  'mint': (), 'wait': ('session',), 'agent': (), 'check': ()}
     if command not in positional:
         raise Failure(f'unknown subcommand {command!r}')
-    flags = {'start': ('--model', '--title', '--timeout'), 'continue': ('--model', '--timeout'),
-             'agent': (), 'check': ()}[command]
+    flags = {'start': ('--model', '--title', '--timeout', '--session', '--detach',
+                       '--pull-request'),
+             'continue': ('--model', '--timeout', '--detach'), 'wait': ('--timeout',),
+             'mint': (), 'agent': (), 'check': ()}[command]
     ns = Namespace()
     values = []
     i = 0
     while i < len(rest):
         arg = rest[i]
-        if arg.startswith('--'):
+        if arg == '--detach' and arg in flags:
+            ns.detach = True
+            i += 1
+        elif arg.startswith('--'):
             if arg not in flags or i + 1 >= len(rest):
                 raise Failure(f'bad option {arg}')
             value = rest[i + 1]
@@ -625,17 +965,28 @@ def parse(argv):
                     ns.timeout = float(value)
                 except ValueError:
                     raise Failure(f'bad --timeout {value!r}')
-                if ns.timeout <= 0:
+                if not ns.timeout >= 0 or (ns.timeout == 0 and command != 'wait'):
                     raise Failure(f'bad --timeout {value!r}')
+            elif arg == '--pull-request':
+                ns.pull_request = value
             else:
                 setattr(ns, arg[2:], value)
         else:
             values.append(arg)
             i += 1
+    if ns.timeout is None:
+        ns.timeout = DEFAULT_WAIT if command == 'wait' else DEFAULT_TIMEOUT
     if len(values) != len(positional[command]):
         raise Failure(f'{command} takes {" ".join(positional[command]) or "no arguments"}')
     for name, value in zip(positional[command], values):
         setattr(ns, name, value)
+    if ns.pull_request is not None:
+        if not re.fullmatch(PULL_REQUEST_FORM, ns.pull_request):
+            raise Failure(f'bad --pull-request {ns.pull_request!r}')
+    if command == 'start' and ns.detach and ns.pull_request is None:
+        raise Failure('--detach needs --pull-request')
+    if ns.pull_request is not None and not ns.detach:
+        raise Failure('--pull-request needs --detach')
     return command, ns
 
 
@@ -648,6 +999,10 @@ def main(argv):
             return run_start(ns)
         if command == 'continue':
             return run_continue(ns)
+        if command == 'mint':
+            return run_mint()
+        if command == 'wait':
+            return run_wait(ns)
         if command == 'agent':
             return run_agent()
         return run_check()
@@ -659,16 +1014,6 @@ def main(argv):
 
 
 # ---- the self-test -----------------------------------------------------------------------------
-
-def alive(pid):
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
 
 def gone(pid):
     """True once `pid` is dead, allowing one second for the reap."""
@@ -749,6 +1094,149 @@ def selftest_tree(expect):
                 if pid > 1 and alive(pid):
                     with contextlib.suppress(ProcessLookupError, PermissionError):
                         os.kill(pid, signal.SIGKILL)
+
+
+def selftest_detach(expect):
+    """Detached runs against fake_opencode: done, stopped, a SIGTERM, a dead launcher continued, and
+    the refusals. Each numbered step is one case."""
+    fake = os.path.join(FIXTURES, 'fake_opencode')
+    script = os.path.abspath(__file__)
+    S = 'ses_' + 'b' * 26
+    T = 'ses_' + 'c' * 26
+    U = 'ses_' + 'd' * 26
+    previous_cache = os.environ.get('XDG_CACHE_HOME')
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ['XDG_CACHE_HOME'] = tmp
+            brief = os.path.join(tmp, 'brief.md')
+            with open(brief, 'w') as f:
+                f.write('do the thing')
+            message = os.path.join(tmp, 'message.md')
+            with open(message, 'w') as f:
+                f.write('go on')
+            env = {key: value for key, value in os.environ.items()
+                   if not key.startswith('FAKE_OPENCODE_') and not key.startswith('GIT_')}
+            env['OPENCODE_BIN'] = fake
+            env['XDG_CACHE_HOME'] = tmp
+            env['GIT_CEILING_DIRECTORIES'] = os.path.dirname(os.path.realpath(tmp))
+            pid_file = os.path.join(tmp, 'T.pid')
+
+            def run(*args, **extra):
+                step_env = dict(env)
+                step_env.update(extra)
+                return subprocess.run([script, *args], env=step_env, stdin=subprocess.DEVNULL,
+                                      capture_output=True, text=True, timeout=60)
+
+            try:
+                say = 'Outcome: done\\nAll gates pass.'
+                r = run('start', tmp, brief, '--session', S, '--detach', '--pull-request',
+                        'o/r#1', FAKE_OPENCODE_SAY=say)
+                expect('detach 1', (r.returncode, r.stdout),
+                       (0, f'session {S}\nstate {tmp}/agent_workflow/opencode/sessions/'
+                           f'{S}.json\n'))
+
+                r = run('wait', S, '--timeout', '30')
+                lines = r.stdout.split('\n')
+                expect('detach 2', (r.returncode, lines[0], 'Branch: unknown' in lines,
+                                    'Commits: unknown..unknown' in lines),
+                       (0, f'junior {S} done o/r#1', True, True))
+
+                state = read_state(session_path(S, '.json'))
+                expect('detach 3', (state['runs'], state['status'], state['exit'],
+                                    state['worktree']),
+                       (1, 'ended', 0, os.path.realpath(tmp)))
+
+                r = run('start', tmp, brief, '--session', S, '--detach', '--pull-request',
+                        'o/r#1', FAKE_OPENCODE_SAY=say)
+                expect('detach 4', (r.returncode, r.stderr.startswith(
+                    f'opencode_junior: session {S} already has a state file')), (1, True))
+
+                r = run('continue', tmp, S, message, '--detach', FAKE_OPENCODE_EXPORT='1',
+                        FAKE_OPENCODE_SAY='Outcome: stopped\\nWhy.')
+                r2 = run('wait', S, '--timeout', '30')
+                state = read_state(session_path(S, '.json'))
+                expect('detach 5', (r.returncode, r2.returncode, r2.stdout.split('\n')[0],
+                                    state['runs']),
+                       (0, 0, f'junior {S} stopped o/r#1', 2))
+
+                r = run('start', tmp, brief, '--session', T, '--detach', '--pull-request',
+                        'o/r#2', FAKE_OPENCODE_EXPORT='1', FAKE_OPENCODE_PID_FILE=pid_file)
+                r2 = run('wait', T, '--timeout', '0')
+                expect('detach 6', (r.returncode, r2.returncode, r2.stdout),
+                       (0, 2, f'junior {T} running o/r#2\n'))
+
+                r = run('continue', tmp, T, message, '--detach', FAKE_OPENCODE_EXPORT='1')
+                expect('detach 7', (r.returncode, r.stderr.startswith(
+                    f'opencode_junior: session {T} is still running')), (1, True))
+
+                for _ in range(200):
+                    if os.path.exists(pid_file):
+                        with open(pid_file) as f:
+                            if f.read():
+                                break
+                    time.sleep(0.05)
+                state = read_state(session_path(T, '.json'))
+                os.kill(state['launcher_pid'], signal.SIGTERM)
+                r = run('wait', T, '--timeout', '30')
+                with open(pid_file) as f:
+                    pid = int(f.read())
+                expect('detach 8', (r.returncode, r.stdout.split('\n')[0],
+                                    'exit signal SIGTERM' in r.stdout.split('\n'), gone(pid)),
+                       (0, f'junior {T} failed o/r#2', True, True))
+
+                p = subprocess.Popen(['true'])
+                p.wait()
+                write_state(session_path(U, '.json'),
+                            {'session': U, 'owner': 'opencode@h/' + U,
+                             'worktree': os.path.realpath(tmp), 'branch': '',
+                             'pull_request': 'o/r#3', 'model': 'm', 'base': '', 'runs': 1,
+                             'status': 'running', 'launcher_pid': p.pid,
+                             'started': '2026-12-13T00:00:00Z', 'ended': None, 'exit': None,
+                             'summary': None})
+                with open(session_path(U, '.json'), 'rb') as f:
+                    before = f.read()
+                r = run('wait', U, '--timeout', '0')
+                with open(session_path(U, '.json'), 'rb') as f:
+                    after = f.read()
+                lines = r.stdout.split('\n')
+                expect('detach 9', (r.returncode, lines[0],
+                                    f'Junior: session {U}, owner opencode@h/{U}, model m, run 1, '
+                                    'exit launcher gone' in lines, before == after),
+                       (0, f'junior {U} failed o/r#3', True, True))
+
+                r = run('continue', tmp, U, message, '--detach', FAKE_OPENCODE_EXPORT='1',
+                        FAKE_OPENCODE_SAY='Outcome: done')
+                r2 = run('wait', U, '--timeout', '30')
+                state = read_state(session_path(U, '.json'))
+                expect('detach 10', (r.returncode, r2.stdout.split('\n')[0], state['runs'],
+                                     state['model']),
+                       (0, f'junior {U} done o/r#3', 2, 'm'))
+
+                r = run('wait', 'ses_' + '0' * 26)
+                expect('detach 11', (r.returncode, r.stderr.startswith(
+                    'opencode_junior: no detached session')), (1, True))
+
+                r = run('start', tmp, brief, '--detach', '--pull-request', 'o/r#4',
+                        '--session', 'ses_bad')
+                expect('detach 12', (r.returncode, r.stderr.startswith(
+                    "opencode_junior: bad --session 'ses_bad'")), (1, True))
+            finally:
+                for session in (S, T, U):
+                    state = read_state(session_path(session, '.json'))
+                    if state is not None and launcher_running(session):
+                        with contextlib.suppress(ProcessLookupError, PermissionError):
+                            os.kill(state['launcher_pid'], signal.SIGKILL)
+                if os.path.exists(pid_file):
+                    with open(pid_file) as f:
+                        text = f.read().strip()
+                    if text and alive(int(text)):
+                        with contextlib.suppress(ProcessLookupError, PermissionError):
+                            os.kill(int(text), signal.SIGKILL)
+    finally:
+        if previous_cache is None:
+            del os.environ['XDG_CACHE_HOME']
+        else:
+            os.environ['XDG_CACHE_HOME'] = previous_cache
 
 
 def selftest():
@@ -890,16 +1378,104 @@ def selftest():
         expect('check clean exit', (code, out.getvalue()), (0, 'opencode_junior: clean\n'))
 
     for argv, want in ((['start', '/w', 'b'], 'start'), (['agent'], 'agent'),
-                       (['continue', '/w', 'ses_1', 'm', '--timeout', '5'], 'continue')):
-        expect(f'parse {argv[0]}', parse(argv)[0], want)
+                       (['continue', '/w', 'ses_1', 'm', '--timeout', '5'], 'continue'),
+                       (['mint'], 'mint'), (['wait', 'ses_x'], 'wait'),
+                       (['wait', 'ses_x', '--timeout', '0'], 'wait'),
+                       (['start', '/w', 'b', '--detach', '--pull-request', 'o/r#1'], 'start'),
+                       (['start', '/w', 'b', '--session', 'ses_x'], 'start'),
+                       (['continue', '/w', 's', 'm', '--detach'], 'continue')):
+        expect(f'parse {argv}', parse(argv)[0], want)
     for argv in ([], ['start', '/w'], ['start', '/w', 'b', '--auto'], ['agent', 'x'],
-                 ['continue', '/w', 's', 'm', '--title', 't'], ['start', '/w', 'b', '--timeout', '0']):
+                 ['continue', '/w', 's', 'm', '--title', 't'],
+                 ['start', '/w', 'b', '--timeout', '0'], ['mint', 'x'], ['wait'],
+                 ['wait', 's', '--timeout', '-1'], ['start', '/w', 'b', '--detach'],
+                 ['start', '/w', 'b', '--pull-request', 'o/r#1'],
+                 ['start', '/w', 'b', '--detach', '--pull-request', 'o/r'],
+                 ['continue', '/w', 's', 'm', '--pull-request', 'o/r#1'],
+                 ['wait', 's', '--detach']):
         try:
             parse(argv)
             got = 'parsed'
         except Failure:
             got = 'refused'
         expect(f'parse refuses {argv}', got, 'refused')
+    expect('parse wait timeout default', parse(['wait', 's'])[1].timeout, DEFAULT_WAIT)
+    expect('parse start timeout default', parse(['start', '/w', 'b'])[1].timeout, DEFAULT_TIMEOUT)
+    detach_ns = parse(['start', '/w', 'b', '--detach', '--pull-request', 'o/r#1'])[1]
+    expect('parse detach', (detach_ns.detach, detach_ns.pull_request), (True, 'o/r#1'))
+
+    states = [
+        {'status': 'running', 'exit': None, 'summary': None},
+        {'status': 'ended', 'exit': 0, 'summary': 's\n\nOutcome: done\nok\n'},
+        {'status': 'ended', 'exit': 1, 'summary': 's\n\nOutcome: done\nok\n'},
+        {'status': 'ended', 'exit': 1, 'summary': 's\n\nOutcome: stopped\nwhy\n'},
+        {'status': 'ended', 'exit': 0, 'summary': 's\n\nOutcome: stopped  \n'},
+        {'status': 'ended', 'exit': 0, 'summary': 's\n\nAll done.\n'},
+        {'status': 'ended', 'exit': 0, 'summary': 'exit 0\nlog /l\n'},
+        {'status': 'ended', 'exit': 'launcher gone', 'summary': None},
+    ]
+    for number, (state, want) in enumerate(zip(states, (
+            'running', 'done', 'failed', 'stopped', 'stopped', 'failed', 'failed', 'failed')), 1):
+        expect(f'outcome {number}', outcome(state), want)
+
+    S = 'ses_' + 'a' * 26
+    state = {'session': S, 'owner': 'opencode@h/' + S, 'worktree': '/w', 'branch': 'lane/x',
+             'pull_request': 'o/r#5', 'model': DEFAULT_MODEL, 'base': '1111111', 'runs': 1,
+             'status': 'ended', 'launcher_pid': 1, 'started': '2026-12-13T00:00:00Z',
+             'ended': '2026-12-13T01:00:00Z', 'exit': 0,
+             'summary': ('session ' + S + '\nexit 0\nlog /l.jsonl\n'
+                         'commands /l.commands total=3 failed=1\n'
+                         'tokens input=1 output=2 reasoning=3 cache_read=4 cache_write=5\n'
+                         'cost 0.01\n\nOutcome: done\nAll three commits pushed.\n')}
+    expected = (
+        f'junior {S} done o/r#5\n'
+        '\n'
+        'Pull request: https://github.com/o/r/pull/5\n'
+        'Worktree: /w\n'
+        'Branch: lane/x\n'
+        f'Junior: session {S}, owner opencode@h/{S}, model {DEFAULT_MODEL}, run 1, exit 0\n'
+        'Commits: 1111111..2222222\n'
+        'Launcher summary:\n'
+        f'session {S}\n'
+        'exit 0\n'
+        'log /l.jsonl\n'
+        'commands /l.commands total=3 failed=1\n'
+        'tokens input=1 output=2 reasoning=3 cache_read=4 cache_write=5\n'
+        'cost 0.01\n'
+        '\n'
+        "The junior's last message:\n"
+        '\n'
+        'Outcome: done\n'
+        'All three commits pushed.\n'
+        '\n'
+        'You are the returning senior engineer: follow "Return" in agents/senior-engineer.md '
+        'of nifeos/agent_workflow. Judge the diff (git -C /w log -p 1111111..2222222) and the '
+        'commands file named above against the specification. Do not read the junior\'s log or '
+        'session.\n')
+    expect('return brief done', return_brief(state, '2222222'), expected)
+
+    stopped = dict(state, summary='exit 0\n\nOutcome: stopped\nThe spec is silent on X.\n')
+    text = return_brief(stopped, '2222222')
+    expect('return brief stopped first line', text.split('\n')[0], f'junior {S} stopped o/r#5')
+    expect('return brief stopped instruction', text.rstrip('\n').split('\n')[-1],
+           INSTRUCTIONS['stopped'])
+
+    absent = dict(state, branch='', base='', exit='launcher gone', summary=None)
+    lines = return_brief(absent, '').split('\n')
+    at = lines.index('Commits: unknown..unknown')
+    expect('return brief gone', (lines[0].endswith(' failed o/r#5'),
+                                 lines[at:at + 6] == ['Commits: unknown..unknown',
+                                                      'Launcher summary: none', '',
+                                                      "The junior's last message:", '', '(none)'],
+                                 'Branch: unknown' in lines), (True, True, True))
+
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = run_mint()
+    expect('mint output',
+           (code, re.fullmatch(r'session (ses_[0-9a-f]{26})\nowner opencode@' +
+                               re.escape(local_host()) + r'/\1\n', out.getvalue()) is not None),
+           (0, True))
 
     expect('mint matches', re.fullmatch(r'ses_[0-9a-f]{26}', mint_session()) is not None, True)
     expect('mint differs', mint_session() != mint_session(), True)
@@ -933,6 +1509,7 @@ def selftest():
         try:
             class Args:
                 worktree, title, model, timeout = tmp, None, None, 5
+                session, detach, pull_request = None, False, None
 
             Args.brief = brief
             run_start(Args)
@@ -962,6 +1539,7 @@ def selftest():
     expect('descendants of an unknown pid', descendants(99, table), set())
     expect('process table has this process', process_table().get(os.getpid()), os.getppid())
     selftest_tree(expect)
+    selftest_detach(expect)
     expect('env PWD', opencode_env('/some/dir')['PWD'], '/some/dir')
     expect('env PWD absolute', os.path.isabs(opencode_env('rel')['PWD']), True)
 
