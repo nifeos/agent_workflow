@@ -104,10 +104,9 @@ repository.
 1. List every open pull request: `gh search prs --owner nifeos --owner partsfoundry --state open
    --limit 200`.
 2. Add a row for each one the table lacks.
-3. For each row, check that its mover still holds and that its owner is live (release an owner that ended, as
-   "The owner line" says): the lane is alive, the queue entry exists with
+3. For each row, check that its mover still holds: the lane is alive, the queue entry exists with
    checks running or green, the blocker has its own mover, the parked item still waits on what it
-   names.
+   names. Check too that its owner is live, and release one that ended, as "The owner line" says.
 4. For each draft, read its hold paragraph and check every item it waits on.
 5. Open `weekly-failure` issues in both organizations each need a lane.
 6. Any row without a mover gets one in the same turn, by the routing table. Nothing waits for the
