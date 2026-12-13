@@ -50,7 +50,8 @@ naming the problem, and writes nothing.
 `trial_log selftest: <n> cases pass`, or one line per failing case on stderr and exits 1. It covers
 append and set and their refusals, the mode and the inode, a log named through a symbolic link, the
 lock timeout against a child process, a race that first shows its own scenario loses a row without
-the lock, and 6 processes appending while `set` runs 20 times.
+the lock, and 6 processes appending while the parent waits for the first appended row, runs `set`
+in a loop until every child has exited, and runs it once more.
 
 Name: provisional, minted 2026-12-13 (UTC) by lane/trial-log-lock (#75).
 
@@ -188,8 +189,8 @@ def write_atomic(path, data):
         except OSError:
             pass
         raise
-    dir_fd = os.open(directory, os.O_RDONLY)
     try:
+        dir_fd = os.open(directory, os.O_RDONLY)
         try:
             os.fsync(dir_fd)
         finally:
@@ -464,6 +465,27 @@ def case_flock_error():
                     log, before)
         finally:
             fcntl.flock = real_flock
+
+
+def case_directory_open_error():
+    with tempfile.TemporaryDirectory() as d:
+        log = write_log(d, HEADER + "seed\t0\tstart\n")
+        directory = os.path.dirname(os.path.realpath(log))
+        real_open = os.open
+
+        def refuse(path, *args, **kwargs):
+            if path == directory:
+                raise PermissionError(errno.EACCES, "Permission denied")
+            return real_open(path, *args, **kwargs)
+
+        os.open = refuse
+        try:
+            code, out, err = run(["set", "--log", log, "--match", "repo=seed", "--",
+                                  "notes=done"])
+        finally:
+            os.open = real_open
+        assert code == 0, (code, out, err)
+        assert slurp(log) == (HEADER + "seed\t0\tdone\n").encode()
 
 
 def case_append_empty_log():
@@ -817,6 +839,7 @@ def selftest():
         case_missing_directory,
         case_read_only_log,
         case_flock_error,
+        case_directory_open_error,
         case_append_empty_log,
         case_append_no_final_newline,
         case_append_duplicate_row,
