@@ -28,11 +28,12 @@ that an agent sets `model`, and that no Markdown file holds a contraction or an 
 on every pull request, and a pull request merges only when it passes. `script/lint` also runs
 `script/hooks/refuse-rule-breaks --selftest`, `script/lane_measures --selftest`,
 `script/starting_context --selftest`, `script/opencode_junior --selftest`,
-`script/opencode_junior check` and `script/agent_id --selftest`.
-`script/stranger_run --selftest` checks the stranger runner's verdicts without starting a container.
-A pull request merges with a merge commit whose message is the pull request's title and body, so the
-specification at the top of the body lands in git history; every nifeos repository uses the same
-setting.
+`script/opencode_junior check` and `script/agent_id --selftest`. CI also runs
+`script/opencode_junior --selftest` on macOS, where a detached junior's double fork, `setsid` and
+lock must behave as on Linux. `script/stranger_run --selftest` checks the stranger runner's
+verdicts without starting a container. A pull request merges with a merge commit whose message is
+the pull request's title and body, so the specification at the top of the body lands in git
+history; every nifeos repository uses the same setting.
 
 ## The rule hook
 
