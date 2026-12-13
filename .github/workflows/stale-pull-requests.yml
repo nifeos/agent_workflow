@@ -1,0 +1,85 @@
+name: stale pull requests
+
+on:
+  workflow_call:
+    inputs:
+      idle-days:
+        description: Days without activity before a pull request is labelled stalled (fractions allowed).
+        type: number
+        default: 1
+      operations-per-run:
+        description: The most GitHub API operations one run may spend (actions/stale's own input).
+        type: number
+        default: 300
+      exempt-labels:
+        description: Labels, separated by commas or newlines, that exempt a pull request in addition to needs-architect, needs-bench and architect-ruled.
+        type: string
+        default: ''
+
+jobs:
+  stale:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+      pull-requests: write
+    concurrency:
+      group: stale-pull-requests
+      cancel-in-progress: false
+    steps:
+      - name: List the exempt labels
+        id: exempt
+        shell: bash
+        env:
+          EXTRA: ${{ inputs.exempt-labels }}
+        run: |
+          labels=$(jq -rn --arg extra "$EXTRA" \
+            '["needs-architect", "needs-bench", "architect-ruled"] + ($extra | split("[,\n]"; null) | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) | join(",")')
+          echo "labels=$labels" >> "$GITHUB_OUTPUT"
+      - name: Create the stalled label when it is missing
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          if ! gh api "repos/$REPOSITORY/labels/stalled" --silent 2>/dev/null; then
+            gh label create stalled --repo "$REPOSITORY" --color fbca04 \
+              --description "No activity for the idle period: the lane owner reports or releases"
+          fi
+      - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11
+        with:
+          days-before-issue-stale: -1
+          days-before-issue-close: -1
+          days-before-pr-stale: ${{ inputs.idle-days }}
+          days-before-pr-close: -1
+          stale-pr-label: stalled
+          stale-pr-message: >-
+            No activity for the idle period: the owner on this pull request's **Lane:** line,
+            please report progress here or release the lane (owner `none`).
+          remove-pr-stale-when-updated: true
+          exempt-pr-labels: ${{ steps.exempt.outputs.labels }}
+          exempt-draft-pr: false
+          operations-per-run: ${{ inputs.operations-per-run }}
+      - name: Remove stalled where the action leaves it
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          EXEMPT: ${{ steps.exempt.outputs.labels }}
+        run: |
+          gh pr list --repo "$REPOSITORY" --state open --label stalled --limit 500 \
+            --json number,labels,updatedAt |
+          jq -r --arg exempt "$EXEMPT" \
+            '($exempt | ascii_downcase | split(",")) as $names | .[] | [.number, .updatedAt, ([.labels[].name | ascii_downcase | select(IN($names[]))] | length)] | @tsv' |
+          while IFS=$'\t' read -r number updated exempt; do
+            if [ "$exempt" -eq 0 ]; then
+              labelled=$(gh api --paginate "repos/$REPOSITORY/issues/$number/events" \
+                --jq '.[] | select(.event == "labeled" and .label.name == "stalled") | .created_at' |
+                tail -n 1)
+              if [ -z "$labelled" ] ||
+                [ $(( $(date -d "$updated" +%s) - $(date -d "$labelled" +%s) )) -le 60 ]; then
+                continue
+              fi
+            fi
+            gh api -X DELETE "repos/$REPOSITORY/issues/$number/labels/stalled" --silent
+          done

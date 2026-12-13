@@ -103,6 +103,24 @@ The mover is exactly one of: `lane <agent id>`; `queue` (armed, with a watcher o
 decision already brought); `parked: bench <issue>` (a `needs-bench` item). Edit the issue body in
 place each time a row changes, from a file kept outside every repository.
 
+## The stalled label
+
+A repository that calls agent_workflow's `stale-pull-requests.yml` (README, "Stale pull requests")
+labels a pull request `stalled` when nothing has happened on it for the idle period, and comments
+asking the owner on its owner line to report progress or release the lane. The label is the
+repository-local sign of a quiet lane. `script/stale_lanes` is the finer test: it also reads the
+owner line, running checks and the merge queue, over a far shorter idle time.
+
+- The owner it names reports progress on the pull request, or releases the lane (owner `none`,
+  with the time). Either removes the label on the workflow's next run, and so does a hold label
+  (`needs-architect`, `needs-bench`, `architect-ruled`, or one the repository passes in
+  `exempt-labels`).
+- Anyone else reads a `stalled` pull request as one `script/stale_lanes` lists (the sweep, step
+  2): it has no mover until its owner is confirmed, and the label alone never releases an owner
+  line.
+- A pull request waiting in a merge queue can carry the label, since the workflow cannot exempt a
+  queue entry. Its mover is the queue while the entry holds.
+
 ## The hourly sweep
 
 1. List every open pull request: `gh search prs --owner nifeos --owner partsfoundry --state open
@@ -111,7 +129,8 @@ place each time a row changes, from a file kept outside every repository.
    has no mover until someone confirms its owner, whatever its row says, and is routed in step 7:
    resume the owner when you launched it in this session and its `WAITING` names runs that have
    all finished; otherwise report it to the maintainer. A listing alone never releases an owner
-   line.
+   line. A pull request labelled `stalled` ("The stalled label") is read the same way;
+   `gh search prs --owner nifeos --owner partsfoundry --state open --label stalled` lists them.
 3. Add a row for each pull request step 1 found that the table lacks.
 4. For each row, check that its mover still holds: the lane is alive, the queue entry exists with
    checks running or green, the blocker has its own mover, the parked item still waits on what it

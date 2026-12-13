@@ -54,6 +54,11 @@ it with the agent's owner string.
 It matches only where a command can start, so a heredoc, an `echo` or a `grep` that mentions these
 words passes. Its header lists what it does not catch (`BUGS`).
 
+The same script gives each Claude Code agent its ID ("Agent IDs" below), once it is wired as well
+on the Agent tool, on `PostToolUse` for the Agent tool and on `SessionStart`. Wired on Bash alone it
+writes nothing to the ledger, since a Bash call records only in a session `SessionStart` has given a
+row. It never refuses for that work: a failure prints one line on stderr and the call goes on.
+
 Wire it once per machine in the user-level settings, `~/.claude/settings.json`, so it covers every
 checkout and every agent. Merge this block into an existing `hooks` key, never replacing it:
 
@@ -62,7 +67,22 @@ checkout and every agent. Merge this block into an existing `hooks` key, never r
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "Bash|Agent",
+        "hooks": [
+          { "type": "command", "command": "/path/to/agent_workflow/script/hooks/refuse-rule-breaks" }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Agent",
+        "hooks": [
+          { "type": "command", "command": "/path/to/agent_workflow/script/hooks/refuse-rule-breaks" }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
         "hooks": [
           { "type": "command", "command": "/path/to/agent_workflow/script/hooks/refuse-rule-breaks" }
         ]
@@ -86,6 +106,14 @@ echo '{"tool_name":"Bash","agent_id":"a1","tool_input":{"command":": lane-owner"
 ```
 
 It prints the owner string inside a JSON object and exits 0.
+
+```
+echo '{"hook_event_name":"SessionStart","session_id":"check","source":"startup"}' | AGENT_WORKFLOW_LEDGER=/path/to/scratch/agents.jsonl /path/to/agent_workflow/script/hooks/refuse-rule-breaks
+```
+
+It prints a JSON object whose `additionalContext` begins with the line `Agent: <uuid> · Parent:
+none` (JSON writes the dot as `\u00b7`), exits 0, and writes that row to the scratch ledger, which
+you then delete.
 
 Under opencode the same script runs through `opencode/plugins/rule_hook`, before every shell tool
 call, with `"harness": "opencode"` in the event; an opencode session's owner string is
@@ -150,10 +178,75 @@ the user's state directory (`$XDG_STATE_HOME/agent_workflow/agents.jsonl`, which
 `~/.local/state/agent_workflow/agents.jsonl` by default), and never in a repository. It holds no
 prompt, brief or path.
 
-`script/agent_id show <uuid or handle>` prints one agent: its row, how to send it a message, the
-chain of agents above it and the tree below it. A launcher with no hook to mint for it runs
+Under Claude Code, the rule hook mints the IDs where it is wired ("The rule hook"): a top-level
+session gets its row and its line when it starts, each Agent call gets the child's line put at the
+top of its prompt, and the child's handle is bound once it runs. A launcher with no hook to mint for
+it (an opencode junior's senior, or a machine where the hook is not wired) runs
 `script/agent_id new --parent <its own uuid> --line` and puts the printed line at the top of the
-brief. The commands and the ledger's format are at the top of `script/agent_id`.
+brief; the hook keeps a line it finds there.
+
+`script/agent_id show <uuid or handle>` prints one agent: its row, how to send it a message, the
+chain of agents above it and the tree below it. The commands and the ledger's format are at the top
+of `script/agent_id`; how the hook mints and binds is at the top of
+`script/hooks/refuse-rule-breaks`.
+
+## Stale pull requests
+
+`.github/workflows/stale-pull-requests.yml` is a reusable workflow that labels a pull request
+`stalled` when nothing has happened on it for the idle period, and each time it does, comments
+asking the owner on its **Lane:** line (`skills/queue/SKILL.md`, "The owner line") to report
+progress or release the lane. Any activity (a push, a comment, a body edit, a label) removes the
+label on the next run: the workflow's last step removes it from a pull request updated more than a
+minute after the label went on, because `actions/stale` alone misses an update that makes no issue
+event, such as a push (actions/stale#1378). It runs
+`actions/stale` on a hosted runner with the built-in `GITHUB_TOKEN`, and:
+
+- acts on pull requests only, drafts included, and never on issues;
+- never closes anything;
+- skips pull requests labelled `needs-architect`, `needs-bench`, `architect-ruled` or a label the
+  caller adds with `exempt-labels`, and removes `stalled` from one that gains such a label;
+- creates the `stalled` label when the repository lacks it.
+
+Its inputs are `idle-days` (default 1; fractions such as `0.5` work), `operations-per-run`
+(default 300, the most API calls one run may spend) and `exempt-labels` (default none: more hold
+labels, separated by commas or newlines, such as `bump-blocked`; a label whose name holds a
+comma cannot be listed). agent_workflow calls it every hour from
+`.github/workflows/schedule-stale-pull-requests.yml`. Another repository adds this file, with the
+reference pinned to a full commit of this repository's `main`, and a `with:` block only when it
+holds pull requests with labels of its own:
+
+```yaml
+name: schedule stale pull requests
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  stale:
+    uses: nifeos/agent_workflow/.github/workflows/stale-pull-requests.yml@<commit>
+    permissions:
+      issues: write
+      pull-requests: write
+    # Only for a repository that holds pull requests with labels of its own:
+    with:
+      exempt-labels: bump-blocked
+```
+
+Limits:
+
+- A pull request waiting in the merge queue is not exempt: `actions/stale` can exempt by label,
+  milestone, assignee and draft state, not by queue entry. One that waits longer than the idle
+  period is labelled; the label does not take it out of the queue.
+- `actions/stale` keeps its place between runs in an Actions cache entry, and replacing that entry
+  needs `actions: write`, which this workflow does not grant. A run that stops at
+  `operations-per-run` (its log says `No more operations left`) therefore leaves a saved place that
+  later runs cannot replace, and the pull requests it covered are skipped until the entry is
+  deleted. Keep `operations-per-run` above what one run spends, and if that line appears, raise it
+  and delete the `_state` cache entry (`gh cache delete _state`).
 
 ## License
 
