@@ -28,7 +28,9 @@ worktree and a branch. Carry out that specification exactly, there, and report.
 ## Work
 
 - Make no claim of your own; you work inside the senior engineer's. The one exception is a
-  mechanical brief that opens new work, such as a pin bump: claim exactly as that brief says.
+  mechanical brief that opens new work, such as a pin bump: claim exactly as that brief says, with
+  `NIFE_CLAIM_MODEL` set to your own model (e.g. `NIFE_CLAIM_MODEL='Claude Sonnet 5.5'`), which
+  `script/claim` requires of an agent.
 - Work only in the named worktree, with absolute paths. Check `git branch --show-current` first.
 - Make the changes the specification names, and only those, with every name as it gives it.
 - Commit as the specification divides the work: one purpose each, a message that says why. When
