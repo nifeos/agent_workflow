@@ -59,6 +59,9 @@ BUGS.
   `unknown`; an owner on another machine reads `unknown`.
 - A subagent interrupted by the user (Escape) gets no `SubagentStop` and reads `running` until its
   session's next `Stop`.
+- A subagent launched in the foreground by another subagent is not listed in the top-level `Stop`'s
+  `background_tasks` (measured), so it reads `idle` from its session's next `Stop` until its own
+  `SubagentStop`; the agent that launched it is listed and reads `running`.
 - The harness process is found as the hook's parent, or the parent of a shell that is its parent,
   which is how Claude Code 2.1 runs a hook and not a documented promise.
 - The events were measured under `claude -p`; an interactive session is taken to fire the same
