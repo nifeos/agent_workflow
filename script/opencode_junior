@@ -23,7 +23,7 @@ The opencode binary is `$OPENCODE_BIN` when set, else `opencode` on `PATH`, else
 `opencode run --standalone --agent junior-engineer --format json --title <title> [--model <m>]
 <brief text>`. The title defaults to `junior <basename of worktree>`; with a title, opencode calls
 no title model. `--model` is passed only when given; the default is the agent's `model:`
-(`openrouter/deepseek/deepseek-v4.1-flash`). It never passes `--auto`: the agent's permissions deny
+(`openrouter/deepseek/deepseek-v4.1-flash-1017`). It never passes `--auto`: the agent's permissions deny
 every tool they do not allow, so nothing asks.
 
 `continue` first runs `opencode session export <session>` in the worktree and refuses, with
@@ -95,7 +95,7 @@ CONFIG_DIR = os.path.join(ROOT, 'opencode')
 SOURCE = os.path.join(ROOT, 'agents', 'junior-engineer.md')
 TARGET = os.path.join(CONFIG_DIR, 'agents', 'junior-engineer.md')
 FIXTURES = os.path.join(ROOT, 'script', 'fixtures', 'opencode_junior')
-DEFAULT_MODEL = 'openrouter/deepseek/deepseek-v4.1-flash'
+DEFAULT_MODEL = 'openrouter/deepseek/deepseek-v4.1-flash-1017'
 AGENT = 'junior-engineer'
 DEFAULT_TIMEOUT = 7200
 

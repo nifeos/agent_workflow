@@ -7,7 +7,7 @@ description: >-
   with the specification in the brief. It never designs: a specification that is wrong, silent or
   contradicted by the code is a stop.
 mode: primary
-model: openrouter/deepseek/deepseek-v4.1-flash
+model: openrouter/deepseek/deepseek-v4.1-flash-1017
 permissions:
   - { action: "*", resource: "*", effect: deny }
   - { action: read, resource: "*", effect: allow }

@@ -3,7 +3,7 @@ description: >-
   A tiny agent for the fixture, in
   two lines.
 mode: primary
-model: openrouter/deepseek/deepseek-v4.1-flash
+model: openrouter/deepseek/deepseek-v4.1-flash-1017
 permissions:
   - { action: "*", resource: "*", effect: deny }
   - { action: read, resource: "*", effect: allow }
