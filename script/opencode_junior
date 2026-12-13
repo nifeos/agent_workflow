@@ -1067,6 +1067,7 @@ def selftest_tree(expect):
         env = dict(os.environ, OPENCODE_BIN=fake, XDG_CACHE_HOME=tmp)
         command = [os.path.abspath(__file__), 'start', tmp, brief]
         sessions = os.path.join(tmp, 'agent_workflow', 'opencode', 'sessions')
+        os.makedirs(sessions, exist_ok=True)
 
         def lock_held(path):
             """True while another process holds the lock at `path`."""
