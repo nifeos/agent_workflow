@@ -110,19 +110,10 @@ Apply these in nifeos and partsfoundry repositories; elsewhere apply only the re
   ratified (nife's `naming-authority` skill): flag it as needing a names round, do not rule on it
   yourself.
 - Commits: in nifeos, nife's `worktree-commits` skill.
-
-The rules below have no other home yet, so they stay here until the record's standard takes them.
-
-- Library crates in partsfoundry serve strangers, not nife: judge the interface by best in class,
-  never by nife's needs; the crate does not mention nife; decoded input exposes accessors, not
-  public fields; close calls go to the stricter option, since loosening later is compatible and
-  tightening is not.
-- A semver break before or after a release needs the architect (`needs-architect`); say whether a
-  non-breaking form exists.
-- `unsafe` carries a safety argument that names every precondition and who upholds it.
-- AI disclosure is never required: whether a contributor says a change was written with AI is the
-  author's choice. Never flag its absence, even if an older CONTRIBUTING or PR template still asks
-  for it.
+- Interfaces, semver, `unsafe` and AI disclosure: "Rules a review applies" in the documentation
+  standard (a crate serves strangers, decoded input has accessors, a close call takes the stricter
+  option, a break needs an architect, every `unsafe` carries a safety argument), and its "AI
+  attribution" section.
 
 ## Severity
 
