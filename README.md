@@ -38,6 +38,12 @@ rebase, reset and force-push; and a Claude session trailer, footer or session li
 message, pull request, review, issue or comment text. The `Co-Authored-By` trailer passes. A
 refusal names the rule, why, and what to do instead.
 
+The hook also refuses `git commit` and `git push` in a worktree whose open pull request names
+another owner (`skills/queue/SKILL.md`, "The owner line"). It reads the owner with one cached `gh`
+lookup per commit or push, allows when offline or when no pull request exists, and lets a
+`junior-engineer` work under its senior. `: lane-owner` prints nothing in a shell; the hook answers
+it with the agent's owner string.
+
 It matches only where a command can start, so a heredoc, an `echo` or a `grep` that mentions these
 words passes. Its header lists what it does not catch (`BUGS`).
 
@@ -67,6 +73,12 @@ echo '{"tool_name":"Bash","tool_input":{"command":"git stash"}}' | /path/to/agen
 ```
 
 It prints the refusal and `2`.
+
+```
+echo '{"tool_name":"Bash","agent_id":"a1","tool_input":{"command":": lane-owner"}}' | /path/to/agent_workflow/script/hooks/refuse-rule-breaks
+```
+
+It prints the owner string inside a JSON object and exits 0.
 
 The prose in `agents/*.md` stays the rule, because the hook covers only machines where it is wired;
 force-push and branch deletion are also refused on the server by a ruleset.
