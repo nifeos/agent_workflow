@@ -24,10 +24,52 @@ skill links to them and never restates them.
 
 `script/lint` checks that each definition's frontmatter parses, that its `name` matches its file,
 that an agent sets `model`, and that no Markdown file holds a contraction or an em dash. CI runs it
-on every pull request, and a pull request merges only when it passes. `script/stranger_run
---selftest` checks the stranger runner's verdicts without starting a container. A pull request
-merges with a merge commit whose message is the pull request's title and body, so the specification
-at the top of the body lands in git history; every nifeos repository uses the same setting.
+on every pull request, and a pull request merges only when it passes. `script/lint` also runs
+`script/hooks/refuse-rule-breaks --selftest`. `script/stranger_run --selftest` checks the stranger
+runner's verdicts without starting a container. A pull request merges with a merge commit whose
+message is the pull request's title and body, so the specification at the top of the body lands in
+git history; every nifeos repository uses the same setting.
+
+## The rule hook
+
+`script/hooks/refuse-rule-breaks` is a Claude Code `PreToolUse` hook on Bash. Before the command
+runs, it refuses the hard limits the agent definitions state: `git stash`; skipping hooks; amend,
+rebase, reset and force-push; and a Claude session trailer, footer or session link in a commit
+message, pull request, review, issue or comment text. The `Co-Authored-By` trailer passes. A
+refusal names the rule, why, and what to do instead.
+
+It matches only where a command can start, so a heredoc, an `echo` or a `grep` that mentions these
+words passes. Its header lists what it does not catch (`BUGS`).
+
+Wire it once per machine in the user-level settings, `~/.claude/settings.json`, so it covers every
+checkout and every agent. Merge this block into an existing `hooks` key, never replacing it:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "/path/to/agent_workflow/script/hooks/refuse-rule-breaks" }
+        ]
+      }
+    ]
+  }
+}
+```
+
+`/path/to/agent_workflow` is a checkout of this repository on `main` that you keep current, not a
+lane worktree (a worktree's path disappears when the lane ends). Then check it:
+
+```
+echo '{"tool_name":"Bash","tool_input":{"command":"git stash"}}' | /path/to/agent_workflow/script/hooks/refuse-rule-breaks; echo $?
+```
+
+It prints the refusal and `2`.
+
+The prose in `agents/*.md` stays the rule, because the hook covers only machines where it is wired;
+force-push and branch deletion are also refused on the server by a ruleset.
 
 ## License
 
