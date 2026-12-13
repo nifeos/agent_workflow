@@ -21,6 +21,9 @@ For every Markdown file in the tree (fenced code blocks and inline code skipped)
 - no contraction ("don't", "it's", "won't" and the rest); the house rule is to spell them out;
 - no em dash.
 
+- `script/hooks/refuse-rule-breaks`, when present, is executable and passes its own `--selftest`
+  (`script/lint --selftest` tests the checker only and does not run it).
+
 Possessives ("the lane's branch") are not contractions and pass. `it's` always fails, because the
 possessive is `its`.
 
@@ -31,6 +34,7 @@ outside backticks is still flagged.
 
 import os
 import re
+import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -144,6 +148,15 @@ def scan(root):
             if f.endswith(".md"):
                 full = os.path.join(dirpath, f)
                 problems += check_prose(os.path.relpath(full, root), open(full).read())
+    hook = os.path.join(root, "script", "hooks", "refuse-rule-breaks")
+    if os.path.isfile(hook):
+        if not os.access(hook, os.X_OK):
+            problems.append("script/hooks/refuse-rule-breaks: not executable")
+        run = subprocess.run([sys.executable, hook, "--selftest"], capture_output=True, text=True)
+        if run.returncode != 0:
+            problems.append(f"script/hooks/refuse-rule-breaks --selftest failed "
+                            f"(exit {run.returncode})")
+            problems += [f"  {line}" for line in run.stderr.split("\n") if line.strip()]
     return problems
 
 
