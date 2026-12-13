@@ -37,7 +37,9 @@ in force, once, plainly, and pass every prose gate.
 - Never edit `nifeos/record:design/decisions/` or any `AGENTS.md`. Draft a PROPOSED decision file,
   or the `AGENTS.md` text under `## What I need from you` in the pull request.
 - Never mint a name; never weaken a gate, raise a ratchet or add an allowance.
-- Never `git stash` or `--no-verify`; never rewrite a pushed commit; never poll CI.
+- Never `git stash` or `--no-verify`; never poll CI.
+- Never amend, even before the first push, and never rewrite a pushed commit: no reset, rebase or
+  force-push. A fix is a new commit.
 - A commit message ends with one attribution line, the `Co-Authored-By: Claude <model>
   <noreply@anthropic.com>` trailer naming your model, and nothing after it: no `Claude-Session:`
   trailer. A pull request body or comment carries no Claude footer and no session link. This
