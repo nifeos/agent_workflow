@@ -65,11 +65,12 @@ one turn alone is the difference from the previous output. They come from `openc
 type `text`. The exit is opencode's, or 1 on timeout.
 
 Both also write `<log base>.commands`, the commands file: one line for each shell command the
-junior ran, `<exit>\\t<command>`. `<exit>` is the command's exit code, or `-` when opencode did not
-give one. In `<command>`, a backslash, a newline and a tab are written `\\\\`, `\\n` and `\\t`, and
-a command over 300 characters is cut to 297 and ends in `...`. The file holds no output. It is the
-gate log a senior reads instead of the junior's transcript. In the summary's `commands` line, `<n>`
-counts the lines and `<m>` the exit codes other than 0.
+junior ran, `<exit>\\t<command>`. `<exit>` is the exit code of the whole shell call, which is its
+last command's, or `-` when opencode did not give one; a gate counts only from a line that runs it
+alone. In `<command>`, a backslash, a newline and a tab are written `\\\\`, `\\n` and `\\t`, and
+a command over 2000 characters is cut to 1997 and ends in `...`. The file holds no output. It is
+the gate log a senior reads instead of the junior's transcript. In the summary's `commands` line,
+`<n>` counts the lines and `<m>` the exit codes other than 0.
 
 `agent` writes `opencode/agents/junior-engineer.md` from `agents/junior-engineer.md`: the source's
 `description`, opencode's frontmatter (mode, model, an ordered permissions list whose first rule
@@ -133,7 +134,7 @@ FIXTURES = os.path.join(ROOT, 'script', 'fixtures', 'opencode_junior')
 DEFAULT_MODEL = 'openrouter/deepseek/deepseek-v4.1-flash-1017'
 AGENT = 'junior-engineer'
 DEFAULT_TIMEOUT = 7200
-COMMAND_WIDTH = 300
+COMMAND_WIDTH = 2000
 
 GENERATED = ('<!-- Generated from agents/junior-engineer.md by script/opencode_junior agent. '
              'Edit that file, then run it again. -->')
@@ -819,11 +820,12 @@ def selftest():
         L = ['0\tscript/lint', "1\tprintf 'a\\tb'\\necho \\\\x", '-\tgit push', '-\ttrue']
         expect('command log', command_log(E), L)
         cut = [{'type': 'tool_use', 'part': {'tool': 'shell', 'state': {
-            'input': {'command': 'x' * 301}}}}]
-        expect('command log cut', command_log(cut), ['-\t' + 'x' * 297 + '...'])
+            'input': {'command': 'x' * (COMMAND_WIDTH + 1)}}}}]
+        expect('command log cut', command_log(cut),
+               ['-\t' + 'x' * (COMMAND_WIDTH - 3) + '...'])
         whole = [{'type': 'tool_use', 'part': {'tool': 'shell', 'state': {
-            'input': {'command': 'x' * 300}}}}]
-        expect('command log width', command_log(whole), ['-\t' + 'x' * 300])
+            'input': {'command': 'x' * COMMAND_WIDTH}}}}]
+        expect('command log width', command_log(whole), ['-\t' + 'x' * COMMAND_WIDTH])
         expect('commands path jsonl', commands_path('/c/a.jsonl'), '/c/a.commands')
         expect('commands path other', commands_path('/c/a.log'), '/c/a.log.commands')
         E = [{'type': 'step_start', 'sessionID': 'ses_c'}] + E
