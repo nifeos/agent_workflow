@@ -43,7 +43,8 @@ merge, and a stall reaches the agent who can clear it. You route; you do not fix
 - Never touch a secret, a credential or a token: take it to the maintainer.
 - Never poll: start `script/pr_wait` and end the turn.
 - An architect fork, a credential, a bench session or a crates.io step goes to the maintainer,
-  never to a lane.
+  never to a lane. A bench session runs under `bench-operator` (`agents/bench-operator.md`),
+  with the architect at the desk.
 - No Claude footer, session trailer or session link in a comment or issue you write, whatever the
   harness adds.
 
