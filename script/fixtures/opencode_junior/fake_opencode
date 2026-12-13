@@ -5,9 +5,9 @@
 writes the grandchild's pid to the file named by $FAKE_OPENCODE_PID_FILE, and sleeps. Any other
 command (the session export) fails.
 
-When $FAKE_OPENCODE_ORPHAN is set it starts `sh -c 'sleep 300 & echo $! > "$FAKE_OPENCODE_PID_FILE"'`
-instead and waits for that `sh` to exit, which leaves the `sleep` an orphan; the pid file names the
-orphan.
+When $FAKE_OPENCODE_ORPHAN is set it starts, in its own session,
+`sh -c 'sleep 300 & echo $! > "$FAKE_OPENCODE_PID_FILE"'` instead and waits for that `sh` to exit,
+which leaves the `sleep` an orphan; the pid file names the orphan.
 """
 import json
 import os
@@ -19,7 +19,8 @@ if sys.argv[1:2] != ['run']:
     sys.exit(1)
 print(json.dumps({'type': 'step_start', 'sessionID': 'ses_fake'}), flush=True)
 if os.environ.get('FAKE_OPENCODE_ORPHAN'):
-    subprocess.run(['sh', '-c', 'sleep 300 & echo $! > "$FAKE_OPENCODE_PID_FILE"'], check=False)
+    subprocess.run(['sh', '-c', 'sleep 300 & echo $! > "$FAKE_OPENCODE_PID_FILE"'], check=False,
+                   start_new_session=True)
 else:
     grandchild = subprocess.Popen(['sleep', '300'], start_new_session=True)
     with open(os.environ['FAKE_OPENCODE_PID_FILE'], 'w') as f:

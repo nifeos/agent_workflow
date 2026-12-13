@@ -80,9 +80,9 @@ is sent as text, not read as a flag.
 `--selftest` runs the summary over a recorded stream and export in
 `script/fixtures/opencode_junior/`, the summary of a stream with no session id and of one with
 `error` events, `agent` over a fixture source, and `check` on a stale agent and an unpinned
-configuration, `descendants` on a hand-written process table, and two runs against
-`fake_opencode` (a timeout and a SIGTERM) that must leave no grandchild alive, and prints
-`opencode_junior selftest: <n> cases pass`. No network and no real opencode.
+configuration, `descendants` on a hand-written process table, and three runs
+against `fake_opencode` (a timeout, a SIGTERM and an orphaned job) that must leave no grandchild
+alive, and prints `opencode_junior selftest: <n> cases pass`. No network and no real opencode.
 
 Exit 0 on success. Exit 1 on bad usage or any failure.
 
