@@ -141,10 +141,11 @@ them), a foreground continue of a malformed id refused, and detached runs agains
 (done, stopped, a SIGTERM, a dead launcher continued, and the refusals), and prints
 `opencode_junior selftest: <n> cases pass`. No network and no real opencode.
 
-On Linux it also runs `reap_orphans` in process, where it must collect a finished child and
-leave a stand-in for opencode to report its own exit code, and runs `fake_opencode` with a
-command that leaves an orphan that exits at once, which must be gone while the run still lasts;
-on every system that run must report opencode's own exit code, 3.
+On Linux it also runs `reap_orphans` in process, where it must collect a finished child and leave a
+stand-in for opencode to report its own exit code, and runs `fake_opencode` with a command that
+leaves an orphan that exits at once, which must be gone while the run still lasts; on every system
+that run must report opencode's own exit code, 3. On Linux it also runs `run_junior` in process with
+opencode's exit status left uncollected for 1.5 s, and the run must still report 3.
 
 Exit 0 on success, 2 when `wait` times out, and 1 on bad usage or any failure.
 
@@ -1449,6 +1450,32 @@ def selftest_reap(expect):
             if launcher.poll() is None:
                 launcher.kill()
                 launcher.communicate()
+    if linux:
+        real_popen = subprocess.Popen
+        saved = {name: os.environ.get(name) for name in
+                 ('XDG_CACHE_HOME', 'FAKE_OPENCODE_ZOMBIE', 'FAKE_OPENCODE_PID_FILE')}
+
+        class SlowWait(real_popen):
+            def wait(self, timeout=None):
+                if self.returncode is None and self.args[:1] == [fake]:
+                    os.waitid(os.P_PID, self.pid, os.WEXITED | os.WNOWAIT)
+                    time.sleep(1.5)
+                return super().wait(timeout)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ.update(XDG_CACHE_HOME=tmp, FAKE_OPENCODE_ZOMBIE='0.1',
+                              FAKE_OPENCODE_PID_FILE=os.path.join(tmp, 'zombie.pid'))
+            subprocess.Popen = SlowWait
+            try:
+                _, _, code = run_junior(fake, tmp, [], 60)
+            finally:
+                subprocess.Popen = real_popen
+                for name, value in saved.items():
+                    if value is None:
+                        os.environ.pop(name, None)
+                    else:
+                        os.environ[name] = value
+        expect('run_junior never lets the reaper take opencode', code, 3)
 
 
 def selftest():
