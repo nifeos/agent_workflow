@@ -203,14 +203,17 @@ event, such as a push (actions/stale#1378). It runs
 
 - acts on pull requests only, drafts included, and never on issues;
 - never closes anything;
-- skips pull requests labelled `needs-architect`, `needs-bench` or `architect-ruled`, and removes
-  `stalled` from one that gains such a label;
+- skips pull requests labelled `needs-architect`, `needs-bench`, `architect-ruled` or a label the
+  caller adds with `exempt-labels`, and removes `stalled` from one that gains such a label;
 - creates the `stalled` label when the repository lacks it.
 
-Its inputs are `idle-days` (default 1; fractions such as `0.5` work) and `operations-per-run`
-(default 300, the most API calls one run may spend). agent_workflow calls it every hour from
+Its inputs are `idle-days` (default 1; fractions such as `0.5` work), `operations-per-run`
+(default 300, the most API calls one run may spend) and `exempt-labels` (default none: more hold
+labels, separated by commas or newlines, such as `bump-blocked`; a label whose name holds a
+comma cannot be listed). agent_workflow calls it every hour from
 `.github/workflows/schedule-stale-pull-requests.yml`. Another repository adds this file, with the
-reference pinned to a full commit of this repository's `main`:
+reference pinned to a full commit of this repository's `main`, and a `with:` block only when it
+holds pull requests with labels of its own:
 
 ```yaml
 name: schedule stale pull requests
@@ -228,6 +231,9 @@ jobs:
     permissions:
       issues: write
       pull-requests: write
+    # Only for a repository that holds pull requests with labels of its own:
+    with:
+      exempt-labels: bump-blocked
 ```
 
 Limits:

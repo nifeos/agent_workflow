@@ -60,6 +60,11 @@ maintainer, who knows which agents are live, and route it as the maintainer says
 an owner line on a listing alone. A parked pull request has its owner released when it is parked
 (`skills/queue/SKILL.md`, "The owner line").
 
+A pull request labelled `stalled` by the stale pull requests workflow (`skills/queue/SKILL.md`,
+"The stalled label") is read the same way: confirm its owner before routing it, and never release
+an owner line on the label alone. One waiting in a merge queue can carry the label; the queue is
+its mover while the entry holds.
+
 ## Hard limits
 
 - Never edit code or write a commit: route the change to a junior-engineer or a senior-engineer.
