@@ -163,10 +163,9 @@
 #     uuid> --line`;
 #   - a foreground subagent that calls neither Bash nor Agent is bound only when it returns
 #     (PostToolUse), and one stopped before then keeps an unbound row;
-#   - while the ledger does not know the caller (the hook wired on Bash alone, or an opencode
-#     junior, which `script/opencode_junior` does not yet mint), an owner that names a handle is
-#     checked by the handle alone, and any `junior-engineer`, known to the ledger or not, commits
-#     under it;
+#   - while the ledger does not know the caller (the hook wired on Bash alone), an owner that
+#     names a handle is checked by the handle alone, and any `junior-engineer`, known to the
+#     ledger or not, commits under it;
 #   - SessionStart may carry no `model` (it has none under `claude -p`), and the root row then
 #     says `unknown`;
 #   - each Bash call loads `script/agent_id` and reads the ledger, wired for Agent IDs or not: about
