@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Run a junior engineer on opencode, and say what it did.
 
-    script/opencode_junior mint
-    script/opencode_junior start <worktree> <brief-file> [--model PROVIDER/MODEL] [--title TITLE]
-                                 [--timeout SECONDS] [--session ID]
+    script/opencode_junior mint --parent <uuid|none>
+    script/opencode_junior start <worktree> <brief-file> (--parent <uuid|none> | --session ID)
+                                 [--model PROVIDER/MODEL] [--title TITLE] [--timeout SECONDS]
                                  [--detach --pull-request OWNER/REPO#N]
     script/opencode_junior continue <worktree> <session> <message-file> [--model PROVIDER/MODEL]
                                  [--timeout SECONDS] [--detach]
@@ -24,11 +24,17 @@ The opencode binary is `$OPENCODE_BIN` when set, else `opencode` on `PATH`, else
 
 `start` runs, in the worktree, with stdin from /dev/null and `PWD` set to the worktree:
 `opencode run --standalone --agent junior-engineer --format json --session <minted id> --title
-<title> [--model <m>] -- <note> <brief text>`. The minted id is `ses_` and 26 random hexadecimal
-digits; opencode creates a session with that id when none has it. The note is a paragraph, then a
-blank line, before the brief: `Launcher note (script/opencode_junior): your own owner string is
-opencode@<host>/<session>. ...` (see `owner_note`), so the junior knows its own owner string. The
-title defaults to `junior <basename of worktree>`; with a title, opencode calls no title model.
+<title> [--model <m>] -- <line> <note> <brief text>`. The minted id is `ses_` and 26 random
+hexadecimal digits; opencode creates a session with that id when none has it. Before opencode
+starts, the launcher gives the junior its agent ID: with `--parent`, it appends a launch row to this
+machine's agent ledger (`script/agent_id`; harness `opencode`, the session id as the handle, agent
+type `junior-engineer`, the model, and the parent that `--parent` names, `none` for a root), and
+when the ledger does not know the parent it refuses and starts nothing. The message opens with THE
+LINE, `Agent: <junior uuid> · Parent: <parent uuid or none>`, then the owner note, `Launcher note
+(script/opencode_junior): your own owner string is opencode@<host>/<junior uuid>. ...` (see
+`owner_note`), then a blank line and the brief, so the junior knows its ID and its owner string. A
+brief whose first line is already an Agent line is refused: the launcher alone writes it. The title
+defaults to `junior <basename of worktree>`; with a title, opencode calls no title model.
 `--model` is passed only when given; the default is the agent's `model:`
 (`openrouter/deepseek/deepseek-v4.1-flash-1017`). It never passes `--auto`: the agent's
 permissions deny every tool they do not allow, so nothing asks.
@@ -79,15 +85,19 @@ a command over 2000 characters is cut to 1997 and ends in `...`. The file holds 
 the gate log a senior reads instead of the junior's transcript. In the summary's `commands` line,
 `<n>` counts the lines and `<m>` the exit codes other than 0.
 
-`mint` prints `session <id>` and `owner opencode@<host>/<id>` for a new session id, and starts
-nothing. `start --session <id>` uses that id (`ses_` and 26 lowercase hexadecimal digits, with no
-state file yet), so a senior can write the junior's owner string on the lane before the junior
-starts.
+`mint --parent <uuid|none>` mints a session id and the junior's agent ID, appends the junior's
+launch row as `start --parent` does (with the default model), prints `session <id>`, `agent <uuid>`
+and `owner opencode@<host>/<uuid>`, and starts nothing. `start --session <id>` then runs that
+junior, with the parent and the model of its row: the id must be `ses_` and 26 lowercase hexadecimal
+digits, with no state file yet and an opencode row in the ledger whose handle it is, and `--model`
+is refused with it. So a senior can write the junior's owner string on the lane before the junior
+starts. `continue` mints nothing; the junior keeps its ID.
 
 `--detach` runs the launcher in a new session (a double fork and `setsid`), away from the caller,
 and returns once it is running; it prints `session <id>` and `state <path>`. The state file,
-`<cache>/agent_workflow/opencode/sessions/<session>.json`, holds the session, the owner string, the
-worktree, its branch, the pull request, the model, the base commit (`HEAD` at the detached `start`),
+`<cache>/agent_workflow/opencode/sessions/<session>.json`, holds the session, the owner string (by
+the junior's UUID), the worktree, its branch, the pull request, the model, the base commit (`HEAD`
+at the detached `start`),
 the run count, the status, the launcher's pid, the times, the exit and the summary text. Beside it,
 the launcher holds an exclusive `flock` on `<session>.lock` for its whole life, as FreeBSD's
 `pidfile(3)` does, and writes its own output to `<session>.launcher`. A lock that can be taken means
@@ -130,14 +140,15 @@ is sent as text, not read as a flag.
 `--selftest` runs the summary over a recorded stream and export in
 `script/fixtures/opencode_junior/`, the summary of a stream with no session id and of one with
 `error` events, `agent` over a fixture source, and `check` on a stale agent and an unpinned
-configuration, `descendants` on a hand-written process table, the commands file, mint, the parser's
-new forms, the outcome and the return brief, and three runs against `fake_opencode` (a timeout, a
-SIGTERM and an orphaned job) that must leave no grandchild alive (the SIGTERM run also holds its
-lock while it runs and lets it go when it ends), a foreground start and a foreground continue
-refused while another run holds the session's lock (one of opencode's own mixed-case ids among
-them), a foreground continue of a malformed id refused, and detached runs against `fake_opencode`
-(done, stopped, a SIGTERM, a dead launcher continued, and the refusals), and prints
-`opencode_junior selftest: <n> cases pass`. No network and no real opencode.
+configuration, `descendants` on a hand-written process table, the commands file, mint, the ledger
+rows and the line that mint and start write and their refusals (with the agent ledger in a scratch
+directory), the parser's new forms, the outcome and the return brief, and three runs against
+`fake_opencode` (a timeout, a SIGTERM and an orphaned job) that must leave no grandchild alive (the
+SIGTERM run also holds its lock while it runs and lets it go when it ends), a foreground start and a
+foreground continue refused while another run holds the session's lock (one of opencode's own
+mixed-case ids among them), a foreground continue of a malformed id refused, and detached runs
+against `fake_opencode` (done, stopped, a SIGTERM, a dead launcher continued, and the refusals), and
+prints `opencode_junior selftest: <n> cases pass`. No network and no real opencode.
 
 Exit 0 on success, 2 when `wait` times out, and 1 on bad usage or any failure.
 
@@ -162,12 +173,17 @@ session then starts a second opencode beside it; check `ps` for the first before
 detached junior outlives its caller only when the caller runs without a process-namespace sandbox
 (Claude Code's Bash sandbox gives each call its own); in one, the launcher dies with the call and
 `wait` reports `launcher gone`. A `continue --detach` with `--model` records that model, and later
-detached `continue`s of the session run on it.
+detached `continue`s of the session run on it. The junior's row is minted before opencode starts, so
+a junior whose opencode fails to start, or whose detached launcher fails, keeps a row with no
+session behind it. The ledger is the machine's: a junior's senior is in it only when both run on the
+same machine.
 """
 
 import contextlib
 import datetime
 import fcntl
+import importlib.machinery
+import importlib.util
 import io
 import json
 import os
@@ -188,6 +204,7 @@ CONFIG_DIR = os.path.join(ROOT, 'opencode')
 SOURCE = os.path.join(ROOT, 'agents', 'junior-engineer.md')
 TARGET = os.path.join(CONFIG_DIR, 'agents', 'junior-engineer.md')
 FIXTURES = os.path.join(ROOT, 'script', 'fixtures', 'opencode_junior')
+AGENT_ID_PATH = os.path.join(ROOT, 'script', 'agent_id')
 DEFAULT_MODEL = 'openrouter/deepseek/deepseek-v4.1-flash-1017'
 AGENT = 'junior-engineer'
 DEFAULT_TIMEOUT = 7200
@@ -753,28 +770,79 @@ def local_host():
     return socket.gethostname().split('.')[0].lower()
 
 
-def owner_note(host, session):
+def owner_note(host, agent):
     return (f'Launcher note (script/opencode_junior): your own owner string is '
-            f'opencode@{host}/{session}. The lane\'s owner is the one your brief names; use your '
+            f'opencode@{host}/{agent}. The lane\'s owner is the one your brief names; use your '
             f'own string only where the brief tells you to take a lane.')
+
+
+def load_agent_id(path=AGENT_ID_PATH):
+    """script/agent_id as a module. It writes no `__pycache__` beside the script, which would be an
+    untracked file in the checkout."""
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader('agent_id', path)
+        spec = importlib.util.spec_from_loader('agent_id', loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    except Exception as err:
+        raise Failure(f'cannot load {path}: {err}')
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
+def parent_arg(value):
+    """The parent UUID that `--parent` names, or None for `none`."""
+    return None if value == 'none' else value
+
+
+def mint_junior(ids, session, parent, model):
+    """The new junior's UUID, from a launch row in the agent ledger whose handle is `session`."""
+    try:
+        return ids.mint(ids.default_ledger(), parent, 'opencode', handle=session, model=model,
+                        agent_type=AGENT)
+    except (ids.LedgerError, OSError) as err:
+        raise Failure(str(err))
+
+
+def minted_junior(ids, session):
+    """(UUID, parent) of the junior that `mint` wrote for `session`."""
+    ledger = ids.default_ledger()
+    try:
+        record = ids.by_handle(ids.agents(ids.read_rows(ledger)), session)
+    except OSError as err:
+        raise Failure(f'cannot read the agent ledger {ledger}: {err.strerror}')
+    if record is None or record['harness'] != 'opencode':
+        raise Failure(f'no opencode agent for session {session} in {ledger}; '
+                      f'run mint --parent first')
+    return record['agent'], record['parent']
 
 
 def run_start(args):
     binary = find_binary()
     need_directory(args.worktree)
     brief = read_text(args.brief, 'brief')
+    ids = load_agent_id()
+    if ids.parse_brief_line(brief) is not None:
+        raise Failure('the brief begins with an Agent line; the launcher writes it')
     if args.session:
         if not re.fullmatch(SESSION_FORM, args.session):
             raise Failure(f'bad --session {args.session!r}')
         if os.path.exists(session_path(args.session, '.json')):
             raise Failure(f'session {args.session} already has a state file')
         session = args.session
+        agent, parent = minted_junior(ids, session)
     else:
         session = mint_session()
+        parent = parent_arg(args.parent)
+        agent = mint_junior(ids, session, parent, args.model or DEFAULT_MODEL)
+    host = local_host()
     title = args.title or f'junior {os.path.basename(os.path.abspath(args.worktree))}'
-    note = owner_note(local_host(), session)
+    message = ids.brief_line(agent, parent) + '\n' + owner_note(host, agent)
     run_args = ['--session', session, '--title', title, *model_args(args.model),
-                '--', note + '\n\n' + brief]
+                '--', message + '\n\n' + brief]
     if not args.detach:
         fd = take_lock(session_path(session, '.lock'))
         try:
@@ -783,7 +851,7 @@ def run_start(args):
             os.close(fd)
         sys.stdout.write(text)
         return exit_code
-    state = {'session': session, 'owner': f'opencode@{local_host()}/{session}',
+    state = {'session': session, 'owner': f'opencode@{host}/{agent}',
              'worktree': os.path.realpath(args.worktree),
              'branch': git_out(args.worktree, 'branch', '--show-current'),
              'pull_request': args.pull_request,
@@ -832,10 +900,13 @@ def run_continue(args):
                   lambda: run_junior(binary, args.worktree, run_args, args.timeout))
 
 
-def run_mint():
+def run_mint(args):
+    ids = load_agent_id()
     session = mint_session()
+    agent = mint_junior(ids, session, parent_arg(args.parent), DEFAULT_MODEL)
     print(f'session {session}')
-    print(f'owner opencode@{local_host()}/{session}')
+    print(f'agent {agent}')
+    print(f'owner opencode@{local_host()}/{agent}')
     return 0
 
 
@@ -960,6 +1031,7 @@ def parse(argv):
         session = None
         detach = False
         pull_request = None
+        parent = None
 
     if not argv:
         raise Failure('a subcommand is needed')
@@ -969,9 +1041,9 @@ def parse(argv):
     if command not in positional:
         raise Failure(f'unknown subcommand {command!r}')
     flags = {'start': ('--model', '--title', '--timeout', '--session', '--detach',
-                       '--pull-request'),
+                       '--pull-request', '--parent'),
              'continue': ('--model', '--timeout', '--detach'), 'wait': ('--timeout',),
-             'mint': (), 'agent': (), 'check': ()}[command]
+             'mint': ('--parent',), 'agent': (), 'check': ()}[command]
     ns = Namespace()
     values = []
     i = 0
@@ -1012,6 +1084,12 @@ def parse(argv):
         raise Failure('--detach needs --pull-request')
     if ns.pull_request is not None and not ns.detach:
         raise Failure('--pull-request needs --detach')
+    if command == 'mint' and ns.parent is None:
+        raise Failure('mint needs --parent')
+    if command == 'start' and (ns.parent is None) == (ns.session is None):
+        raise Failure('start needs one of --parent and --session')
+    if command == 'start' and ns.session is not None and ns.model is not None:
+        raise Failure('--session runs on the model mint recorded; drop --model')
     return command, ns
 
 
@@ -1025,7 +1103,7 @@ def main(argv):
         if command == 'continue':
             return run_continue(ns)
         if command == 'mint':
-            return run_mint()
+            return run_mint(ns)
         if command == 'wait':
             return run_wait(ns)
         if command == 'agent':
@@ -1071,7 +1149,7 @@ def selftest_tree(expect):
             got = (info.get('cost'), info.get('tokens', {}).get('cache', {}).get('write'))
         expect('export through a file', got, ('0.25', 5))
         env = dict(os.environ, OPENCODE_BIN=fake, XDG_CACHE_HOME=tmp)
-        command = [os.path.abspath(__file__), 'start', tmp, brief]
+        command = [os.path.abspath(__file__), 'start', tmp, brief, '--parent', 'none']
         sessions = os.path.join(tmp, 'agent_workflow', 'opencode', 'sessions')
         os.makedirs(sessions, exist_ok=True)
 
@@ -1134,10 +1212,14 @@ def selftest_tree(expect):
                 expect('timeout kills the orphan', gone(pids[-1]), True)
 
             one = 'ses_' + '0' * 25 + '1'
+            ids = load_agent_id()
+            ids.mint(ids.default_ledger(), None, 'opencode', handle=one, model=DEFAULT_MODEL,
+                     agent_type=AGENT)
             fd = os.open(os.path.join(sessions, one + '.lock'), os.O_RDWR | os.O_CREAT, 0o600)
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             try:
-                r = subprocess.run(command + ['--session', one, '--timeout', '2'], env=env,
+                r = subprocess.run([os.path.abspath(__file__), 'start', tmp, brief,
+                                    '--session', one, '--timeout', '2'], env=env,
                                    stdin=subprocess.DEVNULL, capture_output=True, text=True,
                                    timeout=60)
             finally:
@@ -1225,6 +1307,11 @@ def selftest_detach(expect):
             env['XDG_CACHE_HOME'] = tmp
             env['GIT_CEILING_DIRECTORIES'] = os.path.dirname(os.path.realpath(tmp))
             pid_file = os.path.join(tmp, 'T.pid')
+            ids = load_agent_id()
+            ledger = ids.default_ledger()
+            agent_s = ids.mint(ledger, None, 'opencode', handle=S, model=DEFAULT_MODEL,
+                               agent_type=AGENT)
+            ids.mint(ledger, None, 'opencode', handle=T, model=DEFAULT_MODEL, agent_type=AGENT)
 
             def run(*args, **extra):
                 step_env = dict(env)
@@ -1248,8 +1335,9 @@ def selftest_detach(expect):
 
                 state = read_state(session_path(S, '.json'))
                 expect('detach 3', (state['runs'], state['status'], state['exit'],
-                                    state['worktree']),
-                       (1, 'ended', 0, os.path.realpath(tmp)))
+                                    state['worktree'], state['owner']),
+                       (1, 'ended', 0, os.path.realpath(tmp),
+                        f'opencode@{local_host()}/{agent_s}'))
 
                 r = run('start', tmp, brief, '--session', S, '--detach', '--pull-request',
                         'o/r#1', FAKE_OPENCODE_SAY=say)
@@ -1325,6 +1413,10 @@ def selftest_detach(expect):
                         '--session', 'ses_bad')
                 expect('detach 12', (r.returncode, r.stderr.startswith(
                     "opencode_junior: bad --session 'ses_bad'")), (1, True))
+                r = run('start', tmp, brief, '--detach', '--pull-request', 'o/r#4',
+                        '--session', 'ses_' + 'e' * 26)
+                expect('detach 13', (r.returncode, r.stderr.startswith(
+                    'opencode_junior: no opencode agent for session ses_' + 'e' * 26)), (1, True))
             finally:
                 for session in (S, T, U):
                     state = read_state(session_path(session, '.json'))
@@ -1345,6 +1437,20 @@ def selftest_detach(expect):
 
 
 def selftest():
+    """The self-test, with the agent ledger in a scratch directory."""
+    previous = os.environ.get('AGENT_WORKFLOW_LEDGER')
+    with tempfile.TemporaryDirectory() as home:
+        os.environ['AGENT_WORKFLOW_LEDGER'] = os.path.join(home, 'agents.jsonl')
+        try:
+            return selftest_cases()
+        finally:
+            if previous is None:
+                del os.environ['AGENT_WORKFLOW_LEDGER']
+            else:
+                os.environ['AGENT_WORKFLOW_LEDGER'] = previous
+
+
+def selftest_cases():
     failures = []
     cases = 0
 
@@ -1496,11 +1602,12 @@ def selftest():
             code = run_check(source, target, config)
         expect('check clean exit', (code, out.getvalue()), (0, 'opencode_junior: clean\n'))
 
-    for argv, want in ((['start', '/w', 'b'], 'start'), (['agent'], 'agent'),
+    for argv, want in ((['start', '/w', 'b', '--parent', 'none'], 'start'), (['agent'], 'agent'),
                        (['continue', '/w', 'ses_1', 'm', '--timeout', '5'], 'continue'),
-                       (['mint'], 'mint'), (['wait', 'ses_x'], 'wait'),
+                       (['mint', '--parent', 'none'], 'mint'), (['wait', 'ses_x'], 'wait'),
                        (['wait', 'ses_x', '--timeout', '0'], 'wait'),
-                       (['start', '/w', 'b', '--detach', '--pull-request', 'o/r#1'], 'start'),
+                       (['start', '/w', 'b', '--parent', 'none', '--detach', '--pull-request',
+                         'o/r#1'], 'start'),
                        (['start', '/w', 'b', '--session', 'ses_x'], 'start'),
                        (['continue', '/w', 's', 'm', '--detach'], 'continue')):
         expect(f'parse {argv}', parse(argv)[0], want)
@@ -1511,7 +1618,10 @@ def selftest():
                  ['start', '/w', 'b', '--pull-request', 'o/r#1'],
                  ['start', '/w', 'b', '--detach', '--pull-request', 'o/r'],
                  ['continue', '/w', 's', 'm', '--pull-request', 'o/r#1'],
-                 ['wait', 's', '--detach']):
+                 ['wait', 's', '--detach'], ['start', '/w', 'b'], ['mint'],
+                 ['start', '/w', 'b', '--parent', 'none', '--session', 'ses_x'],
+                 ['start', '/w', 'b', '--session', 'ses_x', '--model', 'm'],
+                 ['continue', '/w', 's', 'm', '--parent', 'none']):
         try:
             parse(argv)
             got = 'parsed'
@@ -1519,8 +1629,10 @@ def selftest():
             got = 'refused'
         expect(f'parse refuses {argv}', got, 'refused')
     expect('parse wait timeout default', parse(['wait', 's'])[1].timeout, DEFAULT_WAIT)
-    expect('parse start timeout default', parse(['start', '/w', 'b'])[1].timeout, DEFAULT_TIMEOUT)
-    detach_ns = parse(['start', '/w', 'b', '--detach', '--pull-request', 'o/r#1'])[1]
+    expect('parse start timeout default',
+           parse(['start', '/w', 'b', '--parent', 'none'])[1].timeout, DEFAULT_TIMEOUT)
+    detach_ns = parse(['start', '/w', 'b', '--parent', 'none', '--detach', '--pull-request',
+                       'o/r#1'])[1]
     expect('parse detach', (detach_ns.detach, detach_ns.pull_request), (True, 'o/r#1'))
 
     states = [
@@ -1588,13 +1700,30 @@ def selftest():
                                                       "The junior's last message:", '', '(none)'],
                                  'Branch: unknown' in lines), (True, True, True))
 
+    ids = load_agent_id()
+    ledger = ids.default_ledger()
+    root = ids.mint(ledger, None, 'claude-code', handle='session-selftest')
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        code = run_mint()
-    expect('mint output',
-           (code, re.fullmatch(r'session (ses_[0-9a-f]{26})\nowner opencode@' +
-                               re.escape(local_host()) + r'/\1\n', out.getvalue()) is not None),
-           (0, True))
+        code = run_mint(type('Args', (), {'parent': root}))
+    found = re.fullmatch(r'session (ses_[0-9a-f]{26})\nagent ([0-9a-f-]{36})\nowner opencode@'
+                         + re.escape(local_host()) + r'/\2\n', out.getvalue())
+    expect('mint output', (code, found is not None), (0, True))
+    minted_session, minted_agent = found.groups() if found else ('', '')
+
+    def junior(session):
+        record = ids.by_handle(ids.agents(ids.read_rows(ledger)), session) or {}
+        return [record.get(key) for key in ('agent', 'parent', 'harness', 'agent_type', 'model')]
+
+    expect('mint row', junior(minted_session),
+           [minted_agent, root, 'opencode', AGENT, DEFAULT_MODEL])
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            run_mint(type('Args', (), {'parent': ids.uuid7()}))
+        got = 'minted'
+    except Failure as err:
+        got = str(err)
+    expect('mint refuses an unknown parent', got.startswith('no agent '), True)
 
     expect('mint matches', re.fullmatch(r'ses_[0-9a-f]{26}', mint_session()) is not None, True)
     expect('mint differs', mint_session() != mint_session(), True)
@@ -1602,10 +1731,9 @@ def selftest():
            'Launcher note (script/opencode_junior): your own owner string is opencode@h/ses_x. '
            "The lane's owner is the one your brief names; use your own string only where the "
            'brief tells you to take a lane.')
-    with tempfile.TemporaryDirectory() as tmp:
-        brief = os.path.join(tmp, 'brief.md')
-        with open(brief, 'w') as f:
-            f.write('do the thing')
+
+    def start_with(brief_text, **fields):
+        """run_start against a recording Popen: (the commands it ran, its refusal or None)."""
         recorded = []
 
         class Recorder:
@@ -1616,42 +1744,78 @@ def selftest():
             def wait(self, timeout=None):
                 return 0
 
-        real_popen, real_find = subprocess.Popen, find_binary
-        real_export, real_stdout, real_kill = export_session, sys.stdout, kill_tree
-        real_cache = os.environ.get('XDG_CACHE_HOME')
-        subprocess.Popen = Recorder
-        globals()['find_binary'] = lambda: 'opencode'
-        globals()['export_session'] = lambda *a: None
-        globals()['kill_tree'] = lambda *a, **k: None
-        os.environ['XDG_CACHE_HOME'] = tmp
-        sys.stdout = io.StringIO()
-        try:
-            class Args:
-                worktree, title, model, timeout = tmp, None, None, 5
-                session, detach, pull_request = None, False, None
+        with tempfile.TemporaryDirectory() as tmp:
+            brief = os.path.join(tmp, 'brief.md')
+            with open(brief, 'w') as f:
+                f.write(brief_text)
+            real_popen, real_find = subprocess.Popen, find_binary
+            real_export, real_stdout, real_kill = export_session, sys.stdout, kill_tree
+            real_cache = os.environ.get('XDG_CACHE_HOME')
+            subprocess.Popen = Recorder
+            globals()['find_binary'] = lambda: 'opencode'
+            globals()['export_session'] = lambda *a: None
+            globals()['kill_tree'] = lambda *a, **k: None
+            os.environ['XDG_CACHE_HOME'] = tmp
+            sys.stdout = io.StringIO()
+            refusal = None
+            try:
+                class Args:
+                    worktree, title, model, timeout = tmp, None, None, 5
+                    session, detach, pull_request, parent = None, False, None, 'none'
 
-            Args.brief = brief
-            run_start(Args)
-        finally:
-            sys.stdout = real_stdout
-            subprocess.Popen = real_popen
-            globals()['find_binary'] = real_find
-            globals()['export_session'] = real_export
-            globals()['kill_tree'] = real_kill
-            if real_cache is None:
-                del os.environ['XDG_CACHE_HOME']
-            else:
-                os.environ['XDG_CACHE_HOME'] = real_cache
-        command = recorded[0] if recorded else []
-        at = command.index('--session') if '--session' in command else -1
-        minted = command[at + 1] if at >= 0 else ''
-        expect('start passes --session', re.fullmatch(r'ses_[0-9a-f]{26}', minted) is not None,
-               True)
-        message = command[-1] if command else ''
-        expect('start puts -- before the message', command[-2:-1], ['--'])
-        expect('start message opens with the note',
-               message.split('\n\n')[0], owner_note(local_host(), minted))
-        expect('start message keeps the brief', message.split('\n\n', 1)[1:], ['do the thing'])
+                Args.brief = brief
+                for key, value in fields.items():
+                    setattr(Args, key, value)
+                run_start(Args)
+            except Failure as err:
+                refusal = str(err)
+            finally:
+                sys.stdout = real_stdout
+                subprocess.Popen = real_popen
+                globals()['find_binary'] = real_find
+                globals()['export_session'] = real_export
+                globals()['kill_tree'] = real_kill
+                if real_cache is None:
+                    del os.environ['XDG_CACHE_HOME']
+                else:
+                    os.environ['XDG_CACHE_HOME'] = real_cache
+        return recorded, refusal
+
+    recorded, refusal = start_with('do the thing')
+    command = recorded[0] if recorded else []
+    at = command.index('--session') if '--session' in command else -1
+    minted = command[at + 1] if at >= 0 else ''
+    expect('start passes --session', re.fullmatch(r'ses_[0-9a-f]{26}', minted) is not None,
+           True)
+    message = command[-1] if command else ''
+    expect('start puts -- before the message', command[-2:-1], ['--'])
+    agent = junior(minted)[0]
+    expect('start mints the junior', junior(minted)[1:],
+           [None, 'opencode', AGENT, DEFAULT_MODEL])
+    expect('start message opens with the line', message.split('\n')[0],
+           ids.brief_line(agent, None) if agent else 'no row')
+    expect('start message gives the owner', message.split('\n\n')[0].split('\n')[1:],
+           [owner_note(local_host(), agent)])
+    expect('start message keeps the brief', message.split('\n\n', 1)[1:], ['do the thing'])
+
+    recorded, refusal = start_with('do the thing', parent=ids.uuid7())
+    expect('start refuses an unknown parent',
+           (recorded, (refusal or '').startswith('no agent ')), ([], True))
+    recorded, refusal = start_with(ids.brief_line(root, None) + '\ndo the thing')
+    expect('start refuses a brief with an Agent line', (recorded, refusal),
+           ([], 'the brief begins with an Agent line; the launcher writes it'))
+    recorded, refusal = start_with('do the thing', parent=None, session=minted_session)
+    command = recorded[0] if recorded else []
+    expect('start --session runs the minted junior',
+           (command[command.index('--session') + 1] if '--session' in command else None,
+            (command[-1] if command else '').split('\n')[0]),
+           (minted_session, ids.brief_line(minted_agent, root) if minted_agent else 'no row'))
+    expect('start --session mints no second row',
+           sum(1 for row in ids.read_rows(ledger) if row.get('handle') == minted_session), 1)
+    recorded, refusal = start_with('do the thing', parent=None, session='ses_' + 'f' * 26)
+    expect('start --session refuses a session mint did not write',
+           (recorded, (refusal or '').startswith('no opencode agent for session ses_' + 'f' * 26)),
+           ([], True))
     table = {10: 1, 11: 10, 12: 11, 13: 12, 20: 1, 21: 20, 30: 11}
     expect('descendants', descendants(10, table), {11, 12, 13, 30})
     expect('descendants of a leaf', descendants(13, table), set())
