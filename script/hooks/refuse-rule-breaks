@@ -3,10 +3,11 @@
 # (refuses rule breaks), in the shape of nife's helpers/hooks/refuse-ci-polling, which it may later
 # absorb.
 #
-# A Claude Code PreToolUse hook on Bash, wired once per machine in user-level settings (README,
-# "The rule hook"). Under opencode, `opencode/plugins/rule_hook` sends it the same event for each
-# shell tool call, with `"harness": "opencode"` (README, "The rule hook"). The prose in agents/*.md
-# is the rule; this hook is the mechanism that fires without being remembered. It refuses, before the command runs:
+# A Claude Code PreToolUse hook on Bash, wired once per machine in user-level settings (README, "The
+# rule hook"). Under opencode, `opencode/plugins/rule_hook` sends it the same event for each shell
+# tool call, with `"harness": "opencode"` (README, "The rule hook"). The prose in agents/*.md is the
+# rule; this hook is the mechanism that fires without being remembered. It refuses, before the
+# command runs:
 #
 #   id            what is refused
 #   stash         `git stash`, in any form
@@ -38,11 +39,12 @@
 # owner line"). The hook knows who is calling from the event: under Claude Code, `agent_id` for a
 # subagent, else `session-<session_id>` for a top-level session; under opencode (`"harness":
 # "opencode"`), the `session_id` itself. A `junior-engineer` works under its senior's ownership on
-# the same host, whatever harness either runs on. The body is read with one `gh pr list`, cached per worktree and branch for 300
-# seconds; a cached body is used only to allow, so a refusal is always decided on a fresh read.
-# Offline, no pull request, no owner, or no identity: allow. Commands that are neither commit nor
-# push never call git or gh. The command `: lane-owner` does nothing in a shell; the hook answers
-# it with the caller's owner string (`additionalContext`), so an agent can learn its own id.
+# the same host, whatever harness either runs on. The body is read with one `gh pr list`, cached per
+# worktree and branch for 300 seconds; a cached body is used only to allow, so a refusal is always
+# decided on a fresh read. Offline, no pull request, no owner, or no identity: allow. Commands that
+# are neither commit nor push never call git or gh. The command `: lane-owner` does nothing in a
+# shell; the hook answers it with the caller's owner string (`additionalContext`), so an agent can
+# learn its own id.
 #
 # Exit 0 allows (prints nothing); exit 2 refuses with one message on stderr, which Claude Code
 # feeds back to the model. A parse failure, a tool other than Bash or an empty command allows.
