@@ -21,7 +21,8 @@
 #                 comment text. The Co-Authored-By trailer alone passes.
 #   owner         a `git commit` or `git push` in a worktree whose open pull request names
 #                 another owner
-#   kill-by-name  `pkill`, `killall`, `skill` and `fuser -k` in any form, and `xargs` into one
+#   kill-by-name  `pkill`, `killall`, `killall5`, `skill` and `fuser -k` or `--kill` in any form,
+#                 and `xargs` into one, through any wrapper the hook skips (`sudo`, `env`, ...)
 #   kill-foreign  `kill` with a target other than its own `$!`, a PID file read with `cat` or
 #                 `<`, a variable the same command set from one of those, or a job (`%1`); a
 #                 negative target is a process group, and `-1` is refused; `xargs kill`
@@ -39,13 +40,18 @@
 #      unambiguous prefix, as git accepts them.
 # Kill rules. `kill_refusal` reads the command once more, through `mark_pids` first: that turns
 # `$!`, a PID file read (`$(cat <path>)`, `$(< <path>)`, `` `cat <path>` ``) and `$name`, quoted or
-# not, into the words `_pid_bang_`, `_pid_file_` and `_pid_var_<name>`, so they survive
-# strip_noise. Each simple command's `name=_pid_bang_` or `name=_pid_file_` marks `name` safe for
-# the simple commands after it. A `kill` operand passes when it is one of those words (a variable
-# only when safe), with an optional leading `-` (a process group), or a job; anything else is
-# refused. Before `--`, the first dash token (or `-s`/`-n` and its value) is the signal and every
-# later token a target, as bash and procps read them; a redirection is skipped. `kill -l` and
-# `kill` with no operand pass.
+# not and with an optional `-` inside the quotes, into the words `_pid_bang_`, `_pid_file_` and
+# `_pid_var_<name>`, so they survive strip_noise. A PID file read becomes `_pid_unsafe_` instead
+# when its path is `-` or under `/dev/` or `/proc/`, when the same command writes it other than
+# with `echo` or `printf` of `$!`, or when it hands the path to a program outside `_PID_READERS`
+# (`tee p.pid`). A simple command of assignments alone marks each `name=_pid_bang_` or
+# `name=_pid_file_` safe for the simple commands after it, and so do `local`, `declare` and the
+# other `_DECLARE` words; any other binding of a name (a prefix assignment, `read`, `printf -v`,
+# `for`, `unset`, ...) unmarks it. A `kill` operand passes when it is one of the safe words (a
+# variable only when safe), with an optional leading `-` (a process group), or a job; anything
+# else is refused. Before `--`, the first dash token (or `-s`/`-n` and its value) is the signal
+# and every later token a target, as bash and procps read them; a redirection is skipped.
+# `kill -l` and `kill` with no operand pass.
 #
 # Owner check. After the rules above pass, a `git commit` or `git push` is compared with the
 # `**Owner:**` on the first line of its worktree's open pull request (skills/queue/SKILL.md, "The
@@ -92,7 +98,10 @@
 #   - under opencode the hook runs only where opencode was started with agent_workflow's
 #     configuration (`OPENCODE_CONFIG_DIR`, set by `script/opencode_junior`), and the `cwd` it is
 #     given is the session's directory; a `cd` in the command is followed as under Claude Code.
-#   - a PID file is trusted: `kill "$(cat <file>)"` passes whatever the file holds;
+#   - a PID file an earlier command wrote is trusted: `kill "$(cat <file>)"` passes whatever the
+#     file holds;
+#   - `xargs` options that take a value are a fixed GNU and BSD list; an option outside it may
+#     hide the program `xargs` runs;
 #   - `read pid < file; kill "$pid"` is refused though it is safe; write `kill "$(cat file)"`;
 #   - `kill $(jobs -p)` is refused though it names only this shell's jobs; use `kill %1`;
 #   - a `kill` under a wrapper the hook does not skip (`timeout`, `nice`, `setsid`) passes;
@@ -326,36 +335,84 @@ def judge_git(sub, args, cvals):
 
 
 _NAME = r"[A-Za-z_][A-Za-z0-9_]*"
-_PATH_WORD = r"(?:[^\s\"'`$()<>;&|]|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[^{}()`]*\})+"
-_PATH = (r"(?:\"" + _PATH_WORD + r"\"|'[^'\s]+'|" + _PATH_WORD + r")"
+_PATH = (r"(?:\"[^\"`()\n]*\"|'[^'\n]*'|[^\s\"'`()<>;&|])+"
          r"(?:\s+2>\s*/dev/null)?")
 _PID_FORM = (r"(\$!|\$\{!\})"
              r"|(\$\(\s*cat\s+" + _PATH + r"\s*\)|\$\(\s*<\s*" + _PATH + r"\s*\)"
              r"|`\s*cat\s+" + _PATH + r"\s*`)"
              r"|\$(" + _NAME + r")|\$\{(" + _NAME + r")\}")
-_PID_MARK = re.compile('"(?:' + _PID_FORM + ')"|' + _PID_FORM)
+_PID_MARK = re.compile('"(-?)(?:' + _PID_FORM + ')"|' + _PID_FORM)
+_PID_PATH = re.compile(r"[$`]\(?\s*(?:cat\s+|<\s*)(.*?)(?:\s+2>\s*/dev/null)?\s*\)?`?")
 _PID_SAFE = re.compile(r"-?(_pid_bang_|_pid_file_|_pid_var_(" + _NAME + r"))")
 _PID_ASSIGN = re.compile(r"(" + _NAME + r")=(_pid_bang_|_pid_file_)")
 _JOB = re.compile(r"%(?:\d+|[%+-])")
 _REDIRECT = re.compile(r"(?:\d+|&)?(?:>>?|<|>&|<&)(\S*)")
+_SEGMENT = re.compile(r"\|\||&&|(?<![<>&])[|&](?![>&])|[;\n()`]")
+_WRITE = re.compile(r"(?:\d+|&)?>>?\|?(.*)")
 _KILL_LIST = ("-l", "-L", "--list", "--table")
 _KILL_VALUE = ("-s", "-n", "--signal")
-_BY_NAME = ("pkill", "killall", "skill")
-_XARGS_VALUE = ("-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s")
+_BY_NAME = ("pkill", "killall", "killall5", "skill")
+_XARGS_VALUE = ("-a", "-d", "-E", "-I", "-J", "-L", "-n", "-P", "-R", "-s", "-S",
+                "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars",
+                "--process-slot-var")
+_PID_READERS = ("cat", "echo", "head", "kill", "ls", "printf", "rm", "stat", "test", "[")
+_DECLARE = ("declare", "export", "local", "readonly", "typeset")
+_BINDERS = ("getopts", "let", "mapfile", "printf", "read", "readarray", "unset", "wait")
 
 
-def _pid_word(m):
+def _bare(word):
+    return word.replace('"', "").replace("'", "")
+
+
+def _pid_path(text):
+    """The path a PID-file read names, as written."""
+    return _PID_PATH.fullmatch(text).group(1)
+
+
+def _filled(marked):
+    """The paths `marked` writes other than with `echo` or `printf` of `$!`, and the words it
+    passes to a program outside _PID_READERS, quotes removed."""
+    filled = set()
+    for segment in _SEGMENT.split(marked):
+        words = [_bare(w) for w in segment.split()]
+        program, _ = program_of(words)
+        echo_bang = program in ("echo", "printf") and "_pid_bang_" in words
+        for j, word in enumerate(words):
+            target = _WRITE.fullmatch(word)
+            if target:
+                named = target.group(1) or (words[j + 1] if j + 1 < len(words) else "")
+                if not echo_bang:
+                    filled.add(named)
+            elif program not in _PID_READERS:
+                filled.add(word)
+    return filled
+
+
+def _trusted(path, filled):
+    """True when the PID file `path`, as written, is not a stream and is not in `filled`."""
+    plain = _bare(path)
+    if plain == "-" or plain.startswith(("/dev/", "/proc/")):
+        return False
+    return _bare(_PID_MARK.sub(_pid_word, path)) not in filled
+
+
+def _pid_word(m, trusted=None):
     g = m.groups()
-    if g[0] or g[4]:
-        return "_pid_bang_"
+    dash = g[0] or ""
     if g[1] or g[5]:
-        return "_pid_file_"
-    return "_pid_var_" + (g[2] or g[3] or g[6] or g[7])
+        return dash + "_pid_bang_"
+    if g[2] or g[6]:
+        if trusted is None or trusted(_pid_path(g[2] or g[6])):
+            return dash + "_pid_file_"
+        return dash + "_pid_unsafe_"
+    return dash + "_pid_var_" + (g[3] or g[4] or g[7] or g[8])
 
 
 def mark_pids(command):
     """`command` with heredoc bodies dropped and each PID form turned into a plain word."""
-    return _PID_MARK.sub(_pid_word, _HEREDOC.sub("\n", command))
+    command = _HEREDOC.sub("\n", command)
+    filled = _filled(_PID_MARK.sub(_pid_word, command))
+    return _PID_MARK.sub(lambda m: _pid_word(m, lambda p: _trusted(p, filled)), command)
 
 
 def judge_kill(program, rest, safe):
@@ -363,12 +420,14 @@ def judge_kill(program, rest, safe):
     if program in _BY_NAME:
         return "kill-by-name"
     if program == "fuser":
-        return "kill-by-name" if any("k" in c for c in clusters(rest)) else None
+        if any("k" in c for c in clusters(rest)) or has_long(rest, "kill", 3):
+            return "kill-by-name"
+        return None
     if program == "xargs":
         i = 0
         while i < len(rest) and rest[i].startswith("-"):
             i += 2 if rest[i] in _XARGS_VALUE else 1
-        target = os.path.basename(rest[i]) if i < len(rest) else None
+        target, _ = program_of(rest[i:])
         if target in _BY_NAME:
             return "kill-by-name"
         return "kill-foreign" if target == "kill" else None
@@ -405,19 +464,36 @@ def judge_kill(program, rest, safe):
     return None
 
 
+def _bind(tok, safe, may_mark):
+    """Record what assignment word `tok` does to `safe`."""
+    m = _PID_ASSIGN.fullmatch(tok)
+    if m and may_mark:
+        safe.add(m.group(1))
+    else:
+        safe.discard(tok.split("=", 1)[0])
+
+
 def kill_refusal(command):
     """The first kill rule `command` breaks, or None."""
     safe = set()
     for tokens in simple_commands(mark_pids(command)):
-        for tok in tokens:
-            m = _PID_ASSIGN.fullmatch(tok)
-            if m:
-                safe.add(m.group(1))
-            elif _ASSIGN.fullmatch(tok):
-                safe.discard(tok.split("=", 1)[0])
         program, rest = program_of(tokens)
         if program == "builtin":
             program, rest = program_of(rest)
+        for tok in tokens[:len(tokens) - len(rest)]:
+            if _ASSIGN.fullmatch(tok):
+                _bind(tok, safe, program is None)
+        if program in _DECLARE:
+            for tok in rest:
+                if _ASSIGN.fullmatch(tok):
+                    _bind(tok, safe, True)
+                else:
+                    safe.discard(tok)
+        elif program in _BINDERS:
+            for tok in rest:
+                safe.discard(tok.split("=", 1)[0])
+        elif program in ("for", "select") and rest:
+            safe.discard(rest[0])
         rule_id = judge_kill(program, rest, safe)
         if rule_id:
             return rule_id
@@ -794,6 +870,33 @@ CASES = [
     ("git commit -m 'never pkill'", None), ("skilled x", None),
     ("git ls-files | xargs grep -n kill", None), ("ls | xargs grep -l pkill", None),
     ("fuser -v target/nifefs.img", None),
+    # kill: review round 2, refusals
+    ("pgrep -f sleep | kill $(cat -)", "kill-foreign"),
+    ("pgrep -f sleep | kill $(< /dev/stdin)", "kill-foreign"),
+    ("pgrep -f sleep | kill $(cat /dev/stdin)", "kill-foreign"),
+    ("kill $(cat /proc/1/stat)", "kill-foreign"),
+    ("pgrep -f sleep > /tmp/p.pid; kill $(cat /tmp/p.pid)", "kill-foreign"),
+    ('pgrep x >> "$D/p.pid" && kill "$(cat "$D/p.pid")"', "kill-foreign"),
+    ("pgrep x | tee p.pid; kill $(cat p.pid)", "kill-foreign"),
+    ("pgrep x > p.pid; pid=$(cat p.pid); kill $pid", "kill-foreign"),
+    ("pgrep x | xargs --max-args 1 kill", "kill-foreign"),
+    ("pgrep x | xargs -J % kill %", "kill-foreign"),
+    ("pgrep x | xargs sudo kill", "kill-foreign"), ("pgrep x | xargs env kill", "kill-foreign"),
+    ("pgrep x | xargs nohup pkill", "kill-by-name"),
+    ("fuser --kill target/nifefs.img", "kill-by-name"), ("killall5 -9", "kill-by-name"),
+    ("pid=1234; pid=$! kill $pid", "kill-foreign"),
+    ("sleep 9 & pid=$!; read pid < f; kill $pid", "kill-foreign"),
+    ("sleep 9 & pid=$!; for pid in 1 2; do kill $pid; done", "kill-foreign"),
+    ("sleep 9 & pid=$!; printf -v pid %s 7; kill $pid", "kill-foreign"),
+    ("sleep 9 & pid=$!; local pid=7; kill $pid", "kill-foreign"),
+    # kill: review round 2, passes
+    ('kill -- "-$!"', None), ('pg=$!; kill -TERM -- "-$pg"', None),
+    ('kill -- "-$(cat g.pid)"', None), ('kill "$(cat "$TMPDIR"/w.pid)"', None),
+    ("sleep 9 & echo $! > /x/w.pid; kill $(cat /x/w.pid)", None),
+    ('sleep 9 & printf "%s\\n" "$!" > w.pid; kill "$(cat w.pid)"', None),
+    ("echo 1234 >w.pid; kill \"$(cat w.pid)\"", "kill-foreign"),
+    ("kill $(cat w.pid); rm -f w.pid", None), ("sleep 9 & local pid=$!; kill $pid", None),
+    ("xargs --max-args 1 grep -n kill", None),
     # kill: order
     ("git stash; pkill x", "stash"),
 ]
