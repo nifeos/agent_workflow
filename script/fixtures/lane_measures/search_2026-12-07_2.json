@@ -16,7 +16,7 @@
     },
     "number": 20,
     "title": "lane b",
-    "body": "**Lane:** `lane/b`",
+    "body": "**Lane:** `lane/b`\n\n## Specification\n\nPlan review: not required (mechanical).\nCode review: not required (mechanical).\nLane measures: junior_stops=none plan_findings=- plan_real=- code_findings=- code_real=-\n",
     "state": "MERGED",
     "createdAt": "2026-12-05T00:00:00Z",
     "mergedAt": "2026-12-07T00:00:00Z",

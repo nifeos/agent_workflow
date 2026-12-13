@@ -4,7 +4,7 @@
   "remaining": 4000
  },
  "search": {
-  "issueCount": 3,
+  "issueCount": 2,
   "pageInfo": {
    "hasNextPage": false,
    "endCursor": "c3"
@@ -16,7 +16,7 @@
     },
     "number": 30,
     "title": "lane c",
-    "body": "**Lane:** `lane/c`",
+    "body": "**Lane:** `lane/c`\n\n## Specification\n\nPlan review: pending.\nLane measures: junior_stops=typo plan_findings=- plan_real=- code_findings=- code_real=-\n\nAn example:\n\n```\nLane measures: junior_stops=none plan_findings=1 plan_real=1 code_findings=1 code_real=1\n```\n",
     "state": "CLOSED",
     "createdAt": "2026-12-07T20:00:00Z",
     "mergedAt": null,
@@ -62,7 +62,7 @@
     },
     "number": 103,
     "title": "lane d",
-    "body": "**Lane:** `lane/d`",
+    "body": "**Lane:** `lane/d`\r\n\r\n## Specification\r\n\r\nPlan review: x; each finding answered.\r\nCode review: y; each finding answered.\r\nLane measures: junior_stops=wrong-code plan_findings=2 plan_real=0 code_findings=0 code_real=0\r\n\r\nThe rest.\r\n",
     "state": "MERGED",
     "createdAt": "2026-12-08T00:00:00Z",
     "mergedAt": "2026-12-08T06:00:00Z",
@@ -97,40 +97,6 @@
          "nodes": [
           {
            "conclusion": "SUCCESS"
-          }
-         ]
-        }
-       }
-      }
-     ]
-    },
-    "timelineItems": {
-     "nodes": []
-    }
-   },
-   {
-    "repository": {
-     "nameWithOwner": "nifeos/agent_workflow"
-    },
-    "number": 51,
-    "title": "Lane record: nifeos/nife#103",
-    "body": "Records a lane for the weekly summary.",
-    "state": "MERGED",
-    "createdAt": "2026-12-08T07:00:00Z",
-    "mergedAt": "2026-12-08T07:10:00Z",
-    "closedAt": "2026-12-08T07:10:00Z",
-    "commits": {
-     "nodes": [
-      {
-       "commit": {
-        "oid": "000000000000000000000000000000000000000a",
-        "statusCheckRollup": {
-         "state": "FAILURE"
-        },
-        "checkSuites": {
-         "nodes": [
-          {
-           "conclusion": "FAILURE"
           }
          ]
         }
