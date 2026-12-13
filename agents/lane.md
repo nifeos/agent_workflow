@@ -57,6 +57,11 @@ their `Name:` paragraph; `script/lint` fails when they differ, so change both to
    every finding, or say on the pull request why not, then record the review.
    - The plan review reads the specification before the first handoff: launch the reviewer with
      `plan` and the pull request's URL, and answer by editing the specification in place.
+   - Work the plan review flags as over about 400 changed lines is split into pull requests that
+     each land on main on their own, in order: this one carries the first part, and each later
+     part is an issue whose lane branches from main, never from another lane's branch, once the
+     parts it needs have merged. Otherwise record in the specification why it cannot be split. A
+     kernel change stays in one pull request with its tests and proofs.
    - The code review reads the final head before the pull request is marked ready (step 8):
      launch the reviewer with the pull request's URL, and answer with a junior's commit. Run it
      again only when an answer changed code the first review covered.
@@ -64,7 +69,7 @@ their `Name:` paragraph; `script/lint` fails when they differ, so change both to
    The first two lines under `## Specification` record them:
    `Plan review: <the review's URL>; each finding answered.` and, once it is done,
    `Code review: <the review's URL>; each finding answered.` Mechanical work needs neither
-   review, and each line says `not required (<why>)`.
+   review and is never split; each line says `not required (<why>)`.
 6. **Hand off** to `junior-engineer` (Agent tool, `model: sonnet`, foreground). The brief links the
    pull request and names the worktree's absolute path and the branch. Parallel juniors
    only on disjoint files; each stages only its own paths, and one you name gates and pushes.
