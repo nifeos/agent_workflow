@@ -13,8 +13,6 @@ on those repositories is split between agents reads them as the job descriptions
   limits, its report and the skills it loads.
 - `skills/<name>/SKILL.md`: procedures that more than one role follows.
 - `script/`: the checks this repository runs on itself, and the scripts the agents run.
-- `lane_records/<owner>/<repo>/<N>.txt`: one record per lane's pull request, written by
-  `script/lane_measures record`.
 
 The rules every text follows (spelling, contractions, citations, how a decision is recorded) are
 not here. They live in the nifeos design record, in
@@ -27,9 +25,9 @@ skill links to them and never restates them.
 `script/lint` checks that each definition's frontmatter parses, that its `name` matches its file,
 that an agent sets `model`, and that no Markdown file holds a contraction or an em dash. CI runs it
 on every pull request, and a pull request merges only when it passes. `script/lint` also runs
-`script/hooks/refuse-rule-breaks --selftest`, `script/lane_measures --selftest` and
-`script/lane_measures check`. `script/stranger_run --selftest` checks the stranger runner's verdicts
-without starting a container. A pull request merges with a merge commit whose message is the pull
+`script/hooks/refuse-rule-breaks --selftest` and `script/lane_measures --selftest`.
+`script/stranger_run --selftest` checks the stranger runner's verdicts without starting a
+container. A pull request merges with a merge commit whose message is the pull
 request's title and body, so the specification at the top of the body lands in git history; every
 nifeos repository uses the same setting.
 
@@ -90,12 +88,13 @@ force-push and branch deletion are also refused on the server by a ruleset.
 
 The senior engineer records each lane before its report (`agents/senior-engineer.md`, "Report"):
 the junior stops by cause, and each review's findings and how many were real.
-`script/lane_measures record` writes that as one file in `lane_records/` through a small pull
-request it opens and the shepherd arms. The format is in `lane_records/README.md`.
+`script/lane_measures record` writes that as the `Lane measures:` line of the pull request body,
+beside the plan review and code review lines. The format is at the top of `script/lane_measures`.
 
 The maintainer runs `script/lane_measures summary` each week and brings its paragraph and table to
-the architect. It joins the records to what GitHub shows about the closed pull requests of nifeos
-and partsfoundry: pushes before green, failed runs, draft-to-merge time, follow-ups and reverts.
+the architect. It reads that line from each body, with what GitHub shows about the closed pull
+requests of nifeos and partsfoundry: pushes before green, failed runs, draft-to-merge time,
+follow-ups and reverts.
 
 The cost is one GraphQL query per 25 pull requests, about 11 points each, and one search per day of
 the range.
