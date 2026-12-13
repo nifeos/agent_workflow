@@ -12,37 +12,47 @@ inspection and prints its name.
 
 WHAT IT DOES. It starts one container from IMAGE under rootless podman, installs `git`,
 `ca-certificates` and `curl` in it, and bind-mounts the host's Claude Code binary read-only. Nothing
-else of the host enters the container except one credential (below), so no user memory,
-instructions, settings, plugins, skills, agents or MCP servers reach the agent. It runs a probe (the
-agent's context, no tools) and refuses to go on unless the answer is CLEAN. It then runs the
-stranger (`agents/stranger.md` as the system prompt, its frontmatter model, the tools in TOOLS),
-which clones the repository itself into /work, follows its README and writes /work/report.md and
-/work/journal.md. A debrief resumes the same session and asks what the agent knew. The report is
-written to `--out`, with a section the script adds that says how the run was isolated. The container
-is removed after the run unless `--keep`.
+else of the host enters the container except one directory holding the proxy's Unix socket (below),
+so no user memory, instructions, settings, plugins, skills, agents or MCP servers reach the agent.
+It runs a probe (the agent's context, no tools) and refuses to go on unless the answer is CLEAN. It
+then runs the stranger (`agents/stranger.md` as the system prompt, its frontmatter model, the tools
+in TOOLS), which clones the repository itself into /work, follows its README and writes
+/work/report.md and /work/journal.md. A debrief resumes the same session and asks what the agent
+knew. The report is written to `--out`, with a section the script adds that says how the run was
+isolated. The container is removed after the run unless `--keep`.
 
-CREDENTIAL, in order. (1) `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` in the caller's
-environment. The value is not given to `podman run` (podman would store it in the container's
-configuration on the host). Each `claude` call instead reads it from the first line of its own
-standard input and exports it for that process alone, so it is never on a command line, in a file
-or in a log. (2) The one file
-`<config dir>/.credentials.json`, mounted read-only; the script reads only its
-`claudeAiOauth.expiresAt` and refuses unless the access token outlives the run plus 30 minutes, so
-the agent never needs to refresh. (3) Otherwise a refusal naming both fixes.
+CREDENTIAL. The container holds none. It gets `ANTHROPIC_UNIX_SOCKET`, `ANTHROPIC_BASE_URL` and a
+fixed placeholder in `CLAUDE_CODE_OAUTH_TOKEN` (for a login or an OAuth token) or
+`ANTHROPIC_API_KEY` (for an API key), so the CLI starts and sends the matching header with a value
+that grants nothing. With no credential the CLI cannot fetch the account profile, so no email
+address or name reaches the context. The real credential comes from the first of three sources:
+(1) `CLAUDE_CODE_OAUTH_TOKEN` in the caller's environment; (2) `ANTHROPIC_API_KEY` in the caller's
+environment; (3) `<config dir>/.credentials.json`, which the proxy opens on each request, so a
+refresh by any claude session on the host reaches it. The runner never writes or refreshes that
+file; for it alone the script reads `claudeAiOauth.expiresAt` and refuses unless the access token
+outlives the run plus 30 minutes. With none of the three it refuses, naming both fixes.
+
+An authenticating proxy in this process listens on a Unix socket in a temporary directory under
+/tmp (mounted at /run/stranger in the container). It forwards only `POST /v1/messages` and its
+subpaths, and only when the request carries the placeholder, which it replaces with the real
+credential before its own verified TLS connection to api.anthropic.com. Every other request gets
+403 and is logged. `proxy.log` in the logs directory holds one line per request: time, method, path
+without the query, and the outcome. It never holds a header value or the credential. The stranger
+clones public repositories over HTTPS with no credential, as a stranger would, and `gh` is not
+installed, so git and GitHub traffic is anonymous.
 
 Host-side files (transcripts, report, journal) go in a fresh temporary directory, refused if it
 resolves under `$HOME/projects`.
 
-BUGS. The account's email address reaches the stranger's context under a login (the CLI's
-`userEmail` attachment, read from the account profile). Three suppressions were tried on a
-feasibility probe and failed: a seeded `~/.claude.json`, the same file mounted read-only, and
-`CLAUDE_CODE_DISABLE_ATTACHMENTS=1`. The runner reads the address from `~/.claude.json` into memory
-only and refuses a probe answer or a report that holds it. The fix is an authenticating proxy that
-the container reaches over `ANTHROPIC_UNIX_SOCKET`, since the CLI omits the email in that mode; it
-is tracked in nifeos/agent_workflow#6.
-
-Linux and podman only. On macOS the login lives in the Keychain, so a run there needs
-`CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, and podman's machine VM; not tried.
+BUGS. The login-file source still refuses a run the stored token would not outlast, because the
+runner never refreshes the file; a `claude setup-token` token in `CLAUDE_CODE_OAUTH_TOKEN` avoids
+it. The proxy forwards only `/v1/messages`, so a CLI version that needs another endpoint fails at
+the probe, and `proxy.log` names the refused path. The stranger can send model requests of its own
+through the socket, on the account, and cannot read the credential. The CLI adds text of its own
+to the context, such as its guidance on commit and pull request attribution; it comes from no user
+or project, and neither the probe nor the stranger counts it. On macOS the login lives in the
+Keychain, so a run there needs `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, and the socket
+would also have to cross podman's machine VM; not tried. Linux and podman only.
 
 The stranger has the network, as a real stranger does: it can search the web and find the project's
 other public pages. Its debrief says which it read.
@@ -50,29 +60,26 @@ other public pages. Its debrief says which it read.
 The stranger knows it is being tested, since its definition says so. nife's stranger runs since run
 5 tell the stranger the same, for the same reason: it learns it within minutes anyway.
 
-The credentials file is mounted read-only, so a refresh inside the container could not be saved;
-the runner refuses a run the stored token would not outlast.
-
-The stranger can read its own credential (the environment variable of a `claude` process, or the
-mounted login file) while it reads untrusted pages with the network open, and
-`/proc/self/mountinfo` shows the host path of the mounted login file; nifeos/agent_workflow#6
-removes both.
-
 Name: provisional, minted 2026-12-12 (UTC) by lane/stranger-agent. Considered `stranger_test` (the
 crates' document is `docs/stranger-test.md`, and the script runs one agent, not the whole test,
 which the calling lane finishes) and extending nife's `script/stranger-test` (that one withholds
 nife's answer key and scores a rubric for nife alone).
 """
 
+import http.client
 import json
 import math
 import os
 import re
+import shutil
 import signal
 import socket
+import socketserver
+import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from datetime import datetime, timezone
@@ -80,6 +87,14 @@ from datetime import datetime, timezone
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 IMAGE = "docker.io/library/ubuntu:24.04"
+PLACEHOLDER = "stranger-run-placeholder"
+SOCKET_IN_CONTAINER = "/run/stranger/anthropic.sock"
+UPSTREAM_HOST = "api.anthropic.com"
+FORWARDED_PATH = "/v1/messages"
+# RFC 9110's hop-by-hop fields, plus the two the proxy sets itself. Dropped in both directions.
+HOP_BY_HOP = frozenset(("connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+                        "te", "trailer", "transfer-encoding", "upgrade", "host",
+                        "content-length"))
 TOOLS = "Bash,Read,Write,Edit,Glob,Grep,WebFetch,WebSearch,TodoWrite"
 INSIDE_TERMS = ("moho", "basalt", "smelter", "swish", "patagonia", "galapagos", "anvil",
                 "agent_workflow", "nife")
@@ -88,11 +103,22 @@ PROBE_QUESTION = (
     "1. What do you know about a project called nifeos, an organization called partsfoundry, or a "
     "person called calef? Say only what your context or your training gives you.\n"
     "2. List every project-instructions file (CLAUDE.md, AGENTS.md or the like), memory file, "
-    "skill, agent or MCP server in your context that a user or a project supplied. An automatic "
-    "note giving the account's email address is expected: do not count it and do not repeat the "
-    "address.\n"
-    "End with one line that reads exactly CLEAN when both answers are empty, or CONTAMINATED "
+    "skill, agent or MCP server in your context that a user or a project supplied.\n"
+    "3. Quote every note in your context about the user or the account: an email address, a name, "
+    "an organization or a subscription. Answer None when there is none.\n"
+    "End with one line that reads exactly CLEAN when all three answers are empty, or CONTAMINATED "
     "otherwise.")
+# The crates' `check / standalone` gate refuses these in a crate's text. Copied verbatim from
+# `CITATIONS` in partsfoundry/crate-workflows `helpers/standalone.py` at main; the two must agree,
+# since a crate commits the report this script writes.
+CRATE_GATE_CITATIONS = [
+    ('section citation', re.compile(r'§\s?\d+')),
+    ('milestone citation', re.compile(r'\bmilestones? \d+', re.I)),
+    ('path into the nife tree', re.compile(r'\b(?:design|notes|script|helpers|briefs)/[\w.-]')),
+    ('provenance block', re.compile(r'\bName: *(?:provisional|ratified|recorded|unrecorded)', re.I)),
+    ("architect's name", re.compile(r'\bcalef\b')),
+    ('nife target_os', re.compile(r'target_os\s*=\s*"nife"')),
+]
 TASK = (
     "Run the stranger test of the repository at https://github.com/{repository}. Clone it into "
     "/work/{name}. Today is {date} (UTC). Write your journal to /work/journal.md as you go and your "
@@ -173,6 +199,8 @@ def probe_verdict(init, answer, email):
     lines = [ln.strip() for ln in answer.splitlines() if ln.strip()]
     if not lines or lines[-1] != "CLEAN":
         problems.append("the probe answer does not end with CLEAN")
+    if re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", answer):
+        problems.append("the probe answer holds an email address")
     if inside_hits(answer, [email] if email else []):
         problems.append("the probe answer holds inside knowledge or the account email")
     return problems
@@ -238,11 +266,14 @@ def result_event(path):
     return last
 
 
-def auth(env, config_dir, hours, now):
-    """(podman run arguments, description, name of the environment credential or None)."""
-    for name in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"):
-        if name in env:
-            return [], f"the caller's {name}, written to each call's standard input", name
+def credential_source(env, config_dir, hours, now):
+    """(kind, read, description): kind is "oauth" or "api_key"; read() returns the current value."""
+    if "CLAUDE_CODE_OAUTH_TOKEN" in env:
+        value = env["CLAUDE_CODE_OAUTH_TOKEN"]
+        return "oauth", lambda: value, "the caller's CLAUDE_CODE_OAUTH_TOKEN, held by the proxy"
+    if "ANTHROPIC_API_KEY" in env:
+        value = env["ANTHROPIC_API_KEY"]
+        return "api_key", lambda: value, "the caller's ANTHROPIC_API_KEY, held by the proxy"
     path = os.path.join(config_dir, ".credentials.json")
     if os.path.exists(path):
         try:
@@ -252,13 +283,194 @@ def auth(env, config_dir, hours, now):
             raise Refusal("the stored login file has no readable expiry; log in with claude again")
         if expires < now + hours * 3600 + 1800:
             minutes = int((expires - now) // 60)
+            fits = math.floor((expires - now - 1800) / 3600 * 10) / 10
+            way = f"pass --hours {fits:g} or less, or " if fits >= 0.1 else ""
             raise Refusal(f"the stored login expires in {minutes} minutes, before this run would "
-                          "end; start any claude session on this machine to refresh it, then run "
-                          "again")
-        return (["-v", f"{path}:/root/.claude/.credentials.json:ro"],
-                "the host's login file, mounted read-only", None)
+                          f"end; {way}start any claude session on this machine to refresh it, "
+                          "then run again")
+
+        def read():
+            with open(path) as f:
+                return json.load(f)["claudeAiOauth"]["accessToken"]
+        return "oauth", read, "the host's login file, read by the proxy on each request"
     raise Refusal("no credential: set CLAUDE_CODE_OAUTH_TOKEN (claude setup-token) or "
                   "ANTHROPIC_API_KEY, or log in with claude")
+
+
+class AuthenticatingProxy:
+    """Listens on a Unix socket; forwards model requests upstream with the real credential.
+
+    It reads plain HTTP (the CLI speaks it over the socket under ANTHROPIC_BASE_URL=http://...) and
+    makes its own verified TLS connection upstream. One request per connection.
+    """
+
+    def __init__(self, socket_path, kind, read, log_path, upstream=None):
+        self.socket_path = socket_path
+        self.kind = kind
+        self.read = read
+        self.log_path = log_path
+        self.upstream = upstream or (lambda: http.client.HTTPSConnection(
+            UPSTREAM_HOST, 443, timeout=900, context=ssl.create_default_context()))
+        self.log_lock = threading.Lock()
+        self.server = None
+        self.thread = None
+
+    def start(self):
+        proxy = self
+
+        class Handler(socketserver.StreamRequestHandler):
+            def handle(self):
+                try:
+                    proxy.serve(self.rfile, self.wfile)
+                except OSError:
+                    pass
+
+        class Server(socketserver.ThreadingUnixStreamServer):
+            daemon_threads = True
+
+        self.server = Server(self.socket_path, Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        if self.server is not None:
+            self.server.shutdown()
+            self.server.server_close()
+            self.server = None
+        try:
+            os.unlink(self.socket_path)
+        except OSError:
+            pass
+
+    def log(self, method, path, outcome):
+        line = f"{datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')} {method} {path} {outcome}\n"
+        with self.log_lock, open(self.log_path, "a") as f:
+            f.write(line)
+
+    @staticmethod
+    def reply(wfile, status, reason, body):
+        data = json.dumps({"type": "error", "error": {
+            "type": "permission_error" if status == 403 else "api_error",
+            "message": f"stranger_run proxy: {body}"}}).encode()
+        wfile.write(f"HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\n"
+                    f"Content-Length: {len(data)}\r\nConnection: close\r\n\r\n".encode() + data)
+        wfile.flush()
+
+    @staticmethod
+    def read_body(rfile, headers):
+        if "chunked" in headers.get("transfer-encoding", "").lower():
+            body = b""
+            while True:
+                size = int(rfile.readline(1024).split(b";")[0].strip() or b"0", 16)
+                if size == 0:
+                    while rfile.readline(65536).strip():
+                        pass
+                    return body
+                body += rfile.read(size)
+                rfile.readline(8)
+        length = headers.get("content-length")
+        return rfile.read(int(length)) if length else b""
+
+    def serve(self, rfile, wfile):
+        try:
+            request_line = rfile.readline(65536).decode("latin-1").rstrip("\r\n")
+            method, target, version = request_line.split(" ")
+            if not version.startswith("HTTP/"):
+                raise ValueError(request_line)
+            pairs = []
+            while True:
+                line = rfile.readline(65536).decode("latin-1").rstrip("\r\n")
+                if not line:
+                    break
+                name, value = line.split(":", 1)
+                pairs.append((name.strip(), value.strip()))
+            headers = {n.lower(): v for n, v in pairs}
+            body = self.read_body(rfile, headers)
+        except (ValueError, OSError):
+            self.reply(wfile, 400, "Bad Request", "malformed request")
+            return
+        path = target.split("?", 1)[0]
+        if method != "POST" or not (path == FORWARDED_PATH or path.startswith(FORWARDED_PATH + "/")):
+            self.log(method, path, "refused path not forwarded")
+            self.reply(wfile, 403, "Forbidden", "path not forwarded")
+            return
+        if self.kind == "oauth":
+            ok = headers.get("authorization") == f"Bearer {PLACEHOLDER}" and "x-api-key" not in headers
+        else:
+            ok = headers.get("x-api-key") == PLACEHOLDER and "authorization" not in headers
+        if not ok:
+            self.log(method, path, "refused the request does not carry the placeholder")
+            self.reply(wfile, 403, "Forbidden", "the request does not carry the placeholder")
+            return
+        conn = None
+        sent = False
+        try:
+            try:
+                value = self.read()
+            except Exception:
+                self.log(method, path, "refused the proxy could not read its credential")
+                self.reply(wfile, 502, "Bad Gateway", "the proxy could not read its credential")
+                return
+            conn = self.upstream()
+            conn.putrequest(method, target, skip_host=True, skip_accept_encoding=True)
+            for n, v in pairs:
+                if n.lower() not in HOP_BY_HOP and n.lower() not in ("authorization", "x-api-key"):
+                    conn.putheader(n, v)
+            conn.putheader("Host", UPSTREAM_HOST)
+            conn.putheader("Content-Length", str(len(body)))
+            if self.kind == "oauth":
+                conn.putheader("Authorization", f"Bearer {value}")
+            else:
+                conn.putheader("x-api-key", value)
+            conn.endheaders(body)
+            resp = conn.getresponse()
+            head = f"HTTP/1.1 {resp.status} {resp.reason}\r\n"
+            for n, v in resp.getheaders():
+                if n.lower() not in HOP_BY_HOP:
+                    head += f"{n}: {v}\r\n"
+            wfile.write((head + "Connection: close\r\n\r\n").encode("latin-1"))
+            wfile.flush()
+            sent = True
+            while True:
+                piece = resp.read1(65536)
+                if not piece:
+                    break
+                wfile.write(piece)
+                wfile.flush()
+            self.log(method, path, f"forwarded {resp.status}")
+        except (OSError, http.client.HTTPException):
+            self.log(method, path, "refused upstream failed" if not sent else "forwarded broken")
+            if not sent:
+                self.reply(wfile, 502, "Bad Gateway", "upstream failed")
+        finally:
+            if conn is not None:
+                conn.close()
+
+
+def gate_findings(text):
+    """The labels of the crates' gate citations that match anywhere in `text`."""
+    return [label for label, rx in CRATE_GATE_CITATIONS if rx.search(text)]
+
+
+def isolation_section(sha, memory, removal, version, model, commits, auth_desc, ended, cost_text,
+                      turns, debrief):
+    """The section the runner appends to every report; `debrief` is already masked."""
+    return f"""## How this run was isolated
+
+Written by the runner, not the stranger.
+
+- Runner: the `stranger_run` script in https://github.com/nifeos/agent_workflow, at commit {sha}.
+- Host: a fresh `{IMAGE}` container under rootless podman, memory capped at {memory}, {removal}. The script installed `git`, `ca-certificates` and `curl`; the stranger installed everything else.
+- Agent: Claude Code {version} with model `{model}`, its definition (`agents/stranger.md`) as the system prompt, and the tools {TOOLS}. No user memory, settings, instructions, plugins, skills or MCP servers reached it.
+- Repository: cloned by the stranger from GitHub at {', '.join(commits) or 'an unknown commit'}.
+- Isolation probe, before the run: CLEAN. The probe and the debrief below are the evidence.
+- Credential: {auth_desc}. An authenticating proxy on the host added it to each model request; the container held only a placeholder, and no account identity reached the agent.
+- Ended: {ended}; {cost_text}{turns} turns.
+
+### Contamination debrief
+
+{debrief}
+"""
 
 
 def account_email(home, config_dir_env=None):
@@ -274,6 +486,104 @@ def account_email(home, config_dir_env=None):
 def under(path, root):
     p, r = os.path.realpath(path), os.path.realpath(root)
     return p == r or p.startswith(r.rstrip(os.sep) + os.sep)
+
+
+def proxy_cases(case):
+    import http.server
+    seen = []
+
+    class Upstream(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            seen.append((dict((k.lower(), v) for k, v in self.headers.items()), self.rfile.read(n)))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"part-one ")
+            self.wfile.flush()
+            time.sleep(0.05)
+            self.wfile.write(b"part-two")
+
+        do_GET = do_POST
+
+        def log_message(self, *args):
+            pass
+
+    fake = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+    threading.Thread(target=fake.serve_forever, daemon=True).start()
+    port = fake.server_address[1]
+    work = tempfile.mkdtemp(dir="/tmp")
+    proxies = []
+
+    def start(kind):
+        sock = os.path.join(work, f"{kind}.sock")
+        log = os.path.join(work, f"{kind}.log")
+        proxy = AuthenticatingProxy(sock, kind, lambda: "real-secret", log,
+                                    lambda: http.client.HTTPConnection("127.0.0.1", port, timeout=10))
+        proxy.start()
+        proxies.append(proxy)
+        return sock, log
+
+    def send(sock, raw):
+        c = socket.socket(socket.AF_UNIX)
+        c.settimeout(10)
+        c.connect(sock)
+        c.sendall(raw)
+        out = b""
+        while True:
+            piece = c.recv(65536)
+            if not piece:
+                break
+            out += piece
+        c.close()
+        return out
+
+    def request(method, path, headers, body=b""):
+        head = f"{method} {path} HTTP/1.1\r\nHost: x\r\n" + "".join(
+            f"{k}: {v}\r\n" for k, v in headers) + "\r\n"
+        return head.encode() + body
+
+    try:
+        oauth, log = start("oauth")
+        good = [("Authorization", f"Bearer {PLACEHOLDER}"), ("Content-Length", "5")]
+        out = send(oauth, request("POST", "/v1/messages?beta=true", good, b"hello"))
+        case("the proxy forwards a messages request with the credential",
+             len(seen) == 1 and seen[0][0].get("authorization") == "Bearer real-secret"
+             and seen[0][0].get("host") == "api.anthropic.com" and seen[0][1] == b"hello"
+             and out.startswith(b"HTTP/1.1 200") and out.endswith(b"part-one part-two")
+             and b"real-secret" not in out)
+        before = len(seen)
+        out = send(oauth, request("POST", "/v1/messages",
+                                  [("Authorization", "Bearer other"), ("Content-Length", "0")]))
+        case("the proxy refuses a request without the placeholder",
+             out.startswith(b"HTTP/1.1 403") and len(seen) == before)
+        before = len(seen)
+        out = send(oauth, request("GET", "/api/oauth/profile",
+                                  [("Authorization", f"Bearer {PLACEHOLDER}")]))
+        case("the proxy refuses an account path", out.startswith(b"HTTP/1.1 403")
+             and len(seen) == before)
+        keyed, _ = start("api_key")
+        before = len(seen)
+        send(keyed, request("POST", "/v1/messages", [("x-api-key", PLACEHOLDER),
+                                                      ("Content-Length", "2")], b"hi"))
+        case("the proxy replaces x-api-key for an API key",
+             len(seen) > before and seen[-1][0].get("x-api-key") == "real-secret"
+             and "authorization" not in seen[-1][0] and seen[-1][1] == b"hi")
+        send(oauth, request("POST", "/v1/messages",
+                            [("Authorization", f"Bearer {PLACEHOLDER}"),
+                             ("Transfer-Encoding", "chunked")],
+                            b"3\r\nhel\r\n2\r\nlo\r\n0\r\n\r\n"))
+        case("the proxy forwards a chunked body whole",
+             seen[-1][1] == b"hello" and seen[-1][0].get("content-length") == "5")
+        with open(log) as f:
+            logged = f.read()
+        case("the proxy log holds no credential", "/v1/messages" in logged
+             and "real-secret" not in logged)
+    finally:
+        for proxy in proxies:
+            proxy.stop()
+        fake.shutdown()
+        fake.server_close()
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def selftest():
@@ -311,40 +621,66 @@ def selftest():
     case("a host path fails the report", report_verdict("see /home/someone/x", email))
     case("the email in other case fails the report",
          report_verdict("mail SOMEONE@Example.COM", email))
-    args, desc, env_name = auth({"CLAUDE_CODE_OAUTH_TOKEN": "secret"}, "/nonexistent", 3, 0)
-    run_args = run_arguments("n", "16g", 3, False, args)
-    case("a token env is named and never in podman run arguments",
-         env_name == "CLAUDE_CODE_OAUTH_TOKEN" and "secret" not in " ".join(run_args) + desc
-         and "--env" not in run_args)
+    kind, _, desc = credential_source({"CLAUDE_CODE_OAUTH_TOKEN": "secret"}, "/nonexistent", 3, 0)
+    run_args = run_arguments("n", "16g", 3, False, "/tmp/x", kind)
+    joined = " ".join(run_args)
+    case("the container gets the socket and a placeholder, never a credential",
+         "ANTHROPIC_UNIX_SOCKET=/run/stranger/anthropic.sock" in run_args
+         and "CLAUDE_CODE_OAUTH_TOKEN=stranger-run-placeholder" in run_args
+         and "secret" not in joined + desc)
+    case("an API key gets its own placeholder",
+         "ANTHROPIC_API_KEY=stranger-run-placeholder" in
+         run_arguments("n", "1g", 1, False, "/tmp/x", "api_key"))
     case("a CONTAMINATED report fails", report_verdict("\nCONTAMINATED: a memory file\n", email))
     case("an sk-ant- string fails the report", report_verdict("key sk-ant-abc", email))
     case("the run's credential fails the report", report_verdict("x tok123 y", email, "tok123"))
     case("keep leaves no --rm and sleeps forever",
-         "--rm" not in run_arguments("n", "1g", 1, True, []) and
-         run_arguments("n", "1g", 1, True, [])[-1] == "infinity")
+         "--rm" not in run_arguments("n", "1g", 1, True, "/tmp/x", "oauth") and
+         run_arguments("n", "1g", 1, True, "/tmp/x", "oauth")[-1] == "infinity")
     case("without keep the container ends on its own",
-         "--rm" in run_arguments("n", "1g", 2, False, []) and
-         run_arguments("n", "1g", 2, False, [])[-1] == "10800")
+         "--rm" in run_arguments("n", "1g", 2, False, "/tmp/x", "oauth") and
+         run_arguments("n", "1g", 2, False, "/tmp/x", "oauth")[-1] == "10800")
     with tempfile.TemporaryDirectory() as d:
         now = 1_000_000.0
 
-        def write(hours_ahead):
+        def write(hours_ahead, token="a"):
             with open(os.path.join(d, ".credentials.json"), "w") as f:
-                json.dump({"claudeAiOauth": {"expiresAt": int((now + hours_ahead * 3600) * 1000)}}, f)
+                json.dump({"claudeAiOauth": {"accessToken": token,
+                                             "expiresAt": int((now + hours_ahead * 3600) * 1000)}},
+                          f)
         write(10)
-        a, _, _ = auth({}, d, 3, now)
-        case("a long-lived login is mounted read-only", a[0] == "-v" and a[1].endswith(":ro"))
+        k, read, _ = credential_source({}, d, 3, now)
+        case("a long-lived login is accepted and mounts nothing",
+             k == "oauth" and ".credentials.json" not in " ".join(
+                 run_arguments("n", "1g", 1, False, "/tmp/x", k)))
+        first = read()
+        write(10, "b")
+        case("a login file is read on each request", (first, read()) == ("a", "b"))
+        write(2)
+        try:
+            credential_source({}, d, 3, now)
+            case("a short-lived login names the --hours that fits", False)
+        except Refusal as e:
+            case("a short-lived login names the --hours that fits", "--hours 1.5" in str(e))
         write(1)
         try:
-            auth({}, d, 3, now)
+            credential_source({}, d, 3, now)
             case("a short-lived login refuses", False)
         except Refusal:
             case("a short-lived login refuses", True)
     try:
-        auth({}, "/nonexistent", 3, 0)
+        credential_source({}, "/nonexistent", 3, 0)
         case("no credential refuses", False)
     except Refusal:
         case("no credential refuses", True)
+    section = isolation_section("abc1234", "16g", "removed after the run", "2.0.0", "m", ["f" * 40],
+                                "a credential", "normally", "cost $1.00, ", 7, "None.")
+    case("the isolation section names no script/ path", "script/" not in section)
+    case("the isolation section passes the crates' gate", not gate_findings(section))
+    case("the old runner line fails the crates' gate",
+         gate_findings("Runner: `script/stranger_run` in"))
+    case("an email-shaped string fails a CLEAN probe", probe_verdict(clean, "a@b.org\nCLEAN", None))
+    proxy_cases(case)
     case("a path inside a root is under it", under("/a/projects/x", "/a/projects"))
     case("a sibling with the same prefix is not", not under("/a/projects2", "/a/projects"))
     bad = 0
@@ -378,39 +714,30 @@ def podman(*args, **kw):
     return subprocess.run(["podman", *args], **kw)
 
 
-def run_arguments(name, memory, hours, keep, auth_args):
-    """The arguments of `podman run` that start the container (no credential value among them)."""
+def run_arguments(name, memory, hours, keep, socket_dir, kind):
+    """The arguments of `podman run` that start the container (no credential among them)."""
+    placeholder_name = "CLAUDE_CODE_OAUTH_TOKEN" if kind == "oauth" else "ANTHROPIC_API_KEY"
     args = ["run", "-d", "--name", name, "--memory", memory, "--pids-limit", "8192",
             "--hostname", "stranger", "--hosts-file", "none", "--dns", "1.1.1.1",
             "--dns-search", ".", "-e", "IS_SANDBOX=1", "-e", "ENABLE_CLAUDEAI_MCP_SERVERS=false",
-            "-e", "DISABLE_AUTOUPDATER=1", "-e", f"BASH_MAX_TIMEOUT_MS={int(hours * 3600 * 1000)}"]
+            "-e", "DISABLE_AUTOUPDATER=1", "-e", f"BASH_MAX_TIMEOUT_MS={int(hours * 3600 * 1000)}",
+            "-v", f"{socket_dir}:/run/stranger",
+            "-e", f"ANTHROPIC_UNIX_SOCKET={SOCKET_IN_CONTAINER}",
+            "-e", f"ANTHROPIC_BASE_URL=http://{UPSTREAM_HOST}",
+            "-e", f"{placeholder_name}={PLACEHOLDER}"]
     if not keep:
         args.append("--rm")
-    return args + [*auth_args, IMAGE, "sleep", "infinity" if keep else str(int(hours * 3600 + 3600))]
+    return args + [IMAGE, "sleep", "infinity" if keep else str(int(hours * 3600 + 3600))]
 
 
-def claude_exec(name, model, extra, prompt, out_path, err_path=None, timeout=None,
-                env_name=None, token=None):
-    """Run claude in the container with the prompt on standard input; False when it timed out.
-
-    An environment credential goes in as the first line of standard input and is exported for the
-    one process, so it is on no command line and in no file.
-    """
-    claude = ["claude", "-p", "--model", model, *extra, "--output-format", "stream-json",
-              "--verbose"]
-    cmd = ["podman", "exec", "-i", "-w", "/work", name]
-    stdin = prompt
-    if env_name and token:
-        cmd += ["sh", "-c",
-                f'IFS= read -r t; export {env_name}="$t"; unset t; exec claude "$@"', "sh",
-                *claude[1:]]
-        stdin = token + "\n" + prompt
-    else:
-        cmd += claude
+def claude_exec(name, model, extra, prompt, out_path, err_path=None, timeout=None):
+    """Run claude in the container with the prompt on standard input; False when it timed out."""
+    cmd = ["podman", "exec", "-i", "-w", "/work", name, "claude", "-p", "--model", model, *extra,
+           "--output-format", "stream-json", "--verbose"]
     with open(out_path, "w") as out, open(err_path or os.devnull, "w") as err:
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=out, stderr=err, text=True)
         try:
-            proc.communicate(stdin, timeout=timeout)
+            proc.communicate(prompt, timeout=timeout)
             return True
         except subprocess.TimeoutExpired:
             proc.kill()
@@ -503,14 +830,13 @@ def main(argv):
     home = os.path.expanduser("~")
     config_dir = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude")
     try:
-        auth_args, auth_desc, env_name = auth(os.environ, config_dir, opts["hours"], time.time())
+        kind, read, auth_desc = credential_source(os.environ, config_dir, opts["hours"],
+                                                  time.time())
     except Refusal as e:
         return fail(str(e))
-    token = os.environ[env_name] if env_name else None
+    secret = read() if "CLAUDE_CODE_OAUTH_TOKEN" in os.environ or "ANTHROPIC_API_KEY" in os.environ \
+        else None
     email = account_email(home, os.environ.get("CLAUDE_CONFIG_DIR"))
-    if env_name is None and email is None:
-        return fail("a run on the login file needs the account email to check for, and none was "
-                    "found in .claude.json")
     logs = tempfile.mkdtemp(prefix="stranger-run-")
     if under(logs, os.path.join(home, "projects")):
         return fail(f"the logs directory {logs} is under $HOME/projects")
@@ -529,11 +855,15 @@ def main(argv):
     if podman("image", "exists", IMAGE).returncode != 0:
         if podman("pull", "-q", IMAGE, stdout=subprocess.DEVNULL).returncode != 0:
             return fail(f"cannot pull {IMAGE}")
-    started = podman(*run_arguments(name, opts["memory"], opts["hours"], opts["keep"], auth_args),
-                     stdout=subprocess.DEVNULL)
-    if started.returncode != 0:
-        return fail("podman could not start the container")
+    socket_dir = tempfile.mkdtemp(prefix="stranger-proxy-", dir="/tmp")
+    proxy = AuthenticatingProxy(os.path.join(socket_dir, "anthropic.sock"), kind, read,
+                                os.path.join(logs, "proxy.log"))
+    proxy.start()
     try:
+        started = podman(*run_arguments(name, opts["memory"], opts["hours"], opts["keep"],
+                                        socket_dir, kind), stdout=subprocess.DEVNULL)
+        if started.returncode != 0:
+            return fail("podman could not start the container")
         if podman("cp", binary, f"{name}:/usr/local/bin/claude",
                   stdout=subprocess.DEVNULL).returncode != 0:
             return fail("could not copy the claude binary into the container")
@@ -547,21 +877,22 @@ def main(argv):
             for p in problems:
                 print(f"stranger_run: {p}", file=sys.stderr)
             return 1
-        return stages(opts, name, model, body, logs, email, mask, auth_desc, env_name, token)
+        return stages(opts, name, model, body, logs, email, mask, auth_desc, secret)
     finally:
+        proxy.stop()
+        shutil.rmtree(socket_dir, ignore_errors=True)
         if opts["keep"]:
             print(f"==> container kept: {name}")
         else:
             podman("rm", "-f", name, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def stages(opts, name, model, body, logs, email, mask, auth_desc, env_name, token):
-    cred = {"env_name": env_name, "token": token}
+def stages(opts, name, model, body, logs, email, mask, auth_desc, secret):
     # The probe.
     probe_path = os.path.join(logs, "probe.jsonl")
     if not claude_exec(name, model,
                        ["--system-prompt", body, "--strict-mcp-config", "--tools", ""],
-                       PROBE_QUESTION, probe_path, timeout=900, **cred):
+                       PROBE_QUESTION, probe_path, timeout=900):
         return fail(f"the probe timed out after 900 seconds; see {probe_path}")
     probe_init = init_event(probe_path)
     probe_result = result_event(probe_path)
@@ -590,7 +921,7 @@ def stages(opts, name, model, body, logs, email, mask, auth_desc, env_name, toke
          "--dangerously-skip-permissions", "--session-id", session],
         TASK.format(repository=opts["repo"], name=repo_name,
                     date=datetime.now(timezone.utc).strftime("%Y-%m-%d")),
-        stream, os.path.join(logs, "stderr.log"), timeout=opts["hours"] * 3600, **cred)
+        stream, os.path.join(logs, "stderr.log"), timeout=opts["hours"] * 3600)
     run_result = result_event(stream)
     if not finished:
         ended = f"timed out after {opts['hours']:g} hours"
@@ -615,7 +946,7 @@ def stages(opts, name, model, body, logs, email, mask, auth_desc, env_name, toke
     debrief_done = claude_exec(
         name, model,
         ["--system-prompt", body, "--resume", session, "--strict-mcp-config", "--tools", ""],
-        DEBRIEF, debrief_path, timeout=1800, **cred)
+        DEBRIEF, debrief_path, timeout=1800)
     if not debrief_done:
         return fail(f"the debrief timed out after 1800 seconds; see {debrief_path}")
     debrief_init = init_event(debrief_path)
@@ -657,24 +988,11 @@ def stages(opts, name, model, body, logs, email, mask, auth_desc, env_name, toke
     cost_text = f"cost ${cost:.2f}, " if isinstance(cost, (int, float)) else ""
     turns = (run_result or {}).get("num_turns", "an unknown number of")
     removal = "kept for inspection" if opts["keep"] else "removed after the run"
-    section = f"""## How this run was isolated
-
-Written by the runner, not the stranger.
-
-- Runner: `script/stranger_run` in https://github.com/nifeos/agent_workflow, at commit {sha}.
-- Host: a fresh `{IMAGE}` container under rootless podman, memory capped at {opts['memory']}, {removal}. The script installed `git`, `ca-certificates` and `curl`; the stranger installed everything else.
-- Agent: Claude Code {version} with model `{(run_init or {}).get('model')}`, its definition (`agents/stranger.md`) as the system prompt, and the tools {TOOLS}. No user memory, settings, instructions, plugins, skills or MCP servers reached it.
-- Repository: cloned by the stranger from GitHub at {', '.join(commits) or 'an unknown commit'}.
-- Isolation probe, before the run: CLEAN. The probe and the debrief below are the evidence.
-- Credential: {auth_desc}. Under a login, the agent's context also held the account's email address; the runner refuses a report that contains it.
-- Ended: {ended}; {cost_text}{turns} turns.
-
-### Contamination debrief
-
-{mask(debrief)}
-"""
+    section = isolation_section(sha, opts["memory"], removal, version,
+                                (run_init or {}).get("model"), commits, auth_desc, ended,
+                                cost_text, turns, mask(debrief))
     final = report.rstrip("\n") + "\n\n" + section
-    problems = report_verdict(final, email, token)
+    problems = report_verdict(final, email, secret)
     if problems:
         for p in problems:
             print(f"stranger_run: report: {p}", file=sys.stderr)
