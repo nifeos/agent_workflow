@@ -72,7 +72,8 @@
 #   - `cd` inside a subshell or a quoted script is not followed;
 #   - a quoted `-C` path is read as `_q_` and the event's `cwd` is used;
 #   - an owner taken in the last 300 seconds may be missed for that long by a cached allow;
-#   - opencode runs no Claude Code hook, so only the git hooks (README) cover it.
+#   - opencode runs no Claude Code hook; a repository's own git hooks, comparing the owner line
+#     with `git config lane.owner`, are what cover it (skills/queue/SKILL.md, "The owner line").
 import hashlib
 import json
 import os
