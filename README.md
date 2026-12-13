@@ -123,6 +123,25 @@ The maintainer runs it after a change to a definition, a skill or an instruction
 weekly lane measures, to see drift. The format and the token method are at the top of
 `script/starting_context`.
 
+## Agent IDs
+
+An agent's ID is a UUIDv7, minted when the agent is launched (#44), so that it can name itself and
+be traced back to the session that started it. The launcher puts it in the first line of the
+agent's brief, `Agent: <uuid> · Parent: <parent uuid>`, with `none` as the parent of a top-level
+session.
+
+`script/agent_id` keeps a ledger of these IDs: one row per launch (the UUID, its parent, the
+harness, the model, the role, the host and the start time) and one row when the harness names the
+agent (its handle, the ID the harness itself uses to message it). The ledger is machine-local, in
+the user's state directory (`$XDG_STATE_HOME/agent_workflow/agents.jsonl`, which is
+`~/.local/state/agent_workflow/agents.jsonl` by default), and never in a repository. It holds no
+prompt, brief or path.
+
+`script/agent_id show <uuid or handle>` prints one agent: its row, how to send it a message, the
+chain of agents above it and the tree below it. A launcher with no hook to mint for it runs
+`script/agent_id new --parent <its own uuid> --line` and puts the printed line at the top of the
+brief. The commands and the ledger's format are at the top of `script/agent_id`.
+
 ## License
 
 Dual licensed under the MIT license ([LICENSE-MIT](LICENSE-MIT)) and the Apache License, version
