@@ -90,7 +90,10 @@ def locked(path, timeout=None):
     if timeout is None:
         timeout = DEFAULT_LOCK_TIMEOUT
     lock_path = path + ".lock"
-    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
+    except OSError as e:
+        raise TrialLogError(f"cannot open {lock_path}: {e.strerror or e}")
     try:
         deadline = time.monotonic() + timeout
         while True:
@@ -195,6 +198,7 @@ def write_atomic(path, data):
 def append_row(path, cells, timeout=None, lock=locked):
     """Append one row under the lock; return its 1-based line number, the header counting as 1."""
     path = resolve(path)
+    read_log(path)
     with lock(path, timeout):
         lines = read_log(path)
         columns = lines[0].split("\t")
@@ -224,6 +228,7 @@ def append_row(path, cells, timeout=None, lock=locked):
 def set_cells(path, matches, assigns, timeout=None, lock=locked):
     """Set the assigned cells of the one row every match holds; return (cells set, row number)."""
     path = resolve(path)
+    read_log(path)
     with lock(path, timeout):
         lines = read_log(path)
         columns = lines[0].split("\t")
@@ -405,6 +410,24 @@ def case_append_missing_log():
     with tempfile.TemporaryDirectory() as d:
         log = os.path.join(d, "absent.tsv")
         refused(["append", "--log", log, "--", "a", "1", "x"], "no log at")
+
+
+def case_missing_log_leaves_no_lock():
+    with tempfile.TemporaryDirectory() as d:
+        log = os.path.join(d, "absent.tsv")
+        refused(["append", "--log", log, "--", "a", "1", "x"], "no log at")
+        assert not os.path.lexists(log + ".lock"), "the refusal left a lock file"
+        refused(["set", "--log", log, "--match", "repo=a", "--", "notes=x"], "no log at")
+        assert not os.path.lexists(log + ".lock"), "the refusal left a lock file"
+        assert os.listdir(d) == [], os.listdir(d)
+
+
+def case_missing_directory():
+    with tempfile.TemporaryDirectory() as d:
+        log = os.path.join(d, "absent-dir", "log.tsv")
+        refused(["append", "--log", log, "--", "a", "1", "x"], "no log at")
+        refused(["set", "--log", log, "--match", "repo=a", "--", "notes=x"], "no log at")
+        assert not os.path.exists(os.path.dirname(log))
 
 
 def case_append_empty_log():
@@ -743,6 +766,8 @@ def selftest():
         case_append_wrong_cell_count,
         case_append_bad_cells,
         case_append_missing_log,
+        case_missing_log_leaves_no_lock,
+        case_missing_directory,
         case_append_empty_log,
         case_append_no_final_newline,
         case_append_duplicate_row,
