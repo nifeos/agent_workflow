@@ -178,15 +178,14 @@ machine, no state for it, or a process it cannot check). A Claude Code owner's l
 a UUID is found through the agent ledger ("Agent IDs"). The rules are at the top of the script.
 
 Under Claude Code, `script/owner_state hook` keeps one small file per agent and per top-level
-session: whether a turn is running, when that last changed, and which `claude` process (its pid
-and start time) holds the session. A subagent's turn runs from `SubagentStart`, which fires at
-launch and each time `SendMessage` resumes it, to `SubagentStop`, or to `PostToolUse` on
-`TaskStop`, since a stopped agent gets no `SubagentStop`. A top-level session's turn runs from
-`UserPromptSubmit` to `Stop`, or to `StopFailure` (an API error) or `Interrupt` (the user), and
-a turn a task notification starts fires both too. The files
-live in the user's state directory (`$XDG_STATE_HOME/agent_workflow/owners/`, which is
-`~/.local/state/agent_workflow/owners/` by default), never in a repository, and hold no prompt,
-brief or path.
+session: whether a turn is running, when that last changed, and which `claude` process (its pid and
+start time) holds the session. A subagent's turn runs from `SubagentStart`, which fires at launch
+and each time `SendMessage` resumes it, to `SubagentStop`, or to `PostToolUse` on `TaskStop`, since
+a stopped agent gets no `SubagentStop`. A top-level session's turn runs from `UserPromptSubmit` to
+`Stop`, or to `StopFailure` (an API error) or `Interrupt` (the user), and a turn a task notification
+starts fires both too. The files live in the user's state directory
+(`$XDG_STATE_HOME/agent_workflow/owners/`, which is `~/.local/state/agent_workflow/owners/` by
+default), never in a repository, and hold no prompt, brief or path.
 
 Under opencode, `script/opencode_junior` holds a lock on the junior's session for the whole of
 each run, detached or not, and `script/owner_state` tests it.
