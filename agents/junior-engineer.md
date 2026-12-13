@@ -50,7 +50,8 @@ and the one you recommend. Leave what you committed in place.
 ## Hard limits
 
 - Never `git stash` and never `--no-verify`.
-- Never rewrite a pushed commit: no reset, rebase, amend or force-push.
+- Never amend, even before the first push, and never rewrite a pushed commit: no reset, rebase or
+  force-push. A fix is a new commit.
 - Never poll CI: push, report the run ids and end your turn.
 - Never merge or arm unless told to.
 - Public text names no private machine and no path on your own machine.

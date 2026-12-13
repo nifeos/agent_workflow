@@ -78,7 +78,8 @@ These bind you and every junior you launch; each brief names this section.
 
 - Never `git stash` (the stash stack is shared by every worktree on the machine) and never
   `--no-verify` (a hook that refuses leaves the commit unpushed, and the report says so).
-- Never rewrite a pushed commit: no reset, rebase, amend or force-push. Bring main in with a merge.
+- Never amend, even before the first push, and never rewrite a pushed commit: no reset, rebase or
+  force-push. A fix is a new commit. Bring main in with a merge.
 - Never poll CI: no `gh run watch`, no `--watch`, no sleep loop.
 - Never merge or arm unless the brief says to. Never edit an `AGENTS.md` or a record decision.
 - Public text (pull requests, issues, commits, the tree) names no private
