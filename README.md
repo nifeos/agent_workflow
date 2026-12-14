@@ -29,13 +29,14 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/hooks/refuse-rule-breaks --selftest`, `script/lane_measures --selftest`,
 `script/starting_context --selftest`, `script/opencode_junior --selftest`,
 `script/opencode_junior check`, `script/agent_id --selftest`, `script/senior_model --selftest`,
-`script/stale_lanes --selftest` and `script/trial_log --selftest`.
-CI also runs `script/opencode_junior --selftest` and `script/trial_log --selftest` on macOS, where
-a detached junior's double fork, `setsid` and lock must behave as on Linux, and `fcntl.flock` must
-behave as it does there. `script/stranger_run --selftest` checks the stranger
-runner's verdicts without starting a container. A pull request merges with a merge commit whose
-message is the pull request's title and body, so the specification at the top of the body lands in
-git history; every nifeos repository uses the same setting.
+`script/stale_lanes --selftest`, `script/trial_log --selftest` and `script/owner_state --selftest`.
+CI also runs `script/opencode_junior --selftest`, `script/trial_log --selftest` and
+`script/owner_state --selftest` on macOS, where a detached junior's double fork, `setsid` and lock
+must behave as on Linux, `fcntl.flock` must behave as it does there, and so must the `ps` output
+`script/owner_state` reads. `script/stranger_run --selftest` checks the stranger runner's verdicts
+without starting a container. A pull request merges with a merge commit whose message is the pull
+request's title and body, so the specification at the top of the body lands in git history; every
+nifeos repository uses the same setting.
 
 ## The rule hook
 
@@ -164,6 +165,63 @@ request it lists has no mover until someone confirms its owner; a listing alone 
 owner line. Private repositories are left out.
 
 It runs one GraphQL search, about 2 points per 50 pull requests, and changes nothing.
+
+## Owner state
+
+`script/owner_state show <owner>...` says whether the agent an owner line names is still running,
+from state kept on that agent's own machine, so that the shepherd can route a stalled lane without
+asking the maintainer (#71). It prints one line per owner string: `running` (a turn or an opencode
+run is in progress), `idle` (its turn has ended and its session lives, so that session can resume
+it), `ended` (its session's process is gone, or its opencode run is over) or `unknown` (another
+machine, no state for it, or a process it cannot check). A Claude Code owner's line adds the age,
+`<minutes>m since <time>`, and ` here` when the session is the caller's own. An owner that names
+a UUID is found through the agent ledger ("Agent IDs"). The rules are at the top of the script.
+
+Under Claude Code, `script/owner_state hook` keeps one small file per agent and per top-level
+session: whether a turn is running, when that last changed, and which `claude` process (its pid and
+start time) holds the session. A subagent's turn runs from `SubagentStart`, which fires at launch
+and each time `SendMessage` resumes it, to `SubagentStop`, or to `PostToolUse` on `TaskStop`, since
+a stopped agent gets no `SubagentStop`. A top-level session's turn runs from `UserPromptSubmit` to
+`Stop`, or to `StopFailure` (an API error) or `Interrupt` (the user), and a turn a task notification
+starts fires both too. The files live in the user's state directory
+(`$XDG_STATE_HOME/agent_workflow/owners/`, which is `~/.local/state/agent_workflow/owners/` by
+default), never in a repository, and hold no prompt, brief or path.
+
+Under opencode, `script/opencode_junior` holds a lock on the junior's session for the whole of
+each run, detached or not, and `script/owner_state` tests it.
+
+Wire the hook once per machine in `~/.claude/settings.json`. Add one entry to each event's array
+below, beside any entry already there: the rule hook's own `SessionStart` and `PostToolUse`
+entries stay.
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "/path/to/agent_workflow/script/owner_state hook" }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "/path/to/agent_workflow/script/owner_state hook" }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "/path/to/agent_workflow/script/owner_state hook" }] }],
+    "StopFailure": [{ "hooks": [{ "type": "command", "command": "/path/to/agent_workflow/script/owner_state hook" }] }],
+    "Interrupt": [{ "hooks": [{ "type": "command", "command": "/path/to/agent_workflow/script/owner_state hook" }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "/path/to/agent_workflow/script/owner_state hook" }] }],
+    "SubagentStart": [{ "hooks": [{ "type": "command", "command": "/path/to/agent_workflow/script/owner_state hook" }] }],
+    "SubagentStop": [{ "hooks": [{ "type": "command", "command": "/path/to/agent_workflow/script/owner_state hook" }] }],
+    "PostToolUse": [{ "matcher": "TaskStop", "hooks": [{ "type": "command", "command": "/path/to/agent_workflow/script/owner_state hook" }] }]
+  }
+}
+```
+
+Then check it against a scratch directory:
+
+```
+dir=$(mktemp -d)
+echo '{"hook_event_name":"UserPromptSubmit","session_id":"check"}' | AGENT_WORKFLOW_OWNERS=$dir /path/to/agent_workflow/script/owner_state hook
+AGENT_WORKFLOW_OWNERS=$dir /path/to/agent_workflow/script/owner_state show "claude-code@$(hostname -s | tr A-Z a-z)/session-check"
+rm -r "$dir"
+```
+
+It prints the owner string and `running 0m since <time> here`: the hook steps past the shell that
+runs it to that shell's parent, and `show`, run from the same shell, has that process among its
+own.
 
 ## Starting context
 
