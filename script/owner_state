@@ -193,7 +193,7 @@ def _stat_fields(pid):
 
 def _ps(args):
     run = subprocess.run(["ps"] + args, stdin=subprocess.DEVNULL, capture_output=True,
-                         text=True, env=dict(os.environ, LC_ALL="C"), timeout=10)
+                         text=True, env=dict(os.environ, LC_ALL="C", TZ="UTC0"), timeout=10)
     if run.returncode != 0 or not run.stdout.strip():
         return None
     return run.stdout
@@ -984,6 +984,25 @@ def selftest():
                  second)
             check("63 a Stop that lists no running subagent reconciles",
                   (state(second, "a13"), state(second, "session-s10")), ("idle", "idle"))
+
+            saved_linux = globals()["LINUX"]
+            saved_tz = os.environ.get("TZ")
+            had_tz = "TZ" in os.environ
+            try:
+                globals()["LINUX"] = False
+                os.environ["TZ"] = "PST8PDT"
+                start_pst = process_start(os.getpid())
+                os.environ["TZ"] = "UTC0"
+                start_utc = process_start(os.getpid())
+            finally:
+                globals()["LINUX"] = saved_linux
+                if had_tz:
+                    os.environ["TZ"] = saved_tz
+                else:
+                    os.environ.pop("TZ", None)
+            check("64 ps reads the start in UTC",
+                  (start_pst, start_pst is not None, start_pst == start_utc),
+                  (start_utc, True, True))
     except Exception as error:
         failures.append(("selftest stopped early", None,
                          type(error).__name__ + ": " + str(error)))
