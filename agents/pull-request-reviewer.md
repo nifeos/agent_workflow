@@ -224,15 +224,18 @@ versions needs the architect. Do steps 1 and 10 of "Method"; in place of steps 2
      `curl -A 'agent_workflow dependency review (https://github.com/nifeos/agent_workflow)'`:
      crates.io refuses a request whose User-Agent does not name its client. A version's publisher
      is its `published_by` login or, when that is null, the repository its `trustpub_data` names
-     (trusted publishing). The new version is flagged when its publisher is not the old version's,
-     or is an account that is not among the owners now; an account that owns the crate only
-     through a team is flagged too, and the review names the team. For an action or a git
-     dependency, a repository whose `gh api repos/<o>/<r>` answers with another `full_name` than
-     the one pinned (moved or renamed) is flagged, and so is each commit author in the range who
-     has no commit before the old version
-     (`gh api "repos/<o>/<r>/commits?author=<login>&sha=<old>&per_page=1"` is empty). Committers
-     are not checked: a commit merged on the web has the committer `web-flow`. An author with no
-     GitHub login is flagged, by the name and email the commit gives.
+     (trusted publishing). A version with neither has no known publisher: when the new version has
+     none, it is flagged; when only the old version has none, only the test against the owners now
+     applies. The new version is flagged when its publisher is not the old version's, or is an
+     account that is not among the owners now; an account that owns the crate only through a team is
+     flagged too, and the review names the team. For an action or a git dependency, a repository
+     whose `gh api repos/<o>/<r>` answers with another `full_name` than the one pinned (moved or
+     renamed) is flagged, and so is each commit author in the range who has no commit before the
+     old version under the email the commit gives
+     (`gh api "repos/<o>/<r>/commits?author=<email>&sha=<old>&per_page=1"` is empty): the API
+     matches no bot's login there. Committers are not checked: a commit merged on the web has the
+     committer `web-flow`. An author with no GitHub login is flagged, by the name and email the
+     commit gives.
    A diff you cannot read whole is flagged as too large to review.
 4. **Verdict.** Nothing flagged when every check above found nothing; flagged otherwise. Do not
    weigh a flagged item away: whether it is acceptable is the architect's call.
