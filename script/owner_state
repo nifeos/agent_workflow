@@ -1043,10 +1043,14 @@ def selftest():
                   (start_pst, start_pst is not None, start_pst == start_utc),
                   (start_utc, True, True))
 
+            try:
+                values = (alive("123", H[1]), alive(True, H[1]), alive(H[0], 7),
+                          alive(2**31, H[1]))
+                raised = None
+            except Exception as exc:
+                values, raised = None, type(exc).__name__
             check("65 alive refuses a pid or start of the wrong type",
-                  (alive("123", H[1]), alive(True, H[1]), alive(H[0], 7),
-                   alive(2**31, H[1])),
-                  (None, None, None, None))
+                  (values, raised), ((None, None, None, None), None))
 
             directory = main27(tmp)
             session_record = read_record(record_path(directory, "session-s1"))
@@ -1091,6 +1095,36 @@ def selftest():
             check("68 a listed subagent without a record reconciles nothing",
                   (state(hookdir, "r1"), state(hookdir, "session-s12")),
                   ("running", "idle"))
+
+            handle({"hook_event_name": "SubagentStart", "session_id": "s13", "agent_id": "p1"},
+                   hookdir, H, "2026-12-13T11:00:00Z")
+            handle({"hook_event_name": "SubagentStart", "session_id": "s13", "agent_id": "p2"},
+                   hookdir, H, "2026-12-13T11:10:00Z")
+            handle({"hook_event_name": "SubagentStart", "session_id": "s13", "agent_id": "p3"},
+                   hookdir, H, "2026-12-13T11:20:00Z")
+            handle({"hook_event_name": "Stop", "session_id": "s13",
+                    "background_tasks": [
+                        {"id": "p1", "type": "subagent", "status": "running"},
+                        {"id": "p3", "type": "subagent", "status": "running"}]},
+                   hookdir, H, "2026-12-13T11:30:00Z")
+            check("69 the bound is the earliest listed subagent",
+                  (state(hookdir, "p1"), state(hookdir, "p2"), state(hookdir, "p3")),
+                  ("running", "running", "running"))
+
+            handle({"hook_event_name": "SubagentStart", "session_id": "s14", "agent_id": "q1"},
+                   hookdir, H, "2026-12-13T12:00:00Z")
+            handle({"hook_event_name": "SubagentStart", "session_id": "s14", "agent_id": "q2"},
+                   hookdir, H, "2026-12-13T12:10:00Z")
+            handle({"hook_event_name": "SubagentStop", "session_id": "s14", "agent_id": "q2"},
+                   hookdir, H, "2026-12-13T12:20:00Z")
+            handle({"hook_event_name": "SubagentStart", "session_id": "s14", "agent_id": "q3"},
+                   hookdir, H, "2026-12-13T12:30:00Z")
+            handle({"hook_event_name": "Stop", "session_id": "s14",
+                    "background_tasks": [{"id": "q2", "type": "subagent", "status": "running"}]},
+                   hookdir, H, "2026-12-13T12:40:00Z")
+            check("70 a listed subagent whose record is not running reconciles nothing",
+                  (state(hookdir, "q1"), state(hookdir, "q2"), state(hookdir, "q3")),
+                  ("running", "idle", "running"))
 
             handle({"hook_event_name": "SubagentStart", "session_id": "s15", "agent_id": "t1"},
                    hookdir, H, "2026-12-13T13:00:00Z")
