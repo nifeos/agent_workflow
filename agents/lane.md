@@ -157,10 +157,11 @@ and each review's findings and how many were real. It writes the `Lane measures:
 `Plan review:` and `Code review:` lines of the pull request body (format at the top of the
 script).
 
-Then, when your brief names the private trial log, add the lane's row to it: one tab-separated
-line appended with `printf '...\n' >> <log>`, never by an editor that rewrites the file (other
-lanes append to it too), and never committed (the maintainer commits the log), with a cell for
-each column in the header's order. `date_utc` is today; `repo` and `pr` name the pull request;
+Then, when your brief names the private trial log, add the lane's row to it: one row added with
+`script/trial_log append`, from a checkout of nifeos/agent_workflow, with the log passed as
+`--log <path>` or in `TRIAL_LOG`, one argument per column in the header's order; never with
+`printf`, `sed -i` or an editor (the launcher edits the log under the same lock); never committed
+(the maintainer commits the log). `date_utc` is today; `repo` and `pr` name the pull request;
 `lane_summary` is one line; `model` is your own, `opus` or `sonnet`; `sent_back(y/n)` says whether
 you sent a junior's work back; `ci_failures_before_green` counts them; `notes` holds, for each
 opencode session, the cost line of its last `script/opencode_junior` run (the line is cumulative
@@ -169,8 +170,10 @@ you launched, and anything a reader of the row needs. `kind` and `arm` are as yo
 them: `kernel`, `crates` or `tooling`, and `sonnet`, `opus` or `excluded`. Leave `limit_share` and
 `api_usd` empty: you cannot see your own usage, and whoever launched you fills them from what its
 harness reports when you end. Leave `rework_links` empty: a later lane that fixes an escaped defect
-whose `Origin:` names this pull request adds its own there. A brief that names no trial log means
-the lane is outside the trial: add no row. Public text never names the log or where it is.
+whose `Origin:` names this pull request adds its own there with
+`script/trial_log set --match repo=<repo> --match pr=<N> -- 'rework_links+=<links>'`. A brief that
+names no trial log means the lane is outside the trial: add no row. Public text never names the
+log or where it is.
 
 Lead with the outcome: the pull request and head commit, each gate and
 its exit code, and what did not work. Say which juniors ran and what you sent back. Name any
