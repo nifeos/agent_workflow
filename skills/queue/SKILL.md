@@ -108,7 +108,7 @@ no other mover that reads the code. From a checkout of nifeos/agent_workflow, ru
 |---|---|
 | `none`, with `no-review` or `older-head` | launch a `pull-request-reviewer` with the brief `dependency <pull request URL>`; the mover is `lane <its agent id>`; when it ends, run `read` again. One review per head: when a reviewer you launched for this head has ended and `read` still gives `none`, report the pull request to the maintainer and launch no other |
 | `none`, with `malformed` | report the review's URL to the maintainer; launch no second review |
-| `nothing-flagged` | arm at the commit it names: `gh pr merge <N> -R <owner>/<repo> --auto --<method> --match-head-commit <sha>`, with `--merge` or `--squash` as the table under "Arming, per repository" gives; then start `script/pr_wait`, and the mover is `queue`. In a repository whose row there is not a `gh pr merge` command, report it to the maintainer instead |
+| `nothing-flagged` | when the repository calls the arm workflow (`gh api repos/<owner>/<repo>/contents/.github/workflows/arm.yml` succeeds), arm at the commit it names: `gh pr merge <N> -R <owner>/<repo> --auto --<method> --match-head-commit <sha>`, with `--merge` or `--squash` as the table under "Arming, per repository" gives; then start `script/pr_wait`, and the mover is `queue`. Otherwise, or in a repository whose row there is not a `gh pr merge` command, report it to the maintainer instead: without the arm workflow nothing disarms the pull request when Dependabot pushes a newer version to it |
 | `flagged` | report the review's URL to the maintainer and park it, `parked: architect <review URL>`; never arm it |
 | `refused` | report it to the maintainer: Dependabot did not open it; never arm it by this table |
 | `closed` | drop the row |
