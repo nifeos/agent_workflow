@@ -82,10 +82,11 @@ table below. Start it again after acting on its event.
 ## Routing
 
 Read the pull request before acting, because an event can be a moment stale. Each event gets one
-action.
+action: the first row that matches it.
 
 | event | action |
 |---|---|
+| any event but `unarmed`, `auto-merge-off`, `closed` or `merged`, on a pull request Dependabot opened | `behind` or `dirty`: comment `@dependabot rebase` on it, and its new head waits for a new review; any other: report it to the maintainer. Never push to it, and never brief an agent to push to it or arm it |
 | `check-failed`, and the log shows a flake or an infrastructure failure (a lost runner, a network timeout, a rate limit) | re-run the failed jobs once (`gh run rerun <run> --failed`); a second failure on the same check routes as a real one |
 | `unarmed` or `auto-merge-off`, and the pull request is ready and green, and Dependabot did not open it | arm it, by the table above |
 | `unarmed` or `auto-merge-off` on a pull request Dependabot opened (`dependabot[bot]`) | "Dependency reviews" below |
