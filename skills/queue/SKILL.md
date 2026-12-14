@@ -111,14 +111,16 @@ no other mover that reads the code. From a checkout of nifeos/agent_workflow, ru
 |---|---|
 | `none`, with `no-review` or `older-head` | launch a `pull-request-reviewer` with the brief `dependency <pull request URL>`; the mover is `lane <its agent id>`; when it ends, run `read` again. One review per head: when a reviewer you launched for this head has ended and `read` still gives `none`, report the pull request to the maintainer and launch no other |
 | `none`, with `malformed` | report the review's URL to the maintainer; launch no second review |
-| `nothing-flagged` | when the repository is not partsfoundry/crate-workflows and calls the arm workflow (`gh api repos/<owner>/<repo>/contents/.github/workflows/arm.yml` succeeds), arm at the commit it names: `gh pr merge <N> -R <owner>/<repo> --auto --<method> --match-head-commit <sha>`, with `--merge` or `--squash` as the table under "Arming, per repository" gives; then start `script/pr_wait`, and the mover is `queue`. Otherwise, or in a repository whose row there is not a `gh pr merge` command, report it to the maintainer instead: without the arm workflow nothing disarms the pull request when Dependabot pushes a newer version to it |
+| `nothing-flagged` | when the repository calls the arm workflow (`gh api repos/<owner>/<repo>/contents/.github/workflows/arm.yml` succeeds), arm at the commit it names: `gh pr merge <N> -R <owner>/<repo> --auto --<method> --match-head-commit <sha>`, with `--merge` or `--squash` as the table under "Arming, per repository" gives; then start `script/pr_wait`, and the mover is `queue`. Otherwise, or in a repository whose row there is not a `gh pr merge` command, report it to the maintainer instead: without the arm workflow nothing disarms the pull request when Dependabot pushes a newer version to it |
 | `flagged` | report the review's URL to the maintainer and park it, `parked: architect <review URL>`; never arm it |
 | `refused` | report it to the maintainer: Dependabot did not open it; never arm it by this table |
 | `closed` | drop the row |
 | no line, exit 1 or 2 | report the error line to the maintainer; launch nothing and arm nothing |
 
 Leave the label on: a push disarms the pull request and needs a new review, which `read` reports
-as `older-head`. Arm a pull request with the label on only by this table.
+as `older-head`. Arm a pull request with the label on only by this table. In
+partsfoundry/crate-workflows, `arm.yml` is the reusable workflow itself and
+`arm-this-repository.yml` calls it, so the same test holds there.
 
 ## The ownership table
 
