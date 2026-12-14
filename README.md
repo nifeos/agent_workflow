@@ -45,8 +45,11 @@ nifeos repository uses the same setting.
 runs, it refuses the hard limits the agent definitions state: `git stash`; skipping hooks; amend,
 rebase, reset and force-push; `pkill`, `killall`, `skill`, `fuser -k`, and `kill` of a process the
 agent did not start; and a Claude session trailer, footer or session link in a commit message, pull
-request, review, issue or comment text. The `Co-Authored-By` trailer passes. A refusal names the
-rule, why, and what to do instead.
+request, review, issue or comment text. A `Co-Authored-By` trailer passes unless its address is not
+the provider's its name names (`Claude ...` with `@anthropic.com`, `DeepSeek ...` with
+`@deepseek.com`, `OpenRouter ...` with `@openrouter.ai`), or one of those addresses is under
+another name: the launcher supplies a model's whole trailer, and no model composes one (#92). A
+refusal names the rule, why, and what to do instead.
 
 The hook also refuses `git commit` and `git push` in a worktree whose open pull request names
 another owner (`skills/queue/SKILL.md`, "The owner line"), or, once this machine's ledger knows the
