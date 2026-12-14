@@ -10,12 +10,22 @@
 
 `summary` reads the pull requests closed in nifeos and partsfoundry from `--since` to `--until`
 (both inclusive UTC dates; `--until` defaults to yesterday, `--since` to six days before it; a range
-over 31 days is refused), reads each one's `Lane measures:` line from its body, and prints one
-paragraph and a Markdown table of five rows (plan review, no plan review, lane without measures, not
-a lane, all). Per pull request it counts pushes before green, failed runs, draft-to-merge hours,
-follow-ups and reverts. The maintainer brings the output to the architect each week. A body whose
-line is malformed counts as having no measures, and one line on stderr names the pull request and
-the problem.
+over 31 days is refused), reads each one's `Lane measures:` line from its body, else from its newest
+comment by the pull request's author, and prints one paragraph and a Markdown table of five rows
+(plan review, no plan review, lane without measures, not a lane, all). Per pull request it counts
+pushes before green, failed runs, draft-to-merge hours, follow-ups and reverts. The maintainer
+brings the output to the architect each week. A body whose line is malformed counts as having no
+measures, and one line on stderr names the pull request and the problem.
+
+The comment is a fallback, read under four rules. The body wins: a comment is read only when the
+body's header run holds no `Lane measures: ` line at all, so a malformed line in the body still
+counts as having no measures, prints its one line on stderr, and hides every comment. Only a comment
+whose author login equals the pull request author's login counts, compared case-insensitively, a
+missing login on either side being no match, so a stranger's comment cannot plant a line. The
+comment's body is read as a body is, so its line must sit in the header run that follows
+`## Specification` and parse; a comment whose line is malformed, doubled or outside a header run is
+skipped silently. The newest qualifying comment wins, so a lane that records again in a comment
+replaces the old line. `check` and `record` read the body alone.
 
 `record` writes one lane's measures line into the body of the pull request it names. It reads the
 body, places the line (see the format below), and writes the body back with `gh pr edit`; recording
@@ -26,9 +36,9 @@ no network. A valid line prints `lane_measures: clean: <line>`; no line, or a ma
 one line per problem on stderr and exits 1. For example:
 `gh pr view <N> --json body --jq .body | script/lane_measures check`.
 
-`--selftest` runs `parse_measures`, `measures_of`, `place_measures`, `check` and the summary over
-recorded fixtures in `script/fixtures/lane_measures/`, with no network, and prints
-`lane_measures selftest: <n> cases pass`.
+`--selftest` runs `parse_measures`, `measures_of`, `measures_of_comment`, `place_measures`, `check`
+and the summary over recorded fixtures in `script/fixtures/lane_measures/`, with no network, and
+prints `lane_measures selftest: <n> cases pass`.
 
 Exit 0 on success. Exit 1 on bad usage or any failure, with one line per problem on stderr.
 
@@ -77,13 +87,13 @@ It shares one API budget with every agent and script on the account, so:
 BUGS. `record` reads and rewrites the whole body, so an edit made to the body between its read and
 its write is lost; run it when nobody else is editing the body. The record pull requests #34 and #36
 (2026-12-13), made before ruling B, count as `not a lane`. Only the newest 40 commits of a pull
-request, the first 50 check suites of each, and the newest 100 cross-references are read. A
-follow-up is any later pull request that mentions this one, a fix or not. Private repositories are
-left out. A revert made without a pull request is not seen. nife's lint fails a draft on purpose, so
-in nife every draft head is red: pushes before green counts draft pushes, and failed runs count the
-draft refusals. A re-run of a failed suite replaces it in place and is not counted again. Follow-ups
-and reverts count only those already made when the summary runs. The search returns at most 1000
-pull requests a day.
+request, the first 50 check suites of each, the newest 100 cross-references and the newest 30
+comments are read. A follow-up is any later pull request that mentions this one, a fix or not.
+Private repositories are left out. A revert made without a pull request is not seen. nife's lint
+fails a draft on purpose, so in nife every draft head is red: pushes before green counts draft
+pushes, and failed runs count the draft refusals. A re-run of a failed suite replaces it in place and
+is not counted again. Follow-ups and reverts count only those already made when the summary runs.
+The search returns at most 1000 pull requests a day.
 """
 
 import argparse
@@ -120,6 +130,7 @@ SEARCH_QUERY = '''query($q:String!,$after:String){
  rateLimit{cost remaining}
  search(query:$q,type:ISSUE,first:25,after:$after){issueCount pageInfo{hasNextPage endCursor}
   nodes{... on PullRequest{repository{nameWithOwner} number title body state createdAt mergedAt closedAt
+   author{login} comments(last:30){nodes{author{login} body}}
    commits(last:40){nodes{commit{oid statusCheckRollup{state} checkSuites(first:50){nodes{conclusion}}}}}
    timelineItems(itemTypes:[CROSS_REFERENCED_EVENT],last:100){nodes{... on CrossReferencedEvent{source{__typename ... on PullRequest{repository{nameWithOwner} number title createdAt}}}}}
  }}}}'''
@@ -209,6 +220,34 @@ def measures_of(body):
     return parse_measures(found[0])
 
 
+def has_measures_line(body):
+    """True when the body's header run holds a `Lane measures: ` line, valid or not."""
+    lines = texts_of(body)
+    run = header_run(lines)
+    if run is None:
+        return False
+    return any(l.startswith(MEASURES_PREFIX) for l in lines[run[0]:run[1]])
+
+
+def measures_of_comment(comments, author):
+    """The measures of the newest comment by `author`, or None.
+
+    `comments` are oldest first, as GitHub returns them. A comment counts only when its author's
+    login equals `author`, compared case-insensitively; a missing login on either side is no match.
+    The comment's body is read with `measures_of`, so the line must sit in its header run and parse.
+    A comment whose line is malformed, doubled or outside a header run is skipped silently."""
+    if not author:
+        return None
+    for comment in reversed(comments or []):
+        login = (comment.get('author') or {}).get('login')
+        if not login or login.lower() != author.lower():
+            continue
+        measures, _ = measures_of(comment.get('body') or '')
+        if measures is not None:
+            return measures
+    return None
+
+
 def build_line(stops, plan_findings, plan_real, code_findings, code_real, senior):
     return (f'{MEASURES_PREFIX}junior_stops={stops} plan_findings={plan_findings} '
             f'plan_real={plan_real} code_findings={code_findings} code_real={code_real} '
@@ -250,6 +289,9 @@ def measure(node):
     measures, problems = measures_of(body)
     for problem in problems:
         print(f'lane_measures: {key}: {problem}', file=sys.stderr)
+    if measures is None and not problems and not has_measures_line(body):
+        measures = measures_of_comment((node.get('comments') or {}).get('nodes'),
+                                       (node.get('author') or {}).get('login'))
     commits = [c['commit'] for c in (node.get('commits') or {}).get('nodes') or []]
     heads = [c for c in commits if c.get('statusCheckRollup')]
     green = [i for i, c in enumerate(heads) if c['statusCheckRollup']['state'] == 'SUCCESS']
@@ -630,6 +672,62 @@ def selftest():
         expect(f'place_measures: {label}', place_measures(body, ex), (want, None))
     new_body, problem = place_measures('No section.\n', ex)
     expect('place_measures: no section', (new_body, problem is not None), (None, True))
+
+    # ---- the comment fallback: rules 1 to 4 ---------------------------------------------------
+
+    def pr_node(body, comments=None, author='calef'):
+        n = {'repository': {'nameWithOwner': 'nifeos/nife'}, 'number': 1, 'title': 't',
+             'body': body, 'state': 'CLOSED', 'createdAt': '2026-12-08T00:00:00Z',
+             'mergedAt': None, 'closedAt': '2026-12-08T01:00:00Z'}
+        if comments is not None:
+            n['comments'] = {'nodes': comments}
+        if author is not None:
+            n['author'] = {'login': author}
+        return n
+
+    def comment(login, text):
+        return {'author': None if login is None else {'login': login}, 'body': text}
+
+    def measured(n):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            pr = measure(n)
+        return pr['measures'], len([l for l in err.getvalue().split('\n') if l])
+
+    lane = '**Lane:** `lane/x`\n\n## Specification\n\nPlan review: p.\n'
+    with_line = lane + ex + '\n'
+    other_line = lane + OLDER + '\n'
+    fence = lane + 'An example:\n\n```\n' + ex + '\n```\n'
+    ex_measures, older_measures = parse_measures(ex)[0], parse_measures(OLDER)[0]
+
+    cases_of_comment = [
+        ('a body with no line, the author comment has one',
+         pr_node(lane, [comment('calef', with_line)]), (ex_measures, 0)),
+        ('the body line wins over the comment',
+         pr_node(with_line, [comment('calef', other_line)]), (ex_measures, 0)),
+        ('a malformed body line is final',
+         pr_node(lane + 'Lane measures: nonsense\n', [comment('calef', with_line)]), (None, 1)),
+        ('a comment by another account', pr_node(lane, [comment('someone', with_line)]),
+         (None, 0)),
+        ('a comment with no author', pr_node(lane, [comment(None, with_line)]), (None, 0)),
+        ('a comment with a malformed line',
+         pr_node(lane, [comment('calef', lane + 'Lane measures: nonsense\n')]), (None, 0)),
+        ('a comment with the line in a fenced example',
+         pr_node(lane, [comment('calef', fence)]), (None, 0)),
+        ('two qualifying comments: the newest',
+         pr_node(lane, [comment('calef', with_line), comment('calef', other_line)]),
+         (older_measures, 0)),
+        ('the login case differs', pr_node(lane, [comment('Calef', with_line)]),
+         (ex_measures, 0)),
+        ('a node with no comments key', pr_node(lane), (None, 0)),
+    ]
+    for label, node, want in cases_of_comment:
+        expect(f'measure: {label}', measured(node), want)
+    expect('measure: a node with no comments key keeps its body line',
+           measured(pr_node(with_line)), (ex_measures, 0))
+    expect('measures_of_comment: no comments', measures_of_comment([], 'calef'), None)
+    expect('measures_of_comment: no author', measures_of_comment([comment('calef', with_line)],
+                                                                 None), None)
 
     calls = []
     served = {}
