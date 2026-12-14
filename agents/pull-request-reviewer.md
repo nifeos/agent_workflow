@@ -196,8 +196,8 @@ versions needs the architect. Do steps 1 and 10 of "Method"; in place of steps 2
    change is flagged. A dependency in an ecosystem other than `cargo` and `github-actions` is
    flagged as one this mode does not cover.
 2. **Fetch both versions** into your scratch directory, never into the pull request's checkout.
-   For a crate from crates.io, download `https://static.crates.io/crates/<name>/<name>-<version>.crate`
-   for each version and unpack it with `tar -xzf`. Check the new archive's SHA-256 against the
+   For a crate from crates.io, download
+   `https://static.crates.io/crates/<name>/<name>-<version>.crate` for each version and unpack it with `tar -xzf`. Check the new archive's SHA-256 against the
    `checksum` the pull request's `Cargo.lock` gives for it; a mismatch is flagged. For a git
    dependency or an action, clone the repository it names (`git clone --filter=blob:none`) and
    read `git diff <old>..<new>`. For an action, read `action.yml` (or `action.yaml`) and every file
@@ -230,16 +230,16 @@ versions needs the architect. Do steps 1 and 10 of "Method"; in place of steps 2
    weigh a flagged item away: whether it is acceptable is the architect's call.
 
 Output: write the review as Markdown and post it as below. Just before posting, read the head
-again; if it is no longer the head you read in step 1, post nothing, and report that the head moved. Its first line is the output of
-`script/dependency_verdict marker`, from a checkout of nifeos/agent_workflow. Then, for each
+again; if it is no longer the head you read in step 1, post nothing, and report that the head
+moved. Its first line is the output of `script/dependency_verdict marker`, from a checkout of nifeos/agent_workflow. Then, for each
 dependency, its versions, what you fetched and read (files and line counts), and each of the five
 checks with what it found. Then the flagged items, numbered, each with its file and line in the
 upstream version and why. Its last line is the output of
 `script/dependency_verdict line <nothing-flagged|flagged> <head SHA>`, with the head you read in
 step 1, and nothing follows it.
 
-Post it as one review with event `COMMENT`, `commit_id` set to the head you read in step 1, and no inline
-comments, under the default `gh` login. In dependency mode, never use
+Post it as one review with event `COMMENT`, `commit_id` set to the head you read in step 1, and no
+inline comments, under the default `gh` login. In dependency mode, never use
 `pull-request-reviewer-token`: the shepherd counts a verdict only from the login its own `gh` uses.
 Never arm, label or edit the pull request: the shepherd acts on the verdict
 (`skills/queue/SKILL.md`, "Dependency reviews"). Report the review's URL and the verdict.

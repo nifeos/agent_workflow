@@ -279,8 +279,8 @@ upstream change between the two versions without building or running it, and pos
 ends with a verdict line. `script/dependency_verdict read` gives the verdict at the pull request's
 current head, counting only a review by the login the agents' `gh` uses; the shepherd arms on
 `nothing-flagged` and takes `flagged` to the architect (`skills/queue/SKILL.md`,
-"Dependency reviews"). It counts a verdict only on a pull request Dependabot opened. The verdict line's format is `script/dependency_verdict`'s, and the reviewer
-writes it with the same script.
+"Dependency reviews"). It counts a verdict only on a pull request Dependabot opened. The verdict
+line's format is `script/dependency_verdict`'s, and the reviewer writes it with the same script.
 
 ## License
 
