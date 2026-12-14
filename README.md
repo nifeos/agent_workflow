@@ -144,7 +144,8 @@ beside the plan review and code review lines. The format is at the top of `scrip
 The maintainer runs `script/lane_measures summary` each week and brings its paragraph and table to
 the architect. It reads that line from each body, with what GitHub shows about the closed pull
 requests of nifeos and partsfoundry: pushes before green, failed runs, draft-to-merge time,
-follow-ups and reverts.
+follow-ups and reverts. When the body has no line, it reads the newest comment by the pull request's
+author, so a lane whose body becomes its merge message is still counted.
 
 The cost is one GraphQL query per 25 pull requests, about 11 points each, and one search per day of
 the range.
