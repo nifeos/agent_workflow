@@ -168,9 +168,19 @@ owner line, running checks and the merge queue, over a far shorter idle time.
 5. For each draft, read its hold paragraph and check every item it waits on.
 6. List the open pull requests Dependabot opened (`gh search prs --owner nifeos --owner partsfoundry
    --state open --author app/dependabot`). Route each that is not armed by "Dependency reviews".
-   For each that is armed, run `script/dependency_verdict read`; unless it prints
-   `nothing-flagged`, disarm it (`gh pr merge <N> -R <owner>/<repo> --disable-auto`) and route it
-   by "Dependency reviews".
+   Check each that is armed as follows; when a `gh` call or the script fails (exit 1 or 2), report
+   the error line to the maintainer and change nothing.
+   - Labelled `dependency-review`, or in a repository that does not call the arm workflow (the
+     test under "Dependency reviews"): run `script/dependency_verdict read`. Unless it prints
+     `nothing-flagged`, disarm it (`gh pr merge <N> -R <owner>/<repo> --disable-auto`) and route
+     it by "Dependency reviews".
+   - Otherwise the arm workflow armed it as our own. Read the newest run of the repository's caller
+     (`arm.yml`, or `arm-this-repository.yml` in partsfoundry/crate-workflows) for its head:
+     `gh run list -R <owner>/<repo> --workflow <caller> --commit <head sha> --limit 1 --json
+     databaseId,status,conclusion,attempt`. A run still in progress, or one that finished with
+     `success`, leaves it armed. Otherwise disarm it; then, when that run exists and its `attempt`
+     is 1, re-run it (`gh run rerun <databaseId>`) so that the arm workflow judges the head again,
+     and when there is no run or it was already re-run, report it to the maintainer.
 7. Open `weekly-failure` issues in both organizations each need a lane.
 8. Any row without a mover gets one in the same turn, by the routing table. A pull request
    `script/stale_lanes` listed is such a row. Nothing waits for the next sweep.
