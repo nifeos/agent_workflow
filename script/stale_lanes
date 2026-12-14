@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """List the open pull requests in nifeos and partsfoundry whose lane looks stalled.
 
-    script/stale_lanes [--minutes N]
+    script/stale_lanes [--minutes N] [--running-minutes N]
     script/stale_lanes --selftest
 
 A pull request, draft or ready, is stalled when all four hold:
@@ -17,7 +17,10 @@ A pull request, draft or ready, is stalled when all four hold:
 
 It prints one line per stalled pull request, the longest idle first (then by `<owner>/<repo>#<N>`):
 
-    <owner>/<repo>#<N> <owner string> idle <minutes>m[ waiting <reason>]
+    <owner>/<repo>#<N> <owner string> idle <minutes>m <route> (<cause>)[ waiting <reason>]
+
+`<route>` is one of `leave`, `resume`, `new-lane` and `maintainer`, picked by "THE ROUTES" below
+from the state of the owner and of each owner string its `WAITING` reason names.
 
 `<reason>` is the text after `WAITING ` on the last line that states one (below) in the newest of
 its last five comments that states one, else in its body; with neither, the ` waiting` part is
@@ -28,12 +31,40 @@ leading spaces and any leading `>`, `-` and `*` characters (and the spaces betwe
 removed. The reason is the rest of the line, its runs of whitespace made single spaces, trimmed, and
 cut to 120 characters with `...` added when longer.
 
+# THE ROUTES
+
+Each line's route comes from the state of its owner, and of every owner string its `WAITING` reason
+names (an agent the owner waits on), read by `script/owner_state show` on this machine. An age is
+the minutes `show` prints; an opencode `running` has none and counts as under `R`, since its lock
+is exact. `R` is the running limit, `--running-minutes N`, default 180 minutes. The first rule that
+matches gives the route and the cause printed in parentheses:
+
+1. a waited agent is `running`, age under `R` or none: `leave`, `waits on <owner string> running`;
+2. the owner is `running`, age under `R` or none: `leave`, `owner running`;
+3. the owner is `running`, age `R` or more: `maintainer`, `owner running <m>m, past <R>m`;
+4. a waited agent is `running`, age `R` or more: `maintainer`,
+   `waits on <owner string> running <m>m, past <R>m`;
+5. the owner is `idle here` and is not a top-level session: `resume`, `owner idle here`;
+6. the owner is `ended` and every waited agent is `ended` or `idle`, or there is none: `new-lane`,
+   `owner ended`;
+7. the owner is `ended` and a waited agent is `unknown`: `maintainer`,
+   `owner ended, waits on <owner string> unknown` (the first such, in reason order);
+8. the owner is `idle here` and is a top-level session: `maintainer`,
+   `owner idle here, a top-level session`;
+9. the owner is `idle`, not `here`: `maintainer`, `owner idle in another session`;
+10. otherwise, the owner is `unknown`: `maintainer`, `owner unknown`.
+
+A top-level session is an owner whose agent part, or the handle `script/owner_state`'s
+`resolve_ledger` gives for its UUID, starts with `session-`. Within rules 1, 4 and 7 the first
+waited agent in reason order that matches is named.
+
 Exit 0 when no pull request is stalled, 1 when any is, 2 on bad usage, when GitHub gives no answer,
 or when its answer has an unexpected shape (one line on stderr). `--selftest` runs the checks over
 the fixtures in `script/fixtures/stale_lanes/` with no network call and prints
 `stale_lanes selftest: <n> cases pass`, or one line per failing case on stderr and exits 1.
 
-Name: provisional, minted 2026-12-13 (UTC) by lane/stale-lanes (#64).
+Name: provisional, minted 2026-12-13 (UTC) by lane/stale-lanes (#64). The routes and
+--running-minutes: provisional, minted 2026-12-14 (UTC) by lane/owner-routing (#78).
 
 # THE API CONTRACT
 
@@ -44,7 +75,7 @@ It shares one API budget with every agent and script on the account, so:
    (about 2 points a page), through `gh api graphql`. It never runs `gh pr checks`, whose gh
    2.106.0 has no `--json`, nor `gh pr view --json`, which has no `mergeQueueEntry`.
 2. It does not poll and does not loop on a timer: it runs once and exits.
-3. It changes nothing.
+3. It reads the owner state from this machine's files, with no network call, and changes nothing.
 
 BUGS. A commit's `committedDate` is when it was made, not when it was pushed, so a commit made
 long before its push reads as old. A comment on the pull request is not activity: only the head
@@ -53,23 +84,31 @@ at most 1000 pull requests; past that, one line on stderr names the count and th
 read. Private repositories are left out on purpose (`is:public`), since a WAITING reason from one
 could carry machine-local text into the public ownership table; a lane there is swept by hand.
 Only the last five comments are read for a WAITING reason. An owner line anywhere but the body's
-first line is not read.
+first line is not read. An owner on another machine, or one the hook has no record of, reads
+`unknown` and routes to the maintainer; the routes are only as exact as `script/owner_state` (its
+BUGS). An owner string in a WAITING reason is read only from the reason's last WAITING line.
 """
 
 import contextlib
 import datetime
+import importlib.machinery
+import importlib.util
 import io
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 
 ORGS = ('nifeos', 'partsfoundry')
 DEFAULT_MINUTES = 20
+DEFAULT_RUNNING_MINUTES = 180
 RUNNING_CHECK_STATES = {'QUEUED', 'IN_PROGRESS', 'WAITING', 'PENDING'}
 RUNNING_STATUS_STATES = {'PENDING'}
 REASON_LIMIT = 120
+OWNER_IN_REASON = re.compile(r'(?:claude-code|opencode)@[A-Za-z0-9][A-Za-z0-9.-]*/[A-Za-z0-9_-]+')
+STATE_LINE = re.compile(r'^(\S+) (running|idle|ended|unknown)(?: ([0-9]+)m since (\S+))?( here)?$')
 SEARCH_QUERY = '''query($q:String!,$after:String){search(query:$q,type:ISSUE,first:50,after:$after){issueCount pageInfo{hasNextPage endCursor}
 nodes{... on PullRequest{number isDraft createdAt lastEditedAt body repository{nameWithOwner}
 mergeQueueEntry{state}
@@ -97,13 +136,13 @@ def parse_owner(body):
     return m.group(1).strip()
 
 
-def waiting_reason(text):
-    """The last WAITING reason `text` states outside a fenced code block, or None.
+def waiting_line(text):
+    """The last WAITING reason `text` states outside a fenced code block, uncut, or None.
 
     A line states one when, with its leading spaces and any leading `>`, `-` and `*` removed, it
     starts with `WAITING `; the reason is the rest of the line with its runs of whitespace made
-    single and trimmed, cut to `REASON_LIMIT` characters with `...` added when longer. A line that
-    opens or closes a fence is toggled and is never a reason itself.
+    single and trimmed. A line that opens or closes a fence is toggled and is never a reason
+    itself.
     """
     reason = None
     fenced = False
@@ -120,9 +159,81 @@ def waiting_reason(text):
             candidate = ' '.join(result[len('WAITING '):].split())
             if candidate:
                 reason = candidate
+    return reason
+
+
+def cut_reason(reason):
+    """`reason` trimmed to `REASON_LIMIT` characters with `...` added when longer."""
     if reason is not None and len(reason) > REASON_LIMIT:
         return reason[:REASON_LIMIT] + '...'
     return reason
+
+
+def waiting_reason(text):
+    """`waiting_line(text)`, cut as the listing prints it, or None."""
+    return cut_reason(waiting_line(text))
+
+
+def waited_owners(line, owner):
+    """The owner strings `OWNER_IN_REASON` finds in `line`, in order, without repeats.
+
+    `owner` itself is left out, and a None `line` gives `[]`.
+    """
+    if line is None:
+        return []
+    found = []
+    for match in OWNER_IN_REASON.finditer(line):
+        value = match.group(0)
+        if value != owner and value not in found:
+            found.append(value)
+    return found
+
+
+def parse_state_line(owner, line):
+    """`(state, minutes or None, here)` parsed from one line of `script/owner_state show`.
+
+    A line that does not match, or whose first field is not `owner`, reads
+    `('unknown', None, False)`.
+    """
+    matched = STATE_LINE.match(line.strip())
+    if not matched or matched.group(1) != owner:
+        return ('unknown', None, False)
+    minutes = int(matched.group(3)) if matched.group(3) is not None else None
+    return (matched.group(2), minutes, bool(matched.group(5)))
+
+
+def route(owner, owner_state, waited, running_minutes):
+    """`(route, cause)` for one owner, by the rules of "THE ROUTES".
+
+    `owner_state` is `(state, minutes, here, top_level)`; `waited` a list of
+    `(owner string, (state, minutes, here, top_level))` in reason order.
+    """
+    state, minutes, here, top_level = owner_state
+    for name, (wstate, wminutes, _, _) in waited:
+        if wstate == 'running' and (wminutes is None or wminutes < running_minutes):
+            return ('leave', f'waits on {name} running')
+    if state == 'running' and (minutes is None or minutes < running_minutes):
+        return ('leave', 'owner running')
+    if state == 'running':
+        return ('maintainer', f'owner running {minutes}m, past {running_minutes}m')
+    for name, (wstate, wminutes, _, _) in waited:
+        if wstate == 'running':
+            return ('maintainer',
+                    f'waits on {name} running {wminutes}m, past {running_minutes}m')
+    if state == 'idle' and here and not top_level:
+        return ('resume', 'owner idle here')
+    if state == 'ended' and all(
+            wstate in ('ended', 'idle') for _, (wstate, _, _, _) in waited):
+        return ('new-lane', 'owner ended')
+    if state == 'ended':
+        for name, (wstate, _, _, _) in waited:
+            if wstate == 'unknown':
+                return ('maintainer', f'owner ended, waits on {name} unknown')
+    if state == 'idle' and here and top_level:
+        return ('maintainer', 'owner idle here, a top-level session')
+    if state == 'idle':
+        return ('maintainer', 'owner idle in another session')
+    return ('maintainer', 'owner unknown')
 
 
 def checks_running(commit):
@@ -146,12 +257,13 @@ def checks_running(commit):
 
 
 def assess(node, now, minutes):
-    """One search node judged at `now`, as None or `(target, owner, idle_minutes, reason)`.
+    """One search node judged at `now`, as None or `(target, owner, idle, reason, waited)`.
 
     A node is skipped when it carries no number, when its owner line names no owner or `none`, when
     it has a merge-queue entry, when it has no head commit, when a check on that head is running, or
     when the newer of the head commit and the body is under `minutes` old. The reason is the newest
-    of the last five comments that states one, else the body's.
+    of the last five comments that states one, else the body's; `waited` is `waited_owners` of the
+    uncut line the reason comes from.
     """
     if not node.get('number'):
         return None
@@ -172,33 +284,41 @@ def assess(node, now, minutes):
     if idle < minutes:
         return None
     comments = (node.get('comments') or {}).get('nodes') or []
-    reason = None
+    line = None
     for comment in reversed(comments):
-        reason = waiting_reason(comment.get('body') or '')
-        if reason is not None:
+        line = waiting_line(comment.get('body') or '')
+        if line is not None:
             break
-    if reason is None:
-        reason = waiting_reason(node.get('body') or '')
+    if line is None:
+        line = waiting_line(node.get('body') or '')
+    reason = cut_reason(line)
+    waited = waited_owners(line, owner)
     target = f"{node['repository']['nameWithOwner']}#{node['number']}"
-    return target, owner, idle, reason
+    return target, owner, idle, reason, waited
 
 
 def format_line(stalled):
-    """One stalled tuple from `assess` as the line `script/stale_lanes` prints."""
-    target, owner, idle, reason = stalled
-    line = f'{target} {owner} idle {idle}m'
+    """One stalled tuple from `collect` as the line `script/stale_lanes` prints."""
+    target, owner, idle, reason, route_name, cause = stalled
+    line = f'{target} {owner} idle {idle}m {route_name} ({cause})'
     if reason is not None:
         line += f' waiting {reason}'
     return line
 
 
-def collect(fetch, now, minutes):
+def collect(fetch, now, minutes, states, running_minutes):
     """Every stalled tuple from all pages `fetch` serves, sorted by `(-idle, target)`.
 
     `fetch(after)` takes a cursor (None for the first page) and returns the `data` object of one
     search page, or raises `RuntimeError`. The first page's `issueCount` above 1000 earns one line
     on stderr, since only the first 1000 are read. Each node is passed to `assess`, a None node is
     skipped, and `pageInfo` is followed until it has no next page.
+
+    After gathering, `states(owners, now)` is called once, and not at all when nothing is stalled,
+    with the sorted distinct owner strings among the owners and their waited lists. It returns a
+    dict from owner string to `(state, minutes, here, top_level)`; a missing key reads
+    `('unknown', None, False, False)`. Each result becomes
+    `(target, owner, idle, reason, route, cause)`.
     """
     stalled = []
     after = None
@@ -219,7 +339,19 @@ def collect(fetch, now, minutes):
         if not info['hasNextPage']:
             break
         after = info['endCursor']
-    return sorted(stalled, key=lambda item: (-item[2], item[0]))
+    if not stalled:
+        return []
+    owners = sorted({item[1] for item in stalled}
+                    | {name for item in stalled for name in item[4]})
+    known = states(owners, now)
+    unknown = ('unknown', None, False, False)
+    routed = []
+    for target, owner, idle, reason, waited in stalled:
+        waited_states = [(name, known.get(name, unknown)) for name in waited]
+        route_name, cause = route(owner, known.get(owner, unknown), waited_states,
+                                  running_minutes)
+        routed.append((target, owner, idle, reason, route_name, cause))
+    return sorted(routed, key=lambda item: (-item[2], item[0]))
 
 
 def live_fetch(after):
@@ -250,28 +382,92 @@ def live_fetch(after):
     return answer['data']
 
 
+def load_owner_state():
+    """`script/owner_state` beside this file as a module, with no `__pycache__` left.
+
+    It loads the module as `script/owner_state`'s own `load_script` does, a `SourceFileLoader` with
+    `sys.dont_write_bytecode` set for the load. The self-test replaces it to test the failure path.
+    """
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'owner_state')
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader('owner_state', path)
+        spec = importlib.util.spec_from_loader('owner_state', loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
+def live_states(owners, now):
+    """The state of each owner in `owners`, from `script/owner_state` on this machine.
+
+    Each value is `(state, minutes, here, top_level)`. When the module or `callers()` cannot be
+    read, one line `stale_lanes: owner state unavailable: <error>` prints on stderr and every owner
+    reads `('unknown', None, False, False)`; an exception for one owner reads that owner `unknown`
+    with no line.
+    """
+    unknown = ('unknown', None, False, False)
+    try:
+        module = load_owner_state()
+        callers = module.callers()
+    except Exception as error:
+        print(f'stale_lanes: owner state unavailable: {error}', file=sys.stderr)
+        return {owner: unknown for owner in owners}
+    states = {}
+    for owner in owners:
+        try:
+            line = module.state_of(owner, module.owners_dir(os.environ), os.environ, callers, now)
+            state, minutes, here = parse_state_line(owner, line)
+            top_level = False
+            matched = module.OWNER_FORM.match(owner)
+            if matched:
+                agent = matched.group(3)
+                resolved = module.resolve_ledger(agent, matched.group(1), os.environ)
+                if isinstance(resolved, str):
+                    agent = resolved
+                top_level = agent.startswith('session-')
+            states[owner] = (state, minutes, here, top_level)
+        except Exception:
+            states[owner] = unknown
+    return states
+
+
 def main(argv):
     """Run `script/stale_lanes`: 1 when it lists a stalled pull request, else 0; 2 on bad usage.
 
-    `--selftest` alone runs `selftest` and returns its value. Otherwise the only accepted
-    arguments are none, or `--minutes N` with N a decimal integer of at least 1; anything else
-    prints the usage block to stderr. A `RuntimeError`, `KeyError`, `TypeError` or `ValueError` from
-    `collect` prints `GitHub gave no answer` and returns 2. Each stalled tuple is printed by
-    `format_line`.
+    `--selftest` alone runs `selftest` and returns its value. Otherwise the accepted arguments are
+    `--minutes N` and `--running-minutes N`, each at most once, in any order, each N a decimal
+    integer of at least 1; anything else prints the usage block to stderr. A `RuntimeError`,
+    `KeyError`, `TypeError` or `ValueError` from `collect` prints `GitHub gave no answer` and
+    returns 2. Each stalled tuple is printed by `format_line`.
     """
     if argv[1:] == ['--selftest']:
         return selftest()
     args = argv[1:]
-    if not args:
-        minutes = DEFAULT_MINUTES
-    elif (len(args) == 2 and args[0] == '--minutes' and re.fullmatch(r'[0-9]+', args[1])
-          and int(args[1]) >= 1):
-        minutes = int(args[1])
-    else:
-        print(__doc__.split('\n\n')[1], file=sys.stderr)
-        return 2
+    minutes = DEFAULT_MINUTES
+    running_minutes = DEFAULT_RUNNING_MINUTES
+    seen = set()
+    index = 0
+    while index < len(args):
+        flag = args[index]
+        value = args[index + 1] if index + 1 < len(args) else None
+        if (flag not in ('--minutes', '--running-minutes') or flag in seen
+                or value is None or not re.fullmatch(r'[0-9]+', value)
+                or int(value) < 1):
+            print(__doc__.split('\n\n')[1], file=sys.stderr)
+            return 2
+        seen.add(flag)
+        if flag == '--minutes':
+            minutes = int(value)
+        else:
+            running_minutes = int(value)
+        index += 2
     try:
-        stalled = collect(live_fetch, datetime.datetime.now(datetime.timezone.utc), minutes)
+        stalled = collect(live_fetch, datetime.datetime.now(datetime.timezone.utc), minutes,
+                          live_states, running_minutes)
     except (RuntimeError, KeyError, TypeError, ValueError) as error:
         print(f'stale_lanes: GitHub gave no answer: {error}', file=sys.stderr)
         return 2
@@ -287,6 +483,8 @@ def selftest():
     number and a few words of label, and the count of checks made prints on success. The fixture
     directory is found beside this file, so the self-test works from any working directory.
     """
+    global live_fetch, live_states, load_owner_state
+
     def node(**kw):
         fields = {'number': 1,
                   'isDraft': True,
@@ -328,8 +526,11 @@ def selftest():
     def check(case, label, got, want):
         checks.append((case, label, got, want))
 
-    def stalled(value, reason):
-        return (target, 'claude-code@anvil/a1', value, reason)
+    def stalled(value, reason, waited=()):
+        return (target, 'claude-code@anvil/a1', value, reason, list(waited))
+
+    def st(state_name, minutes=None, here=False, top_level=False):
+        return (state_name, minutes, here, top_level)
 
     check(1, 'defaults', assess(node(), now, 20), stalled(60, None))
     check(2, 'owner none', assess(node(
@@ -390,8 +591,19 @@ def selftest():
             return json.load(f)['data']
     with open(os.path.join(fixtures, 'expected.txt')) as f:
         want_lines = f.read().splitlines()
+
+    def fixture_states(owners, when):
+        known = {
+            'claude-code@anvil/a101': ('idle', 30, True, False),
+            'opencode@anvil/ses_abc': ('running', None, False, False),
+            'claude-code@anvil/a109': ('ended', 10, False, False),
+            'claude-code@anvil/a110': ('idle', 25, True, False),
+            'opencode@anvil/01a27207-0000-7000-8000-000000000110': ('running', 4, False, False),
+        }
+        return {owner: known[owner] for owner in owners if owner in known}
     try:
-        got_lines = [format_line(item) for item in collect(fixture_fetch, now, 20)]
+        got_lines = [format_line(item) for item in collect(
+            fixture_fetch, now, 20, fixture_states, 180)]
     except Exception as error:
         got_lines = f'raised {error!r}'
     check(11, 'the fixtures', got_lines, want_lines)
@@ -408,7 +620,6 @@ def selftest():
                            'pageInfo': {'hasNextPage': False, 'endCursor': None},
                            'nodes': [broken]}}
     stderr = io.StringIO()
-    global live_fetch
     saved = live_fetch
     live_fetch = malformed_fetch
     try:
@@ -422,6 +633,177 @@ def selftest():
     check(13, 'a malformed node makes main exit 2',
           (got, len(lines), bool(lines) and lines[0].startswith(
               'stale_lanes: GitHub gave no answer')), (2, 1, True))
+
+    check(14, 'waited owners', waited_owners(
+        'opencode@anvil/ses_a on x, claude-code@anvil/0190-ab_c.', 'claude-code@anvil/o'),
+        ['opencode@anvil/ses_a', 'claude-code@anvil/0190-ab_c'])
+    check(14, 'a repeat is listed once', waited_owners(
+        'opencode@anvil/ses_a and opencode@anvil/ses_a', 'claude-code@anvil/o'),
+        ['opencode@anvil/ses_a'])
+    check(14, 'the owner itself is left out', waited_owners(
+        'opencode@anvil/ses_a and claude-code@anvil/o', 'claude-code@anvil/o'),
+        ['opencode@anvil/ses_a'])
+    check(14, 'inside inline code', waited_owners(
+        '`opencode@anvil/ses_b`', 'claude-code@anvil/o'), ['opencode@anvil/ses_b'])
+    check(14, 'None', waited_owners(None, 'claude-code@anvil/o'), [])
+
+    check(15, 'a waited owner past the cut', assess(node(
+        comments={'nodes': [{'body': 'WAITING ' + 'x' * 130
+                             + ' opencode@anvil/ses_late'}]}), now, 20),
+        stalled(60, 'x' * 120 + '...', ['opencode@anvil/ses_late']))
+
+    check(16, 'running here', parse_state_line(
+        'o', 'o running 5m since 2026-12-13T11:55:00Z here'), ('running', 5, True))
+    check(16, 'running with no age', parse_state_line('o', 'o running'),
+          ('running', None, False))
+    check(16, 'idle', parse_state_line(
+        'o', 'o idle 61m since 2026-12-13T10:59:00Z'), ('idle', 61, False))
+    check(16, 'ended', parse_state_line(
+        'o', 'o ended 3m since 2026-12-13T11:57:00Z'), ('ended', 3, False))
+    check(16, 'unknown', parse_state_line('o', 'o unknown'), ('unknown', None, False))
+    check(16, 'another owner', parse_state_line('o', 'p running'), ('unknown', None, False))
+    check(16, 'garbage', parse_state_line('o', 'garbage'), ('unknown', None, False))
+
+    run_limit = 180
+    check(17, 'rule 1', route('o', st('ended', 5), [('w', st('running', 5))], run_limit),
+          ('leave', 'waits on w running'))
+    check(17, 'rule 2', route('o', st('running', 5), [], run_limit),
+          ('leave', 'owner running'))
+    check(17, 'rule 3', route('o', st('running', 300), [], run_limit),
+          ('maintainer', 'owner running 300m, past 180m'))
+    check(17, 'rule 4', route('o', st('ended', 5), [('w', st('running', 180))],
+                              run_limit),
+          ('maintainer', 'waits on w running 180m, past 180m'))
+    check(17, 'rule 5', route('o', st('idle', 10, True, False), [], run_limit),
+          ('resume', 'owner idle here'))
+    check(17, 'rule 6 with no waited', route('o', st('ended', 5), [], run_limit),
+          ('new-lane', 'owner ended'))
+    check(17, 'rule 6 with idle and ended waited', route(
+        'o', st('ended', 5), [('a', st('idle', 3)), ('b', st('ended', 3))], run_limit),
+        ('new-lane', 'owner ended'))
+    check(17, 'rule 7', route(
+        'o', st('ended', 5), [('a', st('unknown')), ('b', st('unknown'))], run_limit),
+        ('maintainer', 'owner ended, waits on a unknown'))
+    check(17, 'rule 8', route('o', st('idle', 10, True, True), [], run_limit),
+          ('maintainer', 'owner idle here, a top-level session'))
+    check(17, 'rule 9', route('o', st('idle', 10, False, False), [], run_limit),
+          ('maintainer', 'owner idle in another session'))
+    check(17, 'rule 10', route('o', st('unknown'), [], run_limit),
+          ('maintainer', 'owner unknown'))
+    check(17, 'owner running 179', route('o', st('running', 179), [], run_limit),
+          ('leave', 'owner running'))
+    check(17, 'owner running 180', route('o', st('running', 180), [], run_limit),
+          ('maintainer', 'owner running 180m, past 180m'))
+    check(17, 'waited running 179', route(
+        'o', st('ended', 5), [('w', st('running', 179))], run_limit),
+        ('leave', 'waits on w running'))
+    check(17, 'waited running 180', route(
+        'o', st('ended', 5), [('w', st('running', 180))], run_limit),
+        ('maintainer', 'waits on w running 180m, past 180m'))
+    check(17, 'rule 1 wins over rule 3', route(
+        'o', st('running', 300), [('w', st('running', 5))], run_limit),
+        ('leave', 'waits on w running'))
+    check(17, 'rule 5 needs here', route('o', st('idle', 10, False, False), [], run_limit),
+          ('maintainer', 'owner idle in another session'))
+
+    state_calls = []
+
+    def counting_states(owners, when):
+        state_calls.append((owners, when))
+        return {}
+
+    one = node(number=1, body=owner_line + '\nWAITING opencode@anvil/ses_w on it\n')
+    two = node(number=2, body='**Lane:** `lane/y` · **Owner:** `opencode@anvil/ses_z` '
+                              'since 2026-12-13T09:00Z\n')
+    pair_page = {'search': {'issueCount': 2,
+                            'pageInfo': {'hasNextPage': False, 'endCursor': None},
+                            'nodes': [one, two]}}
+
+    def pair_fetch(after):
+        return pair_page
+    collected = collect(pair_fetch, now, 20, counting_states, 180)
+    check(18, 'states called once', state_calls,
+          [(['claude-code@anvil/a1', 'opencode@anvil/ses_w', 'opencode@anvil/ses_z'], now)])
+    check(18, 'missing owners route unknown', collected,
+          [('nifeos/nife#1', 'claude-code@anvil/a1', 60, 'opencode@anvil/ses_w on it',
+            'maintainer', 'owner unknown'),
+           ('nifeos/nife#2', 'opencode@anvil/ses_z', 60, None,
+            'maintainer', 'owner unknown')])
+
+    stderr = io.StringIO()
+    saved_loader = load_owner_state
+
+    def broken_loader():
+        raise RuntimeError('no owner_state beside the script')
+    load_owner_state = broken_loader
+    try:
+        with contextlib.redirect_stderr(stderr):
+            got = live_states(['claude-code@anvil/a1', 'opencode@anvil/ses_x'], now)
+    except Exception as error:
+        got = f'raised {error!r}'
+    finally:
+        load_owner_state = saved_loader
+    lines = stderr.getvalue().splitlines()
+    check(19, 'owner state unavailable',
+          (got, len(lines), bool(lines) and lines[0].startswith(
+              'stale_lanes: owner state unavailable')),
+          ({'claude-code@anvil/a1': ('unknown', None, False, False),
+            'opencode@anvil/ses_x': ('unknown', None, False, False)}, 1, True))
+
+    saved_env = {name: os.environ.get(name)
+                 for name in ('AGENT_WORKFLOW_OWNERS', 'XDG_STATE_HOME')}
+    had_env = {name: name in os.environ for name in saved_env}
+    host = ''
+    with tempfile.TemporaryDirectory() as owners_dir, \
+            tempfile.TemporaryDirectory() as state_home:
+        try:
+            os.environ['AGENT_WORKFLOW_OWNERS'] = owners_dir
+            os.environ['XDG_STATE_HOME'] = state_home
+            host = load_owner_state().local_host()
+            got = live_states(['claude-code@' + host + '/session-x',
+                               'opencode@elsewhere/ses_x'], now)
+        except Exception as error:
+            got = f'raised {error!r}'
+        finally:
+            for name, value in saved_env.items():
+                if had_env[name]:
+                    os.environ[name] = value
+                else:
+                    os.environ.pop(name, None)
+    pycache = os.path.join(os.path.dirname(os.path.abspath(__file__)), '__pycache__')
+    check(20, 'a real read of no records',
+          (got if not isinstance(got, dict) else {owner: value[0] for owner, value in got.items()},
+           os.path.exists(pycache)),
+          ({'claude-code@' + host + '/session-x': 'unknown',
+            'opencode@elsewhere/ses_x': 'unknown'}, False))
+
+    for argv in (['stale_lanes', '--running-minutes', '0'],
+                 ['stale_lanes', '--running-minutes'],
+                 ['stale_lanes', '--minutes', '5', '--minutes', '6']):
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            got = main(argv)
+        check(21, ' '.join(argv[1:]), (got, bool(stderr.getvalue())), (2, True))
+
+    def empty_fetch(after):
+        return {'search': {'issueCount': 0,
+                           'pageInfo': {'hasNextPage': False, 'endCursor': None},
+                           'nodes': []}}
+
+    def empty_states(owners, when):
+        return {}
+
+    saved_fetch = live_fetch
+    saved_states = live_states
+    live_fetch = empty_fetch
+    live_states = empty_states
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            got = main(['stale_lanes', '--running-minutes', '30', '--minutes', '5'])
+    finally:
+        live_fetch = saved_fetch
+        live_states = saved_states
+    check(21, 'both options in any order', got, 0)
 
     bad = 0
     for case, label, got, want in checks:
