@@ -272,6 +272,8 @@ def alive(pid, start, namespace=None, read_start=process_start, here_namespace=N
             return False
         except PermissionError:
             pass
+        except OverflowError:
+            return None
         except OSError:
             return None
         now_start = read_start(pid)
@@ -1036,8 +1038,9 @@ def selftest():
                   (start_utc, True, True))
 
             check("65 alive refuses a pid or start of the wrong type",
-                  (alive("123", H[1]), alive(True, H[1]), alive(H[0], 7)),
-                  (None, None, None))
+                  (alive("123", H[1]), alive(True, H[1]), alive(H[0], 7),
+                   alive(2**31, H[1])),
+                  (None, None, None, None))
 
             directory = main27(tmp)
             session_record = read_record(record_path(directory, "session-s1"))
