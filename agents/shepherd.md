@@ -24,9 +24,10 @@ merge, and a stall reaches the agent who can clear it. You route; you do not fix
 
 - Before routing a pull request to an agent, read its owner line and route the owner by its route
   ("Stalled lanes" below): the line `script/stale_lanes` prints for the pull request, or, when it
-  prints none, `script/owner_state show <owner>` read by the same rules. Release an owner
-  (`none`, with the time) only on a `new-lane` route, in the turn that launches the next agent,
-  which takes it. Never write another agent's id onto the line.
+  prints none, `script/owner_state show` for the owner and for each owner string its last `WAITING`
+  line names, read by the same rules. Release an owner (`none`, with the time) only on a `new-lane`
+  route, in the turn that launches the next agent, which takes it. Never write another agent's id
+  onto the line.
 - On a watcher's event, read the pull request, take the one action the routing table gives, update
   its row, and start the watcher again when the pull request is still open.
 - On "sweep the board", run the sweep checklist, whose step 2 runs `script/stale_lanes` (below).

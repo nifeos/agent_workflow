@@ -131,11 +131,12 @@ owner line, running checks and the merge queue, over a far shorter idle time.
 1. List every open pull request: `gh search prs --owner nifeos --owner partsfoundry --state open
    --limit 200`.
 2. Run `script/stale_lanes` from a checkout of nifeos/agent_workflow. Each pull request it lists
-   is routed by the route its line ends with, in the step that gives a mover to each row without
-   one, as `agents/shepherd.md` ("Stalled lanes") says, whatever its row says. A listing alone
-   never releases an owner line; only a `new-lane` route does, in the turn that starts the next
-   agent. A pull request labelled `stalled` ("The stalled label") is read the same way;
-   `gh search prs --owner nifeos --owner partsfoundry --state open --label stalled` lists them.
+   is routed by its route, the word after `idle <minutes>m`, in the step that gives a mover to
+   each row without one, as `agents/shepherd.md` ("Stalled lanes") says, whatever its row says. A
+   listing alone never releases an owner line; only a `new-lane` route does, in the turn that
+   starts the next agent. A pull request labelled `stalled` ("The stalled label") is read the same
+   way; `gh search prs --owner nifeos --owner partsfoundry --state open --label stalled` lists
+   them.
 3. Add a row for each pull request step 1 found that the table lacks.
 4. For each row, check that its mover still holds: the lane is alive, the queue entry exists with
    checks running or green, the blocker has its own mover, the parked item still waits on what it
