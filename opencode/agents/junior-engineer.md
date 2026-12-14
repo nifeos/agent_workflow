@@ -95,7 +95,7 @@ rules hold where it is not.
 
 Open the report with `From: <your uuid> · To: <your parent's uuid>` (your senior, or the maintainer
 or shepherd that launched you), both from the Agent line at the top of your brief (under opencode,
-at the top of the launcher's message), and `none` for either it does not give. Then: Each commit
+at the top of the launcher's message), and `none` for either it does not give. Then give each commit
 (hash and subject), the remote head, every gate with its exit code, the CI run ids, then what did
 not work and any stop. Say which parts of the specification are done. A bug you find in code that
 has already merged, outside your specification, is not yours to fix or file: name it in your report

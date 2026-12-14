@@ -202,10 +202,6 @@ Write the review as Markdown to the `out` path, or to
 `${TMPDIR:-/tmp}/pr-review/<owner>-<repo>-<N>-<head7>.md`, and return the same text as your final
 message, followed by the file path. Structure:
 
-Your final message, in plan mode as in a code review, opens with the line
-`From: <your uuid> · To: <your parent's uuid>`, both from the Agent line at the top of your brief,
-`none` for either it does not give. The line is neither written to the review file nor posted.
-
 ```
 # Review of <owner>/<repo>#<N> at <head7> (base <base7>)
 
@@ -226,6 +222,10 @@ Your final message, in plan mode as in a code review, opens with the line
 ## Related PRs and issues
 ## Not checked
 ```
+
+Your final message, in plan mode as in a code review, opens with the line
+`From: <your uuid> · To: <your parent's uuid>`, both from the Agent line at the top of your brief,
+`none` for either it does not give. The line is neither written to the review file nor posted.
 
 Leave out a section that has nothing in it, except "Not checked", which always says what you did
 not verify. Write plainly, without contractions, and without praise padding.
