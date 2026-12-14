@@ -58,8 +58,8 @@ BUGS.
 - The hook covers only a machine where it is wired, and an agent started before then reads
   `unknown`; an owner on another machine reads `unknown`.
 - A subagent interrupted by the user (Escape) gets no `SubagentStop` and reads `running` until a
-  later `Stop` of its session whose `background_tasks` names no running subagent started at or
-  before it.
+  later `Stop` of its session whose `background_tasks` names no running subagent started or resumed
+  at or before it.
 - The harness process is found as the hook's parent, or the parent of a shell that is its parent,
   which is how Claude Code 2.1 runs a hook and not a documented promise.
 - The events were measured under `claude -p`; an interactive session is taken to fire the same
@@ -374,8 +374,14 @@ def _dispatch(event, directory, harness, now, session, name):
         agent = _agent_part(event.get("agent_id"))
         if agent is None:
             return
-        record = base_record(read_record(record_path(directory, agent)), agent, session, now)
+        existing = read_record(record_path(directory, agent))
+        keep_time = (isinstance(existing, dict) and existing.get("session") == session
+                     and existing.get("state") == "running")
+        started = existing.get("time") if keep_time else None
+        record = base_record(existing, agent, session, now)
         record["state"] = "running"
+        if keep_time:
+            record["time"] = started
         set_harness(record, harness)
         record["agent_type"] = event.get("agent_type") if isinstance(
             event.get("agent_type"), str) else None
@@ -1085,6 +1091,20 @@ def selftest():
             check("68 a listed subagent without a record reconciles nothing",
                   (state(hookdir, "r1"), state(hookdir, "session-s12")),
                   ("running", "idle"))
+
+            handle({"hook_event_name": "SubagentStart", "session_id": "s15", "agent_id": "t1"},
+                   hookdir, H, "2026-12-13T13:00:00Z")
+            handle({"hook_event_name": "SubagentStart", "session_id": "s15", "agent_id": "t2"},
+                   hookdir, H, "2026-12-13T13:05:00Z")
+            handle({"hook_event_name": "SubagentStart", "session_id": "s15", "agent_id": "t1"},
+                   hookdir, H, "2026-12-13T13:10:00Z")
+            handle({"hook_event_name": "Stop", "session_id": "s15",
+                    "background_tasks": [{"id": "t1", "type": "subagent", "status": "running"}]},
+                   hookdir, H, "2026-12-13T13:20:00Z")
+            check("71 a SubagentStart of a running agent keeps its start",
+                  (state(hookdir, "t1"), read_record(record_path(hookdir, "t1"))["time"],
+                   state(hookdir, "t2")),
+                  ("running", "2026-12-13T13:00:00Z", "running"))
     except Exception as error:
         failures.append(("selftest stopped early", None,
                          type(error).__name__ + ": " + str(error)))
