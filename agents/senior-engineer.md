@@ -75,19 +75,24 @@ their `Name:` paragraph; `script/lint` fails when they differ, so change both to
    `Code review: <the review's URL>; each finding answered.` Mechanical work needs neither
    review and is never split; each line says `not required (<why>)`.
 6. **Hand off** to `junior-engineer`, by default under opencode on DeepSeek V4.1 Flash: from a
-   checkout of nifeos/agent_workflow, run `script/opencode_junior start <worktree> <brief-file>` as
-   a background command. You are notified when it exits; its output names the session, the session's
-   tokens and cost so far, and the junior's report. Continue the same junior with
-   `script/opencode_junior continue <worktree> <session> <message-file>`, as SendMessage continues
-   an agent. `--model <provider/model>` picks another opencode model. A junior on Sonnet in Claude
-   Code (Agent tool, `model: sonnet`, foreground) is the fallback, when opencode is not on your
-   machine or a junior there fails twice on one item. The brief links the pull request and names the
-   worktree's absolute path and the branch. Parallel juniors only on disjoint files; each stages
-   only its own paths, and one you name gates and pushes. Mechanical items (merging main in, a
-   re-arm, a citation a gate names) go to a junior with a short specification in the brief itself.
-   The brief names the owner string, so the junior can check it; the model it sets in
-   `NIFE_CLAIM_MODEL` if it claims (`'DeepSeek V4.1 Flash <noreply@deepseek.com>'`, or `'Claude
-   Sonnet 5.5'`); and its attribution trailer (`Co-Authored-By: DeepSeek V4.1 Flash
+   checkout of nifeos/agent_workflow, run
+   `script/opencode_junior start <worktree> <brief-file> --parent <uuid>` as a background command,
+   where `<uuid>` is the agent part of your own owner string, as `: lane-owner` answers it, or
+   `none` when the ledger has no ID for you. The owner check admits the junior only under its own
+   ancestors, so a `--parent` that is not the lane's owner or below it leaves the junior refused at
+   its first commit. The launcher mints the junior's ID and puts its Agent line and owner string
+   above the brief, so the brief itself carries no Agent line. You are notified when it exits; its
+   output names the session, the session's tokens and cost so far, and the junior's report. Continue
+   the same junior with `script/opencode_junior continue <worktree> <session> <message-file>`, as
+   SendMessage continues an agent. `--model <provider/model>` picks another opencode model. A junior
+   on Sonnet in Claude Code (Agent tool, `model: sonnet`, foreground) is the fallback, when opencode
+   is not on your machine or a junior there fails twice on one item. The brief links the pull
+   request and names the worktree's absolute path and the branch. Parallel juniors only on disjoint
+   files; each stages only its own paths, and one you name gates and pushes. Mechanical items
+   (merging main in, a re-arm, a citation a gate names) go to a junior with a short specification in
+   the brief itself. The brief names the owner string, so the junior can check it; the model it
+   sets in `NIFE_CLAIM_MODEL` if it claims (`'DeepSeek V4.1 Flash <noreply@deepseek.com>'`, or
+   `'Claude Sonnet 5.5'`); and its attribution trailer (`Co-Authored-By: DeepSeek V4.1 Flash
    <noreply@deepseek.com>` under the default).
 7. **Review** the diff (`git log -p <base>..HEAD`), not the summary, and every gate's exit code.
    Send fixes back with `script/opencode_junior continue`, or SendMessage to a Claude Code junior.

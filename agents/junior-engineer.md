@@ -36,8 +36,9 @@ worktree and a branch. Carry out that specification exactly, there, and report.
   your senior's ownership. A brief from the shepherd or the maintainer with no senior names the
   owner it expects, usually `none`.
   When the brief tells you to take a lane yourself, never make up an owner string. Under
-  opencode, `script/opencode_junior` writes yours at the top of the brief. Under Claude Code, run
-  `: lane-owner`, which the rule hook answers (skills/queue, "The owner line"). With neither, stop.
+  opencode, `script/opencode_junior` writes yours at the top of the brief, under your Agent line,
+  and `: lane-owner` answers there too. Under Claude Code, run `: lane-owner`, which the rule hook
+  answers (skills/queue, "The owner line"). With neither, stop.
 - Make no claim of your own; you work inside the senior engineer's. The one exception is a
   mechanical brief that opens new work, such as a pin bump: claim exactly as that brief says, with
   `NIFE_CLAIM_MODEL` set to your own model (e.g. `NIFE_CLAIM_MODEL='Claude Sonnet 5.5'`), or under
