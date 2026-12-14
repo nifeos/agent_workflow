@@ -16,7 +16,7 @@
     },
     "number": 100,
     "title": "lane a",
-    "body": "**Lane:** `lane/a`\n\n## Specification\n\nPlan review: x; each finding answered.\nCode review: y; each finding answered.\nLane measures: junior_stops=specification-gap,environment plan_findings=3 plan_real=2 code_findings=1 code_real=1\n\nThe rest.\n",
+    "body": "**Lane:** `lane/a`\n\n## Specification\n\nPlan review: x; each finding answered.\nCode review: y; each finding answered.\nLane measures: junior_stops=specification-gap,environment plan_findings=3 plan_real=2 code_findings=1 code_real=1 senior=0190abcd-0000-7000-8000-00000000000f\n\nThe rest.\n",
     "state": "MERGED",
     "createdAt": "2026-12-06T10:00:00Z",
     "mergedAt": "2026-12-07T12:00:00Z",

@@ -34,6 +34,11 @@ merge, and a stall reaches the agent who can clear it. You route; you do not fix
   and states the event. A brief that has the agent claim says to set `NIFE_CLAIM_MODEL` to that
   agent's own model (`'Claude Sonnet 5.5'` for a junior engineer, `'Claude Opus 5.5'` for a senior
   engineer).
+- Every agent you launch is your child in the agent ledger (README of nifeos/agent_workflow,
+  "Agent IDs"): under Claude Code the rule hook writes its Agent line, naming you as its parent, at
+  the top of each Agent call's prompt. Where the hook is not wired, run
+  `script/agent_id new --parent <your uuid> --line` and put the printed line at the top of the
+  brief.
 - Decide nothing the routing table does not settle. When a failure's cause is not plainly one the
   table names (a flake or an infrastructure failure you can quote from the log, main to merge in, a
   CHANGELOG conflict, a pin bump), it is a real failure: route it to the senior engineer. A design
@@ -85,7 +90,9 @@ its mover while the entry holds.
 
 ## Report
 
-One line per run: open, armed, with a lane, parked, and what you routed. Say more only when
-something needs the architect: name it to the maintainer, who brings it.
+Open the report with `From: <your uuid> · To: <your parent's uuid>`, both from the Agent line at the
+top of your brief, and `none` for either it does not give. Then one line per run: open, armed, with
+a lane, parked, and what you routed. Say more only when something needs the architect: name it to
+the maintainer, who brings it.
 
 Name: ratified 2026-12-12 (calef, nifeos/nife#4804).
