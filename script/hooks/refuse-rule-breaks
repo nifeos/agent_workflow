@@ -134,6 +134,8 @@
 #     word is joined to the provider's by a hyphen or other punctuation (`DeepSeek-V4`) is refused
 #     under the provider's own address; it reads the same texts as the attribution check, with the
 #     same limits;
+#   - a code block indented four spaces without a fence is read as text, so a wrong trailer in one
+#     is refused;
 #   - a `--body-file` or `-F` path written relative to a directory the same command `cd`s into
 #     first is resolved against the event's `cwd`, not that directory, and is skipped when it does
 #     not exist there;
@@ -250,8 +252,8 @@ RULES = {
         "`@openrouter.ai`, and none of those addresses under another name",
         "the trailer tells the metrics and the escaped-defect records which model wrote the work; "
         "a name under another provider's address misattributes it (nifeos/agent_workflow#92)",
-        "sign with exactly the trailer your brief or your launcher gave you, and if none was given, "
-        "stop and ask; quote an example of a wrong trailer in backticks"),
+        "sign with exactly the trailer your brief or your launcher gave you, and if none was "
+        "given, stop and ask; quote an example of a wrong trailer in backticks"),
     "kill-by-name": (
         "never `pkill`, `killall`, `killall5`, `skill` or `fuser -k` (`--kill`), and never "
         "`xargs` into one",
@@ -623,7 +625,7 @@ _FILE_OPT = re.compile(
     r"(?:'([^']*)'|\"([^\"]*)\"|([^\s;&|()]+))")
 _API_FIELD = re.compile(
     r"(?:^|(?<=\s))[A-Za-z0-9_.\[\]-]+=@(?:'([^']*)'|\"([^\"]*)\"|([^\s;&|()]+))")
-_FENCE = re.compile(r"^```.*?^```", re.M | re.S)
+_FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,}).*?^[ \t]*\1", re.M | re.S)
 _INLINE = re.compile(r"`[^`\n]*`")
 _MARKERS = (
     re.compile(r"(?m)(?:^|['\"])[ \t]*Claude-Session:"),
@@ -1213,6 +1215,8 @@ CASES = [
     (HEREDOC_MSG.format("Co-Authored-By: DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>"), None),
     (HEREDOC_MSG.format("Co-Authored-By: GLM 5.3 <noreply@z.ai>"), None),
     (HEREDOC_MSG.format("Co-Authored-By: Jane Doe <jane@example.com>"), None),
+    ("gh pr edit 3 --body-file indented.md", None),
+    ("gh pr edit 3 --body-file tilde.md", None),
     ('gh pr comment 3 --body "five commits carry \\`Co-Authored-By: Free Models Router '
      '<noreply@anthropic.com>\\`"', None),
     ('grep -rn "Co-Authored-By: Free Models Router <noreply@anthropic.com>" .', None),
@@ -1804,6 +1808,11 @@ def selftest():
                      "are refused.\n",
         "fenced.md": "Body.\n\n```\nClaude-Session: https://claude.ai/code/session_x\n```\n",
         "mismatch.md": "Body.\n\nCo-Authored-By: Free Models Router <noreply@anthropic.com>\n",
+        "indented.md": "1. Cases:\n\n   ```python\n   "
+                       "Co-Authored-By: Free Models Router <noreply@anthropic.com>\n   "
+                       + SESSION + "\n   ```\n",
+        "tilde.md": "Body.\n\n~~~\nCo-Authored-By: Free Models Router "
+                    "<noreply@anthropic.com>\n~~~\n",
         "sub/msg.txt": f"subject\n\nbody\n\n{SESSION}\n",
     }
     failures = 0
