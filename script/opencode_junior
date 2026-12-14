@@ -34,12 +34,12 @@ LINE, `Agent: <junior uuid> · Parent: <parent uuid or none>`, then the owner no
 (script/opencode_junior): your own owner string is opencode@<host>/<junior uuid>. ...` (see
 `owner_note`), then the trailer note, `Launcher note (script/opencode_junior): sign every commit
 with exactly this trailer, as its last line: <trailer>. ...` (see `trailer_note`), whose trailer is
-the row of `TRAILERS` for the model it runs (`--model`, else the default). A model with no row is
+the row of `TRAILERS` for the model it runs (`--model`, else the default), then a blank line and
+the brief, so the junior knows its ID, its owner string and its trailer. A model with no row is
 refused before anything is minted or run (nifeos/agent_workflow#92: the launcher supplies a
-model's whole trailer, and no model fills in a template), then a blank line and the brief, so the
-junior knows its ID, its owner string and its trailer. A brief whose first line is already an
-Agent line is refused: the launcher alone writes it. The title
-defaults to `junior <basename of worktree>`; with a title, opencode calls no title model.
+model's whole trailer, and no model fills in a template). A brief whose first line is already an
+Agent line is refused: the launcher alone writes it. The title defaults to
+`junior <basename of worktree>`; with a title, opencode calls no title model.
 `--model` is passed only when given; the default is the agent's `model:`
 (`openrouter/deepseek/deepseek-v4.1-flash-1017`). It never passes `--auto`: the agent's
 permissions deny every tool they do not allow, so nothing asks.
@@ -152,12 +152,12 @@ configuration, `descendants` on a hand-written process table, the commands file,
 rows and the line that mint and start write and their refusals (with the agent ledger in a scratch
 directory), the trailer table and its notes, the parser's new forms, the outcome and the return
 brief, and three runs against `fake_opencode` (a timeout, a SIGTERM and an orphaned job) that must
-leave no grandchild alive (the
-SIGTERM run also holds its lock while it runs and lets it go when it ends), a foreground start and a
-foreground continue refused while another run holds the session's lock (one of opencode's own
-mixed-case ids among them), a foreground continue of a malformed id refused, and detached runs
-against `fake_opencode` (done, stopped, a SIGTERM, a dead launcher continued, and the refusals), and
-prints `opencode_junior selftest: <n> cases pass`. No network and no real opencode.
+leave no grandchild alive (the SIGTERM run also holds its lock while it runs and lets it go when it
+ends), a foreground start and a foreground continue refused while another run holds the session's
+lock (one of opencode's own mixed-case ids among them), a foreground continue of a malformed id
+refused, and detached runs against `fake_opencode` (done, stopped, a SIGTERM, a dead launcher
+continued, and the refusals), and prints `opencode_junior selftest: <n> cases pass`. No network
+and no real opencode.
 
 On Linux it also runs `reap_orphans` in process, where it must collect a finished child and leave a
 stand-in for opencode to report its own exit code, and runs `fake_opencode` with a command that
@@ -1471,7 +1471,8 @@ def selftest_detach(expect):
                 write_state(session_path(U, '.json'),
                             {'session': U, 'owner': 'opencode@h/' + U,
                              'worktree': os.path.realpath(tmp), 'branch': '',
-                             'pull_request': 'o/r#3', 'model': DEFAULT_MODEL, 'base': '', 'runs': 1,
+                             'pull_request': 'o/r#3', 'model': DEFAULT_MODEL, 'base': '',
+                             'runs': 1,
                              'status': 'running', 'launcher_pid': p.pid,
                              'started': '2026-12-13T00:00:00Z', 'ended': None, 'exit': None,
                              'summary': None})
@@ -1927,12 +1928,24 @@ def selftest_cases():
            'brief tells you to take a lane.')
     ROUTER_LINE = 'Co-Authored-By: OpenRouter Free Models Router <noreply@openrouter.ai>'
     DEFAULT_LINE = 'Co-Authored-By: DeepSeek V4.1 Flash <noreply@deepseek.com>'
-    expect('trailer of the default', raises(lambda: trailer(DEFAULT_MODEL)) or trailer(DEFAULT_MODEL), DEFAULT_LINE)
-    expect('trailer of the router', raises(lambda: trailer('openrouter/openrouter/free')) or trailer('openrouter/openrouter/free'), ROUTER_LINE)
-    expect('trailer of an unknown model', (raises(lambda: trailer('openrouter/x/unknown')) or '').startswith("no trailer for model 'openrouter/x/unknown'"), True)
-    expect('trailer note', trailer_note('T'), 'Launcher note (script/opencode_junior): sign every commit with exactly this trailer, as its last line: T. If your brief names another, stop and report the difference.')
-    expect('continue message of the router', raises(lambda: continue_message('openrouter/openrouter/free', 'm')) or continue_message('openrouter/openrouter/free', 'm'), trailer_note(ROUTER_LINE) + '\n\nm')
-    expect('continue message of an unknown model', (raises(lambda: continue_message('x/y', 'm')) or '').startswith('no trailer for model'), True)
+    expect('trailer of the default',
+           raises(lambda: trailer(DEFAULT_MODEL)) or trailer(DEFAULT_MODEL), DEFAULT_LINE)
+    expect('trailer of the router',
+           raises(lambda: trailer('openrouter/openrouter/free'))
+           or trailer('openrouter/openrouter/free'), ROUTER_LINE)
+    expect('trailer of an unknown model',
+           (raises(lambda: trailer('openrouter/x/unknown')) or '').startswith(
+               "no trailer for model 'openrouter/x/unknown'"), True)
+    expect('trailer note', trailer_note('T'),
+           'Launcher note (script/opencode_junior): sign every commit with exactly this trailer, '
+           'as its last line: T. If your brief names another, stop and report the difference.')
+    expect('continue message of the router',
+           raises(lambda: continue_message('openrouter/openrouter/free', 'm'))
+           or continue_message('openrouter/openrouter/free', 'm'),
+           trailer_note(ROUTER_LINE) + '\n\nm')
+    expect('continue message of an unknown model',
+           (raises(lambda: continue_message('x/y', 'm')) or '').startswith('no trailer for model'),
+           True)
 
     def start_with(brief_text, **fields):
         """run_start against a recording Popen: (the commands it ran, its refusal or None)."""
