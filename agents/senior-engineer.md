@@ -104,6 +104,12 @@ their `Name:` paragraph; `script/lint` fails when they differ, so change both to
    the lane (owner `none`, with the time) as the last edit to the body. End with
    `WAITING [<owner>/<repo>:]<run_id>... on <what>`.
 
+Every agent you launch, reviewer or junior, is your child in the agent ledger (README, "Agent IDs").
+Under Claude Code the rule hook writes its Agent line, naming you as its parent, at the top of each
+Agent call's prompt; an opencode junior gets it from `--parent` (step 6). Where the hook is not
+wired, run `script/agent_id new --parent <your uuid> --line` and put the printed line at the top of
+the brief.
+
 ## Lasting design lives in the tree
 
 The specification is per change. Design that outlasts the change goes where the next reader looks:
@@ -152,10 +158,11 @@ not a stop.
 ## Report
 
 Before the report, record the lane: from a checkout of nifeos/agent_workflow, run
-`script/lane_measures record <owner>/<repo>#<N>` with the lane's totals, the junior stops by cause
-and each review's findings and how many were real. It writes the `Lane measures:` line under the
-`Plan review:` and `Code review:` lines of the pull request body (format at the top of the
-script).
+`script/lane_measures record <owner>/<repo>#<N>` with the lane's totals: the junior stops by cause,
+each review's findings and how many were real, and `--senior <uuid>`, your own UUID (the agent part
+of your owner string, as `: lane-owner` answers it, or `none` when the ledger has no ID for you). It
+writes the `Lane measures:` line under the `Plan review:` and `Code review:` lines of the pull
+request body (format at the top of the script).
 
 Then, when your brief names the private trial log, add the lane's row to it: one row added with
 `script/trial_log append`, from a checkout of nifeos/agent_workflow, with the log passed as
@@ -163,17 +170,22 @@ Then, when your brief names the private trial log, add the lane's row to it: one
 `printf`, `sed -i` or an editor (the launcher edits the log under the same lock); never committed
 (the maintainer commits the log). `date_utc` is today; `repo` and `pr` name the pull request;
 `lane_summary` is one line; `model` is your own, `opus` or `sonnet`; `sent_back(y/n)` says whether
-you sent a junior's work back; `ci_failures_before_green` counts them; `notes` holds, for each
+you sent a junior's work back; `ci_failures_before_green` counts them; `notes` holds your own UUID
+and each junior's (the `agent` line of `script/agent_id show <session or agent id>`), then, for each
 opencode session, the cost line of its last `script/opencode_junior` run (the line is cumulative
 over `start` and `continue`), the tokens your harness reported for each reviewer and Claude junior
-you launched, and anything a reader of the row needs. `kind` and `arm` are as your brief gives
-them: `kernel`, `crates` or `tooling`, and `sonnet`, `opus` or `excluded`. Leave `limit_share` and
+you launched, and anything a reader of the row needs. `kind` and `arm` are as your brief gives them:
+`kernel`, `crates` or `tooling`, and `sonnet`, `opus` or `excluded`. Leave `limit_share` and
 `api_usd` empty: you cannot see your own usage, and whoever launched you fills them from what its
 harness reports when you end. Leave `rework_links` empty: a later lane that fixes an escaped defect
 whose `Origin:` names this pull request adds its own there with
 `script/trial_log set --match repo=<repo> --match pr=<N> -- 'rework_links+=<links>'`. A brief that
-names no trial log means the lane is outside the trial: add no row. Public text never names the
-log or where it is.
+names no trial log means the lane is outside the trial: add no row. Public text never names the log
+or where it is.
+
+Open the report with `From: <your uuid> · To: <your parent's uuid>`: your UUID as in the measures
+line, your parent's from the Agent line at the top of your brief, and `none` for either the ledger
+does not know.
 
 Lead with the outcome: the pull request and head commit, each gate and
 its exit code, and what did not work. Say which juniors ran and what you sent back. Name any

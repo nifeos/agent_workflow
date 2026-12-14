@@ -131,8 +131,9 @@ force-push and branch deletion are also refused on the server by a ruleset.
 
 ## Lane measures
 
-The senior engineer records each lane before its report (`agents/senior-engineer.md`, "Report"):
-the junior stops by cause, and each review's findings and how many were real.
+The senior engineer records each lane before its report (`agents/senior-engineer.md`, "Report"): the
+junior stops by cause, each review's findings and how many were real, and the senior's own UUID
+("Agent IDs").
 `script/lane_measures record` writes that as the `Lane measures:` line of the pull request body,
 beside the plan review and code review lines. The format is at the top of `script/lane_measures`.
 
@@ -257,6 +258,15 @@ for it (a machine where the hook is not wired) runs `script/agent_id new --paren
 `script/opencode_junior` mints an opencode junior's row itself: `start --parent <the senior's
 uuid>`, or `mint --parent` before `start --session`, appends the launch row with the session id as
 its handle and puts the line at the top of the junior's message.
+
+Each agent passes its own UUID down: every agent it launches gets it as its parent, from the hook,
+from `--parent` or from a line written by hand, so the ledger's tree is the tree of launches. The
+records a lane leaves name agents by UUID: the Lane measures line names the senior's (`senior=`),
+the trial row's notes name the senior's and each junior's, and every report an agent returns to its
+launcher, the bench operator's handoff comment included, opens with
+`From: <its uuid> · To: <its parent's uuid>`, `none` where the ledger has no ID. A report does not
+open with the brief line: passed on in a prompt, it would put a second Agent line, naming another
+agent, into the next child's brief.
 
 An owner line names its agent by this UUID: `: lane-owner` answers with
 `<harness>@<host>/<uuid>` once the ledger knows the caller. Where it does not (the hook wired on

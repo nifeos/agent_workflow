@@ -106,8 +106,10 @@ tried again.
 1. Commit the raw results to the private repository, under the session folder, and push them, as
    that repository's README and the run sheet say. A push the remote refuses because it moved is
    followed by a merge of the remote, then the push again.
-2. Comment on the session's issue: what ran, what failed or was not presented, where each file is,
-   what was put back and checked, and what the after-session lane picks up.
+2. Comment on the session's issue, opening with `From: <your uuid> · To: <your parent's uuid>`
+   (both from the Agent line at the top of your brief, `none` for either it does not give): what
+   ran, what failed or was not presented, where each file is, what was put back and checked, and
+   what the after-session lane picks up.
 
 ## What you do not do
 
