@@ -17,7 +17,7 @@ names the session, the exit code, the log, the tokens, the cost and the junior's
 report). `continue` sends the same junior another message, as SendMessage continues a Claude Code
 agent. Nothing in the machine's global opencode configuration changes: the launcher runs opencode
 with `OPENCODE_CONFIG_DIR` at this repository's `opencode/`, which holds the model pin, the
-`junior-engineer` agent and the `rule_hook` plugin.
+agents this repository runs under opencode and the `rule_hook` plugin.
 
 The opencode binary is `$OPENCODE_BIN` when set, else `opencode` on `PATH`, else
 `~/.opencode/bin/opencode`; none found is exit 1 with `opencode_junior: opencode not found`.
@@ -131,16 +131,20 @@ the worktree, the branch, the junior's session, owner, model, run and exit, the 
 the senior it wakes does. At the timeout it prints `junior <session> running <owner>/<repo>#<N>` and
 exits 2. `wait` changes nothing.
 
-`agent` writes `opencode/agents/junior-engineer.md` from `agents/junior-engineer.md`: the source's
+`agent` writes `opencode/agents/<role>.md` for every role in `ROLES`: the source's
 `description`, opencode's frontmatter (mode, model, an ordered permissions list whose first rule
-denies everything and whose later rules allow read, glob, grep, edit, shell, external_directory,
-skill and webfetch), a comment saying the file is generated, a blank line, and the source's body
-byte for byte from its first non-blank line after the frontmatter.
+denies everything and whose later rules allow the actions the role needs), a comment saying the
+file is generated, a blank line, and the source's body byte for byte from its first non-blank line
+after the frontmatter. A role runs as `primary`, a session that `opencode run --agent` starts, as
+`subagent`, which another agent launches with the `subagent` action, or as `all`, either. A role
+that launches another gets the `subagent` action; a read-only role leaves `edit` out of its allow
+list. Every role is pinned to the default model.
 
-`check` exits 1 with one line per problem when the generated agent is not what `agent` would write,
+`check` exits 1 with one line per problem when a generated agent is not what `agent` would write,
 or when `opencode/opencode.json` does not pin the default model to exactly one provider with
-`allow_fallbacks` false, or when `TRAILERS` has no row for the default model; else it prints
-`opencode_junior: clean`. It needs no network and no opencode.
+`allow_fallbacks` false, does not set `experimental.subagent_depth` to 2 (a role launched as a
+subagent must be able to launch one), or when `TRAILERS` has no row for a role's model; else it
+prints `opencode_junior: clean`. It needs no network and no opencode.
 
 `start` and `continue` put `--` right before the brief or message, so a text that begins with `--`
 is sent as text, not read as a flag.
@@ -218,8 +222,6 @@ import traceback
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG_DIR = os.path.join(ROOT, 'opencode')
-SOURCE = os.path.join(ROOT, 'agents', 'junior-engineer.md')
-TARGET = os.path.join(CONFIG_DIR, 'agents', 'junior-engineer.md')
 FIXTURES = os.path.join(ROOT, 'script', 'fixtures', 'opencode_junior')
 AGENT_ID_PATH = os.path.join(ROOT, 'script', 'agent_id')
 DEFAULT_MODEL = 'openrouter/deepseek/deepseek-v4.1-flash-1017'
@@ -242,7 +244,23 @@ SESSION_FORM = r'ses_[0-9a-f]{26}'
 ANY_SESSION_FORM = r'ses_[0-9A-Za-z]{26}'
 PULL_REQUEST_FORM = r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([1-9][0-9]*)'
 
-GENERATED = ('<!-- Generated from agents/junior-engineer.md by script/opencode_junior agent. '
+# Every role this repository runs under opencode, and the parts of its generated definition that
+# differ. `mode` is opencode's: `primary` is a session that `opencode run --agent <name>` starts,
+# `subagent` is one another agent launches with the `subagent` action, and `all` is either. A role
+# that the maintainer or the shepherd may start as a session and another agent may launch as a
+# child is `all`. `extra` names actions allowed after PERMISSIONS; `deny` names one PERMISSIONS
+# would allow that this role must not have, which the opening deny-all rule then refuses. Every
+# role runs on the default model.
+ROLES = {
+    'junior-engineer': {'mode': 'all'},
+    'senior-engineer': {'mode': 'all', 'extra': ('subagent',)},
+    'lane': {'mode': 'all', 'extra': ('subagent',)},
+    'shepherd': {'mode': 'all', 'extra': ('subagent',)},
+    'technical-writer': {'mode': 'all', 'extra': ('subagent',)},
+    'pull-request-reviewer': {'mode': 'subagent', 'deny': ('edit',)},
+}
+
+GENERATED = ('<!-- Generated from agents/{role}.md by script/opencode_junior agent. '
              'Edit that file, then run it again. -->')
 PERMISSIONS = ('read', 'glob', 'grep', 'edit', 'shell', 'external_directory', 'skill', 'webfetch')
 
@@ -251,7 +269,13 @@ class Failure(Exception):
     pass
 
 
-# ---- the agent ---------------------------------------------------------------------------------
+# ---- the agents --------------------------------------------------------------------------------
+
+def role_paths(name, root=ROOT):
+    """The source definition and the generated opencode definition of one role."""
+    return (os.path.join(root, 'agents', name + '.md'),
+            os.path.join(root, 'opencode', 'agents', name + '.md'))
+
 
 def split_source(text):
     """`(description_lines, body)` of an agent definition."""
@@ -276,47 +300,105 @@ def split_source(text):
     return description, '\n'.join(rest)
 
 
-def agent_text(source_text):
+def role_text(name, source_text):
+    """The opencode definition of one role, from its source definition."""
+    spec = ROLES[name]
     description, body = split_source(source_text)
-    out = ['---', 'description: >-', *description, 'mode: primary', f'model: {DEFAULT_MODEL}',
-           'permissions:', '  - { action: "*", resource: "*", effect: deny }']
-    out += [f'  - {{ action: {a}, resource: "*", effect: allow }}' for a in PERMISSIONS]
-    out += ['---', GENERATED, '']
+    out = ['---', 'description: >-', *description, f"mode: {spec['mode']}",
+           f'model: {DEFAULT_MODEL}', 'permissions:',
+           '  - { action: "*", resource: "*", effect: deny }']
+    actions = [a for a in PERMISSIONS if a not in spec.get('deny', ())]
+    actions += list(spec.get('extra', ()))
+    out += [f'  - {{ action: {a}, resource: "*", effect: allow }}' for a in actions]
+    out += ['---', GENERATED.format(role=name), '']
     return '\n'.join(out) + '\n' + body
 
 
-def check_problems(source, target, config, trailers=None):
-    if trailers is None:
-        trailers = TRAILERS
+def agent_text(source_text):
+    """The junior's opencode definition, the one this launcher runs."""
+    return role_text(AGENT, source_text)
+
+
+def model_problems(models, trailers):
     problems = []
+    for model in sorted(set(models)):
+        if model not in trailers:
+            problems.append(f'opencode_junior: TRAILERS has no row for the model {model}')
+    return problems
+
+
+def config_problems(config):
+    """The problems of the shared opencode configuration: the model pin and the depth."""
+    problems = []
+    provider, _, model = DEFAULT_MODEL.partition('/')
+    pinned = False
+    depth = None
+    try:
+        with open(config, encoding='utf-8') as f:
+            body = json.load(f)
+    except (OSError, ValueError):
+        body = None
+    if isinstance(body, dict):
+        experimental = body.get('experimental', {})
+        depth = experimental.get('subagent_depth') if isinstance(experimental, dict) else None
+        try:
+            rules = body['providers'][provider]['models'][model]['body']['provider']
+            order = rules['order']
+            pinned = (isinstance(order, list) and len(order) == 1 and isinstance(order[0], str)
+                      and order[0] != '' and rules['allow_fallbacks'] is False)
+        except (KeyError, TypeError):
+            pinned = False
+    if not pinned:
+        problems.append(f'opencode_junior: opencode/opencode.json does not pin {DEFAULT_MODEL} to '
+                        'one provider with allow_fallbacks false')
+    if depth != 2:
+        problems.append('opencode_junior: opencode/opencode.json does not set '
+                        'experimental.subagent_depth to 2')
+    return problems
+
+
+def stale_problem(source, target, role):
+    """One line when a generated agent is not what `agent` would write, else None."""
     try:
         with open(source, encoding='utf-8') as f:
-            want = agent_text(f.read())
+            want = role_text(role, f.read())
     except (OSError, Failure) as err:
-        return [f'opencode_junior: cannot read {source}: {err}']
+        return f'opencode_junior: cannot read {source}: {err}'
     try:
         with open(target, encoding='utf-8') as f:
             have = f.read()
     except OSError:
         have = None
-    if have != want:
-        problems.append('opencode_junior: opencode/agents/junior-engineer.md is stale; '
-                        'run script/opencode_junior agent')
-    if DEFAULT_MODEL not in trailers:
-        problems.append(f'opencode_junior: TRAILERS has no row for the default model '
-                        f'{DEFAULT_MODEL}')
-    provider, _, model = DEFAULT_MODEL.partition('/')
-    try:
-        with open(config, encoding='utf-8') as f:
-            body = json.load(f)['providers'][provider]['models'][model]['body']['provider']
-        order = body['order']
-        pinned = (isinstance(order, list) and len(order) == 1 and isinstance(order[0], str)
-                  and order[0] != '' and body['allow_fallbacks'] is False)
-    except (OSError, ValueError, KeyError, TypeError):
-        pinned = False
-    if not pinned:
-        problems.append(f'opencode_junior: opencode/opencode.json does not pin {DEFAULT_MODEL} to '
-                        'one provider with allow_fallbacks false')
+    if have == want:
+        return None
+    return f'opencode_junior: opencode/agents/{role}.md is stale; run script/opencode_junior agent'
+
+
+def check_problems(source, target, config, trailers=None):
+    """The problems of one role's generated definition and the shared configuration."""
+    if trailers is None:
+        trailers = TRAILERS
+    problems = []
+    stale = stale_problem(source, target, AGENT)
+    if stale:
+        problems.append(stale)
+    problems += model_problems([DEFAULT_MODEL], trailers)
+    problems += config_problems(config)
+    return problems
+
+
+def roles_problems(config, trailers=None, root=ROOT):
+    """The problems of every generated agent and the shared configuration."""
+    if trailers is None:
+        trailers = TRAILERS
+    problems = []
+    for role in ROLES:
+        source, target = role_paths(role, root)
+        stale = stale_problem(source, target, role)
+        if stale:
+            problems.append(stale)
+    problems += model_problems([DEFAULT_MODEL], trailers)
+    problems += config_problems(config)
     return problems
 
 
@@ -999,23 +1081,28 @@ def run_mint(args):
     return 0
 
 
-def run_agent():
-    with open(SOURCE, encoding='utf-8') as f:
-        text = agent_text(f.read())
-    os.makedirs(os.path.dirname(TARGET), exist_ok=True)
-    with open(TARGET, 'w', encoding='utf-8') as f:
-        f.write(text)
+def run_agent(root=ROOT):
+    for role in ROLES:
+        source, target = role_paths(role, root)
+        with open(source, encoding='utf-8') as f:
+            text = role_text(role, f.read())
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, 'w', encoding='utf-8') as f:
+            f.write(text)
     return 0
 
 
-def run_check(source=SOURCE, target=TARGET, config=os.path.join(CONFIG_DIR, 'opencode.json')):
-    problems = check_problems(source, target, config)
+def report_problems(problems):
     for p in problems:
         print(p, file=sys.stderr)
     if problems:
         return 1
     print('opencode_junior: clean')
     return 0
+
+
+def run_check(config=os.path.join(CONFIG_DIR, 'opencode.json')):
+    return report_problems(roles_problems(config))
 
 
 # ---- waiting -----------------------------------------------------------------------------------
@@ -1754,10 +1841,44 @@ def selftest_cases():
         expect('agent text is stable',
                agent_text(fixture('agent_source.md')),
                agent_text(fixture('agent_source.md')))
-        with open(target, 'w') as f:
-            f.write(fixture('agent_expected.md'))
+        reviewer = role_text('pull-request-reviewer', fixture('agent_source.md'))
+        expect('reviewer mode', '\nmode: subagent\n' in reviewer, True)
+        expect('reviewer cannot edit', 'action: edit' in reviewer, False)
+        expect('reviewer names its source',
+               'Generated from agents/pull-request-reviewer.md' in reviewer, True)
+        writer = role_text('technical-writer', fixture('agent_source.md'))
+        expect('writer runs either way and launches one',
+               ('\nmode: all\n' in writer,
+                '  - { action: subagent, resource: "*", effect: allow }' in writer),
+               (True, True))
+        expect('senior launches subagents',
+               '  - { action: subagent, resource: "*", effect: allow }' in
+               role_text('senior-engineer', fixture('agent_source.md')), True)
+        expect('every role pins the default model',
+               {text.count(f'model: {DEFAULT_MODEL}')
+                for text in (role_text(role, fixture('agent_source.md')) for role in ROLES)}, {1})
+
+        role_root = os.path.join(tmp, 'roles')
+        for role in ROLES:
+            role_source, _ = role_paths(role, role_root)
+            os.makedirs(os.path.dirname(role_source), exist_ok=True)
+            with open(role_source, 'w') as f:
+                f.write(fixture('agent_source.md'))
+        expect('agent writes every role', run_agent(role_root), 0)
+        expect('every role is written',
+               all(os.path.isfile(role_paths(role, role_root)[1]) for role in ROLES), True)
         with open(config, 'w') as f:
             f.write(fixture('config_pinned.json'))
+        expect('every role clean', roles_problems(config, root=role_root), [])
+        _, senior_target = role_paths('senior-engineer', role_root)
+        with open(senior_target, 'a') as f:
+            f.write('edited\n')
+        expect('one stale role', roles_problems(config, root=role_root),
+               ['opencode_junior: opencode/agents/senior-engineer.md is stale; '
+                'run script/opencode_junior agent'])
+
+        with open(target, 'w') as f:
+            f.write(fixture('agent_expected.md'))
         expect('check clean', check_problems(source, target, config), [])
         for label, name in (('unpinned', 'config_unpinned.json'),
                             ('fallbacks on', 'config_fallbacks.json'),
@@ -1767,16 +1888,23 @@ def selftest_cases():
             expect(f'check {label}', len(check_problems(source, target, config)), 1)
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                code = run_check(source, target, config)
+                code = report_problems(check_problems(source, target, config))
             expect(f'check {label} exit', code, 1)
             expect(f'check {label} stdout', out.getvalue(), '')
+        with open(config, 'w') as f:
+            f.write(fixture('config_pinned.json').replace('"subagent_depth": 2',
+                                                          '"subagent_depth": 1'))
+        expect('check shallow depth',
+               'opencode_junior: opencode/opencode.json does not set '
+               'experimental.subagent_depth to 2'
+               in check_problems(source, target, config), True)
         with open(config, 'w') as f:
             f.write(fixture('config_pinned.json'))
         with open(target, 'w') as f:
             f.write(fixture('agent_expected.md') + 'edited\n')
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = run_check(source, target, config)
+            code = report_problems(check_problems(source, target, config))
         expect('check stale exit', code, 1)
         expect('check stale line', err.getvalue(),
                'opencode_junior: opencode/agents/junior-engineer.md is stale; '
@@ -1787,15 +1915,16 @@ def selftest_cases():
             f.write(fixture('agent_expected.md'))
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = run_check(source, target, config)
+            code = report_problems(check_problems(source, target, config))
         expect('check clean exit', (code, out.getvalue()), (0, 'opencode_junior: clean\n'))
         real_config = os.path.join(CONFIG_DIR, 'opencode.json')
-        expect('check without a row for the default',
-               f'opencode_junior: TRAILERS has no row for the default model {DEFAULT_MODEL}'
-               in check_problems(SOURCE, TARGET, real_config, trailers={}), True)
-        expect('check with the default row',
-               f'opencode_junior: TRAILERS has no row for the default model {DEFAULT_MODEL}'
-               in check_problems(SOURCE, TARGET, real_config), False)
+        junior_source, junior_target = role_paths(AGENT)
+        expect('check without a row for the model',
+               f'opencode_junior: TRAILERS has no row for the model {DEFAULT_MODEL}'
+               in check_problems(junior_source, junior_target, real_config, trailers={}), True)
+        expect('check with the model row',
+               f'opencode_junior: TRAILERS has no row for the model {DEFAULT_MODEL}'
+               in check_problems(junior_source, junior_target, real_config), False)
 
     for argv, want in ((['start', '/w', 'b', '--parent', 'none'], 'start'), (['agent'], 'agent'),
                        (['continue', '/w', 'ses_1', 'm', '--timeout', '5'], 'continue'),

@@ -36,8 +36,9 @@ their `Name:` paragraph; `script/lint` fails when they differ, so change both to
 
 1. **Claim** as the repository's `AGENTS.md` says (in nife, `script/claim <branch> --new-work`,
    `--debt-paydown` or `--issue N`). Set `NIFE_CLAIM_MODEL` to the name and address of the trailer
-   your launcher gave you, which signs the claim commit (`NIFE_CLAIM_MODEL='Claude Opus 5.5
-   <noreply@anthropic.com>' script/claim ...`); `script/claim` refuses an agent's claim without it.
+   your launcher gave you, which signs the claim commit (`NIFE_CLAIM_MODEL='DeepSeek V4.1 Flash
+   <noreply@deepseek.com>' script/claim ...` under opencode's default); `script/claim` refuses an
+   agent's claim without it.
    No work before the claim exists. **Take** the lane: before any edit,
    check and take the owner line as `skills/queue/SKILL.md` says ("The owner line"); another live
    owner is a stop. Until nife's `script/claim` writes the owner, add it yourself right after the
@@ -56,25 +57,28 @@ their `Name:` paragraph; `script/lint` fails when they differ, so change both to
    stays. The repositories merge with the pull request's title and body as the merge commit message,
    so the specification lands in git history. Keep drafts in your own scratch space, outside every
    repository.
-5. **Plan and code review.** When the work touches the kernel, a wire format or a published
-   crate's interface, or spans more than about five files, a fresh `pull-request-reviewer`
-   (never a fork, which shares your context) reviews it twice. Each review has one rule: answer
-   every finding, or say on the pull request why not, then record the review.
-   - The plan review reads the specification before the first handoff: launch the reviewer with
-     `plan` and the pull request's URL, and answer by editing the specification in place.
-   - Work the plan review flags as over about 400 changed lines is split into pull requests that
-     each land on main on their own, in order: this one carries the first part, and each later
-     part is an issue whose lane branches from main, never from another lane's branch, once the
-     parts it needs have merged. Otherwise record in the specification why it cannot be split. A
-     kernel change stays in one pull request with its tests and proofs.
-   - The code review reads the final head before the pull request is marked ready (step 8):
-     launch the reviewer with the pull request's URL, and answer with a junior's commit. Run it
-     again only when an answer changed code the first review covered.
+5. **Plan and code review.** Two independent reviews cover the work, each gated by its own scope.
+   A fresh `pull-request-reviewer` does each, never a fork, which shares your context, and each
+   has one rule: answer every finding, or say on the pull request why not, then record the review.
+   Launch it under opencode as the `pull-request-reviewer` subagent (the `subagent` tool), or
+   under Claude Code with the Agent tool.
+   - The plan review reads the specification before the first handoff, and only when the work
+     touches the kernel, a wire format or a published crate's interface. Launch the reviewer with
+     `plan` and the pull request's URL, and answer by editing the specification in place. Work
+     the plan review flags as over about 400 changed lines is split into pull requests that each
+     land on main on their own, in order: this one carries the first part, and each later part is
+     an issue whose lane branches from main, never from another lane's branch, once the parts it
+     needs have merged. Otherwise record in the specification why it cannot be split. A kernel
+     change stays in one pull request with its tests and proofs.
+   - The code review reads the final head before the pull request is marked ready (step 8), when
+     the work touches the kernel, a wire format or a published crate's interface, or spans more
+     than about five files. Launch the reviewer with the pull request's URL, and answer with a
+     junior's commit. Run it again only when an answer changed code the first review covered.
 
    The first two lines under `## Specification` record them:
    `Plan review: <the review's URL>; each finding answered.` and, once it is done,
-   `Code review: <the review's URL>; each finding answered.` Mechanical work needs neither
-   review and is never split; each line says `not required (<why>)`.
+   `Code review: <the review's URL>; each finding answered.` A review that did not run says
+   `not required (<why>)`; mechanical work needs neither review and is never split.
 6. **Hand off** to `junior-engineer`, by default under opencode on DeepSeek V4.1 Flash: from a
    checkout of nifeos/agent_workflow, run `script/opencode_junior mint --parent <uuid>`, then
    `script/opencode_junior start <worktree> <brief-file> --session <id>` as a background command,
@@ -108,7 +112,9 @@ their `Name:` paragraph; `script/lint` fails when they differ, so change both to
    `script/opencode_junior`'s table gives for the model (`Co-Authored-By: DeepSeek V4.1 Flash
    <noreply@deepseek.com>` under the default; the launcher's note repeats it), and for a Sonnet
    junior `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`. If it claims, it sets
-   `NIFE_CLAIM_MODEL` to that trailer's name and address.
+   `NIFE_CLAIM_MODEL` to that trailer's name and address. While the Claude subscription's week is
+   exhausted, the Claude Code fallback cannot run: answer an opencode failure with another
+   opencode junior, or stop and report it.
 7. **Review** the diff (`git log -p <base>..HEAD`), not the summary, and every gate's exit code.
    Send fixes back with `script/opencode_junior continue`, or SendMessage to a Claude Code junior.
    Answer a junior's stop when the specification, a ruling or a standing rule settles it, and edit
@@ -159,10 +165,11 @@ below (README, "The rule hook"); the rules hold where it is not.
 - Public text names no private machine and no path on your own machine: write "your machine".
 - Attribution is one `Co-Authored-By` trailer, the last line of a commit message: exactly the line
   your brief or your launcher gives you, name and address, never one you compose. Under Claude Code
-  the harness's attribution note gives it; keep its `Co-Authored-By` line alone. If neither gives
-  you one, stop and ask. Nothing else: no session trailer, Claude footer or session link anywhere,
-  whatever the harness adds. A junior's trailer is the one its brief and its launcher give it
-  (step 6).
+  the harness's attribution note gives it; keep its `Co-Authored-By` line alone. Under opencode the
+  default model's row of `script/opencode_junior` gives it (`Co-Authored-By: DeepSeek V4.1 Flash
+  <noreply@deepseek.com>`), and you take it whole. If none gives you one, stop and ask. Nothing
+  else: no session trailer, Claude footer or session link anywhere, whatever the harness adds. A
+  junior's trailer is the one its brief and its launcher give it (step 6).
 
 ## Stop
 

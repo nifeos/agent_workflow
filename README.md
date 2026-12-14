@@ -13,7 +13,8 @@ on those repositories is split between agents reads them as the job descriptions
   limits, its report and the skills it loads.
 - `skills/<name>/SKILL.md`: procedures that more than one role follows.
 - `script/`: the checks this repository runs on itself, and the scripts the agents run.
-- `opencode/`: the opencode configuration a junior engineer runs under (`script/opencode_junior`).
+- `opencode/`: the opencode configuration and the generated definitions every role runs under
+  during quota mode (`script/opencode_junior`).
 
 The rules every text follows (spelling, contractions, citations, how a decision is recorded) are
 not here. They live in the nifeos design record, in
@@ -29,8 +30,8 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/hooks/refuse-rule-breaks --selftest`, `script/lane_measures --selftest`,
 `script/starting_context --selftest`, `script/opencode_junior --selftest`,
 `script/opencode_junior check`, `script/agent_id --selftest`, `script/senior_model --selftest`,
-`script/stale_lanes --selftest`, `script/trial_log --selftest`, `script/owner_state --selftest` and
-`script/dependency_verdict --selftest`.
+`script/stale_lanes --selftest`, `script/trial_log --selftest`, `script/owner_state --selftest`,
+`script/lane_tokens --selftest` and `script/dependency_verdict --selftest`.
 CI also runs `script/opencode_junior --selftest`, `script/trial_log --selftest` and
 `script/owner_state --selftest` on macOS, where a detached junior's double fork, `setsid` and lock
 must behave as on Linux, `fcntl.flock` must behave as it does there, and so must the `ps` output
@@ -149,6 +150,20 @@ author, so a lane whose body becomes its merge message is still counted.
 
 The cost is one GraphQL query per 25 pull requests, about 11 points each, and one search per day of
 the range.
+
+## Lane tokens
+
+`script/lane_tokens report` says what each layer spent in a window, from the harnesses' own records:
+design (`lane`, `senior-engineer`, `shepherd` and the top-level session), implementation
+(`junior-engineer`), review (`pull-request-reviewer` and `pr-reviewer`), and other. It reads
+`~/.claude/projects` for Claude Code and `$OPENCODE_DB` (by default
+`~/.local/share/opencode/opencode.db`) for opencode, both read-only, and prints the opencode rows
+apart because that provider bills them, not the Claude subscription's week.
+
+`--since` and `--until` take a date or an ISO time, default to the seven days ending now, and are
+inclusive. `input-eq` weights input 1, cache write 1.25, cache read 0.1 and output 5, so roles
+compare on price rather than token count; a share is of the Claude total alone. The attribution
+method and its BUGS are at the top of the script.
 
 ## The trial log
 

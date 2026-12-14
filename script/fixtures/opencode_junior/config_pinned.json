@@ -4,9 +4,19 @@
     "openrouter": {
       "models": {
         "deepseek/deepseek-v4.1-flash-1017": {
-          "body": { "provider": { "order": ["alibaba"], "allow_fallbacks": false } }
+          "body": {
+            "provider": {
+              "order": [
+                "alibaba"
+              ],
+              "allow_fallbacks": false
+            }
+          }
         }
       }
     }
+  },
+  "experimental": {
+    "subagent_depth": 2
   }
 }
