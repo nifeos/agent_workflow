@@ -58,7 +58,8 @@ BUGS.
 - The hook covers only a machine where it is wired, and an agent started before then reads
   `unknown`; an owner on another machine reads `unknown`.
 - A subagent interrupted by the user (Escape) gets no `SubagentStop` and reads `running` until a
-  later `Stop` of its session whose `background_tasks` names no running subagent.
+  later `Stop` of its session whose `background_tasks` names no running subagent started at or
+  before it.
 - The harness process is found as the hook's parent, or the parent of a shell that is its parent,
   which is how Claude Code 2.1 runs a hook and not a documented promise.
 - The events were measured under `claude -p`; an interactive session is taken to fire the same
@@ -69,9 +70,13 @@ BUGS.
   wall clock, so a clock step can make a living session read `ended`.
 - An opencode owner reads `unknown` from its `mint` until its run takes the lock, and has no age.
 - A `Stop` that comes without `background_tasks` (the task registry unreachable), or whose list
-  names a running subagent, reconciles nothing, since a foreground agent that a background agent
-  launched is not listed (measured); so a subagent that ended without an event of its own reads
-  `running` until a `Stop` whose list names no running subagent.
+  names a running subagent without a `running` record of the session, reconciles nothing; a `Stop`
+  whose list names running subagents demotes only records older than the oldest of them, since a
+  foreground agent that a background agent launched is not listed (measured); so a subagent that
+  ended without an event of its own reads `running` while a subagent started at or before it still
+  runs.
+- The bound compares wall-clock times written by the hook, so a clock step backwards can demote a
+  foreground agent that still runs, which then reads `idle` until its next event.
 - Nothing prunes the directory.
 
 Name: provisional, minted 2026-12-13 (UTC) by lane/owner-state (#77). The commands, the states, the
@@ -403,11 +408,31 @@ def _dispatch(event, directory, harness, now, session, name):
 
 
 def _reconcile(directory, session, now, tasks):
-    for task in tasks:
-        if (isinstance(task, dict) and task.get("type") == "subagent"
-                and task.get("status") == "running"):
+    """A foreground agent runs only inside its launcher's current turn, which began at or after the
+    launcher's `SubagentStart`, so an unlisted record older than every listed subagent cannot be a
+    foreground agent of one of them. A listed subagent without a `running` record of this session
+    gives no bound, so nothing is demoted.
+    """
+    listed = set()
+    for item in tasks:
+        if (isinstance(item, dict) and item.get("type") == "subagent"
+                and item.get("status") == "running"):
+            agent = _agent_part(item.get("id"))
+            if agent is None:
+                return
+            listed.add(agent)
+    earliest = None
+    for agent in listed:
+        record = read_record(record_path(directory, agent))
+        if (record is None or record.get("session") != session
+                or record.get("state") != "running"):
             return
-    for entry in os.listdir(directory):
+        when = parse_time(record.get("time"))
+        if when is None:
+            return
+        if earliest is None or when < earliest:
+            earliest = when
+    for entry in sorted(os.listdir(directory)):
         if not entry.endswith(".json"):
             continue
         other = read_record(os.path.join(directory, entry))
@@ -417,6 +442,12 @@ def _reconcile(directory, session, now, tasks):
             continue
         if other.get("state") != "running":
             continue
+        if other.get("agent") in listed:
+            continue
+        if earliest is not None:
+            when = parse_time(other.get("time"))
+            if when is None or not when < earliest:
+                continue
         other["state"] = "idle"
         other["time"] = now
         write_record(directory, other)
@@ -633,7 +664,7 @@ def selftest():
             fire({"hook_event_name": "SubagentStart", "session_id": "s2", "agent_id": "a4"})
             fire({"hook_event_name": "Stop", "session_id": "s1",
                   "background_tasks": [{"id": "a2", "type": "subagent", "status": "running"}]})
-            check("8 Stop reconciles other records",
+            check("8 a Stop keeps a record no older than a listed subagent",
                   tuple(state(hookdir, agent) for agent in ("a2", "a3", "a4", "session-s1")),
                   ("running", "running", "running", "idle"))
 
@@ -1019,6 +1050,38 @@ def selftest():
                 line, raised = None, type(exc).__name__
             check("66 a pid of the wrong type reads unknown",
                   (line, raised), (own("a1") + " unknown", None))
+
+            handle({"hook_event_name": "SubagentStart", "session_id": "s11", "agent_id": "l1"},
+                   hookdir, H, "2026-12-13T09:00:00Z")
+            handle({"hook_event_name": "SubagentStart", "session_id": "s11", "agent_id": "e1"},
+                   hookdir, H, "2026-12-13T09:10:00Z")
+            handle({"hook_event_name": "Interrupt", "session_id": "s11"},
+                   hookdir, H, "2026-12-13T09:15:00Z")
+            handle({"hook_event_name": "SubagentStart", "session_id": "s11", "agent_id": "l2"},
+                   hookdir, H, "2026-12-13T09:30:00Z")
+            handle({"hook_event_name": "SubagentStop", "session_id": "s11", "agent_id": "l1"},
+                   hookdir, H, "2026-12-13T09:31:00Z")
+            handle({"hook_event_name": "Stop", "session_id": "s11",
+                    "background_tasks": [{"id": "l2", "type": "subagent", "status": "running"}]},
+                   hookdir, H, "2026-12-13T09:40:00Z")
+            handle({"hook_event_name": "SubagentStart", "session_id": "s11", "agent_id": "f1"},
+                   hookdir, H, "2026-12-13T09:45:00Z")
+            handle({"hook_event_name": "Stop", "session_id": "s11",
+                    "background_tasks": [{"id": "l2", "type": "subagent", "status": "running"}]},
+                   hookdir, H, "2026-12-13T09:50:00Z")
+            check("67 a Stop demotes only records older than the listed subagents",
+                  tuple(state(hookdir, agent) for agent in
+                        ("l1", "e1", "l2", "f1", "session-s11")),
+                  ("idle", "idle", "running", "running", "idle"))
+
+            handle({"hook_event_name": "SubagentStart", "session_id": "s12", "agent_id": "r1"},
+                   hookdir, H, "2026-12-13T10:00:00Z")
+            handle({"hook_event_name": "Stop", "session_id": "s12",
+                    "background_tasks": [{"id": "r9", "type": "subagent", "status": "running"}]},
+                   hookdir, H, "2026-12-13T10:05:00Z")
+            check("68 a listed subagent without a record reconciles nothing",
+                  (state(hookdir, "r1"), state(hookdir, "session-s12")),
+                  ("running", "idle"))
     except Exception as error:
         failures.append(("selftest stopped early", None,
                          type(error).__name__ + ": " + str(error)))
