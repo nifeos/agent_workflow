@@ -3,7 +3,8 @@
 
     script/lane_measures summary [--since YYYY-MM-DD] [--until YYYY-MM-DD]
     script/lane_measures record <owner>/<repo>#<N> --junior-stops STOPS
-                         --plan-findings V --plan-real V --code-findings V --code-real V [--dry-run]
+                         --plan-findings V --plan-real V --code-findings V --code-real V
+                         --senior UUID [--dry-run]
     script/lane_measures check [FILE]
     script/lane_measures --selftest
 
@@ -33,7 +34,7 @@ Exit 0 on success. Exit 1 on bad usage or any failure, with one line per problem
 
 THE FORMAT. The measures are one line of the pull request body:
 
-    Lane measures: junior_stops=<none|cause,...> plan_findings=<v> plan_real=<v> code_findings=<v> code_real=<v>
+    Lane measures: junior_stops=<none|cause,...> plan_findings=<v> plan_real=<v> code_findings=<v> code_real=<v> senior=<agent>
 
 with the fields in this order, separated by single spaces.
 
@@ -41,6 +42,10 @@ with the fields in this order, separated by single spaces.
   `wrong-code`, `environment`, `other`. A cause may repeat; order is free.
 - `<v>` is a decimal integer `0` or more, or `-` when that review was not required. A review's
   `findings` and `real` are both `-` or both integers, and `real` is at most `findings`.
+- `<agent>` is the senior engineer's UUID in its machine's agent ledger (README, "Agent IDs"), a
+  lowercase UUIDv7, or `none` when the ledger has no ID for the senior. `record` always writes it,
+  from `--senior`. A line recorded before the field existed ends at `code_real`; it is still read,
+  with no senior.
 - A line may sit in a body without a `**Lane:**` line; the summary groups the pull request by its
   line all the same.
 - The values are totals over the pull request's whole life. A lane resumed after it recorded
@@ -85,6 +90,8 @@ import argparse
 import contextlib
 import datetime
 import difflib
+import importlib.machinery
+import importlib.util
 import io
 import json
 import os
@@ -103,9 +110,11 @@ ROWS = ('plan review', 'no plan review', 'lane, no measures', 'not a lane', 'all
 HEADER = ('group', 'merged', 'closed', 'pushes before green', 'failed runs', 'draft to merge',
           'follow-ups', 'reverts', 'junior stops', 'plan real/found', 'code real/found')
 MAX_DAYS = 31
+UUID_FORM = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}')
+AGENT_ID_PATH = os.path.join(ROOT, 'script', 'agent_id')
 
 MEASURES_LINE = re.compile(r'Lane measures: junior_stops=(\S+) plan_findings=(\S+) plan_real=(\S+) '
-                           r'code_findings=(\S+) code_real=(\S+)')
+                           r'code_findings=(\S+) code_real=(\S+)(?: senior=(\S+))?')
 
 SEARCH_QUERY = '''query($q:String!,$after:String){
  rateLimit{cost remaining}
@@ -134,8 +143,8 @@ def parse_measures(line):
     m = MEASURES_LINE.fullmatch(line)
     if not m:
         return None, ['the line is not `Lane measures: junior_stops=<stops> plan_findings=<v> '
-                      'plan_real=<v> code_findings=<v> code_real=<v>` in that order']
-    stops, *reviews = m.groups()
+                      'plan_real=<v> code_findings=<v> code_real=<v> senior=<agent>` in that order']
+    stops, *reviews, senior = m.groups()
     problems = []
     causes = [] if stops == 'none' else stops.split(',')
     for cause in causes:
@@ -151,11 +160,14 @@ def parse_measures(line):
             problems.append(f'{label}_real {real} exceeds {label}_findings {found}')
         values[label] = (None if found == '-' else int(found) if numbers[0] else None,
                          None if real == '-' else int(real) if numbers[1] else None)
+    if senior is not None and senior != 'none' and not UUID_FORM.fullmatch(senior):
+        problems.append(f'senior {senior!r} is neither a lowercase UUIDv7 nor none')
     if problems:
         return None, problems
     return {'stops': causes,
             'plan_findings': values['plan'][0], 'plan_real': values['plan'][1],
-            'code_findings': values['code'][0], 'code_real': values['code'][1]}, []
+            'code_findings': values['code'][0], 'code_real': values['code'][1],
+            'senior': senior}, []
 
 
 def texts_of(body):
@@ -197,9 +209,10 @@ def measures_of(body):
     return parse_measures(found[0])
 
 
-def build_line(stops, plan_findings, plan_real, code_findings, code_real):
+def build_line(stops, plan_findings, plan_real, code_findings, code_real, senior):
     return (f'{MEASURES_PREFIX}junior_stops={stops} plan_findings={plan_findings} '
-            f'plan_real={plan_real} code_findings={code_findings} code_real={code_real}')
+            f'plan_real={plan_real} code_findings={code_findings} code_real={code_real} '
+            f'senior={senior}')
 
 
 def place_measures(body, line):
@@ -428,6 +441,7 @@ def make_parser():
     record.add_argument('--plan-real', required=True)
     record.add_argument('--code-findings', required=True)
     record.add_argument('--code-real', required=True)
+    record.add_argument('--senior', required=True)
     record.add_argument('--dry-run', action='store_true')
     check = sub.add_parser('check', add_help=False)
     check.add_argument('file', nargs='?')
@@ -466,7 +480,7 @@ def run_record(args):
         raise Usage(f'{args.target!r} is not <owner>/<repo>#<N>')
     owner, name, number = target
     line = build_line(args.junior_stops, args.plan_findings, args.plan_real,
-                      args.code_findings, args.code_real)
+                      args.code_findings, args.code_real, args.senior)
     measures, problems = parse_measures(line)
     if problems:
         for p in problems:
@@ -525,8 +539,24 @@ def main(argv):
 
 # ---- the self-test ----------------------------------------------------------------------------
 
+SENIOR = '0190abcd-0000-7000-8000-00000000000f'
 EXAMPLE = ('Lane measures: junior_stops=specification-gap,environment plan_findings=3 '
-           'plan_real=2 code_findings=- code_real=-')
+           'plan_real=2 code_findings=- code_real=- senior=' + SENIOR)
+OLDER = EXAMPLE[:EXAMPLE.index(' senior=')]
+
+
+def agent_id_uuid_form():
+    """The UUID pattern of script/agent_id, without its anchors. No `__pycache__` is written."""
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader('agent_id', AGENT_ID_PATH)
+        spec = importlib.util.spec_from_loader('agent_id', loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
+    return module.UUID_FORM.pattern.lstrip('^').rstrip('$')
 
 
 def selftest():
@@ -551,13 +581,22 @@ def selftest():
         ('cause typo', ex.replace('environment', 'typo'), 1),
         ('plan_real before plan_findings',
          ex.replace('plan_findings=3 plan_real=2', 'plan_real=2 plan_findings=3'), 1),
+        ('an older line, with no senior', OLDER, 0),
+        ('senior=none', ex.replace(SENIOR, 'none'), 0),
+        ('senior not a UUIDv7', ex.replace(SENIOR, 'a1b2c3'), 1),
+        ('senior in uppercase', ex.replace(SENIOR, SENIOR.upper()), 1),
     ]
     for label, text, want in parse_cases:
         measures, problems = parse_measures(text)
         expect(f'parse_measures: {label}', len(problems), want)
         if want == 0:
             expect(f'parse_measures: {label} gives measures', measures is not None, True)
-    expect('build_line', build_line('specification-gap,environment', '3', '2', '-', '-'), EXAMPLE)
+    expect('parse_measures: the senior', (parse_measures(ex)[0] or {}).get('senior'), SENIOR)
+    expect('parse_measures: an older line has no senior',
+           (parse_measures(OLDER)[0] or {}).get('senior', 'unparsed'), None)
+    expect("the UUID form is agent_id's", UUID_FORM.pattern, agent_id_uuid_form())
+    expect('build_line', build_line('specification-gap,environment', '3', '2', '-', '-', SENIOR),
+           EXAMPLE)
 
     spec = '## Specification\n\n'
     of_cases = [
@@ -640,6 +679,19 @@ def selftest():
             else:
                 expect('check: no line on stderr', errors.getvalue(),
                        'lane_measures: no Lane measures line under ## Specification\n')
+    flags = ['--junior-stops', 'none', '--plan-findings', '-', '--plan-real', '-',
+             '--code-findings', '-', '--code-real', '-', '--dry-run']
+    for label, extra in (('record refuses no --senior', []),
+                         ('record refuses a senior that is not a UUID', ['--senior', 'x'])):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            code = main(['lane_measures', 'record', 'o/r#1'] + flags + extra)
+        expect(label, code, 1)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+        code = main(['lane_measures', 'record', 'o/r#1'] + flags + ['--senior', SENIOR])
+    expect('record --dry-run prints the line', (code, out.getvalue()),
+           (0, 'Lane measures: junior_stops=none plan_findings=- plan_real=- code_findings=- '
+               'code_real=- senior=' + SENIOR + '\n'))
     if failures:
         for f in failures:
             print(f'lane_measures selftest: {f}', file=sys.stderr)
