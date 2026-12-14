@@ -239,9 +239,6 @@ def measures_of_comment(comments, author):
     if not author:
         return None
     for comment in reversed(comments or []):
-        login = (comment.get('author') or {}).get('login')
-        if not login or login.lower() != author.lower():
-            continue
         measures, _ = measures_of(comment.get('body') or '')
         if measures is not None:
             return measures
