@@ -1,0 +1,1182 @@
+#!/usr/bin/env python3
+"""Say whether an owner is running, from hook records and the opencode lock.
+
+    script/owner_state hook
+    script/owner_state show <owner>...
+    script/owner_state --selftest
+
+`hook` is a Claude Code hook. Wired on SessionStart, UserPromptSubmit, Stop, StopFailure, Interrupt,
+SessionEnd, SubagentStart, SubagentStop and PostToolUse on TaskStop, it keeps one small record per
+agent and per top-level session in a machine-local directory. `show` reads those records, and the
+lock `script/opencode_junior` holds, and prints one line per owner: whether the agent an owner
+string names is `running`, `idle`, `ended` or `unknown`, with how long ago its record was written.
+The shepherd reads it to route a stalled lane (#71).
+
+TWO LAYERS. The supervised thing is a turn of an agent inside a harness process, so a record holds
+both. A turn is running from the hook events: `SubagentStart` (at launch and each time
+`SendMessage` resumes the agent) to `SubagentStop`, or to `PostToolUse` on `TaskStop`, since a
+stopped agent gets no `SubagentStop`; and for a top-level session from `UserPromptSubmit` to
+`Stop`, `StopFailure` (an API error) or `Interrupt` (the user), each of which a task notification
+turn fires too. The process is the `claude` process that holds the session, by its pid and its
+start time, because a pid alone is reused. An owner is running only when both say so.
+
+THE FILES. One JSON object per agent, named `<agent>.json`, under `$AGENT_WORKFLOW_OWNERS` when set,
+else `$XDG_STATE_HOME/agent_workflow/owners`, else `~/.local/state/agent_workflow/owners`. The
+directory is created 0700 and each record 0600. A record holds exactly these keys: owner, agent,
+session, state, time, pid, pid_start, pid_namespace and agent_type. It holds no prompt, brief or
+path, and never lives in a repository. The `agent` is a subagent's handle, or `session-<session_id>`
+for a top-level session. `owner` is `claude-code@<host>/<agent>`. `pid_namespace` is the hook's pid
+namespace, so a reader in another one reads `unknown`.
+
+WHAT SHOW SAYS. `show <owner>...` prints one line per argument:
+  - an owner whose host is not this machine, or whose form is not
+    `<claude-code|opencode>@<host>/<agent>`, is `unknown`;
+  - an owner that names a UUID (`script/agent_id`'s form) is found in the agent ledger and read as
+    its handle; `unknown` when the ledger does not resolve it to a handle under the owner's harness
+    on this machine;
+  - an opencode owner is `running` while its lock is held, `ended` when the lock file exists and is
+    free, and `unknown` when there is no lock file;
+  - a Claude Code owner is `unknown` with no record or no parseable time, or with no record of its
+    session; `ended` when its session's state is ended or its session's process is gone; `running`
+    when its record is running and its pid and start are its session's; otherwise `idle`.
+The line is `<owner> <state> <minutes>m since <time>`, the whole minutes from the record's time to
+now, rounded down and never below zero, and ` here` is added for `running` and `idle` when the
+session's process is one of the caller's own.
+
+THE PROCESSES. On Linux the start is field 22 of `/proc/<pid>/stat`, ticks since boot, which a clock
+step does not move; off Linux it is `ps -o lstart`. The harness process is the hook's parent, or the
+parent of a shell that is its parent, which is how Claude Code 2.1 runs a hook. `alive` returns
+True, False or None: None means it could not look (another pid namespace, no start time), and reads
+`unknown`, never `ended`.
+
+EXITS. `hook` prints nothing on stdout and always exits 0; a failure prints one line
+`owner_state [hook]: <type>: <message>` on stderr and exits 0. `show` exits 0, and 2 with no
+argument. `--selftest` exits 0 and prints `owner_state selftest: <n> cases pass`, or 1 with one
+line per failure on stderr.
+
+BUGS.
+- The hook covers only a machine where it is wired, and an agent started before then reads
+  `unknown`; an owner on another machine reads `unknown`.
+- A subagent interrupted by the user (Escape) gets no `SubagentStop` and reads `running` until a
+  later `Stop` of its session whose `background_tasks` names no running subagent started or resumed
+  at or before it.
+- The harness process is found as the hook's parent, or the parent of a shell that is its parent,
+  which is how Claude Code 2.1 runs a hook and not a documented promise.
+- The events were measured under `claude -p`; an interactive session is taken to fire the same
+  ones.
+- A reader in another pid namespace than the hook's reads `unknown`, and off Linux nothing checks
+  the namespace.
+- Off Linux the start is `ps -o lstart`, which has one-second resolution and is computed from the
+  wall clock, so a clock step can make a living session read `ended`.
+- An opencode owner reads `unknown` from its `mint` until its run takes the lock, and has no age.
+- A `Stop` that comes without `background_tasks` (the task registry unreachable), or whose list
+  names a running subagent without a `running` record of the session, reconciles nothing; a `Stop`
+  whose list names running subagents demotes only records older than the oldest of them, since a
+  foreground agent that a background agent launched is not listed (measured); so a subagent that
+  ended without an event of its own reads `running` while a subagent started at or before it still
+  runs.
+- The bound compares wall-clock times written by the hook, so a clock step backwards can demote a
+  foreground agent that still runs, which then reads `idle` until its next event.
+- Nothing prunes the directory.
+
+Name: provisional, minted 2026-12-13 (UTC) by lane/owner-state (#77). The commands, the states, the
+directory, AGENT_WORKFLOW_OWNERS and the record keys are provisional too.
+"""
+
+import argparse
+import datetime
+import fcntl
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shlex
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+
+OWNERS_ENV = "AGENT_WORKFLOW_OWNERS"
+AGENT_FORM = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+OPENCODE_FORM = re.compile(r"^ses_[0-9A-Za-z]{26}$")
+OWNER_FORM = re.compile(r"^(claude-code|opencode)@([^/\s]+)/(\S+)$")
+SHELLS = ("sh", "bash", "zsh", "dash")
+TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+LINUX = os.path.exists("/proc/self/stat")
+RECORD_KEYS = ("owner", "agent", "session", "state", "time", "pid", "pid_start",
+               "pid_namespace", "agent_type")
+EVENTS = ("SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "Interrupt", "SessionEnd",
+          "SubagentStart", "SubagentStop", "PostToolUse")
+UNRESOLVED = object()
+NOT_SET = object()
+
+
+def parse_time(text):
+    """The UTC datetime `text` names, in `2026-12-13T12:00:00Z` form, or None."""
+    try:
+        return datetime.datetime.strptime(text, TIME_FORMAT).replace(
+            tzinfo=datetime.timezone.utc)
+    except (ValueError, TypeError):
+        return None
+
+
+def load_script(name):
+    """`script/<name>` as a module, with no `__pycache__` left beside it."""
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), name)
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader(name, path)
+        spec = importlib.util.spec_from_loader(name, loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
+def owners_dir(env):
+    if env.get(OWNERS_ENV):
+        return env[OWNERS_ENV]
+    base = env.get("XDG_STATE_HOME")
+    if not base:
+        base = os.path.join(os.path.expanduser("~"), ".local", "state")
+    return os.path.join(base, "agent_workflow", "owners")
+
+
+def cache_dir(env):
+    base = env.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    return os.path.join(base, "agent_workflow", "opencode")
+
+
+def opencode_lock(agent, env):
+    return os.path.join(cache_dir(env), "sessions", agent + ".lock")
+
+
+def local_host():
+    return socket.gethostname().split(".")[0].lower()
+
+
+def blank_record():
+    return {key: None for key in RECORD_KEYS}
+
+
+def record_path(directory, agent):
+    return os.path.join(directory, agent + ".json")
+
+
+def write_record(directory, record):
+    path = record_path(directory, record["agent"])
+    tmp = path + ".tmp." + str(os.getpid())
+    data = (json.dumps(record, sort_keys=True) + "\n").encode("utf-8")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        while data:
+            written = os.write(fd, data)
+            data = data[written:]
+    finally:
+        os.close(fd)
+    os.replace(tmp, path)
+
+
+def read_record(path):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            value = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _stat_fields(pid):
+    with open("/proc/%d/stat" % pid, encoding="utf-8", errors="replace") as handle:
+        text = handle.read()
+    return text.rsplit(")", 1)[1].split()
+
+
+def _ps(args):
+    run = subprocess.run(["ps"] + args, stdin=subprocess.DEVNULL, capture_output=True,
+                         text=True, env=dict(os.environ, LC_ALL="C", TZ="UTC0"), timeout=10)
+    if run.returncode != 0 or not run.stdout.strip():
+        return None
+    return run.stdout
+
+
+def process_start(pid):
+    try:
+        if LINUX:
+            return _stat_fields(pid)[19]
+        out = _ps(["-o", "lstart=", "-p", str(pid)])
+        if out is None:
+            return None
+        return re.sub(r"\s+", " ", out).strip()
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
+
+
+def process_parent(pid):
+    try:
+        if LINUX:
+            return int(_stat_fields(pid)[1])
+        out = _ps(["-o", "ppid=", "-p", str(pid)])
+        if out is None:
+            return None
+        return int(out.strip())
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
+
+
+def process_name(pid):
+    try:
+        if LINUX:
+            with open("/proc/%d/comm" % pid, encoding="utf-8", errors="replace") as handle:
+                return handle.read().strip()
+        out = _ps(["-o", "comm=", "-p", str(pid)])
+        if out is None:
+            return None
+        return os.path.basename(out.strip()).lstrip("-")
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
+
+
+def pid_namespace():
+    try:
+        if LINUX:
+            return os.readlink("/proc/self/ns/pid")
+        return None
+    except OSError:
+        return None
+
+
+def harness_process():
+    pid = os.getppid()
+    if process_name(pid) in SHELLS:
+        parent = process_parent(pid)
+        if parent is not None:
+            pid = parent
+    return pid, process_start(pid)
+
+
+def alive(pid, start, namespace=None, read_start=process_start, here_namespace=None):
+    try:
+        if not isinstance(pid, int) or isinstance(pid, bool) or not isinstance(start, str):
+            return None
+        here = pid_namespace() if here_namespace is None else here_namespace
+        if namespace is not None and namespace != here:
+            return None
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            pass
+        except OverflowError:
+            return None
+        except OSError:
+            return None
+        now_start = read_start(pid)
+        if now_start is None:
+            return None
+        return now_start == start
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def callers():
+    found = set()
+    pid = os.getpid()
+    for _ in range(12):
+        found.add((pid, process_start(pid)))
+        parent = process_parent(pid)
+        if parent is None or parent <= 1:
+            break
+        pid = parent
+    return found
+
+
+def base_record(existing, agent, session, now):
+    record = blank_record() if existing is None else existing
+    record["owner"] = "claude-code@" + local_host() + "/" + agent
+    record["agent"] = agent
+    record["session"] = session
+    record["time"] = now
+    return record
+
+
+def set_harness(record, harness):
+    record["pid"] = harness[0]
+    record["pid_start"] = harness[1]
+    record["pid_namespace"] = pid_namespace()
+
+
+def _agent_part(value):
+    if isinstance(value, str) and AGENT_FORM.match(value):
+        return value
+    return None
+
+
+def handle(event, directory, harness, now):
+    if not isinstance(event, dict):
+        return
+    if event.get("harness", "claude-code") != "claude-code":
+        return
+    session = event.get("session_id")
+    if not isinstance(session, str) or not session:
+        return
+    name = event.get("hook_event_name")
+    if name not in EVENTS:
+        return
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    fd = os.open(os.path.join(directory, ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        _dispatch(event, directory, harness, now, session, name)
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+def _dispatch(event, directory, harness, now, session, name):
+    S = "session-" + session
+    if name == "SessionStart":
+        existing = read_record(record_path(directory, S))
+        record = base_record(existing, S, session, now)
+        if existing is None or event.get("source") in ("startup", "resume"):
+            record["state"] = "idle"
+        set_harness(record, harness)
+        record["agent_type"] = None
+        write_record(directory, record)
+    elif name == "UserPromptSubmit":
+        record = base_record(read_record(record_path(directory, S)), S, session, now)
+        record["state"] = "running"
+        set_harness(record, harness)
+        record["agent_type"] = None
+        write_record(directory, record)
+    elif name in ("Stop", "StopFailure", "Interrupt"):
+        record = base_record(read_record(record_path(directory, S)), S, session, now)
+        record["state"] = "idle"
+        set_harness(record, harness)
+        record["agent_type"] = None
+        write_record(directory, record)
+        if name == "Stop":
+            tasks = event.get("background_tasks")
+            if isinstance(tasks, list):
+                _reconcile(directory, session, now, tasks)
+    elif name == "SessionEnd":
+        record = base_record(read_record(record_path(directory, S)), S, session, now)
+        record["state"] = "ended"
+        write_record(directory, record)
+    elif name == "SubagentStart":
+        agent = _agent_part(event.get("agent_id"))
+        if agent is None:
+            return
+        existing = read_record(record_path(directory, agent))
+        keep_time = (isinstance(existing, dict) and existing.get("session") == session
+                     and existing.get("state") == "running")
+        started = existing.get("time") if keep_time else None
+        record = base_record(existing, agent, session, now)
+        record["state"] = "running"
+        if keep_time:
+            record["time"] = started
+        set_harness(record, harness)
+        record["agent_type"] = event.get("agent_type") if isinstance(
+            event.get("agent_type"), str) else None
+        write_record(directory, record)
+    elif name == "SubagentStop":
+        agent = _agent_part(event.get("agent_id"))
+        if agent is None:
+            return
+        existing = read_record(record_path(directory, agent))
+        record = base_record(existing, agent, session, now)
+        record["state"] = "idle"
+        if existing is None:
+            set_harness(record, harness)
+        if isinstance(event.get("agent_type"), str):
+            record["agent_type"] = event["agent_type"]
+        write_record(directory, record)
+    elif name == "PostToolUse":
+        if event.get("tool_name") != "TaskStop":
+            return
+        response = event.get("tool_response")
+        if not isinstance(response, dict) or response.get("task_type") != "local_agent":
+            return
+        agent = _agent_part(response.get("task_id"))
+        if agent is None:
+            return
+        existing = read_record(record_path(directory, agent))
+        record = base_record(existing, agent, session, now)
+        record["state"] = "idle"
+        if existing is None:
+            set_harness(record, harness)
+        write_record(directory, record)
+
+
+def _reconcile(directory, session, now, tasks):
+    """A foreground agent runs only inside its launcher's current turn, which began at or after the
+    launcher's `SubagentStart`, so an unlisted record older than every listed subagent cannot be a
+    foreground agent of one of them. A listed subagent without a `running` record of this session
+    gives no bound, so nothing is demoted.
+    """
+    listed = set()
+    for item in tasks:
+        if (isinstance(item, dict) and item.get("type") == "subagent"
+                and item.get("status") == "running"):
+            agent = _agent_part(item.get("id"))
+            if agent is None:
+                return
+            listed.add(agent)
+    earliest = None
+    for agent in listed:
+        record = read_record(record_path(directory, agent))
+        if (record is None or record.get("session") != session
+                or record.get("state") != "running"):
+            return
+        when = parse_time(record.get("time"))
+        if when is None:
+            return
+        if earliest is None or when < earliest:
+            earliest = when
+    for entry in sorted(os.listdir(directory)):
+        if not entry.endswith(".json"):
+            continue
+        other = read_record(os.path.join(directory, entry))
+        if other is None:
+            continue
+        if other.get("session") != session:
+            continue
+        if other.get("state") != "running":
+            continue
+        if other.get("agent") in listed:
+            continue
+        if earliest is not None:
+            when = parse_time(other.get("time"))
+            if when is None or not when < earliest:
+                continue
+        other["state"] = "idle"
+        other["time"] = now
+        write_record(directory, other)
+
+
+def hook(stream=None, env=None):
+    env = os.environ if env is None else env
+    try:
+        raw = (stream or sys.stdin).read()
+        event = json.loads(raw)
+        if not isinstance(event, dict):
+            raise ValueError("the event is not a JSON object")
+        now = datetime.datetime.now(datetime.timezone.utc).strftime(TIME_FORMAT)
+        handle(event, owners_dir(env), harness_process(), now)
+    except Exception as error:
+        print("owner_state [hook]: " + type(error).__name__ + ": " + str(error), file=sys.stderr)
+
+
+def opencode_state(agent, env):
+    try:
+        fd = os.open(opencode_lock(agent, env), os.O_RDWR)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return None
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return "running"
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        return "ended"
+    finally:
+        os.close(fd)
+
+
+def resolve_ledger(agent, harness, env):
+    """None when `agent` is no UUID, UNRESOLVED when it is one the ledger cannot place, else its
+    handle."""
+    try:
+        agent_id = load_script("agent_id")
+        is_uuid = bool(agent_id.UUID_FORM.match(agent))
+    except Exception:
+        return None
+    if not is_uuid:
+        return None
+    try:
+        records = agent_id.agents(agent_id.read_rows(agent_id.default_ledger(env)))
+    except Exception:
+        return UNRESOLVED
+    record = records.get(agent)
+    if (record is None or record["harness"] != harness
+            or (record["host"] is not None and record["host"] != local_host())
+            or record["handle"] is None):
+        return UNRESOLVED
+    return record["handle"]
+
+
+def state_of(owner, directory, env, here, now, alive_fn=alive):
+    unknown = owner + " unknown"
+    matched = OWNER_FORM.match(owner)
+    if not matched:
+        return unknown
+    harness, host, agent = matched.group(1), matched.group(2), matched.group(3)
+    if host != local_host():
+        return unknown
+    resolved = resolve_ledger(agent, harness, env)
+    if resolved is UNRESOLVED:
+        return unknown
+    if resolved is not None:
+        agent = resolved
+    if harness == "opencode":
+        if not OPENCODE_FORM.match(agent):
+            return unknown
+        state = opencode_state(agent, env)
+        return owner + " " + (state or "unknown")
+    if not AGENT_FORM.match(agent):
+        return unknown
+    record = read_record(record_path(directory, agent))
+    if record is None:
+        return unknown
+    when = parse_time(record.get("time"))
+    if when is None:
+        return unknown
+    if agent.startswith("session-"):
+        session_record = record
+    else:
+        session_record = read_record(
+            record_path(directory, "session-" + str(record.get("session"))))
+    if session_record is None:
+        return unknown
+    minutes = int((now - when).total_seconds() // 60)
+    if minutes < 0:
+        minutes = 0
+    age = str(minutes) + "m since " + record["time"]
+    if session_record.get("state") == "ended":
+        return owner + " ended " + age
+    lives = alive_fn(session_record.get("pid"), session_record.get("pid_start"),
+                     session_record.get("pid_namespace"))
+    if lives is None:
+        return unknown
+    if lives is False:
+        return owner + " ended " + age
+    if (record.get("state") == "running"
+            and (record.get("pid"), record.get("pid_start"))
+            == (session_record.get("pid"), session_record.get("pid_start"))):
+        state = "running"
+    else:
+        state = "idle"
+    line = owner + " " + state + " " + age
+    if (session_record.get("pid"), session_record.get("pid_start")) in here:
+        line += " here"
+    return line
+
+
+def selftest():
+    failures = []
+    count = [0]
+
+    def check(label, got, want):
+        count[0] += 1
+        if got != want:
+            failures.append((label, got, want))
+
+    H = (os.getpid(), process_start(os.getpid()))
+    DEAD = (os.getpid(), "dead")
+    NOW = "2026-12-13T12:00:00Z"
+    NOW_DT = parse_time(NOW)
+    host = local_host()
+
+    def own(agent):
+        return "claude-code@" + host + "/" + agent
+
+    def fresh(base):
+        directory = tempfile.mkdtemp(dir=base)
+        os.chmod(directory, 0o700)
+        return directory
+
+    def build(directory, agent, session, state, time, pid=None, pid_start=None,
+              pid_ns=UNRESOLVED, agent_type=None):
+        record = blank_record()
+        record["owner"] = own(agent)
+        record["agent"] = agent
+        record["session"] = session
+        record["state"] = state
+        record["time"] = time
+        record["pid"] = pid
+        record["pid_start"] = pid_start
+        record["pid_namespace"] = pid_namespace() if pid_ns is UNRESOLVED else pid_ns
+        record["agent_type"] = agent_type
+        write_record(directory, record)
+        return record
+
+    def state(directory, agent):
+        record = read_record(record_path(directory, agent))
+        return None if record is None else record.get("state")
+
+    def main27(base, a1_state="running", a1_time="2026-12-13T11:57:55Z"):
+        directory = fresh(base)
+        build(directory, "session-s1", "s1", "idle", NOW, H[0], H[1])
+        build(directory, "a1", "s1", a1_state, a1_time, H[0], H[1])
+        return directory
+
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            hookdir = os.path.join(tmp, "hooks")
+
+            def fire(event, directory=None):
+                handle(event, directory or hookdir, H, NOW)
+
+            fire({"hook_event_name": "SessionStart", "session_id": "s1", "source": "startup"})
+            record = read_record(record_path(hookdir, "session-s1"))
+            check("1 SessionStart writes the session record",
+                  (record["owner"], record["state"], record["pid"], record["pid_start"]),
+                  (own("session-s1"), "idle", H[0], H[1]))
+
+            fire({"hook_event_name": "UserPromptSubmit", "session_id": "s1"})
+            check("2 UserPromptSubmit makes the session running",
+                  state(hookdir, "session-s1"), "running")
+
+            fire({"hook_event_name": "SubagentStart", "session_id": "s1", "agent_id": "a1",
+                  "agent_type": "junior-engineer"})
+            record = read_record(record_path(hookdir, "a1"))
+            check("3 SubagentStart writes the agent record",
+                  (record["state"], record["session"], record["pid"], record["agent_type"]),
+                  ("running", "s1", H[0], "junior-engineer"))
+
+            fire({"hook_event_name": "SubagentStop", "session_id": "s1", "agent_id": "a1",
+                  "agent_type": "junior-engineer"})
+            record = read_record(record_path(hookdir, "a1"))
+            check("4 SubagentStop makes the agent idle",
+                  (record["state"], record["pid"], record["pid_start"], record["agent_type"]),
+                  ("idle", H[0], H[1], "junior-engineer"))
+
+            fire({"hook_event_name": "SubagentStart", "session_id": "s1", "agent_id": "a1"})
+            check("5 SubagentStart again makes the agent running",
+                  state(hookdir, "a1"), "running")
+
+            fire({"hook_event_name": "PostToolUse", "session_id": "s1", "tool_name": "TaskStop",
+                  "tool_response": {"task_type": "local_agent", "task_id": "a1"}})
+            check("6 PostToolUse TaskStop makes the agent idle", state(hookdir, "a1"), "idle")
+
+            fire({"hook_event_name": "PostToolUse", "session_id": "s1", "tool_name": "TaskStop",
+                  "tool_response": {"task_type": "local_bash", "task_id": "b9"}})
+            check("7 TaskStop of a shell writes no record",
+                  os.path.exists(record_path(hookdir, "b9")), False)
+
+            for agent in ("a2", "a3"):
+                fire({"hook_event_name": "SubagentStart", "session_id": "s1",
+                      "agent_id": agent})
+            fire({"hook_event_name": "SubagentStart", "session_id": "s2", "agent_id": "a4"})
+            fire({"hook_event_name": "Stop", "session_id": "s1",
+                  "background_tasks": [{"id": "a2", "type": "subagent", "status": "running"}]})
+            check("8 a Stop keeps a record no older than a listed subagent",
+                  tuple(state(hookdir, agent) for agent in ("a2", "a3", "a4", "session-s1")),
+                  ("running", "running", "running", "idle"))
+
+            fire({"hook_event_name": "SessionEnd", "session_id": "s1"})
+            check("9 SessionEnd makes the session ended",
+                  state(hookdir, "session-s1"), "ended")
+
+            fire({"hook_event_name": "UserPromptSubmit", "session_id": "s4"})
+            fire({"hook_event_name": "SessionStart", "session_id": "s4", "source": "compact"})
+            check("10 SessionStart compact keeps the state",
+                  state(hookdir, "session-s4"), "running")
+
+            fire({"hook_event_name": "SubagentStart", "session_id": "s1", "harness": "opencode",
+                  "agent_id": "o1"})
+            check("11 an opencode event writes no record",
+                  os.path.exists(record_path(hookdir, "o1")), False)
+
+            before = (set(os.listdir(hookdir)), set(os.listdir(tmp)))
+            fire({"hook_event_name": "SubagentStart", "session_id": "s1", "agent_id": "../x"})
+            check("12 an invalid agent writes nothing",
+                  (set(os.listdir(hookdir)), set(os.listdir(tmp))), before)
+
+            before = set(os.listdir(hookdir))
+            fire({"hook_event_name": "PreToolUse", "session_id": "s1", "tool_name": "Bash"})
+            check("13 an unknown event writes nothing", set(os.listdir(hookdir)), before)
+
+            check("14 the directory and records have the right modes",
+                  (stat.S_IMODE(os.stat(hookdir).st_mode),
+                   {stat.S_IMODE(os.stat(os.path.join(hookdir, name)).st_mode)
+                    for name in os.listdir(hookdir) if name.endswith(".json")}),
+                  (0o700, {0o600}))
+
+            records = [read_record(os.path.join(hookdir, name))
+                       for name in os.listdir(hookdir) if name.endswith(".json")]
+            check("15 records have exactly the record keys",
+                  (all(tuple(sorted(record)) == tuple(sorted(RECORD_KEYS)) for record in records),
+                   read_record(record_path(hookdir, "session-s1"))["pid_namespace"]),
+                  (True, pid_namespace()))
+
+            fire({"hook_event_name": "SubagentStart", "session_id": "s3", "agent_id": "m1"})
+            fire({"hook_event_name": "SubagentStart", "session_id": "s3", "agent_id": "m2"})
+            fire({"hook_event_name": "Stop", "session_id": "s3", "background_tasks": [
+                {"id": "m2", "type": "subagent", "status": "running",
+                 "description": "inner agent", "agent_type": "general-purpose"},
+                {"id": "b1", "type": "shell", "status": "running", "command": "sleep 45"}]})
+            check("16 a nested agent that still runs is kept",
+                  (state(hookdir, "m1"), state(hookdir, "m2"),
+                   os.path.exists(record_path(hookdir, "b1"))),
+                  ("running", "running", False))
+
+            fire({"hook_event_name": "SubagentStart", "session_id": "s3", "agent_id": "m3"})
+            fire({"hook_event_name": "SubagentStop", "session_id": "s3", "agent_id": "m3",
+                  "background_tasks": [{"id": "m3", "type": "subagent",
+                                        "status": "running"}]})
+            check("17 SubagentStop does not read background_tasks", state(hookdir, "m3"),
+                  "idle")
+
+            fire({"hook_event_name": "UserPromptSubmit", "session_id": "s3"})
+            fire({"hook_event_name": "Stop", "session_id": "s3", "background_tasks": []})
+            fire({"hook_event_name": "UserPromptSubmit", "session_id": "s3"})
+            check("18 a notification turn sets the session running",
+                  state(hookdir, "session-s3"), "running")
+
+            check("19 alive of this process", alive(*H), True)
+            check("20 alive with another start", alive(*DEAD), False)
+            proc = subprocess.Popen(["true"])
+            proc.wait()
+            check("21 alive of an exited pid", alive(proc.pid, "x"), False)
+            check("22 alive with no start to read", alive(*H, read_start=lambda pid: None), None)
+            check("23 alive in another namespace",
+                  alive(*H, namespace="pid:[1]", here_namespace="pid:[2]"), None)
+            check("24 alive in the same namespace",
+                  alive(*H, namespace="pid:[1]", here_namespace="pid:[1]"), True)
+            check("25 alive of no pid", alive(None, None), None)
+            check("26 alive of no start", alive(H[0], None), None)
+
+            directory = main27(tmp)
+            check("27 a running agent in its living session",
+                  state_of(own("a1"), directory, {}, {H}, NOW_DT),
+                  own("a1") + " running 2m since 2026-12-13T11:57:55Z here")
+
+            directory = main27(tmp, a1_state="idle", a1_time="2026-12-13T10:59:00Z")
+            check("28 an idle agent in its living session",
+                  state_of(own("a1"), directory, {}, {H}, NOW_DT),
+                  own("a1") + " idle 61m since 2026-12-13T10:59:00Z here")
+
+            directory = fresh(tmp)
+            sleep = subprocess.Popen(["sleep", "30"])
+            try:
+                sleep_start = process_start(sleep.pid)
+                build(directory, "session-s1", "s1", "idle", NOW, sleep.pid, sleep_start)
+                build(directory, "a1", "s1", "running", NOW, sleep.pid, sleep_start)
+                line = state_of(own("a1"), directory, {}, {H}, NOW_DT)
+            finally:
+                sleep.kill()
+                sleep.wait()
+            check("29 a living session not the caller's",
+                  line, own("a1") + " running 0m since " + NOW)
+
+            directory = fresh(tmp)
+            build(directory, "session-s1", "s1", "idle", NOW, DEAD[0], DEAD[1])
+            build(directory, "a1", "s1", "running", NOW, H[0], H[1])
+            check("30 an agent whose session is gone",
+                  state_of(own("a1"), directory, {}, {H}, NOW_DT),
+                  own("a1") + " ended 0m since " + NOW)
+
+            directory = fresh(tmp)
+            build(directory, "session-s1", "s1", "idle", NOW, DEAD[0], DEAD[1])
+            check("31 a session whose process is gone",
+                  state_of(own("session-s1"), directory, {}, {H}, NOW_DT),
+                  own("session-s1") + " ended 0m since " + NOW)
+
+            directory = fresh(tmp)
+            build(directory, "session-s1", "s1", "ended", NOW, H[0], H[1])
+            build(directory, "a1", "s1", "running", NOW, H[0], H[1])
+            check("32 a session whose state is ended",
+                  state_of(own("a1"), directory, {}, {H}, NOW_DT),
+                  own("a1") + " ended 0m since " + NOW)
+
+            directory = fresh(tmp)
+            build(directory, "session-s1", "s1", "idle", NOW, H[0], H[1])
+            build(directory, "a1", "s1", "running", NOW, H[0], "other")
+            check("33 a running record under another pid",
+                  state_of(own("a1"), directory, {}, {H}, NOW_DT),
+                  own("a1") + " idle 0m since " + NOW + " here")
+
+            directory = fresh(tmp)
+            check("34 an owner with no record",
+                  state_of(own("a8"), directory, {}, {H}, NOW_DT), own("a8") + " unknown")
+
+            check("35 an owner on another host",
+                  state_of("claude-code@elsewhere/a1", fresh(tmp), {}, {H}, NOW_DT),
+                  "claude-code@elsewhere/a1 unknown")
+
+            check("36 a string that is no owner",
+                  state_of("not-an-owner", fresh(tmp), {}, {H}, NOW_DT),
+                  "not-an-owner unknown")
+
+            directory = fresh(tmp)
+            build(directory, "a1", "s1", "running", NOW, H[0], H[1])
+            check("37 an agent with no session record",
+                  state_of(own("a1"), directory, {}, {H}, NOW_DT), own("a1") + " unknown")
+
+            directory = fresh(tmp)
+            build(directory, "session-s1", "s1", "idle", NOW, H[0], H[1])
+            build(directory, "a1", "s1", "running", "yesterday", H[0], H[1])
+            check("38 an agent with no parseable time",
+                  state_of(own("a1"), directory, {}, {H}, NOW_DT), own("a1") + " unknown")
+
+            directory = main27(tmp)
+            check("39 an agent alive cannot look at",
+                  state_of(own("a1"), directory, {}, {H}, NOW_DT, alive_fn=lambda *a: None),
+                  own("a1") + " unknown")
+
+            directory = main27(tmp, a1_time="2026-12-13T12:00:01Z")
+            check("40 a time after now reads zero minutes",
+                  state_of(own("a1"), directory, {}, {H}, NOW_DT),
+                  own("a1") + " running 0m since 2026-12-13T12:00:01Z here")
+
+            check("41 an agent part with a slash",
+                  state_of(own("a1/x"), fresh(tmp), {}, {H}, NOW_DT), own("a1/x") + " unknown")
+
+            agent_id = load_script("agent_id")
+            ledger = os.path.join(tmp, "agents.jsonl")
+            ledger_env = {"AGENT_WORKFLOW_LEDGER": ledger, "XDG_CACHE_HOME": tmp}
+            U1 = agent_id.mint(ledger, None, "claude-code", handle="a1", host=host)
+            directory = main27(tmp)
+            check("42 a UUID owner resolves to its handle",
+                  state_of("claude-code@" + host + "/" + U1, directory, ledger_env, {H}, NOW_DT),
+                  "claude-code@" + host + "/" + U1
+                  + " running 2m since 2026-12-13T11:57:55Z here")
+
+            U2 = agent_id.mint(ledger, None, "claude-code", handle="session-s1", host=host)
+            directory = fresh(tmp)
+            build(directory, "session-s1", "s1", "idle", NOW, H[0], H[1])
+            check("43 a UUID owner that names a session",
+                  state_of("claude-code@" + host + "/" + U2, directory, ledger_env, {H}, NOW_DT),
+                  "claude-code@" + host + "/" + U2 + " idle 0m since " + NOW + " here")
+
+            U3 = agent_id.mint(ledger, None, "claude-code", handle=None, host=host)
+            check("44 a UUID the ledger leaves unbound",
+                  state_of("claude-code@" + host + "/" + U3, fresh(tmp), ledger_env, {H}, NOW_DT),
+                  "claude-code@" + host + "/" + U3 + " unknown")
+
+            U4 = agent_id.mint(ledger, None, "opencode", handle="ses_" + "0" * 25 + "4",
+                               host=host)
+            lock = opencode_lock("ses_" + "0" * 25 + "4", ledger_env)
+            os.makedirs(os.path.dirname(lock), mode=0o700, exist_ok=True)
+            locked = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                fcntl.flock(locked, fcntl.LOCK_EX)
+                line = state_of("opencode@" + host + "/" + U4, fresh(tmp), ledger_env, {H},
+                                NOW_DT)
+            finally:
+                fcntl.flock(locked, fcntl.LOCK_UN)
+                os.close(locked)
+            check("45 a UUID owner that names an opencode run", line,
+                  "opencode@" + host + "/" + U4 + " running")
+
+            check("46 a UUID under another harness",
+                  state_of("claude-code@" + host + "/" + U4, fresh(tmp), ledger_env, {H},
+                           NOW_DT),
+                  "claude-code@" + host + "/" + U4 + " unknown")
+
+            stranger = agent_id.uuid7()
+            check("47 a UUID the ledger lacks",
+                  state_of("claude-code@" + host + "/" + stranger, fresh(tmp), ledger_env, {H},
+                           NOW_DT),
+                  "claude-code@" + host + "/" + stranger + " unknown")
+
+            check("48 a ledger that cannot be read",
+                  state_of("claude-code@" + host + "/" + U1, fresh(tmp),
+                           {"AGENT_WORKFLOW_LEDGER": tmp, "XDG_CACHE_HOME": tmp}, {H}, NOW_DT),
+                  "claude-code@" + host + "/" + U1 + " unknown")
+
+            opencode_env = {"XDG_CACHE_HOME": tmp}
+            zero = "ses_" + "0" * 26
+            lock = opencode_lock(zero, opencode_env)
+            os.makedirs(os.path.dirname(lock), mode=0o700, exist_ok=True)
+            locked = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                fcntl.flock(locked, fcntl.LOCK_EX)
+                line = state_of("opencode@" + host + "/" + zero, fresh(tmp), opencode_env, {H},
+                                NOW_DT)
+            finally:
+                fcntl.flock(locked, fcntl.LOCK_UN)
+                os.close(locked)
+            check("49 an opencode run whose lock is held", line,
+                  "opencode@" + host + "/" + zero + " running")
+
+            check("50 an opencode run whose lock is free",
+                  state_of("opencode@" + host + "/" + zero, fresh(tmp), opencode_env, {H},
+                           NOW_DT),
+                  "opencode@" + host + "/" + zero + " ended")
+
+            missing = "ses_" + "0" * 25 + "9"
+            check("51 an opencode run with no lock file",
+                  state_of("opencode@" + host + "/" + missing, fresh(tmp), opencode_env, {H},
+                           NOW_DT),
+                  "opencode@" + host + "/" + missing + " unknown")
+
+            check("52 an opencode part that is no session",
+                  state_of("opencode@" + host + "/not-a-session", fresh(tmp), opencode_env, {H},
+                           NOW_DT),
+                  "opencode@" + host + "/not-a-session unknown")
+
+            saved_cache = os.environ.get("XDG_CACHE_HOME")
+            had_cache = "XDG_CACHE_HOME" in os.environ
+            try:
+                os.environ["XDG_CACHE_HOME"] = tmp
+                junior = load_script("opencode_junior")
+                wanted = junior.session_path("ses_x", ".lock")
+            finally:
+                if had_cache:
+                    os.environ["XDG_CACHE_HOME"] = saved_cache
+                else:
+                    os.environ.pop("XDG_CACHE_HOME", None)
+            check("53 the lock path matches opencode_junior",
+                  opencode_lock("ses_x", {"XDG_CACHE_HOME": tmp}), wanted)
+
+            path = os.path.realpath(__file__)
+            sub54 = os.path.join(tmp, "sub54")
+            run = subprocess.run([sys.executable, path, "hook"],
+                                 input=json.dumps({"hook_event_name": "SubagentStart",
+                                                   "session_id": "s7", "agent_id": "a7"}),
+                                 capture_output=True, text=True,
+                                 env=dict(os.environ, AGENT_WORKFLOW_OWNERS=sub54))
+            record = read_record(record_path(sub54, "a7"))
+            check("54 a hook child records the caller as harness",
+                  (run.returncode, None if record is None else record["pid"]),
+                  (0, os.getpid()))
+
+            sub55 = os.path.join(tmp, "sub55")
+            run = subprocess.run(
+                ["sh", "-c", "{} {} hook".format(shlex.quote(sys.executable),
+                                                 shlex.quote(path))],
+                input=json.dumps({"hook_event_name": "SubagentStart", "session_id": "s7",
+                                  "agent_id": "a8"}),
+                capture_output=True, text=True,
+                env=dict(os.environ, AGENT_WORKFLOW_OWNERS=sub55))
+            record = read_record(record_path(sub55, "a8"))
+            check("55 a hook under a shell records the caller as harness",
+                  (run.returncode, None if record is None else record["pid"]),
+                  (0, os.getpid()))
+
+            sub56 = os.path.join(tmp, "sub56")
+            run = subprocess.run([sys.executable, path, "hook"], input="not json",
+                                 capture_output=True, text=True,
+                                 env=dict(os.environ, AGENT_WORKFLOW_OWNERS=sub56))
+            wrote = os.path.isdir(sub56) and any(
+                name.endswith(".json") for name in os.listdir(sub56))
+            check("56 a hook with bad JSON exits 0 and writes nothing",
+                  (run.returncode, run.stderr.startswith("owner_state [hook]: "), wrote),
+                  (0, True, False))
+
+            run = subprocess.run([sys.executable, path, "show"], capture_output=True, text=True,
+                                 env=dict(os.environ))
+            check("57 show with no argument exits 2", run.returncode, 2)
+
+            run = subprocess.run(
+                [sys.executable, path, "show", "not-an-owner", "claude-code@elsewhere/a1"],
+                capture_output=True, text=True, env=dict(os.environ))
+            check("58 show prints one line per owner",
+                  (run.returncode, run.stdout),
+                  (0, "not-an-owner unknown\nclaude-code@elsewhere/a1 unknown\n"))
+
+            second = os.path.join(tmp, "hooks2")
+            fire({"hook_event_name": "UserPromptSubmit", "session_id": "s5"}, second)
+            fire({"hook_event_name": "SubagentStart", "session_id": "s5", "agent_id": "a5"},
+                 second)
+            fire({"hook_event_name": "SubagentStart", "session_id": "s5", "agent_id": "a6"},
+                 second)
+            fire({"hook_event_name": "Stop", "session_id": "s5"}, second)
+            check("59 a Stop without the list reconciles nothing",
+                  tuple(state(second, agent) for agent in ("a5", "a6", "session-s5")),
+                  ("running", "running", "idle"))
+
+            fire({"hook_event_name": "UserPromptSubmit", "session_id": "s6"}, second)
+            fire({"hook_event_name": "SubagentStart", "session_id": "s6", "agent_id": "a10"},
+                 second)
+            fire({"hook_event_name": "Stop", "session_id": "s6", "background_tasks": "x"},
+                 second)
+            check("60 a Stop with a non-list reconciles nothing",
+                  (state(second, "a10"), state(second, "session-s6")), ("running", "idle"))
+
+            fire({"hook_event_name": "UserPromptSubmit", "session_id": "s8"}, second)
+            fire({"hook_event_name": "SubagentStart", "session_id": "s8", "agent_id": "a11"},
+                 second)
+            fire({"hook_event_name": "StopFailure", "session_id": "s8",
+                  "error": "rate_limit"}, second)
+            record = read_record(record_path(second, "session-s8"))
+            check("61 StopFailure ends the turn",
+                  (state(second, "a11"), state(second, "session-s8"), record["pid"]),
+                  ("running", "idle", H[0]))
+
+            fire({"hook_event_name": "UserPromptSubmit", "session_id": "s9"}, second)
+            fire({"hook_event_name": "SubagentStart", "session_id": "s9", "agent_id": "a12"},
+                 second)
+            fire({"hook_event_name": "Interrupt", "session_id": "s9"}, second)
+            check("62 Interrupt ends the turn",
+                  (state(second, "a12"), state(second, "session-s9")), ("running", "idle"))
+
+            fire({"hook_event_name": "UserPromptSubmit", "session_id": "s10"}, second)
+            fire({"hook_event_name": "SubagentStart", "session_id": "s10", "agent_id": "a13"},
+                 second)
+            fire({"hook_event_name": "Stop", "session_id": "s10",
+                  "background_tasks": [{"id": "b2", "type": "shell", "status": "running"}]},
+                 second)
+            check("63 a Stop that lists no running subagent reconciles",
+                  (state(second, "a13"), state(second, "session-s10")), ("idle", "idle"))
+
+            saved_linux = globals()["LINUX"]
+            saved_tz = os.environ.get("TZ")
+            had_tz = "TZ" in os.environ
+            try:
+                globals()["LINUX"] = False
+                os.environ["TZ"] = "PST8PDT"
+                start_pst = process_start(os.getpid())
+                os.environ["TZ"] = "UTC0"
+                start_utc = process_start(os.getpid())
+            finally:
+                globals()["LINUX"] = saved_linux
+                if had_tz:
+                    os.environ["TZ"] = saved_tz
+                else:
+                    os.environ.pop("TZ", None)
+            check("64 ps reads the start in UTC",
+                  (start_pst, start_pst is not None, start_pst == start_utc),
+                  (start_utc, True, True))
+
+            try:
+                values = (alive("123", H[1]), alive(True, H[1]), alive(H[0], 7),
+                          alive(2**31, H[1]))
+                raised = None
+            except Exception as exc:
+                values, raised = None, type(exc).__name__
+            check("65 alive refuses a pid or start of the wrong type",
+                  (values, raised), ((None, None, None, None), None))
+
+            directory = main27(tmp)
+            session_record = read_record(record_path(directory, "session-s1"))
+            session_record["pid"] = [1]
+            write_record(directory, session_record)
+            try:
+                line = state_of(own("a1"), directory, {}, {H}, NOW_DT)
+                raised = None
+            except Exception as exc:
+                line, raised = None, type(exc).__name__
+            check("66 a pid of the wrong type reads unknown",
+                  (line, raised), (own("a1") + " unknown", None))
+
+            handle({"hook_event_name": "SubagentStart", "session_id": "s11", "agent_id": "l1"},
+                   hookdir, H, "2026-12-13T09:00:00Z")
+            handle({"hook_event_name": "SubagentStart", "session_id": "s11", "agent_id": "e1"},
+                   hookdir, H, "2026-12-13T09:10:00Z")
+            handle({"hook_event_name": "Interrupt", "session_id": "s11"},
+                   hookdir, H, "2026-12-13T09:15:00Z")
+            handle({"hook_event_name": "SubagentStart", "session_id": "s11", "agent_id": "l2"},
+                   hookdir, H, "2026-12-13T09:30:00Z")
+            handle({"hook_event_name": "SubagentStop", "session_id": "s11", "agent_id": "l1"},
+                   hookdir, H, "2026-12-13T09:31:00Z")
+            handle({"hook_event_name": "Stop", "session_id": "s11",
+                    "background_tasks": [{"id": "l2", "type": "subagent", "status": "running"}]},
+                   hookdir, H, "2026-12-13T09:40:00Z")
+            handle({"hook_event_name": "SubagentStart", "session_id": "s11", "agent_id": "f1"},
+                   hookdir, H, "2026-12-13T09:45:00Z")
+            handle({"hook_event_name": "Stop", "session_id": "s11",
+                    "background_tasks": [{"id": "l2", "type": "subagent", "status": "running"}]},
+                   hookdir, H, "2026-12-13T09:50:00Z")
+            check("67 a Stop demotes only records older than the listed subagents",
+                  tuple(state(hookdir, agent) for agent in
+                        ("l1", "e1", "l2", "f1", "session-s11")),
+                  ("idle", "idle", "running", "running", "idle"))
+
+            handle({"hook_event_name": "SubagentStart", "session_id": "s12", "agent_id": "r1"},
+                   hookdir, H, "2026-12-13T10:00:00Z")
+            handle({"hook_event_name": "Stop", "session_id": "s12",
+                    "background_tasks": [{"id": "r9", "type": "subagent", "status": "running"}]},
+                   hookdir, H, "2026-12-13T10:05:00Z")
+            check("68 a listed subagent without a record reconciles nothing",
+                  (state(hookdir, "r1"), state(hookdir, "session-s12")),
+                  ("running", "idle"))
+
+            handle({"hook_event_name": "SubagentStart", "session_id": "s13", "agent_id": "p1"},
+                   hookdir, H, "2026-12-13T11:00:00Z")
+            handle({"hook_event_name": "SubagentStart", "session_id": "s13", "agent_id": "p2"},
+                   hookdir, H, "2026-12-13T11:10:00Z")
+            handle({"hook_event_name": "SubagentStart", "session_id": "s13", "agent_id": "p3"},
+                   hookdir, H, "2026-12-13T11:20:00Z")
+            handle({"hook_event_name": "Stop", "session_id": "s13",
+                    "background_tasks": [
+                        {"id": "p1", "type": "subagent", "status": "running"},
+                        {"id": "p3", "type": "subagent", "status": "running"}]},
+                   hookdir, H, "2026-12-13T11:30:00Z")
+            check("69 the bound is the earliest listed subagent",
+                  (state(hookdir, "p1"), state(hookdir, "p2"), state(hookdir, "p3")),
+                  ("running", "running", "running"))
+
+            handle({"hook_event_name": "SubagentStart", "session_id": "s14", "agent_id": "q1"},
+                   hookdir, H, "2026-12-13T12:00:00Z")
+            handle({"hook_event_name": "SubagentStart", "session_id": "s14", "agent_id": "q2"},
+                   hookdir, H, "2026-12-13T12:10:00Z")
+            handle({"hook_event_name": "SubagentStop", "session_id": "s14", "agent_id": "q2"},
+                   hookdir, H, "2026-12-13T12:20:00Z")
+            handle({"hook_event_name": "SubagentStart", "session_id": "s14", "agent_id": "q3"},
+                   hookdir, H, "2026-12-13T12:30:00Z")
+            handle({"hook_event_name": "Stop", "session_id": "s14",
+                    "background_tasks": [{"id": "q2", "type": "subagent", "status": "running"}]},
+                   hookdir, H, "2026-12-13T12:40:00Z")
+            check("70 a listed subagent whose record is not running reconciles nothing",
+                  (state(hookdir, "q1"), state(hookdir, "q2"), state(hookdir, "q3")),
+                  ("running", "idle", "running"))
+
+            handle({"hook_event_name": "SubagentStart", "session_id": "s15", "agent_id": "t1"},
+                   hookdir, H, "2026-12-13T13:00:00Z")
+            handle({"hook_event_name": "SubagentStart", "session_id": "s15", "agent_id": "t2"},
+                   hookdir, H, "2026-12-13T13:05:00Z")
+            handle({"hook_event_name": "SubagentStart", "session_id": "s15", "agent_id": "t1"},
+                   hookdir, H, "2026-12-13T13:10:00Z")
+            handle({"hook_event_name": "Stop", "session_id": "s15",
+                    "background_tasks": [{"id": "t1", "type": "subagent", "status": "running"}]},
+                   hookdir, H, "2026-12-13T13:20:00Z")
+            check("71 a SubagentStart of a running agent keeps its start",
+                  (state(hookdir, "t1"), read_record(record_path(hookdir, "t1"))["time"],
+                   state(hookdir, "t2")),
+                  ("running", "2026-12-13T13:00:00Z", "running"))
+    except Exception as error:
+        failures.append(("selftest stopped early", None,
+                         type(error).__name__ + ": " + str(error)))
+
+    if failures:
+        for label, got, want in failures:
+            print("owner_state selftest: " + label + ": got " + repr(got) + ", want "
+                  + repr(want), file=sys.stderr)
+        return 1
+    print("owner_state selftest: " + str(count[0]) + " cases pass")
+    return 0
+
+
+def parser():
+    top = argparse.ArgumentParser(prog="script/owner_state",
+                                  description="Say whether an owner is running.")
+    commands = top.add_subparsers(dest="command", required=True)
+    commands.add_parser("hook", help="record one Claude Code hook event from stdin")
+    show = commands.add_parser("show", help="print the state of each owner")
+    show.add_argument("owners", nargs="+", metavar="owner")
+    return top
+
+
+def main(argv):
+    if argv == ["--selftest"]:
+        return selftest()
+    try:
+        options = parser().parse_args(argv)
+    except SystemExit as stop:
+        return stop.code if isinstance(stop.code, int) else 2
+    if options.command == "hook":
+        hook()
+        return 0
+    now = datetime.datetime.now(datetime.timezone.utc)
+    for owner in options.owners:
+        print(state_of(owner, owners_dir(os.environ), os.environ, callers(), now))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

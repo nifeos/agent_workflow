@@ -75,19 +75,24 @@ their `Name:` paragraph; `script/lint` fails when they differ, so change both to
    `Code review: <the review's URL>; each finding answered.` Mechanical work needs neither
    review and is never split; each line says `not required (<why>)`.
 6. **Hand off** to `junior-engineer`, by default under opencode on DeepSeek V4.1 Flash: from a
-   checkout of nifeos/agent_workflow, run `script/opencode_junior start <worktree> <brief-file>` as
-   a background command. You are notified when it exits; its output names the session, the session's
-   tokens and cost so far, and the junior's report. Continue the same junior with
-   `script/opencode_junior continue <worktree> <session> <message-file>`, as SendMessage continues
-   an agent. `--model <provider/model>` picks another opencode model. A junior on Sonnet in Claude
-   Code (Agent tool, `model: sonnet`, foreground) is the fallback, when opencode is not on your
-   machine or a junior there fails twice on one item. The brief links the pull request and names the
-   worktree's absolute path and the branch. Parallel juniors only on disjoint files; each stages
-   only its own paths, and one you name gates and pushes. Mechanical items (merging main in, a
-   re-arm, a citation a gate names) go to a junior with a short specification in the brief itself.
-   The brief names the owner string, so the junior can check it; the model it sets in
-   `NIFE_CLAIM_MODEL` if it claims (`'DeepSeek V4.1 Flash <noreply@deepseek.com>'`, or `'Claude
-   Sonnet 5.5'`); and its attribution trailer (`Co-Authored-By: DeepSeek V4.1 Flash
+   checkout of nifeos/agent_workflow, run
+   `script/opencode_junior start <worktree> <brief-file> --parent <uuid>` as a background command,
+   where `<uuid>` is the agent part of your own owner string, as `: lane-owner` answers it, or
+   `none` when the ledger has no ID for you. The owner check admits the junior only under its own
+   ancestors, so a `--parent` that is not the lane's owner or below it leaves the junior refused at
+   its first commit. The launcher mints the junior's ID and puts its Agent line and owner string
+   above the brief, so the brief itself carries no Agent line. You are notified when it exits; its
+   output names the session, the session's tokens and cost so far, and the junior's report. Continue
+   the same junior with `script/opencode_junior continue <worktree> <session> <message-file>`, as
+   SendMessage continues an agent. `--model <provider/model>` picks another opencode model. A junior
+   on Sonnet in Claude Code (Agent tool, `model: sonnet`, foreground) is the fallback, when opencode
+   is not on your machine or a junior there fails twice on one item. The brief links the pull
+   request and names the worktree's absolute path and the branch. Parallel juniors only on disjoint
+   files; each stages only its own paths, and one you name gates and pushes. Mechanical items
+   (merging main in, a re-arm, a citation a gate names) go to a junior with a short specification in
+   the brief itself. The brief names the owner string, so the junior can check it; the model it
+   sets in `NIFE_CLAIM_MODEL` if it claims (`'DeepSeek V4.1 Flash <noreply@deepseek.com>'`, or
+   `'Claude Sonnet 5.5'`); and its attribution trailer (`Co-Authored-By: DeepSeek V4.1 Flash
    <noreply@deepseek.com>` under the default).
 7. **Review** the diff (`git log -p <base>..HEAD`), not the summary, and every gate's exit code.
    Send fixes back with `script/opencode_junior continue`, or SendMessage to a Claude Code junior.
@@ -98,6 +103,12 @@ their `Name:` paragraph; `script/lint` fails when they differ, so change both to
    `git rev-parse HEAD`). Mark ready and arm only when the brief says to, by `skills/queue`. Release
    the lane (owner `none`, with the time) as the last edit to the body. End with
    `WAITING [<owner>/<repo>:]<run_id>... on <what>`.
+
+Every agent you launch, reviewer or junior, is your child in the agent ledger (README, "Agent IDs").
+Under Claude Code the rule hook writes its Agent line, naming you as its parent, at the top of each
+Agent call's prompt; an opencode junior gets it from `--parent` (step 6). Where the hook is not
+wired, run `script/agent_id new --parent <your uuid> --line` and put the printed line at the top of
+the brief.
 
 ## Lasting design lives in the tree
 
@@ -147,10 +158,11 @@ not a stop.
 ## Report
 
 Before the report, record the lane: from a checkout of nifeos/agent_workflow, run
-`script/lane_measures record <owner>/<repo>#<N>` with the lane's totals, the junior stops by cause
-and each review's findings and how many were real. It writes the `Lane measures:` line under the
-`Plan review:` and `Code review:` lines of the pull request body (format at the top of the
-script).
+`script/lane_measures record <owner>/<repo>#<N>` with the lane's totals: the junior stops by cause,
+each review's findings and how many were real, and `--senior <uuid>`, your own UUID (the agent part
+of your owner string, as `: lane-owner` answers it, or `none` when the ledger has no ID for you). It
+writes the `Lane measures:` line under the `Plan review:` and `Code review:` lines of the pull
+request body (format at the top of the script).
 
 Then, when your brief names the private trial log, add the lane's row to it: one row added with
 `script/trial_log append`, from a checkout of nifeos/agent_workflow, with the log passed as
@@ -158,17 +170,22 @@ Then, when your brief names the private trial log, add the lane's row to it: one
 `printf`, `sed -i` or an editor (the launcher edits the log under the same lock); never committed
 (the maintainer commits the log). `date_utc` is today; `repo` and `pr` name the pull request;
 `lane_summary` is one line; `model` is your own, `opus` or `sonnet`; `sent_back(y/n)` says whether
-you sent a junior's work back; `ci_failures_before_green` counts them; `notes` holds, for each
+you sent a junior's work back; `ci_failures_before_green` counts them; `notes` holds your own UUID
+and each junior's (the `agent` line of `script/agent_id show <session or agent id>`), then, for each
 opencode session, the cost line of its last `script/opencode_junior` run (the line is cumulative
 over `start` and `continue`), the tokens your harness reported for each reviewer and Claude junior
-you launched, and anything a reader of the row needs. `kind` and `arm` are as your brief gives
-them: `kernel`, `crates` or `tooling`, and `sonnet`, `opus` or `excluded`. Leave `limit_share` and
+you launched, and anything a reader of the row needs. `kind` and `arm` are as your brief gives them:
+`kernel`, `crates` or `tooling`, and `sonnet`, `opus` or `excluded`. Leave `limit_share` and
 `api_usd` empty: you cannot see your own usage, and whoever launched you fills them from what its
 harness reports when you end. Leave `rework_links` empty: a later lane that fixes an escaped defect
 whose `Origin:` names this pull request adds its own there with
 `script/trial_log set --match repo=<repo> --match pr=<N> -- 'rework_links+=<links>'`. A brief that
-names no trial log means the lane is outside the trial: add no row. Public text never names the
-log or where it is.
+names no trial log means the lane is outside the trial: add no row. Public text never names the log
+or where it is.
+
+Open the report with `From: <your uuid> · To: <your parent's uuid>`: your UUID as in the measures
+line, your parent's from the Agent line at the top of your brief, and `none` for either the ledger
+does not know.
 
 Lead with the outcome: the pull request and head commit, each gate and
 its exit code, and what did not work. Say which juniors ran and what you sent back. Name any

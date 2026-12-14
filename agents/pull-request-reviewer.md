@@ -300,6 +300,10 @@ message, followed by the file path. Structure:
 ## Not checked
 ```
 
+Your final message, in plan mode as in a code review, opens with the line
+`From: <your uuid> · To: <your parent's uuid>`, both from the Agent line at the top of your brief,
+`none` for either it does not give. The line is neither written to the review file nor posted.
+
 Leave out a section that has nothing in it, except "Not checked", which always says what you did
 not verify. Write plainly, without contractions, and without praise padding.
 

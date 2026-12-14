@@ -29,14 +29,15 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/hooks/refuse-rule-breaks --selftest`, `script/lane_measures --selftest`,
 `script/starting_context --selftest`, `script/opencode_junior --selftest`,
 `script/opencode_junior check`, `script/agent_id --selftest`, `script/senior_model --selftest`,
-`script/stale_lanes --selftest`, `script/dependency_verdict --selftest` and
-`script/trial_log --selftest`.
-CI also runs `script/opencode_junior --selftest` and `script/trial_log --selftest` on macOS, where
-a detached junior's double fork, `setsid` and lock must behave as on Linux, and `fcntl.flock` must
-behave as it does there. `script/stranger_run --selftest` checks the stranger
-runner's verdicts without starting a container. A pull request merges with a merge commit whose
-message is the pull request's title and body, so the specification at the top of the body lands in
-git history; every nifeos repository uses the same setting.
+`script/stale_lanes --selftest`, `script/trial_log --selftest`, `script/owner_state --selftest` and
+`script/dependency_verdict --selftest`.
+CI also runs `script/opencode_junior --selftest`, `script/trial_log --selftest` and
+`script/owner_state --selftest` on macOS, where a detached junior's double fork, `setsid` and lock
+must behave as on Linux, `fcntl.flock` must behave as it does there, and so must the `ps` output
+`script/owner_state` reads. `script/stranger_run --selftest` checks the stranger runner's verdicts
+without starting a container. A pull request merges with a merge commit whose message is the pull
+request's title and body, so the specification at the top of the body lands in git history; every
+nifeos repository uses the same setting.
 
 ## The rule hook
 
@@ -120,19 +121,20 @@ none` (JSON writes the dot as `\u00b7`), exits 0, and writes that row to the scr
 you then delete.
 
 Under opencode the same script runs through `opencode/plugins/rule_hook`, before every shell tool
-call, with `"harness": "opencode"` in the event; an opencode session's owner string is
-`opencode@<host>/<session id>`. The plugin loads only when opencode runs with `OPENCODE_CONFIG_DIR`
-at this repository's `opencode/`, which `script/opencode_junior` sets; the machine's global opencode
-configuration does not change. Unlike Claude Code, the plugin refuses the command when the hook
-cannot run.
+call, with `"harness": "opencode"` in the event; an opencode junior's owner string is
+`opencode@<host>/<its uuid>`, from the row `script/opencode_junior` mints for it ("Agent IDs"). The
+plugin loads only when opencode runs with `OPENCODE_CONFIG_DIR` at this repository's `opencode/`,
+which `script/opencode_junior` sets; the machine's global opencode configuration does not change.
+Unlike Claude Code, the plugin refuses the command when the hook cannot run.
 
 The prose in `agents/*.md` stays the rule, because the hook covers only machines where it is wired;
 force-push and branch deletion are also refused on the server by a ruleset.
 
 ## Lane measures
 
-The senior engineer records each lane before its report (`agents/senior-engineer.md`, "Report"):
-the junior stops by cause, and each review's findings and how many were real.
+The senior engineer records each lane before its report (`agents/senior-engineer.md`, "Report"): the
+junior stops by cause, each review's findings and how many were real, and the senior's own UUID
+("Agent IDs").
 `script/lane_measures record` writes that as the `Lane measures:` line of the pull request body,
 beside the plan review and code review lines. The format is at the top of `script/lane_measures`.
 
@@ -166,6 +168,63 @@ owner line. Private repositories are left out.
 
 It runs one GraphQL search, about 2 points per 50 pull requests, and changes nothing.
 
+## Owner state
+
+`script/owner_state show <owner>...` says whether the agent an owner line names is still running,
+from state kept on that agent's own machine, so that the shepherd can route a stalled lane without
+asking the maintainer (#71). It prints one line per owner string: `running` (a turn or an opencode
+run is in progress), `idle` (its turn has ended and its session lives, so that session can resume
+it), `ended` (its session's process is gone, or its opencode run is over) or `unknown` (another
+machine, no state for it, or a process it cannot check). A Claude Code owner's line adds the age,
+`<minutes>m since <time>`, and ` here` when the session is the caller's own. An owner that names
+a UUID is found through the agent ledger ("Agent IDs"). The rules are at the top of the script.
+
+Under Claude Code, `script/owner_state hook` keeps one small file per agent and per top-level
+session: whether a turn is running, when that last changed, and which `claude` process (its pid and
+start time) holds the session. A subagent's turn runs from `SubagentStart`, which fires at launch
+and each time `SendMessage` resumes it, to `SubagentStop`, or to `PostToolUse` on `TaskStop`, since
+a stopped agent gets no `SubagentStop`. A top-level session's turn runs from `UserPromptSubmit` to
+`Stop`, or to `StopFailure` (an API error) or `Interrupt` (the user), and a turn a task notification
+starts fires both too. The files live in the user's state directory
+(`$XDG_STATE_HOME/agent_workflow/owners/`, which is `~/.local/state/agent_workflow/owners/` by
+default), never in a repository, and hold no prompt, brief or path.
+
+Under opencode, `script/opencode_junior` holds a lock on the junior's session for the whole of
+each run, detached or not, and `script/owner_state` tests it.
+
+Wire the hook once per machine in `~/.claude/settings.json`. Add one entry to each event's array
+below, beside any entry already there: the rule hook's own `SessionStart` and `PostToolUse`
+entries stay.
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "/path/to/agent_workflow/script/owner_state hook" }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "/path/to/agent_workflow/script/owner_state hook" }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "/path/to/agent_workflow/script/owner_state hook" }] }],
+    "StopFailure": [{ "hooks": [{ "type": "command", "command": "/path/to/agent_workflow/script/owner_state hook" }] }],
+    "Interrupt": [{ "hooks": [{ "type": "command", "command": "/path/to/agent_workflow/script/owner_state hook" }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "/path/to/agent_workflow/script/owner_state hook" }] }],
+    "SubagentStart": [{ "hooks": [{ "type": "command", "command": "/path/to/agent_workflow/script/owner_state hook" }] }],
+    "SubagentStop": [{ "hooks": [{ "type": "command", "command": "/path/to/agent_workflow/script/owner_state hook" }] }],
+    "PostToolUse": [{ "matcher": "TaskStop", "hooks": [{ "type": "command", "command": "/path/to/agent_workflow/script/owner_state hook" }] }]
+  }
+}
+```
+
+Then check it against a scratch directory:
+
+```
+dir=$(mktemp -d)
+echo '{"hook_event_name":"UserPromptSubmit","session_id":"check"}' | AGENT_WORKFLOW_OWNERS=$dir /path/to/agent_workflow/script/owner_state hook
+AGENT_WORKFLOW_OWNERS=$dir /path/to/agent_workflow/script/owner_state show "claude-code@$(hostname -s | tr A-Z a-z)/session-check"
+rm -r "$dir"
+```
+
+It prints the owner string and `running 0m since <time> here`: the hook steps past the shell that
+runs it to that shell's parent, and `show`, run from the same shell, has that process among its
+own.
+
 ## Starting context
 
 Every agent starts with a good deal in context before it reads its brief (#40): the system prompt,
@@ -194,19 +253,27 @@ prompt, brief or path.
 
 Under Claude Code, the rule hook mints the IDs where it is wired ("The rule hook"): a top-level
 session gets its row and its line when it starts, each Agent call gets the child's line put at the
-top of its prompt, and the child's handle is bound once it runs. A launcher with no hook to mint for
-it (an opencode junior's senior, or a machine where the hook is not wired) runs
-`script/agent_id new --parent <its own uuid> --line` and puts the printed line at the top of the
-brief; the hook keeps a line it finds there.
+top of its prompt, and the child's handle is bound once it runs. A launcher with no hook to mint
+for it (a machine where the hook is not wired) runs `script/agent_id new --parent <its own uuid>
+--line` and puts the printed line at the top of the brief; the hook keeps a line it finds there.
+`script/opencode_junior` mints an opencode junior's row itself: `start --parent <the senior's
+uuid>`, or `mint --parent` before `start --session`, appends the launch row with the session id as
+its handle and puts the line at the top of the junior's message.
+
+Each agent passes its own UUID down: every agent it launches gets it as its parent, from the hook,
+from `--parent` or from a line written by hand, so the ledger's tree is the tree of launches. The
+records a lane leaves name agents by UUID: the Lane measures line names the senior's (`senior=`),
+the trial row's notes name the senior's and each junior's, and every report an agent returns to its
+launcher, the bench operator's handoff comment included, opens with
+`From: <its uuid> · To: <its parent's uuid>`, `none` where the ledger has no ID. A report does not
+open with the brief line: passed on in a prompt, it would put a second Agent line, naming another
+agent, into the next child's brief.
 
 An owner line names its agent by this UUID: `: lane-owner` answers with
 `<harness>@<host>/<uuid>` once the ledger knows the caller. Where it does not (the hook wired on
 Bash alone, which writes no rows), the answer names the agent's handle instead, and the owner check
 works by handle, letting any `junior-engineer` commit under it. Once the ledger knows the caller,
-a line that names a handle is refused, and its owner takes the line again with the UUID. Until
-`script/opencode_junior` mints a row for each junior (#79), an opencode junior has no ID, and once
-its senior's line names a UUID, the hook refuses its commits: wire `SessionStart` and the Agent
-tool after #79 merges.
+a line that names a handle is refused, and its owner takes the line again with the UUID.
 
 `script/agent_id show <uuid or handle>` prints one agent: its row, how to send it a message, the
 chain of agents above it and the tree below it. The commands and the ledger's format are at the top
