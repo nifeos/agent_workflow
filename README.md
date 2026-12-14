@@ -29,7 +29,8 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/hooks/refuse-rule-breaks --selftest`, `script/lane_measures --selftest`,
 `script/starting_context --selftest`, `script/opencode_junior --selftest`,
 `script/opencode_junior check`, `script/agent_id --selftest`, `script/senior_model --selftest`,
-`script/stale_lanes --selftest` and `script/trial_log --selftest`.
+`script/stale_lanes --selftest`, `script/dependency_verdict --selftest` and
+`script/trial_log --selftest`.
 CI also runs `script/opencode_junior --selftest` and `script/trial_log --selftest` on macOS, where
 a detached junior's double fork, `setsid` and lock must behave as on Linux, and `fcntl.flock` must
 behave as it does there. `script/stranger_run --selftest` checks the stranger
