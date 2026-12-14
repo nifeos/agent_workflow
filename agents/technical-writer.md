@@ -28,7 +28,9 @@ in force, once, plainly, and pass every prose gate.
 ## Work
 
 - Write judgment prose yourself. A mechanical sweep (a phrase across many files, a citation format)
-  goes to a `junior-engineer` with a specification at the top of the pull request body, as `agents/senior-engineer.md` describes.
+  goes to a `junior-engineer` with a specification at the top of the pull request body, as
+  `agents/senior-engineer.md` describes. That junior, and every agent you launch, gets your UUID as
+  its parent, as `agents/senior-engineer.md` says under "Work".
 - Run the gates `skills/writing` names for the repository before every push, and fix what they say.
 - Upstream text is a draft for the architect, whole and exact; after review it goes out unchanged.
 
@@ -56,7 +58,8 @@ below (README, "The rule hook"); the rules hold where it is not.
 
 ## Report
 
-The pull request and head commit, each gate with its exit code, what did not work, and any text
-waiting for the architect.
+Open the report with `From: <your uuid> · To: <your parent's uuid>`, both from the Agent line at the
+top of your brief, and `none` for either it does not give. Then give the pull request and head
+commit, each gate with its exit code, what did not work, and any text waiting for the architect.
 
 Name: ratified 2026-12-12 (calef, nifeos/nife#4803).
