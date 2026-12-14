@@ -19,7 +19,9 @@
 #   force-push    `git push` with --force, -f, --force-with-lease, --force-if-includes, or +refspec
 #   attribution   a Claude-Session trailer, a "Generated with Claude Code" footer or a
 #                 claude.ai/code/session_ link in a commit message, pull request, review, issue or
-#                 comment text. The Co-Authored-By trailer alone passes.
+#                 comment text. A Co-Authored-By trailer passes this rule.
+#   trailer-address  a Co-Authored-By trailer whose address is not the provider's its name names, or
+#                 a provider's address under another name (`_PROVIDERS`), in the same texts
 #   owner         a `git commit` or `git push` in a worktree whose open pull request names
 #                 another owner, or, once the ledger knows the caller, an owner that is not an
 #                 agent's UUID in it
@@ -126,6 +128,14 @@
 #   - the attribution check reads the whole raw command once one attribution-carrying command is
 #     in it, so `grep -r 'Claude-Session:' . ; git commit -m ok` is refused; quote the marker in
 #     backticks or split the call;
+#   - the trailer check compares the first word of the name and the domain of the address with
+#     `_PROVIDERS` only, so a provider not in it passes unchecked, a person whose name begins with
+#     a provider's word (`Claude Monet`) is refused under their own address, and a name whose first
+#     word is joined to the provider's by a hyphen or other punctuation (`DeepSeek-V4`) is refused
+#     under the provider's own address; it reads the same texts as the attribution check, with the
+#     same limits;
+#   - a code block indented four spaces without a fence is read as text, so a wrong trailer in one
+#     is refused;
 #   - a `--body-file` or `-F` path written relative to a directory the same command `cd`s into
 #     first is resolved against the event's `cwd`, not that directory, and is skipped when it does
 #     not exist there;
@@ -231,12 +241,19 @@ RULES = {
     "attribution": (
         "a commit message, pull request, review, issue or comment carries no `Claude-Session:` "
         "trailer, no \"Generated with Claude Code\" footer and no `claude.ai/code/session_` link",
-        "attribution is the `Co-Authored-By` trailer naming the model that wrote the commit alone "
-        "(`Co-Authored-By: Claude <model> <noreply@anthropic.com>`, or under opencode "
-        "`Co-Authored-By: DeepSeek V4.1 Flash <noreply@deepseek.com>`) (ruled 2026-12-12); the "
-        "footer and the link point at a private session",
+        "attribution is one `Co-Authored-By` trailer, exactly the line the brief or the launcher "
+        "gave (ruled 2026-12-12 and 2026-12-14); the footer and the link point at a private "
+        "session",
         "delete those lines; keep the `Co-Authored-By` trailer as the last line of a commit "
         "message, and nothing on a pull request, review, issue or comment"),
+    "trailer-address": (
+        "a `Co-Authored-By` trailer's address is the provider's its name names: `Claude ...` with "
+        "`@anthropic.com`, `DeepSeek ...` with `@deepseek.com`, `OpenRouter ...` with "
+        "`@openrouter.ai`, and none of those addresses under another name",
+        "the trailer tells the metrics and the escaped-defect records which model wrote the work; "
+        "a name under another provider's address misattributes it (nifeos/agent_workflow#92)",
+        "sign with exactly the trailer your brief or your launcher gave you, and if none was "
+        "given, stop and ask; quote an example of a wrong trailer in backticks"),
     "kill-by-name": (
         "never `pkill`, `killall`, `killall5`, `skill` or `fuser -k` (`--kill`), and never "
         "`xargs` into one",
@@ -608,13 +625,34 @@ _FILE_OPT = re.compile(
     r"(?:'([^']*)'|\"([^\"]*)\"|([^\s;&|()]+))")
 _API_FIELD = re.compile(
     r"(?:^|(?<=\s))[A-Za-z0-9_.\[\]-]+=@(?:'([^']*)'|\"([^\"]*)\"|([^\s;&|()]+))")
-_FENCE = re.compile(r"^```.*?^```", re.M | re.S)
+_FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,}).*?^[ \t]*\1", re.M | re.S)
 _INLINE = re.compile(r"`[^`\n]*`")
 _MARKERS = (
     re.compile(r"(?m)(?:^|['\"])[ \t]*Claude-Session:"),
     re.compile(r"(?i)generated with \[?claude code"),
     re.compile(r"claude\.ai/code/session_"),
 )
+
+# Each provider whose trailer the hook checks: the first word of the trailer's name, and the domain
+# of its address (nifeos/agent_workflow#92). A trailer whose first word or domain is in this table
+# must match one row in both; any other trailer passes.
+_PROVIDERS = (("claude", "anthropic.com"), ("deepseek", "deepseek.com"),
+              ("openrouter", "openrouter.ai"))
+_TRAILER = re.compile(r"(?im)co-authored-by:[ \t]*([^<\n]*?)[ \t]*<[^<>@\s]*@([^<>\s]+)>")
+
+
+def trailer_mismatch(text):
+    """True when `text` holds a Co-Authored-By trailer whose name and address name different
+    providers. Fenced and inline code is left out, as in `marker_in`."""
+    text = _INLINE.sub("", _FENCE.sub("", text))
+    for m in _TRAILER.finditer(text):
+        words = m.group(1).split()
+        first = words[0].lower() if words else ""
+        domain = m.group(2).lower()
+        known = any(first == name or domain == mail for name, mail in _PROVIDERS)
+        if known and (first, domain) not in _PROVIDERS:
+            return True
+    return False
 
 
 def carries_attribution(program, rest, sub):
@@ -673,8 +711,11 @@ def refusal(command, cwd):
             if rule_id:
                 return rule_id, message(rule_id)
         if carries_attribution(program, rest, sub):
-            if any(marker_in(t) for t in attribution_texts(command, cwd, cdirs)):
+            texts = attribution_texts(command, cwd, cdirs)
+            if any(marker_in(t) for t in texts):
                 return "attribution", message("attribution")
+            if any(trailer_mismatch(t) for t in texts):
+                return "trailer-address", message("trailer-address")
     rule_id = kill_refusal(command)
     if rule_id:
         return rule_id, message(rule_id)
@@ -1108,6 +1149,7 @@ def agent_id_answer(event, load=load_agent_id, env=os.environ):
 
 HEREDOC_MSG = "git commit -m \"$(cat <<'EOF'\nsubject\n\n{}\nEOF\n)\""
 TRAILER = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+ROUTER = "Co-Authored-By: OpenRouter Free Models Router <noreply@openrouter.ai>"
 SESSION = "Claude-Session: https://claude.ai/code/session_x"
 
 CASES = [
@@ -1153,6 +1195,31 @@ CASES = [
     ("git push --no-force-with-lease --force", "force-push"),
     ("env FOO=1 git rebase main", "rebase"),
     ("git commit -m x --no-verify", "no-verify"),
+    # trailer-address: refusals
+    (HEREDOC_MSG.format("Co-Authored-By: Free Models Router <noreply@anthropic.com>"),
+     "trailer-address"),
+    (HEREDOC_MSG.format("Co-Authored-By: Free Models Router (openrouter/free) "
+                        "<noreply@openrouter.ai>"), "trailer-address"),
+    ('git commit -m "s" -m "Co-Authored-By: DeepSeek V4.1 Flash <noreply@anthropic.com>"',
+     "trailer-address"),
+    ('git commit -m "s" -m "Co-Authored-By: Claude Opus 5.5 <noreply@deepseek.com>"',
+     "trailer-address"),
+    ('git commit -m "s" -m "co-authored-by: GLM 5.3 <noreply@anthropic.com>"', "trailer-address"),
+    ("gh pr create --title t --body-file mismatch.md", "trailer-address"),
+    ('git merge -m "m" -m "Co-Authored-By: Free Models Router <noreply@anthropic.com>" '
+     'origin/main', "trailer-address"),
+    # trailer-address: passes
+    (HEREDOC_MSG.format("Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"), None),
+    (HEREDOC_MSG.format("Co-Authored-By: DeepSeek V4.1 Flash <noreply@deepseek.com>"), None),
+    (HEREDOC_MSG.format(ROUTER), None),
+    (HEREDOC_MSG.format("Co-Authored-By: DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>"), None),
+    (HEREDOC_MSG.format("Co-Authored-By: GLM 5.3 <noreply@z.ai>"), None),
+    (HEREDOC_MSG.format("Co-Authored-By: Jane Doe <jane@example.com>"), None),
+    ("gh pr edit 3 --body-file indented.md", None),
+    ("gh pr edit 3 --body-file tilde.md", None),
+    ('gh pr comment 3 --body "five commits carry \\`Co-Authored-By: Free Models Router '
+     '<noreply@anthropic.com>\\`"', None),
+    ('grep -rn "Co-Authored-By: Free Models Router <noreply@anthropic.com>" .', None),
     # passes
     ("git status", None), ("git commit -m x", None), ("git commit -F clean.md", None),
     (HEREDOC_MSG.format(TRAILER), None), ("git push -u origin HEAD", None),
@@ -1740,6 +1807,12 @@ def selftest():
         "quoted.md": "The `Claude-Session:` trailer and the `claude.ai/code/session_` link "
                      "are refused.\n",
         "fenced.md": "Body.\n\n```\nClaude-Session: https://claude.ai/code/session_x\n```\n",
+        "mismatch.md": "Body.\n\nCo-Authored-By: Free Models Router <noreply@anthropic.com>\n",
+        "indented.md": "1. Cases:\n\n   ```python\n   "
+                       "Co-Authored-By: Free Models Router <noreply@anthropic.com>\n   "
+                       + SESSION + "\n   ```\n",
+        "tilde.md": "Body.\n\n~~~\nCo-Authored-By: Free Models Router "
+                    "<noreply@anthropic.com>\n~~~\n",
         "sub/msg.txt": f"subject\n\nbody\n\n{SESSION}\n",
     }
     failures = 0
