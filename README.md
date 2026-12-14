@@ -161,12 +161,20 @@ it), and neither is the sidecar. The commands and every refusal are at the top o
 `script/stale_lanes` lists the open pull requests in nifeos and partsfoundry whose lane looks
 stalled: the owner line names an owner, neither the head commit nor the body has changed for 20
 minutes (`--minutes N`), no check is running on the head, and there is no merge-queue entry. It
-prints one line each, with the owner, the minutes idle and the last `WAITING` reason, and exits 1
-when it lists any. The shepherd's hourly sweep runs it (`skills/queue/SKILL.md`), and each pull
-request it lists has no mover until someone confirms its owner; a listing alone never releases an
-owner line. Private repositories are left out.
+prints one line each, with the owner, the minutes idle, a route and its cause, and the last
+`WAITING` reason, and exits 1 when it lists any. The shepherd's hourly sweep runs it
+(`skills/queue/SKILL.md`), and acts on each line's route (`agents/shepherd.md`, "Stalled lanes"); a
+listing alone never releases an owner line. Private repositories are left out.
 
-It runs one GraphQL search, about 2 points per 50 pull requests, and changes nothing.
+The route comes from the state of the owner, and of each owner string its `WAITING` reason
+names, as `script/owner_state show` gives it on this machine ("Owner state"): `leave` while one
+of them is running, `resume` for an owner idle in the caller's own session, `new-lane` for an
+owner that has ended with nothing it waits on still running, and `maintainer` for everything
+else, including an owner running for longer than `--running-minutes` (default 180), since an
+end event can be lost. The rules are at the top of the script.
+
+It runs one GraphQL search, about 2 points per 50 pull requests, reads the owner state from this
+machine's files, and changes nothing.
 
 ## Owner state
 

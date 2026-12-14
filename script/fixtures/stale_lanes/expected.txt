@@ -1,3 +1,4 @@
-nifeos/nife#101 claude-code@anvil/a101 idle 120m waiting 999 on lint
-nifeos/agent_workflow#106 opencode@anvil/ses_abc idle 25m waiting nifeos/basalt:777 on the image build
-nifeos/nife#109 claude-code@anvil/a109 idle 20m
+nifeos/nife#101 claude-code@anvil/a101 idle 120m resume (owner idle here) waiting 999 on lint
+nifeos/agent_workflow#106 opencode@anvil/ses_abc idle 25m leave (owner running) waiting nifeos/basalt:777 on the image build
+nifeos/nife#109 claude-code@anvil/a109 idle 20m new-lane (owner ended)
+nifeos/nife#110 claude-code@anvil/a110 idle 20m leave (waits on opencode@anvil/01a27207-0000-7000-8000-000000000110 running) waiting opencode@anvil/01a27207-0000-7000-8000-000000000110 on the junior
