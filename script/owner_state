@@ -79,8 +79,6 @@ BUGS.
   foreground agent that still runs, which then reads `idle` until its next event.
 - Nothing prunes the directory.
 
-Name: provisional, minted 2026-12-13 (UTC) by lane/owner-state (#77). The commands, the states, the
-directory, AGENT_WORKFLOW_OWNERS and the record keys are provisional too.
 """
 
 import argparse
