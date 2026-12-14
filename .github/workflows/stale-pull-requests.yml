@@ -12,7 +12,7 @@ on:
         type: number
         default: 300
       exempt-labels:
-        description: Labels, separated by commas or newlines, that exempt a pull request in addition to needs-architect, needs-bench and architect-ruled.
+        description: Labels, separated by commas or newlines, that exempt a pull request in addition to needs-architect and needs-bench.
         type: string
         default: ''
 
@@ -34,7 +34,7 @@ jobs:
           EXTRA: ${{ inputs.exempt-labels }}
         run: |
           labels=$(jq -rn --arg extra "$EXTRA" \
-            '["needs-architect", "needs-bench", "architect-ruled"] + ($extra | split("[,\n]"; null) | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) | join(",")')
+            '["needs-architect", "needs-bench"] + ($extra | split("[,\n]"; null) | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) | join(",")')
           echo "labels=$labels" >> "$GITHUB_OUTPUT"
       - name: Create the stalled label when it is missing
         shell: bash

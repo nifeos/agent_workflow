@@ -118,8 +118,7 @@ owner line, running checks and the merge queue, over a far shorter idle time.
 
 - The owner it names reports progress on the pull request, or releases the lane (owner `none`,
   with the time). Either removes the label on the workflow's next run, and so does a hold label
-  (`needs-architect`, `needs-bench`, `architect-ruled`, or one the repository passes in
-  `exempt-labels`).
+  (`needs-architect`, `needs-bench`, or one the repository passes in `exempt-labels`).
 - Anyone else reads a `stalled` pull request as one `script/stale_lanes` lists (the sweep, step
   2): it has no mover until its owner is confirmed, and the label alone never releases an owner
   line.
