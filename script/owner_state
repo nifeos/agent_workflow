@@ -57,11 +57,8 @@ line per failure on stderr.
 BUGS.
 - The hook covers only a machine where it is wired, and an agent started before then reads
   `unknown`; an owner on another machine reads `unknown`.
-- A subagent interrupted by the user (Escape) gets no `SubagentStop` and reads `running` until its
-  session's next `Stop`.
-- A subagent launched in the foreground by another subagent is not listed in the top-level `Stop`'s
-  `background_tasks` (measured), so it reads `idle` from its session's next `Stop` until its own
-  `SubagentStop`; the agent that launched it is listed and reads `running`.
+- A subagent interrupted by the user (Escape) gets no `SubagentStop` and reads `running` until a
+  later `Stop` of its session whose `background_tasks` names no running subagent.
 - The harness process is found as the hook's parent, or the parent of a shell that is its parent,
   which is how Claude Code 2.1 runs a hook and not a documented promise.
 - The events were measured under `claude -p`; an interactive session is taken to fire the same
@@ -71,9 +68,10 @@ BUGS.
 - Off Linux the start is `ps -o lstart`, which has one-second resolution and is computed from the
   wall clock, so a clock step can make a living session read `ended`.
 - An opencode owner reads `unknown` from its `mint` until its run takes the lock, and has no age.
-- A `Stop` that comes without `background_tasks` (the task registry unreachable) reconciles
-  nothing, so a subagent that ended without an event of its own reads `running` until a later
-  `Stop` carries the list.
+- A `Stop` that comes without `background_tasks` (the task registry unreachable), or whose list
+  names a running subagent, reconciles nothing, since a foreground agent that a background agent
+  launched is not listed (measured); so a subagent that ended without an event of its own reads
+  `running` until a `Stop` whose list names no running subagent.
 - Nothing prunes the directory.
 
 Name: provisional, minted 2026-12-13 (UTC) by lane/owner-state (#77). The commands, the states, the
@@ -405,9 +403,10 @@ def _dispatch(event, directory, harness, now, session, name):
 
 
 def _reconcile(directory, session, now, tasks):
-    running = {task.get("id") for task in tasks
-               if isinstance(task, dict) and task.get("type") == "subagent"
-               and task.get("status") == "running"}
+    for task in tasks:
+        if (isinstance(task, dict) and task.get("type") == "subagent"
+                and task.get("status") == "running"):
+            return
     for entry in os.listdir(directory):
         if not entry.endswith(".json"):
             continue
@@ -417,8 +416,6 @@ def _reconcile(directory, session, now, tasks):
         if other.get("session") != session:
             continue
         if other.get("state") != "running":
-            continue
-        if other.get("agent") in running:
             continue
         other["state"] = "idle"
         other["time"] = now
@@ -638,7 +635,7 @@ def selftest():
                   "background_tasks": [{"id": "a2", "type": "subagent", "status": "running"}]})
             check("8 Stop reconciles other records",
                   tuple(state(hookdir, agent) for agent in ("a2", "a3", "a4", "session-s1")),
-                  ("running", "idle", "running", "idle"))
+                  ("running", "running", "running", "idle"))
 
             fire({"hook_event_name": "SessionEnd", "session_id": "s1"})
             check("9 SessionEnd makes the session ended",
@@ -685,7 +682,7 @@ def selftest():
             check("16 a nested agent that still runs is kept",
                   (state(hookdir, "m1"), state(hookdir, "m2"),
                    os.path.exists(record_path(hookdir, "b1"))),
-                  ("idle", "running", False))
+                  ("running", "running", False))
 
             fire({"hook_event_name": "SubagentStart", "session_id": "s3", "agent_id": "m3"})
             fire({"hook_event_name": "SubagentStop", "session_id": "s3", "agent_id": "m3",
@@ -978,6 +975,15 @@ def selftest():
             fire({"hook_event_name": "Interrupt", "session_id": "s9"}, second)
             check("62 Interrupt ends the turn",
                   (state(second, "a12"), state(second, "session-s9")), ("running", "idle"))
+
+            fire({"hook_event_name": "UserPromptSubmit", "session_id": "s10"}, second)
+            fire({"hook_event_name": "SubagentStart", "session_id": "s10", "agent_id": "a13"},
+                 second)
+            fire({"hook_event_name": "Stop", "session_id": "s10",
+                  "background_tasks": [{"id": "b2", "type": "shell", "status": "running"}]},
+                 second)
+            check("63 a Stop that lists no running subagent reconciles",
+                  (state(second, "a13"), state(second, "session-s10")), ("idle", "idle"))
     except Exception as error:
         failures.append(("selftest stopped early", None,
                          type(error).__name__ + ": " + str(error)))
