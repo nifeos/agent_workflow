@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""The verdict of a dependency review, as code the reviewer and the shepherd both run.
+
+    script/dependency_verdict marker
+    script/dependency_verdict line <nothing-flagged|flagged> <sha>
+    script/dependency_verdict read <owner>/<repo>#<N> [--trust <login>]
+    script/dependency_verdict --selftest
+
+A `pull-request-reviewer` in dependency mode (agents/pull-request-reviewer.md) reviews the upstream
+change a Dependabot pull request brings in, and the shepherd arms the pull request on its verdict
+(skills/queue/SKILL.md, "Dependency reviews"). The shepherd arms third-party code on this verdict,
+so its format is code both sides run and not prose one side parses.
+
+`marker` prints the first line every dependency review starts with, and exits 0.
+
+`line <word> <sha>` prints the last line every dependency review ends with:
+`Dependency verdict: nothing flagged at <sha>` or `Dependency verdict: flagged at <sha>`. `<sha>` is
+the 40 hexadecimal digits of the pull request's head commit. Any other word or SHA, or a wrong
+number of arguments, prints the usage and exits 2.
+
+`read <target> [--trust <login>]` reads the pull request and its reviews with `gh`, and prints one
+line, then exits with the code below. The trusted login is `--trust`'s value, else the output of
+`gh api user --jq .login`. Only a review by that login counts: anyone can comment on a public pull
+request. The line is one of:
+
+    nothing-flagged <target> <head> <review url>      exit 0
+    flagged <target> <head> <review url>              exit 3
+    none <target> <head> no-review                    exit 4
+    none <target> <head> older-head <commit>          exit 4
+    none <target> <head> malformed <review url>       exit 4
+    closed <target>                                   exit 5
+    refused <target> <login>                          exit 6
+
+The order of the rules:
+
+1. A pull request that is not open is `closed`.
+2. A pull request whose author is not `dependabot[bot]` is `refused`: the shepherd arms on this
+   verdict only for third-party bumps Dependabot opened.
+3. The candidates are the reviews by the trusted login whose body starts, on its first line, with
+   the marker. None: `no-review`.
+4. The candidates whose `commit_id` is the pull request's current head. None: `older-head`, with
+   the `commit_id` of the newest candidate: a push after the review is code nobody has read.
+5. The newest of them (by `submitted_at`, then `id`) must end, on its last line that is not blank,
+   with a verdict line that names the head. Otherwise: `malformed`.
+6. Its verdict is the answer. A pending review (no `submitted_at`) is never a candidate.
+
+Exit 1, with one line on stderr, when `gh` fails or its answer lacks a field used here; exit 2 on
+bad usage. `--selftest` runs the cases below with no network call and prints
+`dependency_verdict selftest: <n> cases pass`, or one line per failing case on stderr and exits 1.
+
+Name: provisional, minted 2026-12-14 (UTC) by lane/reviewer-dependency-mode, with its subcommands,
+the marker and the verdict words.
+"""
+
+import contextlib
+import io
+import json
+import re
+import subprocess
+import sys
+
+MARKER = '<!-- pull-request-reviewer: dependency review -->'
+VERDICT = re.compile(r'Dependency verdict: (nothing flagged|flagged) at ([0-9a-f]{40})')
+SHA = re.compile(r'[0-9a-f]{40}')
+TARGET = re.compile(r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([0-9]+)')
+DEPENDABOT = 'dependabot[bot]'
+USAGE = '''usage:
+    script/dependency_verdict marker
+    script/dependency_verdict line <nothing-flagged|flagged> <sha>
+    script/dependency_verdict read <owner>/<repo>#<N> [--trust <login>]
+    script/dependency_verdict --selftest
+'''
+
+
+def order(review):
+    return (review.get('submitted_at') or '', review.get('id', 0))
+
+
+def assess(pull_request, reviews, trusted, target):
+    """Return (line, code) for one pull request and its reviews."""
+    head = pull_request['head']['sha']
+    if pull_request['state'] != 'open':
+        return f'closed {target}', 5
+    author = pull_request['user']['login']
+    if author != DEPENDABOT:
+        return f'refused {target} {author}', 6
+    candidates = []
+    for review in reviews:
+        if review['user']['login'] != trusted or not review.get('submitted_at'):
+            continue
+        first = (review.get('body') or '').split('\n')[0].rstrip()
+        if first == MARKER:
+            candidates.append(review)
+    if not candidates:
+        return f'none {target} {head} no-review', 4
+    at_head = [r for r in candidates if r['commit_id'] == head]
+    if not at_head:
+        newest = max(candidates, key=order)
+        return f'none {target} {head} older-head {newest["commit_id"]}', 4
+    review = max(at_head, key=order)
+    url = review['html_url']
+    lines = [x.strip() for x in (review.get('body') or '').split('\n') if x.strip()]
+    match = VERDICT.fullmatch(lines[-1]) if lines else None
+    if match is None or match.group(2) != head:
+        return f'none {target} {head} malformed {url}', 4
+    if match.group(1) == 'nothing flagged':
+        return f'nothing-flagged {target} {head} {url}', 0
+    return f'flagged {target} {head} {url}', 3
+
+
+def gh_json(args, what):
+    """Run `gh` and parse its JSON; raise RuntimeError naming the call on any failure."""
+    run = subprocess.run(['gh'] + args, capture_output=True, text=True)
+    if run.returncode != 0:
+        raise RuntimeError(f'{what}: gh exited {run.returncode}: {run.stderr.strip()}')
+    try:
+        return json.loads(run.stdout)
+    except ValueError as err:
+        raise RuntimeError(f'{what}: not JSON: {err}')
+
+
+def read(target, trust):
+    owner, repo, number = TARGET.fullmatch(target).groups()
+    if trust is None:
+        run = subprocess.run(['gh', 'api', 'user', '--jq', '.login'], capture_output=True,
+                             text=True)
+        if run.returncode != 0:
+            raise RuntimeError(f'gh api user: gh exited {run.returncode}: {run.stderr.strip()}')
+        trust = run.stdout.strip()
+    base = f'repos/{owner}/{repo}/pulls/{number}'
+    pull_request = gh_json(['api', base], f'gh api {base}')
+    pages = gh_json(['api', '--paginate', '--slurp', f'{base}/reviews'],
+                    f'gh api {base}/reviews')
+    try:
+        reviews = [review for page in pages for review in page]
+        return assess(pull_request, reviews, trust, target)
+    except (KeyError, TypeError) as err:
+        raise RuntimeError(f'gh api {base}: unexpected shape, missing {err}')
+
+
+def main(argv):
+    args = argv[1:]
+    if args == ['--selftest']:
+        return selftest()
+    if args == ['marker']:
+        print(MARKER)
+        return 0
+    if len(args) == 3 and args[0] == 'line':
+        word, sha = args[1], args[2]
+        if word in ('nothing-flagged', 'flagged') and SHA.fullmatch(sha):
+            print(f'Dependency verdict: {word.replace("-", " ")} at {sha}')
+            return 0
+    elif args and args[0] == 'read' and len(args) in (2, 4) and TARGET.fullmatch(args[1]):
+        trust = None
+        if len(args) == 4:
+            if args[2] != '--trust' or not args[3]:
+                sys.stderr.write(USAGE)
+                return 2
+            trust = args[3]
+        try:
+            line, code = read(args[1], trust)
+        except RuntimeError as err:
+            sys.stderr.write(f'dependency_verdict: {err}\n')
+            return 1
+        print(line)
+        return code
+    sys.stderr.write(USAGE)
+    return 2
+
+
+H = 'a' * 40
+O = 'b' * 40
+TARGET_NAME = 'o/r#1'
+
+
+def pull(state='open', user='dependabot[bot]'):
+    return {'state': state, 'user': {'login': user}, 'head': {'sha': H}}
+
+
+def review(word='nothing flagged', commit=H, sha=H, login='agents', submitted='2026-12-14T00:34:00Z',
+           url='u', marker=True, tail='', last=None, ident=1):
+    last = last if last is not None else f'Dependency verdict: {word} at {sha}'
+    body = ('' if not marker else MARKER + '\n') + 'Read both versions.\n\n' + last + tail
+    out = {'user': {'login': login}, 'body': body, 'commit_id': commit, 'html_url': url,
+           'id': ident}
+    if submitted is not None:
+        out['submitted_at'] = submitted
+    return out
+
+
+def call_main(argv):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+        code = main(argv)
+    return out.getvalue().strip(), code
+
+
+def selftest():
+    cases = []
+
+    def add(k, label, got, want):
+        cases.append((k, label, got, want))
+
+    def run(reviews, pr=None):
+        return assess(pr or pull(), reviews, 'agents', TARGET_NAME)
+
+    t = TARGET_NAME
+    add(1, 'clean at head', run([review(url='u1')]), (f'nothing-flagged {t} {H} u1', 0))
+    add(2, 'flagged at head', run([review('flagged', url='u1')]), (f'flagged {t} {H} u1', 3))
+    add(3, 'no reviews', run([]), (f'none {t} {H} no-review', 4))
+    add(4, 'untrusted author', run([review(login='someone')]), (f'none {t} {H} no-review', 4))
+    add(5, 'no marker', run([review(marker=False)]), (f'none {t} {H} no-review', 4))
+    add(6, 'older head', run([review(commit=O, sha=O)]), (f'none {t} {H} older-head {O}', 4))
+    add(7, 'malformed last line',
+        run([review(last=f'Dependency verdict: looks fine at {H}', url='u1')]),
+        (f'none {t} {H} malformed u1', 4))
+    add(8, 'verdict names another commit', run([review(sha=O, url='u1')]),
+        (f'none {t} {H} malformed u1', 4))
+    add(9, 'newest wins, flagged',
+        run([review('nothing flagged', submitted='2026-12-14T00:00:00Z', url='u-old', ident=1),
+             review('flagged', submitted='2026-12-14T01:00:00Z', url='u-new', ident=2)]),
+        (f'flagged {t} {H} u-new', 3))
+    add(10, 'newest wins, clean',
+        run([review('flagged', submitted='2026-12-14T00:00:00Z', url='u-old', ident=1),
+             review('nothing flagged', submitted='2026-12-14T01:00:00Z', url='u-new', ident=2)]),
+        (f'nothing-flagged {t} {H} u-new', 0))
+    add(11, 'pending review ignored', run([review(submitted=None)]),
+        (f'none {t} {H} no-review', 4))
+    add(12, 'trailing blank lines', run([review(url='u1', tail='\n\n')]),
+        (f'nothing-flagged {t} {H} u1', 0))
+    add(13, 'closed', run([review()], pull(state='closed')), (f'closed {t}', 5))
+    add(19, 'not Dependabot', run([review()], pull(user='someone')), (f'refused {t} someone', 6))
+    no_key = review(url='u1')
+    no_key.pop('submitted_at', None)
+    add(20, 'pending review without the key', run([no_key]), (f'none {t} {H} no-review', 4))
+    add(14, 'line clean', call_main(['x', 'line', 'nothing-flagged', H]),
+        (f'Dependency verdict: nothing flagged at {H}', 0))
+    add(15, 'line bad SHA', call_main(['x', 'line', 'flagged', 'abc'])[1], 2)
+    add(16, 'line bad word', call_main(['x', 'line', 'clean', H])[1], 2)
+    add(17, 'marker', call_main(['x', 'marker']), (MARKER, 0))
+    add(18, 'read bad target', call_main(['x', 'read', 'o/r'])[1], 2)
+
+    failed = 0
+    for k, label, got, want in sorted(cases, key=lambda c: c[0]):
+        if got != want:
+            failed += 1
+            sys.stderr.write(f'dependency_verdict selftest: case {k} ({label}): got {got!r}, '
+                             f'want {want!r}\n')
+    if failed:
+        return 1
+    print(f'dependency_verdict selftest: {len(cases)} cases pass')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

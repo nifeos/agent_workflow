@@ -29,7 +29,8 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/hooks/refuse-rule-breaks --selftest`, `script/lane_measures --selftest`,
 `script/starting_context --selftest`, `script/opencode_junior --selftest`,
 `script/opencode_junior check`, `script/agent_id --selftest`, `script/senior_model --selftest`,
-`script/stale_lanes --selftest`, `script/trial_log --selftest` and `script/owner_state --selftest`.
+`script/stale_lanes --selftest`, `script/trial_log --selftest`, `script/owner_state --selftest` and
+`script/dependency_verdict --selftest`.
 CI also runs `script/opencode_junior --selftest`, `script/trial_log --selftest` and
 `script/owner_state --selftest` on macOS, where a detached junior's double fork, `setsid` and lock
 must behave as on Linux, `fcntl.flock` must behave as it does there, and so must the `ps` output
@@ -344,6 +345,17 @@ Limits:
   later runs cannot replace, and the pull requests it covered are skipped until the entry is
   deleted. Keep `operations-per-run` above what one run spends, and if that line appears, raise it
   and delete the `_state` cache entry (`gh cache delete _state`).
+
+## Dependency reviews
+
+A Dependabot pull request that is not armed, labelled `dependency-review` or not, waits for a
+`pull-request-reviewer` in dependency mode (`agents/pull-request-reviewer.md`). It reads the
+upstream change between the two versions without building or running it, and posts one review that
+ends with a verdict line. `script/dependency_verdict read` gives the verdict at the pull request's
+current head, counting only a review by the login the agents' `gh` uses; the shepherd arms on
+`nothing-flagged` and takes `flagged` to the architect (`skills/queue/SKILL.md`, "Dependency
+reviews"). It counts a verdict only on a pull request Dependabot opened. The verdict line's format
+is `script/dependency_verdict`'s, and the reviewer writes it with the same script.
 
 ## License
 
