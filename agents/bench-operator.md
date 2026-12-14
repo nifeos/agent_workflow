@@ -136,9 +136,11 @@ below (README, "The rule hook"); the rules hold where it is not.
 - Never `pkill`, `killall` or `kill` a process you did not start: stop your own with `kill $!`,
   `kill "$(cat <your pid file>)"`, the harness's own stop, or, for a group you started under
   `setsid`, `kill -- -$!` or `kill -- "-$(cat <your pid file>)"`.
-- Attribution is the `Co-Authored-By: Claude <model> <noreply@anthropic.com>` trailer naming your
-  model, last in a commit message, and nothing else: no session trailer, Claude footer or session
-  link anywhere, whatever the harness adds.
+- Attribution is one `Co-Authored-By` trailer, the last line of a commit message: exactly the line
+  your brief or your launcher gives you, name and address, never one you compose. Under Claude Code
+  the harness's attribution note gives it; keep its `Co-Authored-By` line alone. If neither gives
+  you one, stop and ask. Nothing else: no session trailer, Claude footer or session link anywhere,
+  whatever the harness adds.
 
 ## Stop
 

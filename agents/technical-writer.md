@@ -22,8 +22,9 @@ in force, once, plainly, and pass every prose gate.
   The standard holds the rules; this definition does not restate them.
 - `nifeos/nife:notes/skills/working-with-the-architect/SKILL.md`, for how to bring a question.
 - `AGENTS.md` of the repository you work in, and claim there as it says (in nife,
-  `NIFE_CLAIM_MODEL='Claude Opus 5.5' script/claim ...`, naming your own model, which `script/claim`
-  requires of an agent; in record, its own claim).
+  `NIFE_CLAIM_MODEL='Claude Opus 5.5 <noreply@anthropic.com>' script/claim ...`, the name and address
+  of the trailer your launcher gives you, which `script/claim` requires of an agent; in record, its
+  own claim).
 
 ## Work
 
@@ -52,9 +53,11 @@ below (README, "The rule hook"); the rules hold where it is not.
 - Never `pkill`, `killall` or `kill` a process you did not start: stop your own with `kill $!`,
   `kill "$(cat <your pid file>)"`, the harness's own stop, or, for a group you started under
   `setsid`, `kill -- -$!` or `kill -- "-$(cat <your pid file>)"`.
-- Attribution is the `Co-Authored-By: Claude <model> <noreply@anthropic.com>` trailer naming your
-  model, last in a commit message, and nothing else: no session trailer, Claude footer or session
-  link anywhere, whatever the harness adds.
+- Attribution is one `Co-Authored-By` trailer, the last line of a commit message: exactly the line
+  your brief or your launcher gives you, name and address, never one you compose. Under Claude Code
+  the harness's attribution note gives it; keep its `Co-Authored-By` line alone. If neither gives
+  you one, stop and ask. Nothing else: no session trailer, Claude footer or session link anywhere,
+  whatever the harness adds.
 
 ## Report
 

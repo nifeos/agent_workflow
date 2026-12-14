@@ -35,9 +35,10 @@ their `Name:` paragraph; `script/lint` fails when they differ, so change both to
 ## Work
 
 1. **Claim** as the repository's `AGENTS.md` says (in nife, `script/claim <branch> --new-work`,
-   `--debt-paydown` or `--issue N`). Set `NIFE_CLAIM_MODEL` to your model, which signs the claim
-   commit (`NIFE_CLAIM_MODEL='Claude Opus 5.5' script/claim ...`); `script/claim` refuses an
-   agent's claim without it. No work before the claim exists. **Take** the lane: before any edit,
+   `--debt-paydown` or `--issue N`). Set `NIFE_CLAIM_MODEL` to the name and address of the trailer
+   your launcher gave you, which signs the claim commit (`NIFE_CLAIM_MODEL='Claude Opus 5.5
+   <noreply@anthropic.com>' script/claim ...`); `script/claim` refuses an agent's claim without it.
+   No work before the claim exists. **Take** the lane: before any edit,
    check and take the owner line as `skills/queue/SKILL.md` says ("The owner line"); another live
    owner is a stop. Until nife's `script/claim` writes the owner, add it yourself right after the
    claim.
@@ -102,10 +103,12 @@ their `Name:` paragraph; `script/lint` fails when they differ, so change both to
    absolute path and the branch. Parallel juniors only on disjoint files; each stages only its own
    paths, and one you name gates and pushes. Mechanical items (merging main in, a re-arm, a
    citation a gate names) go to a junior with a short specification in the brief itself. The brief
-   names the owner string, so the junior can check it; the model it sets in `NIFE_CLAIM_MODEL` if
-   it claims (`'DeepSeek V4.1 Flash <noreply@deepseek.com>'`, or `'Claude Sonnet 5.5'`); and its
-   attribution trailer (`Co-Authored-By: DeepSeek V4.1 Flash <noreply@deepseek.com>` under the
-   default).
+   names the owner string, so the junior can check it; and its whole attribution trailer, name and
+   address, which the junior copies and never composes: under opencode the one
+   `script/opencode_junior`'s table gives for the model (`Co-Authored-By: DeepSeek V4.1 Flash
+   <noreply@deepseek.com>` under the default; the launcher's note repeats it), and for a Sonnet
+   junior `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`. If it claims, it sets
+   `NIFE_CLAIM_MODEL` to that trailer's name and address.
 7. **Review** the diff (`git log -p <base>..HEAD`), not the summary, and every gate's exit code.
    Send fixes back with `script/opencode_junior continue`, or SendMessage to a Claude Code junior.
    Answer a junior's stop when the specification, a ruling or a standing rule settles it, and edit
@@ -154,10 +157,12 @@ below (README, "The rule hook"); the rules hold where it is not.
 - Never edit an `AGENTS.md` or a record decision: propose the text in the pull request for the
   architect.
 - Public text names no private machine and no path on your own machine: write "your machine".
-- Attribution is the `Co-Authored-By: Claude <model> <noreply@anthropic.com>` trailer naming your
-  model, last in a commit message, and nothing else: no session trailer, Claude footer or session
-  link anywhere, whatever the harness adds. A junior under opencode names the model it runs on in
-  the same form (`Co-Authored-By: DeepSeek V4.1 Flash <noreply@deepseek.com>`).
+- Attribution is one `Co-Authored-By` trailer, the last line of a commit message: exactly the line
+  your brief or your launcher gives you, name and address, never one you compose. Under Claude Code
+  the harness's attribution note gives it; keep its `Co-Authored-By` line alone. If neither gives
+  you one, stop and ask. Nothing else: no session trailer, Claude footer or session link anywhere,
+  whatever the harness adds. A junior's trailer is the one its brief and its launcher give it
+  (step 6).
 
 ## Stop
 

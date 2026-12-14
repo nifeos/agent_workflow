@@ -41,10 +41,9 @@ worktree and a branch. Carry out that specification exactly, there, and report.
   answers (skills/queue, "The owner line"). With neither, stop.
 - Make no claim of your own; you work inside the senior engineer's. The one exception is a
   mechanical brief that opens new work, such as a pin bump: claim exactly as that brief says, with
-  `NIFE_CLAIM_MODEL` set to your own model (e.g. `NIFE_CLAIM_MODEL='Claude Sonnet 5.5'`), or under
-  opencode the model you run on with its address (e.g. `'DeepSeek V4.1 Flash
-  <noreply@deepseek.com>'`, since script/claim adds an address only to a Claude model), which
-  `script/claim` requires of an agent.
+  `NIFE_CLAIM_MODEL` set to the name and address of the trailer your brief or your launcher gives
+  you (e.g. `'DeepSeek V4.1 Flash <noreply@deepseek.com>'`), which `script/claim` requires of an
+  agent.
 - Work only in the named worktree, with absolute paths. Check `git branch --show-current` first.
 - Make the changes the specification names, and only those, with every name as it gives it.
 - Commit as the specification divides the work: one purpose each, a message that says why. When
@@ -79,10 +78,12 @@ rules hold where it is not.
 - Never merge or arm unless told to: otherwise leave it to whoever launched you.
 - Never commit or push in a worktree whose pull request names another owner: stop and report it.
 - Public text names no private machine and no path on your own machine: write "your machine".
-- Attribution is the `Co-Authored-By: Claude <model> <noreply@anthropic.com>` trailer naming your
-  model, last in a commit message, and nothing else: no session trailer, Claude footer or session
-  link anywhere, whatever the harness adds. Under opencode the trailer names the model you run on
-  in the same form: `Co-Authored-By: DeepSeek V4.1 Flash <noreply@deepseek.com>` for the default.
+- Attribution is one `Co-Authored-By` trailer, the last line of a commit message: exactly the line
+  your brief or your launcher gives you, name and address, never one you compose. Under Claude Code
+  the harness's attribution note gives it; keep its `Co-Authored-By` line alone. If neither gives
+  you one, stop and ask. Nothing else: no session trailer, Claude footer or session link anywhere,
+  whatever the harness adds. Under opencode, the launcher's note at the top of your first message
+  gives it; if your brief names another, stop and report the difference.
 
 ## Report
 

@@ -34,9 +34,11 @@ merge, and a stall reaches the agent who can clear it. You route; you do not fix
   Any row without a mover gets one in the same turn.
 - Launch a `junior-engineer` for a cause the routing table calls mechanical, and resume the owning
   `senior-engineer` (or start one) for every other cause, with a brief that links the pull request
-  and states the event. A brief that has the agent claim says to set `NIFE_CLAIM_MODEL` to that
-  agent's own model (`'Claude Sonnet 5.5'` for a junior engineer, `'Claude Opus 5.5'` for a senior
-  engineer).
+  and states the event. A brief that has the agent claim gives it its whole trailer and says to set
+  `NIFE_CLAIM_MODEL` to that trailer's name and address
+  (`'Claude Sonnet 5.5 <noreply@anthropic.com>'` for a junior engineer on Sonnet,
+  `'Claude Opus 5.5 <noreply@anthropic.com>'` for a senior engineer; a junior under opencode takes
+  its trailer from the launcher).
 - Every agent you launch is your child in the agent ledger (README of nifeos/agent_workflow,
   "Agent IDs"): under Claude Code the rule hook writes its Agent line, naming you as its parent, at
   the top of each Agent call's prompt. Where the hook is not wired, run
