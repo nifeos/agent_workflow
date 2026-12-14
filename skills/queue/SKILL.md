@@ -85,7 +85,8 @@ action.
 | event | action |
 |---|---|
 | `check-failed`, and the log shows a flake or an infrastructure failure (a lost runner, a network timeout, a rate limit) | re-run the failed jobs once (`gh run rerun <run> --failed`); a second failure on the same check routes as a real one |
-| `unarmed` or `auto-merge-off`, and the pull request is ready and green | arm it, by the table above |
+| `unarmed` or `auto-merge-off`, and the pull request is ready and green, and Dependabot did not open it | arm it, by the table above |
+| `unarmed` or `auto-merge-off` on a pull request Dependabot opened (`dependabot[bot]`) | "Dependency reviews" below |
 | `behind` or `dirty` with a mechanical cause (main to merge in, a CHANGELOG conflict, a pin bump) | a `junior-engineer`, with a short specification in its brief |
 | `check-failed` on a real test, proof or design failure; `queue-unmergeable` or `ejected` with a cause in the code | resume the agent the owner line names with SendMessage, or start a `senior-engineer` when nobody owns it |
 | a draft | read its hold paragraph (`Held on`, `Blocked-by:`, `## What I need from you`); every item it waits on needs a mover. A reviewed draft is never held for demand: route it to finish and merge |
@@ -93,6 +94,28 @@ action.
 | `closed` | drop the row |
 | `merged` | drop the row; the merge cleanup goes to a `junior-engineer` |
 | `timeout` | not an event; start the watcher again |
+
+## Dependency reviews
+
+The arm workflow of partsfoundry/crate-workflows (`arm.yml`) labels a Dependabot pull request it
+cannot arm `dependency-review`, and never arms one while the label is on: it disarms it at each
+push. The shepherd moves every Dependabot pull request that is not armed, labelled or not, since a
+repository without the arm workflow, or a pull request whose label is missing or was removed, has
+no other mover that reads the code. From a checkout of nifeos/agent_workflow, run
+`script/dependency_verdict read <owner>/<repo>#<N>` and act on the first word it prints:
+
+| first word | action |
+|---|---|
+| `none`, with `no-review` or `older-head` | launch a `pull-request-reviewer` with the brief `dependency <pull request URL>`; the mover is `lane <its agent id>`; when it ends, run `read` again. One review per head: when a reviewer you launched for this head has ended and `read` still gives `none`, report the pull request to the maintainer and launch no other |
+| `none`, with `malformed` | report the review's URL to the maintainer; launch no second review |
+| `nothing-flagged` | arm at the commit it names: `gh pr merge <N> -R <owner>/<repo> --auto --<method> --match-head-commit <sha>`, with `--merge` or `--squash` as the table under "Arming, per repository" gives; then start `script/pr_wait`, and the mover is `queue`. In a repository whose row there is not a `gh pr merge` command, report it to the maintainer instead |
+| `flagged` | report the review's URL to the maintainer and park it, `parked: architect <review URL>`; never arm it |
+| `refused` | report it to the maintainer: Dependabot did not open it; never arm it by this table |
+| `closed` | drop the row |
+| no line, exit 1 or 2 | report the error line to the maintainer; launch nothing and arm nothing |
+
+Leave the label on: a push disarms the pull request and needs a new review, which `read` reports
+as `older-head`. Arm a pull request with the label on only by this table.
 
 ## The ownership table
 
@@ -130,7 +153,7 @@ owner line, running checks and the merge queue, over a far shorter idle time.
 1. List every open pull request: `gh search prs --owner nifeos --owner partsfoundry --state open
    --limit 200`.
 2. Run `script/stale_lanes` from a checkout of nifeos/agent_workflow. Each pull request it lists
-   has no mover until someone confirms its owner, whatever its row says, and is routed in step 7:
+   has no mover until someone confirms its owner, whatever its row says, and is routed in step 8:
    resume the owner when you launched it in this session and its `WAITING` names runs that have
    all finished; otherwise report it to the maintainer. A listing alone never releases an owner
    line. A pull request labelled `stalled` ("The stalled label") is read the same way;
@@ -140,7 +163,10 @@ owner line, running checks and the merge queue, over a far shorter idle time.
    checks running or green, the blocker has its own mover, the parked item still waits on what it
    names. Check too that its owner is live, and release one that ended, as "The owner line" says.
 5. For each draft, read its hold paragraph and check every item it waits on.
-6. Open `weekly-failure` issues in both organizations each need a lane.
-7. Any row without a mover gets one in the same turn, by the routing table. A pull request
+6. List the open pull requests Dependabot opened (`gh search prs --owner nifeos --owner partsfoundry
+   --state open --author app/dependabot`), and route each that is not armed by "Dependency
+   reviews".
+7. Open `weekly-failure` issues in both organizations each need a lane.
+8. Any row without a mover gets one in the same turn, by the routing table. A pull request
    `script/stale_lanes` listed is such a row. Nothing waits for the next sweep.
-8. Write the table back and report one line: open, armed, with a lane, parked, and what moved.
+9. Write the table back and report one line: open, armed, with a lane, parked, and what moved.
