@@ -29,7 +29,9 @@ Read the repository's own `AGENTS.md` first; it wins over this table.
 A pull request is armed when its checks are running or green and either it sits in a merge queue
 (GraphQL `mergeQueueEntry` is not null) or it is CLEAN with auto-merge set (`autoMergeRequest` is
 not null). GitHub clears `autoMergeRequest` when a pull request enters a queue, so a queue entry
-alone counts. Armed and CLEAN but not queued for two sweeps in a row is not armed: arm it again.
+alone counts. Armed and CLEAN but not queued for two sweeps in a row is not armed: arm it again. A
+pull request Dependabot opened is never armed again by this rule; it routes by "Dependency
+reviews".
 
 ## The owner line
 
@@ -108,7 +110,7 @@ no other mover that reads the code. From a checkout of nifeos/agent_workflow, ru
 |---|---|
 | `none`, with `no-review` or `older-head` | launch a `pull-request-reviewer` with the brief `dependency <pull request URL>`; the mover is `lane <its agent id>`; when it ends, run `read` again. One review per head: when a reviewer you launched for this head has ended and `read` still gives `none`, report the pull request to the maintainer and launch no other |
 | `none`, with `malformed` | report the review's URL to the maintainer; launch no second review |
-| `nothing-flagged` | when the repository calls the arm workflow (`gh api repos/<owner>/<repo>/contents/.github/workflows/arm.yml` succeeds), arm at the commit it names: `gh pr merge <N> -R <owner>/<repo> --auto --<method> --match-head-commit <sha>`, with `--merge` or `--squash` as the table under "Arming, per repository" gives; then start `script/pr_wait`, and the mover is `queue`. Otherwise, or in a repository whose row there is not a `gh pr merge` command, report it to the maintainer instead: without the arm workflow nothing disarms the pull request when Dependabot pushes a newer version to it |
+| `nothing-flagged` | when the repository is not partsfoundry/crate-workflows and calls the arm workflow (`gh api repos/<owner>/<repo>/contents/.github/workflows/arm.yml` succeeds), arm at the commit it names: `gh pr merge <N> -R <owner>/<repo> --auto --<method> --match-head-commit <sha>`, with `--merge` or `--squash` as the table under "Arming, per repository" gives; then start `script/pr_wait`, and the mover is `queue`. Otherwise, or in a repository whose row there is not a `gh pr merge` command, report it to the maintainer instead: without the arm workflow nothing disarms the pull request when Dependabot pushes a newer version to it |
 | `flagged` | report the review's URL to the maintainer and park it, `parked: architect <review URL>`; never arm it |
 | `refused` | report it to the maintainer: Dependabot did not open it; never arm it by this table |
 | `closed` | drop the row |
@@ -164,8 +166,10 @@ owner line, running checks and the merge queue, over a far shorter idle time.
    names. Check too that its owner is live, and release one that ended, as "The owner line" says.
 5. For each draft, read its hold paragraph and check every item it waits on.
 6. List the open pull requests Dependabot opened (`gh search prs --owner nifeos --owner partsfoundry
-   --state open --author app/dependabot`), and route each that is not armed by "Dependency
-   reviews".
+   --state open --author app/dependabot`). Route each that is not armed by "Dependency reviews".
+   For each that is armed, run `script/dependency_verdict read`; unless it prints
+   `nothing-flagged`, disarm it (`gh pr merge <N> -R <owner>/<repo> --disable-auto`) and route it
+   by "Dependency reviews".
 7. Open `weekly-failure` issues in both organizations each need a lane.
 8. Any row without a mover gets one in the same turn, by the routing table. A pull request
    `script/stale_lanes` listed is such a row. Nothing waits for the next sweep.
