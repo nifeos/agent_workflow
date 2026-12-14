@@ -59,10 +59,11 @@ Rules:
   <file>`, the rest of the body unchanged), then record it in the worktree, where git hooks can
   read it: `git config extensions.worktreeConfig true` and
   `git config --worktree lane.owner <owner>`.
-- **Hand off**: a lane that ends sets `none` with the time. The shepherd or the maintainer releases
-  a lane whose owner has ended the same way, and the next agent takes it. Nobody writes another
-  agent's id onto the line. A pull request parked for the architect or the bench has its owner set
-  to `none`, with the time, when it is parked.
+- **Hand off**: a lane that ends sets `none` with the time. The shepherd releases a lane the same
+  way on a `new-lane` route (`agents/shepherd.md`, "Stalled lanes"), and the maintainer one whose
+  owner it knows has ended; the next agent takes it. Nobody writes another agent's id onto the
+  line. A pull request parked for the architect or the bench has its owner set to `none`, with the
+  time, when it is parked.
 - **Juniors** work under the senior's ownership: they read the line, confirm it names the owner
   their brief gives, and never rewrite it or set `lane.owner`. The rule hook lets a
   `junior-engineer` commit under an owner whose UUID is among its ancestors in the ledger, or under
@@ -120,8 +121,8 @@ owner line, running checks and the merge queue, over a far shorter idle time.
   with the time). Either removes the label on the workflow's next run, and so does a hold label
   (`needs-architect`, `needs-bench`, or one the repository passes in `exempt-labels`).
 - Anyone else reads a `stalled` pull request as one `script/stale_lanes` lists (the sweep, step
-  2): it has no mover until its owner is confirmed, and the label alone never releases an owner
-  line.
+  2): it is routed by its owner's state (`agents/shepherd.md`, "Stalled lanes"), and the label
+  alone never releases an owner line.
 - A pull request waiting in a merge queue can carry the label, since the workflow cannot exempt a
   queue entry. Its mover is the queue while the entry holds.
 
@@ -130,15 +131,16 @@ owner line, running checks and the merge queue, over a far shorter idle time.
 1. List every open pull request: `gh search prs --owner nifeos --owner partsfoundry --state open
    --limit 200`.
 2. Run `script/stale_lanes` from a checkout of nifeos/agent_workflow. Each pull request it lists
-   has no mover until someone confirms its owner, whatever its row says, and is routed in step 7:
-   resume the owner when you launched it in this session and its `WAITING` names runs that have
-   all finished; otherwise report it to the maintainer. A listing alone never releases an owner
-   line. A pull request labelled `stalled` ("The stalled label") is read the same way;
+   is routed by the route its line ends with, in the step that gives a mover to each row without
+   one, as `agents/shepherd.md` ("Stalled lanes") says, whatever its row says. A listing alone
+   never releases an owner line; only a `new-lane` route does, in the turn that starts the next
+   agent. A pull request labelled `stalled` ("The stalled label") is read the same way;
    `gh search prs --owner nifeos --owner partsfoundry --state open --label stalled` lists them.
 3. Add a row for each pull request step 1 found that the table lacks.
 4. For each row, check that its mover still holds: the lane is alive, the queue entry exists with
    checks running or green, the blocker has its own mover, the parked item still waits on what it
-   names. Check too that its owner is live, and release one that ended, as "The owner line" says.
+   names. Check too that its owner is live (`script/owner_state show <owner>`); release an owner
+   only on a `new-lane` route (step 2).
 5. For each draft, read its hold paragraph and check every item it waits on.
 6. Open `weekly-failure` issues in both organizations each need a lane.
 7. Any row without a mover gets one in the same turn, by the routing table. A pull request

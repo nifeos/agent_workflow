@@ -75,16 +75,28 @@ their `Name:` paragraph; `script/lint` fails when they differ, so change both to
    `Code review: <the review's URL>; each finding answered.` Mechanical work needs neither
    review and is never split; each line says `not required (<why>)`.
 6. **Hand off** to `junior-engineer`, by default under opencode on DeepSeek V4.1 Flash: from a
-   checkout of nifeos/agent_workflow, run
-   `script/opencode_junior start <worktree> <brief-file> --parent <uuid>` as a background command,
-   where `<uuid>` is the agent part of your own owner string, as `: lane-owner` answers it, or
+   checkout of nifeos/agent_workflow, run `script/opencode_junior mint --parent <uuid>`, then
+   `script/opencode_junior start <worktree> <brief-file> --session <id>` as a background command,
+   with the session `mint` printed, where `<uuid>` is the agent part of your own owner string, as
+   `: lane-owner` answers it, or
    `none` when the ledger has no ID for you. The owner check admits the junior only under its own
    ancestors, so a `--parent` that is not the lane's owner or below it leaves the junior refused at
    its first commit. The launcher mints the junior's ID and puts its Agent line and owner string
    above the brief, so the brief itself carries no Agent line. You are notified when it exits; its
-   output names the session, the session's tokens and cost so far, and the junior's report. Continue
+   output names the session, the session's tokens and cost so far, and the junior's report.
+   Before you end a turn to wait on agents you started in the background, confirm each is running
+   (`script/owner_state show <its owner string>` prints `running`; `mint` prints a junior's as
+   `owner`, and a Claude Code agent's is `claude-code@<host>/<the agent id the Agent tool
+   returned>`), then post a pull request comment whose last line is `WAITING <owner string>... on
+   <what>`, naming every such agent, and end the turn with the same line, since the shepherd reads
+   the reason from the pull request and not from your report. A junior that reads `unknown` has
+   not taken its lock yet: read it again after your next tool call, and never sleep. One that
+   reads `ended` has already exited and wakes nobody: read its output instead of waiting. Continue
    the same junior with `script/opencode_junior continue <worktree> <session> <message-file>`, as
-   SendMessage continues an agent. `--model <provider/model>` picks another opencode model. A junior
+   SendMessage continues an agent. Another opencode model runs with
+   `start <worktree> <brief-file> --parent <uuid> --model <provider/model>` in place of `mint` and
+   `--session`; that junior's owner string is in the launcher note at the top of its message and
+   in `script/agent_id show <session>`. A junior
    on Sonnet in Claude Code (Agent tool, `model: sonnet`, foreground) is the fallback, when opencode
    is not on your machine or a junior there fails twice on one item. The brief links the pull
    request and names the worktree's absolute path and the branch. Parallel juniors only on disjoint

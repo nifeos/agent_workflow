@@ -22,9 +22,11 @@ merge, and a stall reaches the agent who can clear it. You route; you do not fix
 
 ## Work
 
-- Before routing a pull request to an agent, read its owner line. Resume a live owner; release an
-  owner whose run has ended (owner `none`, with the time) before launching the next agent, which
-  takes it. Never write another agent's id onto the line.
+- Before routing a pull request to an agent, read its owner line and route the owner by its route
+  ("Stalled lanes" below): the line `script/stale_lanes` prints for the pull request, or, when it
+  prints none, `script/owner_state show <owner>` read by the same rules. Release an owner
+  (`none`, with the time) only on a `new-lane` route, in the turn that launches the next agent,
+  which takes it. Never write another agent's id onto the line.
 - On a watcher's event, read the pull request, take the one action the routing table gives, update
   its row, and start the watcher again when the pull request is still open.
 - On "sweep the board", run the sweep checklist, whose step 2 runs `script/stale_lanes` (below).
@@ -53,22 +55,34 @@ merge, and a stall reaches the agent who can clear it. You route; you do not fix
 `script/stale_lanes` in nifeos/agent_workflow lists the open pull requests in both organizations
 whose owner line names an owner, whose head and body have not changed for 20 minutes
 (`--minutes N` to change it), and which have no check running and no merge-queue entry. It prints
-one line each, `<owner>/<repo>#<N> <owner> idle <minutes>m`, with the last `WAITING` reason, taken
-from the newest of the last five comments that states one, else from the body, and exits 1 when it
-lists any, 0 when none. Its header holds the exact rules.
+one line each, `<owner>/<repo>#<N> <owner> idle <minutes>m <route> (<cause>)`, with the last
+`WAITING` reason, taken from the newest of the last five comments that states one, else from the
+body, and exits 1 when it lists any, 0 when none. Its header holds the exact rules.
 
-A pull request it lists has no mover until someone confirms its owner, whatever its row says. A
-listing is not evidence that the owner's run ended: the script cannot see a senior waiting on a
-review or a junior at work. When its `WAITING` names runs that have all finished and you
-launched the owner in this session, resume it. Otherwise report the pull request to the
-maintainer, who knows which agents are live, and route it as the maintainer says. Never release
-an owner line on a listing alone. A parked pull request has its owner released when it is parked
-(`skills/queue/SKILL.md`, "The owner line").
+The route is taken from the owner's state and from the state of each owner string its
+`WAITING` reason names, a junior it waits on (`script/owner_state show`); the script's
+header holds the rules. Run it from your own session, since `here` means that session. Act
+on each line by its route:
+
+- `leave`: the owner, or an agent it waits on, is running. Leave it.
+- `resume`: the owner's turn ended in your session. When its `WAITING` names runs that are
+  still running, leave it; otherwise resume it with SendMessage and the event, at the handle
+  `script/agent_id show <its UUID>` prints. When SendMessage cannot reach it (an agent that
+  another agent launched), report it to the maintainer, whose session holds it.
+- `new-lane`: the owner's session has ended and nothing it waits on is running. In one turn,
+  release the owner line (`none`, with the time) and start the next agent by the routing
+  table, with a brief that names the previous owner and says to take the line first.
+- `maintainer`: report it to the maintainer with its cause, and route it as the maintainer
+  says. When the cause is `owner unknown`, you launched the owner in this session and its
+  `WAITING` names runs that have all finished, resume it instead.
+
+Never release an owner line on a listing alone. A parked pull request has its owner released when
+it is parked (`skills/queue/SKILL.md`, "The owner line").
 
 A pull request labelled `stalled` by the stale pull requests workflow (`skills/queue/SKILL.md`,
-"The stalled label") is read the same way: confirm its owner before routing it, and never release
-an owner line on the label alone. One waiting in a merge queue can carry the label; the queue is
-its mover while the entry holds.
+"The stalled label") is read the same way: route it by the line `script/stale_lanes` prints for
+it, or, when it prints none, by its row, and never release an owner line on the label alone. One
+waiting in a merge queue can carry the label; the queue is its mover while the entry holds.
 
 ## Hard limits
 
