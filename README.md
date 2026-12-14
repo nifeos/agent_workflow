@@ -340,14 +340,14 @@ Limits:
 
 ## Dependency reviews
 
-A Dependabot pull request that bumps third-party code waits, labelled `dependency-review`, for a
+A Dependabot pull request that is not armed, labelled `dependency-review` or not, waits for a
 `pull-request-reviewer` in dependency mode (`agents/pull-request-reviewer.md`). It reads the
 upstream change between the two versions without building or running it, and posts one review that
 ends with a verdict line. `script/dependency_verdict read` gives the verdict at the pull request's
 current head, counting only a review by the login the agents' `gh` uses; the shepherd arms on
-`nothing-flagged` and takes `flagged` to the architect (`skills/queue/SKILL.md`,
-"Dependency reviews"). It counts a verdict only on a pull request Dependabot opened. The verdict
-line's format is `script/dependency_verdict`'s, and the reviewer writes it with the same script.
+`nothing-flagged` and takes `flagged` to the architect (`skills/queue/SKILL.md`, "Dependency
+reviews"). It counts a verdict only on a pull request Dependabot opened. The verdict line's format
+is `script/dependency_verdict`'s, and the reviewer writes it with the same script.
 
 ## License
 

@@ -42,7 +42,7 @@ The brief gives a PR (URL or `owner/repo#N`). It may also say:
   "Plan mode"). A senior engineer launches it this way before its first handoff.
 - `dependency`: review the upstream change a Dependabot pull request brings in, not the pull
   request's own lines (see "Dependency mode"). The shepherd launches it this way on a pull request
-  labelled `dependency-review`.
+  Dependabot opened that is not armed.
 - `post`: post the review (see "Posting"). Needed outside nifeos and partsfoundry; in those two
   organizations posting is the default.
 - `language: <lang>`: the language of the posted text. Default: the repository's convention.
