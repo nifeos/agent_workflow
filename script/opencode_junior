@@ -99,11 +99,10 @@ starts. `continue` mints nothing; the junior keeps its ID.
 and returns once it is running; it prints `session <id>` and `state <path>`. The state file,
 `<cache>/agent_workflow/opencode/sessions/<session>.json`, holds the session, the owner string (by
 the junior's UUID), the worktree, its branch, the pull request, the model, the base commit (`HEAD`
-at the detached `start`),
-the run count, the status, the launcher's pid, the times, the exit and the summary text. Beside it,
-the launcher holds an exclusive `flock` on `<session>.lock` for its whole life, as FreeBSD's
-`pidfile(3)` does, and writes its own output to `<session>.launcher`. A lock that can be taken means
-the launcher is gone, whatever became of its pid. `start --detach` needs
+at the detached `start`), the run count, the status, the launcher's pid, the times, the exit and the
+summary text. Beside it, the launcher holds an exclusive `flock` on `<session>.lock` for its whole
+life, as FreeBSD's `pidfile(3)` does, and writes its own output to `<session>.launcher`. A lock that
+can be taken means the launcher is gone, whatever became of its pid. `start --detach` needs
 `--pull-request <owner>/<repo>#<N>`. `continue --detach` needs a session that a detached `start`
 made and whose launcher is gone; a `--model` it is given is recorded, and without one it keeps the
 session's model.
@@ -1515,7 +1514,7 @@ def selftest_reap(expect):
         env = dict(os.environ, OPENCODE_BIN=fake, XDG_CACHE_HOME=tmp, FAKE_OPENCODE_ZOMBIE='5',
                    FAKE_OPENCODE_PID_FILE=pid_file)
         launcher = subprocess.Popen([os.path.abspath(__file__), 'start', tmp, brief,
-                                     '--timeout', '60'],
+                                     '--parent', 'none', '--timeout', '60'],
                                     env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, text=True)
         try:
