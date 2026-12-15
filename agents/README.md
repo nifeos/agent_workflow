@@ -18,6 +18,27 @@ it loads. Procedures shared between roles live in `../skills/`; rules live in
 A junior runs under opencode through `script/opencode_junior`, which reads `opencode/`; its
 definition there is generated from `junior-engineer.md`.
 
+## Quota mode
+
+When the Claude subscription's week is exhausted, every role runs under opencode. The generated
+definitions in `opencode/agents/` pin DeepSeek V4.1 Flash, and `script/opencode_junior agent`
+rewrites them from the sources here; `script/opencode_junior check`, which `script/lint` runs, fails
+when one is stale. `opencode/opencode.json` pins the model to one provider and sets
+`experimental.subagent_depth` to 2, so a role that runs as a subagent can launch one: the shepherd
+starts a senior engineer, and that senior starts a `pull-request-reviewer`. The `model:` line in
+each source is the model the role takes when the quota resets; nothing else changes.
+
+`pull-request-reviewer` runs read-only under opencode: its generated definition denies `edit`, so
+it writes its review file and its scratch files with a shell command. `stranger` and
+`bench-operator` stay on their models, since neither runs under opencode.
+
+Start a primary role from its worktree with
+`OPENCODE_CONFIG_DIR=<checkout>/opencode opencode run --agent <name>`, where `<checkout>` is this
+repository on `main`; that directory is how the definitions and the rule hook load, and the
+machine's global opencode configuration stays as it is. A role starts its children with the
+`subagent` tool, and a senior starts a junior through `script/opencode_junior`, which supplies the
+owner ledger, the brief notes and the timeout.
+
 In the senior-model trial (#60), whoever launches a new lane picks its senior's model with
 `script/senior_model <agent-uuid> <kind>`; excluded lanes stay on opus, and the documentation at
 the top of the script lists them. A bug found in merged code is filed and traced as

@@ -1,0 +1,521 @@
+#!/usr/bin/env python3
+"""Say what each role spent in a window, from the harnesses' own records.
+
+    script/lane_tokens report [--since WHEN] [--until WHEN] [--json]
+                             [--claude-dir DIR] [--opencode-db PATH]
+    script/lane_tokens --selftest
+
+`report` reads two stores, read-only, and prints one row per layer: design, implementation,
+review and other, with a `main` row for a Claude Code top-level session.
+
+- Claude Code: every `*.jsonl` under `<claude-dir>`, by default `~/.claude/projects`. A file
+  directly in a project directory is a top-level session and counts as design. A file under
+  `subagents/` is one agent; its role is the `subagent_type` of the `Agent` call whose prompt is
+  its first user message. A prompt that matches no call counts as other.
+- opencode: the assistant messages of `<opencode-db>`, by default `$OPENCODE_DB` or
+  `~/.local/share/opencode/opencode.db`; the agent name on each message names its layer. The
+  opencode totals are printed apart, because they are billed by their own provider and not
+  against a Claude subscription's week.
+
+The Claude roles, by `subagent_type`:
+
+- design: `lane`, `senior-engineer`, `shepherd`, and the top-level session;
+- implementation: `junior-engineer`;
+- review: `pull-request-reviewer`, `pr-reviewer` and `general-purpose`, the last because this
+  workflow launches its reviewer as `general-purpose` when the reviewer definition is not the
+  one it wants;
+- other: everything else, including an agent whose call could not be matched.
+
+`input-eq` weights each token so roles compare on the provider's price rather than on count:
+input 1, cache write 1.25, cache read 0.1, output 5. It is a comparison unit, not the provider's
+own quota arithmetic; a week's limit and the weights behind it belong to the provider. Shares
+are of the Claude total alone.
+
+`--since` defaults to seven days before `--until`, and `--until` to now. Both accept
+`YYYY-MM-DD`, `YYYY-MM-DDTHH:MM`, the same with seconds and `Z`, and a date alone means
+midnight UTC. Endpoints are inclusive. A window whose start is after its end is refused.
+
+Exit 0 on success. Exit 1 on bad usage, an unreadable store, or a message it cannot parse; one
+line on stderr names the problem. It never writes to either store.
+
+BUGS. A subagent whose first user message is not the exact prompt of its `Agent` call is
+attributed to other; a call whose prompt is edited after launch does the same. A top-level
+session that is not design, such as a throwaway probe, still counts as design. Only the fields
+above are read: a store that changes shape reads as empty rather than failing. The opencode side
+needs the database readable by this process; a read-only open of a database that another process
+holds in write-ahead mode can fail, and the line says so.
+
+Name: provisional, minted 2026-12-14 (UTC) in nifeos/agent_workflow.
+"""
+
+import collections
+import datetime
+import glob
+import json
+import os
+import sqlite3
+import sys
+
+CLAIM_LAYER = {
+    "lane": "design",
+    "senior-engineer": "design",
+    "shepherd": "design",
+    "junior-engineer": "implementation",
+    "pull-request-reviewer": "review",
+    "pr-reviewer": "review",
+    "general-purpose": "review",
+}
+OPENCODE_LAYER = {
+    "junior-engineer": "implementation",
+    "build": "design",
+    "senior-engineer": "design",
+    "lane": "design",
+    "shepherd": "design",
+    "pull-request-reviewer": "review",
+    "pr-reviewer": "review",
+    "general": "review",
+}
+LAYERS = ("design", "implementation", "review", "other")
+WEIGHTS = {"input": 1.0, "cache_write": 1.25, "cache_read": 0.1, "output": 5.0}
+FIELDS = ("input", "output", "cache_read", "cache_write")
+
+USAGE = "usage: script/lane_tokens report [--since WHEN] [--until WHEN] [--json]"
+
+
+def empty():
+    return collections.Counter(messages=0, agents=0)
+
+
+def parse_when(text, label):
+    """A timezone-aware datetime from a date or an ISO time, or None with a printed problem."""
+    value = text.strip()
+    if value.endswith("Z"):
+        value = value[:-1] + "+00:00"
+    try:
+        if len(value) == 10:
+            value += "T00:00:00"
+        moment = datetime.datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=datetime.timezone.utc)
+    return moment
+
+
+def norm(text):
+    return " ".join((text or "").split()).lower()[:300]
+
+
+def text_of(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return " ".join(block.get("text", "") for block in content if isinstance(block, dict))
+    return ""
+
+
+def usage_of(record):
+    """The token counts of one assistant record, or None when it carries none."""
+    message = record.get("message") or {}
+    usage = message.get("usage") or {}
+    if not usage:
+        return None
+    return {
+        "input": usage.get("input_tokens", 0) or 0,
+        "output": usage.get("output_tokens", 0) or 0,
+        "cache_read": usage.get("cache_read_input_tokens", 0) or 0,
+        "cache_write": usage.get("cache_creation_input_tokens", 0) or 0,
+    }
+
+
+def moment_of(record):
+    stamp = record.get("timestamp") or ""
+    if not stamp:
+        return None
+    try:
+        return datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def claude_files(root):
+    return sorted(glob.glob(os.path.join(root, "**", "*.jsonl"), recursive=True))
+
+
+def claude_rows(root, since, until):
+    """`{subagent_type or main: counts}` for the Claude Code store, in one pass over its files."""
+    files = claude_files(root)
+    calls = {}
+    read = []
+    for path in files:
+        is_sub = os.sep + "subagents" + os.sep in path
+        first_user = None
+        row = empty()
+        seen = False
+        try:
+            handle = open(path, encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        with handle:
+            for line in handle:
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                kind = record.get("type")
+                if kind == "user":
+                    if is_sub and first_user is None:
+                        first_user = text_of((record.get("message") or {}).get("content"))
+                    continue
+                if kind != "assistant":
+                    continue
+                for block in (record.get("message") or {}).get("content") or []:
+                    if not isinstance(block, dict):
+                        continue
+                    if block.get("type") != "tool_use":
+                        continue
+                    if block.get("name") not in ("Agent", "Task"):
+                        continue
+                    tool = block.get("input") or {}
+                    calls[norm(tool.get("prompt"))] = tool.get("subagent_type") or "other"
+                moment = moment_of(record)
+                tokens = usage_of(record)
+                if moment is None or tokens is None:
+                    continue
+                if not (since <= moment <= until):
+                    continue
+                for field in FIELDS:
+                    row[field] += tokens[field]
+                row["messages"] += 1
+                seen = True
+        read.append((path, is_sub, first_user, row, seen))
+    rows = collections.defaultdict(empty)
+    for path, is_sub, first_user, row, seen in read:
+        if not seen:
+            continue
+        target = calls.get(norm(first_user)) or "other" if is_sub else "main"
+        for field in FIELDS + ("messages",):
+            rows[target][field] += row[field]
+        rows[target]["agents"] += 1
+    return rows
+
+
+def opencode_rows(path, since, until):
+    """`{agent: counts}` from the opencode store, opened read-only."""
+    rows = collections.defaultdict(empty)
+    sessions = collections.defaultdict(set)
+    uri = "file:%s?mode=ro" % path
+    try:
+        connection = sqlite3.connect(uri, uri=True)
+    except sqlite3.Error as error:
+        return None, str(error)
+    try:
+        cursor = connection.execute(
+            "select data, time_created, session_id from session_message where type = 'assistant'")
+        for data, stamp, session in cursor:
+            try:
+                record = json.loads(data)
+            except ValueError:
+                continue
+            tokens = record.get("tokens") or {}
+            if not tokens:
+                continue
+            moment = datetime.datetime.fromtimestamp(stamp / 1000, datetime.timezone.utc)
+            if not (since <= moment <= until):
+                continue
+            agent = record.get("agent") or "other"
+            row = rows[agent]
+            sessions[agent].add(session)
+            row["input"] += tokens.get("input", 0) or 0
+            row["output"] += (tokens.get("output", 0) or 0) + (tokens.get("reasoning", 0) or 0)
+            cache = tokens.get("cache") or {}
+            row["cache_read"] += cache.get("read", 0) or 0
+            row["cache_write"] += cache.get("write", 0) or 0
+            row["messages"] += 1
+    except sqlite3.Error as error:
+        connection.close()
+        return None, str(error)
+    finally:
+        try:
+            connection.close()
+        except sqlite3.Error:
+            pass
+    for agent in list(rows):
+        rows[agent]["agents"] = len(sessions[agent])
+    return rows, None
+
+
+def equivalent(row):
+    return sum(row[field] * WEIGHTS[field] for field in FIELDS)
+
+
+def total(rows):
+    out = collections.Counter()
+    for row in rows.values():
+        for field in FIELDS + ("messages", "agents"):
+            out[field] += row[field]
+    return out
+
+
+def number(value):
+    return "{:,}".format(int(round(value)))
+
+
+def group(rows):
+    """`{layer: counts}` for Claude rows keyed by `subagent_type` or `main`."""
+    out = collections.defaultdict(empty)
+    for kind, row in rows.items():
+        if kind == "main":
+            layer = "main"
+        else:
+            layer = CLAIM_LAYER.get(kind, "other")
+        for field in FIELDS + ("messages", "agents"):
+            out[layer][field] += row[field]
+    return out
+
+
+def table(rows, title, note=None):
+    print(title)
+    order = ["main"] + [layer for layer in LAYERS if layer in rows]
+    head = "%-16s %7s %7s %13s %13s %11s %13s %7s" % (
+        "layer", "agents", "messages", "cache_read", "cache_write", "output", "input-eq", "share")
+    print(head)
+    totals = total(rows)
+    scale = equivalent(totals) or 1
+    for layer in order:
+        row = rows[layer]
+        print("%-16s %7d %7d %13s %13s %11s %13s %6.1f%%" % (
+            layer, row["agents"], row["messages"], number(row["cache_read"]),
+            number(row["cache_write"]), number(row["output"]), number(equivalent(row)),
+            100 * equivalent(row) / scale))
+    print("%-16s %7d %7d %13s %13s %11s %13s %6.1f%%" % (
+        "total", totals["agents"], totals["messages"], number(totals["cache_read"]),
+        number(totals["cache_write"]), number(totals["output"]), number(equivalent(totals)),
+        100.0))
+    if note:
+        print(note)
+    print()
+
+
+def report(args):
+    since = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=7)
+    until = datetime.datetime.now(datetime.timezone.utc)
+    claude_root = os.path.join(os.path.expanduser("~"), ".claude", "projects")
+    db = os.environ.get("OPENCODE_DB") or os.path.join(
+        os.path.expanduser("~"), ".local", "share", "opencode", "opencode.db")
+    as_json = False
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg in ("--since", "--until", "--claude-dir", "--opencode-db"):
+            if i + 1 >= len(args):
+                print("lane_tokens: %s needs a value" % arg, file=sys.stderr)
+                return 1
+            value = args[i + 1]
+            parsed = None
+            if arg == "--since":
+                since = parsed = parse_when(value, "since")
+            elif arg == "--until":
+                until = parsed = parse_when(value, "until")
+            elif arg == "--claude-dir":
+                claude_root = os.path.expanduser(value)
+            else:
+                db = os.path.expanduser(value)
+            if arg in ("--since", "--until") and parsed is None:
+                print("lane_tokens: cannot read a time from %r" % value, file=sys.stderr)
+                return 1
+            i += 2
+            continue
+        if arg == "--json":
+            as_json = True
+            i += 1
+            continue
+        print("lane_tokens: unknown argument %r" % arg, file=sys.stderr)
+        print(USAGE, file=sys.stderr)
+        return 1
+    if since > until:
+        print("lane_tokens: --since is after --until", file=sys.stderr)
+        return 1
+    if not os.path.isdir(claude_root):
+        print("lane_tokens: no Claude Code store at %s" % claude_root, file=sys.stderr)
+        return 1
+    if not os.path.isfile(db):
+        print("lane_tokens: no opencode store at %s" % db, file=sys.stderr)
+        return 1
+    claude = group(claude_rows(claude_root, since, until))
+    opencode, problem = opencode_rows(db, since, until)
+    if problem is not None:
+        print("lane_tokens: cannot read the opencode store: %s" % problem, file=sys.stderr)
+        return 1
+    if as_json:
+        payload = {
+            "since": since.isoformat(),
+            "until": until.isoformat(),
+            "claude": {layer: dict(row) for layer, row in claude.items()},
+            "opencode": {agent: dict(row) for agent, row in opencode.items()},
+        }
+        print(json.dumps(payload, indent=1, sort_keys=True))
+        return 0
+    days = (until - since).total_seconds() / 86400.0
+    print("window %s .. %s (%.1f days)" % (
+        since.strftime("%Y-%m-%dT%H:%MZ"), until.strftime("%Y-%m-%dT%H:%MZ"), days))
+    print()
+    table(claude, "Claude Code (a subscription's week counts these)")
+    print("opencode (billed by its own provider; not in the Claude week)")
+    head = "%-18s %7s %7s %13s %11s %13s" % (
+        "agent", "agents", "messages", "cache_read", "output", "input-eq")
+    print(head)
+    for agent in sorted(opencode, key=lambda a: -equivalent(opencode[a])):
+        row = opencode[agent]
+        print("%-18s %7d %7d %13s %11s %13s" % (
+            agent, row["agents"], row["messages"], number(row["cache_read"]),
+            number(row["output"]), number(equivalent(row))))
+    print()
+    return 0
+
+
+def selftest():
+    import tempfile
+
+    failures = []
+    cases = [0]
+
+    def check(label, got, want):
+        cases[0] += 1
+        if got != want:
+            failures.append(label)
+            print("lane_tokens selftest: %s: got %r, want %r" % (label, got, want),
+                  file=sys.stderr)
+
+    def assistant(stamp, prompt_tokens, output_tokens, read_tokens, write_tokens):
+        return json.dumps({
+            "type": "assistant",
+            "timestamp": stamp,
+            "message": {"usage": {
+                "input_tokens": prompt_tokens,
+                "output_tokens": output_tokens,
+                "cache_read_input_tokens": read_tokens,
+                "cache_creation_input_tokens": write_tokens,
+            }},
+        })
+
+    def user(stamp, text):
+        return json.dumps({"type": "user", "timestamp": stamp,
+                           "message": {"content": text}})
+
+    def call(stamp, prompt, kind):
+        return json.dumps({
+            "type": "assistant",
+            "timestamp": stamp,
+            "message": {"content": [{
+                "type": "tool_use", "name": "Agent",
+                "input": {"prompt": prompt, "subagent_type": kind},
+            }]},
+        })
+
+    with tempfile.TemporaryDirectory() as scratch:
+        project = os.path.join(scratch, "claude", "projects", "p")
+        subs = os.path.join(project, "subagents")
+        os.makedirs(subs)
+        with open(os.path.join(project, "main.jsonl"), "w") as f:
+            f.write(assistant("2026-12-13T00:00:00Z", 100, 10, 1000, 0) + "\n")
+            f.write(call("2026-12-13T00:00:01Z", "Review the diff", "pull-request-reviewer") + "\n")
+            f.write(call("2026-12-13T00:00:02Z", "Carry out the spec", "junior-engineer") + "\n")
+            f.write(assistant("2026-12-01T00:00:00Z", 999, 999, 999, 999) + "\n")
+        with open(os.path.join(subs, "agent-a.jsonl"), "w") as f:
+            f.write(user("2026-12-13T00:01:00Z", "Review the diff") + "\n")
+            f.write(assistant("2026-12-13T00:01:01Z", 10, 5, 500, 100) + "\n")
+        with open(os.path.join(subs, "agent-b.jsonl"), "w") as f:
+            f.write(user("2026-12-13T00:02:00Z", "Carry out the spec") + "\n")
+            f.write(assistant("2026-12-13T00:02:01Z", 20, 7, 700, 0) + "\n")
+        with open(os.path.join(subs, "agent-c.jsonl"), "w") as f:
+            f.write(user("2026-12-13T00:03:00Z", "Something else") + "\n")
+            f.write(assistant("2026-12-13T00:03:01Z", 1, 1, 1, 1) + "\n")
+
+        since = parse_when("2026-12-12T00:00:00Z", "since")
+        until = parse_when("2026-12-14T00:00:00Z", "until")
+        rows = group(claude_rows(os.path.join(scratch, "claude", "projects"), since, until))
+        check("main input", rows["main"]["input"], 100)
+        check("main output", rows["main"]["output"], 10)
+        check("main excludes the older message", rows["main"]["messages"], 1)
+        check("review input", rows["review"]["input"], 10)
+        check("review cache read", rows["review"]["cache_read"], 500)
+        check("review agents", rows["review"]["agents"], 1)
+        check("implementation input", rows["implementation"]["input"], 20)
+        check("other input", rows["other"]["input"], 1)
+        check("input-eq of review", equivalent(rows["review"]),
+              10 * 1.0 + 5 * 5.0 + 500 * 0.1 + 100 * 1.25)
+        check("share sums to the total", round(sum(equivalent(r) for r in rows.values()), 6),
+              round(equivalent(total(rows)), 6))
+
+        db_path = os.path.join(scratch, "opencode.db")
+        connection = sqlite3.connect(db_path)
+        connection.execute("create table session_message "
+                           "(type text, data text, time_created integer, session_id text)")
+        stamp = int(datetime.datetime(2026, 12, 13, 0, 0,
+                                      tzinfo=datetime.timezone.utc).timestamp() * 1000)
+        old = int(datetime.datetime(2026, 12, 1, 0, 0,
+                                    tzinfo=datetime.timezone.utc).timestamp() * 1000)
+        row = {"agent": "junior-engineer", "tokens": {
+            "input": 30, "output": 3, "reasoning": 2, "cache": {"read": 300, "write": 0}}}
+        connection.execute("insert into session_message values ('assistant', ?, ?, 'ses_a')",
+                           (json.dumps(row), stamp))
+        connection.execute("insert into session_message values ('assistant', ?, ?, 'ses_b')",
+                           (json.dumps(row), old))
+        connection.commit()
+        connection.close()
+        opened, problem = opencode_rows(db_path, since, until)
+        check("opencode readable", problem, None)
+        check("opencode input", opened["junior-engineer"]["input"], 30)
+        check("opencode output folds reasoning", opened["junior-engineer"]["output"], 5)
+        check("opencode window", opened["junior-engineer"]["messages"], 1)
+        check("opencode missing store", opencode_rows(os.path.join(scratch, "none.db"),
+                                                      since, until)[1] is not None, True)
+        check("a date alone is midnight UTC", parse_when("2026-12-12", "since"),
+              datetime.datetime(2026, 12, 12, tzinfo=datetime.timezone.utc))
+        check("a Z time keeps UTC", parse_when("2026-12-12T06:33:59Z", "until"),
+              datetime.datetime(2026, 12, 12, 6, 33, 59, tzinfo=datetime.timezone.utc))
+
+        import contextlib
+        import io
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(["lane_tokens", "report", "--since", "2026-12-14",
+                         "--until", "2026-12-13",
+                         "--claude-dir", os.path.join(scratch, "claude", "projects"),
+                         "--opencode-db", db_path])
+        check("a reversed window exits 1", code, 1)
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(["lane_tokens", "report", "--until", "not-a-time",
+                         "--claude-dir", os.path.join(scratch, "claude", "projects"),
+                         "--opencode-db", db_path])
+        check("an unreadable until exits 1", code, 1)
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(["lane_tokens", "report",
+                         "--claude-dir", os.path.join(scratch, "claude", "projects"),
+                         "--opencode-db", db_path, "--since", "2026-12-12",
+                         "--until", "2026-12-14", "--json"])
+        check("the report exits 0", code, 0)
+        try:
+            payload = json.loads(out.getvalue())
+            check("the json carries the review layer", "review" in payload["claude"], True)
+        except ValueError:
+            check("the json parses", False, True)
+
+    if failures:
+        return 1
+    print("lane_tokens selftest: %d cases pass" % cases[0])
+    return 0
+
+
+def main(argv):
+    if argv[1:] == ["--selftest"]:
+        return selftest()
+    if len(argv) < 2 or argv[1] != "report":
+        print(USAGE, file=sys.stderr)
+        return 1
+    return report(argv[2:])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

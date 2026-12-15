@@ -6,5 +6,8 @@
         "deepseek/deepseek-v4.1-flash-1017": {}
       }
     }
+  },
+  "experimental": {
+    "subagent_depth": 2
   }
 }

@@ -6,7 +6,7 @@ description: >-
   the shepherd may launch it directly for mechanical work (a pin bump, a conflict merge, a re-arm),
   with the specification in the brief. It never designs: a specification that is wrong, silent or
   contradicted by the code is a stop.
-mode: primary
+mode: all
 model: openrouter/deepseek/deepseek-v4.1-flash-1017
 permissions:
   - { action: "*", resource: "*", effect: deny }

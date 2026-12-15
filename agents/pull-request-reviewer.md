@@ -287,7 +287,9 @@ Apply these in nifeos and partsfoundry repositories; elsewhere apply only the re
 
 Write the review as Markdown to the `out` path, or to
 `${TMPDIR:-/tmp}/pr-review/<owner>-<repo>-<N>-<head7>.md`, and return the same text as your final
-message, followed by the file path. Structure:
+message, followed by the file path. Under opencode your `edit` action is denied, since the role is
+read-only on the repository: write the review file and any scratch file with a shell command (a
+`cat` heredoc), never an editor tool. Structure:
 
 ```
 # Review of <owner>/<repo>#<N> at <head7> (base <base7>)

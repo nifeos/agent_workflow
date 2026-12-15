@@ -1,5 +1,6 @@
 {
   "$schema": "https://opencode.ai/config.json",
+  "experimental": { "subagent_depth": 2 },
   "providers": {
     "openrouter": {
       "models": {
