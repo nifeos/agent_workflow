@@ -32,7 +32,8 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/opencode_junior check`, `script/agent_id --selftest`, `script/senior_model --selftest`,
 `script/stale_lanes --selftest`, `script/trial_log --selftest`, `script/owner_state --selftest`,
 `script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
-`script/merge_records --selftest` and `script/block_edit --selftest`.
+`script/merge_records --selftest`, `script/block_edit --selftest` and
+`script/trial_cost --selftest`.
 CI also runs `script/opencode_junior --selftest`, `script/trial_log --selftest` and
 `script/owner_state --selftest` on macOS, where a detached junior's double fork, `setsid` and lock
 must behave as on Linux, `fcntl.flock` must behave as it does there, and so must the `ps` output
@@ -189,6 +190,15 @@ while `set` replaces the log is not lost. The log's path is passed as `--log <pa
 `TRIAL_LOG`, and the repository never names it. The log is never committed (the maintainer commits
 it), and neither is the sidecar. The commands and every refusal are at the top of
 `script/trial_log`.
+
+The launcher fills a lane's `limit_share` and `api_usd` with `script/trial_cost cells`, which
+turns the token count the harness reported into both, from one quantity, the lane's
+input-equivalent tokens at the weights `script/lane_tokens` uses. A harness that reports the four
+counts is priced exactly; a single total is weighted by the mix a lane runs, stated in the script.
+A share the harness reports itself wins over a computed one, and a missing count or an unmeasured
+week limit reads `missing`, never `0`. The raw count goes into the row's `notes` as
+`senior_tokens=<n>`, so the analysis can recompute both cells when a price or the weight changes.
+The rule and its assumptions are at the top of `script/trial_cost`.
 
 ## Stalled lanes
 

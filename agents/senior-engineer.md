@@ -201,7 +201,8 @@ over `start` and `continue`), the tokens your harness reported for each reviewer
 you launched, and anything a reader of the row needs. `kind` and `arm` are as your brief gives them:
 `kernel`, `crates` or `tooling`, and `sonnet`, `opus` or `excluded`. Leave `limit_share` and
 `api_usd` empty: you cannot see your own usage, and whoever launched you fills them from what its
-harness reports when you end. Leave `rework_links` empty: a later lane that fixes an escaped defect
+harness reports when you end, with `script/trial_cost`, which keeps the raw count in the row's
+`notes`. Leave `rework_links` empty: a later lane that fixes an escaped defect
 whose `Origin:` names this pull request adds its own there with
 `script/trial_log set --match repo=<repo> --match pr=<N> -- 'rework_links+=<links>'`. A brief that
 names no trial log means the lane is outside the trial: add no row. Public text never names the log
