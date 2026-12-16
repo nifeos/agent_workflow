@@ -49,15 +49,19 @@ Agent line is refused: the launcher alone writes it. The title defaults to
 permissions deny every tool they do not allow, so nothing asks.
 
 `continue` first runs `opencode session export <session>` in the worktree and refuses, with
-`opencode_junior: no session <session> in <worktree>`, unless that exits 0 with JSON whose `info.id`
-is the session and whose `info.location.directory` is the worktree (both by realpath); opencode's
-`--session` would otherwise start a new junior with no brief. It refuses, with `opencode_junior: bad
-session '<session>'`, a session that is not `ses_` and 26 letters or digits, since the session names
-its lock file. Then it runs the same command as `start` with `--session <session>` and the message
-text, and no `--title`. The message opens with the trailer note of the model the continue runs
-(`--model`, else the detached session's recorded model, else the default) and a blank line; a model
-with no row, or one whose trailer cannot name the snapshot that runs, is refused before anything
-runs.
+`opencode_junior: no session <session> in <worktree>`, unless the session is resumable there: the
+export exits 0 with JSON whose `info.id` is the session, and the directory it names, when it names
+one, is the worktree (both by realpath). It reads no start time, since the time a session started
+says nothing about whether opencode can resume it: an export whose `time` is missing or unreadable
+resumes (nifeos/agent_workflow#61). The directory is `info.directory` as opencode 2.2.0 writes it,
+or `info.location.directory` from an older export; an export that names neither is accepted, since
+the session is still resumable and opencode's `--session` would otherwise start a new junior with
+no brief. It refuses, with `opencode_junior: bad session '<session>'`, a session that is not `ses_`
+and 26 letters or digits, since the session names its lock file. Then it runs the same command as
+`start` with `--session <session>` and the message text, and no `--title`. The message opens with
+the trailer note of the model the continue runs (`--model`, else the detached session's recorded
+model, else the default) and a blank line; a model with no row, or one whose trailer cannot name
+the snapshot that runs, is refused before anything runs.
 
 Both write opencode's stdout to `<cache>/agent_workflow/opencode/<UTC yyyymmddThhmmssZ>-<pid>.jsonl`
 and its stderr to the same path with `.err` (`<cache>` is `$XDG_CACHE_HOME` or `~/.cache`). Both
@@ -156,19 +160,21 @@ needs no network and no opencode.
 is sent as text, not read as a flag.
 
 `--selftest` runs the summary over a recorded stream and export in
-`script/fixtures/opencode_junior/`, the summary of a stream with no session id and of one with
-`error` events, `agent` over a fixture source, and `check` on a stale agent and an unpinned
-configuration, `descendants` on a hand-written process table, the commands file, mint, the ledger
-rows and the line that mint and start write and their refusals (with the agent ledger in a scratch
-directory), the trailer table (the snapshot read from a model id, a row that names one, a row that
-cannot, and a row that contradicts its id) and its notes, the parser's new forms, the outcome and
-the return brief, and three runs against `fake_opencode` (a timeout, a SIGTERM and an orphaned job)
-that must leave no grandchild alive (the SIGTERM run also holds its lock while it runs and lets it
-go when it ends), a foreground start and a foreground continue refused while another run holds the
-session's lock (one of opencode's own mixed-case ids among them), a foreground continue of a
-malformed id refused, and detached runs against `fake_opencode` (done, stopped, a SIGTERM, a dead
-launcher continued, and the refusals), and prints `opencode_junior selftest: <n> cases pass`. No
-network and no real opencode.
+`script/fixtures/opencode_junior/`, the resumability test over a recorded start export, a session
+the export does not name, a failed export, a session from another worktree, an older export that
+names `location.directory` and one whose start time cannot be read, the summary of a stream with no
+session id and of one with `error` events, `agent` over a fixture source, `check` on a stale agent
+and an unpinned configuration, `descendants` on a hand-written process table, the commands file,
+mint, the ledger rows and the line that mint and start write and their refusals (with the agent
+ledger in a scratch directory), the trailer table (the snapshot read from a model id, a row that
+names one, a row that cannot, and a row that contradicts its id) and its notes, the parser's new
+forms, the outcome and the return brief, and three runs against `fake_opencode` (a timeout, a
+SIGTERM and an orphaned job) that must leave no grandchild alive (the SIGTERM run also holds its
+lock while it runs and lets it go when it ends), a foreground start and a foreground continue
+refused while another run holds the session's lock (one of opencode's own mixed-case ids among
+them), a foreground continue of a malformed id refused, and detached runs against `fake_opencode`
+(done, stopped, a SIGTERM, a dead launcher continued, and the refusals), and prints
+`opencode_junior selftest: <n> cases pass`. No network and no real opencode.
 
 On Linux it also runs `reap_orphans` in process, where it must collect a finished child and leave a
 stand-in for opencode to report its own exit code, and runs `fake_opencode` with a command that
@@ -595,6 +601,36 @@ def export_session(binary, session, cwd):
     if r.returncode != 0:
         return None
     return parse_export(text)
+
+
+def session_directory(info):
+    """The directory an export names for its session, or None when it names none.
+
+    opencode 2.2.0 writes it to `info.directory`; an older export wrote `info.location.directory`.
+    An export that names neither still describes a resumable session.
+    """
+    if not isinstance(info, dict):
+        return None
+    location = info.get('location')
+    for value in (info.get('directory'),
+                  location.get('directory') if isinstance(location, dict) else None):
+        if isinstance(value, str) and value:
+            return value
+    return None
+
+
+def resumable(info, session, worktree):
+    """Whether `continue` can resume `session` in `worktree`.
+
+    The test is the export, not when the session started: an export that succeeds and names the
+    session means opencode can resume it, so its `time` is never read and one that records no
+    readable start time still resumes. A directory the export does name must be `worktree`: a
+    session opencode placed elsewhere is not this worktree's to resume.
+    """
+    if not info or info.get('id') != session:
+        return False
+    directory = session_directory(info)
+    return directory is None or os.path.realpath(directory) == os.path.realpath(worktree)
 
 
 def cache_dir():
@@ -1094,11 +1130,8 @@ def run_continue(args):
             raise Failure(f'session {args.session} is still running')
     model = args.model or (state['model'] if args.detach else DEFAULT_MODEL)
     message = continue_message(model, read_text(args.message, 'message'))
-    info = export_session(binary, args.session, args.worktree)
-    location = info.get('location') if info else None
-    directory = location.get('directory') if isinstance(location, dict) else None
-    if (not info or info.get('id') != args.session or not isinstance(directory, str)
-            or os.path.realpath(directory) != os.path.realpath(args.worktree)):
+    if not resumable(export_session(binary, args.session, args.worktree),
+                     args.session, args.worktree):
         raise Failure(f'no session {args.session} in {args.worktree}')
     if not args.detach:
         fd = take_lock(session_path(args.session, '.lock'))
@@ -1630,17 +1663,24 @@ def selftest_detach(expect):
                                      state['model']),
                        (0, f'junior {U} done o/r#3', 2, DEFAULT_MODEL))
 
+                r = run('continue', tmp, U, message, '--detach', FAKE_OPENCODE_EXPORT='1',
+                        FAKE_OPENCODE_EXPORT_NOTIME='1', FAKE_OPENCODE_SAY='Outcome: done')
+                r2 = run('wait', U, '--timeout', '30')
+                state = read_state(session_path(U, '.json'))
+                expect('detach 11', (r.returncode, r2.stdout.split('\n')[0], state['runs']),
+                       (0, f'junior {U} done o/r#3', 3))
+
                 r = run('wait', 'ses_' + '0' * 26)
-                expect('detach 11', (r.returncode, r.stderr.startswith(
+                expect('detach 12', (r.returncode, r.stderr.startswith(
                     'opencode_junior: no detached session')), (1, True))
 
                 r = run('start', tmp, brief, '--detach', '--pull-request', 'o/r#4',
                         '--session', 'ses_bad')
-                expect('detach 12', (r.returncode, r.stderr.startswith(
+                expect('detach 13', (r.returncode, r.stderr.startswith(
                     "opencode_junior: bad --session 'ses_bad'")), (1, True))
                 r = run('start', tmp, brief, '--detach', '--pull-request', 'o/r#4',
                         '--session', 'ses_' + 'e' * 26)
-                expect('detach 13', (r.returncode, r.stderr.startswith(
+                expect('detach 14', (r.returncode, r.stderr.startswith(
                     'opencode_junior: no opencode agent for session ses_' + 'e' * 26)), (1, True))
             finally:
                 for session in (S, T, U):
@@ -1801,6 +1841,20 @@ def selftest_cases():
         events = stream('run.jsonl')
         expect('events read', len(events), 5)
         expect('export info id', info and info['id'], 'ses_fixture1')
+
+        started = parse_export(fixture('export_start.json'))
+        notime = parse_export(fixture('export_notime.json'))
+        expect('a recorded start export resumes', resumable(started, 'ses_fixture2', '/work/repo'),
+               True)
+        expect('a session the export does not name is gone',
+               resumable(started, 'ses_absent', '/work/repo'), False)
+        expect('a failed export is gone', resumable(None, 'ses_fixture2', '/work/repo'), False)
+        expect('a session from another worktree is not resumed',
+               resumable(started, 'ses_fixture2', '/work/elsewhere'), False)
+        expect('an older export whose location is the worktree resumes',
+               resumable(info, 'ses_fixture1', '/work/repo'), True)
+        expect('an export with no readable start time resumes',
+               resumable(notime, 'ses_fixture3', '/work/repo'), True)
         text, code = summary(events, 0, '/cache/agent_workflow/opencode/run.jsonl', info, err_path)
         expect('summary text', text, fixture('expected_summary.txt'))
         expect('summary exit', code, 0)
