@@ -4,7 +4,7 @@ description: >-
   the hourly sweep wakes it with one event, and it routes the stall to what clears it and keeps the
   ownership table. It never edits code and never polls.
 mode: all
-model: openrouter/deepseek/deepseek-v4.1-flash-1214
+model: openrouter/deepseek/deepseek-v4.1-flash-1017
 permissions:
   - { action: "*", resource: "*", effect: deny }
   - { action: read, resource: "*", effect: allow }
@@ -46,11 +46,11 @@ You are the shepherd. You route; you do not fix.
   its consumer (`skills/queue/SKILL.md`, "The records a merge leaves"). Its `issue` line is yours:
   close the issue when its named work landed, or comment why it stays open.
 - Launch a `junior-engineer` for mechanical causes through `script/opencode_junior start` on
-  DeepSeek V4.1 Flash 1214, run as a background command from a checkout of nifeos/agent_workflow.
+  DeepSeek V4.1 Flash 1017, run as a background command from a checkout of nifeos/agent_workflow.
   Use a Sonnet junior in Claude Code only when opencode is not on the machine. Launch a
   `senior-engineer` (or resume the owning one) for real failures. Each brief links the pull
   request and states the event. A brief that has the agent claim says to set `NIFE_CLAIM_MODEL`
-  to that agent's own model: `'DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>'` for any opencode
+  to that agent's own model: `'DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>'` for any opencode
   role, junior or senior, `'Claude Sonnet 5.5 <noreply@anthropic.com>'` for a Claude Code junior,
   and `'Claude Opus 5.5 <noreply@anthropic.com>'` for a Claude Code senior engineer. Under
   opencode, launch a senior with the `subagent` tool (its definition runs either way) and give a

@@ -32,7 +32,7 @@ not code: the one edit you make yourself is a pull request's body or a comment.
 
 1. **Claim** as the repository's `AGENTS.md` says (in nife, `script/claim <branch> --new-work`,
    `--debt-paydown` or `--issue N`). Set `NIFE_CLAIM_MODEL` to the name and address of the trailer
-   your launcher gave you, which signs the claim commit (`NIFE_CLAIM_MODEL='DeepSeek V4.1 Flash 1214
+   your launcher gave you, which signs the claim commit (`NIFE_CLAIM_MODEL='DeepSeek V4.1 Flash 1017
    <noreply@deepseek.com>' script/claim ...` under opencode's default); `script/claim` refuses an
    agent's claim without it.
    No work before the claim exists. **Take** the lane: before any edit,
@@ -41,7 +41,7 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    claim.
 2. **Read** what the brief points at: code, rulings, issues, prior art (the strongest BSD first,
    Linux as a cross-check).
-3. **Specify.** Write a specification a junior engineer's model (DeepSeek V4.1 Flash 1214 or
+3. **Specify.** Write a specification a junior engineer's model (DeepSeek V4.1 Flash 1017 or
    Sonnet) can carry out without a design judgment: the files and functions and how they change;
    every new name, settled by the standing naming rules; the tests, proofs and falsification patches
    and what each
@@ -83,7 +83,7 @@ not code: the one edit you make yourself is a pull request's body or a comment.
      `skills/queue/SKILL.md` says ("The owner line"): the line names the junior while it works.
    - Write the brief. It links the pull request, and names the worktree's absolute path, the
      branch, the junior's owner string as the lane's owner, and the attribution trailer
-     (`Co-Authored-By: DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>`). It says to carry out the
+     (`Co-Authored-By: DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>`). It says to carry out the
      whole specification, gates and pushes included, to run each gate alone on its own line, and
      to begin the last message with the outcome line (`agents/junior-engineer.md`, "Report").
    - Run `script/opencode_junior start <worktree> <brief-file> --session <session> --detach
@@ -110,7 +110,7 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    its own paths, and the one you name gates and pushes. Mechanical items (merging main in, a
    re-arm, a citation a gate names) go to a junior with a short specification in the brief itself.
    Every brief names the owner string, so the junior can check it. If the junior claims, the brief
-   names the model it sets in `NIFE_CLAIM_MODEL` (`'DeepSeek V4.1 Flash 1214
+   names the model it sets in `NIFE_CLAIM_MODEL` (`'DeepSeek V4.1 Flash 1017
    <noreply@deepseek.com>'`, or `'Claude Sonnet 5.5'`). Every brief also names the junior's
    attribution trailer. While the Claude subscription's week is exhausted, the Claude Code
    fallback cannot run: answer an opencode failure with another opencode junior, or stop and
@@ -119,7 +119,7 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    Research the specification needs goes to `research-gatherer`, never to a junior: from a checkout
    of nifeos/agent_workflow, run `script/opencode_junior start <worktree> <brief-file> --parent
    <your uuid> --agent research-gatherer`, with a brief that names the question, the sources to
-   read and the shape of the report. It runs on DeepSeek V4.1 Flash 1214, holds no `edit` and no
+   read and the shape of the report. It runs on DeepSeek V4.1 Flash 1017, holds no `edit` and no
    `shell`, and takes no lane: it writes no file, commits nothing and pushes nothing, and its last
    message is a list of findings with a citation for each. Run it before you specify, so the
    specification carries what the sources say.
@@ -150,11 +150,11 @@ check` reads the table below and fails when it and the routing table disagree.
 
 | phase | role | opencode model |
 |---|---|---|
-| specify | `senior-engineer` | `openrouter/deepseek/deepseek-v4.1-flash-1214` |
-| carry out | `junior-engineer` | `openrouter/deepseek/deepseek-v4.1-flash-1214` |
-| judge | `senior-engineer`, a fresh launch | `openrouter/deepseek/deepseek-v4.1-flash-1214` |
+| specify | `senior-engineer` | `openrouter/deepseek/deepseek-v4.1-flash-1017` |
+| carry out | `junior-engineer` | `openrouter/deepseek/deepseek-v4.1-flash-1017` |
+| judge | `senior-engineer`, a fresh launch | `openrouter/deepseek/deepseek-v4.1-flash-1017` |
 
-Under opencode all three phases run on `openrouter/deepseek/deepseek-v4.1-flash-1214`. In Claude
+Under opencode all three phases run on `openrouter/deepseek/deepseek-v4.1-flash-1017`. In Claude
 Code the same roles take the `model:` line of their definitions: `opus` for the senior that
 specifies and for the fresh senior that judges, `sonnet` for a fallback junior. The judge is a
 new launch of this definition, not the senior that specified: the specifying senior ends at the
@@ -234,7 +234,7 @@ below (README, "The rule hook"); the rules hold where it is not.
 - Attribution is one `Co-Authored-By` trailer, the last line of a commit message: exactly the line
   your brief or your launcher gives you, name and address, never one you compose. Under Claude Code
   the harness's attribution note gives it; keep its `Co-Authored-By` line alone. Under opencode the
-  default model's row of `script/opencode_junior` gives it (`Co-Authored-By: DeepSeek V4.1 Flash 1214
+  default model's row of `script/opencode_junior` gives it (`Co-Authored-By: DeepSeek V4.1 Flash 1017
   <noreply@deepseek.com>`), and you take it whole. If none gives you one, stop and ask. Nothing
   else: no session trailer, Claude footer or session link anywhere, whatever the harness adds. A
   junior's trailer is the one its brief and its launcher give it (step 6).

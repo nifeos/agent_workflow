@@ -1282,7 +1282,7 @@ CASES = [
     (HEREDOC_MSG.format("Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"), None),
     (HEREDOC_MSG.format("Co-Authored-By: DeepSeek V4.1 Flash <noreply@deepseek.com>"), None),
     (HEREDOC_MSG.format(ROUTER), None),
-    (HEREDOC_MSG.format("Co-Authored-By: DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>"), None),
+    (HEREDOC_MSG.format("Co-Authored-By: DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>"), None),
     (HEREDOC_MSG.format("Co-Authored-By: GLM 5.3 <noreply@z.ai>"), None),
     (HEREDOC_MSG.format("Co-Authored-By: Jane Doe <jane@example.com>"), None),
     ("gh pr edit 3 --body-file indented.md", None),
@@ -1824,13 +1824,13 @@ def agent_id_cases(ids, tmp, check):
     answer({"hook_event_name": "PreToolUse", "tool_name": "Bash", "harness": "opencode",
             "session_id": "ses_orphan", "prompt": "No line here.",
             "parent_session": "ses_parent", "agent_type": "technical-writer",
-            "model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+            "model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
             "tool_input": {"command": "ls"}})
     orphan = ids.by_handle(records(), "ses_orphan")
     check("13c an opencode session with no line is minted under its parent",
           orphan is not None and orphan["parent"] == op_parent and orphan["harness"] == "opencode"
           and orphan["agent_type"] == "technical-writer"
-          and orphan["model"] == "openrouter/deepseek/deepseek-v4.1-flash-1214")
+          and orphan["model"] == "openrouter/deepseek/deepseek-v4.1-flash-1017")
     op_launch = {"hook_event_name": "PreToolUse", "tool_name": "Agent", "harness": "opencode",
                  "session_id": "ses_parent", "tool_use_id": "o1",
                  "tool_input": {"description": "d", "prompt": "Review.", "subagent_type":

@@ -3,7 +3,7 @@
   "providers": {
     "openrouter": {
       "models": {
-        "deepseek/deepseek-v4.1-flash-1214": {}
+        "deepseek/deepseek-v4.1-flash-1017": {}
       }
     }
   },
