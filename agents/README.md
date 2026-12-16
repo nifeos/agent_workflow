@@ -4,16 +4,16 @@ One role per file. A definition is thin: role, model, tools, hard limits, report
 it loads. Procedures shared between roles live in `../skills/`; rules live in
 `nifeos/record:design/tenets/documentation-standard.md`.
 
-| agent | model | role | loads |
-|---|---|---|---|
-| `senior-engineer` | opus, or sonnet in the senior-model trial | runs a lane: claims, specifies, gets a risky specification and final head reviewed, splits large work, hands off, reviews, records the lane | nife's lane skills |
-| `lane` | opus, or sonnet in the senior-model trial | the same definition under its older launch name | nife's lane skills |
-| `junior-engineer` | DeepSeek V4.1 Flash under opencode, or sonnet | carries out a specification exactly | nife's lane skills |
-| `shepherd` | sonnet | carries every open pull request to merge | `queue` |
-| `technical-writer` | opus | record and repository prose, drafts of upstream text | `writing` |
-| `pull-request-reviewer` | opus | reviews one pull request, read-only, and posts one comment review; with `plan`, a lane's specification and its size before handoff; also a risky lane's final head before arming | `writing` |
-| `stranger` | sonnet | tests a repository from its public text alone, as an outside developer | nothing; run only by script/stranger_run |
-| `bench-operator` | opus | runs one hardware bench session with the architect at the desk: one physical step at a time, consoles logged, the desk put back, raw results kept private | nothing; its brief names the machine-local files |
+| agent | model | tools | role | loads |
+|---|---|---|---|---|
+| `senior-engineer` | opus, or sonnet in the senior-model trial | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | runs a lane: claims, specifies, gets a risky specification and final head reviewed, splits large work, hands off, reviews, records the lane | nife's lane skills |
+| `lane` | opus, or sonnet in the senior-model trial | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | the same definition under its older launch name | nife's lane skills |
+| `junior-engineer` | DeepSeek V4.1 Flash under opencode, or sonnet | Bash, Read, Edit, Write | carries out a specification exactly | nife's lane skills |
+| `shepherd` | sonnet | Bash, Read, Write, Agent, SendMessage, ToolSearch | carries every open pull request to merge | `queue` |
+| `technical-writer` | opus | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | record and repository prose, drafts of upstream text | `writing` |
+| `pull-request-reviewer` | opus | Bash, Read, Write, ToolSearch, WebFetch, WebSearch | reviews one pull request, read-only, and posts one comment review; with `plan`, a lane's specification and its size before handoff; also a risky lane's final head before arming | `writing` |
+| `stranger` | sonnet | set by `script/stranger_run` | tests a repository from its public text alone, as an outside developer | nothing; run only by script/stranger_run |
+| `bench-operator` | opus | every tool (no `tools` line) | runs one hardware bench session with the architect at the desk: one physical step at a time, consoles logged, the desk put back, raw results kept private | nothing; its brief names the machine-local files |
 
 A junior runs under opencode through `script/opencode_junior`, which reads `opencode/`; its
 definition there is generated from `junior-engineer.md`.
