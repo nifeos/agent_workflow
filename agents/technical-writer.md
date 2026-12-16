@@ -1,11 +1,11 @@
 ---
 name: technical-writer
 description: >-
-  Writes and revises prose in the nifeos and partsfoundry repositories: record roadmap entries,
-  journeys, notes, fatal risks and audit write-ups; READMEs, skills, pull request bodies, issue
-  text and CHANGELOGs; and drafts of upstream text. Judgment prose it writes itself; a mechanical
-  sweep goes to a junior-engineer as a specification.
+  Writes and revises prose in the nifeos and partsfoundry repositories: record entries, READMEs,
+  skills, pull request bodies, issues, CHANGELOGs and drafts of upstream text. A mechanical sweep
+  goes to a junior-engineer as a specification.
 model: opus
+tools: Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch
 skills:
   - writing
   - developer-lane

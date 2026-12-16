@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Measure what an agent holds in context before it reads its brief, from session records.
 
+    script/starting_context definitions [PATH...] [--json]
     script/starting_context transcripts [--root DIR] [--since YYYY-MM-DD] [--until YYYY-MM-DD]
                             [--min-agents N] [--json]
     script/starting_context --selftest
@@ -8,6 +9,15 @@
 Every agent starts at about 46k tokens before its brief (#40). This is the repeatable measurement,
 so a trim to a definition, a skill or an instructions file can be measured before and after. The
 maintainer runs it after such a change, and with the weekly lane measures, to see drift.
+
+`definitions` measures a checkout, or each `PATH` that names one, without a session: every agent in
+`agents/*.md` and every skill in `skills/*/SKILL.md`, with the characters of its frontmatter
+`description` and, for an agent, the number of names in its `tools` (`0` when unset), then each
+`AGENTS.md` and `CLAUDE.md` that is a real file, once each by real path. It prints one row per
+entry, `kind name chars ~tokens tools` (`-` for no tools count and for an instructions file), and a
+footer that labels `~tokens` an estimate, `round(chars / 4)`. `--json` prints one object
+`{checkouts, estimate, entries}` with `kind`, `name`, `chars`, `tokens` and `tools` per entry. Use
+it before and after a trim to a description, with no session record needed.
 
 `transcripts` reads the session records under `--root` (default `~/.claude/projects`): every
 `<root>/*/*.jsonl` is a top-level session and every `<root>/*/*/subagents/agent-*.jsonl` a
@@ -53,10 +63,12 @@ directory read, and prints `starting_context selftest: <n> cases pass`.
 Exit 0 on success, also when no agent is kept. Exit 1 on bad usage (one line on stderr) or a failed
 self-test.
 
-BUGS. A file is read whole line by line until the stop, so a very large first phase is read in
-full. A timestamp that does not parse as an ISO 8601 date makes the agent skipped. Only the first
-`api-request-shape` record counts. The tokens are the same ratio for every part, so a part that
-tokenizes denser than the rest is misreported.
+BUGS. `definitions` measures `agents/*.md`, `skills/*/SKILL.md`, `AGENTS.md` and `CLAUDE.md` only;
+a definition a checkout lists anywhere else is not measured, and a description it cannot read
+counts as no characters. A file is read whole line by line until the stop, so a very large first
+phase is read in full. A timestamp that does not parse as an ISO 8601 date makes the agent skipped.
+Only the first `api-request-shape` record counts. The tokens are the same ratio for every part, so
+a part that tokenizes denser than the rest is misreported.
 
 Name: provisional, minted 2026-12-13 (UTC) by lane/starting-context (#40). The part and column
 names are provisional too.
@@ -72,6 +84,7 @@ import os
 import re
 import statistics
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIXTURES = os.path.join(ROOT, 'script', 'fixtures', 'starting_context', 'projects')
@@ -297,6 +310,102 @@ def parse_date(text, flag):
         raise Usage(f'{flag} wants YYYY-MM-DD')
 
 
+INSTRUCTIONS = ('AGENTS.md', 'CLAUDE.md')
+
+
+def definition(text):
+    """`(description characters, tools count)` of a definition's frontmatter."""
+    lines = text.split('\n')
+    if not lines or lines[0] != '---':
+        return 0, 0
+    try:
+        end = lines.index('---', 1)
+    except ValueError:
+        return 0, 0
+    front = lines[1:end]
+    chars, tools, i = 0, 0, 0
+    while i < len(front):
+        line = front[i]
+        if line.startswith('description:'):
+            value = line.partition(':')[2].strip()
+            parts = [] if value in ('>-', '>', '|', '') else [value]
+            i += 1
+            while i < len(front) and front[i].startswith('  '):
+                parts.append(front[i].strip())
+                i += 1
+            chars = len(' '.join(parts))
+            continue
+        if line.startswith('tools:'):
+            value = line.partition(':')[2].strip()
+            tools = len(value.split(', ')) if value else 0
+        i += 1
+    return chars, tools
+
+
+def checkouts(paths):
+    """The entries of each checkout: its agents, its skills and its instructions files."""
+    entries, seen = [], set()
+    for path in paths:
+        if not os.path.isdir(path):
+            raise Usage(f'not a directory: {path}')
+        agents = os.path.join(path, 'agents')
+        if os.path.isdir(agents):
+            for name in sorted(os.listdir(agents)):
+                if name.endswith('.md') and name != 'README.md':
+                    with open(os.path.join(agents, name), encoding='utf-8') as f:
+                        chars, tools = definition(f.read())
+                    entries.append({'kind': 'agent', 'name': name[:-3], 'chars': chars,
+                                    'tools': tools})
+        skills = os.path.join(path, 'skills')
+        if os.path.isdir(skills):
+            for name in sorted(os.listdir(skills)):
+                skill = os.path.join(skills, name, 'SKILL.md')
+                if not os.path.isfile(skill):
+                    continue
+                with open(skill, encoding='utf-8') as f:
+                    chars, _ = definition(f.read())
+                entries.append({'kind': 'skill', 'name': name, 'chars': chars, 'tools': None})
+        for name in INSTRUCTIONS:
+            full = os.path.join(path, name)
+            real = os.path.realpath(full)
+            if not os.path.isfile(full) or real in seen:
+                continue
+            seen.add(real)
+            with open(full, encoding='utf-8', errors='replace') as f:
+                entries.append({'kind': 'instructions', 'name': name, 'chars': len(f.read()),
+                                'tools': None})
+    return entries
+
+
+def definitions(args):
+    paths, as_json = [], False
+    for a in args:
+        if a == '--json':
+            as_json = True
+        elif a.startswith('-'):
+            raise Usage(f'unknown argument {a!r}')
+        else:
+            paths.append(a)
+    paths = paths or [ROOT]
+    entries = checkouts(paths)
+    for e in entries:
+        e['tokens'] = round(e['chars'] / 4)
+    if as_json:
+        return json.dumps({'checkouts': len(paths), 'estimate': 'round(chars / 4)',
+                           'entries': entries}, indent=2) + '\n'
+    grid = [['kind', 'name', 'chars', '~tokens', 'tools']]
+    for e in entries:
+        grid.append([e['kind'], e['name'], str(e['chars']), str(e['tokens']),
+                     '-' if e['tools'] is None else str(e['tools'])])
+    widths = [max(len(row[i]) for row in grid) for i in range(5)]
+    lines = [' '.join(v.ljust(w) if i in (0, 1) else v.rjust(w)
+                      for i, (v, w) in enumerate(zip(row, widths))).rstrip() for row in grid]
+    lines.append(f'starting_context: {len(entries)} entries in {len(paths)} '
+                 f'checkout{"s" if len(paths) != 1 else ""}; '
+                 '~tokens = round(chars / 4), an estimate')
+    return '\n'.join(lines) + '\n'
+
+
 def transcripts(args):
     opts = {'--root': os.path.expanduser('~/.claude/projects'), '--since': None, '--until': None,
             '--min-agents': '5'}
@@ -331,10 +440,14 @@ def main(argv):
     try:
         if args == ['--selftest']:
             return selftest()
-        if not args or args[0] != 'transcripts':
-            raise Usage('usage: starting_context transcripts [--root DIR] [--since YYYY-MM-DD] '
-                        '[--until YYYY-MM-DD] [--min-agents N] [--json] | --selftest')
-        sys.stdout.write(transcripts(args[1:]))
+        if not args or args[0] not in ('definitions', 'transcripts'):
+            raise Usage('usage: starting_context definitions [PATH...] [--json] | '
+                        'transcripts [--root DIR] [--since YYYY-MM-DD] [--until YYYY-MM-DD] '
+                        '[--min-agents N] [--json] | --selftest')
+        if args[0] == 'definitions':
+            sys.stdout.write(definitions(args[1:]))
+        else:
+            sys.stdout.write(transcripts(args[1:]))
         return 0
     except Usage as e:
         print(f'starting_context: {e}', file=sys.stderr)
@@ -436,8 +549,52 @@ def selftest():
     expect('an empty range exits 0 with a footer', (code, text.split('\n')[-2]),
            (0, 'starting_context: 0 agents from 2026-12-11 to 2026-12-13; 0 skipped'))
 
+    # `definitions` over a made checkout: two agents, one skill and an instructions file that a
+    # symlink names twice. Description characters are the words joined by one space.
+    with tempfile.TemporaryDirectory() as tmp:
+        os.makedirs(os.path.join(tmp, 'agents'))
+        os.makedirs(os.path.join(tmp, 'skills', 'q'))
+        with open(os.path.join(tmp, 'agents', 'a.md'), 'w', encoding='utf-8') as f:
+            f.write('---\nname: a\ndescription: >-\n  Two words.\nmodel: sonnet\n'
+                    'tools: Bash, Read\n---\n')
+        with open(os.path.join(tmp, 'agents', 'b.md'), 'w', encoding='utf-8') as f:
+            f.write('---\nname: b\ndescription: One.\nmodel: sonnet\n---\n')
+        with open(os.path.join(tmp, 'skills', 'q', 'SKILL.md'), 'w', encoding='utf-8') as f:
+            f.write('---\nname: q\ndescription: >-\n  Three words here.\n---\n')
+        with open(os.path.join(tmp, 'AGENTS.md'), 'w', encoding='utf-8') as f:
+            f.write('x' * 400)
+        os.symlink(os.path.join(tmp, 'AGENTS.md'), os.path.join(tmp, 'CLAUDE.md'))
+
+        def run_definitions(*extra):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = main(['starting_context', 'definitions', *extra])
+            return code, out.getvalue()
+
+        code, text = run_definitions(tmp)
+        rows = [line.split() for line in text.split('\n')[1:-2]]
+        expect('definitions: exit', code, 0)
+        expect('definitions: rows', rows,
+               [['agent', 'a', '10', '2', '2'], ['agent', 'b', '4', '1', '0'],
+                ['skill', 'q', '17', '4', '-'], ['instructions', 'AGENTS.md', '400', '100', '-']])
+        expect('definitions: footer', text.split('\n')[-2],
+               'starting_context: 4 entries in 1 checkout; ~tokens = round(chars / 4), '
+               'an estimate')
+        code, js = run_definitions(tmp, '--json')
+        try:
+            doc = json.loads(js)
+        except ValueError:
+            doc = {}
+        expect('definitions json: counts', [code, doc.get('checkouts'), len(doc.get('entries', []))],
+               [0, 1, 4])
+        expect('definitions json: tools', [e.get('tools') for e in doc.get('entries', [])],
+               [2, 0, None, None])
+        expect('definitions json: name a path never prints', tmp in js, False)
+
     for label, argv in (('no mode', ['starting_context']),
-                        ('bad date', ['starting_context', 'transcripts', '--since', 'x'])):
+                        ('bad date', ['starting_context', 'transcripts', '--since', 'x']),
+                        ('definitions of no directory',
+                         ['starting_context', 'definitions', '/no/such/checkout'])):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             code = main(argv)

@@ -1,13 +1,11 @@
 ---
 name: junior-engineer
 description: >-
-  Carries out a written specification in a nifeos or partsfoundry repository: edits, commits, gates
-  and pushes in a lane's existing worktree and branch, and reports. A senior engineer launches it
-  with a brief that links the pull request and names the worktree and branch; the maintainer or
-  the shepherd may launch it directly for mechanical work (a pin bump, a conflict merge, a re-arm),
-  with the specification in the brief. It never designs: a specification that is wrong, silent or
-  contradicted by the code is a stop.
+  Carries out a written specification in a lane's existing worktree and branch: edits, commits,
+  gates, pushes and reports, and stops rather than designs. A senior engineer launches it, or the
+  maintainer or the shepherd for mechanical work with the specification in the brief.
 model: sonnet
+tools: Bash, Read, Edit, Write
 skills:
   - developer-lane
   - worktree-commits

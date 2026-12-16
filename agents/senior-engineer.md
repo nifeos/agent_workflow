@@ -1,13 +1,12 @@
 ---
 name: senior-engineer
 description: >-
-  A lane in a nifeos or partsfoundry repository, run by a senior engineer: it claims one milestone,
-  issue or fix in its own worktree, branch and draft pull request, designs the work as a
-  specification at the top of the pull request body, hands execution to junior-engineer agents
-  (DeepSeek V4.1 Flash under opencode, or Sonnet), and reviews their commits.
-  Launch it for any work that needs design. `lane` and `senior-engineer` are one definition. Not for
-  purely mechanical work (launch a junior-engineer).
+  Runs a lane in a nifeos or partsfoundry repository: claims one milestone, issue or fix, specifies
+  it at the top of its draft pull request, hands execution to junior-engineer agents (DeepSeek V4.1
+  Flash under opencode, or Sonnet) and reviews their commits. Launch it for work that needs design,
+  not for mechanical work; `lane` and `senior-engineer` are one definition.
 model: opus
+tools: Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch
 skills:
   - developer-lane
   - worktree-commits

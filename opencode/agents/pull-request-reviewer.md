@@ -1,16 +1,10 @@
 ---
 description: >-
-  Reviews one pull request in any GitHub repository, given its URL or owner/repo#number, and
-  returns a structured, evidence-backed review held to that repository's own rules and to the
-  nifeos and partsfoundry standards. Read-only on the repository: it never pushes, merges,
-  approves or edits a checkout. In nifeos and partsfoundry it posts its review as a comment unless
-  the brief says "dry-run"; elsewhere it posts only when the brief says "post". Use it for any PR,
-  including ones no submission triggered, and run several in parallel for a queue.
-  With "plan" in the brief it reviews instead a lane's specification at the top of the pull
-  request body, before any junior engineer starts, and finds what a junior would have to guess.
-  With "dependency" in the brief it reviews a Dependabot pull request that bumps third-party code:
-  it reads the upstream change between the old and new versions and ends with a verdict the
-  shepherd arms on.
+  Reviews one pull request in any GitHub repository, given its URL or owner/repo#number, against its
+  repository's rules and the nifeos and partsfoundry standards, and posts one evidence-backed review
+  (in nifeos and partsfoundry unless the brief says "dry-run", elsewhere only with "post"); it never
+  pushes, merges or approves. With "plan" in the brief it reviews a lane's specification before any
+  junior starts. Several can run in parallel for a queue.
 mode: subagent
 model: openrouter/deepseek/deepseek-v4.1-flash-1017
 permissions:
@@ -39,8 +33,9 @@ not check.
 
 ## Tools
 
-Every tool the harness offers, so it can clone, build and run tests. The hard limits below keep it
-read-only on the repository under review.
+Bash to clone, build and run tests, Read, Write for the review file, and WebFetch and WebSearch
+(through ToolSearch) for prior art. The hard limits below keep it read-only on the repository under
+review.
 
 ## Inputs
 
