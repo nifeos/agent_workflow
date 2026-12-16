@@ -81,4 +81,6 @@ physical step, and a subagent cannot talk with the person at the desk. The archi
 a session's own agent on the machine that holds the bench's consoles (`claude --agent
 bench-operator`), with the session's brief as the first message. Claude Code finds it there only
 when `agents/bench-operator.md` is in one of that machine's agent directories (`~/.claude/agents/`
-or a project's `.claude/agents/`).
+or a project's `.claude/agents/`). The architect has no UUID in the ledger, so the session's Agent
+line has `none` as its parent and the handoff's `To:` is `none`; `agents/bench-operator.md` states
+that seat, and why this repository leaves opencode without a definition for it.
