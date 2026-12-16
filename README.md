@@ -31,8 +31,8 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/starting_context --selftest`, `script/opencode_junior --selftest`,
 `script/opencode_junior check`, `script/agent_id --selftest`, `script/senior_model --selftest`,
 `script/stale_lanes --selftest`, `script/trial_log --selftest`, `script/owner_state --selftest`,
-`script/lane_tokens --selftest`, `script/dependency_verdict --selftest` and
-`script/merge_records --selftest`.
+`script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
+`script/merge_records --selftest` and `script/block_edit --selftest`.
 CI also runs `script/opencode_junior --selftest`, `script/trial_log --selftest` and
 `script/owner_state --selftest` on macOS, where a detached junior's double fork, `setsid` and lock
 must behave as on Linux, `fcntl.flock` must behave as it does there, and so must the `ps` output
@@ -321,6 +321,22 @@ a line that names a handle is refused, and its owner takes the line again with t
 chain of agents above it and the tree below it. The commands and the ledger's format are at the top
 of `script/agent_id`; how the hook mints and binds is at the top of
 `script/hooks/refuse-rule-breaks`.
+
+## Block edits
+
+A change that completes a roadmap block must name the block edit it makes, or the pull request
+that will carry it, so that the block's status and delivery citation move with the code instead of
+waiting for a sweep (#101). `script/block_edit check <owner>/<repo>#<N>` reads the pull request's
+specification and each block it names, the diff changes or `--block` adds, and prints one line per
+block: `advances`, `edits`, `carried`, `refused` or `complete`.
+
+It refuses a change that completes a block and names neither the block edit nor a carrier, and one
+whose specification moves the block without naming a status change and a delivery citation. Exit
+is 3 on a refusal and 5 when every named block is already terminal at the base commit. The plan
+review runs it in item 7 and makes each `refused` line Blocking
+(`agents/pull-request-reviewer.md`). The block is read at the pull request's base commit from a
+nifeos/record checkout: `--record <path>`, or `$NIFE_RECORD`, or `../record`. The rules, the
+output and the exit codes are at the top of the script.
 
 ## Stale pull requests
 
