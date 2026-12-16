@@ -14,7 +14,8 @@ on those repositories is split between agents reads them as the job descriptions
 - `skills/<name>/SKILL.md`: procedures that more than one role follows.
 - `script/`: the checks this repository runs on itself, and the scripts the agents run.
 - `opencode/`: the opencode configuration and the generated definitions every role runs under
-  during quota mode (`script/opencode_junior`).
+  during quota mode, and that a bracketed lane's junior runs under detached
+  (`script/opencode_junior`).
 
 The rules every text follows (spelling, contractions, citations, how a decision is recorded) are
 not here. They live in the nifeos design record, in
@@ -146,6 +147,47 @@ Unlike Claude Code, the plugin refuses the command when the hook cannot run.
 
 The prose in `agents/*.md` stays the rule, because the hook covers only machines where it is wired;
 force-push and branch deletion are also refused on the server by a ruleset.
+
+## Bracketed lanes
+
+A senior lane is split in time, so that no Opus agent supervises a long implementation loop (#42).
+The specifying senior writes the specification and has it plan-reviewed. It then mints the junior's
+identity (`script/opencode_junior mint`), takes the lane for the junior's owner string, starts a
+DeepSeek V4.1 Flash junior detached (`start --detach`) and ends. The junior carries out the whole
+specification, gates and pushes included, and ends with an `Outcome:` line. The agent that launched
+the senior runs `script/opencode_junior wait`. When the junior ends, that agent releases the
+junior's owner and launches a fresh senior with the waiter's output: the returning senior on
+`done`, an answering senior on `stopped` or `failed`. The returning senior judges the diff against
+the specification, runs the code review, and finishes the lane (`agents/senior-engineer.md`,
+"Return").
+
+The three phases run on the models in "Model routing" above, and `agents/senior-engineer.md` ("The
+bracket") states the same table. `script/opencode_junior check` reads that table and fails when it
+and `ROUTES` disagree, so the definition and the routing table cannot drift apart. Opus 5.5
+specifies and a fresh Opus 5.5 judges; DeepSeek V4.1 Flash carries the work out.
+
+The waiter's output is the whole brief. It names the pull request, the worktree, the junior's
+session and model, the commits, the launcher's summary (tokens and cost included), and the junior's
+last message. It also names the commands file, which lists each shell command the junior ran with
+its exit code and no output. The returning senior never reads the junior's transcript. The format
+is at the top of `script/opencode_junior`.
+
+Some work stays on Claude:
+
+- The routing of the shepherd and the maintainer. A Claude Code shepherd launches and resumes
+  Claude Code agents with the Agent tool and SendMessage, and is woken by its own background
+  commands; opencode can do none of that for a Claude Code agent. An opencode shepherd starts its
+  roles as opencode subagents and runs `script/opencode_junior wait` in the foreground of a turn,
+  since opencode has no background command that wakes it. Either way its mechanical actions go to
+  Flash juniors through `script/opencode_junior`.
+- Specifying, plan and code review, answering a stop, and judging a finished lane. These are
+  judgment.
+- Research gathering, until the launcher runs an agent other than `junior-engineer`.
+
+A detached junior's state file and lock live on its own host, so the waiter must run there: a
+`wait` on another machine fails with `no detached session <id>`. A detached junior also outlives
+its caller only where the launcher's shell call is not in its own process namespace;
+`script/opencode_junior`'s BUGS says what happens otherwise.
 
 ## Lane measures
 

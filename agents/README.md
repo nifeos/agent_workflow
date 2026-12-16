@@ -36,8 +36,10 @@ generated definition of its role (#42). Flash is the workhorse, and Opus bracket
 | `pull-request-reviewer` | `openrouter/anthropic/claude-opus-5.5` | plan and code review |
 
 A senior lane is bracketed: an Opus senior writes the specification, a Flash junior carries it
-out, and a fresh Opus senior judges the result and arms. A role with no row in `ROUTES`, a route to
-a model with no `TRAILERS` row, or a route `opencode/opencode.json` does not pin is a refusal:
+out, and a fresh Opus senior judges the result and arms. `agents/senior-engineer.md` ("The
+bracket") states the model of each of those three phases, and `script/opencode_junior check` fails
+when that table and `ROUTES` disagree. A role with no row in `ROUTES`, a route to a model with no
+`TRAILERS` row, or a route `opencode/opencode.json` does not pin is a refusal:
 `script/opencode_junior agent` and `check` exit 1, and the launcher never substitutes another model.
 
 ## Quota mode

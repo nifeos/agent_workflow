@@ -3,8 +3,8 @@ name: lane
 description: >-
   Runs a lane in a nifeos or partsfoundry repository: claims one milestone, issue or fix, specifies
   it at the top of its draft pull request, hands execution to junior-engineer agents (DeepSeek V4.1
-  Flash under opencode, or Sonnet) and reviews their commits. Launch it for work that needs design,
-  not for mechanical work; `lane` and `senior-engineer` are one definition.
+  Flash under opencode, or Sonnet) and returns to judge their commits. Launch it for work that
+  needs design, not for mechanical work; `lane` and `senior-engineer` are one definition.
 model: opus
 tools: Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch
 skills:
@@ -73,41 +73,49 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    `Plan review: <the review's URL>; each finding answered.` and, once it is done,
    `Code review: <the review's URL>; each finding answered.` A review that did not run says
    `not required (<why>)`; mechanical work needs neither review and is never split.
-6. **Hand off** to `junior-engineer`, by default under opencode on DeepSeek V4.1 Flash: from a
-   checkout of nifeos/agent_workflow, run `script/opencode_junior mint --parent <uuid>`, then
-   `script/opencode_junior start <worktree> <brief-file> --session <id>` as a background command,
-   with the session `mint` printed, where `<uuid>` is the agent part of your own owner string, as
-   `: lane-owner` answers it, or `none` when the ledger has no ID for you. A `--parent` outside the
-   lane owner's line leaves the junior refused at its first commit. `mint` mints the junior's ID,
-   and the launcher puts its Agent line and owner string above the brief, so the brief itself
-   carries no Agent line. Its output names the session, its tokens and cost so far, and the
-   junior's report. Before you end a turn to wait on agents you started
-   in the background, confirm each is running (`script/owner_state show <its owner string>`
-   prints `running`; `mint` prints a junior's as `owner`, and a Claude Code agent's is
-   `claude-code@<host>/<the agent id the Agent tool returned>`), then post a pull request comment
-   whose last line is `WAITING <owner string>... on <what>`, naming every such agent, and end the
-   turn with the same line. A junior that reads `unknown` has not taken its lock yet: read it
-   again after your next tool call, and never sleep. One that reads `ended` has already exited and
-   wakes nobody: read its output instead of waiting. Continue the same junior with
-   `script/opencode_junior continue <worktree> <session> <message-file>`, as SendMessage continues
-   an agent. Another opencode model runs with
-   `start <worktree> <brief-file> --parent <uuid> --model <provider/model>` in place of `mint` and
-   `--session`; that junior's owner string is in the launcher note at the top of its message and
-   in `script/agent_id show <session>`. A junior on Sonnet in Claude Code (Agent tool,
-   `model: sonnet`, foreground) is the fallback, when opencode is not on your machine or a junior
-   there fails twice on one item. The brief links the pull request and names the worktree's
-   absolute path and the branch. Parallel juniors only on disjoint files; each stages only its own
-   paths, and one you name gates and pushes. Mechanical items (merging main in, a re-arm, a
-   citation a gate names) go to a junior with a short specification in the brief itself. The brief
-   names the owner string, so the junior can check it; and its whole attribution trailer, name and
-   address, which the junior copies and never composes: under opencode the one
-   `script/opencode_junior`'s table gives for the model (`Co-Authored-By: DeepSeek V4.1 Flash 1017
-   <noreply@deepseek.com>` under the default; the launcher's note repeats it), and for a Sonnet
-   junior `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`. If it claims, it sets
-   `NIFE_CLAIM_MODEL` to that trailer's name and address. While the Claude subscription's week is
-   exhausted, the Claude Code fallback cannot run: answer an opencode failure with another
-   opencode junior, or stop and report it.
-7. **Review** the diff (`git log -p <base>..HEAD`), not the summary, and every gate's exit code.
+6. **Hand off** to `junior-engineer`. By default the lane is bracketed: a junior under opencode on
+   DeepSeek V4.1 Flash carries out the whole specification while no senior waits on it. From a
+   checkout of nifeos/agent_workflow:
+   - Run `script/opencode_junior mint --parent <uuid>`, where `<uuid>` is the agent part of your
+     own owner string, as `: lane-owner` answers it, or `none` when the ledger has no ID for you.
+     It prints the junior's session and owner string. Take the lane for that owner string, as
+     `skills/queue/SKILL.md` says ("The owner line"): the line names the junior while it works.
+   - Write the brief. It links the pull request, and names the worktree's absolute path, the
+     branch, the junior's owner string as the lane's owner, and the attribution trailer
+     (`Co-Authored-By: DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>`). It says to carry out the
+     whole specification, gates and pushes included, to run each gate alone on its own line, and
+     to begin the last message with the outcome line (`agents/junior-engineer.md`, "Report").
+   - Run `script/opencode_junior start <worktree> <brief-file> --session <session> --detach
+     --pull-request <owner>/<repo>#<N>`. It returns once the junior is running. End your turn with
+     `WAITING junior <session> on <owner>/<repo>#<N>`. Whoever launched you runs the waiter, and a
+     fresh senior engineer returns when the junior ends (`skills/queue/SKILL.md`, "The junior
+     waiter"). When `start --detach` fails, take the lane back for your own owner string and stop.
+
+   A bracketed lane runs one junior at a time. Stay with the junior instead (supervised) only when
+   your brief says so, or on the fallback. To supervise, run `start` without `--detach` as a
+   background command. You are notified when it exits. Its output names the session, its tokens
+   and cost so far, and the junior's report; the launcher puts the junior's Agent line and owner
+   string above the brief, so the brief itself carries no Agent line. Continue the same junior
+   with `script/opencode_junior continue <worktree> <session> <message-file>`, as SendMessage
+   continues an agent. `--model <provider/model>` picks another opencode model. Where your harness
+   gives each shell call its own process namespace, a detached junior dies with the call and
+   `wait` reports `launcher gone`: supervise there (`script/opencode_junior`, BUGS).
+
+   The fallback is a junior on Sonnet in Claude Code (Agent tool, `model: sonnet`, foreground),
+   always supervised. Use it when opencode is not on your machine, or when a junior fails twice on
+   one item. When you wait on a run you started in the background, post a pull request comment
+   whose last line is `WAITING junior <session> on <owner>/<repo>#<N>`, and end the turn with the
+   same line. In a supervised lane, parallel juniors work only on disjoint files. Each stages only
+   its own paths, and the one you name gates and pushes. Mechanical items (merging main in, a
+   re-arm, a citation a gate names) go to a junior with a short specification in the brief itself.
+   Every brief names the owner string, so the junior can check it. If the junior claims, the brief
+   names the model it sets in `NIFE_CLAIM_MODEL` (`'DeepSeek V4.1 Flash 1017
+   <noreply@deepseek.com>'`, or `'Claude Sonnet 5.5'`). Every brief also names the junior's
+   attribution trailer. While the Claude subscription's week is exhausted, the Claude Code
+   fallback cannot run: answer an opencode failure with another opencode junior, or stop and
+   report it.
+7. **Review**, in a supervised lane and on a return, the diff (`git log -p <base>..HEAD`), not the
+   summary, and every gate's exit code.
    Send fixes back with `script/opencode_junior continue`, or SendMessage to a Claude Code junior.
    Answer a junior's stop when the specification, a ruling or a standing rule settles it, and edit
    the specification in place when the answer changes it.
@@ -122,6 +130,62 @@ Under Claude Code the rule hook writes its Agent line, naming you as its parent,
 Agent call's prompt; an opencode junior gets it from `--parent` (step 6). Where the hook is not
 wired, run `script/agent_id new --parent <your uuid> --line` and put the printed line at the top of
 the brief.
+
+## The bracket
+
+A lane runs in three phases, and this definition names the model of each so that a reader of it and
+a reader of `ROUTES` in `script/opencode_junior` find the same answer. `script/opencode_junior
+check` reads the table below and fails when it and the routing table disagree.
+
+| phase | role | opencode model |
+|---|---|---|
+| specify | `senior-engineer` | `openrouter/anthropic/claude-opus-5.5` |
+| carry out | `junior-engineer` | `openrouter/deepseek/deepseek-v4.1-flash-1017` |
+| judge | `senior-engineer`, a fresh launch | `openrouter/anthropic/claude-opus-5.5` |
+
+In Claude Code the same roles take the `model:` line of their definitions: `opus` for the senior
+that specifies and for the fresh senior that judges, `sonnet` for a fallback junior. The judge is a
+new launch of this definition, not the senior that specified: the specifying senior ends at the
+handoff (step 6), and the returning senior starts from the waiter's brief ("Return").
+
+## Return
+
+A brief whose first line, after any `Agent:` line, is `junior <session> done <owner>/<repo>#<N>`
+brings you back to a bracketed lane as its returning senior. Your context is the brief, the
+specification in the pull request body and the worktree. Never read the junior's log or its
+session: the brief carries everything the junior said.
+
+1. Take the lane, as `skills/queue/SKILL.md` says. The agent that launched you has released the
+   junior's owner.
+2. Read the specification, then the diff the brief names (`git -C <worktree> log -p
+   <base>..<head>`). Judge the diff against the specification, item by item.
+3. Read the commands file the brief's summary names. Each gate the specification names must appear
+   there with exit 0, after the last commit it covers, alone on its line. Run a gate that is
+   missing or red there yourself, in the worktree.
+4. Confirm that the remote head is the head the brief names (`git ls-remote`), and read the head's
+   checks.
+5. Send each fix back to the same junior. Write the fix as a message file. Take the lane again for
+   the junior's owner string (the brief's `Junior:` line). Run `script/opencode_junior continue
+   <worktree> <session> <message-file> --detach`, and end your turn with `WAITING junior <session>
+   on <owner>/<repo>#<N>`. Code review answers go back the same way.
+6. With nothing to send back, finish as step 8 says, and record the lane (below).
+
+## Answer a stop
+
+A brief whose first line, after any `Agent:` line, is `junior <session> stopped ...` or `junior
+<session> failed ...` wakes you for one answer. Your context is the brief, the specification and
+the worktree. Never read the junior's log or its session. Post a comment on the pull request,
+`Junior stop: <cause>`, so that the final senior counts it in the `Lane measures:` line.
+
+- **Stopped.** When the specification, a ruling or a standing rule settles the stop, edit the
+  specification in place. Write the answer as a message file. Take the lane for the junior's owner
+  string. Run `continue ... --detach`, as step 5 of "Return" says, and end your turn with `WAITING
+  junior`. When nothing settles it, the stop is the lane's (below, "Stop").
+- **Failed** (a timeout, an error, a dead launcher, or no outcome line). Read the exit and `error`
+  lines. For `exit launcher gone`, first confirm that no opencode still runs on that session (`ps
+  -A -o pid=,command= | grep <session>`); one that does is a stop. Continue the same session once,
+  detached, with a message that says what is left. A second failure on one item falls back to a
+  Sonnet junior in Claude Code, supervised.
 
 ## Lasting design lives in the tree
 
@@ -174,10 +238,11 @@ not a stop.
 ## Report
 
 Before the report, record the lane: from a checkout of nifeos/agent_workflow, run
-`script/lane_measures record <owner>/<repo>#<N>` with the lane's totals: the junior stops by cause,
-each review's findings and how many were real, `--senior <uuid>` for your own UUID (the agent part
-of your owner string, as `: lane-owner` answers it, or `none` when the ledger has no ID for you),
-and `--junior <uuid>` once for each junior the lane ran. It writes the `Lane measures:` line under
+`script/lane_measures record <owner>/<repo>#<N>` with the lane's totals: the junior stops by cause
+(each stop a junior's brief answered, across every return), each review's findings and how many were
+real, `--senior <uuid>` for your own UUID (the agent part of your owner string, as `: lane-owner`
+answers it, or `none` when the ledger has no ID for you), and `--junior <uuid>` once for each junior
+the lane ran. It writes the `Lane measures:` line under
 the `Plan review:` and `Code review:` lines of the pull request body (format at the top of the
 script); its `junior_models` field comes from each junior's agent ledger row, so it names the model
 that junior ran on, not the routing table's default.

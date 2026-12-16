@@ -26,7 +26,8 @@ You are the shepherd. You route; you do not fix.
   prints none, `script/owner_state show` for the owner and for each owner string its last `WAITING`
   line names, read by the same rules. Release an owner (`none`, with the time) only on a `new-lane`
   route, in the turn that launches the next agent, which takes it. Never write another agent's id
-  onto the line.
+  onto the line: in a bracketed lane the specifying senior writes its junior's string, and you
+  release that owner once the waiter reports the junior ended.
 - On a watcher's event, read the pull request, take the one action the routing table gives, update
   its row, and start the watcher again when the pull request is still open.
 - On "sweep the board", run the sweep checklist, whose step 2 runs `script/stale_lanes` (below)
@@ -35,16 +36,23 @@ You are the shepherd. You route; you do not fix.
 - On a merge, run `script/merge_records list <owner>/<repo>#<N>` and give each record it names to
   its consumer (`skills/queue/SKILL.md`, "The records a merge leaves"). Its `issue` line is yours:
   close the issue when its named work landed, or comment why it stays open.
-- Launch a `junior-engineer` for a cause the routing table calls mechanical, and resume the owning
-  `senior-engineer` (or start one) for every other cause, with a brief that links the pull request
-  and states the event. Under opencode, launch a senior with the `subagent` tool (its definition
-  runs either way) and give a child's brief the whole trailer too, since no launcher note supplies
-  it; a junior launched through `script/opencode_junior` takes its trailer from the launcher. A
-  brief that has the agent claim gives it its whole trailer and says to set `NIFE_CLAIM_MODEL` to
-  that trailer's name and address (`'DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>'` under opencode's
-  default, whose row in `script/opencode_junior` gives the whole line;
-  `'Claude Sonnet 5.5 <noreply@anthropic.com>'` for a junior engineer on Sonnet;
-  `'Claude Opus 5.5 <noreply@anthropic.com>'` for a senior engineer on Claude Code).
+- Launch a `junior-engineer` for mechanical causes through `script/opencode_junior start` on
+  DeepSeek V4.1 Flash, run as a background command from a checkout of nifeos/agent_workflow.
+  Use a Sonnet junior in Claude Code only when opencode is not on the machine. Launch a
+  `senior-engineer` (or resume the owning one) for real failures. Each brief links the pull
+  request and states the event. A brief that has the agent claim says to set `NIFE_CLAIM_MODEL`
+  to that agent's own model: `'DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>'` for an opencode
+  junior, `'Claude Sonnet 5.5 <noreply@anthropic.com>'` for a Claude Code junior, and
+  `'Claude Opus 5.5 <noreply@anthropic.com>'` for a senior engineer. Under opencode, launch a
+  senior with the `subagent` tool (its definition runs either way) and give a child's brief the
+  whole trailer too, since no launcher note supplies it; a junior launched through
+  `script/opencode_junior` takes its trailer from the launcher.
+- When a senior ends with `WAITING junior <session> on <target>`, start the junior waiter,
+  `script/opencode_junior wait <session>`, on the junior's host: in the background where your
+  harness wakes you when a background command ends, and otherwise in the foreground of a turn,
+  since opencode wakes nobody. Route its exit as the queue skill says ("The junior waiter"). The
+  waiter reads a state file local to that host, so a waiter on any other host cannot see the junior
+  end.
 - Every agent you launch is your child in the agent ledger (README of nifeos/agent_workflow,
   "Agent IDs"): under Claude Code the rule hook writes its Agent line, naming you as its parent, at
   the top of each Agent call's prompt. Where the hook is not wired, run
@@ -84,6 +92,11 @@ session, since `here` means that session. Act on each line by its route:
 - `maintainer`: report it to the maintainer with its cause, and route it as the maintainer
   says. When the cause is `owner unknown`, you launched the owner in this session and its
   `WAITING` names runs that have all finished, resume it instead.
+
+An owner string `opencode@<this host>/<session>` is an opencode run, a bracketed junior or a
+shepherd. Run `script/opencode_junior wait <session> --timeout 0`: `running` keeps the owner live,
+and an ended run routes by the routing table, which releases its owner and launches the senior the
+waiter's brief calls for. An owner on another host is that host's to check.
 
 Never release an owner line on a listing alone. A parked pull request has its owner released when
 it is parked (`skills/queue/SKILL.md`, "The owner line").
