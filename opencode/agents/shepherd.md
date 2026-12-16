@@ -48,7 +48,7 @@ merge, and a stall reaches the agent who can clear it. You route; you do not fix
   runs either way) and give a child's brief the whole trailer too, since no launcher note supplies
   it; a junior launched through `script/opencode_junior` takes its trailer from the launcher. A
   brief that has the agent claim gives it its whole trailer and says to set `NIFE_CLAIM_MODEL` to
-  that trailer's name and address (`'DeepSeek V4.1 Flash <noreply@deepseek.com>'` under opencode's
+  that trailer's name and address (`'DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>'` under opencode's
   default, whose row in `script/opencode_junior` gives the whole line;
   `'Claude Sonnet 5.5 <noreply@anthropic.com>'` for a junior engineer on Sonnet;
   `'Claude Opus 5.5 <noreply@anthropic.com>'` for a senior engineer on Claude Code).

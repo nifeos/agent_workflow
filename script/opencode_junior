@@ -35,9 +35,13 @@ LINE, `Agent: <junior uuid> · Parent: <parent uuid or none>`, then the owner no
 `owner_note`), then the trailer note, `Launcher note (script/opencode_junior): sign every commit
 with exactly this trailer, as its last line: <trailer>. ...` (see `trailer_note`), whose trailer is
 the row of `TRAILERS` for the model it runs (`--model`, else the default), then a blank line and
-the brief, so the junior knows its ID, its owner string and its trailer. A model with no row is
-refused before anything is minted or run (nifeos/agent_workflow#92: the launcher supplies a
-model's whole trailer, and no model fills in a template). A brief whose first line is already an
+the brief, so the junior knows its ID, its owner string and its trailer. The trailer names the
+snapshot that runs, read from the model id (`DeepSeek V4.1 Flash 1017`), never the floating alias
+(`DeepSeek V4.1 Flash`, which on OpenRouter is a different build; nifeos/agent_workflow#96). A
+model with no row is refused before anything is minted or run (nifeos/agent_workflow#92: the
+launcher supplies a model's whole trailer, and no model fills in a template), and so is a model
+whose id names no snapshot when its row states none: the launcher never writes a trailer it cannot
+pin, and the refusal says to name the snapshot in the row. A brief whose first line is already an
 Agent line is refused: the launcher alone writes it. The title defaults to
 `junior <basename of worktree>`; with a title, opencode calls no title model.
 `--model` is passed only when given; the default is the agent's `model:`
@@ -52,7 +56,8 @@ session '<session>'`, a session that is not `ses_` and 26 letters or digits, sin
 its lock file. Then it runs the same command as `start` with `--session <session>` and the message
 text, and no `--title`. The message opens with the trailer note of the model the continue runs
 (`--model`, else the detached session's recorded model, else the default) and a blank line; a model
-with no row is refused before anything runs.
+with no row, or one whose trailer cannot name the snapshot that runs, is refused before anything
+runs.
 
 Both write opencode's stdout to `<cache>/agent_workflow/opencode/<UTC yyyymmddThhmmssZ>-<pid>.jsonl`
 and its stderr to the same path with `.err` (`<cache>` is `$XDG_CACHE_HOME` or `~/.cache`). Both
@@ -143,8 +148,9 @@ list. Every role is pinned to the default model.
 `check` exits 1 with one line per problem when a generated agent is not what `agent` would write,
 or when `opencode/opencode.json` does not pin the default model to exactly one provider with
 `allow_fallbacks` false, does not set `experimental.subagent_depth` to 2 (a role launched as a
-subagent must be able to launch one), or when `TRAILERS` has no row for a role's model; else it
-prints `opencode_junior: clean`. It needs no network and no opencode.
+subagent must be able to launch one), or when `TRAILERS` has no row for a role's model or the
+default model's row cannot name the snapshot that runs; else it prints `opencode_junior: clean`. It
+needs no network and no opencode.
 
 `start` and `continue` put `--` right before the brief or message, so a text that begins with `--`
 is sent as text, not read as a flag.
@@ -154,14 +160,15 @@ is sent as text, not read as a flag.
 `error` events, `agent` over a fixture source, and `check` on a stale agent and an unpinned
 configuration, `descendants` on a hand-written process table, the commands file, mint, the ledger
 rows and the line that mint and start write and their refusals (with the agent ledger in a scratch
-directory), the trailer table and its notes, the parser's new forms, the outcome and the return
-brief, and three runs against `fake_opencode` (a timeout, a SIGTERM and an orphaned job) that must
-leave no grandchild alive (the SIGTERM run also holds its lock while it runs and lets it go when it
-ends), a foreground start and a foreground continue refused while another run holds the session's
-lock (one of opencode's own mixed-case ids among them), a foreground continue of a malformed id
-refused, and detached runs against `fake_opencode` (done, stopped, a SIGTERM, a dead launcher
-continued, and the refusals), and prints `opencode_junior selftest: <n> cases pass`. No network
-and no real opencode.
+directory), the trailer table (the snapshot read from a model id, a row that names one, a row that
+cannot, and a row that contradicts its id) and its notes, the parser's new forms, the outcome and
+the return brief, and three runs against `fake_opencode` (a timeout, a SIGTERM and an orphaned job)
+that must leave no grandchild alive (the SIGTERM run also holds its lock while it runs and lets it
+go when it ends), a foreground start and a foreground continue refused while another run holds the
+session's lock (one of opencode's own mixed-case ids among them), a foreground continue of a
+malformed id refused, and detached runs against `fake_opencode` (done, stopped, a SIGTERM, a dead
+launcher continued, and the refusals), and prints `opencode_junior selftest: <n> cases pass`. No
+network and no real opencode.
 
 On Linux it also runs `reap_orphans` in process, where it must collect a finished child and leave a
 stand-in for opencode to report its own exit code, and runs `fake_opencode` with a command that
@@ -225,15 +232,29 @@ CONFIG_DIR = os.path.join(ROOT, 'opencode')
 FIXTURES = os.path.join(ROOT, 'script', 'fixtures', 'opencode_junior')
 AGENT_ID_PATH = os.path.join(ROOT, 'script', 'agent_id')
 DEFAULT_MODEL = 'openrouter/deepseek/deepseek-v4.1-flash-1017'
-# The whole Co-Authored-By trailer of each model this launcher runs, keyed by the opencode model
-# it passes (nifeos/agent_workflow#92, ruled 2026-12-14: the launcher supplies the trailer, and
-# no model fills in a template). A model with no row is refused.
+# The models this launcher runs, keyed by the opencode model it passes, and the parts of each
+# model's whole Co-Authored-By trailer (nifeos/agent_workflow#92, ruled 2026-12-14: the launcher
+# supplies the trailer, and no model fills in a template). The trailer names the snapshot that
+# runs, never the floating alias: `DeepSeek V4.1 Flash 1017`, not `DeepSeek V4.1 Flash`, since on
+# OpenRouter the unsuffixed alias is a different build (nifeos/agent_workflow#96). The snapshot is
+# read from the model id at run time; a row states `snapshot` only to override that, or
+# `NO_SNAPSHOT` for a router that names no single build. A model with no row, or a row that names
+# neither a snapshot nor `NO_SNAPSHOT` where the id states none, is refused: the launcher never
+# writes a trailer it cannot pin.
+NO_SNAPSHOT = 'none'
 TRAILERS = {
-    'openrouter/deepseek/deepseek-v4.1-flash-1017':
-        'Co-Authored-By: DeepSeek V4.1 Flash <noreply@deepseek.com>',
-    'openrouter/openrouter/free':
-        'Co-Authored-By: OpenRouter Free Models Router <noreply@openrouter.ai>',
+    'openrouter/deepseek/deepseek-v4.1-flash-1017': {
+        'name': 'DeepSeek V4.1 Flash',
+        'address': 'noreply@deepseek.com',
+    },
+    'openrouter/openrouter/free': {
+        'name': 'OpenRouter Free Models Router',
+        'address': 'noreply@openrouter.ai',
+        'snapshot': NO_SNAPSHOT,
+    },
 }
+# A snapshot token at the end of a model id: a build serial (`1017`) or a date (`20260910`).
+SNAPSHOT_FORM = re.compile(r'[0-9]{4,8}')
 AGENT = 'junior-engineer'
 DEFAULT_TIMEOUT = 7200
 COMMAND_WIDTH = 2000
@@ -324,6 +345,11 @@ def model_problems(models, trailers):
     for model in sorted(set(models)):
         if model not in trailers:
             problems.append(f'opencode_junior: TRAILERS has no row for the model {model}')
+            continue
+        try:
+            trailer(model, trailers)
+        except Failure as err:
+            problems.append(f'opencode_junior: {err}')
     return problems
 
 
@@ -924,12 +950,33 @@ def owner_note(host, agent):
             f'own string only where the brief tells you to take a lane.')
 
 
-def trailer(model):
-    """The whole trailer of `model`, from TRAILERS; Failure when it has no row."""
-    if model not in TRAILERS:
+def snapshot_of(model):
+    """The snapshot token at the end of `model`'s id, else None (`-1017`, `-20260910`)."""
+    tail = model.rsplit('/', 1)[-1].rsplit('-', 1)[-1]
+    return tail if SNAPSHOT_FORM.fullmatch(tail) else None
+
+
+def trailer(model, table=None):
+    """The whole trailer of `model`, naming the snapshot that runs; Failure when it has no row or
+    no snapshot to name. The snapshot is read from the model id unless the row states one, and a
+    row that states a snapshot the id contradicts is refused."""
+    rows = TRAILERS if table is None else table
+    row = rows.get(model)
+    if row is None:
         raise Failure(f'no trailer for model {model!r}; add its row to TRAILERS in '
                       f'script/opencode_junior')
-    return TRAILERS[model]
+    found = snapshot_of(model)
+    stated = row.get('snapshot')
+    if stated and stated != NO_SNAPSHOT and found and stated != found:
+        raise Failure(f'the TRAILERS row for {model!r} states snapshot {stated!r} but its id names '
+                      f'{found!r}; correct the row in script/opencode_junior')
+    snapshot = stated or found
+    if not snapshot:
+        raise Failure(f'the model {model!r} names no snapshot, so its trailer cannot say which '
+                      f'build ran; put the snapshot in its TRAILERS row in script/opencode_junior '
+                      f'(or run a model whose id names one)')
+    name = row['name'] if snapshot == NO_SNAPSHOT else f"{row['name']} {snapshot}"
+    return f'Co-Authored-By: {name} <{row["address"]}>'
 
 
 def trailer_note(line):
@@ -1925,6 +1972,20 @@ def selftest_cases():
         expect('check with the model row',
                f'opencode_junior: TRAILERS has no row for the model {DEFAULT_MODEL}'
                in check_problems(junior_source, junior_target, real_config), False)
+        # A default model whose id names no snapshot and whose row states none fails the check, so
+        # a lane cannot merge an unpinnable trailer (#96). The default's own id carries `1017`, so
+        # its row needs no snapshot key: that is the read-at-run-time path.
+        alien = 'openrouter/deepseek/deepseek-v4.1-flash'
+        unpinned = {alien: {'name': 'DeepSeek V4.1 Flash', 'address': 'noreply@deepseek.com'}}
+        saved = globals()['DEFAULT_MODEL']
+        globals()['DEFAULT_MODEL'] = alien
+        try:
+            expect('check refuses a default model whose id names no snapshot',
+                   any('names no snapshot' in line for line in
+                       check_problems(junior_source, junior_target, real_config,
+                                      trailers=unpinned)), True)
+        finally:
+            globals()['DEFAULT_MODEL'] = saved
 
     for argv, want in ((['start', '/w', 'b', '--parent', 'none'], 'start'), (['agent'], 'agent'),
                        (['continue', '/w', 'ses_1', 'm', '--timeout', '5'], 'continue'),
@@ -2056,15 +2117,37 @@ def selftest_cases():
            "The lane's owner is the one your brief names; use your own string only where the "
            'brief tells you to take a lane.')
     ROUTER_LINE = 'Co-Authored-By: OpenRouter Free Models Router <noreply@openrouter.ai>'
-    DEFAULT_LINE = 'Co-Authored-By: DeepSeek V4.1 Flash <noreply@deepseek.com>'
+    DEFAULT_LINE = 'Co-Authored-By: DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>'
+    expect('the default model id names its snapshot', snapshot_of(DEFAULT_MODEL), '1017')
+    expect('a dated snapshot is read', snapshot_of('openrouter/x/m-20260910'), '20260910')
+    expect('an id with no snapshot', snapshot_of('openrouter/openrouter/free'), None)
     expect('trailer of the default',
            raises(lambda: trailer(DEFAULT_MODEL)) or trailer(DEFAULT_MODEL), DEFAULT_LINE)
+    expect('the default trailer names the snapshot, not the alias',
+           trailer(DEFAULT_MODEL).endswith('DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>'), True)
     expect('trailer of the router',
            raises(lambda: trailer('openrouter/openrouter/free'))
            or trailer('openrouter/openrouter/free'), ROUTER_LINE)
     expect('trailer of an unknown model',
            (raises(lambda: trailer('openrouter/x/unknown')) or '').startswith(
                "no trailer for model 'openrouter/x/unknown'"), True)
+    # A row whose model id names no snapshot and which states none is refused, never given the
+    # bare alias: the launcher writes no trailer it cannot pin (#96).
+    unpinned = {'openrouter/x/flash': {'name': 'X Flash', 'address': 'noreply@x.ai'}}
+    expect('a model with no snapshot is refused',
+           (raises(lambda: trailer('openrouter/x/flash', unpinned)) or '').startswith(
+               "the model 'openrouter/x/flash' names no snapshot"), True)
+    named = {'openrouter/x/flash': {'name': 'X Flash', 'address': 'noreply@x.ai',
+                                    'snapshot': '20260910'}}
+    expect('a row that names the snapshot is taken',
+           raises(lambda: trailer('openrouter/x/flash', named))
+           or trailer('openrouter/x/flash', named),
+           'Co-Authored-By: X Flash 20260910 <noreply@x.ai>')
+    wrong = {'openrouter/x/flash-1017': {'name': 'X Flash', 'address': 'noreply@x.ai',
+                                         'snapshot': '20260910'}}
+    expect('a row that contradicts the id is refused',
+           (raises(lambda: trailer('openrouter/x/flash-1017', wrong)) or '').startswith(
+               "the TRAILERS row for 'openrouter/x/flash-1017' states snapshot '20260910'"), True)
     expect('trailer note', trailer_note('T'),
            'Launcher note (script/opencode_junior): sign every commit with exactly this trailer, '
            'as its last line: T. If your brief names another, stop and report the difference.')

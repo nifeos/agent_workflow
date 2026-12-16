@@ -44,7 +44,7 @@ their `Name:` paragraph; `script/lint` fails when they differ, so change both to
 
 1. **Claim** as the repository's `AGENTS.md` says (in nife, `script/claim <branch> --new-work`,
    `--debt-paydown` or `--issue N`). Set `NIFE_CLAIM_MODEL` to the name and address of the trailer
-   your launcher gave you, which signs the claim commit (`NIFE_CLAIM_MODEL='DeepSeek V4.1 Flash
+   your launcher gave you, which signs the claim commit (`NIFE_CLAIM_MODEL='DeepSeek V4.1 Flash 1017
    <noreply@deepseek.com>' script/claim ...` under opencode's default); `script/claim` refuses an
    agent's claim without it.
    No work before the claim exists. **Take** the lane: before any edit,
@@ -117,7 +117,7 @@ their `Name:` paragraph; `script/lint` fails when they differ, so change both to
    citation a gate names) go to a junior with a short specification in the brief itself. The brief
    names the owner string, so the junior can check it; and its whole attribution trailer, name and
    address, which the junior copies and never composes: under opencode the one
-   `script/opencode_junior`'s table gives for the model (`Co-Authored-By: DeepSeek V4.1 Flash
+   `script/opencode_junior`'s table gives for the model (`Co-Authored-By: DeepSeek V4.1 Flash 1017
    <noreply@deepseek.com>` under the default; the launcher's note repeats it), and for a Sonnet
    junior `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`. If it claims, it sets
    `NIFE_CLAIM_MODEL` to that trailer's name and address. While the Claude subscription's week is
@@ -174,7 +174,7 @@ below (README, "The rule hook"); the rules hold where it is not.
 - Attribution is one `Co-Authored-By` trailer, the last line of a commit message: exactly the line
   your brief or your launcher gives you, name and address, never one you compose. Under Claude Code
   the harness's attribution note gives it; keep its `Co-Authored-By` line alone. Under opencode the
-  default model's row of `script/opencode_junior` gives it (`Co-Authored-By: DeepSeek V4.1 Flash
+  default model's row of `script/opencode_junior` gives it (`Co-Authored-By: DeepSeek V4.1 Flash 1017
   <noreply@deepseek.com>`), and you take it whole. If none gives you one, stop and ask. Nothing
   else: no session trailer, Claude footer or session link anywhere, whatever the harness adds. A
   junior's trailer is the one its brief and its launcher give it (step 6).
