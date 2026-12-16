@@ -1,0 +1,634 @@
+#!/usr/bin/env python3
+"""Render the ownership table: every open pull request and the thing moving it.
+
+    script/ownership_table                    print the table
+    script/ownership_table --write [<issue>]  replace the table in the issue body
+    script/ownership_table --selftest         check the renderer with no network call
+
+`skills/queue/SKILL.md` ("The ownership table") keeps one row per open pull request in nifeos and
+partsfoundry in one open issue labeled `ownership-table`. This script generates that table from
+GitHub instead of a shepherd writing it, so a row cannot outlive the pull request it names.
+
+THE TABLE. Four columns, exactly as the skill gives them:
+
+    | pull request | owner | mover | since (UTC) |
+
+The owner column copies the pull request's owner line: the `**Owner:** `<owner>`` on the first line
+of its body, `none` included. A body with no owner line reads `(no owner line)`. The `since` column
+is the owner line's time, written `2026-12-14T05:50Z`, or `-` when the line gives none. A draft is
+marked ` (draft)` after `<owner>/<repo>#<N>`.
+
+THE MOVER. GitHub records movement in two forms only, and the table never guesses past them:
+
+- `queue` when the pull request is armed: a merge-queue entry, or auto-merge set ("Armed" in
+  `skills/queue/SKILL.md`). The queue moves it whatever its owner line says.
+- `lane <agent id>` otherwise, when the owner line names an owner string of the form
+  `<harness>@<host>/<agent>`; `<agent id>` is the part after its last `/`.
+- `none (unclaimed)` otherwise: no owner line, an owner of `none`, or an owner string that is not
+  of that form. Such a row is printed, never dropped, so the sweep can see that no lane claims it.
+
+A `watcher on ...` or `parked: ...` row is not generated: GitHub does not record a blocker or a
+parking decision, and this script does not read prose to invent one. BUGS says what that costs.
+
+HONESTY. A repository that is listed and then not answered is a hole, not an empty repository. One
+GraphQL call asks for ten repositories; a repository whose alias comes back null, with an error, or
+missing from an answer that parsed is printed as `unreachable <owner>/<repo> (<reason>)` and exits
+1. A repository with more than 100 open pull requests keeps its first 100 rows and prints
+`incomplete <owner>/<repo> (<reason>)`, and exits 1 too. A failed organization listing is
+`unreachable org <org> (<reason>)`. The table is printed only when at least one pull request was
+read; when nothing could be read, the reasons are printed and no table, exit 2. `--write` refuses
+when anything was unread, so a run that cannot see a repository never empties its rows.
+
+WRITE. Without an argument, `--write` takes the one open issue in nifeos/agent_workflow labeled
+`ownership-table` (a count other than one is an error, exit 2). With a number it takes that issue,
+open or closed. It replaces the first table whose header is the four columns above, keeping every
+line before and after it, so the issue's prose survives; when the body holds no such table the
+table is appended. A body that already holds the table byte for byte is left alone. The payload is
+written to a file outside the repository and passed to `gh issue edit --body-file`.
+
+ORDER. Rows sort by `<owner>/<repo>` and then by number, so two runs that read the same state print
+the same table and an issue edit holds only the rows that changed.
+
+EXITS. 0 when every repository was read, 1 when the table was printed but something was unread (or
+`--write` refused for that reason), 2 on bad usage, when no pull request and no repository could be
+read, or when the issue to write cannot be chosen.
+
+THE API CONTRACT. It shares one API budget with every agent and script on the account:
+
+1. It lists the repositories of each organization with `gh repo list <org> --limit 1000 --json
+   nameWithOwner` (two REST calls), and reads their open pull requests with one GraphQL call per
+   ten repositories, `pullRequests(states:OPEN, first:100)`, asking only for `number`, `isDraft`,
+   `body`, `mergeQueueEntry{state}` and `autoMergeRequest{enabledAt}`.
+2. It does not poll and does not loop on a timer: it runs once and exits.
+3. It changes nothing unless `--write` is given.
+
+BUGS. A repository the token cannot see at all is absent from `gh repo list` and is not named; both
+organizations are public, and a private one would be invisible. A page beyond the first 100 open
+pull requests is reported `incomplete` but not paged. An owner line anywhere but the body's first
+line is not read, and an owner string is not checked against this machine's agent ledger: the table
+says what the line says. A blocked or parked pull request whose owner line still names an agent
+reads `lane <agent>`, and one whose owner was released reads `none (unclaimed)`; only the shepherd
+knows which is parked, and the next `--write` replaces a hand-edited row. The table does not say
+whether checks are red, so `lane <agent>` does not promise the lane is alive.
+
+Name: provisional, minted 2026-12-16 (UTC) by lane/86-ownership-table (#86).
+"""
+
+import contextlib
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+ORGS = ('nifeos', 'partsfoundry')
+ISSUE_REPO = 'nifeos/agent_workflow'
+LABEL = 'ownership-table'
+PAGE = 100
+CHUNK = 10
+HEADER = '| pull request | owner | mover | since (UTC) |'
+RULE = '|---|---|---|---|'
+HEADER_CELLS = ('pull request', 'owner', 'mover', 'since (utc)')
+OWNER = re.compile(r'\*\*Owner:\*\*\s*`([^`]*)`')
+SINCE = re.compile(r'\bsince\s+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z)\b')
+OWNER_FORM = re.compile(r'^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+/\S+$')
+FIELDS = ('number isDraft body mergeQueueEntry{state} '
+          'autoMergeRequest{enabledAt}')
+
+
+def one_line(text, limit=200):
+    """`text` as one trimmed line, cut to `limit` characters with `...` when longer."""
+    line = ' '.join(str(text).split())
+    return line if len(line) <= limit else line[:limit] + '...'
+
+
+def parse_owner(body):
+    """`(owner, since)` from the first line of `body`, either None when it gives none.
+
+    The owner line is `skills/queue/SKILL.md`, "The owner line": `**Owner:** `<owner>`` on the
+    body's first line, with `since <2026-12-14T05:50Z>` after it. An empty owner is None.
+    """
+    line = body.split('\n', 1)[0].rstrip('\r')
+    matched = OWNER.search(line)
+    if not matched:
+        return (None, None)
+    owner = matched.group(1).strip() or None
+    since = SINCE.search(line[matched.end():])
+    return (owner, since.group(1) if since else None)
+
+
+def is_owner_string(owner):
+    """Whether `owner` has the owner line's `<harness>@<host>/<agent>` form."""
+    return bool(owner and OWNER_FORM.match(owner))
+
+
+def mover(node, owner):
+    """The mover of `node`, by "THE MOVER": `queue`, `lane <agent id>` or `none (unclaimed)`."""
+    if node.get('mergeQueueEntry') or node.get('autoMergeRequest'):
+        return 'queue'
+    if not is_owner_string(owner):
+        return 'none (unclaimed)'
+    return 'lane ' + owner.rsplit('/', 1)[1]
+
+
+def cell(value):
+    """`value` safe inside a Markdown table cell."""
+    return str(value).replace('|', '\\|')
+
+
+def row(repo, node):
+    """`(repo, number, draft, owner, mover, since)` for one pull request node."""
+    owner, since = parse_owner(node.get('body') or '')
+    if not isinstance(node.get('number'), int):
+        raise ValueError('a pull request node names no number')
+    return (repo, node['number'], bool(node.get('isDraft')), owner, mover(node, owner), since)
+
+
+def render(rows):
+    """The Markdown table for `rows`, sorted by repository and number."""
+    lines = [HEADER, RULE]
+    for repo, number, draft, owner, moving, since in sorted(rows, key=lambda r: (r[0], r[1])):
+        mark = ' (draft)' if draft else ''
+        lines.append('| {}{} | {} | {} | {} |'.format(
+            cell(f'{repo}#{number}'), mark, cell(owner or '(no owner line)'),
+            cell(moving), cell(since or '-')))
+    return '\n'.join(lines)
+
+
+def summarize(rows, unread):
+    """The one-line count the caller prints after the table."""
+    lanes = sum(1 for r in rows if r[4].startswith('lane '))
+    queued = sum(1 for r in rows if r[4] == 'queue')
+    unclaimed = sum(1 for r in rows if r[4] == 'none (unclaimed)')
+    return ('open {}, lane {}, queue {}, unclaimed {}, unread {}'
+            .format(len(rows), lanes, queued, unclaimed, unread))
+
+
+def replace_table(body, table):
+    """`body` with its ownership table replaced by `table`, or `table` appended.
+
+    The table is the first line whose cells are exactly HEADER_CELLS and the run of `|` lines
+    under it. Every other line is kept as it was.
+    """
+    lines = body.split('\n')
+    for index, line in enumerate(lines):
+        cells = tuple(part.strip().lower() for part in line.strip().strip('|').split('|'))
+        if cells == HEADER_CELLS:
+            end = index + 1
+            while end < len(lines) and lines[end].lstrip().startswith('|'):
+                end += 1
+            return '\n'.join(lines[:index] + table.split('\n') + lines[end:])
+    return body.rstrip('\n') + '\n\n' + table + '\n'
+
+
+def query_for(count):
+    """The GraphQL query for `count` repositories, one alias each."""
+    parts = []
+    for i in range(count):
+        parts.append(
+            'r{0}: repository(owner:$o{0},name:$n{0}){{nameWithOwner '
+            'pullRequests(states:OPEN,first:{1}){{pageInfo{{hasNextPage}} '
+            'nodes{{{2}}}}}}}'.format(i, PAGE, FIELDS))
+    variables = ','.join('$o{0}:String!,$n{0}:String!'.format(i) for i in range(count))
+    return 'query(' + variables + '){' + ' '.join(parts) + '}'
+
+
+def gh(argv):
+    """`(returncode, stdout, stderr)` from `gh argv`; a missing gh is exit 127 with its message."""
+    try:
+        run = subprocess.run(['gh'] + argv, capture_output=True, text=True)
+    except OSError as error:
+        return 127, '', str(error)
+    return run.returncode, run.stdout, run.stderr
+
+
+def list_org_repos(org):
+    """The `<owner>/<repo>` names `gh repo list` gives for `org`.
+
+    Raises LookupError with one line when gh fails or answers something unparseable.
+    """
+    code, out, err = gh(['repo', 'list', org, '--limit', '1000', '--json', 'nameWithOwner'])
+    if code != 0:
+        raise LookupError(one_line(err) or 'gh repo list exited {}'.format(code))
+    try:
+        names = [item['nameWithOwner'] for item in json.loads(out)]
+    except (ValueError, KeyError, TypeError):
+        raise LookupError('unparseable answer from gh repo list')
+    if not all(isinstance(name, str) and '/' in name for name in names):
+        raise LookupError('unparseable answer from gh repo list')
+    return names
+
+
+def fetch_chunk(repos):
+    """`(prs, problems)` from one GraphQL call for `repos`, keyed by `<owner>/<repo>`.
+
+    `prs` maps a repository to its first PAGE open pull requests; a repository absent from it was
+    not answered. `problems` maps a repository to why it was cut short (a null or missing alias,
+    a GraphQL error, a failed call, or a page with more to read).
+    """
+    pairs = [repo.split('/', 1) for repo in repos]
+    command = ['api', 'graphql', '-f', 'query=' + query_for(len(pairs))]
+    for i, (owner, name) in enumerate(pairs):
+        command += ['-f', 'o{}={}'.format(i, owner), '-f', 'n{}={}'.format(i, name)]
+    code, out, err = gh(command)
+    if code != 0:
+        reason = one_line(err) or 'gh api graphql exited {}'.format(code)
+        return {}, {repo: reason for repo in repos}
+    try:
+        payload = json.loads(out)
+    except ValueError:
+        return {}, {repo: 'unparseable answer from gh' for repo in repos}
+    data = payload.get('data') or {}
+    by_alias = {}
+    for problem in payload.get('errors') or []:
+        path = problem.get('path') or []
+        if path:
+            by_alias.setdefault(path[0], problem.get('message') or 'GraphQL error')
+    prs, problems = {}, {}
+    for i, repo in enumerate(repos):
+        alias = 'r{}'.format(i)
+        node = data.get(alias)
+        if not isinstance(node, dict):
+            problems[repo] = one_line(by_alias.get(alias) or 'no answer')
+            continue
+        connection = node.get('pullRequests')
+        if not isinstance(connection, dict) or not isinstance(connection.get('nodes'), list):
+            problems[repo] = 'no pullRequests in the answer'
+            continue
+        prs[repo] = connection['nodes']
+        if (connection.get('pageInfo') or {}).get('hasNextPage'):
+            problems[repo] = ('more than {} open pull requests; the rest are not read'
+                              .format(PAGE))
+    return prs, problems
+
+
+def gather(repos, fetch):
+    """`(rows, problems)` over `repos`, one chunk at a time through `fetch`."""
+    rows, problems = [], []
+    for start in range(0, len(repos), CHUNK):
+        wanted = repos[start:start + CHUNK]
+        try:
+            prs, cut = fetch(wanted)
+        except Exception as error:  # a broken injected or live fetcher is a hole, never a zero
+            prs, cut = {}, {repo: one_line(error) for repo in wanted}
+        for repo in wanted:
+            nodes = prs.get(repo)
+            if nodes is None:
+                problems.append('unreachable {} ({})'.format(
+                    repo, one_line(cut.get(repo) or 'no answer')))
+                continue
+            try:
+                found = [row(repo, node) for node in nodes]
+            except (KeyError, TypeError, ValueError) as error:
+                problems.append('unreachable {} (malformed answer: {})'.format(
+                    repo, one_line(error)))
+                continue
+            rows.extend(found)
+            if repo in cut:
+                problems.append('incomplete {} ({})'.format(repo, one_line(cut[repo])))
+    return rows, problems
+
+
+def list_issues():
+    """The open issues in ISSUE_REPO labeled LABEL, as `[{number, body}]`."""
+    code, out, err = gh(['issue', 'list', '-R', ISSUE_REPO, '--label', LABEL, '--state', 'open',
+                         '--limit', '20', '--json', 'number,body'])
+    if code != 0:
+        raise LookupError(one_line(err) or 'gh issue list exited {}'.format(code))
+    try:
+        found = json.loads(out)
+    except ValueError:
+        raise LookupError('unparseable answer from gh issue list')
+    if not isinstance(found, list):
+        raise LookupError('unparseable answer from gh issue list')
+    return found
+
+
+def view_issue(number):
+    """The issue `number` in ISSUE_REPO, as `{number, body}`."""
+    code, out, err = gh(['issue', 'view', str(number), '-R', ISSUE_REPO, '--json', 'number,body'])
+    if code != 0:
+        raise LookupError(one_line(err) or 'gh issue view exited {}'.format(code))
+    try:
+        return json.loads(out)
+    except ValueError:
+        raise LookupError('unparseable answer from gh issue view')
+
+
+def edit_issue(number, body):
+    """Replace the body of issue `number` in ISSUE_REPO, through a file outside the tree."""
+    handle = tempfile.NamedTemporaryFile('w', delete=False, suffix='.md', encoding='utf-8')
+    try:
+        with handle:
+            handle.write(body)
+        code, out, err = gh(['issue', 'edit', str(number), '-R', ISSUE_REPO,
+                             '--body-file', handle.name])
+    finally:
+        try:
+            os.unlink(handle.name)
+        except OSError:
+            pass
+    if code != 0:
+        raise LookupError(one_line(err) or 'gh issue edit exited {}'.format(code))
+
+
+def choose_issue(number):
+    """`(number, body)` of the issue to write, by "WRITE"."""
+    if number is not None:
+        found = view_issue(number)
+        return int(found['number']), found.get('body') or ''
+    found = list_issues()
+    if len(found) != 1:
+        raise LookupError(
+            'expected one open issue labeled {}, found {}; name one with --write <issue>'
+            .format(LABEL, len(found)))
+    return int(found[0]['number']), found[0].get('body') or ''
+
+
+def read_table():
+    """`(table, rows, problems)`: the table, its rows, and everything not read."""
+    repos, problems = [], []
+    for org in ORGS:
+        try:
+            names = list_org_repos(org)
+        except LookupError as error:
+            problems.append('unreachable org {} ({})'.format(org, one_line(error)))
+            continue
+        if not names:
+            problems.append('unreachable org {} (no repositories returned)'.format(org))
+            continue
+        repos.extend(names)
+    repos = sorted(set(repos))
+    rows, unread = gather(repos, fetch_chunk)
+    return render(rows), rows, problems + unread
+
+
+def usage():
+    print('usage: script/ownership_table [--write [<issue>]] | --selftest', file=sys.stderr)
+    return 2
+
+
+def main(argv):
+    args = argv[1:]
+    if args == ['--selftest']:
+        return selftest()
+    write, number = False, None
+    index = 0
+    while index < len(args):
+        if args[index] == '--write':
+            write = True
+            if index + 1 < len(args) and not args[index + 1].startswith('-'):
+                if not args[index + 1].isdigit():
+                    return usage()
+                number = int(args[index + 1])
+                index += 1
+        else:
+            return usage()
+        index += 1
+    try:
+        table, rows, problems = read_table()
+    except LookupError as error:
+        print('ownership_table: {}'.format(one_line(error)), file=sys.stderr)
+        return 2
+    summary = summarize(rows, len(problems))
+    if not rows and problems:
+        for problem in problems:
+            print(problem)
+        print('ownership_table: no pull request could be read, so no table', file=sys.stderr)
+        return 2
+    if not write:
+        print(table)
+        if problems:
+            print()
+            for problem in problems:
+                print(problem)
+        print()
+        print('ownership_table: ' + summary)
+        return 1 if problems else 0
+    if problems:
+        print('ownership_table: refusing to write, {} unread:'.format(len(problems)),
+              file=sys.stderr)
+        for problem in problems:
+            print('  ' + problem, file=sys.stderr)
+        return 1
+    try:
+        target, body = choose_issue(number)
+        new_body = replace_table(body, table)
+        if new_body != body:
+            edit_issue(target, new_body)
+        else:
+            print('ownership_table: {}{} is current ({} rows, {})'.format(
+                ISSUE_REPO, '#' + str(target), len(rows), summary))
+            return 0
+    except LookupError as error:
+        print('ownership_table: {}'.format(one_line(error)), file=sys.stderr)
+        return 2
+    print('ownership_table: wrote {} rows to {}{} ({})'.format(
+        len(rows), ISSUE_REPO, '#' + str(target), summary))
+    return 0
+
+
+def selftest():
+    """Check the parser, the mover rules, honest degradation, render, write and exits; 0 or 1.
+
+    Every case runs even when an earlier one fails, and a failure names its case and label. No
+    case makes a network call: the functions that run `gh` are replaced for the run and restored.
+    """
+    global list_org_repos, fetch_chunk, list_issues, view_issue, edit_issue
+
+    checks = []
+
+    def check(case, label, got, want):
+        checks.append((case, label, got, want))
+
+    def pr(number, draft=False, owner='claude-code@anvil/a1',
+           since='2026-12-14T05:50Z', queue=None, auto=None):
+        line = ('**Lane:** `lane/x` · **Owner:** `{}` since {}\n'.format(owner, since)
+                if owner is not None else 'Closes #1\n')
+        return {'number': number, 'isDraft': draft, 'body': line,
+                'mergeQueueEntry': {'state': 'QUEUED'} if queue else None,
+                'autoMergeRequest': {'enabledAt': '2026-12-15T22:38:20Z'} if auto else None}
+
+    check(1, 'an owner line', parse_owner(
+        '**Lane:** `x` · **Owner:** `claude-code@anvil/a1` since 2026-12-14T05:50Z\n'),
+        ('claude-code@anvil/a1', '2026-12-14T05:50Z'))
+    check(1, 'owner none keeps its time', parse_owner(
+        '**Lane:** `x` · **Owner:** `none` since 2026-12-14T01:00Z\n'),
+        ('none', '2026-12-14T01:00Z'))
+    check(1, 'no owner line', parse_owner(
+        'Closes #1\n\n**Owner:** `x` since 2026-12-14T01:00Z\n'), (None, None))
+    check(1, 'a line without since', parse_owner('**Owner:** `opencode@anvil/ses_1`\n'),
+          ('opencode@anvil/ses_1', None))
+    check(1, 'an empty owner', parse_owner('**Owner:** `` since 2026-12-14T01:00Z\n'),
+          (None, '2026-12-14T01:00Z'))
+
+    check(2, 'a merge-queue entry moves it', mover(pr(1, queue=True), 'none'), 'queue')
+    check(2, 'auto-merge moves it', mover(pr(1, auto=True), 'claude-code@anvil/a1'), 'queue')
+    check(2, 'a lane is the owner string after its last slash',
+          mover(pr(1), 'claude-code@anvil/01a2722a-ef83'), 'lane 01a2722a-ef83')
+    check(2, 'owner none is unclaimed', mover(pr(1), 'none'), 'none (unclaimed)')
+    check(2, 'a missing owner is unclaimed', mover(pr(1), None), 'none (unclaimed)')
+    check(2, 'an owner string with no slash is unclaimed',
+          mover(pr(1), 'hermes@anvil'), 'none (unclaimed)')
+    check(2, 'auto-merge wins over an unclaimed owner',
+          mover(pr(1, auto=True), 'none'), 'queue')
+
+    a = pr(12, owner='claude-code@anvil/a2')
+    b = pr(3, draft=True, owner='none', since='2026-12-14T01:00Z')
+    c = pr(9, owner=None)
+    table = render([row('nifeos/b', b), row('nifeos/a', a), row('nifeos/a', c)])
+    check(3, 'rows sort by repository and number, drafts marked, no owner named', table,
+          '| pull request | owner | mover | since (UTC) |\n'
+          '|---|---|---|---|\n'
+          '| nifeos/a#9 | (no owner line) | none (unclaimed) | - |\n'
+          '| nifeos/a#12 | claude-code@anvil/a2 | lane a2 | 2026-12-14T05:50Z |\n'
+          '| nifeos/b#3 (draft) | none | none (unclaimed) | 2026-12-14T01:00Z |')
+    check(3, 'counts', summarize(
+        [row('nifeos/a', a), row('nifeos/a', b), row('nifeos/a', c)], 2),
+        'open 3, lane 1, queue 0, unclaimed 2, unread 2')
+
+    def fake_fetch(wanted):
+        return ({'nifeos/a': [], 'nifeos/b': [pr(1), pr(2, owner='none')],
+                 'nifeos/d': [pr(3)]},
+                {'nifeos/d': 'more than 100 open pull requests; the rest are not read'})
+    rows, problems = gather(['nifeos/a', 'nifeos/b', 'nifeos/c', 'nifeos/d'], fake_fetch)
+    check(4, 'a repository missing from the answer is unreachable, never zero rows; an '
+             'unclaimed row is kept',
+          (len(rows), [r[4] for r in rows], problems),
+          (3, ['lane a1', 'none (unclaimed)', 'lane a1'],
+           ['unreachable nifeos/c (no answer)',
+            'incomplete nifeos/d (more than 100 open pull requests; '
+            'the rest are not read)']))
+    check(4, 'an excepting fetcher is a hole', gather(
+        ['nifeos/a'], lambda wanted: (_ for _ in ()).throw(RuntimeError('boom')))[1],
+        ['unreachable nifeos/a (boom)'])
+
+    body = ('# Table\n\nIntro.\n\n| pull request | owner | mover | since (UTC) |\n'
+            '|---|---|---|---|\n| old#1 | old | old | old |\n\nAfter.\n')
+    replaced = replace_table(body, table)
+    check(5, 'a write keeps the prose around the table',
+          (replaced.startswith('# Table\n\nIntro.\n\n| pull request'),
+           replaced.endswith('\n\nAfter.\n'), 'old#1' in replaced), (True, True, False))
+    check(5, 'a body with no table gets one at the end',
+          replace_table('# Table\n\nIntro.\n', 'TABLE'), '# Table\n\nIntro.\n\nTABLE\n')
+
+    complete = {'nifeos/a': [pr(1, owner='claude-code@anvil/a1'),
+                             pr(2, queue=True, owner='none')]}
+
+    def complete_fetch(wanted):
+        return {repo: complete.get(repo, []) for repo in wanted}, {}
+
+    saved = (list_org_repos, fetch_chunk, list_issues, view_issue, edit_issue)
+    try:
+        list_org_repos = lambda org: (['nifeos/a'] if org == 'nifeos'
+                                      else ['partsfoundry/z'])
+        fetch_chunk = complete_fetch
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main(['ownership_table'])
+        lines = out.getvalue().splitlines()
+        check(6, 'a complete read prints the table and exits 0',
+              (code, lines[0], lines[-1]),
+              (0, HEADER,
+               'ownership_table: open 2, lane 1, queue 1, unclaimed 0, unread 0'))
+
+        def broken_org(org):
+            if org == 'partsfoundry':
+                raise LookupError('403')
+            return ['nifeos/a']
+        list_org_repos = broken_org
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main(['ownership_table'])
+        check(6, 'an organization that cannot be listed is named, not empty',
+              (code, 'unreachable org partsfoundry (403)' in out.getvalue()),
+              (1, True))
+
+        list_org_repos = lambda org: (['nifeos/a', 'nifeos/b'] if org == 'nifeos'
+                                      else ['partsfoundry/z'])
+
+        def partial_fetch(wanted):
+            return {'nifeos/a': [pr(1)], 'partsfoundry/z': []}, {}
+        fetch_chunk = partial_fetch
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main(['ownership_table'])
+        check(7, 'an unread repository prints a line and exits 1',
+              (code, 'unreachable nifeos/b (no answer)' in out.getvalue(),
+               'ownership_table: open 1, lane 1, queue 0, unclaimed 0, unread 1'
+               in out.getvalue()),
+              (1, True, True))
+
+        fetch_chunk = lambda wanted: ({}, {})
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(['ownership_table'])
+        check(8, 'nothing readable prints no table and exits 2',
+              (code, '| pull request |' in out.getvalue(),
+               'unreachable nifeos/a (no answer)' in out.getvalue(),
+               'no pull request could be read' in err.getvalue()), (2, False, True, True))
+
+        edited = []
+
+        def fake_edit(number, text):
+            edited.append((number, text))
+        edit_issue = fake_edit
+        list_issues = lambda: [{'number': 86, 'body': body}]
+        fetch_chunk = complete_fetch
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main(['ownership_table', '--write'])
+        check(9, 'a complete write replaces the table and keeps the prose',
+              (code, len(edited), edited[0][0] if edited else None,
+               'old#1' in edited[0][1] if edited else True,
+               edited[0][1].startswith('# Table') if edited else False), (0, 1, 86, False, True))
+
+        edited.clear()
+
+        def fake_view(number):
+            return {'number': number, 'body': body}
+        view_issue = fake_view
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main(['ownership_table', '--write', '7'])
+        check(10, '--write <issue> takes that issue',
+              (code, edited[0][0] if edited else None), (0, 7))
+
+        edited.clear()
+        fetch_chunk = partial_fetch
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            code = main(['ownership_table', '--write'])
+        check(11, 'a write with an unread repository refuses and changes nothing',
+              (code, edited == [], 'refusing to write' in err.getvalue()), (1, True, True))
+
+        fetch_chunk = complete_fetch
+        list_issues = lambda: [{'number': 1, 'body': body}, {'number': 2, 'body': body}]
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            code = main(['ownership_table', '--write'])
+        check(12, 'two ownership-table issues refuse the choice', (code, edited), (2, []))
+
+        for argv in (['ownership_table', '--bogus'], ['ownership_table', '--write', 'x']):
+            with contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                code = main(argv)
+            check(13, ' '.join(argv[1:]), code, 2)
+    finally:
+        (list_org_repos, fetch_chunk, list_issues, view_issue, edit_issue) = saved
+
+    bad = 0
+    for case, label, got, want in checks:
+        if got != want:
+            print('ownership_table selftest: case {} ({}): got {!r}, want {!r}'.format(
+                case, label, got, want), file=sys.stderr)
+            bad += 1
+    if bad:
+        return 1
+    print('ownership_table selftest: {} cases pass'.format(len(checks)))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))
