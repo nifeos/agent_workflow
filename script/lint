@@ -10,7 +10,8 @@ An agent definition is `agents/<name>.md`; a skill is `skills/<name>/SKILL.md`. 
   (a `>-` block and a `- item` list are the only nested forms);
 - `name` equals the file name (`agents/<name>.md`) or the directory name (`skills/<name>/`);
 - an agent sets `model`;
-- `description` is set and not empty.
+- `description` is set and not empty;
+- an agent's `tools`, when set, is a `, `-separated list of known tool names, none twice.
 
 `agents/lane.md` and `agents/senior-engineer.md` are one definition under two launch names, so
 they must agree apart from the frontmatter `name:` line and the paragraph opening `Name:`, which
@@ -98,6 +99,10 @@ def check_prose(path, text):
     return problems
 
 
+TOOL_NAMES = ("Agent", "Bash", "Edit", "Glob", "Grep", "Monitor", "NotebookEdit", "Read",
+              "SendMessage", "Skill", "TaskStop", "ToolSearch", "WebFetch", "WebSearch", "Write")
+
+
 def check_definition(path, text, kind, expected):
     fm = frontmatter(text)
     if fm is None:
@@ -109,6 +114,15 @@ def check_definition(path, text, kind, expected):
         problems.append(f"{path}: frontmatter description is missing or empty")
     if kind == "agent" and not fm.get("model"):
         problems.append(f"{path}: an agent must set model")
+    tools = fm.get("tools")
+    if kind == "agent" and tools:
+        names = tools.split(", ") if isinstance(tools, str) else []
+        for name in names:
+            if name not in TOOL_NAMES:
+                problems.append(f"{path}: unknown tool {name!r} in tools; known tool names are "
+                                f"{', '.join(TOOL_NAMES)}")
+        for name in sorted({n for n in names if names.count(n) > 1}):
+            problems.append(f"{path}: tool {name!r} is listed twice in tools")
     return problems
 
 
@@ -198,6 +212,17 @@ def selftest():
         ("a skill needs no model", check_definition("skills/q/SKILL.md", good.replace(
             "name: shepherd", "name: q").replace("model: sonnet\n", ""), "skill", "q"), 0),
         ("no frontmatter", check_definition("agents/a.md", "text\n", "agent", "a"), 1),
+        ("tools may be set", check_definition("agents/shepherd.md", good.replace(
+            "model: sonnet\n", "model: sonnet\ntools: Bash, Read, Agent\n"), "agent", "shepherd"), 0),
+        ("an unknown tool fails", check_definition("agents/shepherd.md", good.replace(
+            "model: sonnet\n", "model: sonnet\ntools: Bash, Bogus\n"), "agent", "shepherd"), 1),
+        ("a repeated tool fails", check_definition("agents/shepherd.md", good.replace(
+            "model: sonnet\n", "model: sonnet\ntools: Bash, Bash\n"), "agent", "shepherd"), 1),
+        ("a tools list without `, ` fails", check_definition("agents/shepherd.md", good.replace(
+            "model: sonnet\n", "model: sonnet\ntools: Bash,Read\n"), "agent", "shepherd"), 1),
+        ("a skill's tools are not checked", check_definition(
+            "skills/q/SKILL.md", good.replace("name: shepherd", "name: q").replace(
+                "model: sonnet\n", "tools: Bash, Bogus\n"), "skill", "q"), 0),
         ("a possessive passes", check_prose("a.md", "The lane's branch and its head.\n"), 0),
         ("don't fails", check_prose("a.md", "Do not, and don't.\n"), 1),
         ("it's fails", check_prose("a.md", "It's here.\n"), 1),
