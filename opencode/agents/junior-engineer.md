@@ -4,7 +4,7 @@ description: >-
   gates, pushes and reports, and stops rather than designs. A senior engineer launches it, or the
   maintainer or the shepherd for mechanical work with the specification in the brief.
 mode: all
-model: openrouter/deepseek/deepseek-v4.1-flash-1017
+model: openrouter/deepseek/deepseek-v4.1-flash-1214
 permissions:
   - { action: "*", resource: "*", effect: deny }
   - { action: read, resource: "*", effect: allow }
@@ -46,7 +46,7 @@ worktree and a branch. Carry out that specification exactly, there, and report.
 - Make no claim of your own; you work inside the senior engineer's. The one exception is a
   mechanical brief that opens new work, such as a pin bump: claim exactly as that brief says, with
   `NIFE_CLAIM_MODEL` set to the name and address of the trailer your brief or your launcher gives
-  you (e.g. `'DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>'`), which `script/claim` requires of an
+  you (e.g. `'DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>'`), which `script/claim` requires of an
   agent.
 - Work only in the named worktree, with absolute paths. Check `git branch --show-current` first.
 - Make the changes the specification names, and only those, with every name as it gives it.

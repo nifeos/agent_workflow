@@ -8,8 +8,8 @@ it loads. Procedures shared between roles live in `../skills/`; rules live in
 |---|---|---|---|---|
 | `senior-engineer` | opus, or sonnet in the senior-model trial | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | runs a lane: claims, specifies, gets a risky specification and final head reviewed, splits large work, hands off, reviews, records the lane | nife's lane skills |
 | `lane` | opus, or sonnet in the senior-model trial | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | the same definition under its older launch name | nife's lane skills |
-| `junior-engineer` | DeepSeek V4.1 Flash under opencode, or sonnet | Bash, Read, Edit, Write | carries out a specification exactly | nife's lane skills |
-| `research-gatherer` | DeepSeek V4.1 Flash under opencode, or sonnet | Read, Glob, Grep, ToolSearch, WebFetch, WebSearch | gathers research and reports every finding with a citation; read-only, so no edit, commit or push | nothing; launched with `--agent` |
+| `junior-engineer` | DeepSeek V4.1 Flash 1214 under opencode, or sonnet | Bash, Read, Edit, Write | carries out a specification exactly | nife's lane skills |
+| `research-gatherer` | DeepSeek V4.1 Flash 1214 under opencode, or sonnet | Read, Glob, Grep, ToolSearch, WebFetch, WebSearch | gathers research and reports every finding with a citation; read-only, so no edit, commit or push | nothing; launched with `--agent` |
 | `shepherd` | sonnet | Bash, Read, Write, Agent, SendMessage, ToolSearch | carries every open pull request to merge | `queue` |
 | `technical-writer` | opus | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | record and repository prose, drafts of upstream text | `writing` |
 | `pull-request-reviewer` | opus | Bash, Read, Write, ToolSearch, WebFetch, WebSearch | reviews one pull request, read-only, and posts one comment review; with `plan`, a lane's specification and its size before handoff; also a risky lane's final head before arming | `writing` |
@@ -27,34 +27,40 @@ one, and its definition is generated from `research-gatherer.md`.
 ## Model routing
 
 `script/opencode_junior` holds the routing table, `ROUTES`, and writes each route into the
-generated definition of its role (#42). Flash is the workhorse, and Opus brackets a senior lane.
+generated definition of its role (#42). Every role runs on DeepSeek V4.1 Flash 1214, junior and
+senior alike: the architect's instruction of 2026-12-16 (UTC) sends everything going to Opus to
+DeepSeek V4.1 Flash 1214, and the junior engineer everywhere uses DeepSeek V4.1 Flash 1214,
+because opencode is billed per token through OpenRouter and the Claude scales cost too much. #42
+first routed the senior roles to Claude Opus 5.5 and the junior roles to DeepSeek V4.1 Flash 1017;
+the Claude Code definitions keep their own models.
 
 | role | opencode model | what it does |
 |---|---|---|
-| `junior-engineer` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | implementation, gates, CI fixes, conflict merges, pin bumps, mechanical sweeps |
-| `research-gatherer` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | research gathering: citing reports, read-only |
-| `shepherd` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | the routing of open pull requests |
-| `senior-engineer` | `openrouter/anthropic/claude-opus-5.5` | design, specification, judging finished work |
-| `lane` | `openrouter/anthropic/claude-opus-5.5` | the same definition under its older launch name |
-| `technical-writer` | `openrouter/anthropic/claude-opus-5.5` | prose that carries a decision |
-| `pull-request-reviewer` | `openrouter/anthropic/claude-opus-5.5` | plan and code review |
+| `junior-engineer` | `openrouter/deepseek/deepseek-v4.1-flash-1214` | implementation, gates, CI fixes, conflict merges, pin bumps, mechanical sweeps |
+| `research-gatherer` | `openrouter/deepseek/deepseek-v4.1-flash-1214` | research gathering: citing reports, read-only |
+| `shepherd` | `openrouter/deepseek/deepseek-v4.1-flash-1214` | the routing of open pull requests |
+| `senior-engineer` | `openrouter/deepseek/deepseek-v4.1-flash-1214` | design, specification, judging finished work |
+| `lane` | `openrouter/deepseek/deepseek-v4.1-flash-1214` | the same definition under its older launch name |
+| `technical-writer` | `openrouter/deepseek/deepseek-v4.1-flash-1214` | prose that carries a decision |
+| `pull-request-reviewer` | `openrouter/deepseek/deepseek-v4.1-flash-1214` | plan and code review |
 
-A senior lane is bracketed: an Opus senior writes the specification, a Flash junior carries it
-out, and a fresh Opus senior judges the result and arms. `agents/senior-engineer.md` ("The
-bracket") states the model of each of those three phases, and `script/opencode_junior check` fails
-when that table and `ROUTES` disagree. A role with no row in `ROUTES`, a route to a model with no
+A senior lane is bracketed: a senior writes the specification, a junior carries it out, and a
+fresh senior judges the result and arms. All three phases run on DeepSeek V4.1 Flash 1214.
+`agents/senior-engineer.md` ("The bracket") states the model of each of those three phases, and
+`script/opencode_junior check` fails when that table and `ROUTES` disagree. A role with no row in `ROUTES`, a route to a model with no
 `TRAILERS` row, or a route `opencode/opencode.json` does not pin is a refusal:
 `script/opencode_junior agent` and `check` exit 1, and the launcher never substitutes another model.
 
 ## Quota mode
 
-When the Claude subscription's week is exhausted, every role runs under opencode. The generated
-definitions in `opencode/agents/` take their model from `ROUTES`, and `script/opencode_junior agent`
-rewrites them from the sources here; `script/opencode_junior check`, which `script/lint` runs, fails
-when one is stale or its route is missing. `opencode/opencode.json` pins each routed model to one
-provider and sets `experimental.subagent_depth` to 2, so a role that runs as a subagent can launch
-one: the shepherd starts a senior engineer, and that senior starts a `pull-request-reviewer`. The
-`model:` line in each source is the model the role takes in Claude Code.
+When the Claude subscription's week is exhausted, every role runs under opencode, all on DeepSeek
+V4.1 Flash 1214, the junior included. The generated definitions in `opencode/agents/` take their
+model from `ROUTES`, and `script/opencode_junior agent` rewrites them from the sources here;
+`script/opencode_junior check`, which `script/lint` runs, fails when one is stale or its route is
+missing. `opencode/opencode.json` pins the routed model to one provider and sets
+`experimental.subagent_depth` to 2, so a role that runs as a subagent can launch one: the shepherd
+starts a senior engineer, and that senior starts a `pull-request-reviewer`. The `model:` line in
+each source is the model the role takes in Claude Code.
 
 `pull-request-reviewer` runs read-only under opencode: its generated definition denies `edit`, so
 it writes its review file and its scratch files with a shell command. `research-gatherer` is
@@ -69,10 +75,11 @@ machine's global opencode configuration stays as it is. A role starts its childr
 `subagent` tool, and a senior starts a junior through `script/opencode_junior`, which supplies the
 owner ledger, the brief notes and the timeout.
 
-In the senior-model trial (#60), whoever launches a new lane picks its senior's model with
-`script/senior_model <agent-uuid> <kind>`; excluded lanes stay on opus, and the documentation at
-the top of the script lists them. A bug found in merged code is filed and traced as
-`skills/escaped-defects/SKILL.md` says, whoever finds it.
+In the senior-model trial (#60), whoever launches a new Claude Code lane picks its senior's model
+with `script/senior_model <agent-uuid> <kind>`; excluded lanes stay on opus, and the documentation
+at the top of the script lists them. Under opencode every senior runs on DeepSeek V4.1 Flash 1214,
+outside the trial. A bug found in merged code is filed and traced as `skills/escaped-defects/SKILL.md`
+says, whoever finds it.
 
 `stranger` is never launched as a subagent. A subagent inherits the session's instructions, memory
 and checkouts, and a stranger that knows them is not one. `script/stranger_run <owner>/<repo> --out

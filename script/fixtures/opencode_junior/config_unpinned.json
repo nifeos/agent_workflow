@@ -3,17 +3,7 @@
   "providers": {
     "openrouter": {
       "models": {
-        "deepseek/deepseek-v4.1-flash-1017": {},
-        "anthropic/claude-opus-5.5": {
-          "body": {
-            "provider": {
-              "order": [
-                "anthropic"
-              ],
-              "allow_fallbacks": false
-            }
-          }
-        }
+        "deepseek/deepseek-v4.1-flash-1214": {}
       }
     }
   },
