@@ -439,9 +439,9 @@ def selftest():
           kinds(verdict(spec_advances, base=two_open)), [('advances', block_path)])
 
     # Case 10: a pull request with no specification section is read whole.
+    whole = 'Closes #647. The block at ' + block_path + ' sets BUILT.'
     check('a body with no specification section is read whole',
-          kinds(verdict('Closes #647. The block at ' + block_path + ' sets BUILT.')),
-          [('refused', block_path)])
+          kinds(verdict(specification(whole))), [('refused', block_path)])
 
     # Case 11: the delivery citation may be prose.
     check('a delivery citation in prose counts',
