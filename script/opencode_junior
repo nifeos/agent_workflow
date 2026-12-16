@@ -165,7 +165,8 @@ row there is refused, never given another role's model.
 `shepherd` for implementation, gates, CI fixes, conflict merges, pin bumps, mechanical sweeps,
 research gathering and routing, and `senior-engineer`, `lane`, `technical-writer` and
 `pull-request-reviewer` for design, specification, prose that carries a decision, plan and code
-review, and judging finished work. A senior lane is still bracketed: a senior writes the
+review, and judging finished work, and `organization-steward` for the partsfoundry organization
+steward. A senior lane is still bracketed: a senior writes the
 specification, a junior carries it out, and a fresh senior judges the result, all on DeepSeek V4.1
 Flash 1214. #42 first routed the senior roles to Claude Opus 5.5 and the junior roles to DeepSeek
 V4.1 Flash 1017; the architect instructed on 2026-12-16 (UTC) that everything going to Opus goes to
@@ -179,6 +180,11 @@ and the web and reports each finding with a citation, and it holds no `edit` and
 writes no file, commits nothing and pushes nothing. A senior engineer or the technical writer runs
 it with `start ... --agent research-gatherer`, so research no longer waits on a Claude model. Its
 definition is `agents/research-gatherer.md`, and its name there is provisional.
+
+`organization-steward` is launched as a primary role with `--agent organization-steward`. It
+works in the private `partsfoundry/org-policy` checkout, reads the policy before acting, and uses
+the read-only steward app through that repository's `script/steward` wrapper. It changes nothing
+while the policy is read-only.
 
 `check` exits 1 with one line per problem when a generated agent is not what `agent` would write,
 when `ROUTES` has no model for a role or names an unknown role, when `opencode/opencode.json` does
@@ -326,6 +332,7 @@ ROLES = {
     'shepherd': {'mode': 'all', 'extra': ('subagent',)},
     'technical-writer': {'mode': 'all', 'extra': ('subagent',)},
     'pull-request-reviewer': {'mode': 'subagent', 'deny': ('edit',)},
+    'organization-steward': {'mode': 'primary'},
 }
 
 # The routing table (nifeos/agent_workflow#42): the model each role starts on. Every role runs on
@@ -341,6 +348,7 @@ ROUTES = {
     'lane': FLASH,
     'technical-writer': FLASH,
     'pull-request-reviewer': FLASH,
+    'organization-steward': FLASH,
 }
 
 GENERATED = ('<!-- Generated from agents/{role}.md by script/opencode_junior agent. '
