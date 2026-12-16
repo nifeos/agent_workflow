@@ -3,7 +3,8 @@
 
     script/opencode_junior mint --parent <uuid|none>
     script/opencode_junior start <worktree> <brief-file> (--parent <uuid|none> | --session ID)
-                                 [--model PROVIDER/MODEL] [--title TITLE] [--timeout SECONDS]
+                                 [--agent ROLE] [--model PROVIDER/MODEL] [--title TITLE]
+                                 [--timeout SECONDS]
                                  [--detach --pull-request OWNER/REPO#N]
     script/opencode_junior continue <worktree> <session> <message-file> [--model PROVIDER/MODEL]
                                  [--timeout SECONDS] [--detach]
@@ -23,20 +24,25 @@ The opencode binary is `$OPENCODE_BIN` when set, else `opencode` on `PATH`, else
 `~/.opencode/bin/opencode`; none found is exit 1 with `opencode_junior: opencode not found`.
 
 `start` runs, in the worktree, with stdin from /dev/null and `PWD` set to the worktree:
-`opencode run --standalone --agent junior-engineer --format json --session <minted id> --title
-<title> [--model <m>] -- <line> <note> <brief text>`. The minted id is `ses_` and 26 random
-hexadecimal digits; opencode creates a session with that id when none has it. Before opencode
-starts, the launcher gives the junior its agent ID: with `--parent`, it appends a launch row to this
-machine's agent ledger (`script/agent_id`; harness `opencode`, the session id as the handle, agent
-type `junior-engineer`, the model, and the parent that `--parent` names, `none` for a root), and
-when the ledger does not know the parent it refuses and starts nothing. The message opens with THE
-LINE, `Agent: <junior uuid> · Parent: <parent uuid or none>`, then the owner note, `Launcher note
-(script/opencode_junior): your own owner string is opencode@<host>/<junior uuid>. ...` (see
-`owner_note`), then the trailer note, `Launcher note (script/opencode_junior): sign every commit
+`opencode run --standalone --agent <role> --format json --session <minted id> --title <title>
+[--model <m>] -- <line> <notes> <brief text>`. `<role>` is `--agent`'s role, else
+`junior-engineer`: `--agent` names a role of `ROLES` that may start a session (`primary` or `all`),
+and an unknown role, or one that runs only as a subagent, is refused before anything is minted.
+`--session` runs the role its ledger row records, so `--agent` is refused with it. The minted id is
+`ses_` and 26 random hexadecimal digits; opencode creates a session with that id when none has it.
+Before opencode starts, the launcher gives the agent its ID: with `--parent`, it appends a launch
+row to this machine's agent ledger (`script/agent_id`; harness `opencode`, the session id as the
+handle, agent type the role, the model, and the parent that `--parent` names, `none` for a root),
+and when the ledger does not know the parent it refuses and starts nothing. The message opens with
+THE LINE, `Agent: <agent uuid> · Parent: <parent uuid or none>`, then the owner note, `Launcher note
+(script/opencode_junior): your own owner string is opencode@<host>/<agent uuid>. ...` (see
+`owner_note`), and the trailer note, `Launcher note (script/opencode_junior): sign every commit
 with exactly this trailer, as its last line: <trailer>. ...` (see `trailer_note`), whose trailer is
-the row of `TRAILERS` for the model it runs (`--model`, else the junior's route in `ROUTES`,
-Flash), then a blank line and
-the brief, so the junior knows its ID, its owner string and its trailer. The trailer names the
+the row of `TRAILERS` for the model it runs (`--model`, else the role's route in `ROUTES`, Flash).
+A read-only role, one whose generated definition denies `edit` and `shell`, gets one note in its
+place that says it writes nothing, commits nothing and pushes nothing (see `read_only_note`), since
+its last message is its report. Then a blank line and
+the brief, so the agent knows its ID, its owner string and its trailer. The trailer names the
 snapshot that runs, read from the model id (`DeepSeek V4.1 Flash 1017`), never the floating alias
 (`DeepSeek V4.1 Flash`, which on OpenRouter is a different build; nifeos/agent_workflow#96). A
 model with no row is refused before anything is minted or run (nifeos/agent_workflow#92: the
@@ -60,9 +66,12 @@ the session is still resumable and opencode's `--session` would otherwise start 
 no brief. It refuses, with `opencode_junior: bad session '<session>'`, a session that is not `ses_`
 and 26 letters or digits, since the session names its lock file. Then it runs the same command as
 `start` with `--session <session>` and the message text, and no `--title`. The message opens with
-the trailer note of the model the continue runs (`--model`, else the detached session's recorded
-model, else the junior's route in `ROUTES`) and a blank line; a model with no row, or one whose
-trailer cannot name the snapshot that runs, is refused before anything runs.
+the note the role gets: the trailer note of the model the continue runs (`--model`, else the
+detached session's recorded model, else the role's route in `ROUTES`), or, for a read-only role, the
+note that it writes nothing, commits nothing and pushes nothing. A blank line and the message
+follow; a model with no row, or one whose trailer cannot name the snapshot that runs, is refused
+before anything runs. The role is the one the session's ledger row records, so a session a launcher
+started as another agent resumes as that agent; a session with no row resumes as `junior-engineer`.
 
 Both write opencode's stdout to `<cache>/agent_workflow/opencode/<UTC yyyymmddThhmmssZ>-<pid>.jsonl`
 and its stderr to the same path with `.err` (`<cache>` is `$XDG_CACHE_HOME` or `~/.cache`). Both
@@ -147,17 +156,24 @@ denies everything and whose later rules allow the actions the role needs), a com
 file is generated, a blank line, and the source's body byte for byte from its first non-blank line
 after the frontmatter. A role runs as `primary`, a session that `opencode run --agent` starts, as
 `subagent`, which another agent launches with the `subagent` action, or as `all`, either. A role
-that launches another gets the `subagent` action; a read-only role leaves `edit` out of its allow
-list. Each role is pinned to its model in `ROUTES`, the routing table, and a role with no row there
-is refused, never given another role's model.
+that launches another gets the `subagent` action; a read-only role leaves `edit` and `shell` out of
+its allow list. Each role is pinned to its model in `ROUTES`, the routing table, and a role with no
+row there is refused, never given another role's model.
 
-`ROUTES` follows nifeos/agent_workflow#42. `junior-engineer` and `shepherd` run on DeepSeek V4.1
-Flash (`openrouter/deepseek/deepseek-v4.1-flash-1017`), the workhorse for implementation, gates, CI
-fixes, conflict merges, pin bumps, mechanical sweeps and routing. `senior-engineer`, `lane`,
-`technical-writer` and `pull-request-reviewer` run on Claude Opus 5.5
-(`openrouter/anthropic/claude-opus-5.5`) for design, specification, prose that carries a decision,
-plan and code review, and judging finished work. A senior lane is bracketed: an Opus senior writes
-the specification, a Flash junior carries it out, and a fresh Opus senior judges the result.
+`ROUTES` follows nifeos/agent_workflow#42. `junior-engineer`, `research-gatherer` and `shepherd`
+run on DeepSeek V4.1 Flash (`openrouter/deepseek/deepseek-v4.1-flash-1017`), the workhorse for
+implementation, gates, CI fixes, conflict merges, pin bumps, mechanical sweeps, research gathering
+and routing. `senior-engineer`, `lane`, `technical-writer` and `pull-request-reviewer` run on Claude
+Opus 5.5 (`openrouter/anthropic/claude-opus-5.5`) for design, specification, prose that carries a
+decision, plan and code review, and judging finished work. A senior lane is bracketed: an Opus
+senior writes the specification, a Flash junior carries it out, and a fresh Opus senior judges the
+result.
+
+`research-gatherer` gathers research on Flash (nifeos/agent_workflow#54): it reads documents, code
+and the web and reports each finding with a citation, and it holds no `edit` and no `shell`, so it
+writes no file, commits nothing and pushes nothing. A senior engineer or the technical writer runs
+it with `start ... --agent research-gatherer`, so research no longer waits on a Claude model. Its
+definition is `agents/research-gatherer.md`, and its name there is provisional.
 
 `check` exits 1 with one line per problem when a generated agent is not what `agent` would write,
 when `ROUTES` has no model for a role or names an unknown role, when `opencode/opencode.json` does
@@ -176,9 +192,10 @@ is sent as text, not read as a flag.
 `script/fixtures/opencode_junior/`, the resumability test over a recorded start export, a session
 the export does not name, a failed export, a session from another worktree, an older export that
 names `location.directory` and one whose start time cannot be read, the summary of a stream with no
-session id and of one with `error` events, `agent` over a fixture source, `check` on a stale agent
-and an unpinned configuration, the bracket table against `ROUTES` (each phase, a wrong model and a
-missing row), `descendants` on a hand-written process table, the commands file,
+session id and of one with `error` events, `agent` over a fixture source, the research role's
+generated definition and `--agent` (its refusals and the note a read-only role gets), `check` on a
+stale agent and an unpinned configuration, the bracket table against `ROUTES` (each phase, a wrong
+model and a missing row), `descendants` on a hand-written process table, the commands file,
 mint, the ledger rows and the line that mint and start write and their refusals (with the agent
 ledger in a scratch directory), the trailer table (the snapshot read from a model id, a row that
 names one, a row that cannot, and a row that contradicts its id) and its notes, the parser's new
@@ -223,7 +240,8 @@ detached junior outlives its caller only when the caller runs without a process-
 detached `continue`s of the session run on it. The junior's row is minted before opencode starts, so
 a junior whose opencode fails to start, or whose detached launcher fails, keeps a row with no
 session behind it. The ledger is the machine's: a junior's senior is in it only when both run on the
-same machine.
+same machine. A read-only role holds no `shell`, so it cannot run a command to reach a source: its
+brief names the paths and URLs that `read`, `grep` and `webfetch` reach.
 """
 
 import contextlib
@@ -300,6 +318,7 @@ PULL_REQUEST_FORM = r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([1-9][0-9]*)'
 # would allow that this role must not have, which the opening deny-all rule then refuses.
 ROLES = {
     'junior-engineer': {'mode': 'all'},
+    'research-gatherer': {'mode': 'all', 'deny': ('edit', 'shell')},
     'senior-engineer': {'mode': 'all', 'extra': ('subagent',)},
     'lane': {'mode': 'all', 'extra': ('subagent',)},
     'shepherd': {'mode': 'all', 'extra': ('subagent',)},
@@ -313,6 +332,7 @@ ROLES = {
 # absent from TRAILERS, or one opencode.json does not pin is refused, never replaced by a default.
 ROUTES = {
     'junior-engineer': FLASH,
+    'research-gatherer': FLASH,
     'shepherd': FLASH,
     'senior-engineer': OPUS,
     'lane': OPUS,
@@ -344,6 +364,23 @@ def role_model(role, routes=None):
     except KeyError:
         raise Failure(f'no model route for role {role!r}; add it to ROUTES in '
                       f'script/opencode_junior')
+
+
+def primary_role(name):
+    """The role `--agent` names, when it may start a session; Failure when it may not."""
+    spec = ROLES.get(name)
+    if spec is None:
+        raise Failure(f'no agent {name!r}; ROLES names no such role')
+    if spec['mode'] not in ('primary', 'all'):
+        raise Failure(f'agent {name!r} runs only as a subagent')
+    return name
+
+
+def read_only(role):
+    """True when the role's generated definition denies both edit and shell, so it changes nothing
+    and can neither commit nor push."""
+    deny = ROLES[role].get('deny', ())
+    return 'edit' in deny and 'shell' in deny
 
 
 # ---- the agents --------------------------------------------------------------------------------
@@ -937,10 +974,10 @@ class Interrupted(Exception):
 SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 
 
-def run_junior(binary, worktree, args, timeout):
+def run_junior(binary, worktree, args, timeout, agent=AGENT):
     reaping = become_subreaper()
     log, err = log_paths()
-    command = [binary, 'run', '--standalone', '--agent', AGENT, '--format', 'json', *args]
+    command = [binary, 'run', '--standalone', '--agent', agent, '--format', 'json', *args]
     interrupted = None
     with open(log, 'wb') as out, open(err, 'wb') as errf:
         proc = subprocess.Popen(command, cwd=worktree, env=opencode_env(worktree),
@@ -1130,9 +1167,24 @@ def trailer_note(line):
             f'the difference.')
 
 
-def continue_message(model, message):
-    """The message `continue` sends: the trailer note of the model it runs, then `message`."""
-    return trailer_note(trailer(model)) + '\n\n' + message
+def read_only_note(role):
+    return (f'Launcher note (script/opencode_junior): you run as {role}, a read-only role: you '
+            f'hold no edit and no shell, so you write no file, commit nothing and push nothing. '
+            f'Your last message is your report.')
+
+
+def launcher_notes(role, host, agent, line):
+    """The notes above a brief: the owner and trailer notes for a role that writes, and one saying
+    it is read-only for a role that does not, since that role commits nothing."""
+    if read_only(role):
+        return [read_only_note(role)]
+    return [owner_note(host, agent), trailer_note(line)]
+
+
+def continue_message(model, message, role=AGENT):
+    """The message `continue` sends: the note that role gets, then `message`."""
+    note = read_only_note(role) if read_only(role) else trailer_note(trailer(model))
+    return note + '\n\n' + message
 
 
 def load_agent_id(path=AGENT_ID_PATH):
@@ -1157,13 +1209,24 @@ def parent_arg(value):
     return None if value == 'none' else value
 
 
-def mint_junior(ids, session, parent, model):
+def mint_junior(ids, session, parent, model, agent=AGENT):
     """The new junior's UUID, from a launch row in the agent ledger whose handle is `session`."""
     try:
         return ids.mint(ids.default_ledger(), parent, 'opencode', handle=session, model=model,
-                        agent_type=AGENT)
+                        agent_type=agent)
     except (ids.LedgerError, OSError) as err:
         raise Failure(str(err))
+
+
+def session_role(ids, session):
+    """The role that started `session`, from its agent ledger row; the default junior when the
+    ledger has no row, or a row naming no role of this repository."""
+    try:
+        record = ids.by_handle(ids.agents(ids.read_rows(ids.default_ledger())), session)
+    except OSError:
+        return AGENT
+    role = record.get('agent_type') if record else None
+    return role if role in ROLES else AGENT
 
 
 def minted_junior(ids, session):
@@ -1184,31 +1247,36 @@ def run_start(args):
     need_directory(args.worktree)
     brief = read_text(args.brief, 'brief')
     ids = load_agent_id()
-    model = args.model or role_model(AGENT)
-    line = trailer(model)
-    if ids.parse_brief_line(brief) is not None:
-        raise Failure('the brief begins with an Agent line; the launcher writes it')
     if args.session:
         if not re.fullmatch(SESSION_FORM, args.session):
             raise Failure(f'bad --session {args.session!r}')
         if os.path.exists(session_path(args.session, '.json')):
             raise Failure(f'session {args.session} already has a state file')
+    role = primary_role(args.agent) if args.agent else AGENT
+    if args.session:
+        role = session_role(ids, args.session)
+    model = args.model or role_model(role)
+    line = trailer(model)
+    if ids.parse_brief_line(brief) is not None:
+        raise Failure('the brief begins with an Agent line; the launcher writes it')
+    if args.session:
         session = args.session
         agent, parent = minted_junior(ids, session)
     else:
         session = mint_session()
         parent = parent_arg(args.parent)
-        agent = mint_junior(ids, session, parent, model)
+        agent = mint_junior(ids, session, parent, model, role)
     host = local_host()
     title = args.title or f'junior {os.path.basename(os.path.abspath(args.worktree))}'
-    message = (ids.brief_line(agent, parent) + '\n' + owner_note(host, agent) + '\n'
-               + trailer_note(line))
+    message = '\n'.join([ids.brief_line(agent, parent),
+                         *launcher_notes(role, host, agent, line)])
     run_args = ['--session', session, '--title', title, *model_args(args.model),
                 '--', message + '\n\n' + brief]
     if not args.detach:
         fd = take_lock(session_path(session, '.lock'))
         try:
-            text, exit_code, code = run_junior(binary, args.worktree, run_args, args.timeout)
+            text, exit_code, code = run_junior(binary, args.worktree, run_args, args.timeout,
+                                               role)
         finally:
             os.close(fd)
         sys.stdout.write(text)
@@ -1217,12 +1285,13 @@ def run_start(args):
              'worktree': os.path.realpath(args.worktree),
              'branch': git_out(args.worktree, 'branch', '--show-current'),
              'pull_request': args.pull_request,
+             'agent': role,
              'model': model,
              'base': git_out(args.worktree, 'rev-parse', 'HEAD'),
              'runs': 1, 'status': 'running', 'launcher_pid': None,
              'started': utc_now(), 'ended': None, 'exit': None, 'summary': None}
     return detach(session_path(session, '.json'), state,
-                  lambda: run_junior(binary, args.worktree, run_args, args.timeout))
+                  lambda: run_junior(binary, args.worktree, run_args, args.timeout, role))
 
 
 def run_continue(args):
@@ -1232,6 +1301,8 @@ def run_continue(args):
         trailer(args.model)
     binary = find_binary()
     need_directory(args.worktree)
+    ids = load_agent_id()
+    role = session_role(ids, args.session)
     if args.detach:
         state = read_state(session_path(args.session, '.json'))
         if state is None:
@@ -1239,12 +1310,10 @@ def run_continue(args):
         if launcher_running(args.session):
             raise Failure(f'session {args.session} is still running')
     if args.detach:
-        model = args.model or state.get('model')
-        if model is None:
-            raise Failure(f'session {args.session} has no recorded model; pass --model')
+        model = args.model or state.get('model') or role_model(role)
     else:
-        model = args.model or role_model(AGENT)
-    message = continue_message(model, read_text(args.message, 'message'))
+        model = args.model or role_model(role)
+    message = continue_message(model, read_text(args.message, 'message'), role)
     if not resumable(export_session(binary, args.session, args.worktree),
                      args.session, args.worktree):
         raise Failure(f'no session {args.session} in {args.worktree}')
@@ -1253,17 +1322,18 @@ def run_continue(args):
         try:
             text, exit_code, code = run_junior(
                 binary, args.worktree,
-                ['--session', args.session, *model_args(args.model), '--', message], args.timeout)
+                ['--session', args.session, *model_args(args.model), '--', message],
+                args.timeout, role)
         finally:
             os.close(fd)
         sys.stdout.write(text)
         return exit_code
     run_args = ['--session', args.session,
-                *model_args(model if model != role_model(AGENT) else None), '--', message]
-    state.update(runs=state['runs'] + 1, status='running', model=model, started=utc_now(),
-                 ended=None, exit=None, summary=None, launcher_pid=None)
+                *model_args(model if model != role_model(role) else None), '--', message]
+    state.update(runs=state['runs'] + 1, status='running', agent=role, model=model,
+                 started=utc_now(), ended=None, exit=None, summary=None, launcher_pid=None)
     return detach(session_path(args.session, '.json'), state,
-                  lambda: run_junior(binary, args.worktree, run_args, args.timeout))
+                  lambda: run_junior(binary, args.worktree, run_args, args.timeout, role))
 
 
 def run_mint(args):
@@ -1406,6 +1476,7 @@ def parse(argv):
         detach = False
         pull_request = None
         parent = None
+        agent = None
 
     if not argv:
         raise Failure('a subcommand is needed')
@@ -1415,7 +1486,7 @@ def parse(argv):
     if command not in positional:
         raise Failure(f'unknown subcommand {command!r}')
     flags = {'start': ('--model', '--title', '--timeout', '--session', '--detach',
-                       '--pull-request', '--parent'),
+                       '--pull-request', '--parent', '--agent'),
              'continue': ('--model', '--timeout', '--detach'), 'wait': ('--timeout',),
              'mint': ('--parent',), 'agent': (), 'check': ()}[command]
     ns = Namespace()
@@ -1464,6 +1535,10 @@ def parse(argv):
         raise Failure('start needs one of --parent and --session')
     if command == 'start' and ns.session is not None and ns.model is not None:
         raise Failure('--session runs on the model mint recorded; drop --model')
+    if ns.agent is not None:
+        primary_role(ns.agent)
+        if ns.session is not None:
+            raise Failure('--session runs the agent mint recorded; drop --agent')
     return command, ns
 
 
@@ -2065,6 +2140,24 @@ def selftest_cases():
         expect('reviewer cannot edit', 'action: edit' in reviewer, False)
         expect('reviewer names its source',
                'Generated from agents/pull-request-reviewer.md' in reviewer, True)
+        research = role_text('research-gatherer', fixture('agent_source.md'))
+        expect('research runs either way and is read-only',
+               ('\nmode: all\n' in research, 'action: edit' in research,
+                'action: shell' in research, 'action: webfetch' in research),
+               (True, False, False, True))
+        expect('research names its source',
+               'Generated from agents/research-gatherer.md' in research, True)
+        expect('research routes to Flash', role_model('research-gatherer'), FLASH)
+        expect('a read-only role is read_only', read_only('research-gatherer'), True)
+        expect('a writing role is not read_only', read_only('junior-engineer'), False)
+        expect('--agent names a role that may start a session',
+               primary_role('research-gatherer'), 'research-gatherer')
+        expect('an unknown agent is refused',
+               raises(lambda: primary_role('no-such-role')),
+               "no agent 'no-such-role'; ROLES names no such role")
+        expect('a subagent-only role is refused',
+               raises(lambda: primary_role('pull-request-reviewer')),
+               "agent 'pull-request-reviewer' runs only as a subagent")
         writer = role_text('technical-writer', fixture('agent_source.md'))
         expect('writer runs either way and launches one',
                ('\nmode: all\n' in writer,
@@ -2212,6 +2305,8 @@ def selftest_cases():
                        (['start', '/w', 'b', '--parent', 'none', '--detach', '--pull-request',
                          'o/r#1'], 'start'),
                        (['start', '/w', 'b', '--session', 'ses_x'], 'start'),
+                       (['start', '/w', 'b', '--parent', 'none', '--agent', 'research-gatherer'],
+                        'start'),
                        (['continue', '/w', 's', 'm', '--detach'], 'continue')):
         expect(f'parse {argv}', parse(argv)[0], want)
     for argv in ([], ['start', '/w'], ['start', '/w', 'b', '--auto'], ['agent', 'x'],
@@ -2224,6 +2319,9 @@ def selftest_cases():
                  ['wait', 's', '--detach'], ['start', '/w', 'b'], ['mint'],
                  ['start', '/w', 'b', '--parent', 'none', '--session', 'ses_x'],
                  ['start', '/w', 'b', '--session', 'ses_x', '--model', 'm'],
+                 ['start', '/w', 'b', '--parent', 'none', '--agent', 'no-such-role'],
+                 ['start', '/w', 'b', '--parent', 'none', '--agent', 'pull-request-reviewer'],
+                 ['start', '/w', 'b', '--session', 'ses_x', '--agent', 'research-gatherer'],
                  ['continue', '/w', 's', 'm', '--parent', 'none']):
         try:
             parse(argv)
@@ -2334,6 +2432,16 @@ def selftest_cases():
            'Launcher note (script/opencode_junior): your own owner string is opencode@h/ses_x. '
            "The lane's owner is the one your brief names; use your own string only where the "
            'brief tells you to take a lane.')
+    expect('read-only note', read_only_note('research-gatherer'),
+           'Launcher note (script/opencode_junior): you run as research-gatherer, a read-only '
+           'role: you hold no edit and no shell, so you write no file, commit nothing and push '
+           'nothing. Your last message is your report.')
+    expect('a writing role gets the owner and trailer notes',
+           launcher_notes('junior-engineer', 'h', 'ses_x', 'T'),
+           [owner_note('h', 'ses_x'), trailer_note('T')])
+    expect('a read-only role gets one note, and no trailer note',
+           launcher_notes('research-gatherer', 'h', 'ses_x', 'T'),
+           [read_only_note('research-gatherer')])
     ROUTER_LINE = 'Co-Authored-By: OpenRouter Free Models Router <noreply@openrouter.ai>'
     DEFAULT_LINE = 'Co-Authored-By: DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>'
     expect('the default model id names its snapshot', snapshot_of(FLASH), '1017')
@@ -2376,6 +2484,9 @@ def selftest_cases():
     expect('continue message of an unknown model',
            (raises(lambda: continue_message('x/y', 'm')) or '').startswith('no trailer for model'),
            True)
+    expect('continue message of a read-only role',
+           continue_message(FLASH, 'm', 'research-gatherer'),
+           read_only_note('research-gatherer') + '\n\nm')
 
     def start_with(brief_text, **fields):
         """run_start against a recording Popen: (the commands it ran, its refusal or None)."""
@@ -2407,6 +2518,7 @@ def selftest_cases():
                 class Args:
                     worktree, title, model, timeout = tmp, None, None, 5
                     session, detach, pull_request, parent = None, False, None, 'none'
+                    agent = None
 
                 Args.brief = brief
                 for key, value in fields.items():
@@ -2442,6 +2554,31 @@ def selftest_cases():
     expect('start message gives the owner', message.split('\n\n')[0].split('\n')[1:],
            [owner_note(local_host(), agent), trailer_note(DEFAULT_LINE)])
     expect('start message keeps the brief', message.split('\n\n', 1)[1:], ['do the thing'])
+
+    recorded, refusal = start_with('what is X', agent='research-gatherer')
+    command = recorded[0] if recorded else []
+    at = command.index('--session') if '--session' in command else -1
+    research_session = command[at + 1] if at >= 0 else ''
+    expect('start --agent passes the role to opencode',
+           command[command.index('--agent') + 1] if '--agent' in command else None,
+           'research-gatherer')
+    expect('start --agent records the role and its model',
+           junior(research_session)[3:], ['research-gatherer', FLASH])
+    expect('start --agent gives the read-only note, and no trailer note',
+           (command[-1] if command else '').split('\n\n')[0].split('\n')[1:],
+           [read_only_note('research-gatherer')])
+    expect('start --agent keeps the brief',
+           (command[-1] if command else '').split('\n\n', 1)[1:], ['what is X'])
+    expect('the role a session recorded', session_role(ids, research_session),
+           'research-gatherer')
+    expect('a session with no row runs the junior',
+           session_role(ids, 'ses_' + '9' * 26), AGENT)
+
+    before = len(ids.read_rows(ledger))
+    recorded, refusal = start_with('what is X', agent='no-such-role')
+    expect('start refuses an unknown agent',
+           (recorded, (refusal or '').startswith("no agent 'no-such-role'"),
+            len(ids.read_rows(ledger)) - before), ([], True, 0))
 
     recorded, refusal = start_with('do the thing', model='openrouter/openrouter/free')
     command = recorded[0] if recorded else []

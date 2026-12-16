@@ -121,6 +121,15 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    attribution trailer. While the Claude subscription's week is exhausted, the Claude Code
    fallback cannot run: answer an opencode failure with another opencode junior, or stop and
    report it.
+
+   Research the specification needs goes to `research-gatherer`, never to a junior: from a checkout
+   of nifeos/agent_workflow, run `script/opencode_junior start <worktree> <brief-file> --parent
+   <your uuid> --agent research-gatherer`, with a brief that names the question, the sources to
+   read and the shape of the report. It runs on Flash, holds no `edit` and no `shell`, and takes no
+   lane: it writes no file, commits nothing and pushes nothing, and its last message is a list of
+   findings with a citation for each. Run it before you specify, so the specification carries what
+   the sources say.
+
 7. **Review**, in a supervised lane and on a return, the diff (`git log -p <base>..HEAD`), not the
    summary, and every gate's exit code.
    Send fixes back with `script/opencode_junior continue`, or SendMessage to a Claude Code junior.

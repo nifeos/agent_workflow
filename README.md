@@ -45,11 +45,12 @@ nifeos repository uses the same setting.
 
 ## Model routing
 
-`script/opencode_junior` holds the routing table in `ROUTES`: `junior-engineer` and `shepherd` run
-on DeepSeek V4.1 Flash, and `senior-engineer`, `lane`, `technical-writer` and
-`pull-request-reviewer` on Claude Opus 5.5. Flash is the workhorse, and Opus brackets a senior lane:
-the Opus senior writes the specification, the Flash junior carries it out, and a fresh Opus senior
-judges the result (#42). The launcher writes each route into `opencode/agents/<role>.md`, and
+`script/opencode_junior` holds the routing table in `ROUTES`: `junior-engineer`,
+`research-gatherer` and `shepherd` run on DeepSeek V4.1 Flash, and `senior-engineer`, `lane`,
+`technical-writer` and `pull-request-reviewer` on Claude Opus 5.5. Flash is the workhorse, and Opus
+brackets a senior lane: the Opus senior writes the specification, the Flash junior carries it out,
+and a fresh Opus senior judges the result (#42). The launcher writes each route into
+`opencode/agents/<role>.md`, and
 `script/opencode_junior check` fails when a role has no route, when a routed model has no `TRAILERS`
 row, or when `opencode/opencode.json` does not pin it to one provider. A role or model outside the
 table is refused, never replaced by a default. `agents/README.md` carries the same table.
@@ -182,7 +183,11 @@ Some work stays on Claude:
   Flash juniors through `script/opencode_junior`.
 - Specifying, plan and code review, answering a stop, and judging a finished lane. These are
   judgment.
-- Research gathering, until the launcher runs an agent other than `junior-engineer`.
+
+Research gathering is off Claude: `research-gatherer` runs on Flash, and a senior or the technical
+writer hands it a question and the sources to read with `script/opencode_junior start ... --agent
+research-gatherer` (#54). The agent holds no `edit` and no `shell`, so it writes nothing, commits
+nothing and pushes nothing; it reports each finding with a citation. Its name is provisional.
 
 A detached junior's state file and lock live on its own host, so the waiter must run there: a
 `wait` on another machine fails with `no detached session <id>`. A detached junior also outlives
