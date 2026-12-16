@@ -39,23 +39,42 @@ The first line of every lane's pull request body is
 `` **Lane:** `<branch>` · **Owner:** `<owner>` since <UTC time> ``, the time written as
 `2026-12-13T18:00Z`. `<owner>` is `<harness>@<host>/<agent>`, or `none` when nobody owns it.
 
-- `<harness>` is `claude-code` or `opencode`.
+- `<harness>` is `claude-code`, `opencode` or `hermes`.
 - `<host>` is the machine's short hostname, lowercased (`hostname -s`).
-- `<agent>` is your UUID in this machine's agent ledger (README, "Agent IDs"). Run
-  `: lane-owner` in Bash: the rule hook answers with your owner string. Without an answer the hook
-  is not wired on this machine; stop and report. It answers under opencode too when opencode runs
-  with agent_workflow's configuration (`script/opencode_junior`).
-- Where the ledger has no ID for you (the hook wired on Bash alone), `: lane-owner` says so and
-  answers with your handle, which is then your `<agent>`: under Claude Code, the agent id of a
-  subagent, or `session-<session id>` for a top-level session; under opencode, the session id
-  (`ses_...`, `$OPENCODE_SESSION_ID` in its shell).
+- `<agent>` is the id that names you: your UUID in this machine's agent ledger (README, "Agent
+  IDs"), or, where the ledger has no row for you, the handle, session id or fixed string your
+  launcher writes at the top of the brief.
+
+A claim passes the owner in `NIFE_CLAIM_OWNER`, which `script/claim` in nife checks against the
+harness the shell runs under. Each harness sets a different variable, so each reaches the string
+its own way:
+
+| harness | what it sets | the owner string |
+|---|---|---|
+| `claude-code` | `CLAUDECODE=1` | `claude-code@<host>/<uuid>` |
+| `opencode` | `OPENCODE=1` and `OPENCODE_SESSION_ID` | `opencode@<host>/<session id>` |
+| `hermes` | `HERMES_SESSION_ID` | `hermes@<host>/<id>`, fixed for the agent |
+
+- Under **Claude Code**, `: lane-owner` in Bash answers with the string: the rule hook reads the
+  ledger and gives your UUID, or your handle where the ledger has no row for you. Without an
+  answer the hook is not wired on this machine; stop and report.
+- Under **opencode**, `: lane-owner` answers the same way when opencode runs with this
+  repository's configuration (`script/opencode_junior`). Where it does not, the `<agent>` part is
+  `$OPENCODE_SESSION_ID`, the `ses_...` value its shell holds.
+- Under **Hermes**, no rule hook sees the command, and its tools run one command at a time, so
+  `: lane-owner` is not available. The owner is fixed for the agent rather than for the session,
+  and the launcher writes it at the top of the brief, as `hermes@<host>/<id>`. The lane passes
+  that string in `NIFE_CLAIM_OWNER`. When nothing names one, and neither `CLAUDECODE` nor
+  `OPENCODE` is 1, `script/claim` derives `hermes@<host>/$HERMES_SESSION_ID`, and refuses the
+  claim with a line naming the variable when it is unset. The derivation is the fallback: a lane
+  that has the fixed string uses it, so a resumed session keeps its owner.
 
 Rules:
 
 - **Check** before any edit in a worktree: read the line
   (`gh pr view <N> --json body --jq .body | head -1`). Take the lane only when it names `none`,
-  names you, or the line is missing its owner part (an older claim). A line that names you by your
-  handle while `: lane-owner` gives your UUID is yours: take it again with the UUID. Any other owner
+  names you, or the line is missing its owner part (an older claim). A line that names you by a
+  handle while you have a UUID is yours: take it again with the UUID. Any other owner
   is live until the maintainer or the shepherd releases it: stop and report the line.
 - **Take** the lane: rewrite the line with your owner and the time (`gh pr edit <N> --body-file
   <file>`, the rest of the body unchanged), then record it in the worktree, where git hooks can
@@ -67,18 +86,20 @@ Rules:
   line. A pull request parked for the architect or the bench has its owner set to `none`, with the
   time, when it is parked.
 - **Juniors** work under the senior's ownership: they read the line, confirm it names the owner
-  their brief gives, and never rewrite it or set `lane.owner`. The rule hook lets a
-  `junior-engineer` commit under an owner whose UUID is among its ancestors in the ledger, or under
-  any owner named by a handle.
+  their brief gives, and never rewrite it or set `lane.owner`. Where the rule hook is wired, it
+  lets a `junior-engineer` commit under an owner whose UUID is among its ancestors in the ledger,
+  or under any owner named by a handle.
 - The ownership table's owner column copies the line.
 
 ## The watcher
 
 Agents never poll. `script/pr_wait <owner>/<repo>#<N>` polls for them, run in the background, and
-exits on the first event. Its header holds the contract: at least 300 seconds between polls, GraphQL
-only, `mergeQueueEntry { state }` for the queue, never `gh run watch`, and it changes nothing. Exit 0
-prints `merged <target> <sha>`. Exit 2 prints `event <target> <kind> <detail>`, and `<kind>` keys the
-table below. Start it again after acting on its event.
+exits on the first event. An agent whose tools run one command at a time starts it as a background
+process and ends its turn, and the harness tells it when the process exits. Its header holds the
+contract: at least 300 seconds between polls, GraphQL only, `mergeQueueEntry { state }` for the
+queue, never `gh run watch`, and it changes nothing. Exit 0 prints `merged <target> <sha>`. Exit 2
+prints `event <target> <kind> <detail>`, and `<kind>` keys the table below. Start it again after
+acting on its event.
 
 ## Routing
 
@@ -92,7 +113,7 @@ action: the first row that matches it.
 | `unarmed` or `auto-merge-off`, and the pull request is ready and green, and Dependabot did not open it | arm it, by the table above |
 | `unarmed` or `auto-merge-off` on a pull request Dependabot opened (`dependabot[bot]`) | "Dependency reviews" below |
 | `behind` or `dirty` with a mechanical cause (main to merge in, a CHANGELOG conflict, a pin bump) | a `junior-engineer`, with a short specification in its brief |
-| `check-failed` on a real test, proof or design failure; `queue-unmergeable` or `ejected` with a cause in the code | resume the agent the owner line names with SendMessage, or start a `senior-engineer` when nobody owns it |
+| `check-failed` on a real test, proof or design failure; `queue-unmergeable` or `ejected` with a cause in the code | resume the agent the owner line names where its harness has a way to message it (SendMessage, or `script/opencode_junior continue`); otherwise, or when nobody owns the lane, start a `senior-engineer` with the event in its brief |
 | a draft | read its hold paragraph (`Held on`, `Blocked-by:`, `## What I need from you`); every item it waits on needs a mover. A reviewed draft is never held for demand: route it to finish and merge |
 | an architect fork, a credential, a bench session or a crates.io step | report to the maintainer and park it; never route these to a lane. A bench session runs under `bench-operator` (`agents/bench-operator.md`), with the architect at the desk |
 | `closed` | drop the row |
