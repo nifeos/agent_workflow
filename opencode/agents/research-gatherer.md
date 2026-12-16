@@ -5,7 +5,7 @@ description: >-
   nothing, commits nothing and pushes nothing. A senior engineer or the technical writer runs it
   under opencode with `script/opencode_junior start --agent research-gatherer`.
 mode: all
-model: openrouter/deepseek/deepseek-v4.1-flash-1017
+model: openrouter/deepseek/deepseek-v4.1-flash-1214
 permissions:
   - { action: "*", resource: "*", effect: deny }
   - { action: read, resource: "*", effect: allow }

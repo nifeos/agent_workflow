@@ -45,15 +45,20 @@ nifeos repository uses the same setting.
 
 ## Model routing
 
-`script/opencode_junior` holds the routing table in `ROUTES`: `junior-engineer`,
-`research-gatherer` and `shepherd` run on DeepSeek V4.1 Flash, and `senior-engineer`, `lane`,
-`technical-writer` and `pull-request-reviewer` on Claude Opus 5.5. Flash is the workhorse, and Opus
-brackets a senior lane: the Opus senior writes the specification, the Flash junior carries it out,
-and a fresh Opus senior judges the result (#42). The launcher writes each route into
-`opencode/agents/<role>.md`, and
-`script/opencode_junior check` fails when a role has no route, when a routed model has no `TRAILERS`
-row, or when `opencode/opencode.json` does not pin it to one provider. A role or model outside the
-table is refused, never replaced by a default. `agents/README.md` carries the same table.
+`script/opencode_junior` holds the routing table in `ROUTES`: every role (`junior-engineer`,
+`research-gatherer`, `shepherd`, `senior-engineer`, `lane`, `technical-writer` and
+`pull-request-reviewer`) runs on DeepSeek V4.1 Flash 1214
+(`openrouter/deepseek/deepseek-v4.1-flash-1214`). A senior lane is still bracketed (#42): the
+senior writes the specification, the junior carries it out, and a fresh senior judges the result,
+all on DeepSeek V4.1 Flash 1214. #42 first routed the senior roles to Claude Opus 5.5 and the
+junior roles to DeepSeek V4.1 Flash 1017; the architect's instruction of 2026-12-16 (UTC) sends
+everything going to Opus to DeepSeek V4.1 Flash 1214, and the junior engineer everywhere uses
+DeepSeek V4.1 Flash 1214, because opencode is billed per token through OpenRouter and the Claude
+scales cost too much. The Claude Code definitions in `agents/` keep their own models. The launcher
+writes each route into `opencode/agents/<role>.md`, and `script/opencode_junior check` fails when a
+role has no route, when a routed model has no `TRAILERS` row, or when `opencode/opencode.json`
+does not pin it to one provider. A role or model outside the table is refused, never replaced by a
+default. `agents/README.md` carries the same table.
 
 ## The rule hook
 
@@ -155,21 +160,22 @@ force-push and branch deletion are also refused on the server by a ruleset.
 
 ## Bracketed lanes
 
-A senior lane is split in time, so that no Opus agent supervises a long implementation loop (#42).
+A senior lane is split in time, so that no senior agent supervises a long implementation loop (#42).
 The specifying senior writes the specification and has it plan-reviewed. It then mints the junior's
 identity (`script/opencode_junior mint`), takes the lane for the junior's owner string, starts a
-DeepSeek V4.1 Flash junior detached (`start --detach`) and ends. The junior carries out the whole
-specification, gates and pushes included, and ends with an `Outcome:` line. The agent that launched
+DeepSeek V4.1 Flash 1214 junior detached (`start --detach`) and ends. The junior carries out the
+whole specification, gates and pushes included, and ends with an `Outcome:` line. The agent that launched
 the senior runs `script/opencode_junior wait`. When the junior ends, that agent releases the
 junior's owner and launches a fresh senior with the waiter's output: the returning senior on
 `done`, an answering senior on `stopped` or `failed`. The returning senior judges the diff against
 the specification, runs the code review, and finishes the lane (`agents/senior-engineer.md`,
 "Return").
 
-The three phases run on the models in "Model routing" above, and `agents/senior-engineer.md` ("The
+The three phases run on the model in "Model routing" above, and `agents/senior-engineer.md` ("The
 bracket") states the same table. `script/opencode_junior check` reads that table and fails when it
-and `ROUTES` disagree, so the definition and the routing table cannot drift apart. Opus 5.5
-specifies and a fresh Opus 5.5 judges; DeepSeek V4.1 Flash carries the work out.
+and `ROUTES` disagree, so the definition and the routing table cannot drift apart. All three run on
+DeepSeek V4.1 Flash 1214: a senior specifies, a junior carries the work out, and a fresh senior
+judges.
 
 The waiter's output is the whole brief. It names the pull request, the worktree, the junior's
 session and model, the commits, the launcher's summary (tokens and cost included), and the junior's
@@ -184,12 +190,13 @@ Some work stays on Claude:
   commands; opencode can do none of that for a Claude Code agent. An opencode shepherd starts its
   roles as opencode subagents and runs `script/opencode_junior wait` in the foreground of a turn,
   since opencode has no background command that wakes it. Either way its mechanical actions go to
-  Flash juniors through `script/opencode_junior`.
+  DeepSeek V4.1 Flash 1214 juniors through `script/opencode_junior`.
 - Specifying, plan and code review, answering a stop, and judging a finished lane. These are
   judgment.
 
-Research gathering is off Claude: `research-gatherer` runs on Flash, and a senior or the technical
-writer hands it a question and the sources to read with `script/opencode_junior start ... --agent
+Research gathering is off Claude: `research-gatherer` runs on DeepSeek V4.1 Flash 1214, and a
+senior or the technical writer hands it a question and the sources to read with
+`script/opencode_junior start ... --agent
 research-gatherer` (#54). The agent holds no `edit` and no `shell`, so it writes nothing, commits
 nothing and pushes nothing; it reports each finding with a citation. Its name is provisional.
 
