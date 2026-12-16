@@ -7,7 +7,7 @@ description: >-
   Launch it for any work that needs design. `lane` and `senior-engineer` are one definition. Not for
   purely mechanical work (launch a junior-engineer).
 mode: all
-model: openrouter/deepseek/deepseek-v4.1-flash-1017
+model: openrouter/anthropic/claude-opus-5.5
 permissions:
   - { action: "*", resource: "*", effect: deny }
   - { action: read, resource: "*", effect: allow }

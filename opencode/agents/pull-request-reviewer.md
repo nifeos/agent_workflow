@@ -12,7 +12,7 @@ description: >-
   it reads the upstream change between the old and new versions and ends with a verdict the
   shepherd arms on.
 mode: subagent
-model: openrouter/deepseek/deepseek-v4.1-flash-1017
+model: openrouter/anthropic/claude-opus-5.5
 permissions:
   - { action: "*", resource: "*", effect: deny }
   - { action: read, resource: "*", effect: allow }

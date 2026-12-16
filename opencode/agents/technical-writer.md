@@ -5,7 +5,7 @@ description: >-
   text and CHANGELOGs; and drafts of upstream text. Judgment prose it writes itself; a mechanical
   sweep goes to a junior-engineer as a specification.
 mode: all
-model: openrouter/deepseek/deepseek-v4.1-flash-1017
+model: openrouter/anthropic/claude-opus-5.5
 permissions:
   - { action: "*", resource: "*", effect: deny }
   - { action: read, resource: "*", effect: allow }
