@@ -106,9 +106,19 @@
 #   - the caller of an Agent call: a top-level session the ledger does not know gets its root row
 #     then. A Bash call binds or mints only in a session the ledger has a root row for, so the hook
 #     wired on Bash alone writes nothing to the ledger.
+# Under opencode the plugin `opencode/plugins/rule_hook` sends each shell call with the session id,
+# the session's parent session id and its first message, and each `subagent` call as an Agent call
+# with its tool use id:
+#   - a shell call binds the session's handle to the unbound row its first message names with THE
+#     LINE, else mints a row under the agent its parent session names (root when the event names
+#     none), with the agent type and model the event gives;
+#   - a `subagent` call mints the child under the calling session's UUID and puts its line at the
+#     top of the child's prompt, as the Agent tool's call does under Claude Code;
+#   - a PostToolUse on a `subagent` call binds the child session id to that row when the plugin
+#     can read it from the result.
 # The ledger is `script/agent_id`'s default (`$AGENT_WORKFLOW_LEDGER`, else the user's state
-# directory). Opencode events are left alone. This work never refuses and never fails a call: an
-# error prints one line, `refuse-rule-breaks [agent-id]: ...`, on stderr, and the call goes on.
+# directory). This work never refuses and never fails a call: an error prints one line,
+# `refuse-rule-breaks [agent-id]: ...`, on stderr, and the call goes on.
 #
 # Exit 0 allows; it prints nothing, or a JSON answer for `: lane-owner` and the Agent ID events.
 # Exit 2 refuses with one message on stderr, which Claude Code feeds back to the model. A parse
@@ -152,6 +162,8 @@
 #   - under opencode the hook runs only where opencode was started with agent_workflow's
 #     configuration (`OPENCODE_CONFIG_DIR`, set by `script/opencode_junior`), and the `cwd` it is
 #     given is the session's directory; a `cd` in the command is followed as under Claude Code.
+#     A session that runs no tool gets no row, and one whose first message the plugin cannot read,
+#     or whose parent session it cannot name, is minted as a root;
 #   - a PID file an earlier command wrote is trusted: `kill "$(cat <file>)"` passes whatever the
 #     file holds, and so does one the same command had a program outside `_WRITERS` write;
 #   - `echo $! | tee <file>` is refused though it is safe; write `echo $! > <file>`;
@@ -1014,10 +1026,53 @@ def subagent_files(event, agent_id):
     return base + ".meta.json", base + ".jsonl"
 
 
-def caller(ids, ledger, event):
-    """The ledger record of the Claude Code agent this event comes from, written first when the
-    ledger does not know it yet; None when the hook cannot tell who it is."""
+def brief_line_in(ids, text):
+    """THE LINE anywhere in `text`, as `parse_brief_line` reads it, or None. A tool's first message
+    may hold synthetic text before the brief's line, so every line is tried."""
+    if not isinstance(text, str):
+        return None
+    first = ids.parse_brief_line(text)
+    if first is not None:
+        return first
+    for line in text.split("\n"):
+        found = ids.parse_brief_line(line)
+        if found is not None:
+            return found
+    return None
+
+
+def opencode_caller(ids, ledger, event):
+    """The ledger record of the opencode agent this event comes from, bound or minted first when
+    the ledger does not know it; None when the hook cannot tell who it is. The session's first
+    message binds the unbound row its line names; otherwise the row is minted under the agent its
+    parent session names, root when there is none."""
     harness, handle, _ = identity(event)
+    if harness != "opencode" or handle is None:
+        return None
+    records = ids.agents(ids.read_rows(ledger))
+    found = ids.by_handle(records, handle)
+    if found is not None:
+        return found
+    line = brief_line_in(ids, event.get("prompt"))
+    if line is not None:
+        named = records.get(line[0])
+        if named is not None and named["harness"] == "opencode" and named["handle"] is None:
+            ids.bind(ledger, named["agent"], handle, model=_text(event.get("model")))
+            return ids.by_handle(ids.agents(ids.read_rows(ledger)), handle)
+    parent = ids.by_handle(records, _text(event.get("parent_session")))
+    if parent is not None and (parent["harness"] != "opencode" or parent["agent"] == handle):
+        parent = None
+    ids.mint(ledger, parent["agent"] if parent else None, "opencode", handle=handle,
+             model=_text(event.get("model")), agent_type=_text(event.get("agent_type")))
+    return ids.by_handle(ids.agents(ids.read_rows(ledger)), handle)
+
+
+def caller(ids, ledger, event):
+    """The ledger record of the agent this event comes from, written first when the ledger does
+    not know it yet; None when the hook cannot tell who it is."""
+    harness, handle, _ = identity(event)
+    if harness == "opencode":
+        return opencode_caller(ids, ledger, event)
     if harness != HARNESS or handle is None:
         return None
     records = ids.agents(ids.read_rows(ledger))
@@ -1057,6 +1112,8 @@ def launch_answer(ids, ledger, event):
     tool_input = event.get("tool_input")
     if not isinstance(tool_input, dict) or not isinstance(tool_input.get("prompt"), str):
         return None
+    if identity(event)[0] == "opencode" and _text(tool_input.get("sessionID")) is not None:
+        return None
     me = caller(ids, ledger, event)
     parent = me["agent"] if me else None
     prompt = tool_input["prompt"]
@@ -1065,7 +1122,8 @@ def launch_answer(ids, ledger, event):
         named = ids.agents(ids.read_rows(ledger)).get(line[0])
         if named is not None and named["handle"] is None:
             return None
-    agent = ids.mint(ledger, parent, HARNESS, agent_type=_text(tool_input.get("subagent_type")),
+    agent = ids.mint(ledger, parent, identity(event)[0],
+                     agent_type=_text(tool_input.get("subagent_type")),
                      tool_use_id=_text(event.get("tool_use_id")))
     changed = dict(tool_input, prompt=ids.brief_line(agent, parent) + "\n\n" + prompt)
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": changed}}
@@ -1134,7 +1192,8 @@ def session_known(ids, ledger, event):
 def agent_id_answer(event, load=load_agent_id, env=os.environ):
     """Do the Agent ID work for one event, and return the hook output or None. It never raises:
     a failure prints one line on stderr and leaves the call as it was."""
-    if identity(event)[0] != HARNESS:
+    harness, _, _ = identity(event)
+    if harness not in (HARNESS, "opencode"):
         return None
     try:
         ids = load()
@@ -1142,14 +1201,17 @@ def agent_id_answer(event, load=load_agent_id, env=os.environ):
             return None
         ledger = ids.default_ledger(env)
         name, tool = event.get("hook_event_name", "PreToolUse"), event.get("tool_name")
-        if name == "SessionStart":
+        if name == "SessionStart" and harness == HARNESS:
             return session_answer(ids, ledger, event)
         if name == "PreToolUse" and tool == "Agent":
             return launch_answer(ids, ledger, event)
         if name == "PostToolUse" and tool == "Agent":
             bind_launched(ids, ledger, event)
-        elif name == "PreToolUse" and tool == "Bash" and session_known(ids, ledger, event):
-            caller(ids, ledger, event)
+        elif name == "PreToolUse" and tool == "Bash":
+            if harness == "opencode":
+                caller(ids, ledger, event)
+            elif session_known(ids, ledger, event):
+                caller(ids, ledger, event)
     except Exception as error:
         print(f"refuse-rule-breaks [agent-id]: {type(error).__name__}: {error}", file=sys.stderr)
     return None
@@ -1747,10 +1809,69 @@ def agent_id_cases(ids, tmp, check):
           bound["handle"] == "a8" and bound["model"] == "claude-sonnet-5-5"
           and rows() == before)
 
+    op_parent = ids.mint(ledger, None, "opencode", handle="ses_parent", agent_type="senior-engineer")
+    op_named = ids.mint(ledger, op_parent, "opencode", agent_type="pull-request-reviewer")
     before = rows()
-    check("13 opencode events are left alone",
-          answer(dict(bash, harness="opencode", session_id="ses_x")) is None
-          and answer(dict(launch, harness="opencode")) is None and rows() == before)
+    op_brief = ids.brief_line(op_named, op_parent) + "\n\nReview it."
+    op_bash = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "harness": "opencode",
+               "session_id": "ses_child", "prompt": op_brief,
+               "tool_input": {"command": "git status"}}
+    check("13a an opencode session binds the row its brief names",
+          answer(op_bash) is None and records()[op_named]["handle"] == "ses_child"
+          and ledger_view(dict(op_bash, session_id="ses_child"), env=env)[1] == op_named)
+    check("13b a later opencode call writes nothing",
+          answer(op_bash) is None and rows() == before + 1)
+    answer({"hook_event_name": "PreToolUse", "tool_name": "Bash", "harness": "opencode",
+            "session_id": "ses_orphan", "prompt": "No line here.",
+            "parent_session": "ses_parent", "agent_type": "technical-writer",
+            "model": "openrouter/anthropic/claude-opus-5.5",
+            "tool_input": {"command": "ls"}})
+    orphan = ids.by_handle(records(), "ses_orphan")
+    check("13c an opencode session with no line is minted under its parent",
+          orphan is not None and orphan["parent"] == op_parent and orphan["harness"] == "opencode"
+          and orphan["agent_type"] == "technical-writer"
+          and orphan["model"] == "openrouter/anthropic/claude-opus-5.5")
+    op_launch = {"hook_event_name": "PreToolUse", "tool_name": "Agent", "harness": "opencode",
+                 "session_id": "ses_parent", "tool_use_id": "o1",
+                 "tool_input": {"description": "d", "prompt": "Review.", "subagent_type":
+                                "pull-request-reviewer"}}
+    got = answer(op_launch)
+    op_kid = ids.by_tool_use(records(), "o1")
+    op_changed = (got or {}).get("hookSpecificOutput", {}).get("updatedInput", {})
+    check("13d an opencode subagent call mints its child and names the line",
+          op_kid is not None and op_kid["parent"] == op_parent
+          and op_kid["harness"] == "opencode"
+          and op_changed.get("prompt") == ids.brief_line(op_kid["agent"], op_parent)
+          + "\n\nReview.")
+    answer({"hook_event_name": "PreToolUse", "tool_name": "Bash", "harness": "opencode",
+            "session_id": "ses_review", "prompt": op_changed.get("prompt", ""),
+            "tool_input": {"command": "ls"}})
+    check("13e the child's first opencode call binds it",
+          records()[op_kid["agent"]]["handle"] == "ses_review")
+    before = rows()
+    answer({"hook_event_name": "PreToolUse", "tool_name": "Agent", "harness": "opencode",
+            "session_id": "ses_parent", "tool_use_id": "o2",
+            "tool_input": {"prompt": "Second.", "subagent_type": "technical-writer"}})
+    second = ids.by_tool_use(records(), "o2")
+    answer({"hook_event_name": "PostToolUse", "tool_name": "Agent", "harness": "opencode",
+            "session_id": "ses_parent", "tool_use_id": "o2",
+            "tool_input": {"prompt": "Second."},
+            "tool_response": {"agentId": "ses_second"}})
+    check("13f an opencode subagent call binds the child session from the result",
+          second is not None and records()[second["agent"]]["handle"] == "ses_second"
+          and rows() == before + 2)
+    before = rows()
+    resumed = dict(op_launch, tool_use_id="o3",
+                   tool_input=dict(op_launch["tool_input"], sessionID="ses_review"))
+    check("13g continuing an opencode subagent mints nothing",
+          answer(resumed) is None and rows() == before)
+    prefixed = ids.mint(ledger, op_parent, "opencode")
+    answer({"hook_event_name": "PreToolUse", "tool_name": "Bash", "harness": "opencode",
+            "session_id": "ses_prefixed",
+            "prompt": "Environment: sandbox.\n" + ids.brief_line(prefixed, op_parent) + "\n\nGo.",
+            "tool_input": {"command": "ls"}})
+    check("13h a line after synthetic text still binds",
+          records()[prefixed]["handle"] == "ses_prefixed")
 
     err = io.StringIO()
     with contextlib.redirect_stderr(err):

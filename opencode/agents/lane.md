@@ -143,9 +143,10 @@ not code: the one edit you make yourself is a pull request's body or a comment.
 
 Every agent you launch, reviewer or junior, is your child in the agent ledger (README, "Agent IDs").
 Under Claude Code the rule hook writes its Agent line, naming you as its parent, at the top of each
-Agent call's prompt; an opencode junior gets it from `--parent` (step 6). Where the hook is not
-wired, run `script/agent_id new --parent <your uuid> --line` and put the printed line at the top of
-the brief.
+Agent call's prompt. Under opencode the plugin writes it at each `subagent` call, and an opencode
+junior gets it from `--parent` (step 6). Where neither runs, run
+`script/agent_id new --parent <your uuid> --line` (with `--harness opencode` under opencode) and
+put the printed line at the top of the brief.
 
 ## The bracket
 

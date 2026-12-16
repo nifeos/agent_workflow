@@ -139,12 +139,16 @@ It prints a JSON object whose `additionalContext` begins with the line `Agent: <
 none` (JSON writes the dot as `\u00b7`), exits 0, and writes that row to the scratch ledger, which
 you then delete.
 
-Under opencode the same script runs through `opencode/plugins/rule_hook`, before every shell tool
-call, with `"harness": "opencode"` in the event; an opencode junior's owner string is
-`opencode@<host>/<its uuid>`, from the row `script/opencode_junior` mints for it ("Agent IDs"). The
-plugin loads only when opencode runs with `OPENCODE_CONFIG_DIR` at this repository's `opencode/`,
-which `script/opencode_junior` sets; the machine's global opencode configuration does not change.
-Unlike Claude Code, the plugin refuses the command when the hook cannot run.
+Under opencode the same script runs through `opencode/plugins/rule_hook`, before every shell and
+`subagent` tool call, with `"harness": "opencode"` in the event: a shell call carries the session
+id, its parent session and its first message, and a `subagent` call is an Agent call. The hook
+binds the session's row to the line its brief names, or mints it under its parent session, and at
+a `subagent` call it mints the child and puts the child's line at the top of its prompt. An
+opencode junior's owner string is `opencode@<host>/<its uuid>`, from the row `script/opencode_junior`
+mints for it ("Agent IDs"). The plugin loads only when opencode runs with `OPENCODE_CONFIG_DIR` at
+this repository's `opencode/`, which `script/opencode_junior` sets; the machine's global opencode
+configuration does not change. Unlike Claude Code, the plugin refuses the command when the hook
+cannot run.
 
 The prose in `agents/*.md` stays the rule, because the hook covers only machines where it is wired;
 force-push and branch deletion are also refused on the server by a ruleset.
@@ -385,9 +389,12 @@ session gets its row and its line when it starts, each Agent call gets the child
 top of its prompt, and the child's handle is bound once it runs. A launcher with no hook to mint
 for it (a machine where the hook is not wired) runs `script/agent_id new --parent <its own uuid>
 --line` and puts the printed line at the top of the brief; the hook keeps a line it finds there.
-`script/opencode_junior` mints an opencode junior's row itself: `start --parent <the senior's
-uuid>`, or `mint --parent` before `start --session`, appends the launch row with the session id as
-its handle and puts the line at the top of the junior's message.
+Under opencode, the plugin sends each shell call with the session's first message and its parent
+session, and each `subagent` call as an Agent call: the hook binds the session to the row its brief
+names, or mints it under its parent session, and mints a subagent's child and puts its line at the
+top of its prompt. `script/opencode_junior` mints a junior's row itself: `start --parent <the
+senior's uuid>`, or `mint --parent` before `start --session`, appends the launch row with the
+session id as its handle and puts the line at the top of the junior's message.
 
 Each agent passes its own UUID down: every agent it launches gets it as its parent, from the hook,
 from `--parent` or from a line written by hand, so the ledger's tree is the tree of launches. The

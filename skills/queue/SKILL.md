@@ -52,15 +52,17 @@ its own way:
 | harness | what it sets | the owner string |
 |---|---|---|
 | `claude-code` | `CLAUDECODE=1` | `claude-code@<host>/<uuid>` |
-| `opencode` | `OPENCODE=1` and `OPENCODE_SESSION_ID` | `opencode@<host>/<session id>` |
+| `opencode` | `OPENCODE=1` and `OPENCODE_SESSION_ID` | `opencode@<host>/<uuid>` |
 | `hermes` | `HERMES_SESSION_ID` | `hermes@<host>/<id>`, fixed for the agent |
 
 - Under **Claude Code**, `: lane-owner` in Bash answers with the string: the rule hook reads the
   ledger and gives your UUID, or your handle where the ledger has no row for you. Without an
   answer the hook is not wired on this machine; stop and report.
 - Under **opencode**, `: lane-owner` answers the same way when opencode runs with this
-  repository's configuration (`script/opencode_junior`). Where it does not, the `<agent>` part is
-  `$OPENCODE_SESSION_ID`, the `ses_...` value its shell holds.
+  repository's configuration (`script/opencode_junior`): the plugin sends the session's first
+  message and its parent session, so the hook binds your row, or mints it under its parent, before
+  it answers. Where opencode runs without that configuration, no rule hook sees the command, and
+  the `<agent>` part is `$OPENCODE_SESSION_ID`, the `ses_...` value its shell holds.
 - Under **Hermes**, no rule hook sees the command, and its tools run one command at a time, so
   `: lane-owner` is not available. The owner is fixed for the agent rather than for the session,
   and the launcher writes it at the top of the brief, as `hermes@<host>/<id>`. The lane passes
