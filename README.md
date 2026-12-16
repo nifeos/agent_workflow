@@ -46,8 +46,8 @@ nifeos repository uses the same setting.
 ## Model routing
 
 `script/opencode_junior` holds the routing table in `ROUTES`: every role (`junior-engineer`,
-`research-gatherer`, `shepherd`, `senior-engineer`, `lane`, `technical-writer` and
-`pull-request-reviewer`) runs on DeepSeek V4.1 Flash 1214
+`research-gatherer`, `shepherd`, `senior-engineer`, `lane`, `technical-writer`,
+`pull-request-reviewer` and `organization-steward`) runs on DeepSeek V4.1 Flash 1214
 (`openrouter/deepseek/deepseek-v4.1-flash-1214`). A senior lane is still bracketed (#42): the
 senior writes the specification, the junior carries it out, and a fresh senior judges the result,
 all on DeepSeek V4.1 Flash 1214. #42 first routed the senior roles to Claude Opus 5.5 and the
@@ -193,6 +193,11 @@ Some work stays on Claude:
   DeepSeek V4.1 Flash 1214 juniors through `script/opencode_junior`.
 - Specifying, plan and code review, answering a stop, and judging a finished lane. These are
   judgment.
+
+The partsfoundry organization steward is `organization-steward`, launched as a primary role from
+the private `partsfoundry/org-policy` checkout. It reads that repository's policy, runs the
+inventory through the read-only steward app, and reports drift or proposed changes. This role is
+not a lane and does not review or merge code.
 
 Research gathering is off Claude: `research-gatherer` runs on DeepSeek V4.1 Flash 1214, and a
 senior or the technical writer hands it a question and the sources to read with
