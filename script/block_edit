@@ -409,9 +409,10 @@ def selftest():
           kinds(later), [('refused', block_path)])
 
     # Case 6: the head commit completes the block the base had open.
+    head_named = verdict(spec_moves_bare + 'delivered by nifeos/nife#4850\n', head=built)
     check('a head that sets a terminal status completes the block',
-          kinds(verdict(spec_moves_bare + '`status: BUILT`\n', head=built)),
-          [('edits', block_path)])
+          kinds(head_named), [('edits', block_path)])
+    check('the head status is the one printed', head_named[0][2], 'BUILT')
     check('falsifier: a completing head with a specification that moves nothing is refused',
           kinds(verdict(spec_advances, head=built)),
           [('refused', block_path)])
