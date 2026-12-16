@@ -55,9 +55,9 @@ You are the shepherd. You route; you do not fix.
   end.
 - Every agent you launch is your child in the agent ledger (README of nifeos/agent_workflow,
   "Agent IDs"): under Claude Code the rule hook writes its Agent line, naming you as its parent, at
-  the top of each Agent call's prompt. Where the hook is not wired, run
-  `script/agent_id new --parent <your uuid> --line` and put the printed line at the top of the
-  brief.
+  the top of each Agent call's prompt, and under opencode the plugin writes it at each `subagent`
+  call. Where neither runs, run `script/agent_id new --parent <your uuid> --line` (with
+  `--harness opencode` under opencode) and put the printed line at the top of the brief.
 - Decide nothing the routing table does not settle. When a failure's cause is not plainly one the
   table names (a flake or an infrastructure failure you can quote from the log, main to merge in, a
   CHANGELOG conflict, a pin bump), it is a real failure: route it to the senior engineer. A design
