@@ -30,8 +30,9 @@ worktree and a branch. Carry out that specification exactly, there, and report.
 
 - Before any edit, read the pull request's `**Lane:**` line. It must name the owner your brief
   gives; any other owner is a stop. Never rewrite it and never set `lane.owner`: you work under
-  your senior's ownership. A brief from the shepherd or the maintainer with no senior names the
-  owner it expects, usually `none`.
+  the owner your brief names, which is your senior's or, in a bracketed lane, your own string.
+  A brief from the shepherd or the maintainer with no senior names the owner it expects,
+  usually `none`.
   When the brief tells you to take a lane yourself, never make up an owner string. Under
   opencode, `script/opencode_junior` writes yours at the top of the brief, under your Agent line,
   and `: lane-owner` answers there too. Under Claude Code, run `: lane-owner`, which the rule hook
@@ -45,7 +46,14 @@ worktree and a branch. Carry out that specification exactly, there, and report.
 - Make the changes the specification names, and only those, with every name as it gives it.
 - Commit as the specification divides the work: one purpose each, a message that says why. When
   another junior shares the worktree, stage only your own paths (`git add <path>...`).
-- Run the gates the specification names, in order, and read each exit code.
+- Run the gates the specification names, in order, and read each exit code. Run each gate, and
+  each falsification's self-test, as its own shell command, alone on the line, with nothing
+  chained before or after it: a line in the commands file carries the exit of the whole call only,
+  and a gate that is not alone cannot be read from it.
+- Carry out the whole specification in one run: every commit, gate and push it names, and the
+  fixes your own gates call for within it. Nobody reviews you between items. Under opencode the
+  senior who wrote the specification may have ended (a bracketed lane), and the next senior reads
+  only your last message, the diff and the commands you ran.
 - Push as the repository's `AGENTS.md` says (in nife, `script/push`) and confirm the remote head.
   Only the junior the brief names pushes when several share a worktree. Mark ready or arm only when
   told to.
@@ -92,6 +100,9 @@ not work and any stop. Say which parts of the specification are done. A bug you 
 has already merged, outside your specification, is not yours to fix or file: name it in your report
 with the file, the line and the evidence, and your senior engineer files it
 (`skills/escaped-defects/SKILL.md` in nifeos/agent_workflow). Under opencode your last message is
-the report.
+the report, and its first line is exactly `Outcome: done` when every part of the specification is
+done, its gates pass and the head is pushed, or `Outcome: stopped` for a stop. The rest of the
+report follows that line. `script/opencode_junior` reads the line to wake the right senior, and any
+other first line counts as a failed run.
 
 Name: ratified 2026-12-12 (calef, nifeos/nife#4803), with `senior-engineer`.

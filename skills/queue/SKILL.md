@@ -85,12 +85,16 @@ Rules:
 - **Hand off**: a lane that ends sets `none` with the time. The shepherd releases a lane the same
   way on a `new-lane` route (`agents/shepherd.md`, "Stalled lanes"), and the maintainer one whose
   owner it knows has ended; the next agent takes it. Nobody writes another agent's id onto the
-  line. A pull request parked for the architect or the bench has its owner set to `none`, with the
-  time, when it is parked.
-- **Juniors** work under the senior's ownership: they read the line, confirm it names the owner
-  their brief gives, and never rewrite it or set `lane.owner`. Where the rule hook is wired, it
-  lets a `junior-engineer` commit under an owner whose UUID is among its ancestors in the ledger,
-  or under any owner named by a handle.
+  line, except that a bracketed lane's specifying senior writes the owner string that
+  `script/opencode_junior mint` printed for the junior it is about to start
+  (`agents/senior-engineer.md`, step 6). A pull request parked for the architect or the bench has
+  its owner set to `none`, with the time, when it is parked.
+- **Juniors** work under the owner their brief names: the senior's, or in a bracketed lane their
+  own string. They read the line, confirm it, and never rewrite it or set `lane.owner`. Where the
+  rule hook is wired, it lets a `junior-engineer` commit under an owner whose UUID is among its
+  ancestors in the ledger, or under any owner named by a handle. In a bracketed lane the line
+  names the junior itself, so the hook's ledger allows it; the senior takes the line back for its
+  own string when it returns.
 - The ownership table's owner column copies the line.
 
 ## The watcher
@@ -102,6 +106,17 @@ contract: at least 300 seconds between polls, GraphQL only, `mergeQueueEntry { s
 queue, never `gh run watch`, and it changes nothing. Exit 0 prints `merged <target> <sha>`. Exit 2
 prints `event <target> <kind> <detail>`, and `<kind>` keys the table below. Start it again after
 acting on its event.
+
+## The junior waiter
+
+A senior that ends with `WAITING junior <session> on <owner>/<repo>#<N>` has left a junior running
+in a bracketed lane. Whoever it reported to runs `script/opencode_junior wait <session>` from a
+checkout of nifeos/agent_workflow on the junior's host: in the background where its harness wakes
+it when a background command ends, and in the foreground of a turn where the harness wakes nobody,
+as under opencode. It reads only a local file, so it can run for hours without a network. It exits
+0 when the junior ends, and its first line is `junior <session> <done|stopped|failed>` and then the
+pull request, as `<owner>/<repo>#<N>`. It exits 2, printing `running`, at its timeout; start it
+again. Its output is the next senior's brief: never trim it, and never add the junior's log to it.
 
 ## Routing
 
@@ -118,6 +133,8 @@ action: the first row that matches it.
 | `check-failed` on a real test, proof or design failure; `queue-unmergeable` or `ejected` with a cause in the code | resume the agent the owner line names where its harness has a way to message it (SendMessage, or `script/opencode_junior continue`); otherwise, or when nobody owns the lane, start a `senior-engineer` with the event in its brief |
 | a draft | read its hold paragraph (`Held on`, `Blocked-by:`, `## What I need from you`); every item it waits on needs a mover. A reviewed draft is never held for demand: route it to finish and merge |
 | an architect fork, a credential, a bench session or a crates.io step | report to the maintainer and park it; never route these to a lane. A bench session runs under `bench-operator` (`agents/bench-operator.md`), with the architect at the desk |
+| the junior waiter exits 0 (`junior <session> done`, `stopped` or `failed`) | release the junior's owner (`none`, with the time), then launch a fresh `senior-engineer` with the waiter's whole output as its brief, plus one line saying whether it may mark ready and arm (as the first senior's brief said; without that brief, it may not) |
+| the junior waiter exits 2 (`running`) | not an event; start the waiter again |
 | `closed` | drop the row |
 | `merged` | drop the row, then run `script/merge_records list <owner>/<repo>#<N>` and give each record it names to its consumer ("The records a merge leaves"); a record it refuses has no consumer and is reported to the maintainer |
 | `timeout` | not an event; start the watcher again |
@@ -156,9 +173,10 @@ request in both organizations, so that nothing depends on a session's memory:
 
 The owner column copies the pull request's owner line (above, "The owner line"), `none` included.
 The mover is exactly one of: `lane <agent id>`; `queue` (armed, with a watcher on it);
-`watcher on <owner>/<repo>#<M>` (a blocker that has its own mover); `parked: architect <link>` (a
-decision already brought); `parked: bench <issue>` (a `needs-bench` item); `none (unclaimed)` (no
-owner line, or one that names `none`).
+`junior <session>` (a junior waiter running on it); `watcher on <owner>/<repo>#<M>` (a blocker
+that has its own mover); `parked: architect <link>` (a decision already brought);
+`parked: bench <issue>` (a `needs-bench` item); `none (unclaimed)` (no owner line, or one that
+names `none`).
 
 `script/ownership_table` in nifeos/agent_workflow generates the table from GitHub: one row per open
 pull request in both organizations, sorted by repository and number, with the owner line's time in
@@ -224,7 +242,9 @@ owner line, running checks and the merge queue, over a far shorter idle time.
 4. For each row, check that its mover still holds: the lane is alive, the queue entry exists with
    checks running or green, the blocker has its own mover, the parked item still waits on what it
    names. Check too that its owner is live (`script/owner_state show <owner>`); release an owner
-   only on a `new-lane` route (step 2).
+   only on a `new-lane` route (step 2). For an owner `opencode@<host>/<session>` on this host, run
+   `script/opencode_junior wait <session> --timeout 0`: `running` keeps the owner live, and an
+   ended junior routes by the routing table. An owner on another host is that host's to check.
 5. For each draft, read its hold paragraph and check every item it waits on.
 6. List the open pull requests Dependabot opened (`gh search prs --owner nifeos --owner partsfoundry
    --state open --author app/dependabot`). Route each that is not armed by "Dependency reviews".

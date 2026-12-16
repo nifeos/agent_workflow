@@ -163,8 +163,11 @@ the specification, a Flash junior carries it out, and a fresh Opus senior judges
 when `ROUTES` has no model for a role or names an unknown role, when `opencode/opencode.json` does
 not pin a routed model to exactly one provider with `allow_fallbacks` false, does not set
 `experimental.subagent_depth` to 2 (a role launched as a subagent must be able to launch one), or
-when `TRAILERS` has no row for a routed model or its row cannot name the snapshot that runs; else it
-prints `opencode_junior: clean`. It needs no network and no opencode.
+when `TRAILERS` has no row for a routed model or its row cannot name the snapshot that runs, or when
+"The bracket" table in `agents/senior-engineer.md` names a role or a model other than the one
+`ROUTES` gives that phase; else it prints `opencode_junior: clean`. It needs no network and no
+opencode. The bracket table states each phase's model once for a reader of the definition, and this
+check holds it to the routing table, so the two cannot drift apart (#56).
 
 `start` and `continue` put `--` right before the brief or message, so a text that begins with `--`
 is sent as text, not read as a flag.
@@ -174,7 +177,8 @@ is sent as text, not read as a flag.
 the export does not name, a failed export, a session from another worktree, an older export that
 names `location.directory` and one whose start time cannot be read, the summary of a stream with no
 session id and of one with `error` events, `agent` over a fixture source, `check` on a stale agent
-and an unpinned configuration, `descendants` on a hand-written process table, the commands file,
+and an unpinned configuration, the bracket table against `ROUTES` (each phase, a wrong model and a
+missing row), `descendants` on a hand-written process table, the commands file,
 mint, the ledger rows and the line that mint and start write and their refusals (with the agent
 ledger in a scratch directory), the trailer table (the snapshot read from a model id, a row that
 names one, a row that cannot, and a row that contradicts its id) and its notes, the parser's new
@@ -319,6 +323,13 @@ ROUTES = {
 GENERATED = ('<!-- Generated from agents/{role}.md by script/opencode_junior agent. '
              'Edit that file, then run it again. -->')
 PERMISSIONS = ('read', 'glob', 'grep', 'edit', 'shell', 'external_directory', 'skill', 'webfetch')
+# The bracket (nifeos/agent_workflow#56): the definition states each phase's model, and `check`
+# holds that table to ROUTES, so a reader of either finds the same answer.
+BRACKET_DEFINITION = os.path.join(ROOT, 'agents', 'senior-engineer.md')
+BRACKET_PHASES = (('specify', 'senior-engineer'), ('carry out', 'junior-engineer'),
+                  ('judge', 'senior-engineer'))
+BRACKET_ROW = re.compile(r'^\|\s*(specify|carry out|judge)\s*\|\s*`([a-z-]+)`[^|]*\|'
+                         r'\s*`([^`]+)`\s*\|')
 
 
 class Failure(Exception):
@@ -411,6 +422,43 @@ def route_problems(routes=None):
     return problems
 
 
+def bracket_rows(text):
+    """The `(phase, role, model)` rows of "The bracket" table in a definition, by phase."""
+    rows = {}
+    for line in text.split('\n'):
+        m = BRACKET_ROW.match(line)
+        if m:
+            rows[m.group(1)] = (m.group(2), m.group(3))
+    return rows
+
+
+def bracket_problems(text=None, routes=None):
+    """The problems of the bracket table: each phase names the role and the routed model."""
+    table = ROUTES if routes is None else routes
+    if text is None:
+        try:
+            with open(BRACKET_DEFINITION, encoding='utf-8') as f:
+                text = f.read()
+        except OSError as err:
+            return [f'opencode_junior: cannot read {BRACKET_DEFINITION}: {err}']
+    problems = []
+    rows = bracket_rows(text)
+    for phase, role in BRACKET_PHASES:
+        if phase not in rows:
+            problems.append(f'opencode_junior: agents/senior-engineer.md has no {phase!r} row '
+                            f'in "The bracket"')
+            continue
+        named, model = rows[phase]
+        if named != role:
+            problems.append(f'opencode_junior: the bracket row for {phase!r} names {named}; '
+                            f'it must name {role}')
+        want = table.get(role)
+        if want is not None and model != want:
+            problems.append(f'opencode_junior: the bracket row for {phase!r} names {model}; '
+                            f'ROUTES gives {want}')
+    return problems
+
+
 def config_problems(config, models=None):
     """The problems of the shared opencode configuration: each route's pin and the depth."""
     problems = []
@@ -472,6 +520,7 @@ def check_problems(source, target, config, trailers=None, routes=None):
         problems.append(stale)
     problems += route_problems(table)
     problems += model_problems(table.values(), trailers)
+    problems += bracket_problems(routes=table)
     problems += config_problems(config, list(table.values()))
     return problems
 
@@ -489,6 +538,7 @@ def roles_problems(config, trailers=None, root=ROOT, routes=None):
             problems.append(stale)
     problems += route_problems(table)
     problems += model_problems(table.values(), trailers)
+    problems += bracket_problems(routes=table)
     problems += config_problems(config, list(table.values()))
     return problems
 
@@ -2039,6 +2089,22 @@ def selftest_cases():
         expect('an unknown role is named',
                route_problems(dict(ROUTES, bench_operator=FLASH)),
                ['opencode_junior: ROUTES names an unknown role bench_operator'])
+        expect('the bracket agrees with ROUTES', bracket_problems(), [])
+        good_bracket = ('| specify | `senior-engineer` | `%s` |\n'
+                        '| carry out | `junior-engineer` | `%s` |\n'
+                        '| judge | `senior-engineer`, a fresh launch | `%s` |\n'
+                        % (ROUTES['senior-engineer'], ROUTES['junior-engineer'],
+                           ROUTES['senior-engineer']))
+        expect('a bracket row with another model is refused',
+               bracket_problems(good_bracket.replace(ROUTES['junior-engineer'],
+                                                     'openrouter/x/other')),
+               ['opencode_junior: the bracket row for \'carry out\' names openrouter/x/other; '
+                'ROUTES gives ' + ROUTES['junior-engineer']])
+        expect('a missing bracket row is refused',
+               bracket_problems(good_bracket.split('\n')[0]),
+               ['opencode_junior: agents/senior-engineer.md has no \'carry out\' row in '
+                '"The bracket"',
+                'opencode_junior: agents/senior-engineer.md has no \'judge\' row in "The bracket"'])
         unknown_route = dict(ROUTES, shepherd='openrouter/x/unknown')
         expect('a route to a model with no trailer row is refused',
                any('TRAILERS has no row for the model openrouter/x/unknown' in line
