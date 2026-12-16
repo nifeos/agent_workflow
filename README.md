@@ -33,8 +33,8 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/opencode_junior check`, `script/agent_id --selftest`, `script/senior_model --selftest`,
 `script/stale_lanes --selftest`, `script/trial_log --selftest`, `script/owner_state --selftest`,
 `script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
-`script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`
-and `script/ownership_table --selftest`.
+`script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
+`script/pin_drift --selftest` and `script/ownership_table --selftest`.
 CI also runs `script/opencode_junior --selftest`, `script/trial_log --selftest` and
 `script/owner_state --selftest` on macOS, where a detached junior's double fork, `setsid` and lock
 must behave as on Linux, `fcntl.flock` must behave as it does there, and so must the `ps` output
