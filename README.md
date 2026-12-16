@@ -31,7 +31,8 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/starting_context --selftest`, `script/opencode_junior --selftest`,
 `script/opencode_junior check`, `script/agent_id --selftest`, `script/senior_model --selftest`,
 `script/stale_lanes --selftest`, `script/trial_log --selftest`, `script/owner_state --selftest`,
-`script/lane_tokens --selftest` and `script/dependency_verdict --selftest`.
+`script/lane_tokens --selftest`, `script/dependency_verdict --selftest` and
+`script/merge_records --selftest`.
 CI also runs `script/opencode_junior --selftest`, `script/trial_log --selftest` and
 `script/owner_state --selftest` on macOS, where a detached junior's double fork, `setsid` and lock
 must behave as on Linux, `fcntl.flock` must behave as it does there, and so must the `ps` output
@@ -150,6 +151,20 @@ author, so a lane whose body becomes its merge message is still counted.
 
 The cost is one GraphQL query per 25 pull requests, about 11 points each, and one search per day of
 the range.
+
+## Merge records
+
+A merge leaves records outside its diff: each issue it closes, each roadmap block it changes, the
+body's `Ruling:` line, its row in the ownership table, the merge commit and each `CHANGELOG.md` it
+changes. `script/merge_records list <owner>/<repo>#<N>` prints one line for each,
+`<kind> <where> -> <consumer>`, with the consumer read from the table under "The records a merge
+leaves" in `skills/queue/SKILL.md`. A kind with no consumer there is refused with exit 3, so a new
+record kind cannot accumulate unread; a pull request that did not merge exits 5.
+
+`script/merge_records sweep` lists the open issues whose body names a pull request that merged: one
+search per repository in both organizations, then one GraphQL query per 50 cited pull requests,
+exiting 1 when it lists any. The shepherd runs it with the hourly sweep (`skills/queue/SKILL.md`,
+step 7).
 
 ## Lane tokens
 

@@ -30,8 +30,12 @@ merge, and a stall reaches the agent who can clear it. You route; you do not fix
   onto the line.
 - On a watcher's event, read the pull request, take the one action the routing table gives, update
   its row, and start the watcher again when the pull request is still open.
-- On "sweep the board", run the sweep checklist, whose step 2 runs `script/stale_lanes` (below).
-  Any row without a mover gets one in the same turn.
+- On "sweep the board", run the sweep checklist, whose step 2 runs `script/stale_lanes` (below)
+  and whose step 7 runs `script/merge_records sweep`. Any row without a mover gets one in the same
+  turn.
+- On a merge, run `script/merge_records list <owner>/<repo>#<N>` and give each record it names to
+  its consumer (`skills/queue/SKILL.md`, "The records a merge leaves"). Its `issue` line is yours:
+  close the issue when its named work landed, or comment why it stays open.
 - Launch a `junior-engineer` for a cause the routing table calls mechanical, and resume the owning
   `senior-engineer` (or start one) for every other cause, with a brief that links the pull request
   and states the event. Under opencode, launch a senior with the `subagent` tool (its definition

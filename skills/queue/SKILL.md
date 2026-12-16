@@ -117,7 +117,7 @@ action: the first row that matches it.
 | a draft | read its hold paragraph (`Held on`, `Blocked-by:`, `## What I need from you`); every item it waits on needs a mover. A reviewed draft is never held for demand: route it to finish and merge |
 | an architect fork, a credential, a bench session or a crates.io step | report to the maintainer and park it; never route these to a lane. A bench session runs under `bench-operator` (`agents/bench-operator.md`), with the architect at the desk |
 | `closed` | drop the row |
-| `merged` | drop the row; the merge cleanup goes to a `junior-engineer` |
+| `merged` | drop the row, then run `script/merge_records list <owner>/<repo>#<N>` and give each record it names to its consumer ("The records a merge leaves"); a record it refuses has no consumer and is reported to the maintainer |
 | `timeout` | not an event; start the watcher again |
 
 ## Dependency reviews
@@ -158,6 +158,28 @@ The mover is exactly one of: `lane <agent id>`; `queue` (armed, with a watcher o
 decision already brought); `parked: bench <issue>` (a `needs-bench` item). Edit the issue body in
 place each time a row changes, from a file kept outside every repository.
 
+## The records a merge leaves
+
+A merge leaves records outside its diff. Each one has a consumer; `script/merge_records list
+<owner>/<repo>#<N>` prints one line per record, `<kind> <where> -> <consumer>`, reading the table
+below. A record kind with no row here is refused with exit 3, so a kind cannot accumulate without
+a consumer. `script/merge_records sweep` lists the open issues whose body names a pull request
+that merged, and the shepherd runs it with the hourly sweep.
+
+| record | consumer |
+|---|---|
+| `issue` | `shepherd`: close it when its named work landed, or comment why it stays open |
+| `block` | `nifeos/record`: move the block's status and its delivery citation, or name the pull request that carries them |
+| `ruling` | `nifeos/record`: the decision file under `design/decisions/` |
+| `ownership-row` | `sweep`: drop the row |
+| `ledger-entry` | `git log`: the merge commit holds the specification |
+| `changelog` | `release`: the entry ships with the release |
+
+The kinds, as the tool finds them: `issue` is each issue the pull request closes; `block` is each
+file under `design/roadmap/` the diff changes; `ruling` is the body's `Ruling:` line;
+`ownership-row` is the pull request's own row; `ledger-entry` is the merge commit; `changelog` is
+each `CHANGELOG.md` the diff changes. A repository without that file owes no changelog.
+
 ## The stalled label
 
 A repository that calls agent_workflow's `stale-pull-requests.yml` (README, "Stale pull requests")
@@ -180,7 +202,7 @@ owner line, running checks and the merge queue, over a far shorter idle time.
 1. List every open pull request: `gh search prs --owner nifeos --owner partsfoundry --state open
    --limit 200`.
 2. Run `script/stale_lanes` from a checkout of nifeos/agent_workflow. Each pull request it lists
-   is routed by its route, the word after `idle <minutes>m`, in step 8, as `agents/shepherd.md`
+   is routed by its route, the word after `idle <minutes>m`, in step 9, as `agents/shepherd.md`
    ("Stalled lanes") says, whatever its row says. A listing alone never releases an owner line;
    only a `new-lane` route does, in the turn that starts the next agent. A pull request labelled
    `stalled` ("The stalled label") is read the same way;
@@ -206,7 +228,11 @@ owner line, running checks and the merge queue, over a far shorter idle time.
      `success`, leaves it armed. Otherwise disarm it; then, when that run exists and its `attempt`
      is 1, re-run it (`gh run rerun <databaseId>`) so that the arm workflow judges the head again,
      and when there is no run or it was already re-run, report it to the maintainer.
-7. Open `weekly-failure` issues in both organizations each need a lane.
-8. Any row without a mover gets one in the same turn, by the routing table. A pull request
+7. Run `script/merge_records sweep` from a checkout of nifeos/agent_workflow. Each line is an open
+   issue whose body names a pull request that merged: close it when its named work landed, or
+   comment why it stays open (a hardware run, a later release, a condition the pull request did
+   not meet).
+8. Open `weekly-failure` issues in both organizations each need a lane.
+9. Any row without a mover gets one in the same turn, by the routing table. A pull request
    `script/stale_lanes` listed is such a row. Nothing waits for the next sweep.
-9. Write the table back and report one line: open, armed, with a lane, parked, and what moved.
+10. Write the table back and report one line: open, armed, with a lane, parked, and what moved.
