@@ -9,6 +9,7 @@ it loads. Procedures shared between roles live in `../skills/`; rules live in
 | `senior-engineer` | opus, or sonnet in the senior-model trial | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | runs a lane: claims, specifies, gets a risky specification and final head reviewed, splits large work, hands off, reviews, records the lane | nife's lane skills |
 | `lane` | opus, or sonnet in the senior-model trial | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | the same definition under its older launch name | nife's lane skills |
 | `junior-engineer` | DeepSeek V4.1 Flash under opencode, or sonnet | Bash, Read, Edit, Write | carries out a specification exactly | nife's lane skills |
+| `research-gatherer` | DeepSeek V4.1 Flash under opencode, or sonnet | Read, Glob, Grep, ToolSearch, WebFetch, WebSearch | gathers research and reports every finding with a citation; read-only, so no edit, commit or push | nothing; launched with `--agent` |
 | `shepherd` | sonnet | Bash, Read, Write, Agent, SendMessage, ToolSearch | carries every open pull request to merge | `queue` |
 | `technical-writer` | opus | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | record and repository prose, drafts of upstream text | `writing` |
 | `pull-request-reviewer` | opus | Bash, Read, Write, ToolSearch, WebFetch, WebSearch | reviews one pull request, read-only, and posts one comment review; with `plan`, a lane's specification and its size before handoff; also a risky lane's final head before arming | `writing` |
@@ -19,7 +20,9 @@ The `model` column is Claude Code's. The model each role starts on under opencod
 `script/opencode_junior` (`ROUTES`), below.
 
 A junior runs under opencode through `script/opencode_junior`, which reads `opencode/`; its
-definition there is generated from `junior-engineer.md`.
+definition there is generated from `junior-engineer.md`. The same launcher runs any role its
+`ROLES` names that may start a session, with `--agent <role>`; `research-gatherer` is the read-only
+one, and its definition is generated from `research-gatherer.md`.
 
 ## Model routing
 
@@ -29,6 +32,7 @@ generated definition of its role (#42). Flash is the workhorse, and Opus bracket
 | role | opencode model | what it does |
 |---|---|---|
 | `junior-engineer` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | implementation, gates, CI fixes, conflict merges, pin bumps, mechanical sweeps |
+| `research-gatherer` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | research gathering: citing reports, read-only |
 | `shepherd` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | the routing of open pull requests |
 | `senior-engineer` | `openrouter/anthropic/claude-opus-5.5` | design, specification, judging finished work |
 | `lane` | `openrouter/anthropic/claude-opus-5.5` | the same definition under its older launch name |
@@ -53,8 +57,10 @@ one: the shepherd starts a senior engineer, and that senior starts a `pull-reque
 `model:` line in each source is the model the role takes in Claude Code.
 
 `pull-request-reviewer` runs read-only under opencode: its generated definition denies `edit`, so
-it writes its review file and its scratch files with a shell command. `stranger` and
-`bench-operator` stay on their models, since neither runs under opencode.
+it writes its review file and its scratch files with a shell command. `research-gatherer` is
+read-only too, and denies `shell` as well, so it runs no command, writes no file, commits nothing
+and pushes nothing: its report is its last message. `stranger` and `bench-operator` stay on their
+models, since neither runs under opencode.
 
 Start a primary role from its worktree with
 `OPENCODE_CONFIG_DIR=<checkout>/opencode opencode run --agent <name>`, where `<checkout>` is this
