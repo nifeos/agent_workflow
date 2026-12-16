@@ -67,7 +67,7 @@ You are the shepherd. You route; you do not fix.
 
 `script/stale_lanes` in nifeos/agent_workflow lists the open pull requests whose owner has gone
 quiet. It prints one line each, `<owner>/<repo>#<N> <owner> idle <minutes>m <route> (<cause>)`;
-its header holds the selection rules.
+its header holds the selection rules. It exits 1 when it lists any, 0 when none.
 
 The route is taken from the owner's state and from the state of each owner string its
 `WAITING` reason names, a junior it waits on (`script/owner_state show`). Run it from your own
