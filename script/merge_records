@@ -1,0 +1,464 @@
+#!/usr/bin/env python3
+"""Route the records a merge leaves behind.
+
+    script/merge_records list <owner>/<repo>#<N> [--queue-skill PATH]
+    script/merge_records sweep [--repo OWNER/REPO]... [--limit N] [--pause SECONDS]
+                               [--queue-skill PATH]
+    script/merge_records --selftest
+
+A merge leaves records outside its diff, and each one has a consumer. `list` reads a merged pull
+request with `gh` and prints one line per record it left:
+
+    <kind> <where> -> <consumer>
+
+The kinds are `issue` (each issue the pull request closes), `block` (each file under
+`design/roadmap/` the diff changes), `ruling` (the body's `Ruling:` line), `ownership-row` (the
+pull request's own row in the ownership table), `ledger-entry` (the merge commit, whose message is
+the title and body) and `changelog` (each `CHANGELOG.md` the diff changes). A repository with no
+`CHANGELOG.md` owes no changelog.
+
+The consumers are read from the table under "The records a merge leaves" in
+`skills/queue/SKILL.md` (skills/queue/SKILL.md in this checkout unless `--queue-skill` names
+another file). A kind with no row there is refused: its line is not printed, one line
+`refused <kind>: no consumer in <path>` goes to stderr, and the exit is 3. A record kind cannot
+accumulate without a consumer.
+
+`sweep` lists the open issues in nifeos and partsfoundry whose body names a pull request that
+merged: one search per repository, then one GraphQL query per 50 cited pull requests. It prints
+`issue <owner>/<repo>#<M> names merged <owner>/<repo>#<N>`, one per pair, and exits 1 when it
+lists any, 0 when none. It sleeps `--pause` seconds (default 2) between repository searches, since
+GitHub answers 30 search requests a minute. The shepherd runs it with the hourly sweep.
+
+`list` exits 0 when it routed every record, 3 when it refused one, 5 when the pull request did not
+merge, 2 on bad usage and 1 when `gh` fails. `--selftest` runs the cases below with no network call
+and prints `merge_records selftest: <n> cases pass`, or one line per failing case on stderr and
+exit 1.
+
+Name: provisional, minted 2026-12-16 (UTC) by lane/100-route-records.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+DEFAULT_QUEUE = os.path.join(os.path.dirname(HERE), 'skills', 'queue', 'SKILL.md')
+
+KINDS = ('issue', 'block', 'ruling', 'ownership-row', 'ledger-entry', 'changelog')
+RANK = {kind: index for index, kind in enumerate(KINDS)}
+
+CONSUMER_ROW = re.compile(r'^\|\s*`([a-z][a-z-]*)`\s*\|\s*(.+?)\s*\|\s*$')
+RULING = re.compile(r'^Ruling:[ \t]*(.+?)[ \t]*$', re.M)
+CITATION = re.compile(r'(?<![A-Za-z0-9_])'
+                      r'(?:(?P<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+))?'
+                      r'#(?P<number>[0-9]+)')
+TARGET = re.compile(r'^(?P<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(?P<number>[0-9]+)$')
+
+MAX_REFS_PER_ISSUE = 20
+OUR_OWNERS = ('nifeos/', 'partsfoundry/')
+SECTION = '## The records a merge leaves'
+
+
+def run(command):
+    """The stdout of `command`, or RuntimeError with its stderr."""
+    try:
+        out = subprocess.run(command, capture_output=True, text=True)
+    except OSError as error:
+        raise RuntimeError(str(error))
+    if out.returncode != 0:
+        raise RuntimeError(out.stderr.strip() or f'exit {out.returncode}')
+    return out.stdout
+
+
+def parse_consumers(text):
+    """Map each record kind in a queue skill body to its consumer text.
+
+    Only the table under `SECTION` counts, since the routing table above it also has rows of one
+    backticked word, and those name events, not record kinds. A file without the section is read
+    whole, which keeps the self-test fixtures simple.
+    """
+    start = text.find(SECTION)
+    if start >= 0:
+        body = text[start + len(SECTION):]
+        end = body.find('\n## ')
+        if end >= 0:
+            body = body[:end]
+    else:
+        body = text
+    consumers = {}
+    for line in body.split('\n'):
+        matched = CONSUMER_ROW.match(line)
+        if matched and matched.group(1) not in consumers:
+            consumers[matched.group(1)] = matched.group(2)
+    return consumers
+
+
+def records_of(pull, target):
+    """The records `pull` left, as `(kind, where)` pairs in kind order."""
+    records = []
+    repo = target.rsplit('#', 1)[0]
+    for ref in pull.get('closingIssuesReferences') or []:
+        owner = (ref.get('repository') or {}).get('nameWithOwner') or repo
+        records.append(('issue', f"{owner}#{ref['number']}"))
+    for path in sorted({item.get('path', '') for item in pull.get('files') or []}):
+        if path.startswith('design/roadmap/') and path.endswith('.md'):
+            records.append(('block', path))
+        if path == 'CHANGELOG.md' or path.endswith('/CHANGELOG.md'):
+            records.append(('changelog', path))
+    matched = RULING.search(pull.get('body') or '')
+    if matched:
+        records.append(('ruling', matched.group(1)))
+    records.append(('ownership-row', target))
+    sha = (pull.get('mergeCommit') or {}).get('oid')
+    if sha:
+        records.append(('ledger-entry', sha))
+    unique = []
+    for kind, where in records:
+        if (kind, where) not in unique:
+            unique.append((kind, where))
+    return sorted(unique, key=lambda item: (RANK.get(item[0], len(KINDS)), item[1]))
+
+
+def route(records, consumers):
+    """Split records into routed lines and refused kinds, each in kind order."""
+    lines = []
+    refused = []
+    for kind, where in records:
+        consumer = consumers.get(kind)
+        if consumer is None:
+            if kind not in refused:
+                refused.append(kind)
+        else:
+            lines.append((kind, where, consumer))
+    return lines, refused
+
+
+def format_line(line):
+    kind, where, consumer = line
+    return f'{kind} {where} -> {consumer.replace("`", "")}'
+
+
+def merged(pull):
+    """Whether `pull` merged: GitHub's state, and a merge commit to point at."""
+    return pull.get('state') == 'MERGED' and bool(pull.get('mergedAt'))
+
+
+def fetch_pull(target):
+    """The pull request's fields, from `gh`; RuntimeError when it does not answer."""
+    matched = TARGET.match(target)
+    repo, number = matched.group('repo'), matched.group('number')
+    fields = ('number,state,mergedAt,mergeCommit,body,files,closingIssuesReferences')
+    return json.loads(run(['gh', 'pr', 'view', number, '-R', repo, '--json', fields]))
+
+
+def read_consumers(path):
+    """The consumer table of a queue skill, or RuntimeError when it cannot be read."""
+    try:
+        with open(path, encoding='utf-8') as source:
+            return parse_consumers(source.read())
+    except OSError as error:
+        raise RuntimeError(f'{path}: {error}')
+
+
+def command_list(args):
+    """`list`: route one merged pull request's records; 0, 3 or 5."""
+    target = None
+    queue = DEFAULT_QUEUE
+    index = 0
+    while index < len(args):
+        if args[index] == '--queue-skill' and index + 1 < len(args):
+            queue = args[index + 1]
+            index += 2
+            continue
+        if target is None and not args[index].startswith('-'):
+            target = args[index]
+            index += 1
+            continue
+        return usage()
+    if target is None or not TARGET.match(target):
+        return usage()
+    try:
+        consumers = read_consumers(queue)
+        pull = fetch_pull(target)
+    except (RuntimeError, ValueError) as error:
+        print(f'merge_records: {error}', file=sys.stderr)
+        return 1
+    if not merged(pull):
+        print(f'not merged {target}')
+        return 5
+    lines, refused = route(records_of(pull, target), consumers)
+    for line in lines:
+        print(format_line(line))
+    for kind in refused:
+        print(f'refused {kind}: no consumer in {queue}', file=sys.stderr)
+    return 3 if refused else 0
+
+
+def citations(text, repo):
+    """The our-organization pull request citations in `text`, as `(repo, number)` pairs.
+
+    A citation of another organization (`actions/stale#1378`) names no pull request of ours and is
+    dropped, so the sweep never tries to resolve it.
+    """
+    found = []
+    for matched in CITATION.finditer(text or ''):
+        number = int(matched.group('number'))
+        if number < 1:
+            continue
+        cited = matched.group('repo') or repo
+        if not cited.startswith(OUR_OWNERS):
+            continue
+        found.append((cited, number))
+    unique = []
+    for item in found:
+        if item not in unique:
+            unique.append(item)
+    return unique[:MAX_REFS_PER_ISSUE]
+
+
+def sweep_rows(issues, is_merged):
+    """One `(issue ref, pull ref)` row per open issue that names a merged pull request.
+
+    `issues` are `(repo, number, body)` triples, in the order the sweep read them; `is_merged`
+    takes `(repo, number)` and returns whether that pull request merged.
+    """
+    rows = []
+    for repo, number, body in issues:
+        for ref_repo, ref_number in citations(body, repo):
+            if (ref_repo, ref_number) == (repo, number):
+                continue
+            if is_merged(ref_repo, ref_number):
+                row = (f'{repo}#{number}', f'{ref_repo}#{ref_number}')
+                if row not in rows:
+                    rows.append(row)
+    return rows
+
+
+def default_repos():
+    """Every repository in nifeos and partsfoundry, as `owner/name`."""
+    repos = []
+    for owner in ('nifeos', 'partsfoundry'):
+        answer = json.loads(run(['gh', 'repo', 'list', owner, '--limit', '500',
+                                 '--json', 'nameWithOwner']))
+        repos += [item['nameWithOwner'] for item in answer]
+    return repos
+
+
+def open_issues(repo, limit):
+    """The open issues of `repo` that are not the ownership table, as triples.
+
+    The ownership table is one issue per organization and its body names open pull requests, not
+    merged work, so its own rows are not records of a merge.
+    """
+    answer = json.loads(run(['gh', 'search', 'issues', '--repo', repo, '--state', 'open',
+                             '--limit', str(limit), '--json', 'number,body,labels']))
+    return [(repo, item['number'], item.get('body') or '') for item in answer
+            if 'ownership-table' not in [label.get('name') for label in item.get('labels') or []]]
+
+
+def merged_states(refs):
+    """Map each `(repo, number)` in `refs` to True when its pull request merged."""
+    by_repo = {}
+    for repo, number in refs:
+        by_repo.setdefault(repo, set()).add(number)
+    states = {}
+    for repo in sorted(by_repo):
+        owner, _, name = repo.partition('/')
+        numbers = sorted(by_repo[repo])
+        for start in range(0, len(numbers), 50):
+            chunk = numbers[start:start + 50]
+            aliases = '\n'.join(f'p{index}: pullRequest(number: {number}) {{ number state }}'
+                                for index, number in enumerate(chunk))
+            query = (f'query {{ repository(owner: {json.dumps(owner)}, '
+                     f'name: {json.dumps(name)}) {{ {aliases} }} }}')
+            try:
+                answer = json.loads(run(['gh', 'api', 'graphql', '-f', f'query={query}']))
+                found = ((answer.get('data') or {}).get('repository') or {})
+            except RuntimeError:
+                found = None
+            for index, number in enumerate(chunk):
+                if found is None:
+                    # One unresolvable number fails the whole query; ask for each alone.
+                    try:
+                        one = json.loads(run(['gh', 'pr', 'view', str(number), '-R', repo,
+                                              '--json', 'state']))
+                        states[(repo, number)] = one.get('state') == 'MERGED'
+                    except RuntimeError:
+                        states[(repo, number)] = False
+                    continue
+                item = found.get(f'p{index}') or {}
+                states[(repo, number)] = item.get('state') == 'MERGED'
+    return states
+
+
+def command_sweep(args):
+    """`sweep`: list the open issues whose body names a merged pull request; 0 or 1."""
+    repos = []
+    limit = 100
+    pause = 2.0
+    queue = DEFAULT_QUEUE
+    index = 0
+    while index < len(args):
+        flag = args[index]
+        value = args[index + 1] if index + 1 < len(args) else None
+        if flag == '--repo' and value:
+            repos.append(value)
+        elif flag == '--limit' and value and value.isdigit():
+            limit = int(value)
+        elif flag == '--pause' and value and re.fullmatch(r'[0-9]+(\.[0-9]+)?', value):
+            pause = float(value)
+        elif flag == '--queue-skill' and value:
+            queue = value
+        else:
+            return usage()
+        index += 2
+    try:
+        consumers = read_consumers(queue)
+        selected = repos or default_repos()
+        issues = []
+        for position, repo in enumerate(selected):
+            if position and pause:
+                time.sleep(pause)
+            issues += open_issues(repo, limit)
+        refs = []
+        for repo, _, body in issues:
+            refs += citations(body, repo)
+        states = merged_states(refs)
+        rows = sweep_rows(issues, lambda repo, number: states.get((repo, number), False))
+    except (RuntimeError, KeyError, TypeError, ValueError) as error:
+        print(f'merge_records: {error}', file=sys.stderr)
+        return 2
+    # A sweep lists issue records; with no consumer for that kind, it refuses to list any.
+    if rows and 'issue' not in consumers:
+        print(f'refused issue: no consumer in {queue}', file=sys.stderr)
+        return 3
+    for issue, pull in rows:
+        print(f'issue {issue} names merged {pull}')
+    return 1 if rows else 0
+
+
+def usage():
+    print(__doc__.split('\n\n')[1], file=sys.stderr)
+    return 2
+
+
+def selftest():
+    """Exercise the routing and the sweep with no network call; 0 when every case holds."""
+    table = '\n'.join([
+        '| `closed` | drop the row |',
+        '## The records a merge leaves',
+        '',
+        '| record | consumer |',
+        '|---|---|',
+        '| `issue` | `shepherd`: close it, or comment why it stays open |',
+        '| `block` | `record`: move the status and the delivery citation |',
+        '| `ruling` | `record`: the decision file |',
+        '| `ownership-row` | `sweep`: drop the row |',
+        '| `ledger-entry` | `git log`: the merge commit |',
+        '| `changelog` | `release`: the entry ships |',
+        '',
+        'Prose with a `backticked` cell that is not a row.',
+        '| `not backticked` | not a consumer row |',
+        '| `issue | a missing second cell |',
+    ])
+    consumers = parse_consumers(table)
+    pull = {
+        'state': 'MERGED',
+        'mergedAt': '2026-12-14T03:26:21Z',
+        'mergeCommit': {'oid': '4f3b587c' + '0' * 32},
+        'body': 'Closes #95\n\nRuling: nifeos/agent_workflow#77, 2026-12-14\n',
+        'files': [{'path': 'CHANGELOG.md'},
+                  {'path': 'design/roadmap/1212-clock.md'},
+                  {'path': 'script/owner_state'}],
+        'closingIssuesReferences': [
+            {'number': 95, 'repository': {'nameWithOwner': 'nifeos/agent_workflow'}},
+        ],
+    }
+    target = 'nifeos/agent_workflow#94'
+    records = records_of(pull, target)
+    lines, refused = route(records, consumers)
+    missing = dict(consumers)
+    del missing['changelog']
+    missing_lines, missing_refused = route(records, missing)
+    no_files = dict(pull, files=[], body='Ruling: #77\n', closingIssuesReferences=[])
+    bare_records = records_of(no_files, 'nifeos/agent_workflow#1')
+    bare_lines, bare_refused = route(bare_records, consumers)
+    nested = records_of(dict(pull, files=[{'path': 'crates/x/CHANGELOG.md'}]),
+                        'nifeos/agent_workflow#2')
+    unmerged = dict(pull, state='OPEN', mergedAt=None, mergeCommit=None)
+    issues = [('nifeos/nife', 1, 'work landed in #12 and nifeos/record#7, see also #13'),
+              ('nifeos/nife', 2, 'nothing merged yet: #14'),
+              ('nifeos/nife', 3, 'a code fence says #12 twice: #12'),
+              ('nifeos/nife', 12, 'self reference #12'),
+              ('nifeos/nife', 5, 'upstream actions/stale#1378, unrelated')]
+    merged_set = {('nifeos/nife', 12), ('nifeos/record', 7)}
+    rows = sweep_rows(issues, lambda repo, number: (repo, number) in merged_set)
+
+    checks = []
+
+    def check(label, got, want):
+        checks.append((label, got, want))
+
+    check('six kinds, in kind order', [line[0] for line in lines], list(KINDS))
+    check('the closing issue keeps its repository', lines[0][1], 'nifeos/agent_workflow#95')
+    check('the ruling line is routed', [l for l in lines if l[0] == 'ruling'][0][1],
+          'nifeos/agent_workflow#77, 2026-12-14')
+    check('nothing refused', refused, [])
+    check('falsifier: a removed changelog row refuses the kind',
+          missing_refused, ['changelog'])
+    check('falsifier: the refused line is not printed',
+          [line[0] for line in missing_lines], [kind for kind in KINDS if kind != 'changelog'])
+    check('a ruling keeps the text the body gives', bare_lines[0][1], '#77')
+    check('a merge with no optional record leaves three',
+          [line[0] for line in bare_lines], ['ruling', 'ownership-row', 'ledger-entry'])
+    check('no refusal on the bare merge', bare_refused, [])
+    check('a nested CHANGELOG is a changelog record',
+          [where for kind, where in nested if kind == 'changelog'], ['crates/x/CHANGELOG.md'])
+    check('a pull request that did not merge is not merged', merged(unmerged), False)
+    check('a merged pull request is merged', merged(pull), True)
+    check('sweep lists cross repository citations',
+          [row for row in rows if row[0] == 'nifeos/nife#1'],
+          [('nifeos/nife#1', 'nifeos/nife#12'), ('nifeos/nife#1', 'nifeos/record#7')])
+    check('sweep dedupes one issue naming one pull request twice',
+          len([row for row in rows if row[0] == 'nifeos/nife#3']), 1)
+    check('sweep ignores an issue that cites itself',
+          [row for row in rows if row[0] == 'nifeos/nife#12'], [])
+    check('sweep ignores another organization',
+          [row for row in rows if row[0] == 'nifeos/nife#5'], [])
+    check('sweep finds nothing with no merged citation',
+          sweep_rows([('nifeos/nife', 2, 'nothing merged yet: #14')],
+                     lambda repo, number: False), [])
+    check('the consumer table skips prose and malformed rows', len(consumers), len(KINDS))
+    check('a malformed row adds no kind', 'not backticked' in consumers, False)
+    check('a row outside the section is not a record kind', 'closed' in consumers, False)
+
+    bad = 0
+    for label, got, want in checks:
+        if got != want:
+            print(f'merge_records selftest: {label}: got {got!r}, want {want!r}',
+                  file=sys.stderr)
+            bad += 1
+    if bad:
+        return 1
+    print(f'merge_records selftest: {len(checks)} cases pass')
+    return 0
+
+
+def main(argv):
+    """Run `script/merge_records`; the exit codes are in the docstring."""
+    if argv[1:] == ['--selftest']:
+        return selftest()
+    if not argv[1:]:
+        return usage()
+    if argv[1] == 'list':
+        return command_list(argv[2:])
+    if argv[1] == 'sweep':
+        return command_sweep(argv[2:])
+    return usage()
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))
