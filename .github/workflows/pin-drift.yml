@@ -1,0 +1,27 @@
+name: pin drift
+
+on:
+  schedule:
+    - cron: '27 6 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  pins:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: report crate-workflows pin drift
+        run: >-
+          python3 script/pin_drift
+          --summary "$GITHUB_STEP_SUMMARY"
+          --file-issue
+          --repository "$GITHUB_REPOSITORY"
+          --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"

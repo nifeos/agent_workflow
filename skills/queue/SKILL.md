@@ -267,7 +267,9 @@ owner line, running checks and the merge queue, over a far shorter idle time.
    issue whose body names a pull request that merged: close it when its named work landed, or
    comment why it stays open (a hardware run, a later release, a condition the pull request did
    not meet).
-8. Open `weekly-failure` issues in both organizations each need a lane.
+8. Open `weekly-failure` issues in both organizations each need a lane. Which crate repositories
+   are behind the newest crate-workflows tag is read from the open `pin-drift` issue in
+   nifeos/agent_workflow, not remembered: the weekly pin drift workflow maintains it.
 9. Any row without a mover gets one in the same turn, by the routing table. A pull request
    `script/stale_lanes` listed is such a row. Nothing waits for the next sweep.
 10. Write the table back and report one line: open, armed, with a lane, parked, and what moved.

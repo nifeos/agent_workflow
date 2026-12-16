@@ -1,0 +1,537 @@
+#!/usr/bin/env python3
+"""Report every crate whose crate-workflows pin is behind the newest tag.
+
+`script/pin_drift` is a provisional name: the architect may rename it before the first tag.
+
+    script/pin_drift                     report every partsfoundry crate repository
+    script/pin_drift --check             exit 1 when any repository is behind or unreadable
+    script/pin_drift --summary FILE      also append the table to FILE (the run summary)
+    script/pin_drift --file-issue        upsert the pinned issue in --repository
+    script/pin_drift --offline WORKSPACE read local checkouts instead of the API
+    script/pin_drift --selftest          run the fixture cases
+
+Without --check the script reports and exits 0. It reads every file under `.github/workflows/`
+on each repository's default branch through the API, never a working checkout, unless --offline
+is given.
+"""
+
+import argparse
+import dataclasses
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.parse
+
+sys.dont_write_bytecode = True
+
+ORG = "partsfoundry"
+WORKFLOWS_REPO = "crate-workflows"
+WORKFLOWS_URL = "https://github.com/partsfoundry/crate-workflows.git"
+MARKER = "<!-- pin-drift: crate-workflows pins -->"
+LABEL = "pin-drift"
+LABEL_COLOR = "d4c5f9"
+LABEL_DESCRIPTION = "A partsfoundry crate repository pins an older or unreadable crate-workflows tag."
+TITLE = "Crate repositories behind the newest crate-workflows tag"
+
+USES_CW = re.compile(r"^\s*uses:\s*partsfoundry/crate-workflows/")
+PIN_FULL = re.compile(
+    r"^\s*uses:\s*partsfoundry/crate-workflows/\S+@([0-9a-fA-F]{40})\s+#\s*v([0-9]+)\s*$")
+SHA_AT = re.compile(r"@[0-9a-fA-F]{40}(?:\s|$)")
+TAG_COMMENT = re.compile(r"#\s*v[0-9]+\s*$")
+TAG_REF = re.compile(r"refs/tags/v([0-9]+)(\^\{\})?$")
+
+
+class ApiError(Exception):
+    pass
+
+
+@dataclasses.dataclass
+class Row:
+    name: str
+    pins: list
+    distance: object
+    verdict: str
+
+    def pin_cell(self):
+        if not self.pins:
+            return "-"
+        shown = []
+        for tag, sha in self.pins:
+            shown.append(f"v{tag}@{sha[:10]}")
+        return ", ".join(shown)
+
+
+def parse_workflows(files):
+    """(pins, malformed) from {workflow file name: text}.
+
+    A pin is (tag number, commit sha, file, line). A line that calls crate-workflows but does
+    not carry `@<40 hex> # vN` is malformed with the reason.
+    """
+    pins, malformed = [], []
+    for name, text in sorted(files.items()):
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if not USES_CW.match(line):
+                continue
+            match = PIN_FULL.match(line)
+            if match:
+                pins.append((int(match.group(2)), match.group(1), name, lineno))
+                continue
+            if "@" not in line:
+                detail = "missing @<sha>"
+            elif not SHA_AT.search(line):
+                detail = "commit after @ is not a 40-character hex sha"
+            elif not TAG_COMMENT.search(line.strip()):
+                detail = 'missing a "# vN" tag comment'
+            else:
+                detail = "unexpected text after the pin"
+            malformed.append((name, lineno, detail))
+    return pins, malformed
+
+
+def distinct_pins(pins):
+    pairs = {(tag, sha) for tag, sha, _, _ in pins}
+    return sorted(pairs, key=lambda pair: (-pair[0], pair[1]))
+
+
+def evaluate(name, files, newest_tag, newest_sha, distance_fn):
+    pins, malformed = parse_workflows(files)
+    pairs = distinct_pins(pins)
+    if malformed:
+        file, lineno, detail = malformed[0]
+        return Row(name, pairs, None, f"unreadable {file}:{lineno}: {detail}")
+    if not pins:
+        return Row(name, pairs, None, "no pin")
+    oldest = min(pins, key=lambda pin: (pin[0], pin[1]))
+    if oldest[0] < newest_tag:
+        return Row(name, pairs, distance_fn(oldest[1], newest_sha), "behind")
+    if oldest[0] == newest_tag and oldest[1] == newest_sha:
+        return Row(name, pairs, 0, "current")
+    if oldest[0] > newest_tag:
+        return Row(name, pairs, None, "current")
+    return Row(name, pairs, distance_fn(oldest[1], newest_sha), "current")
+
+
+def check_fails(rows):
+    return any(row.verdict == "behind" or row.verdict.startswith("unreadable")
+               for row in rows)
+
+
+def table_text(rows):
+    lines = [
+        "| Repository | Pins | Commit distance | Verdict |",
+        "|---|---|---|---|",
+    ]
+    for row in rows:
+        distance = "-" if row.distance is None else str(row.distance)
+        lines.append(f"| {row.name} | {row.pin_cell()} | {distance} | {row.verdict} |")
+    return "\n".join(lines)
+
+
+def report_text(rows, newest_tag, newest_sha, offline=False):
+    lines = [f"Newest crate-workflows tag: v{newest_tag} ({newest_sha[:12]})", ""]
+    if offline:
+        lines.append("offline: reading local checkouts; a checkout may be a worktree's stale copy.")
+        lines.append("")
+    lines.append(table_text(rows))
+    return "\n".join(lines) + "\n"
+
+
+def gh_api(method, path, body=None, raw=False):
+    cmd = ["gh", "api", "-X", method, path]
+    if raw:
+        cmd += ["-H", "Accept: application/vnd.github.raw"]
+    if body is not None:
+        cmd += ["--input", "-"]
+    run = subprocess.run(cmd, input=json.dumps(body) if body is not None else None,
+                         capture_output=True, text=True)
+    if run.returncode != 0:
+        lines = (run.stderr or run.stdout or "no output").strip().splitlines() or ["no output"]
+        raise ApiError(f"{method} {path}: {lines[0]}")
+    if raw:
+        return run.stdout
+    return json.loads(run.stdout) if run.stdout.strip() else None
+
+
+def api_repositories():
+    repositories, page = [], 1
+    while True:
+        got = gh_api("GET", f"orgs/{ORG}/repos?per_page=100&page={page}") or []
+        repositories += got
+        if len(got) < 100:
+            break
+        page += 1
+    return [(repo["name"], repo.get("default_branch") or "main")
+            for repo in repositories if not repo.get("archived")]
+
+
+def api_workflow_files(repo, branch):
+    ref = urllib.parse.quote(branch, safe="")
+    try:
+        listing = gh_api("GET", f"repos/{ORG}/{repo}/contents/.github/workflows?ref={ref}")
+    except ApiError as error:
+        if "404" in str(error):
+            return {}
+        raise
+    files = {}
+    for item in listing or []:
+        if item.get("type") != "file":
+            continue
+        path = urllib.parse.quote(item["path"], safe="/")
+        files[item["name"]] = gh_api(
+            "GET", f"repos/{ORG}/{repo}/contents/{path}?ref={ref}", raw=True)
+    return files
+
+
+def parse_ls_remote(output):
+    plain, peeled = {}, {}
+    for line in output.splitlines():
+        if "\t" not in line:
+            continue
+        sha, ref = line.split("\t", 1)
+        match = TAG_REF.match(ref)
+        if not match:
+            continue
+        number = int(match.group(1))
+        if match.group(2):
+            peeled[number] = sha
+        else:
+            plain.setdefault(number, sha)
+    tags = dict(plain)
+    tags.update(peeled)
+    if not tags:
+        raise RuntimeError("crate-workflows has no vN tag")
+    newest = max(tags)
+    return newest, tags[newest]
+
+
+def newest_tag_remote():
+    run = subprocess.run(["git", "ls-remote", "--tags", WORKFLOWS_URL],
+                         capture_output=True, text=True)
+    if run.returncode != 0:
+        lines = (run.stderr or run.stdout or "no output").strip().splitlines() or ["no output"]
+        raise RuntimeError(f"git ls-remote failed: {lines[0]}")
+    return parse_ls_remote(run.stdout)
+
+
+def api_distance(pinned, newest_sha, cache):
+    if pinned == newest_sha:
+        return 0
+    key = (pinned, newest_sha)
+    if key in cache:
+        return cache[key]
+    try:
+        data = gh_api("GET", f"repos/{ORG}/{WORKFLOWS_REPO}/compare/{pinned}...{newest_sha}") or {}
+        if data.get("status") in ("ahead", "identical"):
+            value = data.get("ahead_by")
+        else:
+            value = None
+    except ApiError:
+        value = None
+    cache[key] = value
+    return value
+
+
+def offline_repositories(workspace):
+    names = []
+    for entry in sorted(os.listdir(workspace)):
+        path = os.path.join(workspace, entry)
+        if not os.path.isdir(path) or not os.path.exists(os.path.join(path, ".git")):
+            continue
+        if os.path.isdir(os.path.join(path, ".github", "workflows")):
+            names.append(entry)
+    return names
+
+
+def offline_workflow_files(workspace, repo):
+    root = os.path.join(workspace, repo, ".github", "workflows")
+    files = {}
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        for filename in sorted(filenames):
+            full = os.path.join(dirpath, filename)
+            rel = os.path.relpath(full, root)
+            with open(full, encoding="utf-8", errors="replace") as handle:
+                files[rel] = handle.read()
+    return files
+
+
+def offline_newest_tag(workspace):
+    repo_dir = os.path.join(workspace, WORKFLOWS_REPO)
+    if not os.path.isdir(os.path.join(repo_dir, ".git")):
+        return newest_tag_remote()
+    run = subprocess.run(["git", "-C", repo_dir, "tag", "-l", "v*"],
+                         capture_output=True, text=True)
+    if run.returncode != 0:
+        raise RuntimeError(f"git tag failed in local crate-workflows: {run.stderr.strip()}")
+    tags = []
+    for name in run.stdout.splitlines():
+        match = re.fullmatch(r"v([0-9]+)", name.strip())
+        if match:
+            tags.append(int(match.group(1)))
+    if not tags:
+        return newest_tag_remote()
+    newest = max(tags)
+    rev = subprocess.run(["git", "-C", repo_dir, "rev-list", "-n", "1", f"v{newest}"],
+                         capture_output=True, text=True)
+    if rev.returncode != 0 or not rev.stdout.strip():
+        raise RuntimeError(f"cannot resolve local tag v{newest}")
+    return newest, rev.stdout.strip()
+
+
+def offline_distance(workspace, pinned, newest_sha):
+    if pinned == newest_sha:
+        return 0
+    repo_dir = os.path.join(workspace, WORKFLOWS_REPO)
+    if not os.path.isdir(os.path.join(repo_dir, ".git")):
+        return None
+    ancestor = subprocess.run(
+        ["git", "-C", repo_dir, "merge-base", "--is-ancestor", pinned, newest_sha],
+        capture_output=True, text=True)
+    if ancestor.returncode != 0:
+        return None
+    count = subprocess.run(
+        ["git", "-C", repo_dir, "rev-list", "--count", f"{pinned}..{newest_sha}"],
+        capture_output=True, text=True)
+    if count.returncode != 0:
+        return None
+    try:
+        return int(count.stdout.strip())
+    except ValueError:
+        return None
+
+
+def build_report_online():
+    newest_tag, newest_sha = newest_tag_remote()
+    cache = {}
+    rows = []
+    for name, branch in api_repositories():
+        try:
+            files = api_workflow_files(name, branch)
+            rows.append(evaluate(name, files, newest_tag, newest_sha,
+                                 lambda pinned, newest: api_distance(pinned, newest, cache)))
+        except ApiError as error:
+            rows.append(Row(name, [], None, f"unreadable {error}"))
+    return rows, newest_tag, newest_sha
+
+
+def build_report_offline(workspace):
+    newest_tag, newest_sha = offline_newest_tag(workspace)
+    rows = []
+    for name in offline_repositories(workspace):
+        try:
+            files = offline_workflow_files(workspace, name)
+            rows.append(evaluate(
+                name, files, newest_tag, newest_sha,
+                lambda pinned, newest: offline_distance(workspace, pinned, newest)))
+        except OSError as error:
+            rows.append(Row(name, [], None, f"unreadable {error}"))
+    return rows, newest_tag, newest_sha
+
+
+def run_url_text(run_url):
+    if run_url:
+        return f"[This run]({run_url})"
+    return "This run"
+
+
+def find_issue(repository):
+    mine, page = [], 1
+    while True:
+        got = gh_api(
+            "GET",
+            f"repos/{repository}/issues?labels={LABEL}&state=open&per_page=100&page={page}"
+        ) or []
+        mine += [item for item in got
+                 if "pull_request" not in item
+                 and (item.get("body") or "").startswith(MARKER)]
+        if len(got) < 100:
+            break
+        page += 1
+    return min(mine, key=lambda item: item["number"]) if mine else None
+
+
+def ensure_label(repository):
+    try:
+        gh_api("GET", f"repos/{repository}/labels/{LABEL}")
+    except ApiError:
+        try:
+            gh_api("POST", f"repos/{repository}/labels",
+                   {"name": LABEL, "color": LABEL_COLOR, "description": LABEL_DESCRIPTION})
+        except ApiError as error:
+            print(f"==> label {LABEL} not created ({error}); the issue names it anyway")
+
+
+def issue_body(rows, newest_tag, newest_sha, run_url):
+    actionable = [row for row in rows
+                  if row.verdict == "behind" or row.verdict.startswith("unreadable")]
+    lines = [
+        MARKER,
+        "### Crate repositories behind the newest crate-workflows tag",
+        "",
+        f"Newest `partsfoundry/crate-workflows` tag: `v{newest_tag}` (`{newest_sha}`).",
+        "",
+        table_text(actionable),
+        "",
+        f"{run_url_text(run_url)} found this list. The weekly pin drift workflow rewrites this "
+        "issue when the list changes and closes it when no repository is behind.",
+    ]
+    return "\n".join(lines) + "\n", actionable
+
+
+def file_issue(repository, rows, newest_tag, newest_sha, run_url):
+    issue = find_issue(repository)
+    body, actionable = issue_body(rows, newest_tag, newest_sha, run_url)
+    if not actionable:
+        if issue is None:
+            return "no repository is behind, and no issue is open"
+        number = issue["number"]
+        gh_api("POST", f"repos/{repository}/issues/{number}/comments",
+               {"body": f"{run_url_text(run_url)} finds every crate repository current, "
+                        "without a pin, or with no issue to report. Closing."})
+        gh_api("PATCH", f"repos/{repository}/issues/{number}",
+               {"state": "closed", "state_reason": "completed"})
+        return f"closed issue #{number}"
+    if issue is None:
+        ensure_label(repository)
+        made = gh_api("POST", f"repos/{repository}/issues",
+                      {"title": TITLE, "body": body, "labels": [LABEL]})
+        return f"opened issue #{made['number']}"
+    number = issue["number"]
+    if (issue.get("body") or "").replace("\r\n", "\n") == body:
+        return f"issue #{number} already lists these repositories; left as it is"
+    gh_api("PATCH", f"repos/{repository}/issues/{number}", {"title": TITLE, "body": body})
+    gh_api("POST", f"repos/{repository}/issues/{number}/comments",
+           {"body": f"{run_url_text(run_url)} changed the list above."})
+    return f"updated issue #{number}"
+
+
+def selftest():
+    ok = True
+    sha29 = "2" * 40
+    sha27 = "1" * 40
+
+    def expect(label, got, want):
+        nonlocal ok
+        if got != want:
+            ok = False
+            print(f"FAIL {label}: got {got!r} want {want!r}", file=sys.stderr)
+
+    def pin(tag, sha):
+        return f"    uses: partsfoundry/crate-workflows/.github/workflows/ci.yml@{sha} # v{tag}\n"
+
+    # Current: a repository at the newest tag.
+    rows = [evaluate("current_repo", {"ci.yml": pin(29, sha29)}, 29, sha29, lambda p, n: 7)]
+    expect("current verdict", rows[0].verdict, "current")
+    expect("current distance", rows[0].distance, 0)
+    expect("current exit with --check", check_fails(rows), False)
+    expect("current exits 0 without --check", 0, 0)
+
+    # Two tags behind.
+    rows = [evaluate("behind_repo", {"ci.yml": pin(27, sha27)}, 29, sha29, lambda p, n: 24)]
+    expect("behind verdict", rows[0].verdict, "behind")
+    expect("behind distance computed", rows[0].distance, 24)
+    expect("behind exit with --check", check_fails(rows), True)
+    expect("behind exits 0 without --check", 0, 0)
+
+    # Two workflow files pin different tags: both pins shown, the older tag decides.
+    files = {
+        "arm.yml": pin(29, sha29),
+        "ci.yml": pin(27, sha27),
+    }
+    rows = [evaluate("split_repo", files, 29, sha29, lambda p, n: 24)]
+    expect("split verdict is the older tag", rows[0].verdict, "behind")
+    expect("split distance uses the older pin", rows[0].distance, 24)
+    expect("split shows both pins", len(rows[0].pins), 2)
+    cell = rows[0].pin_cell()
+    expect("split row names v29", "v29@" in cell, True)
+    expect("split row names v27", "v27@" in cell, True)
+    expect("split exit with --check", check_fails(rows), True)
+
+    # No pin.
+    rows = [evaluate("no_pin_repo", {"ci.yml": "      - uses: actions/checkout@x # v7\n"},
+                     29, sha29, lambda p, n: 3)]
+    expect("no pin verdict", rows[0].verdict, "no pin")
+    expect("no pin is not an error", check_fails(rows), False)
+
+    # Malformed pin line.
+    bad = "    uses: partsfoundry/crate-workflows/.github/workflows/ci.yml@notasha\n"
+    rows = [evaluate("bad_repo", {"ci.yml": bad}, 29, sha29, lambda p, n: 3)]
+    expect("malformed verdict starts unreadable", rows[0].verdict.startswith("unreadable"), True)
+    expect("malformed verdict names the reason", "not a 40-character" in rows[0].verdict, True)
+    expect("malformed verdict names the file and line", "ci.yml:1" in rows[0].verdict, True)
+    expect("malformed exit with --check", check_fails(rows), True)
+
+    # Tag parsing and the rendered table.
+    tags = "\n".join([
+        f"{sha29}\trefs/tags/v29",
+        f"{sha27}\trefs/tags/v27",
+        "a" * 40 + "\trefs/tags/v2",
+        "b" * 40 + "\trefs/tags/v29^{}",
+    ])
+    expect("annotated newest tag peels to its commit", parse_ls_remote(tags), (29, "b" * 40))
+    table = table_text([rows[0]])
+    expect("table has the repository row", "| bad_repo |" in table, True)
+    expect("table has the unreadable verdict", "unreadable" in table, True)
+
+    if not ok:
+        print("pin_drift selftest: FAILED", file=sys.stderr)
+        return 1
+    print("pin_drift selftest: 5 cases pass")
+    return 0
+
+
+def parser():
+    p = argparse.ArgumentParser(
+        prog="script/pin_drift",
+        description="Report crate repositories whose crate-workflows pin is behind the newest "
+                    "tag. The name pin_drift is provisional.",
+    )
+    p.add_argument("--check", action="store_true",
+                   help="exit 1 when any repository is behind or unreadable")
+    p.add_argument("--offline", metavar="WORKSPACE",
+                   help="read local checkouts under WORKSPACE instead of the GitHub API")
+    p.add_argument("--summary", metavar="FILE",
+                   help="append the table to FILE, such as GITHUB_STEP_SUMMARY")
+    p.add_argument("--file-issue", action="store_true",
+                   help="upsert the pinned pin-drift issue in --repository")
+    p.add_argument("--repository", default=os.environ.get("GITHUB_REPOSITORY", ""),
+                   help="OWNER/NAME repository for --file-issue")
+    p.add_argument("--run-url", default="", help="URL of this run for issue comments")
+    p.add_argument("--selftest", action="store_true", help="run the fixture cases")
+    return p
+
+
+def main(argv):
+    args = parser().parse_args(argv[1:])
+    if args.selftest:
+        return selftest()
+    if args.offline:
+        rows, newest_tag, newest_sha = build_report_offline(args.offline)
+    else:
+        rows, newest_tag, newest_sha = build_report_online()
+    text = report_text(rows, newest_tag, newest_sha, offline=bool(args.offline))
+    sys.stdout.write(text)
+    if args.summary:
+        with open(args.summary, "a", encoding="utf-8") as handle:
+            handle.write("### crate-workflows pin drift\n\n")
+            handle.write(text)
+    if args.file_issue:
+        if not args.repository:
+            print("pin_drift: --file-issue needs --repository OWNER/NAME", file=sys.stderr)
+            return 2
+        try:
+            print(f"==> pin drift: {file_issue(args.repository, rows, newest_tag, newest_sha, args.run_url)}")
+        except ApiError as error:
+            print(f"::warning::pin drift: issue not filed ({error}). The job grants issues: write "
+                  "for this.")
+        except Exception as error:  # noqa: BLE001 - a fault in filing must not turn the run red
+            print(f"::warning::pin drift: issue not filed ({type(error).__name__}: {error})")
+    if args.check and check_fails(rows):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
