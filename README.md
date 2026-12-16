@@ -340,28 +340,45 @@ output and the exit codes are at the top of the script.
 
 ## Stale pull requests
 
-`.github/workflows/stale-pull-requests.yml` is a reusable workflow that labels a pull request
-`stalled` when nothing has happened on it for the idle period, and each time it does, comments
-asking the owner on its **Lane:** line (`skills/queue/SKILL.md`, "The owner line") to report
-progress or release the lane. Any activity (a push, a comment, a body edit, a label) removes the
-label on the next run: the workflow's last step removes it from a pull request updated more than a
-minute after the label went on, because `actions/stale` alone misses an update that makes no issue
-event, such as a push (actions/stale#1378). It runs
-`actions/stale` on a hosted runner with the built-in `GITHUB_TOKEN`, and:
+`.github/workflows/stale-pull-requests.yml` in partsfoundry/crate-workflows is a reusable workflow
+that labels a pull request `stalled` when nothing has happened on it for the idle window, and each
+time it does, posts the caller's message. This repository's message asks the owner on the pull
+request's **Lane:** line (`skills/queue/SKILL.md`, "The owner line") to report progress or release
+the lane. Any activity (a push, a comment, a body edit, a label) removes the label at the next run.
+It runs `actions/stale` on a hosted runner with the built-in `GITHUB_TOKEN`, and:
 
 - acts on pull requests only, drafts included, and never on issues;
-- never closes anything;
-- skips pull requests labelled `needs-architect`, `needs-bench` or a label the caller adds with
-  `exempt-labels`, and removes `stalled` from one that gains such a label;
+- closes nothing but the one issue that reports a starved runner pool;
+- skips a pull request labelled `needs-architect` or one of the caller's `exempt-labels`, and
+  removes `stalled` from one that gains such a label;
 - creates the `stalled` label when the repository lacks it.
 
-Its inputs are `idle-days` (default 1; fractions such as `0.5` work), `operations-per-run`
-(default 300, the most API calls one run may spend) and `exempt-labels` (default none: more hold
-labels, separated by commas or newlines, such as `bump-blocked`; a label whose name holds a
-comma cannot be listed). agent_workflow calls it every hour from
-`.github/workflows/schedule-stale-pull-requests.yml`. Another repository adds this file, with the
-reference pinned to a full commit of this repository's `main`, and a `with:` block only when it
-holds pull requests with labels of its own:
+`actions/stale` alone leaves the label on a pull request whose only update made no issue event,
+such as a push (actions/stale#1378, open), and its saved state can skip an idle pull request for
+good. One step after it corrects both directions, and `helpers/stale_pull_requests.py` in
+crate-workflows decides, so the rules have a selftest there. A second label, `blocked`, names the
+shapes that stall a merge candidate without looking idle: a conflicted branch, a BEHIND branch
+while armed, an armed branch whose required check fails, and a draft whose body carries no
+`Blocked on:` line. The same run opens one issue while the runner pool is starved and closes it
+once the pool runs again.
+
+The workflow lives in partsfoundry/crate-workflows, not here, because the crate repositories allow
+only GitHub's own actions, `taiki-e/install-action` and
+`partsfoundry/crate-workflows/.github/workflows/*` in their Actions allowlist
+(nifeos/agent_workflow#85). One copy serves them, moho_abi, subtree_scope and this repository
+alike. Its inputs, all optional, are `idle-hours` (1; fractions such as `0.5` work), `idle-days`
+(0, the older name, converted at 24 hours a day), `message` (the comment it posts, neutral by
+default), `exempt-labels` (labels that exempt a pull request besides `needs-architect`),
+`operations-per-run` (300, the most API calls one run may spend), `dry-run`, `blocked-label`,
+`blocked-minutes` and `blocked-dry-run`. `docs/stale-pull-requests.md` in crate-workflows
+documents them.
+
+agent_workflow calls it every hour from `.github/workflows/schedule-stale-pull-requests.yml`, which
+is the caller stub that crate-workflows' `scaffold/caller-workflows/` generates, with this
+repository's message, `idle-hours: 24` and `exempt-labels: needs-bench` added. A crate repository
+takes the same stub at its next adoption of the template. Any other repository adds the file with
+the reference pinned to a full commit of crate-workflows, as GitHub requires of a cross-repository
+`uses:`:
 
 ```yaml
 name: schedule stale pull requests
@@ -375,12 +392,14 @@ permissions: {}
 
 jobs:
   stale:
-    uses: nifeos/agent_workflow/.github/workflows/stale-pull-requests.yml@<commit>
     permissions:
+      contents: read
       issues: write
       pull-requests: write
-    # Only for a repository that holds pull requests with labels of its own:
+    uses: partsfoundry/crate-workflows/.github/workflows/stale-pull-requests.yml@<commit> # v27
+    # Only for a repository with a message or hold labels of its own:
     with:
+      message: Reports or releases the lane, please.
       exempt-labels: bump-blocked
 ```
 
@@ -388,9 +407,9 @@ Limits:
 
 - A pull request waiting in the merge queue is not exempt: `actions/stale` can exempt by label,
   milestone, assignee and draft state, not by queue entry. One that waits longer than the idle
-  period is labelled; the label does not take it out of the queue.
+  window is labelled; the label does not take it out of the queue.
 - `actions/stale` keeps its place between runs in an Actions cache entry, and replacing that entry
-  needs `actions: write`, which this workflow does not grant. A run that stops at
+  needs `actions: write`, which the workflow does not grant. A run that stops at
   `operations-per-run` (its log says `No more operations left`) therefore leaves a saved place that
   later runs cannot replace, and the pull requests it covered are skipped until the entry is
   deleted. Keep `operations-per-run` above what one run spends, and if that line appears, raise it

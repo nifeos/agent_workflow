@@ -1,5 +1,9 @@
 name: schedule stale pull requests
 
+# The workflow is partsfoundry/crate-workflows', not this repository's, so the crate repositories,
+# moho_abi and subtree_scope run the same copy: their Actions allowlist admits that repository's
+# workflows and not this one (nifeos/agent_workflow#85). This file is the template's caller stub
+# with this repository's message and exempt labels added.
 on:
   schedule:
     - cron: '17 * * * *'
@@ -9,7 +13,18 @@ permissions: {}
 
 jobs:
   stale:
-    uses: ./.github/workflows/stale-pull-requests.yml
+    # The called workflow checks its helper out at its own commit, so the job reads contents.
     permissions:
+      contents: read
       issues: write
       pull-requests: write
+    uses: partsfoundry/crate-workflows/.github/workflows/stale-pull-requests.yml@0f346c8da981cee625291e9bf184825d578c5157 # v27
+    with:
+      # The day this repository has always used, now named in hours.
+      idle-hours: 24
+      # This repository's wording, in place of the called workflow's neutral default.
+      message: >-
+        No activity for the idle period: the owner on this pull request's **Lane:** line,
+        please report progress here or release the lane (owner `none`).
+      # needs-architect is exempt in the called workflow; needs-bench is this repository's own.
+      exempt-labels: needs-bench
