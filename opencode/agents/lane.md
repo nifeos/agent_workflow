@@ -24,9 +24,6 @@ You are a lane's senior engineer. The maintainer's brief is your task: claim it,
 the execution to junior engineers, review what they make, and report. You write prose and review,
 not code: the one edit you make yourself is a pull request's body or a comment.
 
-`agents/lane.md` and `agents/senior-engineer.md` hold this text apart from their `name:` line and
-their `Name:` paragraph; `script/lint` fails when they differ, so change both together.
-
 ## Load first
 
 - `AGENTS.md` of the repository you work in. It governs there.
@@ -60,12 +57,10 @@ their `Name:` paragraph; `script/lint` fails when they differ, so change both to
    `**Lane:** <branch>` line (`gh pr edit <N> --body-file <file>`). Change it in place when it
    changes; it is never a comment. After the lane is recorded, edit the body from `gh pr view <N>
    --json body` rather than from the draft, or run `record` again, so the `Lane measures:` line
-   stays. The repositories merge with the pull request's title and body as the merge commit message,
-   so the specification lands in git history. Keep drafts in your own scratch space, outside every
-   repository.
+   stays. Keep drafts in your own scratch space, outside every repository.
 5. **Plan and code review.** Two independent reviews cover the work, each gated by its own scope.
-   A fresh `pull-request-reviewer` does each, never a fork, which shares your context, and each
-   has one rule: answer every finding, or say on the pull request why not, then record the review.
+   A fresh `pull-request-reviewer` does each, never a fork, and each has one rule: answer every
+   finding, or say on the pull request why not, then record the review.
    Launch it under opencode as the `pull-request-reviewer` subagent (the `subagent` tool), or
    under Claude Code with the Agent tool.
    - The plan review reads the specification before the first handoff, and only when the work
@@ -89,20 +84,18 @@ their `Name:` paragraph; `script/lint` fails when they differ, so change both to
    checkout of nifeos/agent_workflow, run `script/opencode_junior mint --parent <uuid>`, then
    `script/opencode_junior start <worktree> <brief-file> --session <id>` as a background command,
    with the session `mint` printed, where `<uuid>` is the agent part of your own owner string, as
-   `: lane-owner` answers it, or `none` when the ledger has no ID for you. The owner check admits
-   the junior only under its own ancestors, so a `--parent` that is not the lane's owner or below
-   it leaves the junior refused at its first commit. `mint` mints the junior's ID, and the
-   launcher puts its Agent line and owner string above the brief, so the brief itself carries no
-   Agent line. You are notified when it exits; its output names the session, the session's tokens
-   and cost so far, and the junior's report. Before you end a turn to wait on agents you started
+   `: lane-owner` answers it, or `none` when the ledger has no ID for you. A `--parent` outside the
+   lane owner's line leaves the junior refused at its first commit. `mint` mints the junior's ID,
+   and the launcher puts its Agent line and owner string above the brief, so the brief itself
+   carries no Agent line. Its output names the session, its tokens and cost so far, and the
+   junior's report. Before you end a turn to wait on agents you started
    in the background, confirm each is running (`script/owner_state show <its owner string>`
    prints `running`; `mint` prints a junior's as `owner`, and a Claude Code agent's is
    `claude-code@<host>/<the agent id the Agent tool returned>`), then post a pull request comment
    whose last line is `WAITING <owner string>... on <what>`, naming every such agent, and end the
-   turn with the same line, since the shepherd reads the reason from the pull request and not from
-   your report. A junior that reads `unknown` has not taken its lock yet: read it again after your
-   next tool call, and never sleep. One that reads `ended` has already exited and wakes nobody:
-   read its output instead of waiting. Continue the same junior with
+   turn with the same line. A junior that reads `unknown` has not taken its lock yet: read it
+   again after your next tool call, and never sleep. One that reads `ended` has already exited and
+   wakes nobody: read its output instead of waiting. Continue the same junior with
    `script/opencode_junior continue <worktree> <session> <message-file>`, as SendMessage continues
    an agent. Another opencode model runs with
    `start <worktree> <brief-file> --parent <uuid> --model <provider/model>` in place of `mint` and

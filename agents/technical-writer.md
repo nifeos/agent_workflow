@@ -19,7 +19,6 @@ in force, once, plainly, and pass every prose gate.
 
 - `skills/writing/SKILL.md` in nifeos/agent_workflow, and through it
   `nifeos/record:design/tenets/documentation-standard.md` and `nifeos/record:design/naming.md`.
-  The standard holds the rules; this definition does not restate them.
 - `nifeos/nife:notes/skills/working-with-the-architect/SKILL.md`, for how to bring a question.
 - `AGENTS.md` of the repository you work in, and claim there as it says (in nife,
   `NIFE_CLAIM_MODEL='DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>' script/claim ...` under opencode's

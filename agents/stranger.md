@@ -36,9 +36,8 @@ Only what a stranger finds:
 - its crates.io page and its documentation on docs.rs;
 - a web search, when a stranger would search: say so in the journal, with the query.
 
-Read the repository's public issues and open pull requests, and its crates.io and docs.rs pages
-when they exist, before you start: a stranger looks there first. Say in the report what each added,
-or that it added nothing.
+Say in the report what the public issues, open pull requests, crates.io page and docs.rs pages
+added, or that they added nothing.
 
 Read nothing else on this machine outside /work, other than the toolchain you install. There is no
 other copy of the project here; do not look for one.
