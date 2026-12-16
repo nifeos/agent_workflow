@@ -32,8 +32,8 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/opencode_junior check`, `script/agent_id --selftest`, `script/senior_model --selftest`,
 `script/stale_lanes --selftest`, `script/trial_log --selftest`, `script/owner_state --selftest`,
 `script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
-`script/merge_records --selftest`, `script/block_edit --selftest` and
-`script/trial_cost --selftest`.
+`script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`
+and `script/ownership_table --selftest`.
 CI also runs `script/opencode_junior --selftest`, `script/trial_log --selftest` and
 `script/owner_state --selftest` on macOS, where a detached junior's double fork, `setsid` and lock
 must behave as on Linux, `fcntl.flock` must behave as it does there, and so must the `ps` output
@@ -219,6 +219,23 @@ end event can be lost. The rules are at the top of the script.
 
 It runs one GraphQL search, about 2 points per 50 pull requests, reads the owner state from this
 machine's files, and changes nothing.
+
+## The ownership table
+
+`script/ownership_table` generates the table `skills/queue/SKILL.md` ("The ownership table") keeps:
+one row per open pull request in nifeos and partsfoundry, with its owner line's owner and time and
+the thing moving it. It lists each organization's repositories and reads their open pull requests
+through `gh`, one GraphQL call per ten repositories, and prints the rows sorted by repository and
+number. An armed pull request's mover is `queue`; an owned one's is `lane <agent id>`; one no lane
+claims, because its owner line is missing or names `none`, keeps its row with `none (unclaimed)`
+and is counted in the line after the table.
+
+A repository that is listed and not answered is printed as `unreachable <owner>/<repo>
+(<reason>)` and the run exits 1; one with more than 100 open pull requests is `incomplete` and
+exits 1 too. It never prints a table in place of a repository it could not read: when nothing could
+be read, it prints the reasons alone and exits 2. `--write` replaces the table in the open issue
+labeled `ownership-table`, or in the issue it numbers, and refuses to write when anything was
+unread, so a bad run never empties a repository's rows.
 
 ## Owner state
 

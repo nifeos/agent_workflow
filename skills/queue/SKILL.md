@@ -155,8 +155,19 @@ request in both organizations, so that nothing depends on a session's memory:
 The owner column copies the pull request's owner line (above, "The owner line"), `none` included.
 The mover is exactly one of: `lane <agent id>`; `queue` (armed, with a watcher on it);
 `watcher on <owner>/<repo>#<M>` (a blocker that has its own mover); `parked: architect <link>` (a
-decision already brought); `parked: bench <issue>` (a `needs-bench` item). Edit the issue body in
-place each time a row changes, from a file kept outside every repository.
+decision already brought); `parked: bench <issue>` (a `needs-bench` item); `none (unclaimed)` (no
+owner line, or one that names `none`).
+
+`script/ownership_table` in nifeos/agent_workflow generates the table from GitHub: one row per open
+pull request in both organizations, sorted by repository and number, with the owner line's time in
+the last column. It gives an armed pull request `queue`, an owned one `lane <agent id>` (the part of
+the owner string after its last `/`), and one no lane claims `none (unclaimed)`, so no pull request
+leaves the table for want of an owner. A repository it could not read is printed as
+`unreachable <owner>/<repo> (<reason>)` and the run exits 1; `--write` then refuses rather than
+emptying that repository's rows. It writes the open issue labeled `ownership-table`, or the issue it
+numbers. The two movers GitHub does not record, `watcher on ...` and `parked: ...`, are the
+shepherd's: add them to the issue body after a run, and add them again while the blocker or the
+parking holds, since the next run replaces them with what it can prove.
 
 ## The records a merge leaves
 
