@@ -139,10 +139,12 @@ force-push and branch deletion are also refused on the server by a ruleset.
 ## Lane measures
 
 The senior engineer records each lane before its report (`agents/senior-engineer.md`, "Report"): the
-junior stops by cause, each review's findings and how many were real, and the senior's own UUID
-("Agent IDs").
+junior stops by cause, each review's findings and how many were real, the senior's own UUID
+("Agent IDs"), and each junior it ran by UUID.
 `script/lane_measures record` writes that as the `Lane measures:` line of the pull request body,
-beside the plan review and code review lines. The format is at the top of `script/lane_measures`.
+beside the plan review and code review lines. It reads each junior's harness and model from the
+agent ledger, so `junior_models` names the model the junior ran on, or `unknown` when the ledger
+cannot say, never the routing table's default. The format is at the top of `script/lane_measures`.
 
 The maintainer runs `script/lane_measures summary` each week and brings its paragraph and table to
 the architect. It reads that line from each body, with what GitHub shows about the closed pull

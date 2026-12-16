@@ -182,10 +182,12 @@ not a stop.
 
 Before the report, record the lane: from a checkout of nifeos/agent_workflow, run
 `script/lane_measures record <owner>/<repo>#<N>` with the lane's totals: the junior stops by cause,
-each review's findings and how many were real, and `--senior <uuid>`, your own UUID (the agent part
-of your owner string, as `: lane-owner` answers it, or `none` when the ledger has no ID for you). It
-writes the `Lane measures:` line under the `Plan review:` and `Code review:` lines of the pull
-request body (format at the top of the script).
+each review's findings and how many were real, `--senior <uuid>` for your own UUID (the agent part
+of your owner string, as `: lane-owner` answers it, or `none` when the ledger has no ID for you),
+and `--junior <uuid>` once for each junior the lane ran. It writes the `Lane measures:` line under
+the `Plan review:` and `Code review:` lines of the pull request body (format at the top of the
+script); its `junior_models` field comes from each junior's agent ledger row, so it names the model
+that junior ran on, not the routing table's default.
 
 Then, when your brief names the private trial log, add the lane's row to it: one row added with
 `script/trial_log append`, from a checkout of nifeos/agent_workflow, with the log passed as
