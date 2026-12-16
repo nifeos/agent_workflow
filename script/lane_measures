@@ -4,7 +4,7 @@
     script/lane_measures summary [--since YYYY-MM-DD] [--until YYYY-MM-DD]
     script/lane_measures record <owner>/<repo>#<N> --junior-stops STOPS
                          --plan-findings V --plan-real V --code-findings V --code-real V
-                         --senior UUID [--dry-run]
+                         --senior UUID [--junior UUID]... [--ledger PATH] [--dry-run]
     script/lane_measures check [FILE]
     script/lane_measures --selftest
 
@@ -30,26 +30,35 @@ replaces the old line. `check` and `record` read the body alone.
 `record` writes one lane's measures line into the body of the pull request it names. It reads the
 body, places the line (see the format below), and writes the body back with `gh pr edit`; recording
 again replaces the line. `--dry-run` validates the line and prints it without any network call.
+`--junior UUID` names each junior the lane ran, once; `record` reads that agent's `harness` and
+`model` from the machine's agent ledger (`--ledger` overrides its path) and writes them into
+`junior_models`, never the routing table's default.
 
 `check` reads a pull request body from `FILE`, or from stdin when `FILE` is absent or `-`, and uses
 no network. A valid line prints `lane_measures: clean: <line>`; no line, or a malformed one, prints
 one line per problem on stderr and exits 1. For example:
 `gh pr view <N> --json body --jq .body | script/lane_measures check`.
 
-`--selftest` runs `parse_measures`, `measures_of`, `measures_of_comment`, `place_measures`, `check`
-and the summary over recorded fixtures in `script/fixtures/lane_measures/`, with no network, and
-prints `lane_measures selftest: <n> cases pass`.
+`--selftest` runs `parse_measures`, `measures_of`, `measures_of_comment`, `place_measures`, `check`,
+`junior_model_values` and the summary over recorded fixtures in `script/fixtures/lane_measures/`,
+with no network, and prints `lane_measures selftest: <n> cases pass`.
 
 Exit 0 on success. Exit 1 on bad usage or any failure, with one line per problem on stderr.
 
 THE FORMAT. The measures are one line of the pull request body:
 
-    Lane measures: junior_stops=<none|cause,...> plan_findings=<v> plan_real=<v> code_findings=<v> code_real=<v> senior=<agent>
+    Lane measures: junior_stops=<none|cause,...> junior_models=<m>[,<m>...] plan_findings=<v> plan_real=<v> code_findings=<v> code_real=<v> senior=<agent>
 
 with the fields in this order, separated by single spaces.
 
 - `<stops>` is `none`, or one cause per stop joined by commas, each one of `specification-gap`,
   `wrong-code`, `environment`, `other`. A cause may repeat; order is free.
+- `<m>` is `opencode:<provider>/<model>` or `claude-code:<model>`, the model the harness recorded
+  the junior ran on, or `unknown` when the ledger holds no model for it. `junior_models` is `none`
+  when no junior ran, else one entry per junior joined by commas, in the order `record` was given
+  them; `none` never mixes with an entry. `record` takes each junior's model from the agent
+  ledger, so a lane whose model cannot be determined says `unknown` rather than a default. A line
+  recorded before this field existed has no `junior_models`, and is still read.
 - `<v>` is a decimal integer `0` or more, or `-` when that review was not required. A review's
   `findings` and `real` are both `-` or both integers, and `real` is at most `findings`.
 - `<agent>` is the senior engineer's UUID in its machine's agent ledger (README, "Agent IDs"), a
@@ -71,7 +80,8 @@ a body made by the lane definitions the header run is the `Plan review:` and `Co
 so the measures line sits beside them. `record` replaces the header run's measures line, else
 inserts the line after its last `Plan review:` or `Code review:` line, else before its first line.
 
-Name: provisional, minted 2026-12-13 (UTC) by lane/lane-measures (#29).
+Name: provisional, minted 2026-12-13 (UTC) by lane/lane-measures (#29); `junior_models` added
+2026-12-16 (UTC) by lane/39-lane-model (#39).
 
 # THE API CONTRACT
 
@@ -123,8 +133,15 @@ MAX_DAYS = 31
 UUID_FORM = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}')
 AGENT_ID_PATH = os.path.join(ROOT, 'script', 'agent_id')
 
-MEASURES_LINE = re.compile(r'Lane measures: junior_stops=(\S+) plan_findings=(\S+) plan_real=(\S+) '
-                           r'code_findings=(\S+) code_real=(\S+)(?: senior=(\S+))?')
+MEASURES_LINE = re.compile(
+    r'Lane measures: junior_stops=(?P<stops>\S+?)'
+    r'(?: junior_models=(?P<models>\S+))?'
+    r' plan_findings=(?P<plan_findings>\S+) plan_real=(?P<plan_real>\S+)'
+    r' code_findings=(?P<code_findings>\S+) code_real=(?P<code_real>\S+)'
+    r'(?: senior=(?P<senior>\S+))?')
+MODEL_FORM = re.compile(r'(?:opencode|claude-code):[^\s,]+')
+UNKNOWN_MODEL = 'unknown'
+HARNESSES = ('claude-code', 'opencode')
 
 SEARCH_QUERY = '''query($q:String!,$after:String){
  rateLimit{cost remaining}
@@ -153,14 +170,29 @@ def parse_measures(line):
     """`(measures, problems)` for one line without its ending; `measures` is None on problems."""
     m = MEASURES_LINE.fullmatch(line)
     if not m:
-        return None, ['the line is not `Lane measures: junior_stops=<stops> plan_findings=<v> '
-                      'plan_real=<v> code_findings=<v> code_real=<v> senior=<agent>` in that order']
-    stops, *reviews, senior = m.groups()
+        return None, ['the line is not `Lane measures: junior_stops=<stops> '
+                      'junior_models=<m>[,<m>...] plan_findings=<v> plan_real=<v> '
+                      'code_findings=<v> code_real=<v> senior=<agent>` in that order']
+    stops = m.group('stops')
+    model_text = m.group('models')
+    reviews = (m.group('plan_findings'), m.group('plan_real'),
+               m.group('code_findings'), m.group('code_real'))
+    senior = m.group('senior')
     problems = []
     causes = [] if stops == 'none' else stops.split(',')
     for cause in causes:
         if cause not in CAUSES:
             problems.append(f'unknown stop cause {cause!r}')
+    models = []
+    if model_text is not None and model_text != 'none':
+        for value in model_text.split(','):
+            if value == 'none':
+                problems.append('junior_models lists none beside a model')
+            elif value == UNKNOWN_MODEL or MODEL_FORM.fullmatch(value):
+                models.append(value)
+            else:
+                problems.append(f'junior model {value!r} is neither opencode:<provider>/<model>, '
+                                f'claude-code:<model> nor {UNKNOWN_MODEL}')
     values = {}
     for label, (found, real) in (('plan', reviews[0:2]), ('code', reviews[2:4])):
         numbers = [re.fullmatch(r'[0-9]+', v) is not None for v in (found, real)]
@@ -175,7 +207,7 @@ def parse_measures(line):
         problems.append(f'senior {senior!r} is neither a lowercase UUIDv7 nor none')
     if problems:
         return None, problems
-    return {'stops': causes,
+    return {'stops': causes, 'junior_models': models,
             'plan_findings': values['plan'][0], 'plan_real': values['plan'][1],
             'code_findings': values['code'][0], 'code_real': values['code'][1],
             'senior': senior}, []
@@ -248,10 +280,12 @@ def measures_of_comment(comments, author):
     return None
 
 
-def build_line(stops, plan_findings, plan_real, code_findings, code_real, senior):
-    return (f'{MEASURES_PREFIX}junior_stops={stops} plan_findings={plan_findings} '
-            f'plan_real={plan_real} code_findings={code_findings} code_real={code_real} '
-            f'senior={senior}')
+def build_line(stops, plan_findings, plan_real, code_findings, code_real, senior,
+               junior_models=()):
+    models = ','.join(junior_models) if junior_models else 'none'
+    return (f'{MEASURES_PREFIX}junior_stops={stops} junior_models={models} '
+            f'plan_findings={plan_findings} plan_real={plan_real} '
+            f'code_findings={code_findings} code_real={code_real} senior={senior}')
 
 
 def place_measures(body, line):
@@ -416,6 +450,47 @@ def live_fetch(variables):
     return json.loads(out.stdout)['data']
 
 
+# ---- the model each junior ran on, from the agent ledger -------------------------------------
+
+def loaded_agent_id():
+    """`script/agent_id` as a module, without writing `__pycache__`."""
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader('agent_id', AGENT_ID_PATH)
+        spec = importlib.util.spec_from_loader('agent_id', loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
+def junior_model_values(uuids, records):
+    """`<harness>:<model>` for each junior UUID, from its ledger record, or `unknown`.
+
+    A repeated UUID counts once, in the order it first appears. A record that is absent, has no
+    model, or names a harness this format cannot carry gives `unknown`: the routing table's
+    default is never put in its place.
+    """
+    values = []
+    seen = set()
+    for uuid_ in uuids:
+        if uuid_ in seen:
+            continue
+        seen.add(uuid_)
+        record = records.get(uuid_) or {}
+        harness = record.get('harness')
+        model = record.get('model')
+        candidate = f'{harness}:{model}' if isinstance(harness, str) and isinstance(
+            model, str) else ''
+        if harness in HARNESSES and MODEL_FORM.fullmatch(candidate):
+            values.append(candidate)
+        else:
+            values.append(UNKNOWN_MODEL)
+    return values
+
+
 # ---- record: the pull request body -----------------------------------------------------------
 
 def graphql(query, variables):
@@ -484,6 +559,8 @@ def make_parser():
     record.add_argument('--code-findings', required=True)
     record.add_argument('--code-real', required=True)
     record.add_argument('--senior', required=True)
+    record.add_argument('--junior', action='append', default=[])
+    record.add_argument('--ledger')
     record.add_argument('--dry-run', action='store_true')
     check = sub.add_parser('check', add_help=False)
     check.add_argument('file', nargs='?')
@@ -521,8 +598,21 @@ def run_record(args):
     if not target:
         raise Usage(f'{args.target!r} is not <owner>/<repo>#<N>')
     owner, name, number = target
+    models = []
+    if args.junior:
+        for uuid_ in args.junior:
+            if not UUID_FORM.fullmatch(uuid_):
+                raise Usage(f'--junior {uuid_!r} is not a lower-case canonical UUIDv7')
+        ids = loaded_agent_id()
+        ledger = os.path.expanduser(args.ledger) if args.ledger else ids.default_ledger()
+        try:
+            records = ids.agents(ids.read_rows(ledger))
+        except OSError as err:
+            print(f'lane_measures: cannot read the agent ledger {ledger}: {err}', file=sys.stderr)
+            return 1
+        models = junior_model_values(args.junior, records)
     line = build_line(args.junior_stops, args.plan_findings, args.plan_real,
-                      args.code_findings, args.code_real, args.senior)
+                      args.code_findings, args.code_real, args.senior, models)
     measures, problems = parse_measures(line)
     if problems:
         for p in problems:
@@ -582,23 +672,18 @@ def main(argv):
 # ---- the self-test ----------------------------------------------------------------------------
 
 SENIOR = '0190abcd-0000-7000-8000-00000000000f'
-EXAMPLE = ('Lane measures: junior_stops=specification-gap,environment plan_findings=3 '
-           'plan_real=2 code_findings=- code_real=- senior=' + SENIOR)
+JUNIOR = '0190abcd-0000-7000-8000-0000000000a1'
+OTHER_JUNIOR = '0190abcd-0000-7000-8000-0000000000a2'
+EXAMPLE = ('Lane measures: junior_stops=specification-gap,environment junior_models=none '
+           'plan_findings=3 plan_real=2 code_findings=- code_real=- senior=' + SENIOR)
 OLDER = EXAMPLE[:EXAMPLE.index(' senior=')]
+LEGACY = ('Lane measures: junior_stops=none plan_findings=3 plan_real=2 '
+          'code_findings=- code_real=-')
 
 
 def agent_id_uuid_form():
     """The UUID pattern of script/agent_id, without its anchors. No `__pycache__` is written."""
-    saved = sys.dont_write_bytecode
-    sys.dont_write_bytecode = True
-    try:
-        loader = importlib.machinery.SourceFileLoader('agent_id', AGENT_ID_PATH)
-        spec = importlib.util.spec_from_loader('agent_id', loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
-    finally:
-        sys.dont_write_bytecode = saved
-    return module.UUID_FORM.pattern.lstrip('^').rstrip('$')
+    return loaded_agent_id().UUID_FORM.pattern.lstrip('^').rstrip('$')
 
 
 def selftest():
@@ -624,6 +709,20 @@ def selftest():
         ('plan_real before plan_findings',
          ex.replace('plan_findings=3 plan_real=2', 'plan_real=2 plan_findings=3'), 1),
         ('an older line, with no senior', OLDER, 0),
+        ('a recorded opencode junior model',
+         ex.replace('junior_models=none',
+                    'junior_models=opencode:openrouter/deepseek/deepseek-v4.1-flash-1017'), 0),
+        ('a recorded claude-code junior model',
+         ex.replace('junior_models=none', 'junior_models=claude-code:sonnet'), 0),
+        ('an unknown junior model', ex.replace('junior_models=none', 'junior_models=unknown'), 0),
+        ('a model without its harness',
+         ex.replace('junior_models=none', 'junior_models=sonnet'), 1),
+        ('none beside a model',
+         ex.replace('junior_models=none', 'junior_models=none,opencode:o/m'), 1),
+        ('a line from before junior_models', LEGACY, 0),
+        ('a line from before junior_models, with a senior',
+         'Lane measures: junior_stops=none plan_findings=3 plan_real=2 code_findings=- '
+         'code_real=- senior=' + SENIOR, 0),
         ('senior=none', ex.replace(SENIOR, 'none'), 0),
         ('senior not a UUIDv7', ex.replace(SENIOR, 'a1b2c3'), 1),
         ('senior in uppercase', ex.replace(SENIOR, SENIOR.upper()), 1),
@@ -637,8 +736,36 @@ def selftest():
     expect('parse_measures: an older line has no senior',
            (parse_measures(OLDER)[0] or {}).get('senior', 'unparsed'), None)
     expect("the UUID form is agent_id's", UUID_FORM.pattern, agent_id_uuid_form())
+    expect('parse_measures: the junior models',
+           (parse_measures(ex)[0] or {}).get('junior_models'), [])
+    expect('parse_measures: a legacy line has no junior models',
+           (parse_measures(LEGACY)[0] or {}).get('junior_models'), [])
     expect('build_line', build_line('specification-gap,environment', '3', '2', '-', '-', SENIOR),
            EXAMPLE)
+    expect('build_line: with a junior model',
+           build_line('none', '-', '-', '-', '-', SENIOR, ['claude-code:sonnet']),
+           'Lane measures: junior_stops=none junior_models=claude-code:sonnet plan_findings=- '
+           'plan_real=- code_findings=- code_real=- senior=' + SENIOR)
+
+    # ---- the three model cases: recorded, absent, and against the routing table ---------------
+    records = {
+        JUNIOR: {'harness': 'opencode',
+                 'model': 'openrouter/deepseek/deepseek-v4.1-flash-1017'},
+        OTHER_JUNIOR: {'harness': 'claude-code', 'model': 'sonnet'},
+    }
+    expect('junior_model_values: a recorded opencode model',
+           junior_model_values([JUNIOR], records),
+           ['opencode:openrouter/deepseek/deepseek-v4.1-flash-1017'])
+    expect('junior_model_values: an absent junior says unknown',
+           junior_model_values(['0190abcd-0000-7000-8000-0000000000ff'], records), ['unknown'])
+    expect('junior_model_values: a model contradicting the routing table wins',
+           junior_model_values([OTHER_JUNIOR], records), ['claude-code:sonnet'])
+    expect('junior_model_values: a junior with no model says unknown',
+           junior_model_values([JUNIOR], {JUNIOR: {'harness': 'opencode', 'model': None}}),
+           ['unknown'])
+    expect('junior_model_values: a repeated junior counts once',
+           junior_model_values([JUNIOR, JUNIOR], records),
+           ['opencode:openrouter/deepseek/deepseek-v4.1-flash-1017'])
 
     spec = '## Specification\n\n'
     of_cases = [
@@ -788,8 +915,42 @@ def selftest():
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
         code = main(['lane_measures', 'record', 'o/r#1'] + flags + ['--senior', SENIOR])
     expect('record --dry-run prints the line', (code, out.getvalue()),
-           (0, 'Lane measures: junior_stops=none plan_findings=- plan_real=- code_findings=- '
-               'code_real=- senior=' + SENIOR + '\n'))
+           (0, 'Lane measures: junior_stops=none junior_models=none plan_findings=- plan_real=- '
+               'code_findings=- code_real=- senior=' + SENIOR + '\n'))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        ledger = os.path.join(tmp, 'agents.jsonl')
+        rows = [
+            {'row': 'launch', 'agent': JUNIOR, 'parent': SENIOR, 'harness': 'opencode',
+             'handle': 'ses_a', 'model': 'openrouter/deepseek/deepseek-v4.1-flash-1017',
+             'agent_type': 'junior-engineer', 'host': 'h', 'start': '2026-12-16T00:00:00Z',
+             'tool_use_id': None},
+            {'row': 'launch', 'agent': OTHER_JUNIOR, 'parent': SENIOR, 'harness': 'claude-code',
+             'handle': None, 'model': 'sonnet', 'agent_type': 'junior-engineer', 'host': 'h',
+             'start': '2026-12-16T00:00:01Z', 'tool_use_id': 't'},
+        ]
+        with open(ledger, 'w') as f:
+            for row in rows:
+                f.write(json.dumps(row) + '\n')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = main(['lane_measures', 'record', 'o/r#1'] + flags
+                        + ['--senior', SENIOR, '--junior', JUNIOR, '--junior', OTHER_JUNIOR,
+                           '--ledger', ledger])
+        expect('record reads each junior model from the ledger', (code, out.getvalue()),
+               (0, 'Lane measures: junior_stops=none junior_models='
+                   'opencode:openrouter/deepseek/deepseek-v4.1-flash-1017,claude-code:sonnet '
+                   'plan_findings=- plan_real=- code_findings=- code_real=- senior=' + SENIOR
+                   + '\n'))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = main(['lane_measures', 'record', 'o/r#1'] + flags
+                        + ['--senior', SENIOR, '--junior',
+                           '0190abcd-0000-7000-8000-0000000000ff', '--ledger', ledger])
+        expect('record says unknown for a junior the ledger does not hold',
+               (code, out.getvalue()),
+               (0, 'Lane measures: junior_stops=none junior_models=unknown plan_findings=- '
+                   'plan_real=- code_findings=- code_real=- senior=' + SENIOR + '\n'))
     if failures:
         for f in failures:
             print(f'lane_measures selftest: {f}', file=sys.stderr)
