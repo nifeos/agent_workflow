@@ -31,9 +31,8 @@ worktree and a branch. Carry out that specification exactly, there, and report.
   in place.
 - `nifeos/nife:notes/skills/worktree-commits/SKILL.md`; `qemu-hygiene` in nife when the work boots
   QEMU.
-- Under opencode, which does not read the frontmatter's `skills` list, read
-  `nifeos/nife:notes/skills/developer-lane/SKILL.md` as well: in a nife worktree at
-  `notes/skills/developer-lane/SKILL.md`, elsewhere with
+- Under opencode, read `nifeos/nife:notes/skills/developer-lane/SKILL.md` as well: in a nife
+  worktree at `notes/skills/developer-lane/SKILL.md`, elsewhere with
   `gh api repos/nifeos/nife/contents/notes/skills/developer-lane/SKILL.md -H 'Accept: application/vnd.github.raw'`.
 
 ## Work
@@ -102,6 +101,6 @@ not work and any stop. Say which parts of the specification are done. A bug you 
 has already merged, outside your specification, is not yours to fix or file: name it in your report
 with the file, the line and the evidence, and your senior engineer files it
 (`skills/escaped-defects/SKILL.md` in nifeos/agent_workflow). Under opencode your last message is
-the report: the senior reads it from `script/opencode_junior`'s output.
+the report.
 
 Name: ratified 2026-12-12 (calef, nifeos/nife#4803), with `senior-engineer`.
