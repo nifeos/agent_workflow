@@ -374,7 +374,7 @@ def selftest():
                   {'path': 'design/roadmap/1212-clock.md'},
                   {'path': 'script/owner_state'}],
         'closingIssuesReferences': [
-            {'number': 95, 'repository': {'nameWithOwner': 'nifeos/agent_workflow'}},
+            {'number': 650, 'repository': {'nameWithOwner': 'nifeos/record'}},
         ],
     }
     target = 'nifeos/agent_workflow#94'
@@ -403,7 +403,7 @@ def selftest():
         checks.append((label, got, want))
 
     check('six kinds, in kind order', [line[0] for line in lines], list(KINDS))
-    check('the closing issue keeps its repository', lines[0][1], 'nifeos/agent_workflow#95')
+    check('the closing issue keeps its repository', lines[0][1], 'nifeos/record#650')
     check('the ruling line is routed', [l for l in lines if l[0] == 'ruling'][0][1],
           'nifeos/agent_workflow#77, 2026-12-14')
     check('nothing refused', refused, [])
