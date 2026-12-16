@@ -148,6 +148,15 @@ specification names at the base, and the code around it, and check each item:
    surface, a new dependency), a ruling it contradicts.
 7. **Design files.** It names the design files in the tree the change updates (record milestones
    and decisions, a crate's module documentation, README and `BUGS`), and none is missing.
+   A change completes a block when its frontmatter `status:` at the base commit is not `BUILT`,
+   `DONE`, `COMPLETE` or `WITHDRAWN` and the change moves it there, or when its
+   `## Finding status` list has one open item at the base that the change closes; anything less
+   advances the block. Run
+   `script/block_edit check <owner>/<repo>#<N> --block <design/roadmap path> --record <checkout>`
+   from a checkout of nifeos/agent_workflow and make each `refused` line a Blocking finding: a
+   completing change names the block edit in the specification's file list, or the pull request
+   that will carry it, and a specification that moves the block names its status change and its
+   delivery citation (`delivered_by`).
 8. **Size.** Estimate the lines the specification will change, added and removed, and say how you
    made the estimate. Generated files, lock files, vendored code and falsification patches do not
    count. Over about 400 changed lines is a Blocking finding unless the specification already
