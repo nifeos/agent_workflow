@@ -74,8 +74,10 @@ Rules:
 - **Check** before any edit in a worktree: read the line
   (`gh pr view <N> --json body --jq .body | head -1`). Take the lane only when it names `none`,
   names you, or the line is missing its owner part (an older claim). A line that names you by a
-  handle while you have a UUID is yours: take it again with the UUID. Any other owner
-  is live until the maintainer or the shepherd releases it: stop and report the line.
+  handle while you have a UUID is yours: take it again with the UUID. A line that names another
+  agent by a handle is refused as missing its UUID; its owner takes it again with the UUID, and
+  anyone else stops and reports it. Any other owner is live until the maintainer or the shepherd
+  releases it: stop and report the line.
 - **Take** the lane: rewrite the line with your owner and the time (`gh pr edit <N> --body-file
   <file>`, the rest of the body unchanged), then record it in the worktree, where git hooks can
   read it: `git config extensions.worktreeConfig true` and

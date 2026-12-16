@@ -77,8 +77,9 @@
 # refused as invalid when the ledger has no agent of that UUID and harness, and as another
 # owner's when the ledger does not know the caller. An owner that names a handle (a line taken
 # before the ledger knew its agent) is judged as in the paragraph above while the ledger does not
-# know the caller; once it does, the line is refused as invalid, except to a `junior-engineer`, and
-# the refusal tells the agent whose handle it is to take the line again. `: lane-owner` answers
+# know the caller; once it does, the line is refused as invalid, except to a `junior-engineer`. A
+# handle owner's refusal says the line is missing that agent's UUID, and tells the agent whose
+# handle it is to take the line again. `: lane-owner` answers
 # with the UUID once the ledger knows the caller, else with the handle. An unreadable ledger is an
 # empty one.
 #
@@ -879,6 +880,13 @@ def _owner_message(clash, harness, ours, host, view):
                 "Why: an owner line names its agent by the UUID in the ledger, so that a junior "
                 "can be checked against its senior (#47). Instead: take the line again with the "
                 "string `: lane-owner` gives (skills/queue, \"The owner line\"). " + SEE)
+    if not _UUID_FORM.match(named.rsplit("/", 1)[-1]):
+        return (f"refuse-rule-breaks [owner]: this worktree's pull request names the owner {named} "
+                "by a handle, so the line is missing that agent's UUID in this machine's agent "
+                "ledger. Why: an owner line names its agent by the UUID in the ledger, so that a "
+                "junior can be checked against its senior (#47). Instead: the agent whose handle "
+                "that is takes the line again with the string `: lane-owner` gives; anyone else "
+                "stops and reports the owner line (skills/queue, \"The owner line\"). " + SEE)
     return (f"refuse-rule-breaks [owner]: this worktree's pull request names the owner {named}, "
             "which is not an agent in this machine's agent ledger. Why: an owner line names its "
             "agent by the UUID in the ledger, so that a junior can be checked against its senior "
@@ -1526,6 +1534,16 @@ def owner_uuid_selftest():
                             read_view=lambda e: (KNOWN, U1, frozenset()))
     check("own handle: take the line again", "take the line again" in (msg or ""), True)
     check("own handle: names the UUID", f"{OWNER}{U1}" in (msg or ""), True)
+    with tempfile.TemporaryDirectory() as cache:
+        msg = owner_refusal(COMMIT, "/cwd", {"agent_id": "a1"}, "example-host",
+                            lambda d: f"**Owner:** `{OWNER}a2`", cache, 1000.0,
+                            read_view=lambda e: (KNOWN, U1, frozenset()))
+    check("another handle: says the UUID is missing",
+          "missing that agent's UUID" in (msg or ""), True)
+    check("another handle: the owner takes the line again",
+          "takes the line again with the string" in (msg or ""), True)
+    check("another handle: is not called an unknown agent",
+          "not an agent in this machine's agent ledger" in (msg or ""), False)
     with tempfile.TemporaryDirectory() as cache:
         msg = owner_refusal(COMMIT, "/cwd", {"agent_id": "a1"}, "example-host",
                             lambda d: f"**Owner:** `{OWNER}{U9}`", cache, 1000.0,
