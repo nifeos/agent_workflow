@@ -13,6 +13,16 @@
               "allow_fallbacks": false
             }
           }
+        },
+        "anthropic/claude-opus-5.5": {
+          "body": {
+            "provider": {
+              "order": [
+                "anthropic"
+              ],
+              "allow_fallbacks": false
+            }
+          }
         }
       }
     }

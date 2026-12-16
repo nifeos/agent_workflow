@@ -16,7 +16,7 @@ A senior engineer runs `start` as a background command and is notified when it e
 names the session, the exit code, the log, the tokens, the cost and the junior's last message (its
 report). `continue` sends the same junior another message, as SendMessage continues a Claude Code
 agent. Nothing in the machine's global opencode configuration changes: the launcher runs opencode
-with `OPENCODE_CONFIG_DIR` at this repository's `opencode/`, which holds the model pin, the
+with `OPENCODE_CONFIG_DIR` at this repository's `opencode/`, which holds the model pins, the
 agents this repository runs under opencode and the `rule_hook` plugin.
 
 The opencode binary is `$OPENCODE_BIN` when set, else `opencode` on `PATH`, else
@@ -34,7 +34,8 @@ LINE, `Agent: <junior uuid> · Parent: <parent uuid or none>`, then the owner no
 (script/opencode_junior): your own owner string is opencode@<host>/<junior uuid>. ...` (see
 `owner_note`), then the trailer note, `Launcher note (script/opencode_junior): sign every commit
 with exactly this trailer, as its last line: <trailer>. ...` (see `trailer_note`), whose trailer is
-the row of `TRAILERS` for the model it runs (`--model`, else the default), then a blank line and
+the row of `TRAILERS` for the model it runs (`--model`, else the junior's route in `ROUTES`,
+Flash), then a blank line and
 the brief, so the junior knows its ID, its owner string and its trailer. The trailer names the
 snapshot that runs, read from the model id (`DeepSeek V4.1 Flash 1017`), never the floating alias
 (`DeepSeek V4.1 Flash`, which on OpenRouter is a different build; nifeos/agent_workflow#96). A
@@ -44,7 +45,7 @@ whose id names no snapshot when its row states none: the launcher never writes a
 pin, and the refusal says to name the snapshot in the row. A brief whose first line is already an
 Agent line is refused: the launcher alone writes it. The title defaults to
 `junior <basename of worktree>`; with a title, opencode calls no title model.
-`--model` is passed only when given; the default is the agent's `model:`
+`--model` is passed only when given; the default is the junior's route in `ROUTES`
 (`openrouter/deepseek/deepseek-v4.1-flash-1017`). It never passes `--auto`: the agent's
 permissions deny every tool they do not allow, so nothing asks.
 
@@ -60,8 +61,8 @@ no brief. It refuses, with `opencode_junior: bad session '<session>'`, a session
 and 26 letters or digits, since the session names its lock file. Then it runs the same command as
 `start` with `--session <session>` and the message text, and no `--title`. The message opens with
 the trailer note of the model the continue runs (`--model`, else the detached session's recorded
-model, else the default) and a blank line; a model with no row, or one whose trailer cannot name
-the snapshot that runs, is refused before anything runs.
+model, else the junior's route in `ROUTES`) and a blank line; a model with no row, or one whose
+trailer cannot name the snapshot that runs, is refused before anything runs.
 
 Both write opencode's stdout to `<cache>/agent_workflow/opencode/<UTC yyyymmddThhmmssZ>-<pid>.jsonl`
 and its stderr to the same path with `.err` (`<cache>` is `$XDG_CACHE_HOME` or `~/.cache`). Both
@@ -147,14 +148,23 @@ file is generated, a blank line, and the source's body byte for byte from its fi
 after the frontmatter. A role runs as `primary`, a session that `opencode run --agent` starts, as
 `subagent`, which another agent launches with the `subagent` action, or as `all`, either. A role
 that launches another gets the `subagent` action; a read-only role leaves `edit` out of its allow
-list. Every role is pinned to the default model.
+list. Each role is pinned to its model in `ROUTES`, the routing table, and a role with no row there
+is refused, never given another role's model.
+
+`ROUTES` follows nifeos/agent_workflow#42. `junior-engineer` and `shepherd` run on DeepSeek V4.1
+Flash (`openrouter/deepseek/deepseek-v4.1-flash-1017`), the workhorse for implementation, gates, CI
+fixes, conflict merges, pin bumps, mechanical sweeps and routing. `senior-engineer`, `lane`,
+`technical-writer` and `pull-request-reviewer` run on Claude Opus 5.5
+(`openrouter/anthropic/claude-opus-5.5`) for design, specification, prose that carries a decision,
+plan and code review, and judging finished work. A senior lane is bracketed: an Opus senior writes
+the specification, a Flash junior carries it out, and a fresh Opus senior judges the result.
 
 `check` exits 1 with one line per problem when a generated agent is not what `agent` would write,
-or when `opencode/opencode.json` does not pin the default model to exactly one provider with
-`allow_fallbacks` false, does not set `experimental.subagent_depth` to 2 (a role launched as a
-subagent must be able to launch one), or when `TRAILERS` has no row for a role's model or the
-default model's row cannot name the snapshot that runs; else it prints `opencode_junior: clean`. It
-needs no network and no opencode.
+when `ROUTES` has no model for a role or names an unknown role, when `opencode/opencode.json` does
+not pin a routed model to exactly one provider with `allow_fallbacks` false, does not set
+`experimental.subagent_depth` to 2 (a role launched as a subagent must be able to launch one), or
+when `TRAILERS` has no row for a routed model or its row cannot name the snapshot that runs; else it
+prints `opencode_junior: clean`. It needs no network and no opencode.
 
 `start` and `continue` put `--` right before the brief or message, so a text that begins with `--`
 is sent as text, not read as a flag.
@@ -237,7 +247,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG_DIR = os.path.join(ROOT, 'opencode')
 FIXTURES = os.path.join(ROOT, 'script', 'fixtures', 'opencode_junior')
 AGENT_ID_PATH = os.path.join(ROOT, 'script', 'agent_id')
-DEFAULT_MODEL = 'openrouter/deepseek/deepseek-v4.1-flash-1017'
+# The workhorse and the model that brackets it (nifeos/agent_workflow#42).
+FLASH = 'openrouter/deepseek/deepseek-v4.1-flash-1017'
+OPUS = 'openrouter/anthropic/claude-opus-5.5'
 # The models this launcher runs, keyed by the opencode model it passes, and the parts of each
 # model's whole Co-Authored-By trailer (nifeos/agent_workflow#92, ruled 2026-12-14: the launcher
 # supplies the trailer, and no model fills in a template). The trailer names the snapshot that
@@ -252,6 +264,11 @@ TRAILERS = {
     'openrouter/deepseek/deepseek-v4.1-flash-1017': {
         'name': 'DeepSeek V4.1 Flash',
         'address': 'noreply@deepseek.com',
+    },
+    'openrouter/anthropic/claude-opus-5.5': {
+        'name': 'Claude Opus',
+        'address': 'noreply@anthropic.com',
+        'snapshot': '5.5',
     },
     'openrouter/openrouter/free': {
         'name': 'OpenRouter Free Models Router',
@@ -276,8 +293,7 @@ PULL_REQUEST_FORM = r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([1-9][0-9]*)'
 # `subagent` is one another agent launches with the `subagent` action, and `all` is either. A role
 # that the maintainer or the shepherd may start as a session and another agent may launch as a
 # child is `all`. `extra` names actions allowed after PERMISSIONS; `deny` names one PERMISSIONS
-# would allow that this role must not have, which the opening deny-all rule then refuses. Every
-# role runs on the default model.
+# would allow that this role must not have, which the opening deny-all rule then refuses.
 ROLES = {
     'junior-engineer': {'mode': 'all'},
     'senior-engineer': {'mode': 'all', 'extra': ('subagent',)},
@@ -287,6 +303,19 @@ ROLES = {
     'pull-request-reviewer': {'mode': 'subagent', 'deny': ('edit',)},
 }
 
+# The routing table (nifeos/agent_workflow#42): the model each role starts on. Flash is the
+# workhorse, and Opus brackets a senior lane: it designs and specifies, the Flash junior carries
+# the work out, and a fresh Opus senior judges the result. A role absent here, a routed model
+# absent from TRAILERS, or one opencode.json does not pin is refused, never replaced by a default.
+ROUTES = {
+    'junior-engineer': FLASH,
+    'shepherd': FLASH,
+    'senior-engineer': OPUS,
+    'lane': OPUS,
+    'technical-writer': OPUS,
+    'pull-request-reviewer': OPUS,
+}
+
 GENERATED = ('<!-- Generated from agents/{role}.md by script/opencode_junior agent. '
              'Edit that file, then run it again. -->')
 PERMISSIONS = ('read', 'glob', 'grep', 'edit', 'shell', 'external_directory', 'skill', 'webfetch')
@@ -294,6 +323,16 @@ PERMISSIONS = ('read', 'glob', 'grep', 'edit', 'shell', 'external_directory', 's
 
 class Failure(Exception):
     pass
+
+
+def role_model(role, routes=None):
+    """The model `role` starts on, from ROUTES; Failure when the role has no route."""
+    table = ROUTES if routes is None else routes
+    try:
+        return table[role]
+    except KeyError:
+        raise Failure(f'no model route for role {role!r}; add it to ROUTES in '
+                      f'script/opencode_junior')
 
 
 # ---- the agents --------------------------------------------------------------------------------
@@ -327,12 +366,13 @@ def split_source(text):
     return description, '\n'.join(rest)
 
 
-def role_text(name, source_text):
-    """The opencode definition of one role, from its source definition."""
+def role_text(name, source_text, routes=None):
+    """The opencode definition of one role, from its source definition and its route."""
     spec = ROLES[name]
+    model = role_model(name, routes)
     description, body = split_source(source_text)
     out = ['---', 'description: >-', *description, f"mode: {spec['mode']}",
-           f'model: {DEFAULT_MODEL}', 'permissions:',
+           f'model: {model}', 'permissions:',
            '  - { action: "*", resource: "*", effect: deny }']
     actions = [a for a in PERMISSIONS if a not in spec.get('deny', ())]
     actions += list(spec.get('extra', ()))
@@ -359,30 +399,45 @@ def model_problems(models, trailers):
     return problems
 
 
-def config_problems(config):
-    """The problems of the shared opencode configuration: the model pin and the depth."""
+def route_problems(routes=None):
+    """The problems of the routing table itself: every role routed once, and no unknown role."""
+    table = ROUTES if routes is None else routes
     problems = []
-    provider, _, model = DEFAULT_MODEL.partition('/')
-    pinned = False
-    depth = None
+    for role in ROLES:
+        if role not in table:
+            problems.append(f'opencode_junior: ROUTES has no model for the role {role}')
+    for role in sorted(set(table) - set(ROLES)):
+        problems.append(f'opencode_junior: ROUTES names an unknown role {role}')
+    return problems
+
+
+def config_problems(config, models=None):
+    """The problems of the shared opencode configuration: each route's pin and the depth."""
+    problems = []
     try:
         with open(config, encoding='utf-8') as f:
             body = json.load(f)
     except (OSError, ValueError):
         body = None
+    depth = None
     if isinstance(body, dict):
         experimental = body.get('experimental', {})
         depth = experimental.get('subagent_depth') if isinstance(experimental, dict) else None
-        try:
-            rules = body['providers'][provider]['models'][model]['body']['provider']
-            order = rules['order']
-            pinned = (isinstance(order, list) and len(order) == 1 and isinstance(order[0], str)
-                      and order[0] != '' and rules['allow_fallbacks'] is False)
-        except (KeyError, TypeError):
-            pinned = False
-    if not pinned:
-        problems.append(f'opencode_junior: opencode/opencode.json does not pin {DEFAULT_MODEL} to '
-                        'one provider with allow_fallbacks false')
+    for model in sorted(set(ROUTES.values() if models is None else models)):
+        provider, _, name = model.partition('/')
+        pinned = False
+        if isinstance(body, dict):
+            try:
+                rules = body['providers'][provider]['models'][name]['body']['provider']
+                order = rules['order']
+                pinned = (isinstance(order, list) and len(order) == 1
+                          and isinstance(order[0], str) and order[0] != ''
+                          and rules['allow_fallbacks'] is False)
+            except (KeyError, TypeError):
+                pinned = False
+        if not pinned:
+            problems.append(f'opencode_junior: opencode/opencode.json does not pin {model} to '
+                            'one provider with allow_fallbacks false')
     if depth != 2:
         problems.append('opencode_junior: opencode/opencode.json does not set '
                         'experimental.subagent_depth to 2')
@@ -406,31 +461,35 @@ def stale_problem(source, target, role):
     return f'opencode_junior: opencode/agents/{role}.md is stale; run script/opencode_junior agent'
 
 
-def check_problems(source, target, config, trailers=None):
-    """The problems of one role's generated definition and the shared configuration."""
+def check_problems(source, target, config, trailers=None, routes=None):
+    """The problems of one role's generated definition, the routes and the shared configuration."""
     if trailers is None:
         trailers = TRAILERS
+    table = ROUTES if routes is None else routes
     problems = []
     stale = stale_problem(source, target, AGENT)
     if stale:
         problems.append(stale)
-    problems += model_problems([DEFAULT_MODEL], trailers)
-    problems += config_problems(config)
+    problems += route_problems(table)
+    problems += model_problems(table.values(), trailers)
+    problems += config_problems(config, list(table.values()))
     return problems
 
 
-def roles_problems(config, trailers=None, root=ROOT):
-    """The problems of every generated agent and the shared configuration."""
+def roles_problems(config, trailers=None, root=ROOT, routes=None):
+    """The problems of every generated agent, the routes and the shared configuration."""
     if trailers is None:
         trailers = TRAILERS
+    table = ROUTES if routes is None else routes
     problems = []
     for role in ROLES:
         source, target = role_paths(role, root)
         stale = stale_problem(source, target, role)
         if stale:
             problems.append(stale)
-    problems += model_problems([DEFAULT_MODEL], trailers)
-    problems += config_problems(config)
+    problems += route_problems(table)
+    problems += model_problems(table.values(), trailers)
+    problems += config_problems(config, list(table.values()))
     return problems
 
 
@@ -1075,7 +1134,8 @@ def run_start(args):
     need_directory(args.worktree)
     brief = read_text(args.brief, 'brief')
     ids = load_agent_id()
-    line = trailer(args.model or DEFAULT_MODEL)
+    model = args.model or role_model(AGENT)
+    line = trailer(model)
     if ids.parse_brief_line(brief) is not None:
         raise Failure('the brief begins with an Agent line; the launcher writes it')
     if args.session:
@@ -1088,7 +1148,7 @@ def run_start(args):
     else:
         session = mint_session()
         parent = parent_arg(args.parent)
-        agent = mint_junior(ids, session, parent, args.model or DEFAULT_MODEL)
+        agent = mint_junior(ids, session, parent, model)
     host = local_host()
     title = args.title or f'junior {os.path.basename(os.path.abspath(args.worktree))}'
     message = (ids.brief_line(agent, parent) + '\n' + owner_note(host, agent) + '\n'
@@ -1107,7 +1167,7 @@ def run_start(args):
              'worktree': os.path.realpath(args.worktree),
              'branch': git_out(args.worktree, 'branch', '--show-current'),
              'pull_request': args.pull_request,
-             'model': args.model or DEFAULT_MODEL,
+             'model': model,
              'base': git_out(args.worktree, 'rev-parse', 'HEAD'),
              'runs': 1, 'status': 'running', 'launcher_pid': None,
              'started': utc_now(), 'ended': None, 'exit': None, 'summary': None}
@@ -1128,7 +1188,12 @@ def run_continue(args):
             raise Failure(f'no detached session {args.session}')
         if launcher_running(args.session):
             raise Failure(f'session {args.session} is still running')
-    model = args.model or (state['model'] if args.detach else DEFAULT_MODEL)
+    if args.detach:
+        model = args.model or state.get('model')
+        if model is None:
+            raise Failure(f'session {args.session} has no recorded model; pass --model')
+    else:
+        model = args.model or role_model(AGENT)
     message = continue_message(model, read_text(args.message, 'message'))
     if not resumable(export_session(binary, args.session, args.worktree),
                      args.session, args.worktree):
@@ -1144,7 +1209,7 @@ def run_continue(args):
         sys.stdout.write(text)
         return exit_code
     run_args = ['--session', args.session,
-                *model_args(model if model != DEFAULT_MODEL else None), '--', message]
+                *model_args(model if model != role_model(AGENT) else None), '--', message]
     state.update(runs=state['runs'] + 1, status='running', model=model, started=utc_now(),
                  ended=None, exit=None, summary=None, launcher_pid=None)
     return detach(session_path(args.session, '.json'), state,
@@ -1154,7 +1219,7 @@ def run_continue(args):
 def run_mint(args):
     ids = load_agent_id()
     session = mint_session()
-    agent = mint_junior(ids, session, parent_arg(args.parent), DEFAULT_MODEL)
+    agent = mint_junior(ids, session, parent_arg(args.parent), role_model(AGENT))
     print(f'session {session}')
     print(f'agent {agent}')
     print(f'owner opencode@{local_host()}/{agent}')
@@ -1162,6 +1227,9 @@ def run_mint(args):
 
 
 def run_agent(root=ROOT):
+    problems = route_problems() + model_problems(ROUTES.values(), TRAILERS)
+    if problems:
+        raise Failure(problems[0].split(': ', 1)[1])
     for role in ROLES:
         source, target = role_paths(role, root)
         with open(source, encoding='utf-8') as f:
@@ -1469,7 +1537,7 @@ def selftest_tree(expect):
 
             one = 'ses_' + '0' * 25 + '1'
             ids = load_agent_id()
-            ids.mint(ids.default_ledger(), None, 'opencode', handle=one, model=DEFAULT_MODEL,
+            ids.mint(ids.default_ledger(), None, 'opencode', handle=one, model=FLASH,
                      agent_type=AGENT)
             fd = os.open(os.path.join(sessions, one + '.lock'), os.O_RDWR | os.O_CREAT, 0o600)
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1565,9 +1633,9 @@ def selftest_detach(expect):
             pid_file = os.path.join(tmp, 'T.pid')
             ids = load_agent_id()
             ledger = ids.default_ledger()
-            agent_s = ids.mint(ledger, None, 'opencode', handle=S, model=DEFAULT_MODEL,
+            agent_s = ids.mint(ledger, None, 'opencode', handle=S, model=FLASH,
                                agent_type=AGENT)
-            ids.mint(ledger, None, 'opencode', handle=T, model=DEFAULT_MODEL, agent_type=AGENT)
+            ids.mint(ledger, None, 'opencode', handle=T, model=FLASH, agent_type=AGENT)
 
             def run(*args, **extra):
                 step_env = dict(env)
@@ -1638,7 +1706,7 @@ def selftest_detach(expect):
                 write_state(session_path(U, '.json'),
                             {'session': U, 'owner': 'opencode@h/' + U,
                              'worktree': os.path.realpath(tmp), 'branch': '',
-                             'pull_request': 'o/r#3', 'model': DEFAULT_MODEL, 'base': '',
+                             'pull_request': 'o/r#3', 'model': FLASH, 'base': '',
                              'runs': 1,
                              'status': 'running', 'launcher_pid': p.pid,
                              'started': '2026-12-13T00:00:00Z', 'ended': None, 'exit': None,
@@ -1651,7 +1719,7 @@ def selftest_detach(expect):
                 lines = r.stdout.split('\n')
                 expect('detach 9', (r.returncode, lines[0],
                                     f'Junior: session {U}, owner opencode@h/{U}, '
-                                    f'model {DEFAULT_MODEL}, run 1, '
+                                    f'model {FLASH}, run 1, '
                                     'exit launcher gone' in lines, before == after),
                        (0, f'junior {U} failed o/r#3', True, True))
 
@@ -1661,7 +1729,7 @@ def selftest_detach(expect):
                 state = read_state(session_path(U, '.json'))
                 expect('detach 10', (r.returncode, r2.stdout.split('\n')[0], state['runs'],
                                      state['model']),
-                       (0, f'junior {U} done o/r#3', 2, DEFAULT_MODEL))
+                       (0, f'junior {U} done o/r#3', 2, FLASH))
 
                 r = run('continue', tmp, U, message, '--detach', FAKE_OPENCODE_EXPORT='1',
                         FAKE_OPENCODE_EXPORT_NOTIME='1', FAKE_OPENCODE_SAY='Outcome: done')
@@ -1955,9 +2023,39 @@ def selftest_cases():
         expect('senior launches subagents',
                '  - { action: subagent, resource: "*", effect: allow }' in
                role_text('senior-engineer', fixture('agent_source.md')), True)
-        expect('every role pins the default model',
-               {text.count(f'model: {DEFAULT_MODEL}')
-                for text in (role_text(role, fixture('agent_source.md')) for role in ROLES)}, {1})
+        expect('every role pins its routed model',
+               {role: role_text(role, fixture('agent_source.md')).count(
+                   f'model: {role_model(role)}') for role in ROLES},
+               {role: 1 for role in ROLES})
+        missing = dict(ROUTES)
+        del missing['senior-engineer']
+        expect('a role with no route is refused',
+               (raises(lambda: role_text('senior-engineer', fixture('agent_source.md'),
+                                         routes=missing)) or '').startswith(
+                   "no model route for role 'senior-engineer'"), True)
+        expect('a missing route is named',
+               route_problems(missing),
+               ['opencode_junior: ROUTES has no model for the role senior-engineer'])
+        expect('an unknown role is named',
+               route_problems(dict(ROUTES, bench_operator=FLASH)),
+               ['opencode_junior: ROUTES names an unknown role bench_operator'])
+        unknown_route = dict(ROUTES, shepherd='openrouter/x/unknown')
+        expect('a route to a model with no trailer row is refused',
+               any('TRAILERS has no row for the model openrouter/x/unknown' in line
+                   for line in check_problems(source, target, config, routes=unknown_route)),
+               True)
+        expect('a route with no configuration pin is refused',
+               any('does not pin openrouter/x/unknown to one provider with allow_fallbacks '
+                   'false' in line for line in config_problems(config, ['openrouter/x/unknown'])),
+               True)
+        saved_route = ROUTES['shepherd']
+        ROUTES['shepherd'] = 'openrouter/x/unknown'
+        try:
+            expect('agent refuses a route with no trailer row',
+                   (raises(lambda: run_agent(tmp)) or '').startswith(
+                       'TRAILERS has no row for the model openrouter/x/unknown'), True)
+        finally:
+            ROUTES['shepherd'] = saved_route
 
         role_root = os.path.join(tmp, 'roles')
         for role in ROLES:
@@ -2021,25 +2119,25 @@ def selftest_cases():
         real_config = os.path.join(CONFIG_DIR, 'opencode.json')
         junior_source, junior_target = role_paths(AGENT)
         expect('check without a row for the model',
-               f'opencode_junior: TRAILERS has no row for the model {DEFAULT_MODEL}'
+               f'opencode_junior: TRAILERS has no row for the model {FLASH}'
                in check_problems(junior_source, junior_target, real_config, trailers={}), True)
         expect('check with the model row',
-               f'opencode_junior: TRAILERS has no row for the model {DEFAULT_MODEL}'
+               f'opencode_junior: TRAILERS has no row for the model {FLASH}'
                in check_problems(junior_source, junior_target, real_config), False)
-        # A default model whose id names no snapshot and whose row states none fails the check, so
-        # a lane cannot merge an unpinnable trailer (#96). The default's own id carries `1017`, so
-        # its row needs no snapshot key: that is the read-at-run-time path.
+        # A routed model whose id names no snapshot and whose row states none fails the check, so
+        # a lane cannot merge an unpinnable trailer (#96). Flash's own id carries `1017`, so its row
+        # needs no snapshot key: that is the read-at-run-time path.
         alien = 'openrouter/deepseek/deepseek-v4.1-flash'
         unpinned = {alien: {'name': 'DeepSeek V4.1 Flash', 'address': 'noreply@deepseek.com'}}
-        saved = globals()['DEFAULT_MODEL']
-        globals()['DEFAULT_MODEL'] = alien
+        saved = ROUTES['junior-engineer']
+        ROUTES['junior-engineer'] = alien
         try:
-            expect('check refuses a default model whose id names no snapshot',
+            expect('check refuses a routed model whose id names no snapshot',
                    any('names no snapshot' in line for line in
                        check_problems(junior_source, junior_target, real_config,
                                       trailers=unpinned)), True)
         finally:
-            globals()['DEFAULT_MODEL'] = saved
+            ROUTES['junior-engineer'] = saved
 
     for argv, want in ((['start', '/w', 'b', '--parent', 'none'], 'start'), (['agent'], 'agent'),
                        (['continue', '/w', 'ses_1', 'm', '--timeout', '5'], 'continue'),
@@ -2090,7 +2188,7 @@ def selftest_cases():
 
     S = 'ses_' + 'a' * 26
     state = {'session': S, 'owner': 'opencode@h/' + S, 'worktree': '/w', 'branch': 'lane/x',
-             'pull_request': 'o/r#5', 'model': DEFAULT_MODEL, 'base': '1111111', 'runs': 1,
+             'pull_request': 'o/r#5', 'model': FLASH, 'base': '1111111', 'runs': 1,
              'status': 'ended', 'launcher_pid': 1, 'started': '2026-12-13T00:00:00Z',
              'ended': '2026-12-13T01:00:00Z', 'exit': 0,
              'summary': ('session ' + S + '\nexit 0\nlog /l.jsonl\n'
@@ -2103,7 +2201,7 @@ def selftest_cases():
         'Pull request: https://github.com/o/r/pull/5\n'
         'Worktree: /w\n'
         'Branch: lane/x\n'
-        f'Junior: session {S}, owner opencode@h/{S}, model {DEFAULT_MODEL}, run 1, exit 0\n'
+        f'Junior: session {S}, owner opencode@h/{S}, model {FLASH}, run 1, exit 0\n'
         'Commits: 1111111..2222222\n'
         'Launcher summary:\n'
         f'session {S}\n'
@@ -2155,7 +2253,7 @@ def selftest_cases():
         return [record.get(key) for key in ('agent', 'parent', 'harness', 'agent_type', 'model')]
 
     expect('mint row', junior(minted_session),
-           [minted_agent, root, 'opencode', AGENT, DEFAULT_MODEL])
+           [minted_agent, root, 'opencode', AGENT, FLASH])
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             run_mint(type('Args', (), {'parent': ids.uuid7()}))
@@ -2172,13 +2270,13 @@ def selftest_cases():
            'brief tells you to take a lane.')
     ROUTER_LINE = 'Co-Authored-By: OpenRouter Free Models Router <noreply@openrouter.ai>'
     DEFAULT_LINE = 'Co-Authored-By: DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>'
-    expect('the default model id names its snapshot', snapshot_of(DEFAULT_MODEL), '1017')
+    expect('the default model id names its snapshot', snapshot_of(FLASH), '1017')
     expect('a dated snapshot is read', snapshot_of('openrouter/x/m-20260910'), '20260910')
     expect('an id with no snapshot', snapshot_of('openrouter/openrouter/free'), None)
     expect('trailer of the default',
-           raises(lambda: trailer(DEFAULT_MODEL)) or trailer(DEFAULT_MODEL), DEFAULT_LINE)
+           raises(lambda: trailer(FLASH)) or trailer(FLASH), DEFAULT_LINE)
     expect('the default trailer names the snapshot, not the alias',
-           trailer(DEFAULT_MODEL).endswith('DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>'), True)
+           trailer(FLASH).endswith('DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>'), True)
     expect('trailer of the router',
            raises(lambda: trailer('openrouter/openrouter/free'))
            or trailer('openrouter/openrouter/free'), ROUTER_LINE)
@@ -2272,7 +2370,7 @@ def selftest_cases():
     expect('start puts -- before the message', command[-2:-1], ['--'])
     agent = junior(minted)[0]
     expect('start mints the junior', junior(minted)[1:],
-           [None, 'opencode', AGENT, DEFAULT_MODEL])
+           [None, 'opencode', AGENT, FLASH])
     expect('start message opens with the line', message.split('\n')[0],
            ids.brief_line(agent, None) if agent else 'no row')
     expect('start message gives the owner', message.split('\n\n')[0].split('\n')[1:],

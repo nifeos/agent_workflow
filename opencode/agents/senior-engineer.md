@@ -5,7 +5,7 @@ description: >-
   Flash under opencode, or Sonnet) and reviews their commits. Launch it for work that needs design,
   not for mechanical work; `lane` and `senior-engineer` are one definition.
 mode: all
-model: openrouter/deepseek/deepseek-v4.1-flash-1017
+model: openrouter/anthropic/claude-opus-5.5
 permissions:
   - { action: "*", resource: "*", effect: deny }
   - { action: read, resource: "*", effect: allow }

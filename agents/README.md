@@ -15,18 +15,40 @@ it loads. Procedures shared between roles live in `../skills/`; rules live in
 | `stranger` | sonnet | set by `script/stranger_run` | tests a repository from its public text alone, as an outside developer | nothing; run only by script/stranger_run |
 | `bench-operator` | opus | every tool (no `tools` line) | runs one hardware bench session with the architect at the desk: one physical step at a time, consoles logged, the desk put back, raw results kept private | nothing; its brief names the machine-local files |
 
+The `model` column is Claude Code's. The model each role starts on under opencode is the route in
+`script/opencode_junior` (`ROUTES`), below.
+
 A junior runs under opencode through `script/opencode_junior`, which reads `opencode/`; its
 definition there is generated from `junior-engineer.md`.
+
+## Model routing
+
+`script/opencode_junior` holds the routing table, `ROUTES`, and writes each route into the
+generated definition of its role (#42). Flash is the workhorse, and Opus brackets a senior lane.
+
+| role | opencode model | what it does |
+|---|---|---|
+| `junior-engineer` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | implementation, gates, CI fixes, conflict merges, pin bumps, mechanical sweeps |
+| `shepherd` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | the routing of open pull requests |
+| `senior-engineer` | `openrouter/anthropic/claude-opus-5.5` | design, specification, judging finished work |
+| `lane` | `openrouter/anthropic/claude-opus-5.5` | the same definition under its older launch name |
+| `technical-writer` | `openrouter/anthropic/claude-opus-5.5` | prose that carries a decision |
+| `pull-request-reviewer` | `openrouter/anthropic/claude-opus-5.5` | plan and code review |
+
+A senior lane is bracketed: an Opus senior writes the specification, a Flash junior carries it
+out, and a fresh Opus senior judges the result and arms. A role with no row in `ROUTES`, a route to
+a model with no `TRAILERS` row, or a route `opencode/opencode.json` does not pin is a refusal:
+`script/opencode_junior agent` and `check` exit 1, and the launcher never substitutes another model.
 
 ## Quota mode
 
 When the Claude subscription's week is exhausted, every role runs under opencode. The generated
-definitions in `opencode/agents/` pin DeepSeek V4.1 Flash, and `script/opencode_junior agent`
+definitions in `opencode/agents/` take their model from `ROUTES`, and `script/opencode_junior agent`
 rewrites them from the sources here; `script/opencode_junior check`, which `script/lint` runs, fails
-when one is stale. `opencode/opencode.json` pins the model to one provider and sets
-`experimental.subagent_depth` to 2, so a role that runs as a subagent can launch one: the shepherd
-starts a senior engineer, and that senior starts a `pull-request-reviewer`. The `model:` line in
-each source is the model the role takes when the quota resets; nothing else changes.
+when one is stale or its route is missing. `opencode/opencode.json` pins each routed model to one
+provider and sets `experimental.subagent_depth` to 2, so a role that runs as a subagent can launch
+one: the shepherd starts a senior engineer, and that senior starts a `pull-request-reviewer`. The
+`model:` line in each source is the model the role takes in Claude Code.
 
 `pull-request-reviewer` runs read-only under opencode: its generated definition denies `edit`, so
 it writes its review file and its scratch files with a shell command. `stranger` and

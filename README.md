@@ -42,6 +42,17 @@ without starting a container. A pull request merges with a merge commit whose me
 request's title and body, so the specification at the top of the body lands in git history; every
 nifeos repository uses the same setting.
 
+## Model routing
+
+`script/opencode_junior` holds the routing table in `ROUTES`: `junior-engineer` and `shepherd` run
+on DeepSeek V4.1 Flash, and `senior-engineer`, `lane`, `technical-writer` and
+`pull-request-reviewer` on Claude Opus 5.5. Flash is the workhorse, and Opus brackets a senior lane:
+the Opus senior writes the specification, the Flash junior carries it out, and a fresh Opus senior
+judges the result (#42). The launcher writes each route into `opencode/agents/<role>.md`, and
+`script/opencode_junior check` fails when a role has no route, when a routed model has no `TRAILERS`
+row, or when `opencode/opencode.json` does not pin it to one provider. A role or model outside the
+table is refused, never replaced by a default. `agents/README.md` carries the same table.
+
 ## The rule hook
 
 `script/hooks/refuse-rule-breaks` is a Claude Code `PreToolUse` hook on Bash. Before the command
