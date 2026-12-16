@@ -193,7 +193,7 @@ each `CHANGELOG.md` the diff changes. A repository without that file owes no cha
 
 ## The stalled label
 
-A repository that calls agent_workflow's `stale-pull-requests.yml` (README, "Stale pull requests")
+A repository that calls crate-workflows' `stale-pull-requests.yml` (README, "Stale pull requests")
 labels a pull request `stalled` when nothing has happened on it for the idle period, and comments
 asking the owner on its owner line to report progress or release the lane. The label is the
 repository-local sign of a quiet lane. `script/stale_lanes` is the finer test: it also reads the

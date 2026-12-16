@@ -1,0 +1,319 @@
+#!/usr/bin/env python3
+"""Turn the token count a lane's harness reports into the trial log's cost cells.
+
+    script/trial_cost cells --model MODEL (--tokens N | --input N --output N --cache-write N
+                            --cache-read N) [--week-limit N] [--limit-share PCT] [--json]
+    script/trial_cost --selftest
+
+`cells` prints the assignments that fill one lane's row in the private trial log (README, "The
+trial log"), one line of `COLUMN=VALUE` words for `script/trial_log set`:
+
+    limit_share=<percent|missing> api_usd=<usd|missing> notes+=senior_tokens=<n>
+
+and with `--json` the same figures as an object, for the analysis. Nothing here writes the log:
+`script/trial_log` holds the lock and every refusal.
+
+THE ONE QUANTITY. Both cells come from the lane's input-equivalent tokens, the provider's prices
+with the input token as the unit, at the weights `script/lane_tokens` already compares roles with:
+input 1, output 5, cache write 1.25, cache read 0.1 per million input tokens. A harness that
+reports the four counts gives the figure exactly. A harness that reports one total, as Claude Code
+does when a subagent ends, gives no split, and a total has no single price: an agentic session is
+mostly cache reads at about a tenth of the input price, with output at five times it. So a total is
+weighted by `TOTAL_WEIGHT`, 0.24, the weighted count of one token of the mix a lane runs: input 5
+percent, output 1, cache write 4, cache read 90 (0.05 + 0.05 + 0.05 + 0.09). Read the split when
+the harness gives it; the total path carries its assumption here and nowhere else.
+
+    api_usd = input_equivalent * INPUT_PRICE[model] / 1 000 000
+    limit_share = 100 * input_equivalent / week_limit
+
+`--week-limit` is one week's subscription limit in input-equivalent tokens, measured and never
+assumed: the launcher runs `script/lane_tokens report --since <the week's start> --json`, weights
+the four Claude counts it gives the way that script does, and divides that total by the fraction
+of the limit the harness's usage page reports used at the same moment. The same unit on both
+sides is what makes the share a share.
+
+`--limit-share PCT` is the harness's own reading of the lane's share of the week, from its usage
+page before the lane starts and after it ends. It wins over any computed share because it is the
+provider's own accounting rather than an estimate; the computed share is the fallback for a harness
+that reports no such reading.
+
+A MISSING FIGURE IS `missing`. A lane whose harness reported no count is given with no count
+option: both cells read `missing` and the notes fragment is left out. A count with no measured
+week limit leaves `limit_share=missing` and keeps `api_usd`. No cell is ever written as `0` for an
+absent quantity, because a zero asserts a measurement that was not made.
+
+OVER 100. A share over 100 is printed as it stands, never capped at 100, with one line on stderr: a
+count above the week's limit is either a lane that crossed a week boundary or a mistyped figure,
+and the analysis has to see which number it is. It is not a refusal.
+
+The raw count is kept beside the cells, in the row's `notes` cell as `senior_tokens=<n>` (the sum
+of the four counts when the split is given), so the analysis can recompute both cells when a price
+or the weight changes. `notes+=` appends it and leaves every other note in place.
+
+Exit 0 on success, a warning included. Exit 1 on bad usage, with one line naming the problem and
+the usage on stderr.
+
+BUGS. The prices are the provider's list at 2026-12-16, opus at 15 US dollars per million input
+tokens and sonnet at 3, with output at 5 times input and cache write at 1.25; a later price change
+makes older rows wrong until the analysis recomputes from `senior_tokens`. The mix behind
+`TOTAL_WEIGHT` is an assumption, so a bare-total `api_usd` is an estimate within about a factor of
+two while a split is exact. Only the trial's two arms are priced, and another model is refused
+rather than guessed. `--limit-share` is a reading of the whole week, so other work inside the
+lane's window is counted in it, and a reading taken after that work is not the lane's alone.
+
+Name: provisional, minted 2026-12-16 (UTC) by lane/87-limit-share (#87).
+"""
+
+import contextlib
+import io
+import json
+import re
+import sys
+
+MODELS = ("opus", "sonnet")
+INPUT_PRICE = {"opus": 15.0, "sonnet": 3.0}
+WEIGHTS = {"input": 1.0, "output": 5.0, "cache_write": 1.25, "cache_read": 0.1}
+TOTAL_WEIGHT = 0.24
+SPLIT = ("input", "output", "cache_write", "cache_read")
+MISSING = "missing"
+
+USAGE = ("usage: script/trial_cost cells --model MODEL (--tokens N | --input N --output N "
+         "--cache-write N --cache-read N) [--week-limit N] [--limit-share PCT]")
+
+
+class Refusal(Exception):
+    """A bad command line: main prints the message and the usage, and exits 1."""
+
+
+def count(text, what):
+    """A whole, non-negative count from `text`, or a refusal."""
+    if not re.fullmatch(r"[0-9]+", text):
+        raise Refusal(f"{what} must be a whole count of tokens, not {text!r}")
+    return int(text)
+
+
+def positive(text, what):
+    """A whole, positive count from `text`, or a refusal."""
+    value = count(text, what)
+    if value == 0:
+        raise Refusal(f"{what} must be more than zero")
+    return value
+
+
+def percent(text):
+    """A non-negative percentage from `text`, or a refusal."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise Refusal(f"--limit-share must be a percentage, not {text!r}")
+    if value != value or value < 0 or value == float("inf"):
+        raise Refusal(f"--limit-share must be zero or more, not {text!r}")
+    return value
+
+
+def parse(args):
+    """The options as a dict, or a refusal."""
+    values = {}
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--json":
+            values["json"] = True
+            i += 1
+            continue
+        if arg not in ("--model", "--tokens", "--input", "--output", "--cache-write",
+                       "--cache-read", "--week-limit", "--limit-share"):
+            raise Refusal(f"unknown argument {arg!r}")
+        if i + 1 >= len(args):
+            raise Refusal(f"{arg} needs a value")
+        text = args[i + 1]
+        key = arg[2:].replace("-", "_")
+        if key == "model":
+            if text not in MODELS:
+                raise Refusal(f"--model must be opus or sonnet, not {text!r}")
+            values["model"] = text
+        elif key in ("tokens", "input", "output", "cache_write", "cache_read"):
+            values[key] = count(text, arg)
+        elif key == "week_limit":
+            values["week_limit"] = positive(text, arg)
+        else:
+            values["limit_share"] = percent(text)
+        i += 2
+    return values
+
+
+def input_equivalent(values):
+    """`(raw total or None, input-equivalent tokens or None)` for the parsed options."""
+    split = [field for field in SPLIT if field in values]
+    if "tokens" in values and split:
+        raise Refusal("give --tokens or the four counts, not both")
+    if split and len(split) != len(SPLIT):
+        missing = [f"--{field.replace('_', '-')}" for field in SPLIT if field not in values]
+        raise Refusal("a split needs all four counts; missing " + ", ".join(missing))
+    if "tokens" in values:
+        return values["tokens"], values["tokens"] * TOTAL_WEIGHT
+    if split:
+        return sum(values[field] for field in SPLIT), sum(
+            values[field] * WEIGHTS[field] for field in SPLIT)
+    return None, None
+
+
+def cells(values):
+    """`(cells, notes)` for the parsed options: the printed cells and the notes fragment or None."""
+    if "model" not in values:
+        raise Refusal("--model is needed to price a lane")
+    total, equivalent = input_equivalent(values)
+    usd = None
+    if equivalent is not None:
+        usd = equivalent * INPUT_PRICE[values["model"]] / 1000000.0
+    share = values.get("limit_share")
+    if share is None and equivalent is not None and "week_limit" in values:
+        share = 100.0 * equivalent / values["week_limit"]
+    printed = "limit_share=%s api_usd=%s" % (
+        MISSING if share is None else "%.1f" % share,
+        MISSING if usd is None else "%.2f" % usd)
+    notes = None if total is None else "notes+=senior_tokens=%d" % total
+    if share is not None and share > 100.0:
+        print("trial_cost: limit_share %.1f is over 100; check the count and the week's limit"
+              % share, file=sys.stderr)
+    return printed, notes
+
+
+def run(args):
+    """The one line for `cells`, or a refusal."""
+    values = parse(args)
+    printed, notes = cells(values)
+    if values.get("json"):
+        total, equivalent = input_equivalent(values)
+        share = values.get("limit_share")
+        if share is None and equivalent is not None and "week_limit" in values:
+            share = 100.0 * equivalent / values["week_limit"]
+        return json.dumps({
+            "model": values["model"],
+            "tokens": total,
+            "input_equivalent": equivalent,
+            "api_usd": None if equivalent is None
+            else round(equivalent * INPUT_PRICE[values["model"]] / 1000000.0, 2),
+            "limit_share": None if share is None else round(share, 1),
+        }, sort_keys=True)
+    return printed + (" " + notes if notes else "")
+
+
+def selftest():
+    failures = []
+    cases = [0]
+
+    def check(label, got, want):
+        cases[0] += 1
+        if got != want:
+            failures.append(label)
+            print("trial_cost selftest: %s: got %r, want %r" % (label, got, want),
+                  file=sys.stderr)
+
+    def call(args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(["trial_cost"] + args)
+        return code, out.getvalue(), err.getvalue()
+
+    def ok(label, args, line, warnings=0):
+        code, out, err = call(args)
+        check(label + ": exit", code, 0)
+        check(label + ": line", out, line)
+        check(label + ": warnings", len([l for l in err.splitlines() if l]), warnings)
+
+    def refused(label, args):
+        code, out, err = call(args)
+        check(label + ": exit", code, 1)
+        check(label + ": no stdout", out, "")
+        check(label + ": two stderr lines", len(err.splitlines()), 2)
+        check(label + ": names the tool", err.startswith("trial_cost: "), True)
+
+    # a lane whose count is reported
+    ok("a reported total", ["cells", "--model", "sonnet", "--tokens", "10000000",
+                            "--week-limit", "100000000"],
+       "limit_share=2.4 api_usd=7.20 notes+=senior_tokens=10000000\n")
+    # a lane whose count is absent
+    ok("an absent count", ["cells", "--model", "sonnet", "--week-limit", "100000000"],
+       "limit_share=missing api_usd=missing\n")
+    # a lane whose count exceeds the limit
+    ok("a count over the limit", ["cells", "--model", "sonnet", "--tokens", "500000000",
+                                  "--week-limit", "100000000"],
+       "limit_share=120.0 api_usd=360.00 notes+=senior_tokens=500000000\n", warnings=1)
+
+    ok("the split is exact", ["cells", "--model", "sonnet", "--input", "1000000", "--output",
+                              "100000", "--cache-write", "200000", "--cache-read", "5000000",
+                              "--week-limit", "90000000"],
+       "limit_share=2.5 api_usd=6.75 notes+=senior_tokens=6300000\n")
+    ok("the opus price", ["cells", "--model", "opus", "--tokens", "10000000",
+                          "--week-limit", "100000000"],
+       "limit_share=2.4 api_usd=36.00 notes+=senior_tokens=10000000\n")
+    ok("the harness reading wins", ["cells", "--model", "sonnet", "--tokens", "10000000",
+                                    "--week-limit", "100000000", "--limit-share", "12.5"],
+       "limit_share=12.5 api_usd=7.20 notes+=senior_tokens=10000000\n")
+    ok("a reading with no count", ["cells", "--model", "sonnet", "--limit-share", "12.5"],
+       "limit_share=12.5 api_usd=missing\n")
+    ok("a count with no week limit", ["cells", "--model", "sonnet", "--tokens", "10000000"],
+       "limit_share=missing api_usd=7.20 notes+=senior_tokens=10000000\n")
+    ok("a reading over 100", ["cells", "--model", "sonnet", "--limit-share", "140"],
+       "limit_share=140.0 api_usd=missing\n", warnings=1)
+    ok("a measured zero", ["cells", "--model", "sonnet", "--tokens", "0",
+                           "--week-limit", "100000000"],
+       "limit_share=0.0 api_usd=0.00 notes+=senior_tokens=0\n")
+
+    code, out, err = call(["cells", "--model", "opus", "--tokens", "10000000",
+                           "--week-limit", "100000000", "--json"])
+    check("json: exit", code, 0)
+    try:
+        payload = json.loads(out)
+    except ValueError:
+        payload = None
+    check("json: the figures", payload, {"model": "opus", "tokens": 10000000,
+                                         "input_equivalent": 2400000.0, "api_usd": 36.0,
+                                         "limit_share": 2.4})
+    code, out, err = call(["cells", "--model", "sonnet", "--json"])
+    check("json: missing is null", json.loads(out)["api_usd"], None)
+
+    for label, args in (
+            ("no model", ["cells", "--tokens", "1"]),
+            ("an unknown model", ["cells", "--model", "haiku", "--tokens", "1"]),
+            ("a total and a split", ["cells", "--model", "sonnet", "--tokens", "1",
+                                     "--input", "1", "--output", "1", "--cache-write", "1",
+                                     "--cache-read", "1"]),
+            ("a partial split", ["cells", "--model", "sonnet", "--input", "1"]),
+            ("a negative count", ["cells", "--model", "sonnet", "--tokens", "-1"]),
+            ("a fractional count", ["cells", "--model", "sonnet", "--tokens", "1.5"]),
+            ("a count in exponent form", ["cells", "--model", "sonnet", "--tokens", "1e6"]),
+            ("a zero week limit", ["cells", "--model", "sonnet", "--tokens", "1",
+                                   "--week-limit", "0"]),
+            ("a negative share", ["cells", "--model", "sonnet", "--limit-share", "-1"]),
+            ("a share that is not a number", ["cells", "--model", "sonnet",
+                                              "--limit-share", "half"]),
+            ("an unknown option", ["cells", "--model", "sonnet", "--limit", "1"]),
+            ("a value-less option", ["cells", "--model"]),
+            ("no subcommand", []),
+            ("an unknown subcommand", ["cost"])):
+        refused(label, args)
+
+    if failures:
+        return 1
+    print("trial_cost selftest: %d cases pass" % cases[0])
+    return 0
+
+
+def main(argv):
+    if argv[1:] == ["--selftest"]:
+        return selftest()
+    try:
+        if len(argv) < 2 or argv[1] != "cells":
+            raise Refusal("no subcommand: expected cells or --selftest")
+        print(run(argv[2:]))
+    except Refusal as error:
+        print("trial_cost: %s" % error, file=sys.stderr)
+        print(USAGE, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

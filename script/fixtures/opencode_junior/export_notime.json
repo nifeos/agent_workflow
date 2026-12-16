@@ -1,0 +1,12 @@
+{
+  "info": {
+    "id": "ses_fixture3",
+    "slug": "quiet-river",
+    "directory": "/work/repo",
+    "title": "junior repo",
+    "version": "2.2.0",
+    "cost": 0.0002000,
+    "tokens": { "input": 1200, "output": 40, "reasoning": 0, "cache": { "read": 0, "write": 0 } }
+  },
+  "messages": []
+}

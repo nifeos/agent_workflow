@@ -1,0 +1,474 @@
+#!/usr/bin/env python3
+"""Refuse a completing change that names no block edit and no carrier.
+
+    script/block_edit check <owner>/<repo>#<N> [--block PATH]... [--record DIR]
+                             [--record-ref REF] [--body-file PATH]
+    script/block_edit --selftest
+
+A change that completes a roadmap block, or leaves one owed, must say so. This tool reads a pull
+request's specification and the block it names, and refuses one that completes a block without
+naming the block edit or the pull request that will carry it, and one that says the block moves
+without naming a status change and a delivery citation.
+
+The specification is the `## Specification` section of the body, or the whole body when there is
+none. The block is each path under `design/roadmap/` the specification names, each one the diff
+changes, and each path `--block` adds. `--block` is how a plan review, whose diff is empty, names
+the block its issue is about.
+
+The tool tells a block that completes from one that advances as the issue that raised it says: the
+block's status line at the pull request's base commit moves to `BUILT`, `DONE`, `COMPLETE` or
+`WITHDRAWN`, at the head or in the specification, or the specification declares one of those
+statuses; or the block's `## Finding status` list has one open item at the base, which this change
+is the last to close. A block that is already terminal at the base is not completed again.
+
+The block is read with `git show <ref>:<path>` from the repository under review when that
+repository holds the file, else from the checkout `--record` names (default `$NIFE_RECORD`, then
+`../record`). The ref is the pull request's base and head when the target is nifeos/record, else
+`main`. A block that cannot be read leaves its base status unknown and is reported on stderr; the
+verdict on the specification still stands.
+
+Output, one line per block:
+
+    advances <block>                        nothing to check
+    edits <block> status <STATUS>           the specification names the edit and its status
+    carried <block> <owner>/<repo>#<N>      a later pull request carries the block edit
+    refused <block>: <why>                  a Blocking finding for the plan review
+    complete <block> <STATUS>               terminal at the base (exit 5)
+
+Exit 0 when nothing is refused, 3 when a refusal is printed, 5 when every named block is already
+terminal at the base, 2 on bad usage and 1 when `gh` or `git` fails. `--selftest` exercises the
+verdict with no network call and prints `block_edit selftest: <n> cases pass`, or one line per
+failing case on stderr and exit 1.
+
+Name: provisional, minted 2026-12-16 (UTC) by lane/101-block-edit.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+
+TERMINAL = ('BUILT', 'DONE', 'COMPLETE', 'WITHDRAWN')
+
+SPEC_HEADING = re.compile(r'^##[ \t]+Specification[ \t]*$', re.M)
+NEXT_HEADING = re.compile(r'^##[ \t]+', re.M)
+BLOCK_PATH = re.compile(r'design/roadmap/[A-Za-z0-9_.\-/]+\.md')
+STATUS = re.compile(r'\bstatus:[ \t]*`?([A-Z][A-Z0-9-]*)`?')
+DELIVERED = re.compile(r'\bdelivered_by:[ \t]*`?'
+                       r'([A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+#[0-9]+|[0-9a-f]{7,40})`?')
+DELIVERED_PROSE = re.compile(r'\bdelivered by[ \t]+`?'
+                             r'([A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+#[0-9]+)', re.I)
+CARRIER = re.compile(r'(?im)^[ \t]*(?:carried by|carried in|the block edit lands in|lands in)'
+                     r'[ \t]*:?[ \t]*`?([A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+#[0-9]+)`?')
+TARGET = re.compile(r'^(?P<repo>[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+)#(?P<number>[0-9]+)$')
+FINDING_STATUS = re.compile(r'^##[ \t]+Finding status[ \t]*$', re.M)
+CLOSED = re.compile(r'\b(Done|Landed|Closed|Fixed|Withdrawn|Complete)\b', re.I)
+
+
+def run(command):
+    """The stdout of `command`, or RuntimeError with its stderr."""
+    try:
+        out = subprocess.run(command, capture_output=True, text=True)
+    except OSError as error:
+        raise RuntimeError(str(error))
+    if out.returncode != 0:
+        raise RuntimeError(out.stderr.strip() or f'exec {command[0]}: exit {out.returncode}')
+    return out.stdout
+
+
+def specification(body):
+    """The `## Specification` section of `body`, or the whole body when it has none."""
+    matched = SPEC_HEADING.search(body or '')
+    if not matched:
+        return body or ''
+    rest = body[matched.end():]
+    following = NEXT_HEADING.search(rest)
+    return rest[:following.start()] if following else rest
+
+
+def status_of(block_text):
+    """The block's frontmatter status, or '' when it has none."""
+    matched = STATUS.search(block_text or '')
+    return matched.group(1) if matched else ''
+
+
+def open_findings(block_text):
+    """The open bullets of the block's finding status list, or None when it has none."""
+    matched = FINDING_STATUS.search(block_text or '')
+    if not matched:
+        return None
+    rest = block_text[matched.end():]
+    following = NEXT_HEADING.search(rest)
+    if following:
+        rest = rest[:following.start()]
+    count = 0
+    for line in rest.split('\n'):
+        if line.lstrip().startswith('- ') and not CLOSED.search(line):
+            count += 1
+    return count
+
+
+def names_edit(text, path):
+    """Whether `text` names the block file, its stem, its number or its title."""
+    if not text:
+        return False
+    if path and (path in text or os.path.basename(path)[:-3] in text):
+        return True
+    number = os.path.basename(path)[:4] if path else ''
+    if number.isdigit():
+        for pattern in (r'\b(?:milestone|block|item)[ \t]+' + number + r'\b',
+                        r'`' + number + r'`'):
+            if re.search(pattern, text, re.I):
+                return True
+    return False
+
+
+def carrier_of(*texts):
+    """The pull request the text says will carry the block edit, or ''."""
+    for text in texts:
+        matched = CARRIER.search(text or '')
+        if matched:
+            return matched.group(1)
+    return ''
+
+
+def delivery_of(spec):
+    """The specification's delivery citation, or ''."""
+    for pattern in (DELIVERED, DELIVERED_PROSE):
+        matched = pattern.search(spec or '')
+        if matched:
+            return matched.group(1)
+    return ''
+
+
+def declared_status(spec):
+    """The last status value the specification gives, or ''."""
+    values = STATUS.findall(spec or '')
+    return values[-1] if values else ''
+
+
+def block_is_terminal(status):
+    return (status or '').upper() in TERMINAL
+
+
+def judge(spec, body, changed, paths, base_blocks, head_blocks):
+    """One `(kind, block, detail)` per block, where kind is edits, carried, refused or complete.
+
+    `changed` is the set of paths the diff changes, `base_blocks` and `head_blocks` map each
+    block path to its text at the base and head commits.
+    """
+    declared = declared_status(spec)
+    delivery = delivery_of(spec)
+    carrier = carrier_of(spec, body)
+    found = []
+    seen = []
+    for path in paths:
+        if path in seen:
+            continue
+        seen.append(path)
+        base_status = status_of(base_blocks.get(path, ''))
+        head_status = status_of(head_blocks.get(path, '')) or declared
+        completes = (declared.upper() in TERMINAL
+                     or (block_is_terminal(head_status) and not block_is_terminal(base_status)))
+        moves = names_edit(spec, path) or path in changed
+        if open_findings(base_blocks.get(path, '')) == 1:
+            completes = True
+        if block_is_terminal(base_status):
+            found.append(('complete', path, base_status))
+            continue
+        if completes and not moves and not carrier:
+            found.append(('refused', path,
+                          'completing, and the specification names no block edit and no pull '
+                          'request that carries it'))
+            continue
+        if moves and not declared and not delivery:
+            found.append(('refused', path,
+                          'the block moves, and the specification names no status change and no '
+                          'delivery citation'))
+            continue
+        if carrier and not moves:
+            found.append(('carried', path, carrier))
+        elif completes or moves:
+            found.append(('edits', path, declared or head_status or 'no-status'))
+        else:
+            found.append(('advances', path, ''))
+    if not found:
+        if declared.upper() in TERMINAL:
+            found.append(('refused', 'no-block',
+                          'completing, and the specification names no block edit and no pull '
+                          'request that carries it'))
+        elif carrier:
+            found.append(('carried', 'no-block', carrier))
+        else:
+            found.append(('advances', 'none', ''))
+    return found
+
+
+def format_finding(finding):
+    kind, block, detail = finding
+    if kind == 'refused':
+        return f'refused {block}: {detail}'
+    if kind == 'carried':
+        return f'carried {block} {detail}'
+    if kind == 'complete':
+        return f'complete {block} {detail}'
+    if kind == 'edits':
+        return f'edits {block} status {detail}'
+    return f'advances {block}'
+
+
+def blocks_named(spec, changed, extra):
+    """Each block path the specification, the diff and `--block` name, in that order."""
+    paths = []
+
+    def add(path):
+        if path and path not in paths:
+            paths.append(path)
+
+    for path in BLOCK_PATH.findall(spec or ''):
+        add(os.path.normpath(path))
+    for path in changed:
+        if path.startswith('design/roadmap/') and path.endswith('.md'):
+            add(path)
+    for path in extra:
+        add(os.path.normpath(path))
+    return paths
+
+
+def fetch_pull(target):
+    """The pull request's fields, from `gh`; RuntimeError when it does not answer."""
+    matched = TARGET.match(target)
+    repo, number = matched.group('repo'), matched.group('number')
+    fields = 'number,state,body,files,baseRefOid,headRefOid'
+    pull = json.loads(run(['gh', 'pr', 'view', number, '-R', repo, '--json', fields]))
+    pull['repo'] = repo
+    return pull
+
+
+def record_dir(path):
+    """The nifeos/record checkout `path` names, or the first default that exists."""
+    if path:
+        return path
+    for candidate in (os.environ.get('NIFE_RECORD'), os.path.join(os.getcwd(), '..', 'record')):
+        if candidate and os.path.isdir(os.path.join(candidate, 'design', 'roadmap')):
+            return candidate
+    return ''
+
+
+def read_block(record, ref, path):
+    """The block at `ref` in the record checkout, '' when the file or ref is absent."""
+    if not record:
+        return ''
+    try:
+        return run(['git', '-C', record, 'show', f'{ref}:{path}'])
+    except RuntimeError:
+        return ''
+
+
+def command_check(args):
+    """`check`: refuse a completing change that names no block edit; 0, 1, 2, 3 or 5."""
+    target = None
+    extra = []
+    record = ''
+    record_ref = ''
+    body_file = ''
+    index = 0
+    while index < len(args):
+        flag = args[index]
+        value = args[index + 1] if index + 1 < len(args) else None
+        if flag == '--block' and value:
+            extra.append(value)
+        elif flag == '--record' and value:
+            record = value
+        elif flag == '--record-ref' and value:
+            record_ref = value
+        elif flag == '--body-file' and value:
+            body_file = value
+        elif not flag.startswith('-') and target is None:
+            target = flag
+            index += 1
+            continue
+        else:
+            return usage()
+        index += 2
+    if target is None or not TARGET.match(target):
+        return usage()
+    try:
+        pull = fetch_pull(target)
+        body = pull.get('body') or ''
+        if body_file:
+            with open(body_file, encoding='utf-8') as source:
+                body = source.read()
+    except (RuntimeError, ValueError, OSError) as error:
+        print(f'block_edit: {error}', file=sys.stderr)
+        return 1
+    spec = specification(body)
+    changed = {item.get('path', '') for item in pull.get('files') or []}
+    paths = blocks_named(spec, changed, extra)
+    checkout = record_dir(record)
+    is_record = pull['repo'] == 'nifeos/record'
+    base_ref = record_ref or (pull.get('baseRefOid') if is_record else 'main')
+    head_ref = record_ref or (pull.get('headRefOid') if is_record else 'main')
+    base_blocks, head_blocks = {}, {}
+    for path in paths:
+        base_blocks[path] = read_block(checkout, base_ref, path)
+        head_blocks[path] = read_block(checkout, head_ref, path)
+        if not base_blocks[path]:
+            print(f'block_edit: {path}: not read at {base_ref}; the base status is unknown',
+                  file=sys.stderr)
+    findings = judge(spec, body, changed, paths, base_blocks, head_blocks)
+    for finding in findings:
+        print(format_finding(finding))
+    if any(kind == 'refused' for kind, _, _ in findings):
+        return 3
+    if findings and all(kind == 'complete' for kind, _, _ in findings):
+        return 5
+    return 0
+
+
+def usage():
+    print(__doc__.split('\n\n')[1], file=sys.stderr)
+    return 2
+
+
+def selftest():
+    """Exercise the verdict with no network call; 0 when every case holds."""
+    block_path = 'design/roadmap/1264-attested-falsifications-replay-where-they-compile.md'
+    built = '---\nstatus: BUILT\nraised: 2026-11-17\n---\n# 1264. Attested\n'
+    partial = '---\nstatus: PARTIAL\nraised: 2026-11-17\n---\n# 1264. Attested\n'
+    spec_completes_bare = '## Specification\n\nThis completes the block.\n\nstatus: BUILT\n'
+    spec_moves_bare = '## Specification\n\nThe block at design/roadmap/1264-attested-falsifications' \
+                      '-replay-where-they-compile.md states what landed.\n'
+    spec_moves_full = ('## Specification\n\nThe block at design/roadmap/1264-attested-falsifications'
+                       '-replay-where-they-compile.md states what landed, with\n'
+                       '`status: BUILT` and `delivered_by: nifeos/nife#4850`.\n')
+    spec_number = '## Specification\n\nMilestone 1264 states what landed and its status.\n'
+    spec_advances = '## Specification\n\nThis changes the tool only.\n'
+
+    def verdict(spec, body='', changed=(), paths=(block_path,), base=None, head=None):
+        base_blocks = {path: (base if base is not None else partial) for path in paths}
+        head_blocks = {path: (head if head is not None else partial) for path in paths}
+        return judge(spec, body, set(changed), list(paths), base_blocks, head_blocks)
+
+    checks = []
+
+    def check(label, got, want):
+        checks.append((label, got, want))
+
+    def kinds(findings):
+        return [(kind, block) for kind, block, _ in findings]
+
+    # Case 1, and its falsifier: a completing change names the block edit or a carrier.
+    refusing = verdict(spec_completes_bare)
+    check('falsifier: a completing change naming no block edit and no carrier is refused',
+          kinds(refusing), [('refused', block_path)])
+    check('the refusal names the missing block edit and carrier',
+          refusing[0][2],
+          'completing, and the specification names no block edit and no pull request that '
+          'carries it')
+    check('a completing change naming a carrier passes',
+          kinds(verdict(spec_completes_bare + '\nCarried by: nifeos/record#700\n')),
+          [('carried', block_path)])
+    check('a completing change naming the block edit passes',
+          kinds(verdict(spec_completes_bare + '\nThe block at ' + block_path + ' is edited.\n')),
+          [('edits', block_path)])
+
+    # Case 2, and its falsifier: a block that moves names its status and delivery.
+    moving = verdict(spec_moves_bare)
+    check('falsifier: a block that moves with no status change and no delivery is refused',
+          kinds(moving), [('refused', block_path)])
+    check('the refusal names the status change and the delivery citation',
+          moving[0][2],
+          'the block moves, and the specification names no status change and no delivery '
+          'citation')
+    check('a block that moves with both passes', kinds(verdict(spec_moves_full)),
+          [('edits', block_path)])
+    check('the status the specification gives is printed',
+          verdict(spec_moves_full)[0][2], 'BUILT')
+
+    # Case 3: a change that advances the block is not refused.
+    check('a change that advances the block is accepted', kinds(verdict(spec_advances)),
+          [('advances', block_path)])
+    check('a change that names no block at all advances', kinds(verdict(spec_advances, paths=[])),
+          [('advances', 'none')])
+
+    # Case 4: the block number names the edit, as a milestone or in backticks.
+    check('the block number names the edit', kinds(verdict(spec_number + '`status: BUILT`\n'
+                                                           '`delivered_by: nifeos/nife#4850`\n')),
+          [('edits', block_path)])
+
+    # Case 5: a status after the specification section does not count.
+    body_later = ('## Specification\n\nThe block at ' + block_path + ' states what landed.\n\n'
+                  '## What else the change carries\n\n`status: BUILT` and '
+                  '`delivered_by: nifeos/nife#4850`.\n')
+    later = verdict(specification(body_later), body_later)
+    check('falsifier: a status in a later section is not the specification section',
+          kinds(later), [('refused', block_path)])
+
+    # Case 6: the head commit completes the block the base had open.
+    head_named = verdict(spec_moves_bare + 'delivered by nifeos/nife#4850\n', head=built)
+    check('a head that sets a terminal status completes the block',
+          kinds(head_named), [('edits', block_path)])
+    check('the head status is the one printed', head_named[0][2], 'BUILT')
+    check('falsifier: a completing head with a specification that moves nothing is refused',
+          kinds(verdict(spec_advances, head=built)),
+          [('refused', block_path)])
+
+    # Case 7: a block already terminal at the base is not completed again.
+    already = verdict(spec_completes_bare, base=built, head=built)
+    check('a block terminal at the base is not completed again',
+          kinds(already), [('complete', block_path)])
+    check('its status is printed', already[0][2], 'BUILT')
+
+    # Case 8: the diff names the edit when the specification does not.
+    check('a block file in the diff names the edit',
+          kinds(verdict(spec_advances, changed=[block_path])), [('refused', block_path)])
+
+    # Case 9: the block's finding list names the last open item, and completion is judged by it.
+    findings = ('---\nstatus: PARTIAL\n---\n# 1264. Attested\n\n## Finding status\n\n'
+                '- P0-1, the manifest: Done, nifeos/record#1.\n'
+                '- P1-1, the last open item: Waiting on nifeos/record#2.\n\n## Done when\n\nAll.\n')
+    two_open = findings.replace('- P0-1, the manifest: Done, nifeos/record#1.\n',
+                                '- P0-1, the manifest: Waiting on nifeos/record#1.\n')
+    check('falsifier: the last open finding with no block edit and no carrier is refused',
+          kinds(verdict(spec_advances, base=findings)), [('refused', block_path)])
+    check('two open findings leave the change advancing',
+          kinds(verdict(spec_advances, base=two_open)), [('advances', block_path)])
+
+    # Case 10: a pull request with no specification section is read whole.
+    whole = 'Closes #647. The block at ' + block_path + ' sets BUILT.'
+    check('a body with no specification section is read whole',
+          kinds(verdict(specification(whole))), [('refused', block_path)])
+
+    # Case 11: the delivery citation may be prose.
+    check('a delivery citation in prose counts',
+          kinds(verdict(spec_moves_bare + '\ndelivered by nifeos/nife#4850\n')),
+          [('edits', block_path)])
+
+    bad = 0
+    for label, got, want in checks:
+        if got != want:
+            print(f'block_edit selftest: {label}: got {got!r}, want {want!r}', file=sys.stderr)
+            bad += 1
+    if bad:
+        return 1
+    print(f'block_edit selftest: {len(checks)} cases pass')
+    return 0
+
+
+def main(argv):
+    """Run `script/block_edit`; the exit codes are in the docstring."""
+    if argv[1:] == ['--selftest']:
+        return selftest()
+    if not argv[1:]:
+        return usage()
+    if argv[1] == 'check':
+        return command_check(argv[2:])
+    return usage()
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))
