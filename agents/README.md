@@ -27,25 +27,28 @@ one, and its definition is generated from `research-gatherer.md`.
 ## Model routing
 
 `script/opencode_junior` holds the routing table, `ROUTES`, and writes each route into the
-generated definition of its role (#42). Every role runs on DeepSeek V4.1 Flash 1017, junior and
-senior alike, the cheaper snapshot: an instruction of 2026-12-16 (UTC) moved every role to
-DeepSeek V4.1 Flash 1214, and a later one the same day returned every role to 1017 because 1214's
-price premium is not yet worth it. Opencode is billed per token through OpenRouter, and the Claude
-scales cost too much. #42 first routed the senior roles to Claude Opus 5.5 and the junior roles to
-DeepSeek V4.1 Flash 1017; the Claude Code definitions keep their own models.
+generated definition of its role (#42). The execution and support roles run on DeepSeek V4.1 Flash
+1017, the cheaper snapshot, because they spend most of the tokens; the decision roles run on
+DeepSeek V4.1 Flash 1214, the stronger snapshot, because a bad specification, judgment or review
+costs a whole lane and they spend few tokens. The split is a trial from 2026-12-17 (UTC) to
+2026-12-31:
+`script/lane_tokens` measures its cost, and if rework does not fall, the three decision roles
+return to 1017. Opencode is billed per token through OpenRouter, and the Claude scales cost too
+much. #42 first routed the senior roles to Claude Opus 5.5 and the junior roles to DeepSeek V4.1
+Flash 1017; the Claude Code definitions keep their own models.
 
 | role | opencode model | what it does |
 |---|---|---|
 | `junior-engineer` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | implementation, gates, CI fixes, conflict merges, pin bumps, mechanical sweeps |
 | `research-gatherer` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | research gathering: citing reports, read-only |
 | `shepherd` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | the routing of open pull requests |
-| `senior-engineer` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | design, specification, judging finished work |
-| `lane` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | the same definition under its older launch name |
+| `senior-engineer` | `openrouter/deepseek/deepseek-v4.1-flash-1214` | design, specification, judging finished work |
+| `lane` | `openrouter/deepseek/deepseek-v4.1-flash-1214` | the same definition under its older launch name |
 | `technical-writer` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | prose that carries a decision |
-| `pull-request-reviewer` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | plan and code review |
+| `pull-request-reviewer` | `openrouter/deepseek/deepseek-v4.1-flash-1214` | plan and code review |
 
-A senior lane is bracketed: a senior writes the specification, a junior carries it out, and a
-fresh senior judges the result and arms. All three phases run on DeepSeek V4.1 Flash 1017.
+A senior lane is bracketed: a senior writes the specification on 1214, a junior carries it out on
+1017, and a fresh senior judges the result and arms on 1214.
 `agents/senior-engineer.md` ("The bracket") states the model of each of those three phases, and
 `script/opencode_junior check` fails when that table and `ROUTES` disagree. A role with no row in `ROUTES`, a route to a model with no
 `TRAILERS` row, or a route `opencode/opencode.json` does not pin is a refusal:
@@ -53,8 +56,8 @@ fresh senior judges the result and arms. All three phases run on DeepSeek V4.1 F
 
 ## Quota mode
 
-When the Claude subscription's week is exhausted, every role runs under opencode, all on DeepSeek
-V4.1 Flash 1017, the junior included. The generated definitions in `opencode/agents/` take their
+When the Claude subscription's week is exhausted, every role runs under opencode, on the models in
+the table above, the junior included. The generated definitions in `opencode/agents/` take their
 model from `ROUTES`, and `script/opencode_junior agent` rewrites them from the sources here;
 `script/opencode_junior check`, which `script/lint` runs, fails when one is stale or its route is
 missing. `opencode/opencode.json` pins the routed model to one provider and sets
@@ -77,8 +80,8 @@ owner ledger, the brief notes and the timeout.
 
 In the senior-model trial (#60), whoever launches a new Claude Code lane picks its senior's model
 with `script/senior_model <agent-uuid> <kind>`; excluded lanes stay on opus, and the documentation
-at the top of the script lists them. Under opencode every senior runs on DeepSeek V4.1 Flash 1017,
-outside the trial. A bug found in merged code is filed and traced as `skills/escaped-defects/SKILL.md`
+at the top of the script lists them. Under opencode every senior runs on DeepSeek V4.1 Flash 1214,
+outside the Claude trial. A bug found in merged code is filed and traced as `skills/escaped-defects/SKILL.md`
 says, whoever finds it.
 
 `stranger` is never launched as a subagent. A subagent inherits the session's instructions, memory

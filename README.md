@@ -45,18 +45,22 @@ nifeos repository uses the same setting.
 
 ## Model routing
 
-`script/opencode_junior` holds the routing table in `ROUTES`: every role (`junior-engineer`,
-`research-gatherer`, `shepherd`, `senior-engineer`, `lane`, `technical-writer` and
-`pull-request-reviewer`) runs on DeepSeek V4.1 Flash 1017
-(`openrouter/deepseek/deepseek-v4.1-flash-1017`). A senior lane is still bracketed (#42): the
-senior writes the specification, the junior carries it out, and a fresh senior judges the result,
-all on DeepSeek V4.1 Flash 1017. #42 first routed the senior roles to Claude Opus 5.5 and the
+`script/opencode_junior` holds the routing table in `ROUTES`. The execution and support roles
+(`junior-engineer`, `research-gatherer`, `shepherd` and `technical-writer`) run on DeepSeek V4.1
+Flash 1017 (`openrouter/deepseek/deepseek-v4.1-flash-1017`), the cheaper snapshot, because they
+spend most of the tokens. The decision roles (`senior-engineer`, `lane` and
+`pull-request-reviewer`) run on DeepSeek V4.1 Flash 1214
+(`openrouter/deepseek/deepseek-v4.1-flash-1214`), the stronger snapshot, because a bad
+specification, judgment or review costs a whole lane and they spend few tokens. A senior lane is
+still bracketed (#42): the senior writes the specification on 1214, the junior carries it out on
+1017, and a fresh senior judges the result on 1214. The split is a trial from 2026-12-17 (UTC) to
+2026-12-31; `script/lane_tokens` measures its cost, and if rework does not fall, the three
+decision roles return to 1017. #42 first routed the senior roles to Claude Opus 5.5 and the
 junior roles to DeepSeek V4.1 Flash 1017. An instruction of 2026-12-16 (UTC) then sent every role
-to DeepSeek V4.1 Flash 1214, and a later one the same day returned every role to DeepSeek V4.1
-Flash 1017: 1214's price premium over 1017 is not yet worth it, and opencode is billed per token
-through OpenRouter while the Claude scales cost too much. The Claude Code definitions in `agents/`
-keep their own models. The launcher
-writes each route into `opencode/agents/<role>.md`, and `script/opencode_junior check` fails when a
+to DeepSeek V4.1 Flash 1214, and a later one the same day returned every role to 1017: 1214's
+price premium was not yet worth it, and opencode is billed per token through OpenRouter while the
+Claude scales cost too much. The Claude Code definitions in `agents/` keep their own models. The
+launcher writes each route into `opencode/agents/<role>.md`, and `script/opencode_junior check` fails when a
 role has no route, when a routed model has no `TRAILERS` row, or when `opencode/opencode.json`
 does not pin it to one provider. A role or model outside the table is refused, never replaced by a
 default. `agents/README.md` carries the same table.
@@ -174,9 +178,9 @@ the specification, runs the code review, and finishes the lane (`agents/senior-e
 
 The three phases run on the model in "Model routing" above, and `agents/senior-engineer.md` ("The
 bracket") states the same table. `script/opencode_junior check` reads that table and fails when it
-and `ROUTES` disagree, so the definition and the routing table cannot drift apart. All three run on
-DeepSeek V4.1 Flash 1017: a senior specifies, a junior carries the work out, and a fresh senior
-judges.
+and `ROUTES` disagree, so the definition and the routing table cannot drift apart. The senior
+specifies and a fresh senior judges on DeepSeek V4.1 Flash 1214, and the junior carries the work
+out on DeepSeek V4.1 Flash 1017.
 
 The waiter's output is the whole brief. It names the pull request, the worktree, the junior's
 session and model, the commits, the launcher's summary (tokens and cost included), and the junior's

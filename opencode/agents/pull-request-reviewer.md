@@ -6,7 +6,7 @@ description: >-
   pushes, merges or approves. With "plan" in the brief it reviews a lane's specification before any
   junior starts. Several can run in parallel for a queue.
 mode: subagent
-model: openrouter/deepseek/deepseek-v4.1-flash-1017
+model: openrouter/deepseek/deepseek-v4.1-flash-1214
 permissions:
   - { action: "*", resource: "*", effect: deny }
   - { action: read, resource: "*", effect: allow }

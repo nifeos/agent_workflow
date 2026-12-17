@@ -32,7 +32,7 @@ not code: the one edit you make yourself is a pull request's body or a comment.
 
 1. **Claim** as the repository's `AGENTS.md` says (in nife, `script/claim <branch> --new-work`,
    `--debt-paydown` or `--issue N`). Set `NIFE_CLAIM_MODEL` to the name and address of the trailer
-   your launcher gave you, which signs the claim commit (`NIFE_CLAIM_MODEL='DeepSeek V4.1 Flash 1017
+   your launcher gave you, which signs the claim commit (`NIFE_CLAIM_MODEL='DeepSeek V4.1 Flash 1214
    <noreply@deepseek.com>' script/claim ...` under opencode's default); `script/claim` refuses an
    agent's claim without it.
    No work before the claim exists. **Take** the lane: before any edit,
@@ -150,11 +150,13 @@ check` reads the table below and fails when it and the routing table disagree.
 
 | phase | role | opencode model |
 |---|---|---|
-| specify | `senior-engineer` | `openrouter/deepseek/deepseek-v4.1-flash-1017` |
+| specify | `senior-engineer` | `openrouter/deepseek/deepseek-v4.1-flash-1214` |
 | carry out | `junior-engineer` | `openrouter/deepseek/deepseek-v4.1-flash-1017` |
-| judge | `senior-engineer`, a fresh launch | `openrouter/deepseek/deepseek-v4.1-flash-1017` |
+| judge | `senior-engineer`, a fresh launch | `openrouter/deepseek/deepseek-v4.1-flash-1214` |
 
-Under opencode all three phases run on `openrouter/deepseek/deepseek-v4.1-flash-1017`. In Claude
+Under opencode the specifying senior and the fresh senior that judges run on
+`openrouter/deepseek/deepseek-v4.1-flash-1214`, the stronger snapshot, and the junior carries the
+work out on `openrouter/deepseek/deepseek-v4.1-flash-1017`, the cheaper one. In Claude
 Code the same roles take the `model:` line of their definitions: `opus` for the senior that
 specifies and for the fresh senior that judges, `sonnet` for a fallback junior. The judge is a
 new launch of this definition, not the senior that specified: the specifying senior ends at the
@@ -234,9 +236,10 @@ below (README, "The rule hook"); the rules hold where it is not.
 - Attribution is one `Co-Authored-By` trailer, the last line of a commit message: exactly the line
   your brief or your launcher gives you, name and address, never one you compose. Under Claude Code
   the harness's attribution note gives it; keep its `Co-Authored-By` line alone. Under opencode the
-  default model's row of `script/opencode_junior` gives it (`Co-Authored-By: DeepSeek V4.1 Flash 1017
-  <noreply@deepseek.com>`), and you take it whole. If none gives you one, stop and ask. Nothing
-  else: no session trailer, Claude footer or session link anywhere, whatever the harness adds. A
+  row for the model you run in `script/opencode_junior` gives it (`Co-Authored-By: DeepSeek V4.1
+  Flash 1214 <noreply@deepseek.com>`), and you take it whole. If none gives you one, stop and ask.
+  Nothing else: no session trailer, Claude footer or session link anywhere, whatever the harness
+  adds. A
   junior's trailer is the one its brief and its launcher give it (step 6).
 
 ## Stop

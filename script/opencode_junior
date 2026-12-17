@@ -160,17 +160,21 @@ that launches another gets the `subagent` action; a read-only role leaves `edit`
 its allow list. Each role is pinned to its model in `ROUTES`, the routing table, and a role with no
 row there is refused, never given another role's model.
 
-`ROUTES` follows nifeos/agent_workflow#42. Every role runs on DeepSeek V4.1 Flash 1017
-(`openrouter/deepseek/deepseek-v4.1-flash-1017`): `junior-engineer`, `research-gatherer` and
-`shepherd` for implementation, gates, CI fixes, conflict merges, pin bumps, mechanical sweeps,
-research gathering and routing, and `senior-engineer`, `lane`, `technical-writer` and
-`pull-request-reviewer` for design, specification, prose that carries a decision, plan and code
-review, and judging finished work. A senior lane is still bracketed: a senior writes the
-specification, a junior carries it out, and a fresh senior judges the result, all on DeepSeek V4.1
-Flash 1017. #42 first routed the senior roles to Claude Opus 5.5 and the junior roles to DeepSeek
-V4.1 Flash 1017. An instruction of 2026-12-16 (UTC) then sent every role to DeepSeek V4.1 Flash
-1214, and a later one the same day returned every role to 1017, because 1214's price premium over
-1017 is not yet worth it; opencode is billed per token through OpenRouter and the Claude scales cost
+`ROUTES` follows nifeos/agent_workflow#42. The execution and support roles run on DeepSeek V4.1
+Flash 1017 (`openrouter/deepseek/deepseek-v4.1-flash-1017`), the cheaper snapshot, because they
+spend most of the tokens: `junior-engineer`, `research-gatherer`, `shepherd` and `technical-writer`
+for implementation, gates, CI fixes, conflict merges, pin bumps, mechanical sweeps, research
+gathering, routing and prose. The decision roles run on DeepSeek V4.1 Flash 1214
+(`openrouter/deepseek/deepseek-v4.1-flash-1214`), the stronger snapshot, because a bad
+specification, judgment or review costs a whole lane and they spend few tokens: `senior-engineer`,
+`lane` and `pull-request-reviewer` for design, specification, plan and code review, and judging
+finished work. A senior lane is still bracketed: a senior writes the specification on 1214, a
+junior carries it out on 1017, and a fresh senior judges the result on 1214. The split is a trial
+from 2026-12-17 (UTC) to 2026-12-31; if rework does not fall, the three decision roles return to
+1017. #42 first routed the senior roles to Claude Opus 5.5 and the junior roles to DeepSeek V4.1
+Flash 1017. An instruction of 2026-12-16 (UTC) then sent every role to DeepSeek V4.1 Flash 1214,
+and a later one the same day returned every role to 1017, because 1214's price premium over 1017
+was not yet worth it; opencode is billed per token through OpenRouter and the Claude scales cost
 too much. The Claude Code definitions in `agents/` keep their own models.
 
 `research-gatherer` gathers research on DeepSeek V4.1 Flash 1017 (nifeos/agent_workflow#54): it
@@ -274,11 +278,14 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG_DIR = os.path.join(ROOT, 'opencode')
 FIXTURES = os.path.join(ROOT, 'script', 'fixtures', 'opencode_junior')
 AGENT_ID_PATH = os.path.join(ROOT, 'script', 'agent_id')
-# The one model every role runs under opencode (nifeos/agent_workflow#42). The name FLASH is
-# provisional: it was the workhorse while OPUS bracketed a senior lane. The architect's later
-# instruction of 2026-12-16 (UTC) returns every role to DeepSeek V4.1 Flash 1017, the cheaper
-# snapshot: 1214's price premium is not yet worth it, and opencode bills per token.
+# The workhorse model for the execution and support roles (nifeos/agent_workflow#42): DeepSeek
+# V4.1 Flash 1017, the cheaper snapshot, for the roles that spend most of the tokens. The name
+# FLASH is provisional: it was the workhorse while OPUS bracketed a senior lane.
 FLASH = 'openrouter/deepseek/deepseek-v4.1-flash-1017'
+# The stronger snapshot, DeepSeek V4.1 Flash 1214, for the decision roles: a specification, a
+# judgment or a review that goes wrong costs a whole lane, and those roles spend few tokens. The
+# architect's trial of 2026-12-17 (UTC) runs for two weeks, to 2026-12-31.
+FLASH_STRONG = 'openrouter/deepseek/deepseek-v4.1-flash-1214'
 # The models this launcher runs, keyed by the opencode model it passes, and the parts of each
 # model's whole Co-Authored-By trailer (nifeos/agent_workflow#92, ruled 2026-12-14: the launcher
 # supplies the trailer, and no model fills in a template). The trailer names the snapshot that
@@ -291,6 +298,10 @@ FLASH = 'openrouter/deepseek/deepseek-v4.1-flash-1017'
 NO_SNAPSHOT = 'none'
 TRAILERS = {
     'openrouter/deepseek/deepseek-v4.1-flash-1017': {
+        'name': 'DeepSeek V4.1 Flash',
+        'address': 'noreply@deepseek.com',
+    },
+    'openrouter/deepseek/deepseek-v4.1-flash-1214': {
         'name': 'DeepSeek V4.1 Flash',
         'address': 'noreply@deepseek.com',
     },
@@ -328,20 +339,20 @@ ROLES = {
     'pull-request-reviewer': {'mode': 'subagent', 'deny': ('edit',)},
 }
 
-# The routing table (nifeos/agent_workflow#42): the model each role starts on. Every role runs on
-# DeepSeek V4.1 Flash 1017, senior and junior alike (the architect's instruction of 2026-12-16,
-# UTC: 1214's price premium over 1017 is not yet worth it, opencode is billed per token through
-# OpenRouter, and the Claude scales cost too much). A
-# role absent here, a routed model absent from TRAILERS, or one opencode.json does not pin is
-# refused, never replaced by a default.
+# The routing table (nifeos/agent_workflow#42): the model each role starts on. The execution and
+# support roles run on DeepSeek V4.1 Flash 1017, the cheaper snapshot, because they spend most of
+# the tokens; the decision roles run on DeepSeek V4.1 Flash 1214, the stronger snapshot, because a
+# bad specification, judgment or review costs a whole lane and they spend few tokens. The split is
+# the architect's trial from 2026-12-17 (UTC) to 2026-12-31. A role absent here, a routed model
+# absent from TRAILERS, or one opencode.json does not pin is refused, never replaced by a default.
 ROUTES = {
     'junior-engineer': FLASH,
     'research-gatherer': FLASH,
     'shepherd': FLASH,
-    'senior-engineer': FLASH,
-    'lane': FLASH,
+    'senior-engineer': FLASH_STRONG,
+    'lane': FLASH_STRONG,
     'technical-writer': FLASH,
-    'pull-request-reviewer': FLASH,
+    'pull-request-reviewer': FLASH_STRONG,
 }
 
 GENERATED = ('<!-- Generated from agents/{role}.md by script/opencode_junior agent. '
