@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""Read the issue and pull request dependency graph of one repository.
+
+    deps.py graph <owner>/<repo> [--json]
+    deps.py check <owner>/<repo>
+    deps.py --selftest
+
+The graph is made of lines in an issue or pull request body:
+
+    Blocked-by: <owner>/<repo>#N
+    Blocks: <owner>/<repo>#N
+
+`#N` alone means this repository. A full issue or pull request URL is read too. `Blocked-by` says
+this item waits on the target; `Blocks` says the target waits on this item. The blocked side is
+authoritative, so a pair needs only one side written.
+
+`graph` prints one line per edge, `blocker -> blocked`. `check` reports a target in this repository
+that is not open, a self edge, and every cross-repository target it does not check. Exit 1 when it
+finds a dangling edge, 0 otherwise.
+
+Exit 2 on bad usage, 1 when GitHub fails or `check` finds a problem.
+"""
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+
+LINE = re.compile(r'^\s*(?:[-*]\s*)?(blocked[- ]by|blocks|blocking)\s*:\s*(.+?)\s*$', re.I)
+FULL = re.compile(r'(?:https?://github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)'
+                  r'(?:/(?:issues|pull)/|#)([0-9]+)')
+HASH = re.compile(r'#([0-9]+)')
+
+
+class Failure(Exception):
+    pass
+
+
+def gh(*args):
+    run = subprocess.run(['gh', *args], capture_output=True, text=True)
+    if run.returncode != 0:
+        raise Failure(run.stderr.strip() or f'gh exited {run.returncode}')
+    return run.stdout
+
+
+def normalize(ref, repo):
+    """`owner/repo#N` from a full URL, `owner/repo#N`, or `#N` and the current repository."""
+    m = FULL.search(ref)
+    if m:
+        return f'{m.group(1)}/{m.group(2)}#{m.group(3)}'
+    m = HASH.search(ref)
+    if m:
+        return f'{repo}#{m.group(1)}'
+    return None
+
+
+def refs(body, repo):
+    """(kind, target) pairs, kind is `blocked-by` or `blocks`."""
+    out = []
+    for line in (body or '').split('\n'):
+        m = LINE.match(line)
+        if not m:
+            continue
+        kind = 'blocked-by' if m.group(1).lower().startswith('blocked') else 'blocks'
+        for part in re.split(r'[,\s]+', m.group(2)):
+            target = normalize(part, repo)
+            if target:
+                out.append((kind, target))
+    return out
+
+
+def edge(item, kind, target):
+    """The (blocker, blocked) edge the line states."""
+    return (target, item) if kind == 'blocked-by' else (item, target)
+
+
+def items(repo):
+    issues = json.loads(gh('issue', 'list', '-R', repo, '--state', 'open',
+                           '--json', 'number,title,body') or '[]')
+    pulls = json.loads(gh('pr', 'list', '-R', repo, '--state', 'open',
+                          '--json', 'number,title,body') or '[]')
+    out = []
+    for item in issues:
+        out.append((f"{repo}#{item['number']}", item.get('body') or ''))
+    for item in pulls:
+        out.append((f"{repo}#{item['number']}", item.get('body') or ''))
+    return out
+
+
+def graph_from(all_items, repo):
+    edges = []
+    for item, body in all_items:
+        for kind, target in refs(body, repo):
+            edges.append(edge(item, kind, target))
+    return sorted(set(edges))
+
+
+def graph(repo):
+    return graph_from(items(repo), repo)
+
+
+def main(argv):
+    if '--selftest' in argv:
+        return selftest()
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument('command', choices=('graph', 'check'))
+    parser.add_argument('repo')
+    parser.add_argument('--json', action='store_true')
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit:
+        print(__doc__.split('\n\n')[1], file=sys.stderr)
+        return 2
+    try:
+        all_items = items(args.repo)
+        edges = graph_from(all_items, args.repo)
+        if args.command == 'graph':
+            if args.json:
+                print(json.dumps([{'blocker': a, 'blocked': b} for a, b in edges], indent=2))
+            else:
+                for blocker, blocked in edges:
+                    print(f'{blocker} -> {blocked}')
+            return 0
+        open_items = {item for item, _ in all_items}
+        problems = []
+        external = set()
+        for blocker, blocked in edges:
+            if blocker == blocked:
+                problems.append(f'self edge: {blocker}')
+            for ref in (blocker, blocked):
+                owner_repo, _, number = ref.partition('#')
+                if owner_repo != args.repo:
+                    external.add(ref)
+                    continue
+                if ref not in open_items:
+                    problems.append(f'dangling: {ref} is not open')
+        for ref in sorted(external):
+            print(f'external: {ref} (not checked)')
+        for problem in sorted(set(problems)):
+            print(problem)
+        if problems:
+            return 1
+        print(f'deps: {len(edges)} edges, no dangling target in {args.repo}')
+        return 0
+    except Failure as err:
+        print(f'deps.py: {err}', file=sys.stderr)
+        return 1
+
+
+def selftest():
+    cases = [
+        ('normalize hash', normalize('#4', 'o/r'), 'o/r#4'),
+        ('normalize full', normalize('o/r#5', 'x/y'), 'o/r#5'),
+        ('normalize url', normalize('https://github.com/o/r/issues/6', 'x/y'), 'o/r#6'),
+        ('blocked-by line', refs('Blocked-by: #4', 'o/r'), [('blocked-by', 'o/r#4')]),
+        ('blocks line', refs('Blocks: x/y#5, #6', 'o/r'),
+         [('blocks', 'x/y#5'), ('blocks', 'o/r#6')]),
+        ('bullet line', refs('- Blocked by: #7', 'o/r'), [('blocked-by', 'o/r#7')]),
+        ('blocked-by edge', edge('o/r#1', 'blocked-by', 'o/r#2'), ('o/r#2', 'o/r#1')),
+        ('blocks edge', edge('o/r#1', 'blocks', 'o/r#2'), ('o/r#1', 'o/r#2')),
+        ('prose is ignored', refs('This is blocked by nothing.', 'o/r'), []),
+    ]
+    bad = 0
+    for label, got, want in cases:
+        if got != want:
+            print(f'deps.py selftest: {label}: {got!r}, want {want!r}', file=sys.stderr)
+            bad += 1
+    if bad:
+        return 1
+    print(f'deps.py selftest: {len(cases)} cases pass')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

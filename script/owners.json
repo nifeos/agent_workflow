@@ -1,0 +1,33 @@
+{
+  "_readme": "One action, one script, one owner. Every executable under agents/<role>/scripts/ is registered here. The owner is a role in agents/<owner>.md. A shared action has one owner and every other role calls it, so no two agents implement the same work.",
+  "lease": {
+    "script": "agents/repo-owner/scripts/lease.py",
+    "owner": "repo-owner",
+    "description": "Acquire, heartbeat or release the single-threaded lease on one repository."
+  },
+  "triage": {
+    "script": "agents/repo-owner/scripts/triage.py",
+    "owner": "repo-owner",
+    "description": "List untriaged issues, list claimable issues, and set or clear a hold."
+  },
+  "ledger": {
+    "script": "agents/repo-owner/scripts/ledger.py",
+    "owner": "repo-owner",
+    "description": "Render or write the pinned roadmap and dependency ledger."
+  },
+  "deps": {
+    "script": "agents/repo-owner/scripts/deps.py",
+    "owner": "repo-owner",
+    "description": "Read and check the issue and pull request dependency graph."
+  },
+  "request": {
+    "script": "agents/repo-owner/scripts/request.py",
+    "owner": "repo-owner",
+    "description": "Open a cross-repository request issue inside the project."
+  },
+  "outbound": {
+    "script": "agents/repo-owner/scripts/outbound.py",
+    "owner": "repo-owner",
+    "description": "Draft, post and audit third-party correspondence with the architect's approval."
+  }
+}

@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Check the action ownership registry.
+
+    script/owners check       fail on an unowned script, a duplicate action or a missing owner
+    script/owners list        print the registry
+    script/owners --selftest  check the checker with no network call
+
+The registry is `script/owners.json`: one entry per action, naming the script and the role that
+owns it. Every executable under `agents/<role>/scripts/` must be registered, and every registered
+script must exist and be executable. The owner must have a definition at `agents/<owner>.md`.
+
+The rule is one action, one script, one owner. A shared action has one owning role; every other
+role calls that script and does not write a second one. Moving a responsibility is a file move and
+one registry line, so the script keeps its action name and the role can change.
+
+BUGS. Only `agents/<role>/scripts/` is covered. The existing scripts in `script/` are a follow-up
+inventory, so a `script/` executable without an owner is not yet a red run.
+"""
+
+import json
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REGISTRY = os.path.join(ROOT, 'script', 'owners.json')
+
+
+def scripts(root=ROOT):
+    """The executable files under agents/<role>/scripts/, relative to root."""
+    found = set()
+    base = os.path.join(root, 'agents')
+    if not os.path.isdir(base):
+        return found
+    for role in os.listdir(base):
+        directory = os.path.join(base, role, 'scripts')
+        if not os.path.isdir(directory):
+            continue
+        for name in os.listdir(directory):
+            path = os.path.join(directory, name)
+            if os.path.isfile(path) and os.access(path, os.X_OK):
+                found.add(os.path.relpath(path, root))
+    return found
+
+
+def agent_names(root=ROOT):
+    found = set()
+    base = os.path.join(root, 'agents')
+    if not os.path.isdir(base):
+        return found
+    for name in os.listdir(base):
+        if name.endswith('.md') and name != 'README.md':
+            found.add(name[:-3])
+    return found
+
+
+def validate(entries, present, agents, root=ROOT):
+    problems = []
+    registered = set()
+    for action, entry in sorted(entries.items()):
+        if action.startswith('_'):
+            continue
+        if not isinstance(entry, dict):
+            problems.append(f'{action}: not an object')
+            continue
+        script = entry.get('script')
+        owner = entry.get('owner')
+        if not script or not owner:
+            problems.append(f'{action}: needs a script and an owner')
+            continue
+        if script in registered:
+            problems.append(f'{action}: the script {script} is registered twice')
+        registered.add(script)
+        if script not in present:
+            problems.append(f'{action}: the script {script} does not exist or is not executable')
+        if owner not in agents:
+            problems.append(f'{action}: no definition at agents/{owner}.md')
+    for script in sorted(present - registered):
+        problems.append(f'{script}: no entry in script/owners.json')
+    return problems
+
+
+def main(argv):
+    if argv[1:] == ['--selftest']:
+        return selftest()
+    if not os.path.isfile(REGISTRY):
+        print(f'owners: no {REGISTRY}', file=sys.stderr)
+        return 2
+    with open(REGISTRY, encoding='utf-8') as f:
+        entries = json.load(f)
+    present = scripts()
+    agents = agent_names()
+    if argv[1:] == ['list']:
+        for action, entry in sorted(entries.items()):
+            if action.startswith('_'):
+                continue
+            print(f"{action}\t{entry.get('owner')}\t{entry.get('script')}")
+        return 0
+    if argv[1:] not in ([], ['check']):
+        print(__doc__.split('\n\n')[1], file=sys.stderr)
+        return 2
+    problems = validate(entries, present, agents)
+    for problem in problems:
+        print(problem)
+    if problems:
+        print(f'owners: {len(problems)} problems', file=sys.stderr)
+        return 1
+    print(f'owners: {sum(1 for a in entries if not a.startswith("_"))} actions, one owner each')
+    return 0
+
+
+def selftest():
+    entries = {'lease': {'script': 'agents/r/scripts/lease.py', 'owner': 'r'}}
+    cases = [
+        ('good registry', validate(entries, {'agents/r/scripts/lease.py'}, {'r'}), []),
+        ('unregistered script',
+         validate(entries, {'agents/r/scripts/lease.py', 'agents/r/scripts/x.py'}, {'r'}),
+         ['agents/r/scripts/x.py: no entry in script/owners.json']),
+        ('missing script', validate(entries, set(), {'r'}),
+         ['lease: the script agents/r/scripts/lease.py does not exist or is not executable']),
+        ('missing owner', validate(entries, {'agents/r/scripts/lease.py'}, set()),
+         ['lease: no definition at agents/r.md']),
+        ('duplicate script', validate(
+            {'a': {'script': 'agents/r/scripts/lease.py', 'owner': 'r'},
+             'b': {'script': 'agents/r/scripts/lease.py', 'owner': 'r'}},
+            {'agents/r/scripts/lease.py'}, {'r'}),
+         ['b: the script agents/r/scripts/lease.py is registered twice']),
+    ]
+    bad = 0
+    for label, got, want in cases:
+        if got != want:
+            print(f'owners selftest: {label}: {got!r}, want {want!r}', file=sys.stderr)
+            bad += 1
+    if bad:
+        return 1
+    print(f'owners selftest: {len(cases)} cases pass')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

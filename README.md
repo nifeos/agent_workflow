@@ -11,6 +11,8 @@ on those repositories is split between agents reads them as the job descriptions
 
 - `agents/<name>.md`: one role each. A definition is thin: the role, its model, its tools, its hard
   limits, its report and the skills it loads.
+- `agents/<role>/scripts/`: the action scripts the role owns, one action each, with their templates
+  and fixtures. `script/owners.json` registers every action to one script and one owner.
 - `skills/<name>/SKILL.md`: procedures that more than one role follows.
 - `script/`: the checks this repository runs on itself, and the scripts the agents run.
 - `opencode/`: the opencode configuration and the generated definitions every role runs under
@@ -34,7 +36,9 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/stale_lanes --selftest`, `script/trial_log --selftest`, `script/owner_state --selftest`,
 `script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
-`script/pin_drift --selftest` and `script/ownership_table --selftest`.
+`script/pin_drift --selftest`, `script/ownership_table --selftest` and `script/owners --selftest`.
+`script/lint` runs `script/owners check` too, so an action script with no registered owner, a
+duplicate action or a missing owner definition is a red run.
 CI also runs `script/opencode_junior --selftest`, `script/trial_log --selftest` and
 `script/owner_state --selftest` on macOS, where a detached junior's double fork, `setsid` and lock
 must behave as on Linux, `fcntl.flock` must behave as it does there, and so must the `ps` output

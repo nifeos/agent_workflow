@@ -346,6 +346,7 @@ ROLES = {
     'technical-writer': {'mode': 'all', 'extra': ('subagent',)},
     'pull-request-reviewer': {'mode': 'subagent', 'deny': ('edit',)},
     'organization-steward': {'mode': 'primary'},
+    'repo-owner': {'mode': 'all', 'extra': ('subagent',), 'deny': ('edit',)},
 }
 
 # The routing table (nifeos/agent_workflow#42): the model each role starts on. The execution and
@@ -364,6 +365,7 @@ ROUTES = {
     'technical-writer': FLASH,
     'pull-request-reviewer': FLASH_STRONG,
     'organization-steward': FLASH,
+    'repo-owner': FLASH_STRONG,
 }
 
 GENERATED = ('<!-- Generated from agents/{role}.md by script/opencode_junior agent. '
