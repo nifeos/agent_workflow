@@ -11,6 +11,8 @@
     script/opencode_junior wait <session> [--timeout SECONDS]
     script/opencode_junior agent
     script/opencode_junior check
+    script/opencode_junior drain
+    script/opencode_junior status
     script/opencode_junior --selftest
 
 A senior engineer runs `start` as a background command and is notified when it exits; the output
@@ -132,9 +134,30 @@ can be taken means the launcher is gone, whatever became of its pid. `start --de
 `--pull-request <owner>/<repo>#<N>`. `continue --detach` needs a session that a detached `start`
 made and whose launcher is gone; a `--model` it is given is recorded, and without one it keeps the
 session's model. A session the launcher started carries `OPENCODE_JUNIOR_LAUNCHED=1` in its
-environment, and its shells inherit it; `start` and `continue` refuse `--detach` there, because
-the detached launcher dies with the tool call's process namespace: launch the child from the
-session that started this one.
+environment, and its shells inherit it; every session inside opencode also has
+`OPENCODE_SESSION_ID`. `start` and `continue` refuse `--detach` there, because the detached
+launcher dies with the tool call's process namespace: launch the child from the session that
+started this one. `start` is refused there altogether: a session the launcher started cannot start
+another. The top-level launcher has neither variable and stays allowed. The refusal reads the
+session's own handle, so a tool shell that drops the marker still cannot start another session.
+
+`start` is the host's one fork point and takes its limits from the orchestrator
+(`script/orchestrator.py`, imported through `load_orchestrator()`). The policy is the TOML file
+`$AGENT_WORKFLOW_ORCHESTRATOR` names, else `$XDG_CONFIG_HOME/agent_workflow/orchestrator.toml`,
+else the built-in defaults (slots 4, one session per owner, a 10 GB floor, a 1.00 USD reserve, no
+prune command). Before minting, `start` reads the provider credit and refuses a remaining amount
+under the reserve, then asks `admit` for a slot: the state file is flocked, its stale rows are
+reclaimed, and a full slot table or an owner overrun records the request and prints
+`orchestrator: queued <position> (<reason>)` with exit 0. An admitted row is released when the run
+ends; a detached start leaves the row to the child, which registers its own pid and releases it. A
+foreground run prints the same summary as before. `drain` starts the oldest queued request in the
+same way and prints `orchestrator: queue empty` or `orchestrator: queued 1 (<reason>)` when there is
+nothing to start. `status` prints the slots used, every row, the queue, the policy source and the
+budget, reading the state under the lock without reclaiming or writing it. `continue` takes no
+slot. The disk floor runs the policy's `prune_command` once before refusing and prints the dry run's
+held list (every whitespace-bounded `--remove` deleted, never an added `--force`) when that does
+not free enough; the credit fallback sums the launcher's own session state `cost` lines. The
+example policy is `orchestrator.example.toml`.
 
 Every run holds that lock, detached or not: a foreground `start` or `continue` takes
 `<session>.lock` before opencode starts and lets it go when opencode ends, and refuses with
@@ -224,7 +247,12 @@ lock while it runs and lets it go when it ends), a foreground start and a foregr
 refused while another run holds the session's lock (one of opencode's own mixed-case ids among
 them), a foreground continue of a malformed id refused, and detached runs against `fake_opencode`
 (done, stopped, a SIGTERM, a dead launcher continued, the nested `--detach` refusals and the
-others), and prints `opencode_junior selftest: <n> cases pass`. No network and no real opencode.
+others), the orchestrator (the example policy and the defaults line, an unknown key and value, a
+full slot table and an owner overrun and the queued `start` line, the disk floor with a prune and
+one that does not free enough, the reserve and the credit shapes with no network, a reclaimed stale
+row, `status`, and `drain` empty, blocked and starting), and the depth refusal of a marked
+foreground `start`, and prints `opencode_junior selftest: <n> cases pass`. No network and no real
+opencode.
 
 On Linux it also runs `reap_orphans` in process, where it must collect a finished child and leave a
 stand-in for opencode to report its own exit code, and runs `fake_opencode` with a command that
@@ -255,8 +283,10 @@ reports `launcher gone`, while an opencode it started may still run. A `continue
 session then starts a second opencode beside it; check `ps` for the first before continuing. A
 detached junior outlives its caller only when the caller runs without a process-namespace sandbox
 (Claude Code's Bash sandbox gives each call its own); in one, the launcher dies with the call and
-`wait` reports `launcher gone`, so a session the launcher started refuses `--detach` (the
-`OPENCODE_JUNIOR_LAUNCHED` marker). A `continue --detach` with `--model` records that model, and
+`wait` reports `launcher gone`, so a session the launcher started refuses `--detach` and any
+`start` (the `OPENCODE_JUNIOR_LAUNCHED` marker or `OPENCODE_SESSION_ID`). Meanwhile the
+orchestrator's queue is machine-local and its disk prune runs a policy command, so the policy is
+part of what a machine trusts. A `continue --detach` with `--model` records that model, and
 later detached `continue`s of the session run on it. The junior's row is minted before opencode
 starts, so a junior whose opencode fails to start, or whose detached launcher fails, keeps a row
 with no session behind it. The ledger is the machine's: a junior's senior is in it only when both
@@ -289,6 +319,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG_DIR = os.path.join(ROOT, 'opencode')
 FIXTURES = os.path.join(ROOT, 'script', 'fixtures', 'opencode_junior')
 AGENT_ID_PATH = os.path.join(ROOT, 'script', 'agent_id')
+ORCHESTRATOR_PATH = os.path.join(ROOT, 'script', 'orchestrator.py')
 # The workhorse model for the execution and support roles (nifeos/agent_workflow#42): DeepSeek
 # V4.1 Flash 1017, the cheaper snapshot, for the roles that spend most of the tokens. The name
 # FLASH is provisional: it was the workhorse while OPUS bracketed a senior lane.
@@ -1103,6 +1134,7 @@ def detach(path, state, work):
 
 
 def launch(path, state, work, writer):
+    orchestrator = load_orchestrator()
     started = False
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -1113,6 +1145,10 @@ def launch(path, state, work, writer):
         os.dup2(out, 1)
         os.dup2(out, 2)
         take_lock(path[:-len('.json')] + '.lock')
+        try:
+            orchestrator.register_pid(state['session'], os.getpid())
+        except orchestrator.Error as err:
+            raise Failure(str(err))
         state['launcher_pid'] = os.getpid()
         write_state(path, state)
         os.write(writer, b'ok\n')
@@ -1132,6 +1168,9 @@ def launch(path, state, work, writer):
             with contextlib.suppress(BaseException):
                 write_state(path, state)
         return 1
+    finally:
+        with contextlib.suppress(orchestrator.Error):
+            orchestrator.release(state['session'])
 
 
 def model_args(model):
@@ -1237,6 +1276,22 @@ def load_agent_id(path=AGENT_ID_PATH):
     return module
 
 
+def load_orchestrator(path=ORCHESTRATOR_PATH):
+    """script/orchestrator.py as a module, without a `__pycache__` in the checkout."""
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader('orchestrator', path)
+        spec = importlib.util.spec_from_loader('orchestrator', loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    except Exception as err:
+        raise Failure(f'cannot load {path}: {err}')
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
 def parent_arg(value):
     """The parent UUID that `--parent` names, or None for `none`."""
     return None if value == 'none' else value
@@ -1275,7 +1330,26 @@ def minted_junior(ids, session):
     return record['agent'], record['parent']
 
 
-def run_start(args):
+def owner_of(ids, parent):
+    """The owner string of `parent` from its ledger row, or `none` for a root.
+
+    It reads the ledger without minting, and refuses an unknown parent with the text
+    `mint_junior` would write, so the ownership check cannot drift from minting.
+    """
+    if parent is None:
+        return 'none'
+    ledger = ids.default_ledger()
+    try:
+        records = ids.agents(ids.read_rows(ledger))
+    except OSError as err:
+        raise Failure(f'cannot read the agent ledger {ledger}: {err.strerror}')
+    record = records.get(parent)
+    if record is None:
+        raise Failure(f'no agent {parent} in {ledger}')
+    return f"{record['harness']}@{record['host']}/{parent}"
+
+
+def run_start(args, admitted=None):
     binary = find_binary()
     need_directory(args.worktree)
     brief = read_text(args.brief, 'brief')
@@ -1295,9 +1369,35 @@ def run_start(args):
     if args.session:
         session = args.session
         agent, parent = minted_junior(ids, session)
+        owner = owner_of(ids, parent)
     else:
-        session = mint_session()
         parent = parent_arg(args.parent)
+        owner = owner_of(ids, parent)
+        session = admitted['session'] if admitted is not None else mint_session()
+    orchestrator = load_orchestrator()
+    state_path = orchestrator.default_state_path()
+    if admitted is None:
+        try:
+            policy = orchestrator.load_policy()
+            remaining, _measured = orchestrator.credit_state()
+            if remaining is not None and remaining < policy['reserve_usd']:
+                raise Failure(f'remaining credit {remaining:.2f} USD is under reserve '
+                              f'{policy["reserve_usd"]:.2f} USD')
+            request = {'worktree': os.path.abspath(args.worktree),
+                       'brief': os.path.abspath(args.brief),
+                       'model': args.model, 'title': args.title, 'timeout': args.timeout,
+                       'session': session, 'detach': args.detach,
+                       'pull_request': args.pull_request, 'parent': args.parent,
+                       'agent': args.agent}
+            decision = orchestrator.admit(
+                policy, state_path, request, session, owner,
+                os.path.basename(os.path.realpath(args.worktree)), pid=os.getpid())
+        except orchestrator.Error as err:
+            raise Failure(str(err))
+        if not decision['admitted']:
+            print(f"orchestrator: queued {decision['position']} ({decision['reason']})")
+            return 0
+    if not args.session:
         agent = mint_junior(ids, session, parent, model, role)
     host = local_host()
     title = args.title or f'junior {os.path.basename(os.path.abspath(args.worktree))}'
@@ -1306,14 +1406,20 @@ def run_start(args):
     run_args = ['--session', session, '--title', title, *model_args(args.model),
                 '--', message + '\n\n' + brief]
     if not args.detach:
-        fd = take_lock(session_path(session, '.lock'))
         try:
-            text, exit_code, code = run_junior(binary, args.worktree, run_args, args.timeout,
-                                               role)
+            fd = take_lock(session_path(session, '.lock'))
+            try:
+                text, exit_code, code = run_junior(binary, args.worktree, run_args,
+                                                   args.timeout, role)
+            finally:
+                os.close(fd)
+            sys.stdout.write(text)
+            return exit_code
         finally:
-            os.close(fd)
-        sys.stdout.write(text)
-        return exit_code
+            try:
+                orchestrator.release(session, state_path)
+            except orchestrator.Error as err:
+                raise Failure(str(err))
     state = {'session': session, 'owner': f'opencode@{host}/{agent}',
              'worktree': os.path.realpath(args.worktree),
              'branch': git_out(args.worktree, 'branch', '--show-current'),
@@ -1323,8 +1429,87 @@ def run_start(args):
              'base': git_out(args.worktree, 'rev-parse', 'HEAD'),
              'runs': 1, 'status': 'running', 'launcher_pid': None,
              'started': utc_now(), 'ended': None, 'exit': None, 'summary': None}
-    return detach(session_path(session, '.json'), state,
-                  lambda: run_junior(binary, args.worktree, run_args, args.timeout, role))
+    try:
+        return detach(session_path(session, '.json'), state,
+                      lambda: run_junior(binary, args.worktree, run_args, args.timeout, role))
+    except BaseException:
+        try:
+            orchestrator.release(session, state_path)
+        except orchestrator.Error as err:
+            raise Failure(str(err))
+        raise
+
+
+def queued_start(entry):
+    """The `start` arguments reconstructed from a queue entry."""
+    stored = entry.get('args') or {}
+    args = type('StartArgs', (), {})()
+    args.worktree = stored.get('worktree')
+    args.brief = stored.get('brief')
+    args.model = stored.get('model')
+    args.title = stored.get('title')
+    args.timeout = stored.get('timeout', DEFAULT_TIMEOUT)
+    args.detach = bool(stored.get('detach'))
+    args.pull_request = stored.get('pull_request')
+    args.parent = stored.get('parent')
+    args.agent = stored.get('agent')
+    args.session = stored.get('session') if args.parent is None else None
+    return args
+
+
+def run_drain(args):
+    orchestrator = load_orchestrator()
+    try:
+        policy = orchestrator.load_policy()
+        remaining, _measured = orchestrator.credit_state()
+        if remaining is not None and remaining < policy['reserve_usd']:
+            raise Failure(f'remaining credit {remaining:.2f} USD is under reserve '
+                          f'{policy["reserve_usd"]:.2f} USD')
+        result = orchestrator.drain(policy, orchestrator.default_state_path(), mint_session)
+    except orchestrator.Error as err:
+        raise Failure(str(err))
+    if result.get('empty'):
+        print('orchestrator: queue empty')
+        return 0
+    if not result.get('started'):
+        print(f"orchestrator: queued {result['position']} ({result['reason']})")
+        return 0
+    session = result['session']
+    try:
+        return run_start(queued_start(result['request']), admitted={'session': session})
+    except BaseException:
+        try:
+            orchestrator.release(session, orchestrator.default_state_path())
+        except orchestrator.Error as err:
+            raise Failure(str(err))
+        raise
+
+
+def run_status(args):
+    orchestrator = load_orchestrator()
+    try:
+        policy = orchestrator.load_policy()
+        state = orchestrator.snapshot(orchestrator.default_state_path())
+        remaining, measured = orchestrator.credit_state()
+    except orchestrator.Error as err:
+        raise Failure(str(err))
+    print(f"slots {len(state['rows'])}/{policy['slots']}")
+    for row in state['rows']:
+        print(f"row {row['session']} owner={row['owner']} lane={row['lane']} "
+              f"started={row['started']} heartbeat={row['heartbeat']} pid={row['pid']}")
+    print(f"queue {len(state['queue'])}")
+    for position, entry in enumerate(state['queue'], 1):
+        stored = entry.get('args') or {}
+        print(f"queued {position} owner={entry['owner']} lane={entry['lane']} "
+              f"worktree={stored.get('worktree')} requested={entry['requested']}")
+    print(f"policy {policy['source']} slots={policy['slots']} per_owner={policy['per_owner']} "
+          f"disk_floor_gb={policy['disk_floor_gb']} reserve_usd={policy['reserve_usd']} "
+          f"prune_command={json.dumps(policy['prune_command'])} order={policy['order']}")
+    if remaining is not None:
+        print(f"budget {remaining:.2f} USD reserve={policy['reserve_usd']:.2f} USD")
+    else:
+        print(f"budget credit unread (measured cost {measured:.2f} USD)")
+    return 0
 
 
 def run_continue(args):
@@ -1499,6 +1684,17 @@ def run_wait(args):
 USAGE = __doc__.split('\n\n')[1]
 
 
+def inside_lane_session(env=None):
+    """Whether this shell belongs to a session the launcher started.
+
+    The marker `OPENCODE_JUNIOR_LAUNCHED` is written into every child's environment, but a tool
+    shell may drop it. `OPENCODE_SESSION_ID` is opencode's own handle and is present in every
+    session's shell, so either one refuses. The top-level launcher has neither.
+    """
+    env = os.environ if env is None else env
+    return 'OPENCODE_JUNIOR_LAUNCHED' in env or 'OPENCODE_SESSION_ID' in env
+
+
 def parse(argv):
     """`(command, namespace)`; raises Failure on bad usage."""
     class Namespace:
@@ -1515,13 +1711,14 @@ def parse(argv):
         raise Failure('a subcommand is needed')
     command, rest = argv[0], argv[1:]
     positional = {'start': ('worktree', 'brief'), 'continue': ('worktree', 'session', 'message'),
-                  'mint': (), 'wait': ('session',), 'agent': (), 'check': ()}
+                  'mint': (), 'wait': ('session',), 'agent': (), 'check': (), 'drain': (),
+                  'status': ()}
     if command not in positional:
         raise Failure(f'unknown subcommand {command!r}')
     flags = {'start': ('--model', '--title', '--timeout', '--session', '--detach',
                        '--pull-request', '--parent', '--agent'),
              'continue': ('--model', '--timeout', '--detach'), 'wait': ('--timeout',),
-             'mint': ('--parent',), 'agent': (), 'check': ()}[command]
+             'mint': ('--parent',), 'agent': (), 'check': (), 'drain': (), 'status': ()}[command]
     ns = Namespace()
     values = []
     i = 0
@@ -1558,9 +1755,12 @@ def parse(argv):
     if ns.pull_request is not None:
         if not re.fullmatch(PULL_REQUEST_FORM, ns.pull_request):
             raise Failure(f'bad --pull-request {ns.pull_request!r}')
-    if ns.detach and 'OPENCODE_JUNIOR_LAUNCHED' in os.environ:
+    if ns.detach and inside_lane_session():
         raise Failure('--detach is refused inside a lane session: the detached launcher dies with '
                       'this tool call; launch the child from the session that started this one')
+    if command == 'start' and inside_lane_session():
+        raise Failure('start is refused inside a lane session: a session the launcher started '
+                      'cannot start another')
     if command == 'start' and ns.detach and ns.pull_request is None:
         raise Failure('--detach needs --pull-request')
     if ns.pull_request is not None and not ns.detach:
@@ -1593,6 +1793,10 @@ def main(argv):
             return run_wait(ns)
         if command == 'agent':
             return run_agent()
+        if command == 'drain':
+            return run_drain(ns)
+        if command == 'status':
+            return run_status(ns)
         return run_check()
     except Failure as err:
         print(f'opencode_junior: {err}', file=sys.stderr)
@@ -1633,7 +1837,8 @@ def selftest_tree(expect):
         if isinstance(info, dict):
             got = (info.get('cost'), info.get('tokens', {}).get('cache', {}).get('write'))
         expect('export through a file', got, ('0.25', 5))
-        env = dict(os.environ, OPENCODE_BIN=fake, XDG_CACHE_HOME=tmp)
+        env = dict(os.environ, OPENCODE_BIN=fake, XDG_CACHE_HOME=tmp, XDG_STATE_HOME=tmp,
+                   AGENT_WORKFLOW_ORCHESTRATOR=os.environ['AGENT_WORKFLOW_ORCHESTRATOR'])
         command = [os.path.abspath(__file__), 'start', tmp, brief, '--parent', 'none']
         sessions = os.path.join(tmp, 'agent_workflow', 'opencode', 'sessions')
         os.makedirs(sessions, exist_ok=True)
@@ -1788,9 +1993,11 @@ def selftest_detach(expect):
                 f.write('go on')
             env = {key: value for key, value in os.environ.items()
                    if not key.startswith('FAKE_OPENCODE_') and not key.startswith('GIT_')
-                   and key != 'OPENCODE_JUNIOR_LAUNCHED'}
+                   and key not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID')}
             env['OPENCODE_BIN'] = fake
             env['XDG_CACHE_HOME'] = tmp
+            env['XDG_STATE_HOME'] = tmp
+            env['AGENT_WORKFLOW_ORCHESTRATOR'] = os.environ['AGENT_WORKFLOW_ORCHESTRATOR']
             env['GIT_CEILING_DIRECTORIES'] = os.path.dirname(os.path.realpath(tmp))
             pid_file = os.path.join(tmp, 'T.pid')
             ids = load_agent_id()
@@ -1949,6 +2156,515 @@ def selftest_detach(expect):
             os.environ['XDG_CACHE_HOME'] = previous_cache
 
 
+def selftest_orchestrator(expect):
+    """The orchestrator module and the launcher integration: policy lookup and defaults, state,
+    admission and the queue, disk remediation, the credit read and reserve, status and drain, and
+    the depth refusal. No network and no real opencode."""
+    orchestrator = load_orchestrator()
+    real_loader = globals()['load_orchestrator']
+    globals()['load_orchestrator'] = lambda: orchestrator
+    names = ('XDG_STATE_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR', 'OPENROUTER_API_KEY',
+             'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID')
+    saved = {name: os.environ.get(name) for name in names}
+    ids = load_agent_id()
+    ledger = ids.default_ledger()
+
+    def error_of(thunk):
+        try:
+            thunk()
+        except orchestrator.Error as err:
+            return str(err)
+        return None
+
+    def failure_of(thunk):
+        try:
+            thunk()
+        except Failure as err:
+            return str(err)
+        return None
+
+    def pol(**fields):
+        values = dict(orchestrator.DEFAULTS)
+        values['disk_floor_gb'] = 0
+        values.update(fields)
+        values['source'] = 'test'
+        return values
+
+    def row(pid, session, owner='none', lane='lane'):
+        return {'session': session, 'owner': owner, 'lane': lane,
+                'started': '2026-01-01T00:00:00Z', 'heartbeat': '2026-01-01T00:00:00Z',
+                'pid': pid}
+
+    def called(thunk):
+        recorded = []
+
+        class Recorder:
+            def __init__(self, command, **kwargs):
+                recorded.append(command)
+                self.pid = 0
+
+            def wait(self, timeout=None):
+                return 0
+
+        real_popen = subprocess.Popen
+        real_find = globals()['find_binary']
+        real_export = globals()['export_session']
+        real_kill = globals()['kill_tree']
+        out, err = io.StringIO(), io.StringIO()
+        result = {'code': None, 'refusal': None}
+        subprocess.Popen = Recorder
+        globals()['find_binary'] = lambda: 'opencode'
+        globals()['export_session'] = lambda *a: None
+        globals()['kill_tree'] = lambda *a, **k: None
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                try:
+                    result['code'] = thunk()
+                except Failure as exc:
+                    result['refusal'] = str(exc)
+        finally:
+            subprocess.Popen = real_popen
+            globals()['find_binary'] = real_find
+            globals()['export_session'] = real_export
+            globals()['kill_tree'] = real_kill
+        return result['code'], result['refusal'], recorded, out.getvalue(), err.getvalue()
+
+    try:
+        with tempfile.TemporaryDirectory() as work:
+            def write_policy(name, slots=1024, per_owner=1024, floor=0, reserve=1.0, prune=''):
+                path = os.path.join(work, 'policy-' + name + '.toml')
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write('[host]\nslots = %d\nper_owner = %d\ndisk_floor_gb = %s\n'
+                            'reserve_usd = %r\n\n[remediate]\nprune_command = %s\n\n'
+                            '[queue]\norder = "oldest-waiting-first"\n'
+                            % (slots, per_owner, floor, reserve, json.dumps(prune)))
+                return path
+
+            def use(name, **fields):
+                base = os.path.join(work, 'state-' + name)
+                os.environ['XDG_STATE_HOME'] = base
+                os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = write_policy(name, **fields)
+                return os.path.join(base, 'agent_workflow', 'orchestrator.json')
+
+            def request(session, **extra):
+                values = {'worktree': '/w', 'brief': '/b', 'model': None, 'title': None,
+                          'timeout': 5, 'session': session, 'detach': False,
+                          'pull_request': None, 'parent': 'none', 'agent': None}
+                values.update(extra)
+                return values
+
+            def admit_once(policy, path, session='ses_new', owner='none', lane='lane', **extra):
+                return orchestrator.admit(policy, path, request(session), session, owner, lane,
+                                          os.getpid(), **extra)
+
+            def recorded_start(brief_text, **fields):
+                with tempfile.TemporaryDirectory() as tree:
+                    brief = os.path.join(tree, 'brief.md')
+                    with open(brief, 'w', encoding='utf-8') as f:
+                        f.write(brief_text)
+
+                    class Args:
+                        pass
+                    args = Args()
+                    args.worktree = tree
+                    args.brief = brief
+                    args.model = fields.get('model')
+                    args.title = fields.get('title')
+                    args.timeout = fields.get('timeout', 5)
+                    args.session = fields.get('session')
+                    args.detach = fields.get('detach', False)
+                    args.pull_request = fields.get('pull_request')
+                    args.parent = fields.get('parent', 'none')
+                    args.agent = fields.get('agent')
+                    return called(lambda: run_start(args))
+
+            example = os.path.join(ROOT, 'orchestrator.example.toml')
+            got = orchestrator.load_policy(env={'AGENT_WORKFLOW_ORCHESTRATOR': example},
+                                           announce=False)
+            expect('orchestrator example policy',
+                   {key: got[key] for key in orchestrator.DEFAULTS},
+                   {'slots': 24, 'per_owner': 2, 'disk_floor_gb': 20, 'reserve_usd': 1.0,
+                    'prune_command': 'python3 helpers/prune_worktrees.py --remove && '
+                                     'python3 helpers/prune_build_output.py --remove',
+                    'order': 'oldest-waiting-first'})
+            empty_config = os.path.join(work, 'empty-config')
+            buffer = io.StringIO()
+            with contextlib.redirect_stderr(buffer):
+                got = orchestrator.load_policy(env={'XDG_CONFIG_HOME': empty_config})
+            expect('orchestrator defaults source', got['source'], 'built-in-defaults')
+            expect('orchestrator defaults values',
+                   {key: got[key] for key in orchestrator.DEFAULTS},
+                   dict(orchestrator.DEFAULTS))
+            expect('orchestrator defaults line', buffer.getvalue(),
+                   'orchestrator: using built-in defaults (slots=4 per_owner=1 '
+                   'disk_floor_gb=10 reserve_usd=1.0 prune_command="" '
+                   'order=oldest-waiting-first)\n')
+
+            bad = os.path.join(work, 'bad-key.toml')
+            with open(bad, 'w', encoding='utf-8') as f:
+                f.write('[host]\nbogus = 1\n')
+            expect('orchestrator refuses an unknown key',
+                   (error_of(lambda: orchestrator.load_policy(
+                       env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)) or '')
+                   .endswith("unknown key 'bogus' in [host]"), True)
+            bad = os.path.join(work, 'bad-section.toml')
+            with open(bad, 'w', encoding='utf-8') as f:
+                f.write('[nope]\nx = 1\n')
+            expect('orchestrator refuses an unknown section',
+                   'unknown section [nope]' in
+                   (error_of(lambda: orchestrator.load_policy(
+                       env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)) or ''), True)
+            for label, body in (
+                    ('slots zero', '[host]\nslots = 0\n'),
+                    ('slots a bool', '[host]\nslots = true\n'),
+                    ('per_owner text', '[host]\nper_owner = "2"\n'),
+                    ('floor negative', '[host]\ndisk_floor_gb = -1\n'),
+                    ('reserve text', '[host]\nreserve_usd = "1"\n'),
+                    ('prune a number', '[remediate]\nprune_command = 1\n'),
+                    ('order other', '[queue]\norder = "newest-waiting-first"\n')):
+                bad = os.path.join(work, 'bad-value.toml')
+                with open(bad, 'w', encoding='utf-8') as f:
+                    f.write(body)
+                expect('orchestrator refuses ' + label,
+                       error_of(lambda: orchestrator.load_policy(
+                           env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)) is not None,
+                       True)
+            expect('orchestrator refuses an explicit missing policy',
+                   'no such policy file' in
+                   (error_of(lambda: orchestrator.load_policy(
+                       env={'AGENT_WORKFLOW_ORCHESTRATOR': os.path.join(work, 'absent.toml')},
+                       announce=False)) or ''), True)
+
+            path = use('slots', slots=1, per_owner=1024)
+            orchestrator.save_state(path, {'rows': [row(os.getpid(), 'ses_seed')],
+                                           'queue': [], 'last_prune': None})
+            decision = admit_once(pol(slots=1, per_owner=1024), path, measure=lambda p: 1000.0)
+            state = orchestrator.load_state(path)
+            expect('orchestrator queues a full slot table',
+                   (decision['admitted'], decision['position'],
+                    decision['reason'].startswith('slots full 1/1'),
+                    len(state['rows']), len(state['queue'])), (False, 1, True, 1, 1))
+
+            path = use('slots-start', slots=1, per_owner=1024)
+            orchestrator.save_state(path, {'rows': [row(os.getpid(), 'ses_seed')],
+                                           'queue': [], 'last_prune': None})
+            before = len(ids.read_rows(ledger))
+            code, refusal, recorded, out, err = recorded_start('do the thing')
+            after = len(ids.read_rows(ledger))
+            state = orchestrator.load_state(path)
+            expect('orchestrator queues a start with a full slot table',
+                   (code, refusal, recorded, out,
+                    after - before, len(orchestrator.load_state(path)['queue'])),
+                   (0, None, [], 'orchestrator: queued 1 (slots full 1/1)\n', 0, 1))
+
+            path = use('owner', slots=10, per_owner=1)
+            orchestrator.save_state(path, {'rows': [row(os.getpid(), 'ses_seed', 'none')],
+                                           'queue': [], 'last_prune': None})
+            decision = admit_once(pol(slots=10, per_owner=1), path, measure=lambda p: 1000.0)
+            expect('orchestrator queues a per-owner overrun',
+                   (decision['admitted'], decision['position'],
+                    decision['reason'] == 'per_owner cap 1/1 for none',
+                    len(orchestrator.load_state(path)['queue'])), (False, 1, True, 1))
+            decision = admit_once(pol(slots=10, per_owner=1), path, session='ses_other',
+                                  owner='other', measure=lambda p: 1000.0)
+            expect('orchestrator admits a different owner', decision, {'admitted': True})
+
+            path = use('owner-start', slots=10, per_owner=1)
+            orchestrator.save_state(path, {'rows': [row(os.getpid(), 'ses_seed', 'none')],
+                                           'queue': [], 'last_prune': None})
+            before = len(ids.read_rows(ledger))
+            code, refusal, recorded, out, err = recorded_start('do the thing')
+            expect('orchestrator queues a start over the owner cap',
+                   (code, refusal, recorded, out, len(ids.read_rows(ledger)) - before),
+                   (0, None, [],
+                    'orchestrator: queued 1 (per_owner cap 1/1 for none)\n', 0))
+
+            script = os.path.join(work, 'prune.sh')
+            with open(script, 'w', encoding='utf-8') as f:
+                f.write('#!/bin/sh\ncase " $* " in\n'
+                        '  *" --remove "*) echo removing;;\n'
+                        '  *) echo "held worktree /w";;\n'
+                        'esac\n')
+            os.chmod(script, 0o755)
+            command = f'sh {script} --remove'
+            path = use('disk-freed', slots=10, per_owner=10)
+            calls = []
+
+            def shell(cmd):
+                calls.append(cmd)
+                return orchestrator.run_shell(cmd)
+
+            values = iter([5.0, 50.0])
+            buffer = io.StringIO()
+            decision = admit_once(
+                pol(slots=10, per_owner=10, disk_floor_gb=20, prune_command=command), path,
+                session='ses_disk', measure=lambda p: next(values), run_shell=shell, out=buffer)
+            state = orchestrator.load_state(path)
+            expect('orchestrator prunes and admits',
+                   (decision, state['last_prune'] is not None,
+                    state['last_prune']['freed_gb'] > 0 if state['last_prune'] else False,
+                    'pruned disk: freed 45.0 GB' in buffer.getvalue(),
+                    calls[:1] == [command]), ({'admitted': True}, True, True, True, True))
+
+            path = use('disk-still', slots=10, per_owner=10)
+            calls = []
+            values = iter([5.0, 5.0])
+            buffer = io.StringIO()
+            refusal = error_of(lambda: admit_once(
+                pol(slots=10, per_owner=10, disk_floor_gb=20, prune_command=command), path,
+                session='ses_disk', measure=lambda p: next(values), run_shell=shell, out=buffer))
+            state = orchestrator.load_state(path)
+            expect('orchestrator refuses a disk still below the floor',
+                   (refusal, 'held worktree /w' in buffer.getvalue(),
+                    'still below floor 20 GB' in buffer.getvalue(),
+                    '--remove' not in calls[1], '--force' not in calls[1],
+                    state['rows'], state['queue'], state['last_prune'] is not None),
+                   ('disk still below floor', True, True, True, True, [], [], True))
+
+            path = use('disk-none', slots=10, per_owner=10)
+            buffer = io.StringIO()
+
+            def never(cmd):
+                raise AssertionError('no prune command means no run')
+
+            refusal = error_of(lambda: admit_once(
+                pol(slots=10, per_owner=10, disk_floor_gb=20, prune_command=''), path,
+                session='ses_disk', measure=lambda p: 5.0, run_shell=never, out=buffer))
+            expect('orchestrator refuses a floor with no prune command',
+                   (refusal, 'no prune command configured' in buffer.getvalue(),
+                    orchestrator.load_state(path)['rows']),
+                   ('disk below floor', True, []))
+
+            key = 'sk-dummy-secret'
+            cache = os.path.join(work, 'credit-cache')
+            sessions = os.path.join(cache, 'agent_workflow', 'opencode', 'sessions')
+            os.makedirs(sessions)
+            with open(os.path.join(sessions, 'one.json'), 'w', encoding='utf-8') as f:
+                json.dump({'summary': 'cost 0.10\n\nOutcome: done\n'}, f)
+            with open(os.path.join(sessions, 'two.json'), 'w', encoding='utf-8') as f:
+                json.dump({'summary': 'cost 0.25\n'}, f)
+            expect('orchestrator measured cost',
+                   orchestrator.measured_cost(env={'XDG_CACHE_HOME': cache}), 0.35)
+
+            class Response:
+                def __init__(self, payload):
+                    self.payload = payload
+
+                def read(self):
+                    return json.dumps(self.payload).encode('utf-8')
+
+                def close(self):
+                    pass
+
+            def opener_for(payloads, failing=()):
+                def opener(req, timeout=None):
+                    if req.full_url in failing:
+                        raise OSError('unreachable')
+                    return Response(payloads[req.full_url])
+                return opener
+
+            credits = {orchestrator.CREDITS_URL: {'data': {'total_credits': 10,
+                                                           'total_usage': 4}},
+                       orchestrator.KEY_URL: {'data': {'limit_remaining': 5}}}
+            value, _cost = orchestrator.credit_state(
+                env={'OPENROUTER_API_KEY': key, 'XDG_CACHE_HOME': cache},
+                opener=opener_for(credits), out=io.StringIO())
+            expect('orchestrator credit takes the smallest answer', value, 5.0)
+            value, _cost = orchestrator.credit_state(
+                env={'OPENROUTER_API_KEY': key, 'XDG_CACHE_HOME': cache},
+                opener=opener_for(credits, failing=(orchestrator.CREDITS_URL,)),
+                out=io.StringIO())
+            expect('orchestrator credit ignores a failed endpoint', value, 5.0)
+            keyless = {orchestrator.CREDITS_URL: {'data': {'total_credits': 10,
+                                                           'total_usage': 4}},
+                       orchestrator.KEY_URL: {'data': {'limit': 10, 'usage': 4}}}
+            value, _cost = orchestrator.credit_state(
+                env={'OPENROUTER_API_KEY': key, 'XDG_CACHE_HOME': cache},
+                opener=opener_for(keyless), out=io.StringIO())
+            expect('orchestrator credit reads limit and usage', value, 6.0)
+            null_limit = {orchestrator.CREDITS_URL: {'data': {'total_credits': 10,
+                                                              'total_usage': 4}},
+                          orchestrator.KEY_URL: {'data': {'limit': None, 'usage': 4}}}
+            value, _cost = orchestrator.credit_state(
+                env={'OPENROUTER_API_KEY': key, 'XDG_CACHE_HOME': cache},
+                opener=opener_for(null_limit), out=io.StringIO())
+            expect('orchestrator credit ignores a null limit', value, 6.0)
+            buffer = io.StringIO()
+            value, cost = orchestrator.credit_state(
+                env={'OPENROUTER_API_KEY': key, 'XDG_CACHE_HOME': cache},
+                opener=opener_for({}, failing=(orchestrator.CREDITS_URL,
+                                                orchestrator.KEY_URL)), out=buffer)
+            expect('orchestrator credit unread',
+                   (value, cost, 'orchestrator: credit unread\n' in buffer.getvalue(),
+                    'orchestrator: measured cost 0.35 USD' in buffer.getvalue(),
+                    key not in buffer.getvalue()), (None, 0.35, True, True, True))
+
+            os.environ['OPENROUTER_API_KEY'] = key
+            path = use('reserve', slots=10, per_owner=10, reserve=1.0)
+            real_credit = orchestrator.credit_state
+            try:
+                orchestrator.credit_state = lambda *a, **k: (0.5, 0.0)
+                before = len(ids.read_rows(ledger))
+                code, refusal, recorded, out, err = recorded_start('do the thing')
+            finally:
+                orchestrator.credit_state = real_credit
+            state = orchestrator.load_state(path)
+            expect('orchestrator refuses under the reserve',
+                   (code, refusal, recorded, len(ids.read_rows(ledger)) - before,
+                    len(state['queue']), key in out + err),
+                   (None, 'remaining credit 0.50 USD is under reserve 1.00 USD', [], 0, 0,
+                    False))
+
+            path = use('unread', slots=10, per_owner=10)
+            buffer = io.StringIO()
+            try:
+                orchestrator.credit_state = lambda *a, **k: real_credit(
+                    env={'OPENROUTER_API_KEY': key, 'XDG_CACHE_HOME': cache},
+                    opener=opener_for({}, failing=(orchestrator.CREDITS_URL,
+                                                    orchestrator.KEY_URL)), out=buffer)
+                code, refusal, recorded, out, err = recorded_start('do the thing')
+            finally:
+                orchestrator.credit_state = real_credit
+                os.environ.pop('OPENROUTER_API_KEY', None)
+            expect('orchestrator proceeds on an unread credit',
+                   (refusal, len(recorded),
+                    'orchestrator: credit unread\n' in buffer.getvalue()),
+                   (None, 1, True))
+
+            path = use('stale', slots=1, per_owner=10)
+            dead = subprocess.Popen(['true'])
+            dead.wait()
+            orchestrator.save_state(path, {'rows': [row(dead.pid, 'ses_dead')],
+                                           'queue': [], 'last_prune': None})
+            buffer = io.StringIO()
+            decision = admit_once(pol(slots=1, per_owner=10), path, session='ses_live',
+                                  measure=lambda p: 1000.0, out=buffer)
+            state = orchestrator.load_state(path)
+            expect('orchestrator reclaims a stale row',
+                   (decision, f'orchestrator: reclaimed stale row ses_dead '
+                              f'(pid {dead.pid} gone)\n' in buffer.getvalue(),
+                    [r['session'] for r in state['rows']]),
+                   ({'admitted': True}, True, ['ses_live']))
+
+            path = use('status', slots=7, per_owner=2, floor=3)
+            orchestrator.save_state(path, {
+                'rows': [row(os.getpid(), 'ses_s', 'alice', 'lane-a')],
+                'queue': [{'requested': '2026-01-01T00:00:00Z', 'owner': 'bob',
+                           'lane': 'lane-b',
+                           'args': request('ses_q', worktree='/w/b')}],
+                'last_prune': None})
+            out = io.StringIO()
+            try:
+                orchestrator.credit_state = lambda *a, **k: (None, 0.0)
+                with contextlib.redirect_stdout(out):
+                    code = run_status(None)
+            finally:
+                orchestrator.credit_state = real_credit
+            lines = out.getvalue().split('\n')
+            policy_source = os.environ['AGENT_WORKFLOW_ORCHESTRATOR']
+            expect('orchestrator status',
+                   (code, 'slots 1/7' in lines,
+                    any(line.startswith('row ses_s owner=alice lane=lane-a ') for line in lines),
+                    'queue 1' in lines,
+                    any(line.startswith('queued 1 owner=bob lane=lane-b worktree=/w/b '
+                                        'requested=2026-01-01T00:00:00Z')
+                        for line in lines),
+                    f'policy {policy_source} slots=7 per_owner=2 disk_floor_gb=3 '
+                    'reserve_usd=1.0 prune_command="" order=oldest-waiting-first' in lines,
+                    'budget credit unread (measured cost 0.00 USD)' in lines),
+                   (0, True, True, True, True, True, True))
+            out = io.StringIO()
+            try:
+                orchestrator.credit_state = lambda *a, **k: (3.5, 0.0)
+                with contextlib.redirect_stdout(out):
+                    run_status(None)
+            finally:
+                orchestrator.credit_state = real_credit
+            expect('orchestrator status budget',
+                   'budget 3.50 USD reserve=1.00 USD' in out.getvalue().split('\n'), True)
+
+            use('drain-empty', slots=10, per_owner=10)
+            code, refusal, recorded, out, err = called(lambda: run_drain(None))
+            expect('orchestrator drain on an empty queue',
+                   (code, refusal, out), (0, None, 'orchestrator: queue empty\n'))
+
+            path = use('drain-start', slots=10, per_owner=10)
+            tree = os.path.join(work, 'worktree')
+            os.makedirs(tree, exist_ok=True)
+            brief = os.path.join(work, 'brief.md')
+            with open(brief, 'w', encoding='utf-8') as f:
+                f.write('do the thing')
+            queued = 'ses_' + '7' * 26
+            orchestrator.save_state(path, {
+                'rows': [],
+                'queue': [{'requested': '2026-01-01T00:00:00Z', 'owner': 'none',
+                           'lane': 'lane',
+                           'args': request(queued, worktree=tree, brief=brief)}],
+                'last_prune': None})
+            code, refusal, recorded, out, err = called(lambda: run_drain(None))
+            state = orchestrator.load_state(path)
+            session_at = recorded[0].index('--session') if recorded else -1
+            expect('orchestrator drain starts the oldest request',
+                   (refusal, len(state['queue']), state['rows'],
+                    recorded[0][session_at + 1] if session_at >= 0 else None),
+                   (None, 0, [], queued))
+
+            path = use('drain-blocked', slots=1, per_owner=10)
+            orchestrator.save_state(path, {
+                'rows': [row(os.getpid(), 'ses_seed')],
+                'queue': [{'requested': '2026-01-01T00:00:00Z', 'owner': 'none',
+                           'lane': 'lane',
+                           'args': request('ses_' + '8' * 26, worktree=work,
+                                           brief=brief)}],
+                'last_prune': None})
+            code, refusal, recorded, out, err = called(lambda: run_drain(None))
+            expect('orchestrator drain leaves a blocked queue',
+                   (code, refusal, out, len(orchestrator.load_state(path)['queue'])),
+                   (0, None, 'orchestrator: queued 1 (slots full 1/1)\n', 1))
+
+            os.environ['OPENCODE_JUNIOR_LAUNCHED'] = '1'
+            expect('orchestrator refuses a marked start',
+                   failure_of(lambda: parse(['start', '/w', 'b', '--parent', 'none'])),
+                   'start is refused inside a lane session: a session the launcher started '
+                   'cannot start another')
+            os.environ.pop('OPENCODE_JUNIOR_LAUNCHED', None)
+            os.environ['OPENCODE_SESSION_ID'] = 'ses_' + '9' * 26
+            expect('orchestrator refuses a start in a session by its handle',
+                   failure_of(lambda: parse(['start', '/w', 'b', '--parent', 'none'])),
+                   'start is refused inside a lane session: a session the launcher started '
+                   'cannot start another')
+            expect('orchestrator refuses a detach in a session by its handle',
+                   (failure_of(lambda: parse(['start', '/w', 'b', '--parent', 'none', '--detach',
+                                              '--pull-request', 'o/r#1'])) or '').startswith(
+                       '--detach is refused inside a lane session:'), True)
+            os.environ.pop('OPENCODE_SESSION_ID', None)
+            expect('orchestrator parse accepts drain and status',
+                   (parse(['drain'])[0], parse(['status'])[0]), ('drain', 'status'))
+            expect('orchestrator parse refuses drain arguments',
+                   failure_of(lambda: parse(['drain', 'x'])), 'drain takes no arguments')
+            expect('orchestrator parse refuses status arguments',
+                   failure_of(lambda: parse(['status', '--timeout', '5'])),
+                   'bad option --timeout')
+            before = len(ids.read_rows(ledger))
+            os.environ['OPENCODE_JUNIOR_LAUNCHED'] = '1'
+            out, err = io.StringIO(), io.StringIO()
+            try:
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = main(['opencode_junior', 'start', tree, brief, '--parent', 'none'])
+            finally:
+                os.environ.pop('OPENCODE_JUNIOR_LAUNCHED', None)
+            expect('orchestrator a marked start mints nothing and starts nothing',
+                   (code, 'opencode_junior: start is refused inside a lane session' in
+                    err.getvalue(), len(ids.read_rows(ledger)) - before), (1, True, 0))
+    finally:
+        globals()['load_orchestrator'] = real_loader
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
 def selftest_reap(expect):
     """`reap_orphans` in process, and a run whose command leaves an orphan that exits at once: on
     Linux the orphan is reaped while the run lasts and opencode's exit code is never taken."""
@@ -2039,20 +2755,34 @@ def selftest_reap(expect):
 
 
 def selftest():
-    """The self-test, with the agent ledger in a scratch directory."""
-    previous = os.environ.get('AGENT_WORKFLOW_LEDGER')
-    previous_launched = os.environ.pop('OPENCODE_JUNIOR_LAUNCHED', None)
+    """The self-test, with the agent ledger, the orchestrator state and policy, the config and the
+    cache in a scratch directory."""
+    names = ('AGENT_WORKFLOW_LEDGER', 'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
+             'XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
+             'AGENT_WORKFLOW_ORCHESTRATOR', 'OPENROUTER_API_KEY')
+    saved = {name: os.environ.get(name) for name in names}
     with tempfile.TemporaryDirectory() as home:
+        policy = os.path.join(home, 'orchestrator.toml')
+        with open(policy, 'w', encoding='utf-8') as f:
+            f.write('[host]\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n'
+                    'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
+                    '[queue]\norder = "oldest-waiting-first"\n')
         os.environ['AGENT_WORKFLOW_LEDGER'] = os.path.join(home, 'agents.jsonl')
+        os.environ.pop('OPENCODE_JUNIOR_LAUNCHED', None)
+        os.environ.pop('OPENCODE_SESSION_ID', None)
+        os.environ['XDG_STATE_HOME'] = os.path.join(home, 'state')
+        os.environ['XDG_CONFIG_HOME'] = os.path.join(home, 'config')
+        os.environ['XDG_CACHE_HOME'] = os.path.join(home, 'cache')
+        os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
+        os.environ.pop('OPENROUTER_API_KEY', None)
         try:
             return selftest_cases()
         finally:
-            if previous is None:
-                del os.environ['AGENT_WORKFLOW_LEDGER']
-            else:
-                os.environ['AGENT_WORKFLOW_LEDGER'] = previous
-            if previous_launched is not None:
-                os.environ['OPENCODE_JUNIOR_LAUNCHED'] = previous_launched
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
 
 
 def selftest_cases():
@@ -2695,6 +3425,7 @@ def selftest_cases():
     selftest_tree(expect)
     selftest_detach(expect)
     selftest_reap(expect)
+    selftest_orchestrator(expect)
     expect('env PWD', opencode_env('/some/dir')['PWD'], '/some/dir')
     expect('env PWD absolute', os.path.isabs(opencode_env('rel')['PWD']), True)
     expect('env marks a launched session',
