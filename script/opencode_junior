@@ -131,7 +131,10 @@ life, as FreeBSD's `pidfile(3)` does, and writes its own output to `<session>.la
 can be taken means the launcher is gone, whatever became of its pid. `start --detach` needs
 `--pull-request <owner>/<repo>#<N>`. `continue --detach` needs a session that a detached `start`
 made and whose launcher is gone; a `--model` it is given is recorded, and without one it keeps the
-session's model.
+session's model. A session the launcher started carries `OPENCODE_JUNIOR_LAUNCHED=1` in its
+environment, and its shells inherit it; `start` and `continue` refuse `--detach` there, because
+the detached launcher dies with the tool call's process namespace: launch the child from the
+session that started this one.
 
 Every run holds that lock, detached or not: a foreground `start` or `continue` takes
 `<session>.lock` before opencode starts and lets it go when opencode ends, and refuses with
@@ -220,8 +223,8 @@ SIGTERM and an orphaned job) that must leave no grandchild alive (the SIGTERM ru
 lock while it runs and lets it go when it ends), a foreground start and a foreground continue
 refused while another run holds the session's lock (one of opencode's own mixed-case ids among
 them), a foreground continue of a malformed id refused, and detached runs against `fake_opencode`
-(done, stopped, a SIGTERM, a dead launcher continued, and the refusals), and prints
-`opencode_junior selftest: <n> cases pass`. No network and no real opencode.
+(done, stopped, a SIGTERM, a dead launcher continued, the nested `--detach` refusals and the
+others), and prints `opencode_junior selftest: <n> cases pass`. No network and no real opencode.
 
 On Linux it also runs `reap_orphans` in process, where it must collect a finished child and leave a
 stand-in for opencode to report its own exit code, and runs `fake_opencode` with a command that
@@ -252,12 +255,13 @@ reports `launcher gone`, while an opencode it started may still run. A `continue
 session then starts a second opencode beside it; check `ps` for the first before continuing. A
 detached junior outlives its caller only when the caller runs without a process-namespace sandbox
 (Claude Code's Bash sandbox gives each call its own); in one, the launcher dies with the call and
-`wait` reports `launcher gone`. A `continue --detach` with `--model` records that model, and later
-detached `continue`s of the session run on it. The junior's row is minted before opencode starts, so
-a junior whose opencode fails to start, or whose detached launcher fails, keeps a row with no
-session behind it. The ledger is the machine's: a junior's senior is in it only when both run on the
-same machine. A read-only role holds no `shell`, so it cannot run a command to reach a source: its
-brief names the paths and URLs that `read`, `grep` and `webfetch` reach.
+`wait` reports `launcher gone`, so a session the launcher started refuses `--detach` (the
+`OPENCODE_JUNIOR_LAUNCHED` marker). A `continue --detach` with `--model` records that model, and
+later detached `continue`s of the session run on it. The junior's row is minted before opencode
+starts, so a junior whose opencode fails to start, or whose detached launcher fails, keeps a row
+with no session behind it. The ledger is the machine's: a junior's senior is in it only when both
+run on the same machine. A read-only role holds no `shell`, so it cannot run a command to reach a
+source: its brief names the paths and URLs that `read`, `grep` and `webfetch` reach.
 """
 
 import contextlib
@@ -757,6 +761,7 @@ def find_binary():
 def opencode_env(worktree):
     env = dict(os.environ)
     env['OPENCODE_CONFIG_DIR'] = CONFIG_DIR
+    env['OPENCODE_JUNIOR_LAUNCHED'] = '1'
     env['PWD'] = os.path.abspath(worktree)
     return env
 
@@ -1553,6 +1558,9 @@ def parse(argv):
     if ns.pull_request is not None:
         if not re.fullmatch(PULL_REQUEST_FORM, ns.pull_request):
             raise Failure(f'bad --pull-request {ns.pull_request!r}')
+    if ns.detach and 'OPENCODE_JUNIOR_LAUNCHED' in os.environ:
+        raise Failure('--detach is refused inside a lane session: the detached launcher dies with '
+                      'this tool call; launch the child from the session that started this one')
     if command == 'start' and ns.detach and ns.pull_request is None:
         raise Failure('--detach needs --pull-request')
     if ns.pull_request is not None and not ns.detach:
@@ -1779,7 +1787,8 @@ def selftest_detach(expect):
             with open(message, 'w') as f:
                 f.write('go on')
             env = {key: value for key, value in os.environ.items()
-                   if not key.startswith('FAKE_OPENCODE_') and not key.startswith('GIT_')}
+                   if not key.startswith('FAKE_OPENCODE_') and not key.startswith('GIT_')
+                   and key != 'OPENCODE_JUNIOR_LAUNCHED'}
             env['OPENCODE_BIN'] = fake
             env['XDG_CACHE_HOME'] = tmp
             env['GIT_CEILING_DIRECTORIES'] = os.path.dirname(os.path.realpath(tmp))
@@ -1903,6 +1912,24 @@ def selftest_detach(expect):
                         '--session', 'ses_' + 'e' * 26)
                 expect('detach 14', (r.returncode, r.stderr.startswith(
                     'opencode_junior: no opencode agent for session ses_' + 'e' * 26)), (1, True))
+
+                rows_before = len(ids.read_rows(ledger))
+                r = run('start', tmp, brief, '--detach', '--pull-request', 'o/r#5',
+                        '--parent', agent_s, OPENCODE_JUNIOR_LAUNCHED='1',
+                        FAKE_OPENCODE_SAY='Outcome: done')
+                expect('detach 15', (r.returncode, r.stderr.startswith(
+                    'opencode_junior: --detach is refused inside a lane session: the detached '
+                    'launcher dies with this tool call; launch the child from the session that '
+                    'started this one'),
+                    len(ids.read_rows(ledger)) - rows_before), (1, True, 0))
+
+                state_s = read_state(session_path(S, '.json'))
+                r = run('continue', tmp, S, message, '--detach', OPENCODE_JUNIOR_LAUNCHED='1',
+                        FAKE_OPENCODE_EXPORT='1', FAKE_OPENCODE_SAY='Outcome: done')
+                after_s = read_state(session_path(S, '.json'))
+                expect('detach 16', (r.returncode, r.stderr.startswith(
+                    'opencode_junior: --detach is refused inside a lane session:'),
+                    after_s['runs']), (1, True, state_s['runs']))
             finally:
                 for session in (S, T, U):
                     state = read_state(session_path(session, '.json'))
@@ -2014,6 +2041,7 @@ def selftest_reap(expect):
 def selftest():
     """The self-test, with the agent ledger in a scratch directory."""
     previous = os.environ.get('AGENT_WORKFLOW_LEDGER')
+    previous_launched = os.environ.pop('OPENCODE_JUNIOR_LAUNCHED', None)
     with tempfile.TemporaryDirectory() as home:
         os.environ['AGENT_WORKFLOW_LEDGER'] = os.path.join(home, 'agents.jsonl')
         try:
@@ -2023,6 +2051,8 @@ def selftest():
                 del os.environ['AGENT_WORKFLOW_LEDGER']
             else:
                 os.environ['AGENT_WORKFLOW_LEDGER'] = previous
+            if previous_launched is not None:
+                os.environ['OPENCODE_JUNIOR_LAUNCHED'] = previous_launched
 
 
 def selftest_cases():
@@ -2667,6 +2697,8 @@ def selftest_cases():
     selftest_reap(expect)
     expect('env PWD', opencode_env('/some/dir')['PWD'], '/some/dir')
     expect('env PWD absolute', os.path.isabs(opencode_env('rel')['PWD']), True)
+    expect('env marks a launched session',
+           opencode_env('/some/dir').get('OPENCODE_JUNIOR_LAUNCHED'), '1')
 
     if failures:
         for f in failures:
