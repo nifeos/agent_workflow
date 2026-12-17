@@ -711,7 +711,7 @@ def selftest():
         ('an older line, with no senior', OLDER, 0),
         ('a recorded opencode junior model',
          ex.replace('junior_models=none',
-                    'junior_models=opencode:openrouter/deepseek/deepseek-v4.1-flash-1214'), 0),
+                    'junior_models=opencode:openrouter/deepseek/deepseek-v4.1-flash-1017'), 0),
         ('a recorded claude-code junior model',
          ex.replace('junior_models=none', 'junior_models=claude-code:sonnet'), 0),
         ('an unknown junior model', ex.replace('junior_models=none', 'junior_models=unknown'), 0),
@@ -750,12 +750,12 @@ def selftest():
     # ---- the three model cases: recorded, absent, and against the routing table ---------------
     records = {
         JUNIOR: {'harness': 'opencode',
-                 'model': 'openrouter/deepseek/deepseek-v4.1-flash-1214'},
+                 'model': 'openrouter/deepseek/deepseek-v4.1-flash-1017'},
         OTHER_JUNIOR: {'harness': 'claude-code', 'model': 'sonnet'},
     }
     expect('junior_model_values: a recorded opencode model',
            junior_model_values([JUNIOR], records),
-           ['opencode:openrouter/deepseek/deepseek-v4.1-flash-1214'])
+           ['opencode:openrouter/deepseek/deepseek-v4.1-flash-1017'])
     expect('junior_model_values: an absent junior says unknown',
            junior_model_values(['0190abcd-0000-7000-8000-0000000000ff'], records), ['unknown'])
     expect('junior_model_values: a model contradicting the routing table wins',
@@ -765,7 +765,7 @@ def selftest():
            ['unknown'])
     expect('junior_model_values: a repeated junior counts once',
            junior_model_values([JUNIOR, JUNIOR], records),
-           ['opencode:openrouter/deepseek/deepseek-v4.1-flash-1214'])
+           ['opencode:openrouter/deepseek/deepseek-v4.1-flash-1017'])
 
     spec = '## Specification\n\n'
     of_cases = [
@@ -922,7 +922,7 @@ def selftest():
         ledger = os.path.join(tmp, 'agents.jsonl')
         rows = [
             {'row': 'launch', 'agent': JUNIOR, 'parent': SENIOR, 'harness': 'opencode',
-             'handle': 'ses_a', 'model': 'openrouter/deepseek/deepseek-v4.1-flash-1214',
+             'handle': 'ses_a', 'model': 'openrouter/deepseek/deepseek-v4.1-flash-1017',
              'agent_type': 'junior-engineer', 'host': 'h', 'start': '2026-12-16T00:00:00Z',
              'tool_use_id': None},
             {'row': 'launch', 'agent': OTHER_JUNIOR, 'parent': SENIOR, 'harness': 'claude-code',
@@ -939,7 +939,7 @@ def selftest():
                            '--ledger', ledger])
         expect('record reads each junior model from the ledger', (code, out.getvalue()),
                (0, 'Lane measures: junior_stops=none junior_models='
-                   'opencode:openrouter/deepseek/deepseek-v4.1-flash-1214,claude-code:sonnet '
+                   'opencode:openrouter/deepseek/deepseek-v4.1-flash-1017,claude-code:sonnet '
                    'plan_findings=- plan_real=- code_findings=- code_real=- senior=' + SENIOR
                    + '\n'))
         out = io.StringIO()

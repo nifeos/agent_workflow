@@ -40,7 +40,7 @@ worktree and a branch. Carry out that specification exactly, there, and report.
 - Make no claim of your own; you work inside the senior engineer's. The one exception is a
   mechanical brief that opens new work, such as a pin bump: claim exactly as that brief says, with
   `NIFE_CLAIM_MODEL` set to the name and address of the trailer your brief or your launcher gives
-  you (e.g. `'DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>'`), which `script/claim` requires of an
+  you (e.g. `'DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>'`), which `script/claim` requires of an
   agent.
 - Work only in the named worktree, with absolute paths. Check `git branch --show-current` first.
 - Make the changes the specification names, and only those, with every name as it gives it.

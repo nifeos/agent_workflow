@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""Hold one repository's single-threaded lease.
+
+    lease.py status <owner>/<repo>
+    lease.py acquire <owner>/<repo> --owner <owner string> [--minutes N]
+    lease.py heartbeat <owner>/<repo> --owner <owner string>
+    lease.py release <owner>/<repo> --owner <owner string>
+    lease.py --selftest
+
+The repo owner is the single-threaded leader of one repository. This script is the mechanism that
+keeps one owner at a time: one open issue in nifeos/agent_workflow labeled `repo-owners` holds one
+row per repository, and a row whose heartbeat is inside the lease minutes is live.
+
+    | repository | owner | since (UTC) | heartbeat (UTC) |
+
+`acquire` refuses a live row held by another owner, takes a stale row over, and gives the same
+owner a heartbeat. `heartbeat` refreshes the row and refuses when the row is not yours. `release`
+removes it. `status` prints it or `free`.
+
+The lease is a row, not a process. A lead that dies leaves a row that goes stale after the lease
+minutes, and the next owner takes it over with a recorded reason. The table survives a worktree,
+a machine and a session.
+
+Exit 0 on success, 1 when a live lease is held by another owner or the call fails, 2 on bad usage.
+`--selftest` runs the parser and the decisions over fixed tables with no network call.
+"""
+
+import argparse
+import datetime
+import json
+import re
+import subprocess
+import sys
+
+REPO = 'nifeos/agent_workflow'
+LABEL = 'repo-owners'
+TITLE = 'Repo owners'
+HEADER = '| repository | owner | since (UTC) | heartbeat (UTC) |'
+RULE = '|---|---|---|---|'
+TTL_MINUTES = 24 * 60
+ROW = re.compile(r'^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*$')
+
+
+class Failure(Exception):
+    pass
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%MZ')
+
+
+def parse_ts(text):
+    return datetime.datetime.strptime(text, '%Y-%m-%dT%H:%MZ').replace(
+        tzinfo=datetime.timezone.utc)
+
+
+def minutes_between(start, end):
+    return (parse_ts(end) - parse_ts(start)).total_seconds() / 60
+
+
+def parse_table(body):
+    """The rows of the first table whose header is the lease header."""
+    lines = body.split('\n')
+    rows = {}
+    start = None
+    for i, line in enumerate(lines):
+        if line.strip() == HEADER:
+            start = i
+            break
+    if start is None:
+        return rows
+    for line in lines[start + 1:]:
+        if not line.lstrip().startswith('|'):
+            break
+        m = ROW.match(line)
+        if not m:
+            continue
+        cells = [c.strip() for c in m.groups()]
+        if cells[0] == '' or set(cells[0]) <= set('-: '):
+            continue
+        rows[cells[0]] = {'owner': cells[1], 'since': cells[2], 'heartbeat': cells[3]}
+    return rows
+
+
+def render(rows):
+    out = [HEADER, RULE]
+    for repo in sorted(rows):
+        row = rows[repo]
+        out.append(f"| {repo} | {row['owner']} | {row['since']} | {row['heartbeat']} |")
+    return '\n'.join(out)
+
+
+def replace_table(body, rows):
+    """The body with its lease table replaced, or the table appended when it has none."""
+    lines = body.split('\n')
+    start = None
+    for i, line in enumerate(lines):
+        if line.strip() == HEADER:
+            start = i
+            break
+    if start is None:
+        text = body.rstrip('\n')
+        return (text + '\n\n' if text else '') + render(rows) + '\n'
+    end = start + 1
+    while end < len(lines) and lines[end].lstrip().startswith('|'):
+        end += 1
+    return '\n'.join(lines[:start] + render(rows).split('\n') + lines[end:])
+
+
+def live(row, at, ttl):
+    try:
+        age = minutes_between(row['heartbeat'], at)
+    except (TypeError, ValueError):
+        return False
+    return 0 <= age < ttl
+
+
+def decide(rows, repo, owner, at, ttl):
+    """(new rows, message); rows is None when the lease stays with another live owner."""
+    row = rows.get(repo)
+    if row is None:
+        rows[repo] = {'owner': owner, 'since': at, 'heartbeat': at}
+        return rows, f'acquire {repo}: free, held by {owner}'
+    if row['owner'] == owner:
+        rows[repo] = dict(row, heartbeat=at)
+        return rows, f'acquire {repo}: heartbeat by {owner}'
+    if live(row, at, ttl):
+        return None, (f'acquire {repo}: refused, held by {row["owner"]} with heartbeat '
+                      f'{row["heartbeat"]} (live for {ttl} minutes)')
+    rows[repo] = {'owner': owner, 'since': at, 'heartbeat': at}
+    return rows, (f'acquire {repo}: took over from {row["owner"]}, whose heartbeat was '
+                  f'{row["heartbeat"]}')
+
+
+def gh(*args, input_text=None):
+    run = subprocess.run(['gh', *args], input=input_text, capture_output=True, text=True)
+    if run.returncode != 0:
+        raise Failure(run.stderr.strip() or f'gh exited {run.returncode}')
+    return run.stdout
+
+
+def find_issue(create=False):
+    out = gh('issue', 'list', '-R', REPO, '--label', LABEL, '--state', 'open',
+             '--json', 'number,body', '--limit', '10')
+    issues = json.loads(out or '[]')
+    if len(issues) > 1:
+        raise Failure(f'{len(issues)} open issues are labeled {LABEL}; keep one')
+    if issues:
+        return issues[0]['number'], issues[0]['body'] or ''
+    if not create:
+        raise Failure(f'no open issue in {REPO} is labeled {LABEL}; run acquire --init')
+    try:
+        gh('label', 'create', LABEL, '-R', REPO, '--color', 'fbca04',
+           '--description', 'One row per repository and its single-threaded owner.')
+    except Failure:
+        pass
+    url = gh('issue', 'create', '-R', REPO, '--title', TITLE, '--label', LABEL,
+             '--body', render({})).strip()
+    number = url.rstrip('/').rsplit('/', 1)[-1]
+    if not number.isdigit():
+        raise Failure(f'could not read the new issue number from {url!r}')
+    return int(number), render({})
+
+
+def write_issue(number, body):
+    gh('issue', 'edit', str(number), '-R', REPO, '--body-file', '-', input_text=body)
+
+
+def main(argv):
+    if '--selftest' in argv:
+        return selftest()
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument('command', choices=('status', 'acquire', 'heartbeat', 'release'))
+    parser.add_argument('repo')
+    parser.add_argument('--owner')
+    parser.add_argument('--minutes', type=int, default=TTL_MINUTES)
+    parser.add_argument('--init', action='store_true')
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit:
+        print(__doc__.split('\n\n')[1], file=sys.stderr)
+        return 2
+    try:
+        number, body = find_issue(create=args.command == 'acquire' or args.init)
+        rows = parse_table(body)
+        at = now()
+        if args.command == 'status':
+            row = rows.get(args.repo)
+            if row is None:
+                print(f'{args.repo}: free')
+            else:
+                state = 'live' if live(row, at, args.minutes) else 'stale'
+                print(f'{args.repo}: {row["owner"]} since {row["since"]}, heartbeat '
+                      f'{row["heartbeat"]}, {state}')
+            return 0
+        if not args.owner:
+            print(f'{args.command} needs --owner', file=sys.stderr)
+            return 2
+        if args.command == 'acquire':
+            new_rows, message = decide(rows, args.repo, args.owner, at, args.minutes)
+            if new_rows is None:
+                print(message, file=sys.stderr)
+                return 1
+            write_issue(number, replace_table(body, new_rows))
+            print(message)
+            return 0
+        row = rows.get(args.repo)
+        if row is None or row['owner'] != args.owner:
+            held = 'free' if row is None else row['owner']
+            print(f'{args.command} {args.repo}: refused, the lease names {held}', file=sys.stderr)
+            return 1
+        if args.command == 'heartbeat':
+            rows[args.repo] = dict(row, heartbeat=at)
+            write_issue(number, replace_table(body, rows))
+            print(f'heartbeat {args.repo}: {args.owner} at {at}')
+            return 0
+        del rows[args.repo]
+        write_issue(number, replace_table(body, rows))
+        print(f'release {args.repo}: {args.owner} released at {at}')
+        return 0
+    except Failure as err:
+        print(f'lease.py: {err}', file=sys.stderr)
+        return 1
+
+
+def selftest():
+    cases = []
+    body = ('# Repo owners\n\nSome prose.\n\n' + render({
+        'nifeos/nife': {'owner': 'opencode@h/ses_a', 'since': '2026-12-17T00:00Z',
+                        'heartbeat': '2026-12-17T01:00Z'},
+    }) + '\n\nMore prose.\n')
+    rows = parse_table(body)
+    cases.append(('parse row', rows['nifeos/nife']['owner'], 'opencode@h/ses_a'))
+    cases.append(('replace keeps prose',
+                  replace_table(body, rows).startswith('# Repo owners\n\nSome prose.'),
+                  True))
+    cases.append(('replace round trip', replace_table(body, rows), body))
+    fresh, message = decide({}, 'o/r', 'me', '2026-12-17T02:00Z', 60)
+    cases.append(('free acquire', (message.startswith('acquire o/r: free'),
+                                   fresh['o/r']['owner']), (True, 'me')))
+    same, message = decide(rows, 'nifeos/nife', 'opencode@h/ses_a', '2026-12-17T02:00Z', 60)
+    cases.append(('same owner heartbeat', message.endswith('heartbeat by opencode@h/ses_a'), True))
+    refused, message = decide(rows, 'nifeos/nife', 'other', '2026-12-17T02:00Z', 60)
+    cases.append(('live other refuses', (refused is None, 'refused' in message), (True, True)))
+    stale, message = decide(rows, 'nifeos/nife', 'other', '2026-12-17T03:00Z', 60)
+    cases.append(('stale take over', 'took over' in message, True))
+    cases.append(('live at one minute',
+                  live({'heartbeat': '2026-12-17T01:00Z'}, '2026-12-17T01:59Z', 60), True))
+    cases.append(('stale at sixty',
+                  live({'heartbeat': '2026-12-17T01:00Z'}, '2026-12-17T02:00Z', 60), False))
+    bad = 0
+    for label, got, want in cases:
+        if got != want:
+            print(f'lease.py selftest: {label}: {got!r}, want {want!r}', file=sys.stderr)
+            bad += 1
+    if bad:
+        return 1
+    print(f'lease.py selftest: {len(cases)} cases pass')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
