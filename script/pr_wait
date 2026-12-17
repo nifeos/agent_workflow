@@ -283,6 +283,7 @@ def selftest():
         ('stale draft refusal on a ready pull request', 'draft_refusal_on_ready_pull_request.json',
          None),
         ('checks past the first page', 'checks_past_first_page_1.json', None),
+        ('stale failure then a queued rerun', 'stale_failure_then_queued_rerun.json', None),
     ]
     for label, name, want in fixture_cases:
         pages = {None: name}
