@@ -34,10 +34,70 @@ import sys
 
 REPO = 'nifeos/agent_workflow'
 LABEL = 'repo-owners'
-TITLE = 'Repo owners'
+TITLE = 'Repo owners: the single-threaded lease for each repository'
 HEADER = '| repository | owner | since (UTC) | heartbeat (UTC) |'
 RULE = '|---|---|---|---|'
 TTL_MINUTES = 24 * 60
+PREAMBLE = """# Repo owners
+
+One repository, one single-threaded owner. This is the lease table the repo-owner role takes before
+it works: one row per repository, and the row is live while its heartbeat is inside the lease window
+(24 hours unless the caller sets a shorter one).
+
+{table}
+
+## What a row means
+
+- `repository` is the GitHub `owner/name`.
+- `owner` is the seat's string: the harness, the host and the session or agent id. It names the
+  session holding the repository, not a person.
+- `since` is when the current lease was taken. `heartbeat` is the last refresh.
+- A row whose heartbeat is older than the lease window is stale. The next owner may take it over,
+  and `lease.py` records the takeover in its output and the row. A repository with no row is free.
+- The lease is a row, not a process: a session that dies leaves a row that ages out, and the next
+  owner takes it over with a reason.
+
+## What the owner is
+
+[`agents/repo-owner.md`](https://github.com/nifeos/agent_workflow/blob/main/agents/repo-owner.md)
+is the job description. The owner is the repository's single-threaded maintainer of record: it owns
+the roadmap and the issue queue, the issue and pull request dependencies, the repository's settings
+and its own record, and it delegates execution to lanes. It does not write code and does not merge
+by hand.
+
+Each repository's standing report is its pinned `repo-ledger` issue. This table is only the seat;
+the work is in that ledger and the repository's issues.
+
+## The scripts
+
+The action scripts are in
+[`agents/repo-owner/scripts/`](https://github.com/nifeos/agent_workflow/tree/main/agents/repo-owner/scripts):
+
+- `lease.py` takes, refreshes and releases a row in this table;
+- `triage.py` lists the untriaged and claimable issues and sets `triaged` and the holds;
+- `ledger.py` renders and writes the pinned `repo-ledger`;
+- `deps.py` reads and checks the issue and pull request dependency graph;
+- `request.py` opens a cross-repository request inside nifeos or partsfoundry;
+- `outbound.py` drafts third-party correspondence for the architect's approval.
+
+The queue rules are
+[`skills/queue/SKILL.md`](https://github.com/nifeos/agent_workflow/blob/main/skills/queue/SKILL.md);
+the prose rules are
+[`skills/writing/SKILL.md`](https://github.com/nifeos/agent_workflow/blob/main/skills/writing/SKILL.md).
+
+## Taking and releasing
+
+```sh
+agents/repo-owner/scripts/lease.py status    <owner>/<repo>
+agents/repo-owner/scripts/lease.py acquire   <owner>/<repo> --owner '<owner string>'
+agents/repo-owner/scripts/lease.py heartbeat <owner>/<repo> --owner '<owner string>'
+agents/repo-owner/scripts/lease.py release   <owner>/<repo> --owner '<owner string>'
+```
+
+`acquire` refuses a live row held by another owner and takes over a stale one. `heartbeat` refuses
+a row that is not yours. `release` removes the row. The table is the only content that changes;
+this prose stays.
+"""
 ROW = re.compile(r'^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*$')
 
 
@@ -88,6 +148,11 @@ def render(rows):
         row = rows[repo]
         out.append(f"| {repo} | {row['owner']} | {row['since']} | {row['heartbeat']} |")
     return '\n'.join(out)
+
+
+def initial_body():
+    """The issue body at creation: the description, with the empty table in place."""
+    return PREAMBLE.format(table=render({}))
 
 
 def replace_table(body, rows):
@@ -155,11 +220,15 @@ def find_issue(create=False):
     except Failure:
         pass
     url = gh('issue', 'create', '-R', REPO, '--title', TITLE, '--label', LABEL,
-             '--body', render({})).strip()
+             '--body', initial_body()).strip()
     number = url.rstrip('/').rsplit('/', 1)[-1]
     if not number.isdigit():
         raise Failure(f'could not read the new issue number from {url!r}')
-    return int(number), render({})
+    try:
+        gh('issue', 'pin', number, '-R', REPO)
+    except Failure as err:
+        print(f'lease: created, not pinned: {err}', file=sys.stderr)
+    return int(number), initial_body()
 
 
 def write_issue(number, body):
@@ -248,6 +317,10 @@ def selftest():
                   live({'heartbeat': '2026-12-17T01:00Z'}, '2026-12-17T01:59Z', 60), True))
     cases.append(('stale at sixty',
                   live({'heartbeat': '2026-12-17T01:00Z'}, '2026-12-17T02:00Z', 60), False))
+    body = initial_body()
+    cases.append(('initial body carries the description', 'single-threaded' in body, True))
+    cases.append(('initial body carries the table', HEADER in body, True))
+    cases.append(('initial body carries the commands', 'lease.py acquire' in body, True))
     bad = 0
     for label, got, want in cases:
         if got != want:
