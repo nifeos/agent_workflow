@@ -10,7 +10,8 @@
 
 `triaged` means the repo owner has assessed the issue, placed it in the roadmap with a priority,
 and made it claimable. A hold label (`needs-architect`, `needs-bench`, `blocked`) keeps it out of
-the ready list. An assignee means a lane has claimed it.
+the ready list. An assignee means a lane has claimed it. `list` and `untriaged` exclude a claimed
+issue and the issue labeled `repo-ledger`.
 
 `agent-ready` is accepted during the transition and is removed when `label` runs. The claim itself
 belongs to nife's `helpers/issue_claim.py`; this script reads and labels, and does not claim.
@@ -31,6 +32,7 @@ HOLDS = ('needs-architect', 'needs-bench', 'blocked')
 CLOSED = ('wontfix', 'duplicate', 'invalid')
 READY_LABEL = 'triaged'
 READY_DESCRIPTION = 'Assessed, ordered and claimable unless a hold label says otherwise.'
+LEDGER_LABEL = 'repo-ledger'
 
 
 class Failure(Exception):
@@ -61,11 +63,13 @@ def classify(issue):
         'holds': sorted(labels & set(HOLDS)),
         'closed': bool(labels & set(CLOSED)),
         'claimed': bool(issue.get('assignees')),
+        'ledger': LEDGER_LABEL in labels,
     }
 
 
 def untriaged(items):
-    return [i for i in items if not classify(i)['triaged'] and not classify(i)['closed']]
+    return [i for i in items if not classify(i)['triaged'] and not classify(i)['closed']
+            and not classify(i)['claimed'] and not classify(i)['ledger']]
 
 
 def ready(items):
@@ -139,6 +143,10 @@ def selftest():
         {'number': 4, 'title': 'claimed', 'labels': [{'name': 'agent-ready'}],
          'assignees': [{'login': 'calef'}]},
         {'number': 5, 'title': 'closed', 'labels': [{'name': 'wontfix'}], 'assignees': []},
+        {'number': 6, 'title': 'claimed-untriaged', 'labels': [],
+         'assignees': [{'login': 'calef'}]},
+        {'number': 7, 'title': 'ledger-issue', 'labels': [{'name': 'repo-ledger'}],
+         'assignees': []},
     ]
     cases = [
         ('fresh is untriaged', [i['number'] for i in untriaged(items)], [1]),
@@ -146,6 +154,10 @@ def selftest():
         ('held is not ready', 3 in [i['number'] for i in ready(items)], False),
         ('claimed is not ready', 4 in [i['number'] for i in ready(items)], False),
         ('wontfix is not untriaged', 5 in [i['number'] for i in untriaged(items)], False),
+        ('claimed untriaged is not untriaged',
+         6 in [i['number'] for i in untriaged(items)], False),
+        ('ledger issue is not untriaged',
+         7 in [i['number'] for i in untriaged(items)], False),
         ('classify holds', classify(items[2])['holds'], ['needs-bench']),
         ('classify transition label', classify(items[3])['triaged'], True),
     ]
