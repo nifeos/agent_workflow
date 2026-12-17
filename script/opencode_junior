@@ -134,12 +134,13 @@ can be taken means the launcher is gone, whatever became of its pid. `start --de
 `--pull-request <owner>/<repo>#<N>`. `continue --detach` needs a session that a detached `start`
 made and whose launcher is gone; a `--model` it is given is recorded, and without one it keeps the
 session's model. A session the launcher started carries `OPENCODE_JUNIOR_LAUNCHED=1` in its
-environment, and its shells inherit it; every session inside opencode also has
-`OPENCODE_SESSION_ID`. `start` and `continue` refuse `--detach` there, because the detached
-launcher dies with the tool call's process namespace: launch the child from the session that
-started this one. `start` is refused there altogether: a session the launcher started cannot start
-another. The top-level launcher has neither variable and stays allowed. The refusal reads the
-session's own handle, so a tool shell that drops the marker still cannot start another session.
+environment, and its shells inherit it. `start` and `continue` refuse `--detach` there, because the
+detached launcher dies with the tool call's process namespace: launch the child from the session
+that started this one. `start` is refused there altogether: a session the launcher started cannot
+start another. A tool shell may drop the marker, so when only `OPENCODE_SESSION_ID` is left the
+launcher asks the agent ledger: every session it starts gets a launch row keyed by its handle, and
+only a handle with such a row is refused. A top-level session the harness started has no row and
+stays allowed. The rule is the ledger, not the variable.
 
 `start` is the host's one fork point and takes its limits from the orchestrator
 (`script/orchestrator.py`, imported through `load_orchestrator()`). The policy is the TOML file
@@ -284,7 +285,8 @@ session then starts a second opencode beside it; check `ps` for the first before
 detached junior outlives its caller only when the caller runs without a process-namespace sandbox
 (Claude Code's Bash sandbox gives each call its own); in one, the launcher dies with the call and
 `wait` reports `launcher gone`, so a session the launcher started refuses `--detach` and any
-`start` (the `OPENCODE_JUNIOR_LAUNCHED` marker or `OPENCODE_SESSION_ID`). Meanwhile the
+`start`: the marker is the fast path, and without it the agent ledger's row for the session's
+handle decides. A top-level session has no such row and may start one. Meanwhile the
 orchestrator's queue is machine-local and its disk prune runs a policy command, so the policy is
 part of what a machine trusts. A `continue --detach` with `--model` records that model, and
 later detached `continue`s of the session run on it. The junior's row is minted before opencode
@@ -1687,12 +1689,23 @@ USAGE = __doc__.split('\n\n')[1]
 def inside_lane_session(env=None):
     """Whether this shell belongs to a session the launcher started.
 
-    The marker `OPENCODE_JUNIOR_LAUNCHED` is written into every child's environment, but a tool
-    shell may drop it. `OPENCODE_SESSION_ID` is opencode's own handle and is present in every
-    session's shell, so either one refuses. The top-level launcher has neither.
+    `OPENCODE_JUNIOR_LAUNCHED` in the environment is the fast path: the launcher writes it into
+    every child. A tool shell may drop it, so when only `OPENCODE_SESSION_ID` remains, the agent
+    ledger decides: every session the launcher starts gets a launch row keyed by its handle. A
+    handle with no row is a session the harness started (the top-level launcher), not one of ours.
     """
     env = os.environ if env is None else env
-    return 'OPENCODE_JUNIOR_LAUNCHED' in env or 'OPENCODE_SESSION_ID' in env
+    if 'OPENCODE_JUNIOR_LAUNCHED' in env:
+        return True
+    session = env.get('OPENCODE_SESSION_ID')
+    if not session:
+        return False
+    ids = load_agent_id()
+    try:
+        record = ids.by_handle(ids.agents(ids.read_rows(ids.default_ledger())), session)
+    except OSError:
+        return False
+    return record is not None
 
 
 def parse(argv):
@@ -2628,15 +2641,21 @@ def selftest_orchestrator(expect):
                    'start is refused inside a lane session: a session the launcher started '
                    'cannot start another')
             os.environ.pop('OPENCODE_JUNIOR_LAUNCHED', None)
-            os.environ['OPENCODE_SESSION_ID'] = 'ses_' + '9' * 26
-            expect('orchestrator refuses a start in a session by its handle',
+            ours = 'ses_' + '9' * 26
+            ids.mint(ledger, None, 'opencode', handle=ours, model=FLASH, agent_type=AGENT)
+            os.environ['OPENCODE_SESSION_ID'] = ours
+            expect('orchestrator refuses a start in a launcher-started session',
                    failure_of(lambda: parse(['start', '/w', 'b', '--parent', 'none'])),
                    'start is refused inside a lane session: a session the launcher started '
                    'cannot start another')
-            expect('orchestrator refuses a detach in a session by its handle',
-                   (failure_of(lambda: parse(['start', '/w', 'b', '--parent', 'none', '--detach',
-                                              '--pull-request', 'o/r#1'])) or '').startswith(
-                       '--detach is refused inside a lane session:'), True)
+            expect('orchestrator refuses a detach in a launcher-started session',
+                   (failure_of(lambda: parse(['continue', '/w', 'ses_x', 'm', '--detach']))
+                    or '').startswith('--detach is refused inside a lane session:'), True)
+            os.environ['OPENCODE_SESSION_ID'] = 'ses_' + 'a' * 26
+            expect('orchestrator allows a start in a top-level session',
+                   parse(['start', '/w', 'b', '--parent', 'none'])[0], 'start')
+            expect('orchestrator allows a detach in a top-level session',
+                   parse(['continue', '/w', 'ses_x', 'm', '--detach'])[0], 'continue')
             os.environ.pop('OPENCODE_SESSION_ID', None)
             expect('orchestrator parse accepts drain and status',
                    (parse(['drain'])[0], parse(['status'])[0]), ('drain', 'status'))
