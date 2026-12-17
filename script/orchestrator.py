@@ -1,0 +1,532 @@
+#!/usr/bin/env python3
+"""The host's owner: admit sessions, queue requests, remediate the disk, read the credit.
+
+`script/opencode_junior` imports this module through `load_orchestrator()`; it is not a command.
+
+THE POLICY. `POLICY_ENV` (`AGENT_WORKFLOW_ORCHESTRATOR`) names an explicit TOML path. When the
+variable is unset, the policy is `$XDG_CONFIG_HOME/agent_workflow/orchestrator.toml`, with
+`~/.config` when `XDG_CONFIG_HOME` is unset or empty. A policy that is absent falls back to
+`DEFAULTS` and says so once on stderr. A found file overlays `DEFAULTS` key by key; an unknown
+section or key, or a value of the wrong type or range, is refused. The six keys are `slots`,
+`per_owner`, `disk_floor_gb`, `reserve_usd`, `prune_command` and `order`; `load_policy` adds
+`source`, the path it read or `built-in-defaults`.
+
+THE STATE. `default_state_path()` is `$XDG_STATE_HOME/agent_workflow/orchestrator.json`, else
+`~/.local/state/agent_workflow/orchestrator.json`. Every read-modify-write holds an exclusive
+`fcntl.flock` on `orchestrator.json.lock` beside it. The directory is created 0700 and the files
+0600; `save_state` writes atomically through a temporary file and `os.replace`. The state is
+`{"rows": [...], "queue": [...], "last_prune": null-or-object}`. A row is `{"session", "owner",
+"lane", "started", "heartbeat", "pid"}`; a queue entry is `{"requested", "owner", "lane", "args"}`,
+where `args` holds what a `start` needs to run again.
+
+ADMISSION AND THE QUEUE. `admit` reclaims rows whose launch pid is gone, then admits when a slot
+and the requester's `per_owner` cap allow. A full slot table or an overrun appends the request to
+the queue, oldest waiting first, and names its position; the launcher prints that line and exits 0.
+`drain` starts the oldest request when a slot frees, or reports the same refusal with the queue
+unchanged. `register_pid` and `release` set and remove a row; `continue` resumes a session and
+takes no slot.
+
+THE DISK. `disk_free_gb` measures the state file's directory. Below `disk_floor_gb`, a configured
+`prune_command` runs once and the disk is measured again. If it is now above the floor, admission
+continues. If not, the dry run is derived by deleting every whitespace-bounded `--remove` token,
+never adding `--force`, and its stdout (the held list) is printed before `Error`. With no prune
+command, the free-space line is printed before `Error`. A refused disk inserts no row and queues
+nothing; `last_prune` records `at`, `before_gb`, `after_gb` and `freed_gb`.
+
+THE CREDIT. `credit_state` reads OpenRouter's `GET /api/v1/credits` and `GET /api/v1/key` when
+`OPENROUTER_API_KEY` is set, takes the smallest numeric answer, and never prints the key. With no
+key it returns `(None, measured_cost())` silently. `measured_cost` sums the `cost <value>` lines of
+the launcher's own session state files, the smallest fallback available (`script/trial_cost` reads
+no agent ledger). A failed read prints `credit unread` and the measured cost, and never refuses.
+`start` and `drain` refuse a remaining credit under `reserve_usd`; `status` only reports it.
+
+A `bool` is not a number here. Times are UTC `%Y-%m-%dT%H:%M:%SZ`. GB is 1024 cubed bytes.
+
+Requires Python 3.11 or newer for `tomllib`.
+"""
+
+import contextlib
+import datetime
+import fcntl
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+
+import tomllib
+
+POLICY_ENV = 'AGENT_WORKFLOW_ORCHESTRATOR'
+CREDITS_URL = 'https://openrouter.ai/api/v1/credits'
+KEY_URL = 'https://openrouter.ai/api/v1/key'
+DEFAULTS = {
+    'slots': 4,
+    'per_owner': 1,
+    'disk_floor_gb': 10,
+    'reserve_usd': 1.0,
+    'prune_command': '',
+    'order': 'oldest-waiting-first',
+}
+SECTIONS = {
+    'host': ('slots', 'per_owner', 'disk_floor_gb', 'reserve_usd'),
+    'remediate': ('prune_command',),
+    'queue': ('order',),
+}
+ORDER = 'oldest-waiting-first'
+
+
+class Error(Exception):
+    """A refusal the launcher turns into its own `Failure` at the call site."""
+
+
+# ---- the policy --------------------------------------------------------------------------------
+
+def utc_now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def policy_path(env=None):
+    """The policy path the environment names, or the default path when it names none."""
+    env = os.environ if env is None else env
+    explicit = env.get(POLICY_ENV)
+    if explicit:
+        return explicit
+    base = env.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config')
+    return os.path.join(base, 'agent_workflow', 'orchestrator.toml')
+
+
+def _is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _defaults_line(values):
+    return ('orchestrator: using built-in defaults (slots={slots} per_owner={per_owner} '
+            'disk_floor_gb={disk_floor_gb} reserve_usd={reserve_usd} prune_command={prune} '
+            'order={order})').format(
+                slots=values['slots'], per_owner=values['per_owner'],
+                disk_floor_gb=values['disk_floor_gb'], reserve_usd=values['reserve_usd'],
+                prune=json.dumps(values['prune_command']), order=values['order'])
+
+
+def _check_value(path, key, value):
+    if key in ('slots', 'per_owner'):
+        if not _is_int(value) or value < 1:
+            raise Error(f'{path}: {key} must be an integer at least 1')
+    elif key in ('disk_floor_gb', 'reserve_usd'):
+        if not _is_number(value) or value < 0:
+            raise Error(f'{path}: {key} must be a number at least 0')
+    elif key == 'prune_command':
+        if not isinstance(value, str):
+            raise Error(f'{path}: prune_command must be a string')
+    elif key == 'order':
+        if value != ORDER:
+            raise Error(f'{path}: order must be {ORDER!r}')
+
+
+def _overlay(path, document, values):
+    for section, body in document.items():
+        if section not in SECTIONS:
+            raise Error(f'{path}: unknown section [{section}]')
+        if not isinstance(body, dict):
+            raise Error(f'{path}: [{section}] must be a table')
+        for key, value in body.items():
+            if key not in SECTIONS[section]:
+                raise Error(f'{path}: unknown key {key!r} in [{section}]')
+            _check_value(path, key, value)
+            values[key] = value
+
+
+def load_policy(env=None, announce=True):
+    """The flat policy: the six keys and `source`. A missing default file falls back to DEFAULTS
+    and says so on stderr; an explicit file that is missing or bad is an Error."""
+    env = os.environ if env is None else env
+    explicit = env.get(POLICY_ENV)
+    path = policy_path(env)
+    if not os.path.exists(path):
+        if explicit:
+            raise Error(f'{path}: no such policy file')
+        values = dict(DEFAULTS)
+        values['source'] = 'built-in-defaults'
+        if announce:
+            print(_defaults_line(DEFAULTS), file=sys.stderr)
+        return values
+    try:
+        with open(path, 'rb') as f:
+            document = tomllib.load(f)
+    except OSError as err:
+        raise Error(f'{path}: cannot read: {err.strerror}')
+    except (tomllib.TOMLDecodeError, ValueError) as err:
+        raise Error(f'{path}: cannot parse: {err}')
+    values = dict(DEFAULTS)
+    _overlay(path, document, values)
+    values['source'] = path
+    return values
+
+
+# ---- the state ---------------------------------------------------------------------------------
+
+def default_state_path(env=None):
+    env = os.environ if env is None else env
+    base = env.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state')
+    return os.path.join(base, 'agent_workflow', 'orchestrator.json')
+
+
+def empty_state():
+    return {'rows': [], 'queue': [], 'last_prune': None}
+
+
+def _directory(path):
+    return os.path.dirname(os.path.abspath(path))
+
+
+def _lock_path(path):
+    return os.path.join(_directory(path), os.path.basename(path) + '.lock')
+
+
+@contextlib.contextmanager
+def locked(path):
+    """Hold the state's exclusive lock for a read-modify-write."""
+    os.makedirs(_directory(path), mode=0o700, exist_ok=True)
+    fd = os.open(_lock_path(path), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
+def load_state(path):
+    """The state at `path`; an absent file is an empty state, a corrupt one is an Error."""
+    try:
+        with open(path, encoding='utf-8') as f:
+            state = json.load(f)
+    except FileNotFoundError:
+        return empty_state()
+    except OSError as err:
+        raise Error(f'{path}: cannot read: {err.strerror}')
+    except ValueError as err:
+        raise Error(f'{path}: not JSON: {err}')
+    if not isinstance(state, dict):
+        raise Error(f'{path}: the state is not an object')
+    state.setdefault('rows', [])
+    state.setdefault('queue', [])
+    state.setdefault('last_prune', None)
+    return state
+
+
+def save_state(path, state):
+    """Write the state atomically: a temporary file in the same directory, then `os.replace`."""
+    directory = _directory(path)
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(dir=directory, prefix='.orchestrator-', suffix='.tmp')
+    try:
+        os.chmod(fd, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            f.write(json.dumps(state, sort_keys=True, indent=2) + '\n')
+        os.replace(temporary, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
+
+
+def snapshot(path=None):
+    """Read the state under the lock without reclaiming or writing it."""
+    path = default_state_path() if path is None else path
+    with locked(path):
+        return load_state(path)
+
+
+def is_alive(pid):
+    """Whether `pid` is a live process: `PermissionError` means alive, a missing pid dead."""
+    if not _is_int(pid) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def reclaim_stale(state, alive=is_alive, out=sys.stderr):
+    """Drop rows whose pid is gone and heartbeat the rest; return how many were dropped."""
+    kept = []
+    dropped = 0
+    for row in state['rows']:
+        pid = row.get('pid')
+        if not alive(pid):
+            print(f"orchestrator: reclaimed stale row {row.get('session')} (pid {pid} gone)",
+                  file=out)
+            dropped += 1
+            continue
+        row['heartbeat'] = utc_now()
+        kept.append(row)
+    state['rows'] = kept
+    return dropped
+
+
+# ---- the disk ----------------------------------------------------------------------------------
+
+def disk_free_gb(path):
+    return shutil.disk_usage(path).free / (1024 ** 3)
+
+
+def run_shell(command):
+    """Run a policy command through `sh -c`, capturing its output and never timing out."""
+    return subprocess.run(['sh', '-c', command], capture_output=True, text=True)
+
+
+def _check_disk(policy, path, state, measure, run_shell, out):
+    """Admit on free space, prune once when below the floor, and refuse if still below."""
+    directory = _directory(path)
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    floor = policy['disk_floor_gb']
+    before = float(measure(directory))
+    if before >= floor:
+        return
+    command = policy['prune_command']
+    if not command:
+        print(f'orchestrator: disk free {before:.1f} GB below floor {floor:g} GB; '
+              f'no prune command configured', file=out)
+        raise Error('disk below floor')
+    run_shell(command)
+    after = float(measure(directory))
+    state['last_prune'] = {'at': utc_now(), 'before_gb': before, 'after_gb': after,
+                           'freed_gb': after - before}
+    if after >= floor:
+        print(f'orchestrator: pruned disk: freed {after - before:.1f} GB '
+              f'(free {after:.1f} GB, floor {floor:g} GB)', file=out)
+        return
+    dry_run = re.sub(r'(?<!\S)--remove(?!\S)', '', command)
+    result = run_shell(dry_run)
+    out.write(result.stdout)
+    out.flush()
+    print(f'orchestrator: disk free {after:.1f} GB still below floor {floor:g} GB', file=out)
+    raise Error('disk still below floor')
+
+
+# ---- admission, release and drain --------------------------------------------------------------
+
+def _requested(owner, lane, request):
+    return {'requested': utc_now(), 'owner': owner, 'lane': lane, 'args': request}
+
+
+def _row(session, owner, lane, pid):
+    now = utc_now()
+    return {'session': session, 'owner': owner, 'lane': lane, 'started': now,
+            'heartbeat': now, 'pid': pid}
+
+
+def _count_owner(rows, owner):
+    return sum(1 for row in rows if row.get('owner') == owner)
+
+
+def admit(policy, path, request, session, owner, lane, pid, measure=disk_free_gb,
+          run_shell=run_shell, out=sys.stderr):
+    """Admit a start when a slot and the owner cap allow; else queue it and name its position."""
+    with locked(path):
+        state = load_state(path)
+        reclaim_stale(state, out=out)
+        rows = state['rows']
+        slots = policy['slots']
+        if len(rows) >= slots:
+            entry = _requested(owner, lane, request)
+            state['queue'].append(entry)
+            save_state(path, state)
+            return {'admitted': False, 'position': len(state['queue']),
+                    'reason': f'slots full {len(rows)}/{slots}'}
+        count = _count_owner(rows, owner)
+        per_owner = policy['per_owner']
+        if count >= per_owner:
+            entry = _requested(owner, lane, request)
+            state['queue'].append(entry)
+            save_state(path, state)
+            return {'admitted': False, 'position': len(state['queue']),
+                    'reason': f'per_owner cap {count}/{per_owner} for {owner}'}
+        try:
+            _check_disk(policy, path, state, measure, run_shell, out)
+        except Error:
+            save_state(path, state)
+            raise
+        state['rows'].append(_row(session, owner, lane, pid))
+        save_state(path, state)
+        return {'admitted': True}
+
+
+def register_pid(session, pid, path=None):
+    """Set the matching row's pid and heartbeat; no row, no write."""
+    path = default_state_path() if path is None else path
+    with locked(path):
+        state = load_state(path)
+        changed = False
+        for row in state['rows']:
+            if row.get('session') == session:
+                row['pid'] = pid
+                row['heartbeat'] = utc_now()
+                changed = True
+        if changed:
+            save_state(path, state)
+        return changed
+
+
+def release(session, path=None):
+    """Remove the matching row; no row, no write."""
+    path = default_state_path() if path is None else path
+    with locked(path):
+        state = load_state(path)
+        kept = [row for row in state['rows'] if row.get('session') != session]
+        changed = len(kept) != len(state['rows'])
+        state['rows'] = kept
+        if changed:
+            save_state(path, state)
+        return changed
+
+
+def drain(policy, path, make_session, measure=disk_free_gb, run_shell=run_shell,
+          out=sys.stderr):
+    """Start the oldest queued request when the slot table and the owner cap allow."""
+    with locked(path):
+        state = load_state(path)
+        reclaim_stale(state, out=out)
+        if not state['queue']:
+            save_state(path, state)
+            return {'empty': True}
+        entry = state['queue'][0]
+        rows = state['rows']
+        slots = policy['slots']
+        if len(rows) >= slots:
+            save_state(path, state)
+            return {'started': False, 'reason': f'slots full {len(rows)}/{slots}', 'position': 1}
+        count = _count_owner(rows, entry['owner'])
+        per_owner = policy['per_owner']
+        if count >= per_owner:
+            save_state(path, state)
+            return {'started': False,
+                    'reason': f'per_owner cap {count}/{per_owner} for {entry["owner"]}',
+                    'position': 1}
+        try:
+            _check_disk(policy, path, state, measure, run_shell, out)
+        except Error:
+            save_state(path, state)
+            raise
+        state['queue'].pop(0)
+        args = entry.get('args') or {}
+        session = args.get('session') or make_session()
+        worktree = args.get('worktree')
+        lane = entry.get('lane') or (os.path.basename(os.path.realpath(worktree)) if worktree
+                                     else '')
+        state['rows'].append(_row(session, entry['owner'], lane, os.getpid()))
+        save_state(path, state)
+        return {'started': True, 'request': entry, 'session': session}
+
+
+# ---- the money ---------------------------------------------------------------------------------
+
+def measured_cost(env=None):
+    """Sum the `cost <value>` lines in the launcher's own session state files, to two decimals."""
+    env = os.environ if env is None else env
+    cache = env.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache')
+    directory = os.path.join(cache, 'agent_workflow', 'opencode', 'sessions')
+    try:
+        names = sorted(os.listdir(directory))
+    except OSError:
+        return 0.0
+    total = 0.0
+    for name in names:
+        if not name.endswith('.json'):
+            continue
+        try:
+            with open(os.path.join(directory, name), encoding='utf-8') as f:
+                state = json.load(f)
+        except (OSError, ValueError):
+            continue
+        summary = state.get('summary') if isinstance(state, dict) else None
+        if not isinstance(summary, str):
+            continue
+        for line in summary.split('\n'):
+            if line.startswith('cost '):
+                try:
+                    total += float(line[len('cost '):].strip())
+                except ValueError:
+                    continue
+    return round(total, 2)
+
+
+def _numeric(value):
+    return float(value) if _is_number(value) else None
+
+
+def _credits_answer(payload):
+    data = payload.get('data') if isinstance(payload, dict) else None
+    if not isinstance(data, dict):
+        return None
+    total = _numeric(data.get('total_credits'))
+    used = _numeric(data.get('total_usage'))
+    if total is None or used is None:
+        return None
+    return total - used
+
+
+def _key_answer(payload):
+    data = payload.get('data') if isinstance(payload, dict) else None
+    if not isinstance(data, dict):
+        return None
+    remaining = _numeric(data.get('limit_remaining'))
+    if remaining is not None:
+        return remaining
+    limit = _numeric(data.get('limit'))
+    used = _numeric(data.get('usage'))
+    if limit is None or used is None:
+        return None
+    return limit - used
+
+
+def _fetch_json(opener, url, key, timeout):
+    request = urllib.request.Request(
+        url, headers={'Authorization': f'Bearer {key}', 'Accept': 'application/json'})
+    response = opener(request, timeout=timeout)
+    try:
+        body = response.read()
+    finally:
+        close = getattr(response, 'close', None)
+        if close is not None:
+            close()
+    if isinstance(body, bytes):
+        body = body.decode('utf-8')
+    return json.loads(body)
+
+
+def credit_state(env=None, opener=urllib.request.urlopen, timeout=5, out=sys.stderr):
+    """The remaining provider credit, and the launcher's measured cost. A failed read is None."""
+    env = os.environ if env is None else env
+    cost = measured_cost(env)
+    key = env.get('OPENROUTER_API_KEY')
+    if not key:
+        return None, cost
+    answers = []
+    for url, parse in ((CREDITS_URL, _credits_answer), (KEY_URL, _key_answer)):
+        try:
+            payload = _fetch_json(opener, url, key, timeout)
+        except Exception:
+            continue
+        value = parse(payload)
+        if value is not None:
+            answers.append(value)
+    if answers:
+        return min(answers), cost
+    print('orchestrator: credit unread', file=out)
+    print(f'orchestrator: measured cost {cost:.2f} USD', file=out)
+    return None, cost
