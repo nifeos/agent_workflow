@@ -171,7 +171,8 @@ specification, judgment or review costs a whole lane and they spend few tokens: 
 `lane` and `pull-request-reviewer` for design, specification, plan and code review, and judging
 finished work. A senior lane is still bracketed: a senior writes the specification on 1214, a
 junior carries it out on 1017, and a fresh senior judges the result on 1214. The split is a trial
-from 2026-12-17 (UTC) to 2026-12-31; if rework does not fall, the three decision roles return to
+from 2026-12-17 (UTC), with an interim checkpoint on 2026-12-18, when the Claude Code week resets;
+the opencode experiment pauses there. If rework does not fall, the three decision roles return to
 1017. #42 first routed the senior roles to Claude Opus 5.5 and the junior roles to DeepSeek V4.1
 Flash 1017. An instruction of 2026-12-16 (UTC) then sent every role to DeepSeek V4.1 Flash 1214,
 and a later one the same day returned every role to 1017, because 1214's price premium over 1017
@@ -290,7 +291,8 @@ AGENT_ID_PATH = os.path.join(ROOT, 'script', 'agent_id')
 FLASH = 'openrouter/deepseek/deepseek-v4.1-flash-1017'
 # The stronger snapshot, DeepSeek V4.1 Flash 1214, for the decision roles: a specification, a
 # judgment or a review that goes wrong costs a whole lane, and those roles spend few tokens. The
-# architect's trial of 2026-12-17 (UTC) runs for two weeks, to 2026-12-31.
+# architect's trial of 2026-12-17 (UTC) has an interim checkpoint on 2026-12-18, when the Claude
+# Code week resets.
 FLASH_STRONG = 'openrouter/deepseek/deepseek-v4.1-flash-1214'
 # The models this launcher runs, keyed by the opencode model it passes, and the parts of each
 # model's whole Co-Authored-By trailer (nifeos/agent_workflow#92, ruled 2026-12-14: the launcher
@@ -350,8 +352,9 @@ ROLES = {
 # support roles run on DeepSeek V4.1 Flash 1017, the cheaper snapshot, because they spend most of
 # the tokens; the decision roles run on DeepSeek V4.1 Flash 1214, the stronger snapshot, because a
 # bad specification, judgment or review costs a whole lane and they spend few tokens. The split is
-# the architect's trial from 2026-12-17 (UTC) to 2026-12-31. A role absent here, a routed model
-# absent from TRAILERS, or one opencode.json does not pin is refused, never replaced by a default.
+# the architect's trial from 2026-12-17 (UTC), with a checkpoint on 2026-12-18 when the Claude Code
+# week resets. A role absent here, a routed model absent from TRAILERS, or one opencode.json does
+# not pin is refused, never replaced by a default.
 ROUTES = {
     'junior-engineer': FLASH,
     'research-gatherer': FLASH,

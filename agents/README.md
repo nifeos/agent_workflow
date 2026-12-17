@@ -31,11 +31,11 @@ one, and its definition is generated from `research-gatherer.md`.
 generated definition of its role (#42). The execution and support roles run on DeepSeek V4.1 Flash
 1017, the cheaper snapshot, because they spend most of the tokens; the decision roles run on
 DeepSeek V4.1 Flash 1214, the stronger snapshot, because a bad specification, judgment or review
-costs a whole lane and they spend few tokens. The split is a trial from 2026-12-17 (UTC) to
-2026-12-31:
-`script/lane_tokens` measures its cost, and if rework does not fall, the three decision roles
-return to 1017. Opencode is billed per token through OpenRouter, and the Claude scales cost too
-much. #42 first routed the senior roles to Claude Opus 5.5 and the junior roles to DeepSeek V4.1
+costs a whole lane and they spend few tokens. The split is a trial from 2026-12-17 (UTC), with an
+interim checkpoint when the Claude Code week resets on 2026-12-18; the opencode experiment pauses
+there while the Claude subscription is used. `script/lane_tokens` measures its cost, and if rework
+does not fall, the three decision roles return to 1017. Opencode is billed per token through
+OpenRouter, and the Claude scales cost too much. #42 first routed the senior roles to Claude Opus 5.5 and the junior roles to DeepSeek V4.1
 Flash 1017; the Claude Code definitions keep their own models.
 
 | role | opencode model | what it does |

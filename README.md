@@ -54,8 +54,9 @@ DeepSeek V4.1 Flash 1214 (`openrouter/deepseek/deepseek-v4.1-flash-1214`), the s
 because a bad specification, judgment or review costs a whole lane and they spend few tokens. A
 senior lane is still bracketed (#42): the senior writes the specification on 1214, the junior
 carries it out on 1017, and a fresh senior judges the result on 1214. The split is a trial from
-2026-12-17 (UTC) to 2026-12-31; `script/lane_tokens` measures its cost, and if rework does not
-fall, the three decision roles return to 1017. #42 first routed the senior roles to Claude Opus
+2026-12-17 (UTC), with an interim checkpoint when the Claude Code week resets on 2026-12-18; the
+opencode experiment pauses there while the Claude subscription is used. `script/lane_tokens`
+measures its cost, and if rework does not fall, the three decision roles return to 1017. #42 first routed the senior roles to Claude Opus
 5.5 and the junior roles to DeepSeek V4.1 Flash 1017. An instruction of 2026-12-16 (UTC) then
 sent every role to DeepSeek V4.1 Flash 1214, and a later one the same day returned every role to
 1017: 1214's price premium was not yet worth it, and opencode is billed per token through
