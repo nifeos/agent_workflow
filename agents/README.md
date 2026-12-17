@@ -13,6 +13,7 @@ it loads. Procedures shared between roles live in `../skills/`; rules live in
 | `shepherd` | sonnet | Bash, Read, Write, Agent, SendMessage, ToolSearch | carries every open pull request to merge | `queue` |
 | `technical-writer` | opus | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | record and repository prose, drafts of upstream text | `writing` |
 | `pull-request-reviewer` | opus | Bash, Read, Write, ToolSearch, WebFetch, WebSearch | reviews one pull request, read-only, and posts one comment review; with `plan`, a lane's specification and its size before handoff; also a risky lane's final head before arming | `writing` |
+| `organization-steward` | DeepSeek V4.1 Flash 1017 under opencode, or sonnet | Bash, Read, Edit, Write, Glob, Grep, ToolSearch, WebFetch | runs the partsfoundry organization steward through the read-only app; reads the private policy, inventories the organization, and reports drift and proposals | nothing; its brief names the `partsfoundry/org-policy` checkout |
 | `stranger` | sonnet | set by `script/stranger_run` | tests a repository from its public text alone, as an outside developer | nothing; run only by script/stranger_run |
 | `bench-operator` | opus | every tool (no `tools` line) | runs one hardware bench session with the architect at the desk: one physical step at a time, consoles logged, the desk put back, raw results kept private | nothing; its brief names the machine-local files |
 
@@ -46,6 +47,7 @@ Flash 1017; the Claude Code definitions keep their own models.
 | `lane` | `openrouter/deepseek/deepseek-v4.1-flash-1214` | the same definition under its older launch name |
 | `technical-writer` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | prose that carries a decision |
 | `pull-request-reviewer` | `openrouter/deepseek/deepseek-v4.1-flash-1214` | plan and code review |
+| `organization-steward` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | partsfoundry organization inventory, policy drift, and proposals, read-only |
 
 A senior lane is bracketed: a senior writes the specification on 1214, a junior carries it out on
 1017, and a fresh senior judges the result and arms on 1214.

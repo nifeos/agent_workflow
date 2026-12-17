@@ -46,21 +46,22 @@ nifeos repository uses the same setting.
 ## Model routing
 
 `script/opencode_junior` holds the routing table in `ROUTES`. The execution and support roles
-(`junior-engineer`, `research-gatherer`, `shepherd` and `technical-writer`) run on DeepSeek V4.1
-Flash 1017 (`openrouter/deepseek/deepseek-v4.1-flash-1017`), the cheaper snapshot, because they
-spend most of the tokens. The decision roles (`senior-engineer`, `lane` and
-`pull-request-reviewer`) run on DeepSeek V4.1 Flash 1214
-(`openrouter/deepseek/deepseek-v4.1-flash-1214`), the stronger snapshot, because a bad
-specification, judgment or review costs a whole lane and they spend few tokens. A senior lane is
-still bracketed (#42): the senior writes the specification on 1214, the junior carries it out on
-1017, and a fresh senior judges the result on 1214. The split is a trial from 2026-12-17 (UTC) to
-2026-12-31; `script/lane_tokens` measures its cost, and if rework does not fall, the three
-decision roles return to 1017. #42 first routed the senior roles to Claude Opus 5.5 and the
-junior roles to DeepSeek V4.1 Flash 1017. An instruction of 2026-12-16 (UTC) then sent every role
-to DeepSeek V4.1 Flash 1214, and a later one the same day returned every role to 1017: 1214's
-price premium was not yet worth it, and opencode is billed per token through OpenRouter while the
-Claude scales cost too much. The Claude Code definitions in `agents/` keep their own models. The
-launcher writes each route into `opencode/agents/<role>.md`, and `script/opencode_junior check` fails when a
+(`junior-engineer`, `research-gatherer`, `shepherd`, `technical-writer` and
+`organization-steward`) run on DeepSeek V4.1 Flash 1017
+(`openrouter/deepseek/deepseek-v4.1-flash-1017`), the cheaper snapshot, because they spend most of
+the tokens. The decision roles (`senior-engineer`, `lane` and `pull-request-reviewer`) run on
+DeepSeek V4.1 Flash 1214 (`openrouter/deepseek/deepseek-v4.1-flash-1214`), the stronger snapshot,
+because a bad specification, judgment or review costs a whole lane and they spend few tokens. A
+senior lane is still bracketed (#42): the senior writes the specification on 1214, the junior
+carries it out on 1017, and a fresh senior judges the result on 1214. The split is a trial from
+2026-12-17 (UTC) to 2026-12-31; `script/lane_tokens` measures its cost, and if rework does not
+fall, the three decision roles return to 1017. #42 first routed the senior roles to Claude Opus
+5.5 and the junior roles to DeepSeek V4.1 Flash 1017. An instruction of 2026-12-16 (UTC) then
+sent every role to DeepSeek V4.1 Flash 1214, and a later one the same day returned every role to
+1017: 1214's price premium was not yet worth it, and opencode is billed per token through
+OpenRouter while the Claude scales cost too much. The Claude Code definitions in `agents/` keep
+their own models. The launcher writes each route into `opencode/agents/<role>.md`, and
+`script/opencode_junior check` fails when a
 role has no route, when a routed model has no `TRAILERS` row, or when `opencode/opencode.json`
 does not pin it to one provider. A role or model outside the table is refused, never replaced by a
 default. `agents/README.md` carries the same table.
@@ -198,6 +199,11 @@ Some work stays on Claude:
   DeepSeek V4.1 Flash 1017 juniors through `script/opencode_junior`.
 - Specifying, plan and code review, answering a stop, and judging a finished lane. These are
   judgment.
+
+The partsfoundry organization steward is `organization-steward`, launched as a primary role from
+the private `partsfoundry/org-policy` checkout. It reads that repository's policy, runs the
+inventory through the read-only steward app, and reports drift or proposed changes. This role is
+not a lane and does not review or merge code.
 
 Research gathering is off Claude: `research-gatherer` runs on DeepSeek V4.1 Flash 1017, and a
 senior or the technical writer hands it a question and the sources to read with
