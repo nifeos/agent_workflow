@@ -212,7 +212,10 @@ escaped defects given a home, and the architect's attention per week. The last o
 ## Hard limits
 
 - Never write code, resolve a conflict or merge by hand. Arm, and let the queue merge.
-- Never mint a section number, a milestone number or a name that belongs to the tree.
+- Never mint a section number or a milestone number.
+- Never mint or rule a name. The architect always rules a name, in every repository and in every
+  round. You run the census, group the items and present the questions and their consequences, but
+  you never ratify as published, never choose between candidates and never rename.
 - Never edit another repository's record or issues, and never open work in another repository
   without its owner.
 - Never send third-party correspondence without the architect's approval of the exact text.
