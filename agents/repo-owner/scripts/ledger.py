@@ -10,13 +10,17 @@ body of that issue, creating and pinning it when it does not exist.
 
 Sections, in order: Now, Next, Blocked, Requests from, Dependencies, Not doing, Health. The script
 fills what GitHub records. The owner edits the prose that GitHub does not record, such as a refusal
-reason or the settings state, in the issue itself.
+reason or the settings state, in the issue itself. On `--write`, the Health lines whose keys the
+script does not write are kept, in order, under the rendered Health lines. Issues labeled
+`repo-ledger` are not counted or listed.
 
 Exit 0 on success, 1 when GitHub fails, 2 on bad usage.
 """
 
 import argparse
+import contextlib
 import datetime
+import io
 import json
 import subprocess
 import sys
@@ -30,6 +34,7 @@ TITLE = 'Repo ledger'
 DESCRIPTION = 'The roadmap, dependencies and health of this repository.'
 HOLDS = ('needs-architect', 'needs-bench', 'blocked')
 READY = ('triaged', 'agent-ready')
+SCRIPT_HEALTH_KEYS = ('open issues', 'open pull requests', 'untriaged', 'ready')
 
 
 class Failure(Exception):
@@ -54,6 +59,7 @@ def names(item):
 def read(repo):
     issues = json.loads(gh('issue', 'list', '-R', repo, '--state', 'open',
                            '--json', 'number,title,labels,assignees,body') or '[]')
+    issues = [issue for issue in issues if LABEL not in names(issue)]
     pulls = json.loads(gh('pr', 'list', '-R', repo, '--state', 'open',
                           '--json', 'number,title,isDraft,labels,body') or '[]')
     return issues, pulls
@@ -86,11 +92,11 @@ def sections(repo, issues, pulls):
             continue
         if 'request' in labels or 'Request from' in (issue.get('body') or ''):
             requests.append(f"- #{issue['number']} {issue['title']}")
-        if 'triaged' not in labels:
-            continue
         who = ', '.join(a['login'] for a in issue.get('assignees', []))
         if who:
             now_items.append(f"- #{issue['number']} {issue['title']}: {who}")
+        elif 'triaged' not in labels:
+            continue
         else:
             next_items.append(f"- #{issue['number']} {issue['title']}")
     for pull in pulls:
@@ -126,10 +132,10 @@ def sections(repo, issues, pulls):
     out.append('## Health')
     out.append(f'- open issues: {len(issues)}')
     out.append(f'- open pull requests: {len(pulls)}')
-    out.append(f'- untriaged: {sum(1 for i in issues if not (names(i) & set(READY)))}')
+    untriaged = sum(1 for i in issues
+                    if not (names(i) & set(READY)) and not i.get('assignees'))
+    out.append(f'- untriaged: {untriaged}')
     out.append(f'- ready: {len(next_items)}')
-    out.append(f'- settings drift: not measured here')
-    out.append(f'- weekly: not measured here')
     return '\n'.join(out)
 
 
@@ -147,9 +153,43 @@ def find(repo):
     return found[0] if found else None
 
 
+def health_entries(body):
+    """The bullet entries of an existing body's Health section, each as its lines."""
+    lines = (body or '').split('\n')
+    start = next((i + 1 for i, line in enumerate(lines) if line.strip() == '## Health'), None)
+    if start is None:
+        return []
+    entries = []
+    for line in lines[start:]:
+        if line.startswith('## '):
+            break
+        if line.startswith('- '):
+            entries.append([line])
+        elif entries and line.strip():
+            entries[-1].append(line)
+    return entries
+
+
+def health_key(line):
+    head = line[2:]
+    return head.split(':', 1)[0].strip() if ':' in head else None
+
+
+def merge_health(text, body):
+    """Append the existing Health entries whose keys the script does not write."""
+    keep = []
+    for entry in health_entries(body):
+        if health_key(entry[0]) not in SCRIPT_HEALTH_KEYS:
+            keep.extend(entry)
+    if not keep:
+        return text
+    return text.rstrip('\n') + '\n' + '\n'.join(keep) + '\n'
+
+
 def write(repo, text):
     found = find(repo)
     if found:
+        text = merge_health(text, found.get('body'))
         gh('issue', 'edit', str(found['number']), '-R', repo, '--body-file', '-',
            input_text=text)
         print(f'ledger: updated {repo}#{found["number"]}')
@@ -210,6 +250,12 @@ def selftest():
          'assignees': [], 'body': 'Blocked-by: #2'},
         {'number': 6, 'title': 'request', 'labels': [{'name': 'request'}],
          'assignees': [], 'body': 'Request from: nifeos/nife#9'},
+        {'number': 9, 'title': 'ledger-issue', 'labels': [{'name': 'repo-ledger'}],
+         'assignees': [], 'body': 'Blocked-by: #2'},
+        {'number': 10, 'title': 'claimed', 'labels': [],
+         'assignees': [{'login': 'calef'}], 'body': ''},
+        {'number': 11, 'title': 'heldassigned', 'labels': [{'name': 'needs-bench'}],
+         'assignees': [{'login': 'calef'}], 'body': ''},
     ]
     pulls = [
         {'number': 7, 'title': 'lane', 'isDraft': False, 'labels': [],
@@ -217,7 +263,44 @@ def selftest():
         {'number': 8, 'title': 'draft', 'isDraft': True, 'labels': [],
          'body': '**Lane:** `y` · **Owner:** `opencode@h/ses_b` since 2026-12-17T00:00Z'},
     ]
-    text = sections('o/r', issues, pulls)
+
+    def fake_read_gh(*args, **kwargs):
+        return json.dumps(issues if args[0] == 'issue' else pulls)
+
+    saved_gh = gh
+    globals()['gh'] = fake_read_gh
+    try:
+        read_issues, read_pulls = read('o/r')
+    finally:
+        globals()['gh'] = saved_gh
+    text = sections('o/r', read_issues, read_pulls)
+    existing = '\n'.join([
+        '# Repo ledger: o/r',
+        '',
+        '## Health',
+        '',
+        '- open issues: 99',
+        '- settings drift: clean',
+        '- weekly: all green',
+        '- ready: 99',
+    ])
+    edits = []
+
+    def fake_write_gh(*args, input_text=None):
+        if args[:2] == ('issue', 'list'):
+            return json.dumps([{'number': 42, 'body': existing}])
+        if args[:2] == ('issue', 'edit'):
+            edits.append(input_text)
+            return ''
+        raise AssertionError(args)
+
+    globals()['gh'] = fake_write_gh
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            write('o/r', text)
+    finally:
+        globals()['gh'] = saved_gh
+    merged = edits[0] if edits else ''
     cases = [
         ('now has claimed issue', '- #3 active: calef' in text, True),
         ('now has lane', '- #7 lane: opencode@h/ses_a' in text, True),
@@ -228,6 +311,23 @@ def selftest():
         ('request listed', '- #6 request' in text, True),
         ('dependency edge', '- o/r#5: waits on o/r#2' in text, True),
         ('untriaged count', '- untriaged: 2' in text, True),
+        ('ledger issue is absent', '#9' in text or 'ledger-issue' in text, False),
+        ('open issue count excludes ledger', '- open issues: 8' in text, True),
+        ('assigned issue is in Now', '- #10 claimed: calef' in text, True),
+        ('assigned issue is counted once', text.count('#10'), 1),
+        ('assigned issue is not untriaged', '- untriaged: 2' in text, True),
+        ('assigned held issue stays blocked', '- #11 heldassigned: needs-bench' in text,
+         True),
+        ('assigned held issue is not in Now', '#11 heldassigned: calef' in text, False),
+        ('health keeps settings drift', '- settings drift: clean' in merged, True),
+        ('health keeps weekly', '- weekly: all green' in merged, True),
+        ('health keeps owner order',
+         0 <= merged.find('- settings drift: clean') < merged.find('- weekly: all green'),
+         True),
+        ('health replaces open issues', '- open issues: 8' in merged
+         and merged.count('- open issues:') == 1, True),
+        ('health does not duplicate settings drift',
+         merged.count('- settings drift:') == 1, True),
     ]
     bad = 0
     for label, got, want in cases:
