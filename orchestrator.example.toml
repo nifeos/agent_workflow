@@ -1,0 +1,11 @@
+[host]
+slots = 24
+per_owner = 2
+disk_floor_gb = 20
+reserve_usd = 1.0
+
+[remediate]
+prune_command = "python3 helpers/prune_worktrees.py --remove && python3 helpers/prune_build_output.py --remove"
+
+[queue]
+order = "oldest-waiting-first"
