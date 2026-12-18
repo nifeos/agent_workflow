@@ -57,16 +57,20 @@ Agent line is refused: the launcher alone writes it. The title defaults to
 (`openrouter/deepseek/deepseek-v4.1-flash-1017`). It never passes `--auto`: the agent's
 permissions deny every tool they do not allow, so nothing asks.
 
-`continue` first runs `opencode session export <session>` in the worktree and refuses, with
-`opencode_junior: no session <session> in <worktree>`, unless the session is resumable there: the
-export exits 0 with JSON whose `info.id` is the session, and the directory it names, when it names
-one, is the worktree (both by realpath). It reads no start time, since the time a session started
-says nothing about whether opencode can resume it: an export whose `time` is missing or unreadable
-resumes (nifeos/agent_workflow#61). The directory is `info.directory` as opencode 2.2.0 writes it,
-or `info.location.directory` from an older export; an export that names neither is accepted, since
-the session is still resumable and opencode's `--session` would otherwise start a new junior with
-no brief. It refuses, with `opencode_junior: bad session '<session>'`, a session that is not `ses_`
-and 26 letters or digits, since the session names its lock file. Then it runs the same command as
+`continue` first runs `opencode session export <session>` in the worktree and refuses, with exit 2
+and nothing started, unless the session is resumable there: the export exits 0 with JSON whose
+`info.id` is the session, and the directory it names, when it names one, is the worktree (both by
+realpath). The refusal names what was looked for and where the launcher thinks the session is:
+`opencode_junior: no session <session> in <worktree>`, followed by `; its row records dir=<dir>`
+when the launcher has a row for the session (its detached state file, its live orchestrator row or
+the export's directory), or `; no row exists for the session` when it has neither. It reads no
+start time, since the time a session started says nothing about whether opencode can resume it: an
+export whose `time` is missing or unreadable resumes (nifeos/agent_workflow#61). The directory is
+`info.directory` as opencode 2.2.0 writes it, or `info.location.directory` from an older export; an
+export that names neither is accepted, since the session is still resumable and opencode's
+`--session` would otherwise start a new junior with no brief. It refuses, with
+`opencode_junior: bad session '<session>'`, a session that is not `ses_` and 26 letters or digits,
+since the session names its lock file. Then it runs the same command as
 `start` with `--session <session>` and the message text, and no `--title`. The message opens with
 the note the role gets: the trailer note of the model the continue runs (`--model`, else the
 detached session's recorded model, else the role's route in `ROUTES`), or, for a read-only role, the
@@ -153,9 +157,11 @@ reclaimed, and a full slot table or an owner overrun records the request and pri
 ends; a detached start leaves the row to the child, which registers its own pid and releases it. A
 foreground run prints the same summary as before. `drain` starts the oldest queued request in the
 same way and prints `orchestrator: queue empty` or `orchestrator: queued 1 (<reason>)` when there is
-nothing to start. `status` prints the slots used, every row, the queue, the policy source and the
-budget, reading the state under the lock without reclaiming or writing it. `continue` takes no
-slot. The disk floor runs the policy's `prune_command` once before refusing and prints the dry run's
+nothing to start. `status` prints the slots used, every row with its session's start directory as
+`dir=<path>`, the queue, the policy source and the budget, reading the state under the lock without
+reclaiming or writing it. An admitted row records that directory in `dir`; a row without one reads
+its session's state file, else opencode's export, else `unknown`. `continue` takes no slot. The
+disk floor runs the policy's `prune_command` once before refusing and prints the dry run's
 held list (every whitespace-bounded `--remove` deleted, never an added `--force`) when that does
 not free enough; the credit fallback sums the launcher's own session state `cost` lines. The
 example policy is `orchestrator.example.toml`.
@@ -252,11 +258,13 @@ SIGTERM and an orphaned job) that must leave no grandchild alive (the SIGTERM ru
 lock while it runs and lets it go when it ends), a foreground start and a foreground continue
 refused while another run holds the session's lock (one of opencode's own mixed-case ids among
 them), a foreground continue of a malformed id refused, and detached runs against `fake_opencode`
-(done, stopped, a SIGTERM, a dead launcher continued, the nested `--detach` refusals and the
-others), the orchestrator (the example policy and the defaults line, an unknown key and value, a
-full slot table and an owner overrun and the queued `start` line, the disk floor with a prune and
-one that does not free enough, the reserve and the credit shapes with no network, a reclaimed stale
-row, `status`, and `drain` empty, blocked and starting), the model configuration (the shipped
+(done, stopped, a SIGTERM, a dead launcher continued, the nested `--detach` refusals, a continue
+from the wrong directory refused naming the row's directory, a continue with no row saying so, a
+`status` row carrying `dir=`, and the others), the orchestrator (the example policy and the defaults
+line, an unknown key and value, a full slot table and an owner overrun and the queued `start` line,
+the disk floor with a prune and one that does not free enough, the reserve and the credit shapes
+with no network, a reclaimed stale row, `status`, and `drain` empty, blocked and starting), the
+model configuration (the shipped
 defaults, an override, a route with no trailer row, a stated snapshot, `none`, no snapshot, the
 retained `none` of an overridden free row, a non-string snapshot, a missing or malformed explicit
 config and the built-in fallback), and the depth refusal of a marked foreground `start`, and prints
@@ -268,7 +276,8 @@ leaves an orphan that exits at once, which must be gone while the run still last
 that run must report opencode's own exit code, 3. On Linux it also runs `run_junior` in process with
 opencode's exit status left uncollected for 1.5 s, and the run must still report 3.
 
-Exit 0 on success, 2 when `wait` times out, and 1 on bad usage or any failure.
+Exit 0 on success, 2 when `wait` times out or `continue` cannot find the session under the worktree,
+and 1 on bad usage or any failure.
 
 Name: provisional, minted 2026-12-13 (UTC) in nifeos/agent_workflow#37.
 
@@ -433,6 +442,10 @@ BRACKET_ROW = re.compile(r'^\|\s*(specify|carry out|judge)\s*\|\s*`([a-z-]+)`[^|
 
 class Failure(Exception):
     pass
+
+
+class Refusal(Failure):
+    """A refusal that exits 2, as `wait`'s timeout does."""
 
 
 def role_model(role, routes=None):
@@ -1463,6 +1476,7 @@ def run_start(args, admitted=None):
         if not decision['admitted']:
             print(f"orchestrator: queued {decision['position']} ({decision['reason']})")
             return 0
+    record_row_directory(state_path, session, os.path.realpath(args.worktree))
     if not args.session:
         agent = mint_junior(ids, session, parent, model, role)
     host = local_host()
@@ -1562,7 +1576,8 @@ def run_status(args):
     print(f"slots {len(state['rows'])}/{policy['slots']}")
     for row in state['rows']:
         print(f"row {row['session']} owner={row['owner']} lane={row['lane']} "
-              f"started={row['started']} heartbeat={row['heartbeat']} pid={row['pid']}")
+              f"started={row['started']} heartbeat={row['heartbeat']} pid={row['pid']} "
+              f"dir={status_row_directory(row)}")
     print(f"queue {len(state['queue'])}")
     for position, entry in enumerate(state['queue'], 1):
         stored = entry.get('args') or {}
@@ -1576,6 +1591,65 @@ def run_status(args):
     else:
         print(f"budget credit unread (measured cost {measured:.2f} USD)")
     return 0
+
+
+def launcher_session_row(session):
+    """`(exists, directory)` for the session's row in the launcher's records.
+
+    A detached session has a row in its state file, with the worktree it started in; a live row in
+    the orchestrator state carries the same directory in `dir`. A foreground session has no state
+    file, and a row written before `dir` existed carries no directory.
+    """
+    state = read_state(session_path(session, '.json'))
+    if isinstance(state, dict):
+        directory = state.get('worktree')
+        return True, directory if isinstance(directory, str) and directory else None
+    orchestrator = load_orchestrator()
+    try:
+        snapshot = orchestrator.snapshot(orchestrator.default_state_path())
+    except orchestrator.Error:
+        return False, None
+    for row in snapshot.get('rows', []):
+        if row.get('session') == session:
+            directory = row.get('dir')
+            return True, directory if isinstance(directory, str) and directory else None
+    return False, None
+
+
+def record_row_directory(state_path, session, directory):
+    """Record the session's start directory on its orchestrator row, when it has one."""
+    orchestrator = load_orchestrator()
+    try:
+        with orchestrator.locked(state_path):
+            state = orchestrator.load_state(state_path)
+            changed = False
+            for row in state['rows']:
+                if row.get('session') == session and row.get('dir') != directory:
+                    row['dir'] = directory
+                    changed = True
+            if changed:
+                orchestrator.save_state(state_path, state)
+    except orchestrator.Error as err:
+        raise Failure(str(err))
+
+
+def status_row_directory(row):
+    """The directory the row's session started in, from the row, its state file or opencode."""
+    directory = row.get('dir')
+    if isinstance(directory, str) and directory:
+        return directory
+    state = read_state(session_path(row['session'], '.json'))
+    if isinstance(state, dict):
+        directory = state.get('worktree')
+        if isinstance(directory, str) and directory:
+            return directory
+    try:
+        binary = find_binary()
+    except Failure:
+        return 'unknown'
+    info = export_session(binary, row['session'], os.getcwd())
+    directory = session_directory(info)
+    return directory if directory else 'unknown'
 
 
 def run_continue(args):
@@ -1598,9 +1672,20 @@ def run_continue(args):
     else:
         model = args.model or role_model(role)
     message = continue_message(model, read_text(args.message, 'message'), role)
-    if not resumable(export_session(binary, args.session, args.worktree),
-                     args.session, args.worktree):
-        raise Failure(f'no session {args.session} in {args.worktree}')
+    info = export_session(binary, args.session, args.worktree)
+    if not resumable(info, args.session, args.worktree):
+        exists, directory = launcher_session_row(args.session)
+        if exists and directory is None and isinstance(info, dict) \
+                and info.get('id') == args.session:
+            directory = session_directory(info)
+        if exists and directory is not None:
+            raise Refusal(f'no session {args.session} in {args.worktree}; its row records '
+                          f'dir={directory}')
+        if exists:
+            raise Refusal(f'no session {args.session} in {args.worktree}; its row records '
+                          f'no directory')
+        raise Refusal(f'no session {args.session} in {args.worktree}; no row exists for the '
+                      f'session')
     if not args.detach:
         fd = take_lock(session_path(args.session, '.lock'))
         try:
@@ -1876,6 +1961,9 @@ def main(argv):
         if command == 'status':
             return run_status(ns)
         return run_check()
+    except Refusal as err:
+        print(f'opencode_junior: {err}', file=sys.stderr)
+        return 2
     except Failure as err:
         print(f'opencode_junior: {err}', file=sys.stderr)
         if 'not found' not in str(err):
@@ -2104,6 +2192,24 @@ def selftest_detach(expect):
                                     'Commits: unknown..unknown' in lines),
                        (0, f'junior {S} done o/r#1', True, True))
 
+                wrong = os.path.join(tmp, 'wrong-directory')
+                os.makedirs(wrong, exist_ok=True)
+                before_runs = read_state(session_path(S, '.json'))['runs']
+                r = run('continue', wrong, S, message, FAKE_OPENCODE_EXPORT='1',
+                        FAKE_OPENCODE_EXPORT_DIRECTORY=os.path.realpath(tmp))
+                expect('detach 2a continue from the wrong directory is refused',
+                       (r.returncode, r.stderr,
+                        read_state(session_path(S, '.json'))['runs']),
+                       (2, f'opencode_junior: no session {S} in {wrong}; its row records '
+                           f'dir={os.path.realpath(tmp)}\n', before_runs))
+                absent = 'ses_' + '6' * 26
+                r = run('continue', wrong, absent, message, FAKE_OPENCODE_EXPORT='1',
+                        FAKE_OPENCODE_EXPORT_DIRECTORY=os.path.realpath(tmp))
+                expect('detach 2b continue with no row says so',
+                       (r.returncode, r.stderr),
+                       (2, f'opencode_junior: no session {absent} in {wrong}; no row exists for '
+                           f'the session\n'))
+
                 state = read_state(session_path(S, '.json'))
                 expect('detach 3', (state['runs'], state['status'], state['exit'],
                                     state['worktree'], state['owner']),
@@ -2128,6 +2234,13 @@ def selftest_detach(expect):
                 r2 = run('wait', T, '--timeout', '0')
                 expect('detach 6', (r.returncode, r2.returncode, r2.stdout),
                        (0, 2, f'junior {T} running o/r#2\n'))
+                r = run('status')
+                t_rows = [line for line in r.stdout.split('\n')
+                          if line.startswith(f'row {T} ')]
+                expect('detach 6a status row carries dir=',
+                       (r.returncode, len(t_rows),
+                        t_rows[0].endswith(f'dir={os.path.realpath(tmp)}') if t_rows else None),
+                       (0, 1, True))
 
                 r = run('continue', tmp, T, message, '--detach', FAKE_OPENCODE_EXPORT='1')
                 expect('detach 7', (r.returncode, r.stderr.startswith(
@@ -2268,10 +2381,13 @@ def selftest_orchestrator(expect):
         values['source'] = 'test'
         return values
 
-    def row(pid, session, owner='none', lane='lane'):
-        return {'session': session, 'owner': owner, 'lane': lane,
-                'started': '2026-01-01T00:00:00Z', 'heartbeat': '2026-01-01T00:00:00Z',
-                'pid': pid}
+    def row(pid, session, owner='none', lane='lane', directory=None):
+        value = {'session': session, 'owner': owner, 'lane': lane,
+                 'started': '2026-01-01T00:00:00Z', 'heartbeat': '2026-01-01T00:00:00Z',
+                 'pid': pid}
+        if directory is not None:
+            value['dir'] = directory
+        return value
 
     def called(thunk):
         recorded = []
@@ -2626,7 +2742,7 @@ def selftest_orchestrator(expect):
 
             path = use('status', slots=7, per_owner=2, floor=3)
             orchestrator.save_state(path, {
-                'rows': [row(os.getpid(), 'ses_s', 'alice', 'lane-a')],
+                'rows': [row(os.getpid(), 'ses_s', 'alice', 'lane-a', '/work/s')],
                 'queue': [{'requested': '2026-01-01T00:00:00Z', 'owner': 'bob',
                            'lane': 'lane-b',
                            'args': request('ses_q', worktree='/w/b')}],
@@ -2642,7 +2758,8 @@ def selftest_orchestrator(expect):
             policy_source = os.environ['AGENT_WORKFLOW_ORCHESTRATOR']
             expect('orchestrator status',
                    (code, 'slots 1/7' in lines,
-                    any(line.startswith('row ses_s owner=alice lane=lane-a ') for line in lines),
+                    any(line.startswith('row ses_s owner=alice lane=lane-a ')
+                        and line.endswith(' dir=/work/s') for line in lines),
                     'queue 1' in lines,
                     any(line.startswith('queued 1 owner=bob lane=lane-b worktree=/w/b '
                                         'requested=2026-01-01T00:00:00Z')
