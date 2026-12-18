@@ -9,6 +9,9 @@ description: >-
 
 # The queue
 
+An adopter outside nifeos and partsfoundry uses only the owner-line format below; its repository's
+own `AGENTS.md` says how its pull requests are armed and swept.
+
 Every open pull request in both organizations has something moving it to merge. This skill says
 how to tell, and what to do when nothing is.
 

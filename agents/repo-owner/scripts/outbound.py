@@ -8,20 +8,24 @@
     outbound.py --selftest
 
 The repo owner never opens, comments on or replies to a third-party issue directly. It drafts one
-entry in a private outbox repository. The architect reviews the exact text and comments
+entry in a private outbox repository. The configured approver reviews the exact text and comments
 `Approved: <hash>`. `post` refuses without that comment from the approver, and refuses when the
 text no longer hashes to the approved value.
 
 The outbox repository is named by `--outbox`, `REPO_OWNER_OUTBOX`, or the configured `[outbox]`
-`repository` when that value is not empty. The pilot has the architect run `post`, because the
-agent and the architect share one GitHub login; a bot identity is the durable fix.
+`repository` when that value is not empty. The configured approver must be a different GitHub login
+from the owner's for approval to be independent; when they share one login, the approver runs
+`post` under their own login and the approval is a pilot-only check. `draft` warns on stderr when
+the acting login equals the configured approver. A bot identity is the durable fix.
 
 Exit 0 on success, 1 when the approval is missing or the call fails, 2 on bad usage.
 """
 
 import argparse
+import contextlib
 import datetime
 import hashlib
+import io
 import json
 import os
 import re
@@ -102,9 +106,10 @@ def outbox(args, settings, env=None):
 
 def ensure_labels(repo, settings):
     for name, description in (
-            (settings['pending_label'], 'An outbound message waiting for the architect.'),
+            (settings['pending_label'],
+             'An outbound message waiting for the configured approver.'),
             (settings['sent_label'],
-             'An outbound message the architect approved and the owner posted.')):
+             'An outbound message the configured approver approved and the owner posted.')):
         try:
             gh('label', 'create', name, '-R', repo, '--color', 'fbca04',
                '--description', description)
@@ -114,6 +119,10 @@ def ensure_labels(repo, settings):
 
 def draft(args, settings):
     repo = outbox(args, settings)
+    login = gh('api', 'user', '--jq', '.login').strip()
+    if login == settings['approver']:
+        print(f'outbound.py: warning: acting login {login} is also the configured approver',
+              file=sys.stderr)
     text = Path(args.text_file).read_text(encoding='utf-8').rstrip('\n')
     digest = sha(text)
     title = args.title or text.strip().split('\n')[0].lstrip('# ').strip() or 'Outbound message'
@@ -126,7 +135,7 @@ def draft(args, settings):
              else 'none'),
             ('<the reason for this message>', args.why),
             ('<sha256 of the exact text>', digest),
-            ('<the exact text the architect reviews and approves>', text)):
+            ('<the exact text the configured approver reviews and approves>', text)):
         body = body.replace(old, new)
     ensure_labels(repo, settings)
     url = gh('issue', 'create', '-R', repo, '--title', f'Outbound: {args.target}',
@@ -297,6 +306,52 @@ def selftest():
             ('flag outbox wins over environment',
              outbox(type('Flag', (), {'outbox': 'flag/out'})(), alt,
                     env={'REPO_OWNER_OUTBOX': 'env/out'}), 'flag/out'),
+        ]
+
+        def run_draft(approver, login):
+            text_path = os.path.join(tmp, f'text-{login}.txt')
+            with open(text_path, 'w', encoding='utf-8') as f:
+                f.write('# Title\n\nBody.\n')
+            calls = []
+
+            def fake_gh(*args, input_text=None):
+                calls.append(args)
+                if args[:2] == ('api', 'user'):
+                    return login + '\n'
+                if args[:2] == ('issue', 'create'):
+                    return 'https://github.com/o/r/issues/1\n'
+                return ''
+
+            class DraftArgs:
+                target = 'o/r#1'
+                action = 'comment'
+                why = 'because'
+                title = None
+                outbox = 'o/r'
+                text_file = text_path
+
+            saved = gh
+            globals()['gh'] = fake_gh
+            out = io.StringIO()
+            err = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    rc = draft(DraftArgs(), dict(settings, approver=approver))
+            finally:
+                globals()['gh'] = saved
+            return rc, out.getvalue(), err.getvalue(), calls
+
+        rc_same, _, err_same, calls_same = run_draft('calef', 'calef')
+        rc_other, _, err_other, _ = run_draft('calef', 'other')
+        cases += [
+            ('draft warns when approver equals acting login',
+             (rc_same,
+              'warning: acting login calef is also the configured approver' in err_same),
+             (0, True)),
+            ('draft stays silent on a different acting login',
+             (rc_other, 'warning' in err_other), (0, False)),
+            ('draft checks the acting login',
+             ('api', 'user', '--jq', '.login') in calls_same, True),
         ]
         missing = os.path.join(tmp, 'missing.toml')
         cases.append(('missing config refused',
