@@ -190,6 +190,9 @@ def selftest():
         'ledger': {
             'wip_limit': 4,
         },
+        'governance': {
+            'decision_maker': 'calef',
+        },
         'models': {
             'routes': {
                 'repo-owner': 'openrouter/deepseek/deepseek-v4.1-flash-1214',
@@ -228,6 +231,7 @@ def selftest():
         ('blocks edge', edge('o/r#1', 'blocks', 'o/r#2'), ('o/r#1', 'o/r#2')),
         ('prose is ignored', refs('This is blocked by nothing.', 'o/r'), []),
         ('shipped config equals defaults', settings, config.DEFAULTS),
+        ('shipped decision-maker', settings['governance']['decision_maker'], 'calef'),
         ('resolved config keeps prior values', without_ignore, prior_values),
         ('resolved config adds ignore default', settings['labels']['ignore'],
          ('repo-owners', 'outbound-pending', 'outbound-sent')),
@@ -256,6 +260,31 @@ def selftest():
         cases.append(('malformed config refused',
                       malformed in (error_of(lambda: config.load(
                           env={'REPO_OWNER_CONFIG': malformed})) or ''), True))
+        governance = os.path.join(tmp, 'governance.toml')
+        with open(governance, 'w', encoding='utf-8') as f:
+            f.write('[governance]\ndecision_maker = "nifeos/crate-maintainers"\n')
+        cases.append(('alternate decision-maker loads',
+                      config.load(env={'REPO_OWNER_CONFIG': governance})
+                      ['governance']['decision_maker'],
+                      'nifeos/crate-maintainers'))
+        empty_governance = os.path.join(tmp, 'empty-governance.toml')
+        with open(empty_governance, 'w', encoding='utf-8') as f:
+            f.write('[governance]\ndecision_maker = ""\n')
+        empty_error = error_of(lambda: config.load(
+            env={'REPO_OWNER_CONFIG': empty_governance})) or ''
+        cases.append(('empty decision-maker refused',
+                      empty_governance in empty_error
+                      and 'decision_maker in [governance]' in empty_error
+                      and 'non-empty string' in empty_error, True))
+        wrong_governance = os.path.join(tmp, 'wrong-governance.toml')
+        with open(wrong_governance, 'w', encoding='utf-8') as f:
+            f.write('[governance]\ndecision_maker = 7\n')
+        wrong_error = error_of(lambda: config.load(
+            env={'REPO_OWNER_CONFIG': wrong_governance})) or ''
+        cases.append(('non-string decision-maker refused',
+                      wrong_governance in wrong_error
+                      and 'decision_maker in [governance]' in wrong_error
+                      and 'must be a string' in wrong_error, True))
     bad = 0
     for label, got, want in cases:
         if got != want:
