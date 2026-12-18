@@ -5,15 +5,17 @@
     ledger.py --selftest
 
 The ledger is the repo owner's standing report and the roadmap every stakeholder reads. It is one
-pinned issue labeled `repo-ledger` in the repository. `render` prints it; `--write` replaces the
-body of that issue, creating and pinning it when it does not exist.
+pinned issue carrying the configured ledger label (`labels.ledger`) in the repository. `render`
+prints it; `--write` replaces the body of that issue, creating and pinning it when it does not
+exist.
 
 Sections, in order: Now, Next, Blocked, Requests from, Dependencies, Not doing, Health. The script
 fills what GitHub records. The owner edits the prose that GitHub does not record, such as a refusal
 reason or the settings state, in the issue itself. On `--write`, the Health lines whose keys the
-script does not write are kept, in order, under the rendered Health lines. Issues labeled
-`repo-ledger` are not counted or listed, and neither are issues carrying a label in the configured
-ignore list (default `repo-owners`, `outbound-pending` and `outbound-sent`).
+script does not write are kept, in order, under the rendered Health lines. Issues carrying the
+configured ledger label are not counted or listed, and neither are issues carrying a label in the
+configured ignore list (`labels.ignore`); the configured `[lease] label` and `[outbox]` pending
+and sent labels are added to that list.
 
 Exit 0 on success, 1 when GitHub fails, 2 on bad usage.
 """
@@ -27,6 +29,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -147,9 +150,9 @@ def render(repo, issues, pulls, owner, labels, wip_limit):
 
 
 def find(repo, label):
-    out = gh('issue', 'list', '-R', repo, '--label', label, '--state', 'open',
-             '--json', 'number,body', '--limit', '10')
-    found = json.loads(out or '[]')
+    out = gh('api', f'repos/{repo}/issues?state=open'
+                    f'&labels={urllib.parse.quote(label)}&per_page=10')
+    found = [issue for issue in json.loads(out or '[]') if 'pull_request' not in issue]
     if len(found) > 1:
         raise Failure(f'{len(found)} open issues in {repo} are labeled {label}; keep one')
     return found[0] if found else None
@@ -303,7 +306,7 @@ def selftest():
     edits = []
 
     def fake_write_gh(*args, input_text=None):
-        if args[:2] == ('issue', 'list'):
+        if args[:1] == ('api',):
             return json.dumps([{'number': 42, 'body': existing}])
         if args[:2] == ('issue', 'edit'):
             edits.append(input_text)
@@ -396,6 +399,77 @@ def selftest():
         cases.append(('malformed config refused',
                       malformed in (error_of(lambda: config.load(
                           env={'REPO_OWNER_CONFIG': malformed})) or ''), True))
+
+        custom_ignore_path = os.path.join(tmp, 'custom-ignore.toml')
+        with open(custom_ignore_path, 'w', encoding='utf-8') as f:
+            f.write('[lease]\nlabel = "lease-rows"\n'
+                    '[outbox]\npending_label = "pending-mail"\n'
+                    'sent_label = "sent-mail"\n')
+        custom = config.load(env={'REPO_OWNER_CONFIG': custom_ignore_path})
+        custom_labels = custom['labels']
+        custom_issues = [
+            {'number': 20, 'title': 'custom-lease', 'labels': [{'name': 'lease-rows'}],
+             'assignees': [], 'body': ''},
+            {'number': 21, 'title': 'custom-pending',
+             'labels': [{'name': 'pending-mail'}], 'assignees': [], 'body': ''},
+            {'number': 22, 'title': 'custom-sent', 'labels': [{'name': 'sent-mail'}],
+             'assignees': [], 'body': ''},
+            {'number': 23, 'title': 'fresh-custom', 'labels': [], 'assignees': [],
+             'body': ''},
+        ]
+
+        def fake_custom_gh(*args, **kwargs):
+            return json.dumps(custom_issues if args[0] == 'issue' else pulls)
+
+        globals()['gh'] = fake_custom_gh
+        try:
+            custom_read, custom_pulls = read('o/r', custom_labels)
+        finally:
+            globals()['gh'] = saved_gh
+        custom_text = sections('o/r', custom_read, custom_pulls, custom_labels, alt_limit)
+        cases += [
+            ('custom lease label added to ignore',
+             'lease-rows' in custom_labels['ignore'], True),
+            ('custom outbox pending label added to ignore',
+             'pending-mail' in custom_labels['ignore'], True),
+            ('custom outbox sent label added to ignore',
+             'sent-mail' in custom_labels['ignore'], True),
+            ('custom ignored issues are not read',
+             [issue['number'] for issue in custom_read], [23]),
+            ('custom ignored issues are not counted',
+             ('- open issues: 1' in custom_text
+              and '- untriaged: 1' in custom_text), True),
+            ('custom ignored issues are absent from text',
+             any(f'#{n}' in custom_text for n in (20, 21, 22)), False),
+        ]
+
+    find_calls = []
+
+    def fake_find_gh(*args, input_text=None):
+        find_calls.append(args)
+        return json.dumps([
+            {'number': 3, 'body': 'x', 'pull_request': {'url': 'https://example/pr/3'}},
+            {'number': 4, 'body': 'the ledger'},
+        ])
+
+    saved_gh = gh
+    globals()['gh'] = fake_find_gh
+    try:
+        found = find('o/r', 'repo-ledger')
+    finally:
+        globals()['gh'] = saved_gh
+    cases += [
+        ('find reads the REST issues endpoint',
+         ('api', 'repos/o/r/issues?state=open&labels=repo-ledger&per_page=10')
+         in find_calls, True),
+        ('find skips pull requests', found['number'], 4),
+        ('docstring names the configured ledger label',
+         '`labels.ledger`' in __doc__, True),
+        ('docstring avoids shipped label names',
+         any(name in __doc__ for name in (
+             'repo-ledger', 'repo-owners', 'outbound-pending', 'outbound-sent')), False),
+    ]
+
     bad = 0
     for label, got, want in cases:
         if got != want:
