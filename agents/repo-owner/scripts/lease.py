@@ -435,6 +435,12 @@ def selftest():
             return ''
         raise AssertionError(args)
 
+    def fake_run(argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = main(argv)
+        return rc, out.getvalue(), err.getvalue()
+
     saved_gh = gh
     saved_env = os.environ.pop('REPO_OWNER_CONFIG', None)
     lease_cases = []
@@ -451,6 +457,15 @@ def selftest():
             lease_cases.append(('status on a missing lease is free',
                                 (empty_rc, out.getvalue(), len(created)),
                                 (0, 'o/r: free\n', 0)))
+            hb_rc, _, hb_err = fake_run(['heartbeat', 'o/r', '--owner', 'me'])
+            rel_rc, _, rel_err = fake_run(['release', 'o/r', '--owner', 'me'])
+            lease_cases.append((
+                'heartbeat and release on a missing lease refuse',
+                (hb_rc, rel_rc,
+                 'refused, the lease names free' in hb_err,
+                 'refused, the lease names free' in rel_err,
+                 len(created)),
+                (1, 1, True, True, 0)))
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 acquire_rc = main(['acquire', 'o/r', '--owner', 'opencode@h/ses_a'])
@@ -480,7 +495,7 @@ def selftest():
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 missing_rc = main(['heartbeat', 'empty/r', '--owner', 'me'])
-            lease_cases.append(('heartbeat on a missing lease refuses',
+            lease_cases.append(('heartbeat on a missing row refuses',
                                 (missing_rc, 'refused, the lease names free' in err.getvalue()),
                                 (1, True)))
     finally:
