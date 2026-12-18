@@ -6,7 +6,9 @@ ttl_minutes = 240
 
 [outbox]
 repository = ""
-approver = "calef"
+# The smelter App of the organization that holds the outbox (partsfoundry/outbound). Its approval is a
+# workflow dispatch in that repository, so a session logged in as a person cannot write it.
+approver = "partsfoundry-smelter[bot]"
 pending_label = "outbound-pending"
 sent_label = "outbound-sent"
 
