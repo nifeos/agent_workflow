@@ -45,9 +45,9 @@ The first line of every lane's pull request body is
   IDs"), or, where the ledger has no row for you, the handle, session id or fixed string your
   launcher writes at the top of the brief.
 
-A claim passes the owner in `NIFE_CLAIM_OWNER`, which `script/claim` in nife checks against the
-harness the shell runs under. Each harness sets a different variable, so each reaches the string
-its own way:
+A claim passes the owner in `NIFE_CLAIM_OWNER`, which the repository's claim command (for example
+nife's `script/claim`) checks against the harness the shell runs under. Each harness sets a
+different variable, so each reaches the string its own way:
 
 | harness | what it sets | the owner string |
 |---|---|---|
@@ -67,7 +67,7 @@ its own way:
   `: lane-owner` is not available. The owner is fixed for the agent rather than for the session,
   and the launcher writes it at the top of the brief, as `hermes@<host>/<id>`. The lane passes
   that string in `NIFE_CLAIM_OWNER`. When nothing names one, and neither `CLAUDECODE` nor
-  `OPENCODE` is 1, `script/claim` derives `hermes@<host>/$HERMES_SESSION_ID`, and refuses the
+  `OPENCODE` is 1, the claim command derives `hermes@<host>/$HERMES_SESSION_ID`, and refuses the
   claim with a line naming the variable when it is unset. The derivation is the fallback: a lane
   that has the fixed string uses it, so a resumed session keeps its owner.
 

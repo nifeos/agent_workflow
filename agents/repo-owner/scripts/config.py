@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""The adopter configuration of the repo-owner scripts.
+
+`REPO_OWNER_CONFIG` names an explicit TOML file when set. Otherwise the shipped file
+`agents/repo-owner/config.toml` is read. A missing file, an unreadable one, a TOML parse
+error, an unknown section or key, and a value of the wrong type are refused with a Failure
+naming the path and the offending name. A found file overlays `DEFAULTS` key by key.
+
+The sections and keys are: `[lease]` (`repository`, `label`, `title`, `ttl_minutes`);
+`[outbox]` (`repository`, `approver`, `pending_label`, `sent_label`); `[labels]` (`ready`,
+`primary_ready`, `holds`, `closed`, `ledger`, `ledger_title`, `ledger_description`,
+`request`, `request_description`, `ready_color`, `ready_description`); `[claim]` (`command`);
+`[ledger]` (`wip_limit`); and `[models]` with `[models.routes]` mapping each role to a
+model id and `[models.trailers.<model>]` carrying `name` and `address`.
+
+`load(env=None)` returns the sections as nested dicts. `ttl_minutes` and `wip_limit` are
+integers at least 1, and `ready`, `holds` and `closed` are tuples of strings.
+
+Requires Python 3.11 or newer for `tomllib`.
+"""
+
+import copy
+import os
+import tomllib
+from pathlib import Path
+
+ENV = 'REPO_OWNER_CONFIG'
+DEFAULT_PATH = Path(__file__).resolve().parent.parent / 'config.toml'
+
+DEFAULTS = {
+    'lease': {
+        'repository': 'nifeos/agent_workflow',
+        'label': 'repo-owners',
+        'title': 'Repo owners: the single-threaded lease for each repository',
+        'ttl_minutes': 1440,
+    },
+    'outbox': {
+        'repository': '',
+        'approver': 'calef',
+        'pending_label': 'outbound-pending',
+        'sent_label': 'outbound-sent',
+    },
+    'labels': {
+        'ready': ('triaged', 'agent-ready'),
+        'primary_ready': 'triaged',
+        'holds': ('needs-architect', 'needs-bench', 'blocked'),
+        'closed': ('wontfix', 'duplicate', 'invalid'),
+        'ledger': 'repo-ledger',
+        'ledger_title': 'Repo ledger',
+        'ledger_description': 'The roadmap, dependencies and health of this repository.',
+        'request': 'request',
+        'request_description': 'A request from another repository of the project.',
+        'ready_color': 'fbca04',
+        'ready_description': 'Assessed, ordered and claimable unless a hold label says otherwise.',
+    },
+    'claim': {
+        'command': 'script/claim',
+    },
+    'ledger': {
+        'wip_limit': 4,
+    },
+    'models': {
+        'routes': {
+            'repo-owner': 'openrouter/deepseek/deepseek-v4.1-flash-1214',
+            'senior-engineer': 'openrouter/deepseek/deepseek-v4.1-flash-1214',
+            'lane': 'openrouter/deepseek/deepseek-v4.1-flash-1214',
+            'pull-request-reviewer': 'openrouter/deepseek/deepseek-v4.1-flash-1214',
+            'junior-engineer': 'openrouter/deepseek/deepseek-v4.1-flash-1017',
+            'research-gatherer': 'openrouter/deepseek/deepseek-v4.1-flash-1017',
+            'shepherd': 'openrouter/deepseek/deepseek-v4.1-flash-1017',
+            'technical-writer': 'openrouter/deepseek/deepseek-v4.1-flash-1017',
+            'organization-steward': 'openrouter/deepseek/deepseek-v4.1-flash-1017',
+        },
+        'trailers': {
+            'openrouter/deepseek/deepseek-v4.1-flash-1214': {
+                'name': 'DeepSeek V4.1 Flash',
+                'address': 'noreply@deepseek.com',
+            },
+            'openrouter/deepseek/deepseek-v4.1-flash-1017': {
+                'name': 'DeepSeek V4.1 Flash',
+                'address': 'noreply@deepseek.com',
+            },
+        },
+    },
+}
+
+SECTIONS = {
+    'lease': ('repository', 'label', 'title', 'ttl_minutes'),
+    'outbox': ('repository', 'approver', 'pending_label', 'sent_label'),
+    'labels': (
+        'ready', 'primary_ready', 'holds', 'closed', 'ledger', 'ledger_title',
+        'ledger_description', 'request', 'request_description', 'ready_color',
+        'ready_description',
+    ),
+    'claim': ('command',),
+    'ledger': ('wip_limit',),
+}
+LIST_KEYS = {
+    ('labels', 'ready'), ('labels', 'holds'), ('labels', 'closed'),
+}
+INT_KEYS = {
+    ('lease', 'ttl_minutes'), ('ledger', 'wip_limit'),
+}
+
+
+class Failure(Exception):
+    """A configuration refusal the action scripts turn into their own error line."""
+
+
+def config_path(env=None):
+    env = os.environ if env is None else env
+    explicit = env.get(ENV)
+    if explicit:
+        return explicit
+    return str(DEFAULT_PATH)
+
+
+def _check_value(path, section, key, value):
+    if (section, key) in LIST_KEYS:
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            raise Failure(f'{path}: {key} in [{section}] must be a list of strings')
+        return tuple(value)
+    if (section, key) in INT_KEYS:
+        if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+            raise Failure(f'{path}: {key} in [{section}] must be an integer at least 1')
+        return value
+    if not isinstance(value, str):
+        raise Failure(f'{path}: {key} in [{section}] must be a string')
+    return value
+
+
+def _overlay_models(path, body, values):
+    if not isinstance(body, dict):
+        raise Failure(f'{path}: [models] must be a table')
+    for key, value in body.items():
+        if key not in ('routes', 'trailers'):
+            raise Failure(f'{path}: unknown key {key!r} in [models]')
+        if not isinstance(value, dict):
+            raise Failure(f'{path}: [models.{key}] must be a table')
+        if key == 'routes':
+            for role, model in value.items():
+                if not isinstance(model, str):
+                    raise Failure(f'{path}: route {role!r} in [models.routes] must be a string')
+                values['models']['routes'][role] = model
+            continue
+        for model, row in value.items():
+            if not isinstance(row, dict):
+                raise Failure(f'{path}: trailer {model!r} in [models.trailers] must be a table')
+            for field in row:
+                if field not in ('name', 'address'):
+                    raise Failure(
+                        f'{path}: unknown key {field!r} in [models.trailers.{model!r}]')
+            for field in ('name', 'address'):
+                if field not in row:
+                    raise Failure(
+                        f'{path}: trailer {model!r} in [models.trailers] needs {field}')
+                if not isinstance(row[field], str):
+                    raise Failure(
+                        f'{path}: {field} of trailer {model!r} in [models.trailers] must be a '
+                        'string')
+            values['models']['trailers'][model] = {
+                'name': row['name'],
+                'address': row['address'],
+            }
+
+
+def _overlay(path, document, values):
+    for section, body in document.items():
+        if section == 'models':
+            _overlay_models(path, body, values)
+            continue
+        if section not in SECTIONS:
+            raise Failure(f'{path}: unknown section [{section}]')
+        if not isinstance(body, dict):
+            raise Failure(f'{path}: [{section}] must be a table')
+        for key, value in body.items():
+            if key not in SECTIONS[section]:
+                raise Failure(f'{path}: unknown key {key!r} in [{section}]')
+            values[section][key] = _check_value(path, section, key, value)
+
+
+def load(env=None):
+    """The configuration from REPO_OWNER_CONFIG or the shipped file, overlaid on DEFAULTS."""
+    path = config_path(env)
+    if not os.path.exists(path):
+        raise Failure(f'{path}: no such config file')
+    try:
+        with open(path, 'rb') as f:
+            document = tomllib.load(f)
+    except OSError as err:
+        raise Failure(f'{path}: cannot read: {err.strerror}')
+    except (tomllib.TOMLDecodeError, ValueError) as err:
+        raise Failure(f'{path}: cannot parse: {err}')
+    values = copy.deepcopy(DEFAULTS)
+    _overlay(path, document, values)
+    return values

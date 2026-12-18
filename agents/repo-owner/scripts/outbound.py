@@ -12,9 +12,9 @@ entry in a private outbox repository. The architect reviews the exact text and c
 `Approved: <hash>`. `post` refuses without that comment from the approver, and refuses when the
 text no longer hashes to the approved value.
 
-The outbox repository is named by `--outbox` or `REPO_OWNER_OUTBOX`. The pilot has the architect run
-`post`, because the agent and the architect share one GitHub login; a bot identity is the durable
-fix.
+The outbox repository is named by `--outbox`, `REPO_OWNER_OUTBOX`, or the configured `[outbox]`
+`repository` when that value is not empty. The pilot has the architect run `post`, because the
+agent and the architect share one GitHub login; a bot identity is the durable fix.
 
 Exit 0 on success, 1 when the approval is missing or the call fails, 2 on bad usage.
 """
@@ -27,20 +27,19 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import config  # noqa: E402
+
 TEMPLATE = Path(__file__).resolve().parent.parent / 'templates' / 'outbound.md'
-PENDING = 'outbound-pending'
-SENT = 'outbound-sent'
-DEFAULT_APPROVER = 'calef'
 FULL = re.compile(r'(?:https?://github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)'
                   r'(?:/(?:issues|pull)/|#)([0-9]+)')
 REPO = re.compile(r'^(?:https?://github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/?$')
 APPROVED = re.compile(r'^\s*Approved:\s*([0-9a-f]{64})\s*$', re.I)
 
-
-class Failure(Exception):
-    pass
+Failure = config.Failure
 
 
 def gh(*args, input_text=None):
@@ -93,17 +92,19 @@ def approval(comments, digest, approver):
     return None
 
 
-def outbox(args):
-    name = args.outbox or os.environ.get('REPO_OWNER_OUTBOX')
+def outbox(args, settings, env=None):
+    env = os.environ if env is None else env
+    name = args.outbox or env.get('REPO_OWNER_OUTBOX') or settings['repository']
     if not name:
         raise Failure('name the outbox with --outbox or REPO_OWNER_OUTBOX')
     return name
 
 
-def ensure_labels(repo):
+def ensure_labels(repo, settings):
     for name, description in (
-            (PENDING, 'An outbound message waiting for the architect.'),
-            (SENT, 'An outbound message the architect approved and the owner posted.')):
+            (settings['pending_label'], 'An outbound message waiting for the architect.'),
+            (settings['sent_label'],
+             'An outbound message the architect approved and the owner posted.')):
         try:
             gh('label', 'create', name, '-R', repo, '--color', 'fbca04',
                '--description', description)
@@ -111,8 +112,8 @@ def ensure_labels(repo):
             pass
 
 
-def draft(args):
-    repo = outbox(args)
+def draft(args, settings):
+    repo = outbox(args, settings)
     text = Path(args.text_file).read_text(encoding='utf-8').rstrip('\n')
     digest = sha(text)
     title = args.title or text.strip().split('\n')[0].lstrip('# ').strip() or 'Outbound message'
@@ -127,9 +128,9 @@ def draft(args):
             ('<sha256 of the exact text>', digest),
             ('<the exact text the architect reviews and approves>', text)):
         body = body.replace(old, new)
-    ensure_labels(repo)
+    ensure_labels(repo, settings)
     url = gh('issue', 'create', '-R', repo, '--title', f'Outbound: {args.target}',
-             '--label', PENDING, '--body-file', '-', input_text=body).strip()
+             '--label', settings['pending_label'], '--body-file', '-', input_text=body).strip()
     print(f'{url}\nhash {digest}')
     return 0
 
@@ -139,8 +140,8 @@ def fetch(repo, entry):
     return json.loads(out)
 
 
-def post(args):
-    repo = outbox(args)
+def post(args, settings):
+    repo = outbox(args, settings)
     issue = fetch(repo, args.entry)
     fields = parse_entry(issue['body'])
     digest = fields['hash']
@@ -171,24 +172,24 @@ def post(args):
             .replace('**Approval:** pending', f'**Approval:** approved by {args.approver} at {now()}')
             .replace('**Posted:** -', f'**Posted:** {url}'))
     gh('issue', 'edit', str(args.entry), '-R', repo, '--body-file', '-', input_text=body)
-    gh('issue', 'edit', str(args.entry), '-R', repo, '--add-label', SENT,
-       '--remove-label', PENDING)
+    gh('issue', 'edit', str(args.entry), '-R', repo, '--add-label', settings['sent_label'],
+       '--remove-label', settings['pending_label'])
     gh('issue', 'comment', str(args.entry), '-R', repo, '--body', f'Posted: {url}')
     print(url)
     return 0
 
 
-def audit(args):
-    repo = outbox(args)
+def audit(args, settings):
+    repo = outbox(args, settings)
     out = gh('issue', 'list', '-R', repo, '--state', 'open', '--json',
              'number,title,body,labels,comments,createdAt', '--limit', '200')
     entries = json.loads(out or '[]')
     bad = 0
     for issue in entries:
         labels = {label['name'] for label in issue.get('labels', [])}
-        if PENDING in labels:
+        if settings['pending_label'] in labels:
             print(f'pending #{issue["number"]} {issue["title"]} opened {issue["createdAt"]}')
-        if SENT in labels:
+        if settings['sent_label'] in labels:
             fields = parse_entry(issue['body'])
             if approval(issue.get('comments', []), fields['hash'], args.approver) is None:
                 print(f'sent without approval #{issue["number"]} {issue["title"]}')
@@ -214,10 +215,10 @@ def main(argv):
     p = sub.add_parser('post', add_help=False)
     p.add_argument('entry', type=int)
     p.add_argument('--outbox')
-    p.add_argument('--approver', default=DEFAULT_APPROVER)
+    p.add_argument('--approver')
     a = sub.add_parser('audit', add_help=False)
     a.add_argument('--outbox')
-    a.add_argument('--approver', default=DEFAULT_APPROVER)
+    a.add_argument('--approver')
     try:
         args = parser.parse_args(argv)
     except SystemExit:
@@ -227,13 +228,17 @@ def main(argv):
         print(__doc__.split('\n\n')[1], file=sys.stderr)
         return 2
     try:
-        return {'draft': draft, 'post': post, 'audit': audit}[args.command](args)
+        settings = config.load()['outbox']
+        if args.command in ('post', 'audit') and args.approver is None:
+            args.approver = settings['approver']
+        return {'draft': draft, 'post': post, 'audit': audit}[args.command](args, settings)
     except Failure as err:
         print(f'outbound.py: {err}', file=sys.stderr)
         return 1
 
 
 def selftest():
+    settings = config.load(env={})['outbox']
     text = '# A title\n\nBody line.\n'
     digest = sha(text)
     body = (f'# Outbound: o/r\n\n**Target:** o/r\n\n**Action:** comment\n\n'
@@ -256,7 +261,53 @@ def selftest():
         ('approval ignores another author', approval(comments[:1], digest, 'calef') is None, True),
         ('approval rejects another hash', approval(wrong, digest, 'calef') is None, True),
         ('hash stable', sha('x'), sha('x')),
+        ('default outbox repository', settings['repository'], ''),
+        ('default approver', settings['approver'], 'calef'),
+        ('default pending label', settings['pending_label'], 'outbound-pending'),
+        ('default sent label', settings['sent_label'], 'outbound-sent'),
     ]
+
+    def error_of(thunk):
+        try:
+            thunk()
+        except Failure as err:
+            return str(err)
+        return None
+
+    class Args:
+        outbox = None
+
+    cases.append(('empty default outbox requires a name',
+                  error_of(lambda: outbox(Args(), settings, env={})),
+                  'name the outbox with --outbox or REPO_OWNER_OUTBOX'))
+    with tempfile.TemporaryDirectory() as tmp:
+        override_path = os.path.join(tmp, 'override.toml')
+        with open(override_path, 'w', encoding='utf-8') as f:
+            f.write('[outbox]\nrepository = "o/out"\napprover = "alice"\n'
+                    'pending_label = "outbound-waiting"\nsent_label = "outbound-done"\n')
+        alt = config.load(env={'REPO_OWNER_CONFIG': override_path})['outbox']
+        cases += [
+            ('override outbox repository', alt['repository'], 'o/out'),
+            ('override approver', alt['approver'], 'alice'),
+            ('override pending label', alt['pending_label'], 'outbound-waiting'),
+            ('override sent label', alt['sent_label'], 'outbound-done'),
+            ('config supplies the outbox', outbox(Args(), alt, env={}), 'o/out'),
+            ('environment outbox wins over config',
+             outbox(Args(), alt, env={'REPO_OWNER_OUTBOX': 'env/out'}), 'env/out'),
+            ('flag outbox wins over environment',
+             outbox(type('Flag', (), {'outbox': 'flag/out'})(), alt,
+                    env={'REPO_OWNER_OUTBOX': 'env/out'}), 'flag/out'),
+        ]
+        missing = os.path.join(tmp, 'missing.toml')
+        cases.append(('missing config refused',
+                      missing in (error_of(lambda: config.load(
+                          env={'REPO_OWNER_CONFIG': missing})) or ''), True))
+        malformed = os.path.join(tmp, 'malformed.toml')
+        with open(malformed, 'w', encoding='utf-8') as f:
+            f.write('[outbox]\napprover = [\n')
+        cases.append(('malformed config refused',
+                      malformed in (error_of(lambda: config.load(
+                          env={'REPO_OWNER_CONFIG': malformed})) or ''), True))
     bad = 0
     for label, got, want in cases:
         if got != want:

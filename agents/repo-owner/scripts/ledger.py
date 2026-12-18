@@ -22,23 +22,19 @@ import contextlib
 import datetime
 import io
 import json
+import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import config  # noqa: E402
 import deps  # noqa: E402
 
-LABEL = 'repo-ledger'
-TITLE = 'Repo ledger'
-DESCRIPTION = 'The roadmap, dependencies and health of this repository.'
-HOLDS = ('needs-architect', 'needs-bench', 'blocked')
-READY = ('triaged', 'agent-ready')
 SCRIPT_HEALTH_KEYS = ('open issues', 'open pull requests', 'untriaged', 'ready')
 
-
-class Failure(Exception):
-    pass
+Failure = config.Failure
 
 
 def gh(*args, input_text=None):
@@ -56,10 +52,10 @@ def names(item):
     return {label['name'] for label in item.get('labels', [])}
 
 
-def read(repo):
+def read(repo, labels):
     issues = json.loads(gh('issue', 'list', '-R', repo, '--state', 'open',
                            '--json', 'number,title,labels,assignees,body') or '[]')
-    issues = [issue for issue in issues if LABEL not in names(issue)]
+    issues = [issue for issue in issues if labels['ledger'] not in names(issue)]
     pulls = json.loads(gh('pr', 'list', '-R', repo, '--state', 'open',
                           '--json', 'number,title,isDraft,labels,body') or '[]')
     return issues, pulls
@@ -73,29 +69,31 @@ def owner_line(body):
     return None
 
 
-def sections(repo, issues, pulls):
+def sections(repo, issues, pulls, labels, wip_limit):
+    ready_labels = set(labels['ready'])
+    hold_labels = set(labels['holds'])
+    request_label = labels['request']
     out = []
     now_items = []
     next_items = []
     blocked = []
     requests = []
     for issue in issues:
-        labels = names(issue)
-        if 'agent-ready' in labels and 'triaged' not in labels:
-            labels = labels | {'triaged'}
-        holds = sorted(labels & set(HOLDS))
+        found = names(issue)
+        is_ready = bool(found & ready_labels)
+        holds = sorted(found & hold_labels)
         dependency = [line.strip() for line in (issue.get('body') or '').split('\n')
                       if line.strip().lower().startswith('blocked-by:')]
         if holds or dependency:
             reason = ', '.join(holds + dependency) if (holds or dependency) else 'blocked'
             blocked.append(f"- #{issue['number']} {issue['title']}: {reason}")
             continue
-        if 'request' in labels or 'Request from' in (issue.get('body') or ''):
+        if request_label in found or 'Request from' in (issue.get('body') or ''):
             requests.append(f"- #{issue['number']} {issue['title']}")
         who = ', '.join(a['login'] for a in issue.get('assignees', []))
         if who:
             now_items.append(f"- #{issue['number']} {issue['title']}: {who}")
-        elif 'triaged' not in labels:
+        elif not is_ready:
             continue
         else:
             next_items.append(f"- #{issue['number']} {issue['title']}")
@@ -105,7 +103,7 @@ def sections(repo, issues, pulls):
         owner = owner_line(pull.get('body'))
         if owner and owner != 'none':
             now_items.append(f"- #{pull['number']} {pull['title']}: {owner}")
-    out.append('## Now (WIP {}/{})'.format(len(now_items), 4))
+    out.append('## Now (WIP {}/{})'.format(len(now_items), wip_limit))
     out += now_items or ['- none']
     out.append('')
     out.append('## Next (ordered)')
@@ -133,23 +131,24 @@ def sections(repo, issues, pulls):
     out.append(f'- open issues: {len(issues)}')
     out.append(f'- open pull requests: {len(pulls)}')
     untriaged = sum(1 for i in issues
-                    if not (names(i) & set(READY)) and not i.get('assignees'))
+                    if not (names(i) & ready_labels) and not i.get('assignees'))
     out.append(f'- untriaged: {untriaged}')
     out.append(f'- ready: {len(next_items)}')
     return '\n'.join(out)
 
 
-def render(repo, issues, pulls, owner):
+def render(repo, issues, pulls, owner, labels, wip_limit):
     head = [f'# Repo ledger: {repo}', '', f'Updated: {now()} by `{owner}`', '']
-    return '\n'.join(head) + '\n' + sections(repo, issues, pulls) + '\n'
+    return ('\n'.join(head) + '\n' + sections(repo, issues, pulls, labels, wip_limit)
+            + '\n')
 
 
-def find(repo):
-    out = gh('issue', 'list', '-R', repo, '--label', LABEL, '--state', 'open',
+def find(repo, label):
+    out = gh('issue', 'list', '-R', repo, '--label', label, '--state', 'open',
              '--json', 'number,body', '--limit', '10')
     found = json.loads(out or '[]')
     if len(found) > 1:
-        raise Failure(f'{len(found)} open issues in {repo} are labeled {LABEL}; keep one')
+        raise Failure(f'{len(found)} open issues in {repo} are labeled {label}; keep one')
     return found[0] if found else None
 
 
@@ -186,8 +185,8 @@ def merge_health(text, body):
     return text.rstrip('\n') + '\n' + '\n'.join(keep) + '\n'
 
 
-def write(repo, text):
-    found = find(repo)
+def write(repo, text, labels):
+    found = find(repo, labels['ledger'])
     if found:
         text = merge_health(text, found.get('body'))
         gh('issue', 'edit', str(found['number']), '-R', repo, '--body-file', '-',
@@ -195,12 +194,12 @@ def write(repo, text):
         print(f'ledger: updated {repo}#{found["number"]}')
         return
     try:
-        gh('label', 'create', LABEL, '-R', repo, '--color', '0e8a16', '--description',
-           DESCRIPTION)
+        gh('label', 'create', labels['ledger'], '-R', repo, '--color', '0e8a16',
+           '--description', labels['ledger_description'])
     except Failure:
         pass
-    url = gh('issue', 'create', '-R', repo, '--title', TITLE, '--label', LABEL,
-             '--body-file', '-', input_text=text).strip()
+    url = gh('issue', 'create', '-R', repo, '--title', labels['ledger_title'],
+             '--label', labels['ledger'], '--body-file', '-', input_text=text).strip()
     print(f'ledger: created {url}')
     number = url.rstrip('/').rsplit('/', 1)[-1]
     try:
@@ -224,10 +223,13 @@ def main(argv):
         print(__doc__.split('\n\n')[1], file=sys.stderr)
         return 2
     try:
-        issues, pulls = read(args.repo)
-        text = render(args.repo, issues, pulls, args.owner)
+        settings = config.load()
+        labels = settings['labels']
+        wip_limit = settings['ledger']['wip_limit']
+        issues, pulls = read(args.repo, labels)
+        text = render(args.repo, issues, pulls, args.owner, labels, wip_limit)
         if args.write:
-            write(args.repo, text)
+            write(args.repo, text, labels)
         else:
             print(text, end='')
         return 0
@@ -237,6 +239,9 @@ def main(argv):
 
 
 def selftest():
+    settings = config.load(env={})
+    labels = settings['labels']
+    wip_limit = settings['ledger']['wip_limit']
     issues = [
         {'number': 1, 'title': 'fresh', 'labels': [], 'assignees': [], 'body': ''},
         {'number': 2, 'title': 'ready', 'labels': [{'name': 'triaged'}],
@@ -270,10 +275,10 @@ def selftest():
     saved_gh = gh
     globals()['gh'] = fake_read_gh
     try:
-        read_issues, read_pulls = read('o/r')
+        read_issues, read_pulls = read('o/r', labels)
     finally:
         globals()['gh'] = saved_gh
-    text = sections('o/r', read_issues, read_pulls)
+    text = sections('o/r', read_issues, read_pulls, labels, wip_limit)
     existing = '\n'.join([
         '# Repo ledger: o/r',
         '',
@@ -297,11 +302,12 @@ def selftest():
     globals()['gh'] = fake_write_gh
     try:
         with contextlib.redirect_stdout(io.StringIO()):
-            write('o/r', text)
+            write('o/r', text, labels)
     finally:
         globals()['gh'] = saved_gh
     merged = edits[0] if edits else ''
     cases = [
+        ('now header default wip limit', '## Now (WIP 3/4)' in text, True),
         ('now has claimed issue', '- #3 active: calef' in text, True),
         ('now has lane', '- #7 lane: opencode@h/ses_a' in text, True),
         ('draft is absent', '#8' in text, False),
@@ -328,7 +334,48 @@ def selftest():
          and merged.count('- open issues:') == 1, True),
         ('health does not duplicate settings drift',
          merged.count('- settings drift:') == 1, True),
+        ('default ledger label', labels['ledger'], 'repo-ledger'),
+        ('default ledger title', labels['ledger_title'], 'Repo ledger'),
+        ('default ledger description', labels['ledger_description'],
+         'The roadmap, dependencies and health of this repository.'),
+        ('default holds', labels['holds'],
+         ('needs-architect', 'needs-bench', 'blocked')),
+        ('default ready', labels['ready'], ('triaged', 'agent-ready')),
+        ('default wip limit', wip_limit, 4),
     ]
+
+    def error_of(thunk):
+        try:
+            thunk()
+        except Failure as err:
+            return str(err)
+        return None
+
+    with tempfile.TemporaryDirectory() as tmp:
+        override_path = os.path.join(tmp, 'override.toml')
+        with open(override_path, 'w', encoding='utf-8') as f:
+            f.write('[labels]\nledger = "ledger-x"\nledger_title = "Ledger X"\n'
+                    'ledger_description = "Custom ledger."\nready = ["go"]\nholds = ["wait"]\n'
+                    '\n[ledger]\nwip_limit = 7\n')
+        alt = config.load(env={'REPO_OWNER_CONFIG': override_path})
+        alt_labels, alt_limit = alt['labels'], alt['ledger']['wip_limit']
+        alt_text = sections('o/r', read_issues, read_pulls, alt_labels, alt_limit)
+        cases += [
+            ('override ledger label', alt_labels['ledger'], 'ledger-x'),
+            ('override ledger title', alt_labels['ledger_title'], 'Ledger X'),
+            ('override wip limit', alt_limit, 7),
+            ('override wip header', '## Now (WIP 4/7)' in alt_text, True),
+        ]
+        missing = os.path.join(tmp, 'missing.toml')
+        cases.append(('missing config refused',
+                      missing in (error_of(lambda: config.load(
+                          env={'REPO_OWNER_CONFIG': missing})) or ''), True))
+        malformed = os.path.join(tmp, 'malformed.toml')
+        with open(malformed, 'w', encoding='utf-8') as f:
+            f.write('[ledger]\nwip_limit = [\n')
+        cases.append(('malformed config refused',
+                      malformed in (error_of(lambda: config.load(
+                          env={'REPO_OWNER_CONFIG': malformed})) or ''), True))
     bad = 0
     for label, got, want in cases:
         if got != want:
