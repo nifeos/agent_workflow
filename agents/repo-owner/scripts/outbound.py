@@ -16,7 +16,9 @@ The outbox repository is named by `--outbox`, `REPO_OWNER_OUTBOX`, or the config
 `repository` when that value is not empty. The configured approver must be a different GitHub login
 from the owner's for approval to be independent; when they share one login, the approver runs
 `post` under their own login and the approval is a pilot-only check. `draft` warns on stderr when
-the acting login equals the configured approver. A bot identity is the durable fix.
+the acting login equals the configured approver. The shipped configuration names the smelter App of the
+organization that holds the outbox, so the approval is a dispatch in that repository and no session can
+write it under a person's login.
 
 Exit 0 on success, 1 when the approval is missing or the call fails, 2 on bad usage.
 """
@@ -271,7 +273,7 @@ def selftest():
         ('approval rejects another hash', approval(wrong, digest, 'calef') is None, True),
         ('hash stable', sha('x'), sha('x')),
         ('default outbox repository', settings['repository'], ''),
-        ('default approver', settings['approver'], 'calef'),
+        ('default approver', settings['approver'], 'partsfoundry-smelter[bot]'),
         ('default pending label', settings['pending_label'], 'outbound-pending'),
         ('default sent label', settings['sent_label'], 'outbound-sent'),
     ]

@@ -55,7 +55,7 @@ DEFAULTS = {
     },
     'outbox': {
         'repository': '',
-        'approver': 'calef',
+        'approver': 'partsfoundry-smelter[bot]',
         'pending_label': 'outbound-pending',
         'sent_label': 'outbound-sent',
     },
