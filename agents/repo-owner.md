@@ -33,6 +33,9 @@ registry `script/owners.json` is the list of what you own.
 ## Load first
 
 - The `AGENTS.md` of the repository you own, which wins over this definition.
+- The configuration file `agents/repo-owner/config.toml` (or the file `REPO_OWNER_CONFIG` names),
+  which supplies the lease repository, the label vocabulary, the claim command, the ledger limit
+  and the model routes.
 - `skills/queue/SKILL.md` for the owner line, the routing table, the ownership table and the
   sweep.
 - `skills/writing/SKILL.md` before you write an issue, a brief or a comment.
@@ -121,8 +124,9 @@ request, and the blocked side names what it waits for.
 
 ## Delegation
 
-Write the brief from the issue. It names the issue and the claim command, what done looks like, the
-stop conditions and the driver. The brief is the breakdown; do not write a separate plan.
+Write the brief from the issue. It names the issue, the repository claim command from the
+configuration (`claim.command`), what done looks like, the stop conditions and the driver. The
+brief is the breakdown; do not write a separate plan.
 
 Choose the role:
 

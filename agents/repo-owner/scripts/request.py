@@ -19,17 +19,18 @@ success, 1 when GitHub fails, 2 on bad usage.
 """
 
 import argparse
+import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import config  # noqa: E402
+
 TEMPLATE = Path(__file__).resolve().parent.parent / 'templates' / 'request.md'
-LABEL = 'request'
-DESCRIPTION = 'A request from another repository of the project.'
 
-
-class Failure(Exception):
-    pass
+Failure = config.Failure
 
 
 def gh(*args, input_text=None):
@@ -69,10 +70,10 @@ def title(fields):
     return f"Request from {fields['from']}: {what}"
 
 
-def ensure_label(repo):
+def ensure_label(repo, label, description):
     try:
-        gh('label', 'create', LABEL, '-R', repo, '--color', 'fbca04',
-           '--description', DESCRIPTION)
+        gh('label', 'create', label, '-R', repo, '--color', 'fbca04',
+           '--description', description)
     except Failure:
         pass
 
@@ -106,13 +107,14 @@ def main(argv):
         'blocked_by': args.blocked_by, 'links': args.links, 'title': args.title,
     }
     try:
+        labels = config.load()['labels']
         text = body(fields)
         if args.dry_run:
             print(f'# {title(fields)}\n\n{text}')
             return 0
-        ensure_label(args.target)
+        ensure_label(args.target, labels['request'], labels['request_description'])
         url = gh('issue', 'create', '-R', args.target, '--title', title(fields),
-                 '--label', LABEL, '--body-file', '-', input_text=text).strip()
+                 '--label', labels['request'], '--body-file', '-', input_text=text).strip()
         print(url)
         return 0
     except Failure as err:
@@ -121,6 +123,7 @@ def main(argv):
 
 
 def selftest():
+    labels = config.load(env={})['labels']
     fields = {'from': 'nifeos/nife#42', 'customer': 'nife', 'driver': 'the updater',
               'what': 'a slot writer', 'acceptance': 'the updater reads it', 'priority': 'next',
               'blocked_by': '#7', 'links': 'record:0996', 'title': ''}
@@ -133,7 +136,39 @@ def selftest():
         ('title from what', title(fields), 'Request from nifeos/nife#42: a slot writer'),
         ('long title cut', title(dict(fields, what='x' * 100)).endswith('...'), True),
         ('explicit title', title(dict(fields, title='Mine')), 'Mine'),
+        ('default request label', labels['request'], 'request'),
+        ('default request description', labels['request_description'],
+         'A request from another repository of the project.'),
     ]
+
+    def error_of(thunk):
+        try:
+            thunk()
+        except Failure as err:
+            return str(err)
+        return None
+
+    with tempfile.TemporaryDirectory() as tmp:
+        override_path = os.path.join(tmp, 'override.toml')
+        with open(override_path, 'w', encoding='utf-8') as f:
+            f.write('[labels]\nrequest = "ask"\n'
+                    'request_description = "Ask this repository."\n')
+        override = config.load(env={'REPO_OWNER_CONFIG': override_path})['labels']
+        cases += [
+            ('override request label', override['request'], 'ask'),
+            ('override request description', override['request_description'],
+             'Ask this repository.'),
+        ]
+        missing = os.path.join(tmp, 'missing.toml')
+        cases.append(('missing config refused',
+                      missing in (error_of(lambda: config.load(
+                          env={'REPO_OWNER_CONFIG': missing})) or ''), True))
+        malformed = os.path.join(tmp, 'malformed.toml')
+        with open(malformed, 'w', encoding='utf-8') as f:
+            f.write('[labels]\nrequest = [\n')
+        cases.append(('malformed config refused',
+                      malformed in (error_of(lambda: config.load(
+                          env={'REPO_OWNER_CONFIG': malformed})) or ''), True))
     bad = 0
     for label, got, want in cases:
         if got != want:

@@ -19,22 +19,28 @@ that is not open, a self edge, and every cross-repository target it does not che
 finds a dangling edge, 0 otherwise.
 
 Exit 2 on bad usage, 1 when GitHub fails or `check` finds a problem.
+
+The repo-owner configuration is loaded before any GitHub call, so a malformed explicit
+configuration path is refused here as it is in the other repo-owner action scripts.
 """
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import config  # noqa: E402
 
 LINE = re.compile(r'^\s*(?:[-*]\s*)?(blocked[- ]by|blocks|blocking)\s*:\s*(.+?)\s*$', re.I)
 FULL = re.compile(r'(?:https?://github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)'
                   r'(?:/(?:issues|pull)/|#)([0-9]+)')
 HASH = re.compile(r'#([0-9]+)')
 
-
-class Failure(Exception):
-    pass
+Failure = config.Failure
 
 
 def gh(*args):
@@ -113,6 +119,7 @@ def main(argv):
         print(__doc__.split('\n\n')[1], file=sys.stderr)
         return 2
     try:
+        config.load()
         all_items = items(args.repo)
         edges = graph_from(all_items, args.repo)
         if args.command == 'graph':
@@ -149,6 +156,7 @@ def main(argv):
 
 
 def selftest():
+    settings = config.load(env={})
     cases = [
         ('normalize hash', normalize('#4', 'o/r'), 'o/r#4'),
         ('normalize full', normalize('o/r#5', 'x/y'), 'o/r#5'),
@@ -160,7 +168,32 @@ def selftest():
         ('blocked-by edge', edge('o/r#1', 'blocked-by', 'o/r#2'), ('o/r#2', 'o/r#1')),
         ('blocks edge', edge('o/r#1', 'blocks', 'o/r#2'), ('o/r#1', 'o/r#2')),
         ('prose is ignored', refs('This is blocked by nothing.', 'o/r'), []),
+        ('shipped config equals defaults', settings, config.DEFAULTS),
     ]
+
+    def error_of(thunk):
+        try:
+            thunk()
+        except Failure as err:
+            return str(err)
+        return None
+
+    with tempfile.TemporaryDirectory() as tmp:
+        override_path = os.path.join(tmp, 'override.toml')
+        with open(override_path, 'w', encoding='utf-8') as f:
+            f.write('[ledger]\nwip_limit = 9\n')
+        alt = config.load(env={'REPO_OWNER_CONFIG': override_path})
+        cases.append(('override wip limit', alt['ledger']['wip_limit'], 9))
+        missing = os.path.join(tmp, 'missing.toml')
+        cases.append(('missing config refused',
+                      missing in (error_of(lambda: config.load(
+                          env={'REPO_OWNER_CONFIG': missing})) or ''), True))
+        malformed = os.path.join(tmp, 'malformed.toml')
+        with open(malformed, 'w', encoding='utf-8') as f:
+            f.write('[ledger]\nwip_limit = [\n')
+        cases.append(('malformed config refused',
+                      malformed in (error_of(lambda: config.load(
+                          env={'REPO_OWNER_CONFIG': malformed})) or ''), True))
     bad = 0
     for label, got, want in cases:
         if got != want:

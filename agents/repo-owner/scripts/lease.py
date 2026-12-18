@@ -28,16 +28,17 @@ Exit 0 on success, 1 when a live lease is held by another owner or the call fail
 import argparse
 import datetime
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 
-REPO = 'nifeos/agent_workflow'
-LABEL = 'repo-owners'
-TITLE = 'Repo owners: the single-threaded lease for each repository'
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import config  # noqa: E402
+
 HEADER = '| repository | owner | since (UTC) | heartbeat (UTC) |'
 RULE = '|---|---|---|---|'
-TTL_MINUTES = 24 * 60
 PREAMBLE = """# Repo owners
 
 One repository, one single-threaded owner. This is the lease table the repo-owner role takes before
@@ -101,8 +102,7 @@ this prose stays.
 ROW = re.compile(r'^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*$')
 
 
-class Failure(Exception):
-    pass
+Failure = config.Failure
 
 
 def now():
@@ -204,35 +204,37 @@ def gh(*args, input_text=None):
     return run.stdout
 
 
-def find_issue(create=False):
-    out = gh('issue', 'list', '-R', REPO, '--label', LABEL, '--state', 'open',
+def find_issue(lease, create=False):
+    repo, label, title = lease['repository'], lease['label'], lease['title']
+    out = gh('issue', 'list', '-R', repo, '--label', label, '--state', 'open',
              '--json', 'number,body', '--limit', '10')
     issues = json.loads(out or '[]')
     if len(issues) > 1:
-        raise Failure(f'{len(issues)} open issues are labeled {LABEL}; keep one')
+        raise Failure(f'{len(issues)} open issues are labeled {label}; keep one')
     if issues:
         return issues[0]['number'], issues[0]['body'] or ''
     if not create:
-        raise Failure(f'no open issue in {REPO} is labeled {LABEL}; run acquire --init')
+        raise Failure(f'no open issue in {repo} is labeled {label}; run acquire --init')
     try:
-        gh('label', 'create', LABEL, '-R', REPO, '--color', 'fbca04',
+        gh('label', 'create', label, '-R', repo, '--color', 'fbca04',
            '--description', 'One row per repository and its single-threaded owner.')
     except Failure:
         pass
-    url = gh('issue', 'create', '-R', REPO, '--title', TITLE, '--label', LABEL,
+    url = gh('issue', 'create', '-R', repo, '--title', title, '--label', label,
              '--body', initial_body()).strip()
     number = url.rstrip('/').rsplit('/', 1)[-1]
     if not number.isdigit():
         raise Failure(f'could not read the new issue number from {url!r}')
     try:
-        gh('issue', 'pin', number, '-R', REPO)
+        gh('issue', 'pin', number, '-R', repo)
     except Failure as err:
         print(f'lease: created, not pinned: {err}', file=sys.stderr)
     return int(number), initial_body()
 
 
-def write_issue(number, body):
-    gh('issue', 'edit', str(number), '-R', REPO, '--body-file', '-', input_text=body)
+def write_issue(lease, number, body):
+    gh('issue', 'edit', str(number), '-R', lease['repository'], '--body-file', '-',
+       input_text=body)
 
 
 def main(argv):
@@ -242,7 +244,7 @@ def main(argv):
     parser.add_argument('command', choices=('status', 'acquire', 'heartbeat', 'release'))
     parser.add_argument('repo')
     parser.add_argument('--owner')
-    parser.add_argument('--minutes', type=int, default=TTL_MINUTES)
+    parser.add_argument('--minutes', type=int)
     parser.add_argument('--init', action='store_true')
     try:
         args = parser.parse_args(argv)
@@ -250,7 +252,10 @@ def main(argv):
         print(__doc__.split('\n\n')[1], file=sys.stderr)
         return 2
     try:
-        number, body = find_issue(create=args.command == 'acquire' or args.init)
+        lease = config.load()['lease']
+        if args.minutes is None:
+            args.minutes = lease['ttl_minutes']
+        number, body = find_issue(lease, create=args.command == 'acquire' or args.init)
         rows = parse_table(body)
         at = now()
         if args.command == 'status':
@@ -270,7 +275,7 @@ def main(argv):
             if new_rows is None:
                 print(message, file=sys.stderr)
                 return 1
-            write_issue(number, replace_table(body, new_rows))
+            write_issue(lease, number, replace_table(body, new_rows))
             print(message)
             return 0
         row = rows.get(args.repo)
@@ -280,11 +285,11 @@ def main(argv):
             return 1
         if args.command == 'heartbeat':
             rows[args.repo] = dict(row, heartbeat=at)
-            write_issue(number, replace_table(body, rows))
+            write_issue(lease, number, replace_table(body, rows))
             print(f'heartbeat {args.repo}: {args.owner} at {at}')
             return 0
         del rows[args.repo]
-        write_issue(number, replace_table(body, rows))
+        write_issue(lease, number, replace_table(body, rows))
         print(f'release {args.repo}: {args.owner} released at {at}')
         return 0
     except Failure as err:
@@ -321,6 +326,63 @@ def selftest():
     cases.append(('initial body carries the description', 'single-threaded' in body, True))
     cases.append(('initial body carries the table', HEADER in body, True))
     cases.append(('initial body carries the commands', 'lease.py acquire' in body, True))
+
+    def error_of(thunk):
+        try:
+            thunk()
+        except Failure as err:
+            return str(err)
+        return None
+
+    lease = config.load(env={})['lease']
+    cases += [
+        ('default lease repository', lease['repository'], 'nifeos/agent_workflow'),
+        ('default lease label', lease['label'], 'repo-owners'),
+        ('default lease title', lease['title'],
+         'Repo owners: the single-threaded lease for each repository'),
+        ('default lease ttl', lease['ttl_minutes'], 1440),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        override_path = os.path.join(tmp, 'override.toml')
+        with open(override_path, 'w', encoding='utf-8') as f:
+            f.write('[lease]\nrepository = "other/repo"\nlabel = "owners"\n'
+                    'title = "Other owners"\nttl_minutes = 90\n')
+        override = config.load(env={'REPO_OWNER_CONFIG': override_path})['lease']
+        cases += [
+            ('override repository', override['repository'], 'other/repo'),
+            ('override ttl', override['ttl_minutes'], 90),
+        ]
+        missing = os.path.join(tmp, 'missing.toml')
+        cases.append(('missing config refused',
+                      missing in (error_of(lambda: config.load(
+                          env={'REPO_OWNER_CONFIG': missing})) or ''), True))
+        malformed = os.path.join(tmp, 'malformed.toml')
+        with open(malformed, 'w', encoding='utf-8') as f:
+            f.write('[lease\n')
+        cases.append(('malformed config refused',
+                      malformed in (error_of(lambda: config.load(
+                          env={'REPO_OWNER_CONFIG': malformed})) or ''), True))
+        unknown_section = os.path.join(tmp, 'unknown-section.toml')
+        with open(unknown_section, 'w', encoding='utf-8') as f:
+            f.write('[nope]\nx = 1\n')
+        error = error_of(lambda: config.load(
+            env={'REPO_OWNER_CONFIG': unknown_section})) or ''
+        cases.append(('unknown section refused',
+                      unknown_section in error and 'unknown section [nope]' in error, True))
+        unknown_key = os.path.join(tmp, 'unknown-key.toml')
+        with open(unknown_key, 'w', encoding='utf-8') as f:
+            f.write('[lease]\nbogus = 1\n')
+        error = error_of(lambda: config.load(
+            env={'REPO_OWNER_CONFIG': unknown_key})) or ''
+        cases.append(('unknown key refused',
+                      unknown_key in error and "unknown key 'bogus' in [lease]" in error, True))
+        wrong_type = os.path.join(tmp, 'wrong-type.toml')
+        with open(wrong_type, 'w', encoding='utf-8') as f:
+            f.write('[lease]\nttl_minutes = "1440"\n')
+        error = error_of(lambda: config.load(
+            env={'REPO_OWNER_CONFIG': wrong_type})) or ''
+        cases.append(('wrong type refused',
+                      wrong_type in error and 'ttl_minutes' in error, True))
     bad = 0
     for label, got, want in cases:
         if got != want:

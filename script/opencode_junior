@@ -206,6 +206,11 @@ and a later one the same day returned every role to 1017, because 1214's price p
 was not yet worth it; opencode is billed per token through OpenRouter and the Claude scales cost
 too much. The Claude Code definitions in `agents/` keep their own models.
 
+The built-in `ROUTES` and `TRAILERS` tables are the fallback when no repo-owner configuration file
+exists. When `agents/repo-owner/config.toml` is present, or `REPO_OWNER_CONFIG` names a file, its
+`[models.routes]` and `[models.trailers]` entries overlay the built-in tables key by key before any
+command runs. An explicit `REPO_OWNER_CONFIG` path that is missing or malformed is refused.
+
 `research-gatherer` gathers research on DeepSeek V4.1 Flash 1017 (nifeos/agent_workflow#54): it
 reads documents, code
 and the web and reports each finding with a citation, and it holds no `edit` and no `shell`, so it
@@ -251,9 +256,11 @@ them), a foreground continue of a malformed id refused, and detached runs agains
 others), the orchestrator (the example policy and the defaults line, an unknown key and value, a
 full slot table and an owner overrun and the queued `start` line, the disk floor with a prune and
 one that does not free enough, the reserve and the credit shapes with no network, a reclaimed stale
-row, `status`, and `drain` empty, blocked and starting), and the depth refusal of a marked
-foreground `start`, and prints `opencode_junior selftest: <n> cases pass`. No network and no real
-opencode.
+row, `status`, and `drain` empty, blocked and starting), the model configuration (the shipped
+defaults, an override, a route with no trailer row, a stated snapshot, `none`, no snapshot, the
+retained `none` of an overridden free row, a non-string snapshot, a missing or malformed explicit
+config and the built-in fallback), and the depth refusal of a marked foreground `start`, and prints
+`opencode_junior selftest: <n> cases pass`. No network and no real opencode.
 
 On Linux it also runs `reap_orphans` in process, where it must collect a finished child and leave a
 stand-in for opencode to report its own exit code, and runs `fake_opencode` with a command that
@@ -322,6 +329,8 @@ CONFIG_DIR = os.path.join(ROOT, 'opencode')
 FIXTURES = os.path.join(ROOT, 'script', 'fixtures', 'opencode_junior')
 AGENT_ID_PATH = os.path.join(ROOT, 'script', 'agent_id')
 ORCHESTRATOR_PATH = os.path.join(ROOT, 'script', 'orchestrator.py')
+REPO_CONFIG_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'config.toml')
+REPO_CONFIG_LOADER = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'config.py')
 # The workhorse model for the execution and support roles (nifeos/agent_workflow#42): DeepSeek
 # V4.1 Flash 1017, the cheaper snapshot, for the roles that spend most of the tokens. The name
 # FLASH is provisional: it was the workhorse while OPUS bracketed a senior lane.
@@ -341,7 +350,7 @@ FLASH_STRONG = 'openrouter/deepseek/deepseek-v4.1-flash-1214'
 # neither a snapshot nor `NO_SNAPSHOT` where the id states none, is refused: the launcher never
 # writes a trailer it cannot pin.
 NO_SNAPSHOT = 'none'
-TRAILERS = {
+BUILTIN_TRAILERS = {
     'openrouter/deepseek/deepseek-v4.1-flash-1017': {
         'name': 'DeepSeek V4.1 Flash',
         'address': 'noreply@deepseek.com',
@@ -356,6 +365,7 @@ TRAILERS = {
         'snapshot': NO_SNAPSHOT,
     },
 }
+TRAILERS = {model: dict(row) for model, row in BUILTIN_TRAILERS.items()}
 # A snapshot token at the end of a model id: a build serial (`1017`) or a date (`20260910`).
 SNAPSHOT_FORM = re.compile(r'[0-9]{4,8}')
 AGENT = 'junior-engineer'
@@ -393,7 +403,7 @@ ROLES = {
 # the architect's trial from 2026-12-17 (UTC), with a checkpoint on 2026-12-18 when the Claude Code
 # week resets. A role absent here, a routed model absent from TRAILERS, or one opencode.json does
 # not pin is refused, never replaced by a default.
-ROUTES = {
+BUILTIN_ROUTES = {
     'junior-engineer': FLASH,
     'research-gatherer': FLASH,
     'shepherd': FLASH,
@@ -404,6 +414,10 @@ ROUTES = {
     'organization-steward': FLASH,
     'repo-owner': FLASH_STRONG,
 }
+# The repo-owner configuration (`REPO_OWNER_CONFIG`, or the shipped
+# `agents/repo-owner/config.toml`) overlays `[models.routes]` and `[models.trailers]` onto these
+# built-in tables when a command runs. A checkout with no config file keeps the built-in tables.
+ROUTES = dict(BUILTIN_ROUTES)
 
 GENERATED = ('<!-- Generated from agents/{role}.md by script/opencode_junior agent. '
              'Edit that file, then run it again. -->')
@@ -1294,6 +1308,56 @@ def load_orchestrator(path=ORCHESTRATOR_PATH):
     return module
 
 
+def load_repo_config(path=REPO_CONFIG_LOADER):
+    """agents/repo-owner/scripts/config.py as a module, without a `__pycache__` in the checkout."""
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader('repo_owner_config', path)
+        spec = importlib.util.spec_from_loader('repo_owner_config', loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    except Exception as err:
+        raise Failure(f'cannot load {path}: {err}')
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
+def resolve_models(env=None, config_path=REPO_CONFIG_PATH):
+    """The built-in routes and trailers overlaid from [models] of the repo-owner configuration.
+
+    With no explicit REPO_OWNER_CONFIG and no config file at `config_path`, the built-in tables
+    are returned unchanged. An explicit config file that is missing or malformed is a Failure.
+    """
+    env = os.environ if env is None else env
+    routes = dict(BUILTIN_ROUTES)
+    trailers = {model: dict(row) for model, row in BUILTIN_TRAILERS.items()}
+    explicit = env.get('REPO_OWNER_CONFIG')
+    if not explicit and not os.path.isfile(config_path):
+        return routes, trailers
+    module = load_repo_config()
+    try:
+        settings = module.load(env=env)
+    except module.Failure as err:
+        raise Failure(str(err))
+    routes.update(settings['models']['routes'])
+    for model, row in settings['models']['trailers'].items():
+        merged = dict(trailers.get(model, {}))
+        merged.update(row)
+        trailers[model] = merged
+    return routes, trailers
+
+
+def configure_models():
+    """Overlay ROUTES and TRAILERS from the repo-owner configuration for this command."""
+    routes, trailers = resolve_models()
+    ROUTES.clear()
+    ROUTES.update(routes)
+    TRAILERS.clear()
+    TRAILERS.update(trailers)
+
+
 def parent_arg(value):
     """The parent UUID that `--parent` names, or None for `none`."""
     return None if value == 'none' else value
@@ -1795,6 +1859,7 @@ def main(argv):
     if argv[1:] == ['--selftest']:
         return selftest()
     try:
+        configure_models()
         command, ns = parse(argv[1:])
         if command == 'start':
             return run_start(ns)
@@ -2684,6 +2749,162 @@ def selftest_orchestrator(expect):
                 os.environ[name] = value
 
 
+def selftest_models(expect):
+    """The [models] overlay on ROUTES and TRAILERS, the explicit-config refusals and the built-in
+    fallback when no configuration file exists."""
+    def failure_of(thunk):
+        try:
+            thunk()
+        except Failure as err:
+            return str(err)
+        return None
+
+    builtin_routes = dict(BUILTIN_ROUTES)
+    builtin_trailers = {model: dict(row) for model, row in BUILTIN_TRAILERS.items()}
+    routes, trailers = resolve_models(env={})
+    expect('config defaults match the built-in routes', routes, builtin_routes)
+    expect('config defaults match the built-in trailers', trailers, builtin_trailers)
+    shipped_routes, shipped_trailers = resolve_models(
+        env={'REPO_OWNER_CONFIG': REPO_CONFIG_PATH})
+    expect('shipped config path resolves to the same routes', shipped_routes, routes)
+    expect('shipped config path resolves to the same trailers', shipped_trailers, trailers)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        absent = os.path.join(tmp, 'absent.toml')
+        expect('no config file falls back to the built-in tables',
+               resolve_models(env={}, config_path=absent), (routes, trailers))
+        override = os.path.join(tmp, 'override.toml')
+        with open(override, 'w', encoding='utf-8') as f:
+            f.write('[models.routes]\nrepo-owner = "openrouter/x/model-1214"\n'
+                    'shepherd = "openrouter/x/model-1017"\n\n'
+                    '[models.trailers."openrouter/x/model-1214"]\n'
+                    'name = "X Model"\naddress = "noreply@x.example"\n\n'
+                    '[models.trailers."openrouter/x/model-1017"]\n'
+                    'name = "X Model"\naddress = "noreply@x.example"\n')
+        alt_routes, alt_trailers = resolve_models(env={'REPO_OWNER_CONFIG': override})
+        expect('config overrides a route', alt_routes['repo-owner'],
+               'openrouter/x/model-1214')
+        expect('config overrides another route', alt_routes['shepherd'],
+               'openrouter/x/model-1017')
+        expect('config keeps an unoverridden route', alt_routes['junior-engineer'], FLASH)
+        expect('config adds a trailer', alt_trailers['openrouter/x/model-1214'],
+               {'name': 'X Model', 'address': 'noreply@x.example'})
+        expect('config keeps the built-in router trailer',
+               alt_trailers['openrouter/openrouter/free']['snapshot'], NO_SNAPSHOT)
+        expect('configured trailer resolves', trailer('openrouter/x/model-1214', alt_trailers),
+               'Co-Authored-By: X Model 1214 <noreply@x.example>')
+
+        stated = os.path.join(tmp, 'stated-snapshot.toml')
+        with open(stated, 'w', encoding='utf-8') as f:
+            f.write('[models.routes]\n'
+                    'repo-owner = "anthropic/claude-sonnet-4.5"\n\n'
+                    '[models.trailers."anthropic/claude-sonnet-4.5"]\n'
+                    'name = "Claude Sonnet 4.5"\n'
+                    'address = "noreply@anthropic.com"\n'
+                    'snapshot = "20250929"\n')
+        stated_routes, stated_trailers = resolve_models(
+            env={'REPO_OWNER_CONFIG': stated})
+        expect('a digit-free id with a stated snapshot writes that build',
+               (stated_routes['repo-owner'],
+                trailer('anthropic/claude-sonnet-4.5', stated_trailers)),
+               ('anthropic/claude-sonnet-4.5',
+                'Co-Authored-By: Claude Sonnet 4.5 20250929 <noreply@anthropic.com>'))
+
+        router = os.path.join(tmp, 'router-snapshot.toml')
+        with open(router, 'w', encoding='utf-8') as f:
+            f.write('[models.routes]\n'
+                    'repo-owner = "anthropic/claude-sonnet-4.5"\n\n'
+                    '[models.trailers."anthropic/claude-sonnet-4.5"]\n'
+                    'name = "Claude Sonnet 4.5"\n'
+                    'address = "noreply@anthropic.com"\n'
+                    'snapshot = "none"\n')
+        router_routes, router_trailers = resolve_models(
+            env={'REPO_OWNER_CONFIG': router})
+        expect('a digit-free id with snapshot none writes no build',
+               (router_routes['repo-owner'],
+                trailer('anthropic/claude-sonnet-4.5', router_trailers)),
+               ('anthropic/claude-sonnet-4.5',
+                'Co-Authored-By: Claude Sonnet 4.5 <noreply@anthropic.com>'))
+
+        bare = os.path.join(tmp, 'no-snapshot.toml')
+        with open(bare, 'w', encoding='utf-8') as f:
+            f.write('[models.trailers."anthropic/claude-sonnet-4.5"]\n'
+                    'name = "Claude Sonnet 4.5"\n'
+                    'address = "noreply@anthropic.com"\n')
+        _, bare_trailers = resolve_models(env={'REPO_OWNER_CONFIG': bare})
+        expect('a digit-free id with no snapshot is refused',
+               (failure_of(lambda: trailer('anthropic/claude-sonnet-4.5', bare_trailers))
+                or '').startswith(
+                    "the model 'anthropic/claude-sonnet-4.5' names no snapshot"), True)
+
+        free_override = os.path.join(tmp, 'free-override.toml')
+        with open(free_override, 'w', encoding='utf-8') as f:
+            f.write('[models.trailers."openrouter/openrouter/free"]\n'
+                    'name = "Custom Free Router"\n'
+                    'address = "noreply@example.org"\n')
+        _, free_trailers = resolve_models(env={'REPO_OWNER_CONFIG': free_override})
+        expect('overriding the free row keeps snapshot none',
+               (free_trailers['openrouter/openrouter/free'].get('snapshot'),
+                trailer('openrouter/openrouter/free', free_trailers)),
+               (NO_SNAPSHOT, 'Co-Authored-By: Custom Free Router <noreply@example.org>'))
+
+        bad_snapshot = os.path.join(tmp, 'bad-snapshot.toml')
+        with open(bad_snapshot, 'w', encoding='utf-8') as f:
+            f.write('[models.trailers."anthropic/claude-sonnet-4.5"]\n'
+                    'name = "Claude Sonnet 4.5"\n'
+                    'address = "noreply@anthropic.com"\n'
+                    'snapshot = 7\n')
+        bad_snapshot_error = failure_of(lambda: resolve_models(
+            env={'REPO_OWNER_CONFIG': bad_snapshot})) or ''
+        expect('a non-string snapshot is refused naming the path and key',
+               (bad_snapshot in bad_snapshot_error
+                and 'snapshot' in bad_snapshot_error
+                and 'must be a string' in bad_snapshot_error), True)
+
+        bad_route = os.path.join(tmp, 'bad-route.toml')
+        with open(bad_route, 'w', encoding='utf-8') as f:
+            f.write('[models.routes]\nrepo-owner = "openrouter/x/unknown"\n')
+        bad_routes, bad_trailers = resolve_models(env={'REPO_OWNER_CONFIG': bad_route})
+        expect('a configured route with no trailer row is refused',
+               any('TRAILERS has no row for the model openrouter/x/unknown' in line
+                   for line in model_problems(bad_routes.values(), bad_trailers)), True)
+
+        missing = os.path.join(tmp, 'missing.toml')
+        missing_error = failure_of(lambda: resolve_models(
+            env={'REPO_OWNER_CONFIG': missing})) or ''
+        expect('launcher refuses a missing explicit config',
+               missing in missing_error and 'no such config file' in missing_error, True)
+        bad_section = os.path.join(tmp, 'bad-section.toml')
+        with open(bad_section, 'w', encoding='utf-8') as f:
+            f.write('[nope]\nx = 1\n')
+        bad_error = failure_of(lambda: resolve_models(
+            env={'REPO_OWNER_CONFIG': bad_section})) or ''
+        expect('launcher refuses a malformed config',
+               bad_section in bad_error and 'unknown section [nope]' in bad_error, True)
+
+        saved_routes = dict(ROUTES)
+        saved_trailers = {model: dict(row) for model, row in TRAILERS.items()}
+        saved_env = os.environ.get('REPO_OWNER_CONFIG')
+        try:
+            os.environ['REPO_OWNER_CONFIG'] = override
+            configure_models()
+            expect('configure_models updates ROUTES',
+                   (ROUTES['repo-owner'], ROUTES['shepherd']),
+                   ('openrouter/x/model-1214', 'openrouter/x/model-1017'))
+            expect('configure_models updates TRAILERS',
+                   TRAILERS['openrouter/x/model-1214'],
+                   {'name': 'X Model', 'address': 'noreply@x.example'})
+        finally:
+            if saved_env is None:
+                os.environ.pop('REPO_OWNER_CONFIG', None)
+            else:
+                os.environ['REPO_OWNER_CONFIG'] = saved_env
+            ROUTES.clear()
+            ROUTES.update(saved_routes)
+            TRAILERS.clear()
+            TRAILERS.update(saved_trailers)
+
+
 def selftest_reap(expect):
     """`reap_orphans` in process, and a run whose command leaves an orphan that exits at once: on
     Linux the orphan is reaped while the run lasts and opencode's exit code is never taken."""
@@ -2778,7 +2999,7 @@ def selftest():
     cache in a scratch directory."""
     names = ('AGENT_WORKFLOW_LEDGER', 'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
              'XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
-             'AGENT_WORKFLOW_ORCHESTRATOR', 'OPENROUTER_API_KEY')
+             'AGENT_WORKFLOW_ORCHESTRATOR', 'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG')
     saved = {name: os.environ.get(name) for name in names}
     with tempfile.TemporaryDirectory() as home:
         policy = os.path.join(home, 'orchestrator.toml')
@@ -2789,6 +3010,7 @@ def selftest():
         os.environ['AGENT_WORKFLOW_LEDGER'] = os.path.join(home, 'agents.jsonl')
         os.environ.pop('OPENCODE_JUNIOR_LAUNCHED', None)
         os.environ.pop('OPENCODE_SESSION_ID', None)
+        os.environ.pop('REPO_OWNER_CONFIG', None)
         os.environ['XDG_STATE_HOME'] = os.path.join(home, 'state')
         os.environ['XDG_CONFIG_HOME'] = os.path.join(home, 'config')
         os.environ['XDG_CACHE_HOME'] = os.path.join(home, 'cache')
@@ -3445,6 +3667,7 @@ def selftest_cases():
     selftest_detach(expect)
     selftest_reap(expect)
     selftest_orchestrator(expect)
+    selftest_models(expect)
     expect('env PWD', opencode_env('/some/dir')['PWD'], '/some/dir')
     expect('env PWD absolute', os.path.isabs(opencode_env('rel')['PWD']), True)
     expect('env marks a launched session',

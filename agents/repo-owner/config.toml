@@ -1,0 +1,49 @@
+[lease]
+repository = "nifeos/agent_workflow"
+label = "repo-owners"
+title = "Repo owners: the single-threaded lease for each repository"
+ttl_minutes = 1440
+
+[outbox]
+repository = ""
+approver = "calef"
+pending_label = "outbound-pending"
+sent_label = "outbound-sent"
+
+[labels]
+ready = ["triaged", "agent-ready"]
+primary_ready = "triaged"
+holds = ["needs-architect", "needs-bench", "blocked"]
+closed = ["wontfix", "duplicate", "invalid"]
+ledger = "repo-ledger"
+ledger_title = "Repo ledger"
+ledger_description = "The roadmap, dependencies and health of this repository."
+request = "request"
+request_description = "A request from another repository of the project."
+ready_color = "fbca04"
+ready_description = "Assessed, ordered and claimable unless a hold label says otherwise."
+
+[claim]
+command = "script/claim"
+
+[ledger]
+wip_limit = 4
+
+[models.routes]
+repo-owner = "openrouter/deepseek/deepseek-v4.1-flash-1214"
+senior-engineer = "openrouter/deepseek/deepseek-v4.1-flash-1214"
+lane = "openrouter/deepseek/deepseek-v4.1-flash-1214"
+pull-request-reviewer = "openrouter/deepseek/deepseek-v4.1-flash-1214"
+junior-engineer = "openrouter/deepseek/deepseek-v4.1-flash-1017"
+research-gatherer = "openrouter/deepseek/deepseek-v4.1-flash-1017"
+shepherd = "openrouter/deepseek/deepseek-v4.1-flash-1017"
+technical-writer = "openrouter/deepseek/deepseek-v4.1-flash-1017"
+organization-steward = "openrouter/deepseek/deepseek-v4.1-flash-1017"
+
+[models.trailers."openrouter/deepseek/deepseek-v4.1-flash-1214"]
+name = "DeepSeek V4.1 Flash"
+address = "noreply@deepseek.com"
+
+[models.trailers."openrouter/deepseek/deepseek-v4.1-flash-1017"]
+name = "DeepSeek V4.1 Flash"
+address = "noreply@deepseek.com"
