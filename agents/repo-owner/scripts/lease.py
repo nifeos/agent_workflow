@@ -18,6 +18,9 @@ lease minutes is live.
 owner a heartbeat. `heartbeat` refreshes the row and refuses when the row is not yours. `release`
 removes it. `status` prints it or `free`.
 
+`acquire`, `heartbeat` and `release` return only after the same read path serves the body
+they wrote; a write whose body does not appear is refused.
+
 The lease is a row, not a process. A lead that dies leaves a row that goes stale after the lease
 minutes, and the next owner takes it over with a recorded reason. The table survives a worktree,
 a machine and a session.
@@ -36,6 +39,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -110,6 +114,9 @@ ROW = re.compile(r'^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?
 
 
 Failure = config.Failure
+
+WRITE_ATTEMPTS = 20
+WRITE_POLL_SECONDS = 0.5
 
 
 def now():
@@ -243,6 +250,14 @@ def find_issue(lease, create=False):
 def write_issue(lease, number, body):
     gh('issue', 'edit', str(number), '-R', lease['repository'], '--body-file', '-',
        input_text=body)
+    for attempt in range(WRITE_ATTEMPTS):
+        if attempt:
+            time.sleep(WRITE_POLL_SECONDS)
+        seen_number, seen = find_issue(lease)
+        if seen_number == number and seen == body:
+            return
+    raise Failure(
+        f'lease issue {lease["repository"]}#{number} did not show the written body')
 
 
 def main(argv):
@@ -564,6 +579,122 @@ def selftest():
                         none_chosen, (None, '')))
 
     cases += lease_cases
+
+    def write_case_gh(stale_once, apply_edit):
+        state = {'issues': {}, 'created': [], 'reads': [], 'stale_served': False,
+                 'stale_pending': False, 'pre_edit': '', 'next_number': 1}
+
+        def fake(*args, input_text=None):
+            if args[0] == 'api':
+                path = args[1]
+                query = path.split('?', 1)[1] if '?' in path else ''
+                params = dict(part.split('=', 1) for part in query.split('&') if '=' in part)
+                label = urllib.parse.unquote(params.get('labels', ''))
+                served = []
+                for issue in state['issues'].values():
+                    if label not in issue['labels']:
+                        continue
+                    body = state['pre_edit'] if state['stale_pending'] else issue['body']
+                    served.append((issue['number'], body, issue['labels']))
+                if served and state['stale_pending']:
+                    state['stale_pending'] = False
+                    state['stale_served'] = True
+                state['reads'] += [body for _, body, _ in served]
+                return json.dumps([
+                    {'number': number, 'body': body,
+                     'labels': [{'name': name} for name in labels]}
+                    for number, body, labels in served])
+            if args[:2] == ('label', 'create'):
+                return ''
+            if args[:2] == ('issue', 'create'):
+                repo = args[args.index('-R') + 1]
+                title = args[args.index('--title') + 1]
+                label = args[args.index('--label') + 1]
+                body = args[args.index('--body') + 1] if '--body' in args else input_text or ''
+                number = state['next_number']
+                state['next_number'] += 1
+                state['issues'][number] = {'number': number, 'body': body,
+                                           'labels': [label]}
+                state['created'].append((repo, number, title))
+                return f'https://github.com/{repo}/issues/{number}\n'
+            if args[:2] == ('issue', 'edit'):
+                number = int(args[2])
+                state['pre_edit'] = state['issues'][number]['body']
+                if apply_edit:
+                    state['issues'][number]['body'] = input_text or ''
+                state['reads'] = []
+                if stale_once:
+                    state['stale_pending'] = True
+                return ''
+            if args[:2] == ('issue', 'pin'):
+                return ''
+            raise AssertionError(args)
+
+        return fake, state
+
+    fake, state = write_case_gh(stale_once=True, apply_edit=True)
+    saved_gh = globals()['gh']
+    saved_config = os.environ.pop('REPO_OWNER_CONFIG', None)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'write-config.toml')
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write('[lease]\nrepository = "o/r"\n')
+            os.environ['REPO_OWNER_CONFIG'] = path
+            globals()['gh'] = fake
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                acquire_rc = main(['acquire', 'o/r', '--owner', 'opencode@h/ses_a'])
+            seen_row_at_return = (bool(state['reads'])
+                                  and 'opencode@h/ses_a' in state['reads'][-1])
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                status_rc = main(['status', 'o/r'])
+            status_text = out.getvalue()
+        cases.append((
+            'acquire waits until the written row is visible',
+            (acquire_rc, seen_row_at_return, state['stale_served'], status_rc,
+             'opencode@h/ses_a' in status_text, 'live' in status_text,
+             len(state['created'])),
+            (0, True, True, 0, True, True, 1)))
+    finally:
+        globals()['gh'] = saved_gh
+        if saved_config is not None:
+            os.environ['REPO_OWNER_CONFIG'] = saved_config
+        else:
+            os.environ.pop('REPO_OWNER_CONFIG', None)
+
+    fake, state = write_case_gh(stale_once=False, apply_edit=False)
+    saved_gh = globals()['gh']
+    saved_sleep = time.sleep
+    saved_config = os.environ.pop('REPO_OWNER_CONFIG', None)
+    slept = []
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'write-config.toml')
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write('[lease]\nrepository = "o/r"\n')
+            os.environ['REPO_OWNER_CONFIG'] = path
+            time.sleep = slept.append
+            globals()['gh'] = fake
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = main(['acquire', 'o/r', '--owner', 'opencode@h/ses_a'])
+        cases.append((
+            'write that never appears refuses',
+            (rc, 'o/r#1' in err.getvalue(),
+             'did not show the written body' in err.getvalue(),
+             'acquire o/r' in out.getvalue(), len(state['reads']), len(slept),
+             all(seconds == WRITE_POLL_SECONDS for seconds in slept),
+             len(state['created'])),
+            (1, True, True, False, WRITE_ATTEMPTS, WRITE_ATTEMPTS - 1, True, 1)))
+    finally:
+        globals()['gh'] = saved_gh
+        time.sleep = saved_sleep
+        if saved_config is not None:
+            os.environ['REPO_OWNER_CONFIG'] = saved_config
+        else:
+            os.environ.pop('REPO_OWNER_CONFIG', None)
 
     bad = 0
     for label, got, want in cases:
