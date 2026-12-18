@@ -11,9 +11,10 @@ once; it neither starts a grandchild nor writes the pid file.
 `session export <id>`, when $FAKE_OPENCODE_EXPORT is set, writes a padded export of the session to
 stdout: all of it when stdout is a regular file, and only its first 262,144 bytes when it is not,
 as opencode 2.2.0 does. Its `info` is the shape opencode 2.2.0 writes: `id`, `directory` (the value
-of $PWD, or the working directory when $PWD is unset), `time` with `created` and `updated`, `cost`
-and `tokens`. With $FAKE_OPENCODE_EXPORT_NOTIME set it leaves `time` out, as an export whose start
-time cannot be read. Every other command fails.
+of $FAKE_OPENCODE_EXPORT_DIRECTORY when set, else $PWD, or the working directory when $PWD is
+unset), `time` with `created` and `updated`, `cost` and `tokens`. With
+$FAKE_OPENCODE_EXPORT_NOTIME set it leaves `time` out, as an export whose start time cannot be
+read. Every other command fails.
 
 When $FAKE_OPENCODE_ORPHAN is set it starts, in its own session,
 `sh -c 'sleep 300 & echo $! > "$FAKE_OPENCODE_PID_FILE"'` instead and waits for that `sh` to exit,
@@ -34,7 +35,8 @@ import time
 if sys.argv[1:3] == ['session', 'export'] and os.environ.get('FAKE_OPENCODE_EXPORT'):
     session = sys.argv[3] if len(sys.argv) > 3 else ''
     info = {'id': session, 'cost': 0.25,
-            'directory': os.environ.get('PWD', os.getcwd()),
+            'directory': (os.environ.get('FAKE_OPENCODE_EXPORT_DIRECTORY')
+                          or os.environ.get('PWD', os.getcwd())),
             'tokens': {'input': 1, 'output': 2, 'reasoning': 3,
                        'cache': {'read': 4, 'write': 5}}}
     if not os.environ.get('FAKE_OPENCODE_EXPORT_NOTIME'):
