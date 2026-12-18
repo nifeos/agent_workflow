@@ -391,6 +391,36 @@ def selftest():
             env={'REPO_OWNER_CONFIG': wrong_type})) or ''
         cases.append(('wrong type refused',
                       wrong_type in error and 'ttl_minutes' in error, True))
+        empty_repository = os.path.join(tmp, 'empty-repository.toml')
+        with open(empty_repository, 'w', encoding='utf-8') as f:
+            f.write('[lease]\nrepository = ""\n')
+        error = error_of(lambda: config.load(
+            env={'REPO_OWNER_CONFIG': empty_repository})) or ''
+        cases.append(('empty lease repository refused',
+                      empty_repository in error
+                      and 'repository in [lease]' in error
+                      and 'non-empty string' in error, True))
+        blank_label = os.path.join(tmp, 'blank-label.toml')
+        with open(blank_label, 'w', encoding='utf-8') as f:
+            f.write('[labels]\nready = ["triaged", "  "]\n')
+        error = error_of(lambda: config.load(
+            env={'REPO_OWNER_CONFIG': blank_label})) or ''
+        cases.append(('blank label in a tuple refused',
+                      blank_label in error
+                      and 'ready in [labels]' in error
+                      and 'empty or whitespace-only label' in error, True))
+        unknown_route = os.path.join(tmp, 'unknown-route.toml')
+        with open(unknown_route, 'w', encoding='utf-8') as f:
+            f.write('[models.routes]\nresearcher = "openrouter/x/model"\n')
+        error = error_of(lambda: config.load(
+            env={'REPO_OWNER_CONFIG': unknown_route})) or ''
+        cases.append(('unknown route refused',
+                      unknown_route in error
+                      and "route 'researcher' in [models.routes]" in error
+                      and 'junior-engineer' in error
+                      and 'repo-owner' in error, True))
+        cases.append(('the shipped config resolves to the defaults',
+                      config.load(env={}), config.DEFAULTS))
     cases += [
         ('preamble names configured keys',
          all(key in initial_body() for key in (

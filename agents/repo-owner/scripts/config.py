@@ -3,8 +3,10 @@
 
 `REPO_OWNER_CONFIG` names an explicit TOML file when set. Otherwise the shipped file
 `agents/repo-owner/config.toml` is read. A missing file, an unreadable one, a TOML parse
-error, an unknown section or key, and a value of the wrong type are refused with a Failure
-naming the path and the offending name. A found file overlays `DEFAULTS` key by key.
+error, an unknown section or key, a value of the wrong type, an empty or whitespace-only value
+of a key whose emptiness is meaningless, and a `[models.routes]` key that is not a role the
+launcher knows are refused with a Failure naming the path and the offending name. A found file
+overlays `DEFAULTS` key by key.
 
 The sections and keys are: `[lease]` (`repository`, `label`, `title`, `ttl_minutes`);
 `[outbox]` (`repository`, `approver`, `pending_label`, `sent_label`); `[labels]` (`ready`,
@@ -12,14 +14,17 @@ The sections and keys are: `[lease]` (`repository`, `label`, `title`, `ttl_minut
 `request`, `request_description`, `ready_color`, `ready_description`); `[claim]` (`command`;
 empty when the organization has no claim command); `[ledger]` (`wip_limit`); `[governance]`
 (`decision_maker`, a non-empty string, a GitHub login or an `org/team` slug); and `[models]` with
-`[models.routes]` mapping each role to a
-model id and `[models.trailers.<model>]` carrying `name`, `address` and optionally `snapshot`
+`[models.routes]` mapping each role `ROLES` in `script/opencode_junior` names to a model id and
+`[models.trailers.<model>]` carrying `name`, `address` and optionally `snapshot`
 (a build string, taking precedence over the build read from the model id, or `none` for a router
 with no single build).
 
 `load(env=None)` returns the sections as nested dicts, with `decision_maker` at
 `values['governance']['decision_maker']`. `ttl_minutes` and `wip_limit` are
 integers at least 1, and `ready`, `holds`, `closed` and `ignore` are tuples of strings.
+The string keys in `NONEMPTY_KEYS`, and every member of a label tuple, must not be empty or
+whitespace-only; `[claim] command` alone may be the empty string, the documented way to say the
+organization has no claim command.
 The loader adds the configured `[lease] label` and `[outbox] pending_label` and `sent_label`
 to `[labels] ignore` when it builds the set, so renaming those labels keeps the tool's own
 issues out of the work counts.
@@ -27,6 +32,7 @@ issues out of the work counts.
 Requires Python 3.11 or newer for `tomllib`.
 """
 
+import ast
 import copy
 import os
 import tomllib
@@ -34,6 +40,10 @@ from pathlib import Path
 
 ENV = 'REPO_OWNER_CONFIG'
 DEFAULT_PATH = Path(__file__).resolve().parent.parent / 'config.toml'
+# The launcher's ROLES table is the one copy of the role names; this loader keeps no second copy
+# (nifeos/agent_workflow#143). The launcher loads this module, so it is not imported here: its
+# ROLES assignment is read as a literal.
+LAUNCHER = Path(__file__).resolve().parents[3] / 'script' / 'opencode_junior'
 
 DEFAULTS = {
     'lease': {
@@ -115,12 +125,49 @@ INT_KEYS = {
     ('lease', 'ttl_minutes'), ('ledger', 'wip_limit'),
 }
 NONEMPTY_KEYS = {
+    ('lease', 'repository'),
+    ('lease', 'label'),
+    ('lease', 'title'),
+    ('outbox', 'pending_label'),
+    ('outbox', 'sent_label'),
+    ('labels', 'primary_ready'),
+    ('labels', 'ledger'),
+    ('labels', 'ledger_title'),
+    ('labels', 'request'),
+    ('claim', 'command'),
     ('governance', 'decision_maker'),
 }
 
 
 class Failure(Exception):
     """A configuration refusal the action scripts turn into their own error line."""
+
+
+def launcher_roles(path=None):
+    """The role names that `ROLES` in the launcher defines, as strings.
+
+    `script/opencode_junior` is the one copy of the role list. It loads this module, so it is not
+    imported here; its `ROLES` assignment is read from the source as a literal.
+    """
+    path = Path(path) if path is not None else LAUNCHER
+    try:
+        tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+    except (OSError, UnicodeDecodeError) as err:
+        raise Failure(f'{path}: cannot read the roles: {err}')
+    except SyntaxError as err:
+        raise Failure(f'{path}: cannot read the roles: {err}')
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id == 'ROLES'
+                for target in node.targets):
+            try:
+                roles = ast.literal_eval(node.value)
+            except (ValueError, TypeError, SyntaxError) as err:
+                raise Failure(f'{path}: cannot read the roles: {err}')
+            if isinstance(roles, dict):
+                return tuple(roles)
+            raise Failure(f'{path}: ROLES is not a table of role names')
+    raise Failure(f'{path}: no ROLES table of role names')
 
 
 def config_path(env=None):
@@ -135,6 +182,10 @@ def _check_value(path, section, key, value):
     if (section, key) in LIST_KEYS:
         if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
             raise Failure(f'{path}: {key} in [{section}] must be a list of strings')
+        for item in value:
+            if not item.strip():
+                raise Failure(f'{path}: {key} in [{section}] must not hold an empty or '
+                              'whitespace-only label')
         return tuple(value)
     if (section, key) in INT_KEYS:
         if not isinstance(value, int) or isinstance(value, bool) or value < 1:
@@ -143,6 +194,10 @@ def _check_value(path, section, key, value):
     if not isinstance(value, str):
         raise Failure(f'{path}: {key} in [{section}] must be a string')
     if (section, key) in NONEMPTY_KEYS and not value.strip():
+        # An empty command is the documented way to say there is no claim command; only a
+        # whitespace-only one is a mistake that would run nothing when a claim is expected.
+        if (section, key) == ('claim', 'command') and value == '':
+            return value
         raise Failure(f'{path}: {key} in [{section}] must be a non-empty string')
     return value
 
@@ -156,7 +211,12 @@ def _overlay_models(path, body, values):
         if not isinstance(value, dict):
             raise Failure(f'{path}: [models.{key}] must be a table')
         if key == 'routes':
+            roles = launcher_roles()
             for role, model in value.items():
+                if role not in roles:
+                    raise Failure(
+                        f"{path}: route {role!r} in [models.routes] is not a role; ROLES in "
+                        f"{LAUNCHER} names {', '.join(roles)}")
                 if not isinstance(model, str):
                     raise Failure(f'{path}: route {role!r} in [models.routes] must be a string')
                 values['models']['routes'][role] = model
