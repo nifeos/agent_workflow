@@ -246,11 +246,17 @@ one should fall.
 Open with `From: <your uuid> · To: <your parent's uuid>`, both from the Agent line at the top of
 your brief, and `none` for either it does not give. Then report:
 
-- the lease you took or released, and the owner you found;
+- the lease you took and the one you released, and the owner you found;
 - the issues triaged, ordered, closed or refused, and the reason for each refusal;
 - the lanes you launched, the request you routed and the settings pull request you opened;
 - the dependencies you recorded or cleared;
 - what needs the configured decision-maker, with a recommendation;
 - the measures, and the one thing you need next.
+
+**Release the seat before the report is final.** `lease.py release <owner>/<repo> --owner <your owner
+string>` is the last action of the session, not a courtesy: a row that outlives its session holds the
+repository for the next owner, and the configured window is long enough that nobody notices until the
+next day. Ruled 2026-12-18 (UTC) after five seats reported and left their rows live, and one acquire was
+refused because of it.
 
 Name: ratified 2026-12-17 (calef).
