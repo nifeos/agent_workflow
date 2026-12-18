@@ -7,7 +7,9 @@
 The ledger is the repo owner's standing report and the roadmap every stakeholder reads. It is one
 pinned issue carrying the configured ledger label (`labels.ledger`) in the repository. `render`
 prints it; `--write` replaces the body of that issue, creating and pinning it when it does not
-exist.
+exist. When no open issue carries the label but exactly one carries the configured ledger title, that
+issue is labeled and used instead: a ledger opened before the label existed is adopted, never
+duplicated. Two open issues with that title are refused, and the message names both.
 
 Sections, in order: Now, Next, Blocked, Requests from, Dependencies, Not doing, Health. The script
 fills what GitHub records. The owner edits the prose that GitHub does not record, such as a refusal
@@ -26,6 +28,7 @@ import datetime
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -158,6 +161,48 @@ def find(repo, label):
     return found[0] if found else None
 
 
+def ensure_label(repo, labels):
+    """Create the ledger label if the repository has none. An existing label is left alone."""
+    try:
+        gh('label', 'create', labels['ledger'], '-R', repo, '--color', '0e8a16',
+           '--description', labels['ledger_description'])
+    except Failure:
+        pass
+
+
+def title_key(text):
+    """A title reduced to its words, so case, spaces and punctuation do not hide a ledger."""
+    return ' '.join(re.findall(r'[a-z0-9]+', (text or '').casefold()))
+
+
+def find_by_title(repo, labels):
+    """Use an open issue that carries the ledger title but not its label, or name the ambiguity.
+
+    A ledger opened by hand, or by a script that predates the label, carries the title and no
+    label. Adopting it here is what stops the next `--write` from opening a second ledger beside
+    the pinned one; two title matches are a person's call, not a guess. The comparison ignores
+    case, spaces and punctuation: the hand-opened ledgers measured on 2026-12-18 (UTC) write the
+    shipped title as `Repo ledger` or as `repo-ledger`.
+    """
+    out = gh('issue', 'list', '-R', repo, '--state', 'open', '--limit', '200',
+             '--json', 'number,title')
+    title = title_key(labels['ledger_title'])
+    found = [issue for issue in json.loads(out or '[]') if title_key(issue.get('title')) == title]
+    if not found:
+        return None
+    if len(found) > 1:
+        numbers = ', '.join(f'#{issue["number"]}' for issue in found)
+        raise Failure(f'{numbers} in {repo} carry a title matching '
+                      f'{labels["ledger_title"]!r}; keep one, or label the one that is the '
+                      f'ledger {labels["ledger"]}')
+    ensure_label(repo, labels)
+    number = found[0]['number']
+    gh('issue', 'edit', str(number), '-R', repo, '--add-label', labels['ledger'])
+    print(f'ledger: adopted {repo}#{number} (it carried a title matching '
+          f'{labels["ledger_title"]!r} without the label {labels["ledger"]})')
+    return found[0]
+
+
 def health_entries(body):
     """The bullet entries of an existing body's Health section, each as its lines."""
     lines = (body or '').split('\n')
@@ -192,18 +237,14 @@ def merge_health(text, body):
 
 
 def write(repo, text, labels):
-    found = find(repo, labels['ledger'])
+    found = find(repo, labels['ledger']) or find_by_title(repo, labels)
     if found:
         text = merge_health(text, found.get('body'))
         gh('issue', 'edit', str(found['number']), '-R', repo, '--body-file', '-',
            input_text=text)
         print(f'ledger: updated {repo}#{found["number"]}')
         return
-    try:
-        gh('label', 'create', labels['ledger'], '-R', repo, '--color', '0e8a16',
-           '--description', labels['ledger_description'])
-    except Failure:
-        pass
+    ensure_label(repo, labels)
     url = gh('issue', 'create', '-R', repo, '--title', labels['ledger_title'],
              '--label', labels['ledger'], '--body-file', '-', input_text=text).strip()
     print(f'ledger: created {url}')
@@ -468,6 +509,74 @@ def selftest():
         ('docstring avoids shipped label names',
          any(name in __doc__ for name in (
              'repo-ledger', 'repo-owners', 'outbound-pending', 'outbound-sent')), False),
+    ]
+
+    # A ledger opened before the label existed is adopted; two candidates are refused.
+    adopt_calls = []
+
+    def fake_adopt_gh(*args, input_text=None):
+        adopt_calls.append(args)
+        if args[:2] == ('issue', 'list'):
+            return json.dumps([{'number': 21, 'title': labels['ledger_title']},
+                               {'number': 22, 'title': 'unrelated'}])
+        if args[:1] == ('label',) or args[:2] == ('issue', 'edit'):
+            return ''
+        raise AssertionError(args)
+
+    globals()['gh'] = fake_adopt_gh
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            adopted = find_by_title('o/r', labels)
+    finally:
+        globals()['gh'] = saved_gh
+    labeled = [args for args in adopt_calls
+               if args[:2] == ('issue', 'edit') and '--add-label' in args]
+    cases += [
+        ('an unlabeled ledger is adopted', adopted['number'], 21),
+        ('adoption adds the configured label',
+         bool(labeled) and labels['ledger'] in labeled[0], True),
+        ('adoption edits the adopted number', labeled[0][2] if labeled else None, '21'),
+    ]
+
+    hyphen_calls = []
+
+    def fake_hyphen_gh(*args, input_text=None):
+        hyphen_calls.append(args)
+        if args[:2] == ('issue', 'list'):
+            return json.dumps([{'number': 31, 'title': 'repo-ledger'}])
+        if args[:1] == ('label',) or args[:2] == ('issue', 'edit'):
+            return ''
+        raise AssertionError(args)
+
+    globals()['gh'] = fake_hyphen_gh
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            hyphenated = find_by_title('o/r', labels)
+    finally:
+        globals()['gh'] = saved_gh
+    cases += [
+        ('a hyphenated hand-written title is adopted', hyphenated['number'], 31),
+        ('the hyphenated adoption adds the label',
+         any(args[:2] == ('issue', 'edit') and '--add-label' in args
+             for args in hyphen_calls), True),
+    ]
+
+    def fake_dup_gh(*args, input_text=None):
+        if args[:2] == ('issue', 'list'):
+            return json.dumps([{'number': 21, 'title': labels['ledger_title']},
+                               {'number': 23, 'title': labels['ledger_title']}])
+        raise AssertionError(args)
+
+    globals()['gh'] = fake_dup_gh
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            dup = error_of(lambda: find_by_title('o/r', labels))
+    finally:
+        globals()['gh'] = saved_gh
+    cases += [
+        ('two title matches are refused', dup is not None, True),
+        ('the refusal names both numbers',
+         bool(dup) and '#21' in dup and '#23' in dup, True),
     ]
 
     bad = 0
