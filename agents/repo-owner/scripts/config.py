@@ -11,7 +11,9 @@ The sections and keys are: `[lease]` (`repository`, `label`, `title`, `ttl_minut
 `primary_ready`, `holds`, `closed`, `ledger`, `ledger_title`, `ledger_description`,
 `request`, `request_description`, `ready_color`, `ready_description`); `[claim]` (`command`);
 `[ledger]` (`wip_limit`); and `[models]` with `[models.routes]` mapping each role to a
-model id and `[models.trailers.<model>]` carrying `name` and `address`.
+model id and `[models.trailers.<model>]` carrying `name`, `address` and optionally `snapshot`
+(a build string, taking precedence over the build read from the model id, or `none` for a router
+with no single build).
 
 `load(env=None)` returns the sections as nested dicts. `ttl_minutes` and `wip_limit` are
 integers at least 1, and `ready`, `holds` and `closed` are tuples of strings.
@@ -147,21 +149,27 @@ def _overlay_models(path, body, values):
             if not isinstance(row, dict):
                 raise Failure(f'{path}: trailer {model!r} in [models.trailers] must be a table')
             for field in row:
-                if field not in ('name', 'address'):
+                if field not in ('name', 'address', 'snapshot'):
                     raise Failure(
                         f'{path}: unknown key {field!r} in [models.trailers.{model!r}]')
             for field in ('name', 'address'):
                 if field not in row:
                     raise Failure(
                         f'{path}: trailer {model!r} in [models.trailers] needs {field}')
-                if not isinstance(row[field], str):
+            for field in ('name', 'address', 'snapshot'):
+                if field in row and not isinstance(row[field], str):
                     raise Failure(
                         f'{path}: {field} of trailer {model!r} in [models.trailers] must be a '
                         'string')
-            values['models']['trailers'][model] = {
+            overlaid = {
                 'name': row['name'],
                 'address': row['address'],
             }
+            if 'snapshot' in row:
+                overlaid['snapshot'] = row['snapshot']
+            merged = dict(values['models']['trailers'].get(model, {}))
+            merged.update(overlaid)
+            values['models']['trailers'][model] = merged
 
 
 def _overlay(path, document, values):

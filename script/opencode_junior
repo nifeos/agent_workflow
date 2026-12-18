@@ -257,8 +257,9 @@ others), the orchestrator (the example policy and the defaults line, an unknown 
 full slot table and an owner overrun and the queued `start` line, the disk floor with a prune and
 one that does not free enough, the reserve and the credit shapes with no network, a reclaimed stale
 row, `status`, and `drain` empty, blocked and starting), the model configuration (the shipped
-defaults, an override, a route with no trailer row, a missing or malformed explicit config and the
-built-in fallback), and the depth refusal of a marked foreground `start`, and prints
+defaults, an override, a route with no trailer row, a stated snapshot, `none`, no snapshot, the
+retained `none` of an overridden free row, a non-string snapshot, a missing or malformed explicit
+config and the built-in fallback), and the depth refusal of a marked foreground `start`, and prints
 `opencode_junior selftest: <n> cases pass`. No network and no real opencode.
 
 On Linux it also runs `reap_orphans` in process, where it must collect a finished child and leave a
@@ -1342,7 +1343,9 @@ def resolve_models(env=None, config_path=REPO_CONFIG_PATH):
         raise Failure(str(err))
     routes.update(settings['models']['routes'])
     for model, row in settings['models']['trailers'].items():
-        trailers[model] = dict(row)
+        merged = dict(trailers.get(model, {}))
+        merged.update(row)
+        trailers[model] = merged
     return routes, trailers
 
 
@@ -2790,6 +2793,73 @@ def selftest_models(expect):
                alt_trailers['openrouter/openrouter/free']['snapshot'], NO_SNAPSHOT)
         expect('configured trailer resolves', trailer('openrouter/x/model-1214', alt_trailers),
                'Co-Authored-By: X Model 1214 <noreply@x.example>')
+
+        stated = os.path.join(tmp, 'stated-snapshot.toml')
+        with open(stated, 'w', encoding='utf-8') as f:
+            f.write('[models.routes]\n'
+                    'repo-owner = "anthropic/claude-sonnet-4.5"\n\n'
+                    '[models.trailers."anthropic/claude-sonnet-4.5"]\n'
+                    'name = "Claude Sonnet 4.5"\n'
+                    'address = "noreply@anthropic.com"\n'
+                    'snapshot = "20250929"\n')
+        stated_routes, stated_trailers = resolve_models(
+            env={'REPO_OWNER_CONFIG': stated})
+        expect('a digit-free id with a stated snapshot writes that build',
+               (stated_routes['repo-owner'],
+                trailer('anthropic/claude-sonnet-4.5', stated_trailers)),
+               ('anthropic/claude-sonnet-4.5',
+                'Co-Authored-By: Claude Sonnet 4.5 20250929 <noreply@anthropic.com>'))
+
+        router = os.path.join(tmp, 'router-snapshot.toml')
+        with open(router, 'w', encoding='utf-8') as f:
+            f.write('[models.routes]\n'
+                    'repo-owner = "anthropic/claude-sonnet-4.5"\n\n'
+                    '[models.trailers."anthropic/claude-sonnet-4.5"]\n'
+                    'name = "Claude Sonnet 4.5"\n'
+                    'address = "noreply@anthropic.com"\n'
+                    'snapshot = "none"\n')
+        router_routes, router_trailers = resolve_models(
+            env={'REPO_OWNER_CONFIG': router})
+        expect('a digit-free id with snapshot none writes no build',
+               (router_routes['repo-owner'],
+                trailer('anthropic/claude-sonnet-4.5', router_trailers)),
+               ('anthropic/claude-sonnet-4.5',
+                'Co-Authored-By: Claude Sonnet 4.5 <noreply@anthropic.com>'))
+
+        bare = os.path.join(tmp, 'no-snapshot.toml')
+        with open(bare, 'w', encoding='utf-8') as f:
+            f.write('[models.trailers."anthropic/claude-sonnet-4.5"]\n'
+                    'name = "Claude Sonnet 4.5"\n'
+                    'address = "noreply@anthropic.com"\n')
+        _, bare_trailers = resolve_models(env={'REPO_OWNER_CONFIG': bare})
+        expect('a digit-free id with no snapshot is refused',
+               (failure_of(lambda: trailer('anthropic/claude-sonnet-4.5', bare_trailers))
+                or '').startswith(
+                    "the model 'anthropic/claude-sonnet-4.5' names no snapshot"), True)
+
+        free_override = os.path.join(tmp, 'free-override.toml')
+        with open(free_override, 'w', encoding='utf-8') as f:
+            f.write('[models.trailers."openrouter/openrouter/free"]\n'
+                    'name = "Custom Free Router"\n'
+                    'address = "noreply@example.org"\n')
+        _, free_trailers = resolve_models(env={'REPO_OWNER_CONFIG': free_override})
+        expect('overriding the free row keeps snapshot none',
+               (free_trailers['openrouter/openrouter/free'].get('snapshot'),
+                trailer('openrouter/openrouter/free', free_trailers)),
+               (NO_SNAPSHOT, 'Co-Authored-By: Custom Free Router <noreply@example.org>'))
+
+        bad_snapshot = os.path.join(tmp, 'bad-snapshot.toml')
+        with open(bad_snapshot, 'w', encoding='utf-8') as f:
+            f.write('[models.trailers."anthropic/claude-sonnet-4.5"]\n'
+                    'name = "Claude Sonnet 4.5"\n'
+                    'address = "noreply@anthropic.com"\n'
+                    'snapshot = 7\n')
+        bad_snapshot_error = failure_of(lambda: resolve_models(
+            env={'REPO_OWNER_CONFIG': bad_snapshot})) or ''
+        expect('a non-string snapshot is refused naming the path and key',
+               (bad_snapshot in bad_snapshot_error
+                and 'snapshot' in bad_snapshot_error
+                and 'must be a string' in bad_snapshot_error), True)
 
         bad_route = os.path.join(tmp, 'bad-route.toml')
         with open(bad_route, 'w', encoding='utf-8') as f:
