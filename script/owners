@@ -6,40 +6,57 @@
     script/owners --selftest  check the checker with no network call
 
 The registry is `script/owners.json`: one entry per action, naming the script and the role that
-owns it. Every executable under `agents/<role>/scripts/` must be registered, and every registered
-script must exist and be executable. The owner must have a definition at `agents/<owner>.md`.
+owns it. Every executable under `agents/<role>/scripts/` and every executable in `script/` must be
+registered, as must every executable under a `helpers/` directory at the repository root or under
+`script/` when one exists (none today). Subdirectories of `script/` other than `helpers/` hold
+fixtures and hooks, not action scripts. Every registered script must exist and be executable. The
+owner must have a definition at `agents/<owner>.md`.
 
 The rule is one action, one script, one owner. A shared action has one owning role; every other
 role calls that script and does not write a second one. Moving a responsibility is a file move and
 one registry line, so the script keeps its action name and the role can change.
-
-BUGS. Only `agents/<role>/scripts/` is covered. The existing scripts in `script/` are a follow-up
-inventory, so a `script/` executable without an owner is not yet a red run.
 """
 
 import json
 import os
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REGISTRY = os.path.join(ROOT, 'script', 'owners.json')
 
 
+def _executables(directory, recursive=False):
+    found = set()
+    if not os.path.isdir(directory):
+        return found
+    if recursive:
+        for dirpath, _dirnames, filenames in os.walk(directory):
+            for name in filenames:
+                path = os.path.join(dirpath, name)
+                if os.path.isfile(path) and os.access(path, os.X_OK):
+                    found.add(path)
+        return found
+    for name in os.listdir(directory):
+        path = os.path.join(directory, name)
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            found.add(path)
+    return found
+
+
 def scripts(root=ROOT):
-    """The executable files under agents/<role>/scripts/, relative to root."""
+    """The executable action scripts, relative to root."""
     found = set()
     base = os.path.join(root, 'agents')
-    if not os.path.isdir(base):
-        return found
-    for role in os.listdir(base):
-        directory = os.path.join(base, role, 'scripts')
-        if not os.path.isdir(directory):
-            continue
-        for name in os.listdir(directory):
-            path = os.path.join(directory, name)
-            if os.path.isfile(path) and os.access(path, os.X_OK):
-                found.add(os.path.relpath(path, root))
-    return found
+    if os.path.isdir(base):
+        for role in os.listdir(base):
+            directory = os.path.join(base, role, 'scripts')
+            found.update(_executables(directory))
+    found.update(_executables(os.path.join(root, 'script')))
+    for directory in (os.path.join(root, 'helpers'),
+                      os.path.join(root, 'script', 'helpers')):
+        found.update(_executables(directory, recursive=True))
+    return {os.path.relpath(path, root) for path in found}
 
 
 def agent_names(root=ROOT):
@@ -125,6 +142,25 @@ def selftest():
             {'agents/r/scripts/lease.py'}, {'r'}),
          ['b: the script agents/r/scripts/lease.py is registered twice']),
     ]
+    with tempfile.TemporaryDirectory() as root:
+        def make(rel, executable=True):
+            path = os.path.join(root, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write('#!/bin/sh\n')
+            os.chmod(path, 0o755 if executable else 0o644)
+        make('agents/r/scripts/lease.py')
+        make('agents/r.md')
+        make('script/unregistered')
+        make('script/not_executable', executable=False)
+        cases.append(('unregistered script/ executable',
+                      validate(entries, scripts(root), agent_names(root), root),
+                      ['script/unregistered: no entry in script/owners.json']))
+        make('helpers/helper')
+        cases.append(('unregistered helpers/ executable',
+                      validate(entries, scripts(root), agent_names(root), root),
+                      ['helpers/helper: no entry in script/owners.json',
+                       'script/unregistered: no entry in script/owners.json']))
     bad = 0
     for label, got, want in cases:
         if got != want:
