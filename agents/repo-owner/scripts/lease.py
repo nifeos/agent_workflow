@@ -51,7 +51,7 @@ PREAMBLE = """# Repo owners
 
 One repository, one single-threaded owner. This is the lease table the repo-owner role takes before
 it works: one row per repository, and the row is live while its heartbeat is inside the lease window
-(24 hours unless the caller sets a shorter one).
+(four hours unless the caller sets another window).
 
 {table}
 
@@ -363,7 +363,7 @@ def selftest():
         ('default lease label', lease['label'], 'repo-owners'),
         ('default lease title', lease['title'],
          'Repo owners: the single-threaded lease for each repository'),
-        ('default lease ttl', lease['ttl_minutes'], 1440),
+        ('default lease ttl', lease['ttl_minutes'], 240),
     ]
     with tempfile.TemporaryDirectory() as tmp:
         override_path = os.path.join(tmp, 'override.toml')

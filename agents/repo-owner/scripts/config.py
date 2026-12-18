@@ -51,7 +51,7 @@ DEFAULTS = {
         'repository': 'nifeos/agent_workflow',
         'label': 'repo-owners',
         'title': 'Repo owners: the single-threaded lease for each repository',
-        'ttl_minutes': 1440,
+        'ttl_minutes': 240,
     },
     'outbox': {
         'repository': '',
