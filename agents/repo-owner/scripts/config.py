@@ -43,7 +43,8 @@ DEFAULT_PATH = Path(__file__).resolve().parent.parent / 'config.toml'
 # The launcher's ROLES table is the one copy of the role names; this loader keeps no second copy
 # (nifeos/agent_workflow#143). The launcher loads this module, so it is not imported here: its
 # ROLES assignment is read as a literal.
-LAUNCHER = Path(__file__).resolve().parents[3] / 'script' / 'opencode_junior'
+LAUNCHER_NAME = 'script/opencode_junior'
+LAUNCHER = Path(__file__).resolve().parents[3] / LAUNCHER_NAME
 
 DEFAULTS = {
     'lease': {
@@ -150,12 +151,13 @@ def launcher_roles(path=None):
     imported here; its `ROLES` assignment is read from the source as a literal.
     """
     path = Path(path) if path is not None else LAUNCHER
+    name = str(path) if path != LAUNCHER else LAUNCHER_NAME
     try:
         tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
     except (OSError, UnicodeDecodeError) as err:
-        raise Failure(f'{path}: cannot read the roles: {err}')
+        raise Failure(f'{name}: cannot read the roles: {err}')
     except SyntaxError as err:
-        raise Failure(f'{path}: cannot read the roles: {err}')
+        raise Failure(f'{name}: cannot read the roles: {err}')
     for node in tree.body:
         if isinstance(node, ast.Assign) and any(
                 isinstance(target, ast.Name) and target.id == 'ROLES'
@@ -163,11 +165,11 @@ def launcher_roles(path=None):
             try:
                 roles = ast.literal_eval(node.value)
             except (ValueError, TypeError, SyntaxError) as err:
-                raise Failure(f'{path}: cannot read the roles: {err}')
+                raise Failure(f'{name}: cannot read the roles: {err}')
             if isinstance(roles, dict):
                 return tuple(roles)
-            raise Failure(f'{path}: ROLES is not a table of role names')
-    raise Failure(f'{path}: no ROLES table of role names')
+            raise Failure(f'{name}: ROLES is not a table of role names')
+    raise Failure(f'{name}: no ROLES table of role names')
 
 
 def config_path(env=None):
@@ -216,7 +218,7 @@ def _overlay_models(path, body, values):
                 if role not in roles:
                     raise Failure(
                         f"{path}: route {role!r} in [models.routes] is not a role; ROLES in "
-                        f"{LAUNCHER} names {', '.join(roles)}")
+                        f"{LAUNCHER_NAME} names {', '.join(roles)}")
                 if not isinstance(model, str):
                     raise Failure(f'{path}: route {role!r} in [models.routes] must be a string')
                 values['models']['routes'][role] = model
