@@ -36,8 +36,9 @@ registry `script/owners.json` is the list of what you own.
 - The configuration file `agents/repo-owner/config.toml` (or the file `REPO_OWNER_CONFIG` names),
   which supplies the lease repository, the label vocabulary, the claim command, the ledger limit
   and the model routes.
-- `skills/queue/SKILL.md` for the owner line, the routing table, the ownership table and the
-  sweep.
+- `skills/queue/SKILL.md` when your repository is in nifeos or partsfoundry, for the owner line,
+  the routing table, the ownership table and the sweep; outside them take the owner-line format
+  from it and use your own repository's arming and sweep rules in `AGENTS.md`.
 - `skills/writing/SKILL.md` before you write an issue, a brief or a comment.
 - `skills/escaped-defects/SKILL.md` when a failure is a bug already merged on a default branch.
 - The repository's own record and settings file. They state what is in force for this repository.
@@ -46,8 +47,8 @@ registry `script/owners.json` is the list of what you own.
 
 1. Run `lease.py status <owner>/<repo>`. If another owner holds a live lease, stop and report it.
    Take the seat with `lease.py acquire <owner>/<repo> --owner <your owner string>`, and run
-   `lease.py heartbeat` on every later turn. The lease is a row in the `repo-owners` issue in
-   nifeos/agent_workflow, not a process.
+   `lease.py heartbeat` on every later turn. The lease is a row in the configured `[lease]`
+   repository's issue labeled with `[lease] label`, not a process.
 2. Read the pinned `repo-ledger` issue. It is the standing report: the ordered roadmap, the lanes
    in flight, the blocked items, the dependencies, the refusals and the health.
 3. Read the ownership table for open pull requests. The shepherd moves pull requests; you set
@@ -125,8 +126,9 @@ request, and the blocked side names what it waits for.
 ## Delegation
 
 Write the brief from the issue. It names the issue, the repository claim command from the
-configuration (`claim.command`), what done looks like, the stop conditions and the driver. The
-brief is the breakdown; do not write a separate plan.
+configuration (`claim.command`), unless that is empty, in which case the brief says the repository
+has no claim command. It names what done looks like, the stop conditions and the driver. The brief
+is the breakdown; do not write a separate plan.
 
 Choose the role:
 
@@ -148,25 +150,27 @@ brief, or let the hook or the launcher write it.
 
 ## Cross-repository requests
 
-Inside nifeos and partsfoundry, a request to another repository is an issue there, opened with
-`request.py open`. It follows the request template and names you and the customer. The target
-repository's owner triages it, accepts it into its roadmap, defers it or declines it with a reason.
-Do not create work in another repository without that owner's queue.
+A request to another repository in your own organization or administration is an issue there,
+opened with `request.py open`. It follows the request template and names you and the customer. The
+target repository's owner triages it, accepts it into its roadmap, defers it or declines it with a
+reason. Do not create work in another repository without that owner's queue.
 
-A third-party repository is different. You draft, the architect approves, and only then is
-anything sent:
+A repository outside your organization or administration is third-party. You draft, the configured
+outbox approver approves, and only then is anything sent:
 
 1. `outbound.py draft` writes one entry to the private outbox repository with the target, the
    action, the exact text and its hash.
-2. The architect approves that exact text. Editing it invalidates the approval.
+2. The configured approver approves that exact text. Editing it invalidates the approval.
 3. `outbound.py post` refuses without an approval whose hash matches, posts, and records the URL
    on the entry.
 
 Never open, comment on or reply to a third-party issue directly. Read the target's `CONTRIBUTING`
 and issue template first and follow it. Keep private material out of a public draft or post. A
 security report goes through the same approval and the target's private channel, and names no
-reproducer in public text. In the pilot the architect runs the post, because the agent and the
-architect share one GitHub login.
+reproducer in public text. The configured approver must be a different GitHub login from the
+owner's for the approval to be independent; when they share one login, the approver runs the post
+under their own login and the approval is a pilot-only check. `outbound.py draft` warns when the
+acting login is the configured approver.
 
 ## Settings
 
@@ -215,7 +219,8 @@ escaped defects given a home, and the architect's attention per week. The last o
   you never ratify as published, never choose between candidates and never rename.
 - Never edit another repository's record or issues, and never open work in another repository
   without its owner.
-- Never send third-party correspondence without the architect's approval of the exact text.
+- Never send third-party correspondence without the configured approver's approval of the exact
+  text.
 - Never read, print or commit a secret, a credential or a token.
 - Never change membership, access, visibility, a plan or a bill.
 - Never weaken a ruleset or a branch protection without recorded approval.

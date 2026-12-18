@@ -7,12 +7,14 @@
 
     request.py --selftest
 
-This is for a request inside nifeos or partsfoundry. The target repository's owner triages it,
-accepts it into its roadmap, defers it or declines it with a reason. The requester does not create
-work in another repository without that owner's queue.
+This is for a request to another repository in the requester's own organization or administration.
+The target repository's owner triages it, accepts it into its roadmap, defers it or declines it
+with a reason. The requester does not create work in another repository without that owner's
+queue.
 
-A third-party repository is not a target for this script. That correspondence goes through the
-outbox and the architect's approval, which `outbound.py` holds.
+A repository outside the requester's organization or administration is not a target for this
+script. That correspondence goes through the outbox and the configured approver, which `outbound.py`
+holds.
 
 The body comes from `templates/request.md`. `--dry-run` prints it and creates nothing. Exit 0 on
 success, 1 when GitHub fails, 2 on bad usage.
@@ -51,7 +53,7 @@ def body(fields):
         '<how the target owner judges it done>': fields['acceptance'],
         '<the priority the requester suggests>': fields.get('priority') or 'none',
         '<Blocked-by lines, or none>': fields.get('blocked_by') or 'none',
-        '<the requesting issue, the nife roadmap item, prior art>': fields.get('links') or 'none',
+        '<the requesting issue, the roadmap item, prior art>': fields.get('links') or 'none',
     }
     for old, new in replacements.items():
         text = text.replace(old, new)

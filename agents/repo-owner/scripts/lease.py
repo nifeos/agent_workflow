@@ -8,8 +8,9 @@
     lease.py --selftest
 
 The repo owner is the single-threaded leader of one repository. This script is the mechanism that
-keeps one owner at a time: one open issue in nifeos/agent_workflow labeled `repo-owners` holds one
-row per repository, and a row whose heartbeat is inside the lease minutes is live.
+keeps one owner at a time: one open issue in the configured `[lease]` repository labeled
+`repo-owners` holds one row per repository, and a row whose heartbeat is inside the lease minutes
+is live.
 
     | repository | owner | since (UTC) | heartbeat (UTC) |
 
@@ -78,8 +79,8 @@ The action scripts are in
 - `triage.py` lists the untriaged and claimable issues and sets `triaged` and the holds;
 - `ledger.py` renders and writes the pinned `repo-ledger`;
 - `deps.py` reads and checks the issue and pull request dependency graph;
-- `request.py` opens a cross-repository request inside nifeos or partsfoundry;
-- `outbound.py` drafts third-party correspondence for the architect's approval.
+- `request.py` opens a cross-repository request inside your organization or administration;
+- `outbound.py` drafts third-party correspondence for the configured approver's approval.
 
 The queue rules are
 [`skills/queue/SKILL.md`](https://github.com/nifeos/agent_workflow/blob/main/skills/queue/SKILL.md);

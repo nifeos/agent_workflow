@@ -15,6 +15,7 @@ ready = ["triaged", "agent-ready"]
 primary_ready = "triaged"
 holds = ["needs-architect", "needs-bench", "blocked"]
 closed = ["wontfix", "duplicate", "invalid"]
+ignore = ["repo-owners", "outbound-pending", "outbound-sent"]
 ledger = "repo-ledger"
 ledger_title = "Repo ledger"
 ledger_description = "The roadmap, dependencies and health of this repository."
@@ -24,6 +25,7 @@ ready_color = "fbca04"
 ready_description = "Assessed, ordered and claimable unless a hold label says otherwise."
 
 [claim]
+# Empty when the organization has no claim command; omitting this key keeps the default.
 command = "script/claim"
 
 [ledger]

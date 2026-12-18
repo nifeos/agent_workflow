@@ -8,15 +8,16 @@ naming the path and the offending name. A found file overlays `DEFAULTS` key by 
 
 The sections and keys are: `[lease]` (`repository`, `label`, `title`, `ttl_minutes`);
 `[outbox]` (`repository`, `approver`, `pending_label`, `sent_label`); `[labels]` (`ready`,
-`primary_ready`, `holds`, `closed`, `ledger`, `ledger_title`, `ledger_description`,
-`request`, `request_description`, `ready_color`, `ready_description`); `[claim]` (`command`);
-`[ledger]` (`wip_limit`); and `[models]` with `[models.routes]` mapping each role to a
+`primary_ready`, `holds`, `closed`, `ignore`, `ledger`, `ledger_title`, `ledger_description`,
+`request`, `request_description`, `ready_color`, `ready_description`); `[claim]` (`command`;
+empty when the organization has no claim command); `[ledger]` (`wip_limit`); and `[models]` with
+`[models.routes]` mapping each role to a
 model id and `[models.trailers.<model>]` carrying `name`, `address` and optionally `snapshot`
 (a build string, taking precedence over the build read from the model id, or `none` for a router
 with no single build).
 
 `load(env=None)` returns the sections as nested dicts. `ttl_minutes` and `wip_limit` are
-integers at least 1, and `ready`, `holds` and `closed` are tuples of strings.
+integers at least 1, and `ready`, `holds`, `closed` and `ignore` are tuples of strings.
 
 Requires Python 3.11 or newer for `tomllib`.
 """
@@ -47,6 +48,7 @@ DEFAULTS = {
         'primary_ready': 'triaged',
         'holds': ('needs-architect', 'needs-bench', 'blocked'),
         'closed': ('wontfix', 'duplicate', 'invalid'),
+        'ignore': ('repo-owners', 'outbound-pending', 'outbound-sent'),
         'ledger': 'repo-ledger',
         'ledger_title': 'Repo ledger',
         'ledger_description': 'The roadmap, dependencies and health of this repository.',
@@ -90,7 +92,7 @@ SECTIONS = {
     'lease': ('repository', 'label', 'title', 'ttl_minutes'),
     'outbox': ('repository', 'approver', 'pending_label', 'sent_label'),
     'labels': (
-        'ready', 'primary_ready', 'holds', 'closed', 'ledger', 'ledger_title',
+        'ready', 'primary_ready', 'holds', 'closed', 'ignore', 'ledger', 'ledger_title',
         'ledger_description', 'request', 'request_description', 'ready_color',
         'ready_description',
     ),
@@ -98,7 +100,7 @@ SECTIONS = {
     'ledger': ('wip_limit',),
 }
 LIST_KEYS = {
-    ('labels', 'ready'), ('labels', 'holds'), ('labels', 'closed'),
+    ('labels', 'ready'), ('labels', 'holds'), ('labels', 'closed'), ('labels', 'ignore'),
 }
 INT_KEYS = {
     ('lease', 'ttl_minutes'), ('ledger', 'wip_limit'),

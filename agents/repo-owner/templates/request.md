@@ -12,7 +12,7 @@
 
 **Dependency:** <Blocked-by lines, or none>
 
-**Links:** <the requesting issue, the nife roadmap item, prior art>
+**Links:** <the requesting issue, the roadmap item, prior art>
 
 ---
 

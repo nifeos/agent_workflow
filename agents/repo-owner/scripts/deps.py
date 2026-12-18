@@ -157,6 +157,65 @@ def main(argv):
 
 def selftest():
     settings = config.load(env={})
+    prior_values = {
+        'lease': {
+            'repository': 'nifeos/agent_workflow',
+            'label': 'repo-owners',
+            'title': 'Repo owners: the single-threaded lease for each repository',
+            'ttl_minutes': 1440,
+        },
+        'outbox': {
+            'repository': '',
+            'approver': 'calef',
+            'pending_label': 'outbound-pending',
+            'sent_label': 'outbound-sent',
+        },
+        'labels': {
+            'ready': ('triaged', 'agent-ready'),
+            'primary_ready': 'triaged',
+            'holds': ('needs-architect', 'needs-bench', 'blocked'),
+            'closed': ('wontfix', 'duplicate', 'invalid'),
+            'ledger': 'repo-ledger',
+            'ledger_title': 'Repo ledger',
+            'ledger_description': 'The roadmap, dependencies and health of this repository.',
+            'request': 'request',
+            'request_description': 'A request from another repository of the project.',
+            'ready_color': 'fbca04',
+            'ready_description':
+                'Assessed, ordered and claimable unless a hold label says otherwise.',
+        },
+        'claim': {
+            'command': 'script/claim',
+        },
+        'ledger': {
+            'wip_limit': 4,
+        },
+        'models': {
+            'routes': {
+                'repo-owner': 'openrouter/deepseek/deepseek-v4.1-flash-1214',
+                'senior-engineer': 'openrouter/deepseek/deepseek-v4.1-flash-1214',
+                'lane': 'openrouter/deepseek/deepseek-v4.1-flash-1214',
+                'pull-request-reviewer': 'openrouter/deepseek/deepseek-v4.1-flash-1214',
+                'junior-engineer': 'openrouter/deepseek/deepseek-v4.1-flash-1017',
+                'research-gatherer': 'openrouter/deepseek/deepseek-v4.1-flash-1017',
+                'shepherd': 'openrouter/deepseek/deepseek-v4.1-flash-1017',
+                'technical-writer': 'openrouter/deepseek/deepseek-v4.1-flash-1017',
+                'organization-steward': 'openrouter/deepseek/deepseek-v4.1-flash-1017',
+            },
+            'trailers': {
+                'openrouter/deepseek/deepseek-v4.1-flash-1214': {
+                    'name': 'DeepSeek V4.1 Flash',
+                    'address': 'noreply@deepseek.com',
+                },
+                'openrouter/deepseek/deepseek-v4.1-flash-1017': {
+                    'name': 'DeepSeek V4.1 Flash',
+                    'address': 'noreply@deepseek.com',
+                },
+            },
+        },
+    }
+    without_ignore = dict(settings)
+    without_ignore['labels'] = {k: v for k, v in settings['labels'].items() if k != 'ignore'}
     cases = [
         ('normalize hash', normalize('#4', 'o/r'), 'o/r#4'),
         ('normalize full', normalize('o/r#5', 'x/y'), 'o/r#5'),
@@ -169,6 +228,9 @@ def selftest():
         ('blocks edge', edge('o/r#1', 'blocks', 'o/r#2'), ('o/r#1', 'o/r#2')),
         ('prose is ignored', refs('This is blocked by nothing.', 'o/r'), []),
         ('shipped config equals defaults', settings, config.DEFAULTS),
+        ('resolved config keeps prior values', without_ignore, prior_values),
+        ('resolved config adds ignore default', settings['labels']['ignore'],
+         ('repo-owners', 'outbound-pending', 'outbound-sent')),
     ]
 
     def error_of(thunk):

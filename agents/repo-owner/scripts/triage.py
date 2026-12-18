@@ -11,13 +11,13 @@
 The configured ready label (default `triaged`) means the repo owner has assessed the issue, placed
 it in the roadmap with a priority, and made it claimable. The configured hold labels (default
 `needs-architect`, `needs-bench` and `blocked`) keep it out of the ready list. An assignee means a
-lane has claimed it. `list` and `untriaged` exclude a claimed issue and the issue labeled with the
-configured ledger label (default `repo-ledger`).
+lane has claimed it. `list` and `untriaged` exclude a claimed issue, the issue labeled with the
+configured ledger label (default `repo-ledger`), and any issue carrying a label in the configured
+ignore list (default `repo-owners`, `outbound-pending` and `outbound-sent`).
 
 The configured transition ready label (default `agent-ready`) is accepted during the transition
 and is removed when `label` runs. The claim itself belongs to the repository claim command from the
-configuration (`claim.command`, `script/claim` in nifeos and partsfoundry); this script reads and
-labels, and does not claim.
+configuration (`claim.command`); this script reads and labels, and does not claim.
 
 `ready` does not check whether an open pull request already closes the issue, because that costs one
 call per issue. The configured claim command refuses such an issue, so a stale ready line is a
@@ -27,6 +27,8 @@ Exit 0 on success, 1 when GitHub fails, 2 on bad usage.
 """
 
 import argparse
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -68,14 +70,17 @@ def classify(issue, labels):
 
 
 def untriaged(items, labels):
-    return [i for i in items if not classify(i, labels)['triaged']
+    ignored = set(labels.get('ignore', ()))
+    return [i for i in items if not (names(i) & ignored)
+            and not classify(i, labels)['triaged']
             and not classify(i, labels)['closed'] and not classify(i, labels)['claimed']
             and not classify(i, labels)['ledger']]
 
 
 def ready(items, labels):
-    return [i for i in items
-            if classify(i, labels)['triaged'] and not classify(i, labels)['holds']
+    ignored = set(labels.get('ignore', ()))
+    return [i for i in items if not (names(i) & ignored)
+            and classify(i, labels)['triaged'] and not classify(i, labels)['holds']
             and not classify(i, labels)['closed'] and not classify(i, labels)['claimed']]
 
 
@@ -130,6 +135,9 @@ def main(argv):
         if not args.label:
             print(f'{args.command} needs --label', file=sys.stderr)
             return 2
+        if args.command == 'hold':
+            ensure_label(args.repo, args.label, 'd93f0b',
+                         'Held: not claimable until the hold is cleared.')
         action = '--add-label' if args.command == 'hold' else '--remove-label'
         gh('issue', 'edit', str(args.number), '-R', args.repo, action, args.label)
         print(f'#{args.number}: {args.command} {args.label}')
@@ -154,6 +162,14 @@ def selftest():
          'assignees': [{'login': 'calef'}]},
         {'number': 7, 'title': 'ledger-issue', 'labels': [{'name': 'repo-ledger'}],
          'assignees': []},
+        {'number': 8, 'title': 'lease-issue', 'labels': [{'name': 'repo-owners'}],
+         'assignees': []},
+        {'number': 9, 'title': 'outbox-pending-issue',
+         'labels': [{'name': 'outbound-pending'}], 'assignees': []},
+        {'number': 10, 'title': 'outbox-sent-issue',
+         'labels': [{'name': 'outbound-sent'}], 'assignees': []},
+        {'number': 11, 'title': 'ignored-ready',
+         'labels': [{'name': 'triaged'}, {'name': 'outbound-sent'}], 'assignees': []},
     ]
     cases = [
         ('fresh is untriaged', [i['number'] for i in untriaged(items, labels)], [1]),
@@ -166,6 +182,14 @@ def selftest():
          6 in [i['number'] for i in untriaged(items, labels)], False),
         ('ledger issue is not untriaged',
          7 in [i['number'] for i in untriaged(items, labels)], False),
+        ('lease issue is not untriaged',
+         8 in [i['number'] for i in untriaged(items, labels)], False),
+        ('outbox pending issue is not untriaged',
+         9 in [i['number'] for i in untriaged(items, labels)], False),
+        ('outbox sent issue is not untriaged',
+         10 in [i['number'] for i in untriaged(items, labels)], False),
+        ('ignored issue is not ready',
+         11 in [i['number'] for i in ready(items, labels)], False),
         ('classify holds', classify(items[2], labels)['holds'], ['needs-bench']),
         ('classify transition label', classify(items[3], labels)['triaged'], True),
         ('default ready labels', labels['ready'], ('triaged', 'agent-ready')),
@@ -173,11 +197,35 @@ def selftest():
         ('default holds', labels['holds'],
          ('needs-architect', 'needs-bench', 'blocked')),
         ('default closed', labels['closed'], ('wontfix', 'duplicate', 'invalid')),
+        ('default ignore labels', labels['ignore'],
+         ('repo-owners', 'outbound-pending', 'outbound-sent')),
         ('default ledger label', labels['ledger'], 'repo-ledger'),
         ('default ready color', labels['ready_color'], 'fbca04'),
         ('default ready description', labels['ready_description'],
          'Assessed, ordered and claimable unless a hold label says otherwise.'),
         ('default claim command', settings['claim']['command'], 'script/claim'),
+    ]
+    calls = []
+
+    def fake_hold_gh(*args, input_text=None):
+        calls.append(args)
+        return ''
+
+    saved_gh = gh
+    saved_env = os.environ.pop('REPO_OWNER_CONFIG', None)
+    globals()['gh'] = fake_hold_gh
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            hold_rc = main(['hold', 'o/r', '4', '--label', labels['holds'][0]])
+    finally:
+        globals()['gh'] = saved_gh
+        if saved_env is not None:
+            os.environ['REPO_OWNER_CONFIG'] = saved_env
+    cases += [
+        ('hold label created on demand', (hold_rc, calls[:2], len(calls)),
+         (0, [('label', 'create', labels['holds'][0], '-R', 'o/r', '--color', 'd93f0b',
+               '--description', 'Held: not claimable until the hold is cleared.'),
+              ('issue', 'edit', '4', '-R', 'o/r', '--add-label', labels['holds'][0])], 2)),
     ]
 
     def error_of(thunk):

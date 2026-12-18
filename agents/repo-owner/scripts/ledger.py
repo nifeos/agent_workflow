@@ -12,7 +12,8 @@ Sections, in order: Now, Next, Blocked, Requests from, Dependencies, Not doing, 
 fills what GitHub records. The owner edits the prose that GitHub does not record, such as a refusal
 reason or the settings state, in the issue itself. On `--write`, the Health lines whose keys the
 script does not write are kept, in order, under the rendered Health lines. Issues labeled
-`repo-ledger` are not counted or listed.
+`repo-ledger` are not counted or listed, and neither are issues carrying a label in the configured
+ignore list (default `repo-owners`, `outbound-pending` and `outbound-sent`).
 
 Exit 0 on success, 1 when GitHub fails, 2 on bad usage.
 """
@@ -56,6 +57,8 @@ def read(repo, labels):
     issues = json.loads(gh('issue', 'list', '-R', repo, '--state', 'open',
                            '--json', 'number,title,labels,assignees,body') or '[]')
     issues = [issue for issue in issues if labels['ledger'] not in names(issue)]
+    ignored = set(labels.get('ignore', ()))
+    issues = [issue for issue in issues if not (names(issue) & ignored)]
     pulls = json.loads(gh('pr', 'list', '-R', repo, '--state', 'open',
                           '--json', 'number,title,isDraft,labels,body') or '[]')
     return issues, pulls
@@ -83,7 +86,7 @@ def sections(repo, issues, pulls, labels, wip_limit):
         is_ready = bool(found & ready_labels)
         holds = sorted(found & hold_labels)
         dependency = [line.strip() for line in (issue.get('body') or '').split('\n')
-                      if line.strip().lower().startswith('blocked-by:')]
+                      if line.strip().lower().startswith(('blocked-by:', 'blocked by:'))]
         if holds or dependency:
             reason = ', '.join(holds + dependency) if (holds or dependency) else 'blocked'
             blocked.append(f"- #{issue['number']} {issue['title']}: {reason}")
@@ -261,6 +264,14 @@ def selftest():
          'assignees': [{'login': 'calef'}], 'body': ''},
         {'number': 11, 'title': 'heldassigned', 'labels': [{'name': 'needs-bench'}],
          'assignees': [{'login': 'calef'}], 'body': ''},
+        {'number': 12, 'title': 'spaced', 'labels': [{'name': 'triaged'}],
+         'assignees': [], 'body': 'Blocked by: #2'},
+        {'number': 13, 'title': 'lease-issue', 'labels': [{'name': 'repo-owners'}],
+         'assignees': [], 'body': ''},
+        {'number': 14, 'title': 'outbox-pending-issue',
+         'labels': [{'name': 'outbound-pending'}], 'assignees': [], 'body': ''},
+        {'number': 15, 'title': 'outbox-sent-issue',
+         'labels': [{'name': 'outbound-sent'}], 'assignees': [], 'body': ''},
     ]
     pulls = [
         {'number': 7, 'title': 'lane', 'isDraft': False, 'labels': [],
@@ -314,11 +325,18 @@ def selftest():
         ('next has ready issue', '- #2 ready' in text, True),
         ('blocked has hold', '- #4 held: needs-bench' in text, True),
         ('blocked has dependency', '- #5 waits: Blocked-by: #2' in text, True),
+        ('blocked has spaced dependency', '- #12 spaced: Blocked by: #2' in text, True),
         ('request listed', '- #6 request' in text, True),
         ('dependency edge', '- o/r#5: waits on o/r#2' in text, True),
+        ('spaced dependency edge', '- o/r#12: waits on o/r#2' in text, True),
         ('untriaged count', '- untriaged: 2' in text, True),
         ('ledger issue is absent', '#9' in text or 'ledger-issue' in text, False),
-        ('open issue count excludes ledger', '- open issues: 8' in text, True),
+        ('lease issue is absent', '#13' in text or 'lease-issue' in text, False),
+        ('outbox pending issue is absent',
+         '#14' in text or 'outbox-pending-issue' in text, False),
+        ('outbox sent issue is absent',
+         '#15' in text or 'outbox-sent-issue' in text, False),
+        ('open issue count excludes ledger and ignored', '- open issues: 9' in text, True),
         ('assigned issue is in Now', '- #10 claimed: calef' in text, True),
         ('assigned issue is counted once', text.count('#10'), 1),
         ('assigned issue is not untriaged', '- untriaged: 2' in text, True),
@@ -330,7 +348,7 @@ def selftest():
         ('health keeps owner order',
          0 <= merged.find('- settings drift: clean') < merged.find('- weekly: all green'),
          True),
-        ('health replaces open issues', '- open issues: 8' in merged
+        ('health replaces open issues', '- open issues: 9' in merged
          and merged.count('- open issues:') == 1, True),
         ('health does not duplicate settings drift',
          merged.count('- settings drift:') == 1, True),
@@ -340,6 +358,8 @@ def selftest():
          'The roadmap, dependencies and health of this repository.'),
         ('default holds', labels['holds'],
          ('needs-architect', 'needs-bench', 'blocked')),
+        ('default ignore labels', labels['ignore'],
+         ('repo-owners', 'outbound-pending', 'outbound-sent')),
         ('default ready', labels['ready'], ('triaged', 'agent-ready')),
         ('default wip limit', wip_limit, 4),
     ]

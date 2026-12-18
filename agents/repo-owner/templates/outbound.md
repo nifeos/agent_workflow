@@ -16,4 +16,4 @@
 
 ## Exact text
 
-<the exact text the architect reviews and approves>
+<the exact text the configured approver reviews and approves>

@@ -28,6 +28,6 @@
   "outbound": {
     "script": "agents/repo-owner/scripts/outbound.py",
     "owner": "repo-owner",
-    "description": "Draft, post and audit third-party correspondence with the architect's approval."
+    "description": "Draft, post and audit third-party correspondence with the configured approver's approval."
   }
 }
