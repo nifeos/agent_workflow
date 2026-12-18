@@ -504,6 +504,35 @@ def selftest():
             os.environ['REPO_OWNER_CONFIG'] = saved_env
         else:
             os.environ.pop('REPO_OWNER_CONFIG', None)
+    def fake_pr_gh(*args, input_text=None):
+        return json.dumps([
+            {'number': 99, 'body': 'impostor', 'labels': [{'name': 'repo-owners'}],
+             'pull_request': {'url': 'https://example/pull/99'}},
+            {'number': 100, 'body': 'the lease', 'labels': [{'name': 'repo-owners'}]},
+        ])
+
+    globals()['gh'] = fake_pr_gh
+    try:
+        chosen = find_issue({'repository': 'o/r', 'label': 'repo-owners', 'title': 't'})
+    finally:
+        globals()['gh'] = saved_gh
+    lease_cases.append(('find_issue skips pull requests', chosen, (100, 'the lease')))
+
+    def fake_pr_only_gh(*args, input_text=None):
+        return json.dumps([
+            {'number': 99, 'body': 'impostor', 'labels': [{'name': 'repo-owners'}],
+             'pull_request': {'url': 'https://example/pull/99'}},
+        ])
+
+    globals()['gh'] = fake_pr_only_gh
+    try:
+        none_chosen = find_issue(
+            {'repository': 'o/r', 'label': 'repo-owners', 'title': 't'})
+    finally:
+        globals()['gh'] = saved_gh
+    lease_cases.append(('find_issue on a pull-request-only label is absent',
+                        none_chosen, (None, '')))
+
     cases += lease_cases
 
     bad = 0
