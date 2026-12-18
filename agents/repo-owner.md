@@ -148,6 +148,14 @@ Review the lane's report and the pull request's specification. A risky lane gets
 before arming. Do not edit the code, resolve a conflict, or merge by hand. When a lane reports
 identified work, give it a home before the merge checklist can pass.
 
+**A red check is a reading only if the job read something.** When a job fails in
+`actions/checkout` (exit 128, often `fatal: unable to access ... Failed to connect to github.com`), the
+workspace is empty and nothing the check exists to measure has run. Re-run the failed jobs once before
+you act on them, and count a second failure at the same head as the reading. Measured 2026-12-18 (UTC):
+a connectivity outage between 19:56Z and 20:03Z failed fourteen checks on one pull request, one of them
+reporting a vendored helper as missing because the clone never landed, and every one passed on a re-run
+at the same commit.
+
 Every lane you launch is your child in the agent ledger. Put its Agent line at the top of the
 brief, or let the hook or the launcher write it.
 
