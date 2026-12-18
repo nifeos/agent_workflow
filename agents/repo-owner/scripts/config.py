@@ -10,13 +10,15 @@ The sections and keys are: `[lease]` (`repository`, `label`, `title`, `ttl_minut
 `[outbox]` (`repository`, `approver`, `pending_label`, `sent_label`); `[labels]` (`ready`,
 `primary_ready`, `holds`, `closed`, `ignore`, `ledger`, `ledger_title`, `ledger_description`,
 `request`, `request_description`, `ready_color`, `ready_description`); `[claim]` (`command`;
-empty when the organization has no claim command); `[ledger]` (`wip_limit`); and `[models]` with
+empty when the organization has no claim command); `[ledger]` (`wip_limit`); `[governance]`
+(`decision_maker`, a non-empty string, a GitHub login or an `org/team` slug); and `[models]` with
 `[models.routes]` mapping each role to a
 model id and `[models.trailers.<model>]` carrying `name`, `address` and optionally `snapshot`
 (a build string, taking precedence over the build read from the model id, or `none` for a router
 with no single build).
 
-`load(env=None)` returns the sections as nested dicts. `ttl_minutes` and `wip_limit` are
+`load(env=None)` returns the sections as nested dicts, with `decision_maker` at
+`values['governance']['decision_maker']`. `ttl_minutes` and `wip_limit` are
 integers at least 1, and `ready`, `holds`, `closed` and `ignore` are tuples of strings.
 The loader adds the configured `[lease] label` and `[outbox] pending_label` and `sent_label`
 to `[labels] ignore` when it builds the set, so renaming those labels keeps the tool's own
@@ -66,6 +68,9 @@ DEFAULTS = {
     'ledger': {
         'wip_limit': 4,
     },
+    'governance': {
+        'decision_maker': 'calef',
+    },
     'models': {
         'routes': {
             'repo-owner': 'openrouter/deepseek/deepseek-v4.1-flash-1214',
@@ -101,12 +106,16 @@ SECTIONS = {
     ),
     'claim': ('command',),
     'ledger': ('wip_limit',),
+    'governance': ('decision_maker',),
 }
 LIST_KEYS = {
     ('labels', 'ready'), ('labels', 'holds'), ('labels', 'closed'), ('labels', 'ignore'),
 }
 INT_KEYS = {
     ('lease', 'ttl_minutes'), ('ledger', 'wip_limit'),
+}
+NONEMPTY_KEYS = {
+    ('governance', 'decision_maker'),
 }
 
 
@@ -133,6 +142,8 @@ def _check_value(path, section, key, value):
         return value
     if not isinstance(value, str):
         raise Failure(f'{path}: {key} in [{section}] must be a string')
+    if (section, key) in NONEMPTY_KEYS and not value.strip():
+        raise Failure(f'{path}: {key} in [{section}] must be a non-empty string')
     return value
 
 

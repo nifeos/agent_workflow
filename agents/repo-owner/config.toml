@@ -32,6 +32,11 @@ command = "script/claim"
 [ledger]
 wip_limit = 4
 
+[governance]
+# The GitHub login (calef) or org/team slug (nifeos/crate-maintainers) that findings, naming
+# questions and settings changes wait on.
+decision_maker = "calef"
+
 [models.routes]
 repo-owner = "openrouter/deepseek/deepseek-v4.1-flash-1214"
 senior-engineer = "openrouter/deepseek/deepseek-v4.1-flash-1214"
