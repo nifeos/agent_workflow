@@ -8,9 +8,9 @@
     lease.py --selftest
 
 The repo owner is the single-threaded leader of one repository. This script is the mechanism that
-keeps one owner at a time: one open issue in the configured `[lease]` repository labeled
-`repo-owners` holds one row per repository, and a row whose heartbeat is inside the lease minutes
-is live.
+keeps one owner at a time: one open issue in the configured `[lease]` repository labeled with the
+configured `[lease] label` holds one row per repository, and a row whose heartbeat is inside the
+lease minutes is live.
 
     | repository | owner | since (UTC) | heartbeat (UTC) |
 
@@ -27,13 +27,16 @@ Exit 0 on success, 1 when a live lease is held by another owner or the call fail
 """
 
 import argparse
+import contextlib
 import datetime
+import io
 import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import config  # noqa: E402
@@ -67,8 +70,9 @@ the roadmap and the issue queue, the issue and pull request dependencies, the re
 and its own record, and it delegates execution to lanes. It does not write code and does not merge
 by hand.
 
-Each repository's standing report is its pinned `repo-ledger` issue. This table is only the seat;
-the work is in that ledger and the repository's issues.
+Each repository's standing report is its pinned issue carrying the configured ledger label
+(`labels.ledger`). This table is only the seat; the work is in that ledger and the repository's
+issues.
 
 ## The scripts
 
@@ -76,8 +80,10 @@ The action scripts are in
 [`agents/repo-owner/scripts/`](https://github.com/nifeos/agent_workflow/tree/main/agents/repo-owner/scripts):
 
 - `lease.py` takes, refreshes and releases a row in this table;
-- `triage.py` lists the untriaged and claimable issues and sets `triaged` and the holds;
-- `ledger.py` renders and writes the pinned `repo-ledger`;
+- `triage.py` lists the untriaged and claimable issues and sets the configured ready label
+  (`labels.primary_ready`) and the configured holds (`labels.holds`);
+- `ledger.py` renders and writes the pinned issue carrying the configured ledger label
+  (`labels.ledger`);
 - `deps.py` reads and checks the issue and pull request dependency graph;
 - `request.py` opens a cross-repository request inside your organization or administration;
 - `outbound.py` drafts third-party correspondence for the configured approver's approval.
@@ -207,15 +213,16 @@ def gh(*args, input_text=None):
 
 def find_issue(lease, create=False):
     repo, label, title = lease['repository'], lease['label'], lease['title']
-    out = gh('issue', 'list', '-R', repo, '--label', label, '--state', 'open',
-             '--json', 'number,body', '--limit', '10')
-    issues = json.loads(out or '[]')
+    out = gh('api', f'repos/{repo}/issues?state=open'
+                     f'&labels={urllib.parse.quote(label)}&per_page=10')
+    issues = [issue for issue in json.loads(out or '[]')
+              if 'pull_request' not in issue]
     if len(issues) > 1:
         raise Failure(f'{len(issues)} open issues are labeled {label}; keep one')
     if issues:
         return issues[0]['number'], issues[0]['body'] or ''
     if not create:
-        raise Failure(f'no open issue in {repo} is labeled {label}; run acquire --init')
+        return None, ''
     try:
         gh('label', 'create', label, '-R', repo, '--color', 'fbca04',
            '--description', 'One row per repository and its single-threaded owner.')
@@ -384,6 +391,106 @@ def selftest():
             env={'REPO_OWNER_CONFIG': wrong_type})) or ''
         cases.append(('wrong type refused',
                       wrong_type in error and 'ttl_minutes' in error, True))
+    cases += [
+        ('preamble names configured keys',
+         all(key in initial_body() for key in (
+             '`labels.ledger`', '`labels.primary_ready`', '`labels.holds`')), True),
+        ('preamble avoids shipped label names',
+         any(token in initial_body() for token in (
+             '`repo-ledger`', '`repo-owners`', '`triaged`', '`needs-architect`',
+             '`needs-bench`')),
+         False),
+    ]
+
+    issues = {}
+    created = []
+    next_number = [1]
+
+    def fake_lease_gh(*args, input_text=None):
+        if args[0] == 'api':
+            path = args[1]
+            query = path.split('?', 1)[1] if '?' in path else ''
+            params = dict(part.split('=', 1) for part in query.split('&') if '=' in part)
+            label = urllib.parse.unquote(params.get('labels', ''))
+            return json.dumps([
+                {'number': issue['number'], 'body': issue['body'],
+                 'labels': [{'name': name} for name in issue['labels']]}
+                for issue in issues.values() if label in issue['labels']])
+        if args[:2] == ('label', 'create'):
+            return ''
+        if args[:2] == ('issue', 'create'):
+            repo = args[args.index('-R') + 1]
+            title = args[args.index('--title') + 1]
+            label = args[args.index('--label') + 1]
+            body = args[args.index('--body') + 1] if '--body' in args else input_text or ''
+            number = next_number[0]
+            next_number[0] += 1
+            issues[number] = {'number': number, 'body': body, 'labels': [label]}
+            created.append((repo, number, title))
+            return f'https://github.com/{repo}/issues/{number}\n'
+        if args[:2] == ('issue', 'edit'):
+            issues[int(args[2])]['body'] = input_text or ''
+            return ''
+        if args[:2] == ('issue', 'pin'):
+            return ''
+        raise AssertionError(args)
+
+    saved_gh = gh
+    saved_env = os.environ.pop('REPO_OWNER_CONFIG', None)
+    lease_cases = []
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'lease-config.toml')
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write('[lease]\nrepository = "o/r"\n')
+            os.environ['REPO_OWNER_CONFIG'] = path
+            globals()['gh'] = fake_lease_gh
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                empty_rc = main(['status', 'o/r'])
+            lease_cases.append(('status on a missing lease is free',
+                                (empty_rc, out.getvalue(), len(created)),
+                                (0, 'o/r: free\n', 0)))
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                acquire_rc = main(['acquire', 'o/r', '--owner', 'opencode@h/ses_a'])
+            lease_cases.append(('acquire creates the lease issue',
+                                (acquire_rc, 'acquire o/r: free' in out.getvalue(),
+                                 len(created)), (0, True, 1)))
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                status_rc = main(['status', 'o/r'])
+            lease_cases.append(('status right after acquire sees the row',
+                                (status_rc, 'opencode@h/ses_a' in out.getvalue(),
+                                 'live' in out.getvalue()), (0, True, True)))
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                second_rc = main(['acquire', 'o/r', '--owner', 'other'])
+            lease_cases.append(('second acquire does not duplicate the issue',
+                                (second_rc, len(created), len(issues)), (1, 1, 1)))
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                release_rc = main(['release', 'o/r', '--owner', 'opencode@h/ses_a'])
+            lease_cases.append(('release removes the row', release_rc, 0))
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                free_rc = main(['status', 'o/r'])
+            lease_cases.append(('status after release is free',
+                                (free_rc, out.getvalue()), (0, 'o/r: free\n')))
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                missing_rc = main(['heartbeat', 'empty/r', '--owner', 'me'])
+            lease_cases.append(('heartbeat on a missing lease refuses',
+                                (missing_rc, 'refused, the lease names free' in err.getvalue()),
+                                (1, True)))
+    finally:
+        globals()['gh'] = saved_gh
+        if saved_env is not None:
+            os.environ['REPO_OWNER_CONFIG'] = saved_env
+        else:
+            os.environ.pop('REPO_OWNER_CONFIG', None)
+    cases += lease_cases
+
     bad = 0
     for label, got, want in cases:
         if got != want:

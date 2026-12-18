@@ -13,7 +13,8 @@ it in the roadmap with a priority, and made it claimable. The configured hold la
 `needs-architect`, `needs-bench` and `blocked`) keep it out of the ready list. An assignee means a
 lane has claimed it. `list` and `untriaged` exclude a claimed issue, the issue labeled with the
 configured ledger label (default `repo-ledger`), and any issue carrying a label in the configured
-ignore list (default `repo-owners`, `outbound-pending` and `outbound-sent`).
+ignore list (default `repo-owners`, `outbound-pending` and `outbound-sent`, plus the configured
+`[lease] label` and `[outbox]` pending and sent labels).
 
 The configured transition ready label (default `agent-ready`) is accepted during the transition
 and is removed when `label` runs. The claim itself belongs to the repository claim command from the
@@ -256,6 +257,37 @@ def selftest():
         cases.append(('malformed config refused',
                       malformed in (error_of(lambda: config.load(
                           env={'REPO_OWNER_CONFIG': malformed})) or ''), True))
+
+        custom_ignore_path = os.path.join(tmp, 'custom-ignore.toml')
+        with open(custom_ignore_path, 'w', encoding='utf-8') as f:
+            f.write('[lease]\nlabel = "lease-rows"\n'
+                    '[outbox]\npending_label = "pending-mail"\n'
+                    'sent_label = "sent-mail"\n')
+        custom_labels = config.load(
+            env={'REPO_OWNER_CONFIG': custom_ignore_path})['labels']
+        custom_items = [
+            {'number': 20, 'title': 'lease', 'labels': [{'name': 'lease-rows'}],
+             'assignees': []},
+            {'number': 21, 'title': 'pending', 'labels': [{'name': 'pending-mail'}],
+             'assignees': []},
+            {'number': 22, 'title': 'sent', 'labels': [{'name': 'sent-mail'}],
+             'assignees': []},
+            {'number': 23, 'title': 'triaged-sent',
+             'labels': [{'name': 'triaged'}, {'name': 'sent-mail'}], 'assignees': []},
+            {'number': 24, 'title': 'fresh', 'labels': [], 'assignees': []},
+        ]
+        cases += [
+            ('custom lease label added to ignore',
+             'lease-rows' in custom_labels['ignore'], True),
+            ('custom outbox pending label added to ignore',
+             'pending-mail' in custom_labels['ignore'], True),
+            ('custom outbox sent label added to ignore',
+             'sent-mail' in custom_labels['ignore'], True),
+            ('custom ignored issues are not untriaged',
+             [i['number'] for i in untriaged(custom_items, custom_labels)], [24]),
+            ('custom ignored issues are not ready',
+             [i['number'] for i in ready(custom_items, custom_labels)], []),
+        ]
     bad = 0
     for label, got, want in cases:
         if got != want:

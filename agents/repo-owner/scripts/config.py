@@ -18,6 +18,9 @@ with no single build).
 
 `load(env=None)` returns the sections as nested dicts. `ttl_minutes` and `wip_limit` are
 integers at least 1, and `ready`, `holds`, `closed` and `ignore` are tuples of strings.
+The loader adds the configured `[lease] label` and `[outbox] pending_label` and `sent_label`
+to `[labels] ignore` when it builds the set, so renaming those labels keeps the tool's own
+issues out of the work counts.
 
 Requires Python 3.11 or newer for `tomllib`.
 """
@@ -203,4 +206,10 @@ def load(env=None):
         raise Failure(f'{path}: cannot parse: {err}')
     values = copy.deepcopy(DEFAULTS)
     _overlay(path, document, values)
+    ignore = list(values['labels']['ignore'])
+    for name in (values['lease']['label'], values['outbox']['pending_label'],
+                 values['outbox']['sent_label']):
+        if name not in ignore:
+            ignore.append(name)
+    values['labels']['ignore'] = tuple(ignore)
     return values
