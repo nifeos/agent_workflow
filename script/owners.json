@@ -1,5 +1,5 @@
 {
-  "_readme": "One action, one script, one owner. Every executable under agents/<role>/scripts/ is registered here. The owner is a role in agents/<owner>.md. A shared action has one owner and every other role calls it, so no two agents implement the same work.",
+  "_readme": "One action, one script, one owner. Every executable under agents/<role>/scripts/ and in script/, and under a helpers/ directory when one exists, is registered here. The owner is a role in agents/<owner>.md. A shared action has one owner and every other role calls it, so no two agents implement the same work.",
   "lease": {
     "script": "agents/repo-owner/scripts/lease.py",
     "owner": "repo-owner",
@@ -29,5 +29,100 @@
     "script": "agents/repo-owner/scripts/outbound.py",
     "owner": "repo-owner",
     "description": "Draft, post and audit third-party correspondence with the configured approver's approval."
+  },
+  "agent_id": {
+    "script": "script/agent_id",
+    "owner": "senior-engineer",
+    "description": "Mint an agent's UUIDv7 and keep the machine-local ledger of who launched whom."
+  },
+  "block_edit": {
+    "script": "script/block_edit",
+    "owner": "pull-request-reviewer",
+    "description": "Refuse a completing change that names no roadmap block edit and no carrier."
+  },
+  "dependency_verdict": {
+    "script": "script/dependency_verdict",
+    "owner": "pull-request-reviewer",
+    "description": "Print and read the verdict line of a dependency review."
+  },
+  "lane_measures": {
+    "script": "script/lane_measures",
+    "owner": "senior-engineer",
+    "description": "Record a lane's measures line and summarize lane performance."
+  },
+  "lane_tokens": {
+    "script": "script/lane_tokens",
+    "owner": "repo-owner",
+    "description": "Report what each role spent in a window, from the harnesses' own records."
+  },
+  "lint": {
+    "script": "script/lint",
+    "owner": "repo-owner",
+    "description": "Check every agent definition, skill and Markdown rule in this repository."
+  },
+  "merge_records": {
+    "script": "script/merge_records",
+    "owner": "shepherd",
+    "description": "List and sweep the records a merge leaves outside its diff."
+  },
+  "opencode_junior": {
+    "script": "script/opencode_junior",
+    "owner": "senior-engineer",
+    "description": "Launch an opencode agent, continue it, wait on it and report what it did."
+  },
+  "owner_state": {
+    "script": "script/owner_state",
+    "owner": "shepherd",
+    "description": "Report whether an owner is running, idle, ended or unknown, and record hook state."
+  },
+  "owners": {
+    "script": "script/owners",
+    "owner": "repo-owner",
+    "description": "Check the action ownership registry, one action and one owner per script."
+  },
+  "ownership_table": {
+    "script": "script/ownership_table",
+    "owner": "shepherd",
+    "description": "Render and write the table of every open pull request and its mover."
+  },
+  "pin_drift": {
+    "script": "script/pin_drift",
+    "owner": "repo-owner",
+    "description": "Report every crate whose crate-workflows pin is behind the newest tag."
+  },
+  "pr_wait": {
+    "script": "script/pr_wait",
+    "owner": "shepherd",
+    "description": "Wait on one pull request and exit with the event that needs an agent."
+  },
+  "senior_model": {
+    "script": "script/senior_model",
+    "owner": "repo-owner",
+    "description": "Pick the senior engineer's model for a new lane in the senior-model trial."
+  },
+  "stale_lanes": {
+    "script": "script/stale_lanes",
+    "owner": "shepherd",
+    "description": "List open pull requests whose lane looks stalled, with its route."
+  },
+  "starting_context": {
+    "script": "script/starting_context",
+    "owner": "repo-owner",
+    "description": "Measure what an agent holds in context before it reads its brief."
+  },
+  "stranger_run": {
+    "script": "script/stranger_run",
+    "owner": "stranger",
+    "description": "Run the stranger agent in a fresh container and write its report."
+  },
+  "trial_cost": {
+    "script": "script/trial_cost",
+    "owner": "repo-owner",
+    "description": "Turn a lane's token count into the trial log's cost cells."
+  },
+  "trial_log": {
+    "script": "script/trial_log",
+    "owner": "senior-engineer",
+    "description": "Append and update rows in the maintainers' private trial log under one lock."
   }
 }
