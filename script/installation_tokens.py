@@ -165,6 +165,19 @@ def load_config(path=None):
     return Config(api=API, apps=apps, path=path)
 
 
+def inside_git_work_tree(path):
+    """Whether the directory holding `path`, up to `/`, holds a `.git` entry."""
+    resolved = os.path.abspath(path)
+    directory = resolved if os.path.isdir(resolved) else os.path.dirname(resolved)
+    while True:
+        if os.path.exists(os.path.join(directory, ".git")):
+            return True
+        parent = os.path.dirname(directory)
+        if parent == directory:
+            return False
+        directory = parent
+
+
 def check_key_file(path):
     """Refuse a key file whose place or mode lets another user or a checkout read it."""
     resolved = os.path.realpath(path)
@@ -179,15 +192,9 @@ def check_key_file(path):
                           f"read it, and the key must be mode 0600")
     if status.st_uid != os.getuid():
         raise ConfigError(f"{path}: not owned by the current user")
-    directory = os.path.dirname(resolved)
-    while True:
-        if os.path.exists(os.path.join(directory, ".git")):
-            raise ConfigError(f"{path}: inside a git work tree; the key belongs outside every "
-                              f"checkout")
-        parent = os.path.dirname(directory)
-        if parent == directory:
-            return
-        directory = parent
+    if inside_git_work_tree(resolved):
+        raise ConfigError(f"{path}: inside a git work tree; the key belongs outside every "
+                          f"checkout")
 
 
 def _encode(part):
@@ -343,39 +350,36 @@ def _differences(body, permissions, repository, now):
     return differences
 
 
-def _role_and_app(role_name, config):
-    """The row, the loaded configuration and the App its key belongs to."""
+def _row(role_name):
+    """The role's row; an unknown role and a row with no token are `ConfigError`."""
     roles = role_permissions.load()
     role = roles.get(role_name)
     if role is None:
         raise ConfigError(f"no role {role_name!r} in the table")
     if not role.token:
         raise ConfigError(f"role {role_name!r} mints no token")
+    return role
+
+
+def _app_key(role, config):
+    """The App that mints the row's token, the configuration, and its checked key."""
     if config is None:
         config = load_config()
-    app = config.apps.get(role.app or "agents")
+    app = config.apps.get(role.app)
     if app is None:
         raise ConfigError(f"no [apps.{role.app}] in {config.path}")
     check_key_file(app.key_file)
-    return role, app, config
+    return app, config
 
 
 def mint(role_name, repository, workflows=False, config=None, now=None):
     """Mint one token for `role_name` on `repository`, or raise `ConfigError`/`MintError`."""
     if now is None:
         now = int(time.time())
-    roles = role_permissions.load()
-    role = roles.get(role_name)
-    if role is None:
-        raise ConfigError(f"no role {role_name!r} in the table")
     _check_repository(repository)
+    role = _row(role_name)
     permissions = requested(role, workflows)
-    if config is None:
-        config = load_config()
-    app = config.apps.get(role.app or "agents")
-    if app is None:
-        raise ConfigError(f"no [apps.{role.app}] in {config.path}")
-    check_key_file(app.key_file)
+    app, config = _app_key(role, config)
     client = _opener()
     jwt = app_jwt(app.app_id, app.key_file, now)
     status, raw = _request(client, "GET",
@@ -418,7 +422,8 @@ def identity(role_name, config=None, now=None):
     """The login GitHub shows for the App's tokens: the App's slug followed by `[bot]`."""
     if now is None:
         now = int(time.time())
-    role, app, config = _role_and_app(role_name, config)
+    role = _row(role_name)
+    app, config = _app_key(role, config)
     client = _opener()
     jwt = app_jwt(app.app_id, app.key_file, now)
     status, raw = _request(client, "GET", f"{config.api}/app", jwt=jwt)
@@ -437,7 +442,7 @@ def required_app_permissions(roles):
     for role in roles.values():
         if not role.token:
             continue
-        app = role.app or "agents"
+        app = role.app
         current = required.setdefault(app, {})
         for permission, level in role.permissions.items():
             if current.get(permission) != "write":

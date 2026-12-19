@@ -167,21 +167,13 @@ def _b64(text):
     return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
-def _encode_part(part):
-    text = json.dumps(part, separators=(",", ":")).encode()
-    return base64.urlsafe_b64encode(text).rstrip(b"=").decode()
-
-
-def _inside_git_work_tree(path):
-    """Whether any directory from `path` up to `/` holds a `.git` entry."""
-    directory = os.path.abspath(path)
-    while True:
-        if os.path.exists(os.path.join(directory, ".git")):
-            return True
-        parent = os.path.dirname(directory)
-        if parent == directory:
-            return False
-        directory = parent
+def _serve(handler_class):
+    """One HTTP server on 127.0.0.1 in a daemon thread: its server, URL and thread."""
+    server = http.server.HTTPServer(("127.0.0.1", 0), handler_class)
+    url = f"http://127.0.0.1:{server.server_address[1]}"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, url, thread
 
 
 class _Recorder:
@@ -212,10 +204,7 @@ class _Recorder:
             do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _handle
 
         self.requests = []
-        self.server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.thread.start()
+        self.server, self.url, self.thread = _serve(Handler)
 
     def close(self):
         self.server.shutdown()
@@ -324,10 +313,7 @@ class _Stub:
 
             do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _route
 
-        self.server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.thread.start()
+        self.server, self.url, self.thread = _serve(Handler)
 
     def count(self):
         return len(self.requests)
@@ -423,7 +409,7 @@ class _Selftest:
             print("FAIL openssl: not found")
             return 3
         self.base = tempfile.mkdtemp(prefix="installation-token-selftest-")
-        if _inside_git_work_tree(self.base):
+        if installation_tokens.inside_git_work_tree(self.base):
             print("FAIL setup: temporary directory is inside a git work tree")
             return 3
         saved = {key: os.environ.get(key) for key in
@@ -549,7 +535,7 @@ class _Selftest:
             return f"the claims are {claims!r}"
         if not self.stub.verify(f"{parts[0]}.{parts[1]}".encode(), _b64(parts[2]), public):
             return "the signature does not verify"
-        changed = _encode_part({**claims, "iss": "999"})
+        changed = installation_tokens._encode({**claims, "iss": "999"})
         if self.stub.verify(f"{parts[0]}.{changed}".encode(), _b64(parts[2]), public):
             return "a changed payload verifies"
         return None
