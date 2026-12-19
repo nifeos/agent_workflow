@@ -27,8 +27,9 @@ it on every call, before signing, and signs from the descriptor it returns.
 THE GRANT. A token is used only when GitHub reports exactly the requested permissions, or the
 requested permissions plus `metadata: read`; one repository whose `full_name` is the repository
 asked for, case-insensitively; an `expires_at` with a UTC offset after the mint and at most 3700
-seconds after it; a JSON body; and a non-empty string `token`. Any difference revokes the token
-when GitHub returned one and raises `MintError` naming what differed.
+seconds after it; a JSON body; and a `token` that is a non-empty string of letters, digits and
+underscores, the only shape GitHub mints and one safe in an `Authorization` header. Any difference
+revokes the token when it is header-safe and raises `MintError` naming what differed.
 
 ERRORS. `ConfigError` is a usage or configuration fault: `script/installation_token` exits 2.
 `MintError` is a refusal or a wider grant: it exits 1. A message names the HTTP status and
@@ -74,6 +75,7 @@ API = "https://api.github.com"
 USER_AGENT = "agent-workflow-installation-token"
 TIMEOUT = 30
 REPOSITORY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")
+TOKEN = re.compile(r"^[A-Za-z0-9_]+$")
 APP_KEYS = ("app_id", "key_file")
 
 
@@ -317,8 +319,8 @@ def _differences(body, permissions, repository, now):
         return ["body: not a JSON object"]
     differences = []
     token = body.get("token")
-    if not isinstance(token, str) or not token:
-        differences.append("token: missing or not a non-empty string")
+    if not isinstance(token, str) or not TOKEN.fullmatch(token):
+        differences.append("token: missing, or not a header-safe value")
     reported = body.get("permissions")
     if not isinstance(reported, dict):
         differences.append("permissions: missing or not a table")
@@ -363,9 +365,18 @@ def _differences(body, permissions, repository, now):
     return differences
 
 
+def load_roles():
+    """The role table as `Role` objects, or `ConfigError` when the table is not clean."""
+    try:
+        return role_permissions.load()
+    except ValueError as error:
+        raise ConfigError("the role table is not clean: "
+                          + "; ".join(str(error).splitlines()))
+
+
 def _row(role_name):
     """The role's row; an unknown role and a row with no token are `ConfigError`."""
-    roles = role_permissions.load()
+    roles = load_roles()
     role = roles.get(role_name)
     if role is None:
         raise ConfigError(f"no role {role_name!r} in the table")
@@ -418,7 +429,7 @@ def mint(role_name, repository, workflows=False, config=None, now=None):
     if differences:
         note = "not revoked: there was no token to revoke"
         value = body.get("token") if isinstance(body, dict) else None
-        if isinstance(value, str) and value:
+        if isinstance(value, str) and TOKEN.fullmatch(value):
             try:
                 revoke_status, _raw = _request(client, "DELETE",
                                               f"{config.api}/installation/token", token=value)
@@ -426,6 +437,8 @@ def mint(role_name, repository, workflows=False, config=None, now=None):
                 note = "the revocation request failed"
             else:
                 note = f"revocation answered {revoke_status}"
+        elif isinstance(value, str) and value:
+            note = "not revoked: the token is not a header-safe value"
         raise MintError("; ".join(differences) + "; " + note)
     expires = int(datetime.datetime.fromisoformat(body["expires_at"]).timestamp())
     return Token(value=body["token"], expires_at=expires,

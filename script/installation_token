@@ -122,7 +122,8 @@ def _run(argv, api):
     if command == "apps":
         if rest:
             raise ConfigError("apps takes no arguments")
-        required = installation_tokens.required_app_permissions(role_permissions.load())
+        required = installation_tokens.required_app_permissions(
+            installation_tokens.load_roles())
         for app in sorted(required):
             permissions = required[app]
             print(app + " " + " ".join(f"{key}={permissions[key]}"
@@ -160,10 +161,6 @@ def main(argv, *, api=None):
     except MintError as error:
         print(f"installation_token: {error}", file=sys.stderr)
         return 1
-    except ValueError as error:
-        print(f"installation_token: the role table is not clean: "
-              f"{str(error).replace(chr(10), '; ')}", file=sys.stderr)
-        return 2
 
 
 def _b64(text):
@@ -361,7 +358,7 @@ class _Stub:
     def mint_response(self, body):
         """The mint answer: the default grant, or the difference the switch asks for."""
         permissions = dict(body.get("permissions") or {})
-        if self.switch == "administration":
+        if self.switch in ("administration", "token-crlf-wide"):
             permissions["administration"] = "write"
         if self.switch != "omit-metadata":
             permissions["metadata"] = "read"
@@ -378,6 +375,8 @@ class _Stub:
         payload = {}
         if self.switch != "omit-token":
             value = f"ghs_test_token_{len(self.minted_all) + 1}"
+            if self.switch in ("token-crlf", "token-crlf-wide"):
+                value += "\r\nusername=evil"
             self.minted.append(value)
             self.minted_all.append(value)
             payload["token"] = value
@@ -629,6 +628,8 @@ class _Selftest:
             ("expires-no-offset", "expires_at"),
             ("omit-permissions", "permissions"),
             ("omit-token", "token"),
+            ("token-crlf", "header-safe"),
+            ("token-crlf-wide", "header-safe"),
         ]
         for switch, word in cases:
             self.stub.switch = switch
@@ -643,10 +644,10 @@ class _Selftest:
                 return f"{switch}: stdout is {out!r}"
             if word not in err:
                 return f"{switch}: stderr does not name {word}: {err.strip()}"
-            if switch == "omit-token":
+            if switch in ("omit-token", "token-crlf", "token-crlf-wide"):
                 if self.stub.deleted:
                     return f"{switch}: revoked a token it never got"
-                if "no token to revoke" not in err:
+                if switch == "omit-token" and "no token to revoke" not in err:
                     return f"{switch}: stderr does not say there was no token: {err.strip()}"
             elif self.stub.deleted != self.stub.minted:
                 return (f"{switch}: deleted {self.stub.deleted!r}, "
@@ -854,6 +855,8 @@ class _Selftest:
                     return f"{argv[0]} wrote a secret to stderr"
             if "PRIVATE KEY" in err:
                 return f"{argv[0]} wrote key material to stderr"
+            if "ghs_test_token_" in err:
+                return f"{argv[0]} wrote a token-shaped string to stderr"
             if argv and argv[0] != "token":
                 if any(secret in out for secret in tokens):
                     return f"{argv[0]} printed a token on stdout"
