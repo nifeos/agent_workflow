@@ -152,9 +152,18 @@ Choose the role:
 - the `bench-operator` for a hardware bench session;
 - the `organization-steward` for an organization-scoped setting or an access question.
 
+Launch a senior lane on the model its class gives it: `script/senior_model` picks it and its
+docstring states the four-condition security test. Start a standard senior with
+`script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent <uuid> --detach
+--pull-request <owner>/<repo>#<N>` and run its waiter (`script/opencode_junior wait <session>`);
+a Flash lane's plan and final reviews are as `agents/senior-engineer.md` step 5 says. A Flash
+senior whose plan is sent back twice moves to a Claude Sonnet senior, started from
+`STOP sonnet-fallback` as `skills/queue/SKILL.md` ("Routing") says.
+
 Review the lane's report and the pull request's specification. A risky lane gets a fresh
 `pull-request-reviewer` for its specification before the first handoff and for its final head
-before the pull request is marked ready. Do not edit the code, resolve a conflict, arm or merge by
+before the pull request is marked ready; a Flash lane gets both reviews as
+`agents/senior-engineer.md` step 5 says. Do not edit the code, resolve a conflict, arm or merge by
 hand. When a lane reports
 identified work, give it a home before the merge checklist can pass.
 

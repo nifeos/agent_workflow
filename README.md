@@ -58,21 +58,21 @@ nifeos repository uses the same setting.
 (`openrouter/deepseek/deepseek-v4.1-flash-1017`), the cheaper snapshot, because they spend most of
 the tokens. The decision roles (`senior-engineer`, `lane` and `pull-request-reviewer`) run on
 DeepSeek V4.1 Flash 1214 (`openrouter/deepseek/deepseek-v4.1-flash-1214`), the stronger snapshot,
-because a bad specification, judgment or review costs a whole lane and they spend few tokens. A
-senior lane is still bracketed (#42): the senior writes the specification on 1214, the junior
-carries it out on 1017, and a fresh senior judges the result on 1214. The split is a trial from
-2026-12-17 (UTC), with an interim checkpoint when the Claude Code week resets on 2026-12-18; the
-opencode experiment pauses there while the Claude subscription is used. `script/lane_tokens`
-measures its cost, and if rework does not fall, the three decision roles return to 1017. #42 first routed the senior roles to Claude Opus
-5.5 and the junior roles to DeepSeek V4.1 Flash 1017. An instruction of 2026-12-16 (UTC) then
-sent every role to DeepSeek V4.1 Flash 1214, and a later one the same day returned every role to
-1017: 1214's price premium was not yet worth it, and opencode is billed per token through
-OpenRouter while the Claude scales cost too much. The Claude Code definitions in `agents/` keep
-their own models. The launcher writes each route into `opencode/agents/<role>.md`, and
-`script/opencode_junior check` fails when a
-role has no route, when a routed model has no `TRAILERS` row, or when `opencode/opencode.json`
-does not pin it to one provider. A role or model outside the table is refused, never replaced by a
-default. `agents/README.md` carries the same table.
+because a bad specification, judgment or review costs a whole lane and they spend few tokens.
+A lane's class picks its senior's model as `script/senior_model`'s docstring says, including the
+four-condition security test: every senior lane that is not security work, whatever its kind,
+runs on DeepSeek V4.1 Flash 1214 under opencode (`standard`), and a security lane's senior runs
+on Claude Opus 5.5 under Claude Code (`opus`). A senior lane is still bracketed (#42): the senior
+writes the specification on 1214, the junior carries it out on 1017, and a fresh senior judges
+the result on 1214; a Flash lane's plan and final reviews and the Sonnet takeover are in
+`agents/senior-engineer.md` step 5 and "The bracket". `script/lane_tokens` measures the cost;
+opencode is billed per token through OpenRouter, and the Claude scales cost too much. #42 first
+routed the senior roles to Claude Opus 5.5 and the junior roles to DeepSeek V4.1 Flash 1017. The
+Claude Code definitions in `agents/` keep their own models. The launcher writes each route into
+`opencode/agents/<role>.md`, and `script/opencode_junior check` fails when a role has no route,
+when a routed model has no `TRAILERS` row, or when `opencode/opencode.json` does not pin it to one
+provider. A role or model outside the table is refused, never replaced by a default.
+`agents/README.md` carries the same table.
 
 ## The rule hook
 
@@ -305,6 +305,10 @@ and `ROUTES` disagree, so the definition and the routing table cannot drift apar
 specifies and a fresh senior judges on DeepSeek V4.1 Flash 1214, and the junior carries the work
 out on DeepSeek V4.1 Flash 1017.
 
+A Flash lane's plan and final reviews, its review waits and the send-back and Sonnet takeover are
+in `agents/senior-engineer.md` step 5 and "Return"; the `review` route is in
+`skills/queue/SKILL.md` "Routing" and `agents/shepherd.md` "Stalled lanes".
+
 The waiter's output is the whole brief. It names the pull request, the worktree, the junior's
 session and model, the commits, the launcher's summary (tokens and cost included), and the junior's
 last message. It also names the commands file, which lists each shell command the junior ran with
@@ -319,8 +323,9 @@ Some work stays on Claude:
   roles as opencode subagents and runs `script/opencode_junior wait` in the foreground of a turn,
   since opencode has no background command that wakes it. Either way its mechanical actions go to
   DeepSeek V4.1 Flash 1017 juniors through `script/opencode_junior`.
-- Specifying, plan and code review, answering a stop, and judging a finished lane. These are
-  judgment.
+- The Claude Opus plan and final reviews of a Flash lane, and the senior and reviews of a
+  security lane. The other design work of a standard lane runs on DeepSeek V4.1 Flash 1214 under
+  opencode.
 
 The partsfoundry organization steward is `organization-steward`, launched as a primary role from
 the private `partsfoundry/org-policy` checkout. It reads that repository's policy, runs the
@@ -409,19 +414,22 @@ The rule and its assumptions are at the top of `script/trial_cost`.
 ## Stalled lanes
 
 `script/stale_lanes` lists the open pull requests in nifeos and partsfoundry whose lane looks
-stalled: the owner line names an owner, neither the head commit nor the body has changed for 20
-minutes (`--minutes N`), no check is running on the head, and there is no merge-queue entry. It
-prints one line each, with the owner, the minutes idle, a route and its cause, and the last
-`WAITING` reason, and exits 1 when it lists any. The shepherd's hourly sweep runs it
-(`skills/queue/SKILL.md`), and acts on each line's route (`agents/shepherd.md`, "Stalled lanes"); a
-listing alone never releases an owner line. Private repositories are left out.
+stalled: the owner line names an owner or its newest waiting line is an unanswered `plan-review `
+or `final-review ` wait, neither the head commit nor the body has changed for 20 minutes
+(`--minutes N`), no check is running on the head, and there is no merge-queue entry. It prints
+one line each, with the owner, the minutes idle, a route and its cause, and the last `WAITING`
+reason, and exits 1 when it lists any. The shepherd's hourly sweep runs it (`skills/queue/SKILL.md`),
+and acts on each line's route (`agents/shepherd.md`, "Stalled lanes"); a listing alone never
+releases an owner line. Private repositories are left out.
 
-The route comes from the state of the owner, and of each owner string its `WAITING` reason
-names, as `script/owner_state show` gives it on this machine ("Owner state"): `leave` while one
-of them is running, `resume` for an owner idle in the caller's own session, `new-lane` for an
-owner that has ended with nothing it waits on still running, and `maintainer` for everything
-else, including an owner running for longer than `--running-minutes` (default 180), since an
-end event can be lost. The rules are at the top of the script.
+The route comes from the state of the owner, and of each owner string its `WAITING` reason names,
+as `script/owner_state show` gives it on this machine ("Owner state"): `leave` while one of them
+is running, `resume` for an owner idle in the caller's own session, `new-lane` for an owner that
+has ended with nothing it waits on still running, `review` for an owner `none` whose newest wait
+is an unanswered `plan-review` or `final-review` wait, and `maintainer` for everything else,
+including an owner running for longer than `--running-minutes` (default 180), since an end event
+can be lost. An answered review wait prints `answered` before `waiting` and routes `new-lane`.
+The rules are at the top of the script.
 
 It runs one GraphQL search, about 2 points per 50 pull requests, reads the owner state from this
 machine's files, and changes nothing.

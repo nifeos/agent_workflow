@@ -50,7 +50,7 @@ One rubric for every reporter. When two levels fit, take the higher.
 - **low**: no wrong result: a misleading message or document, a missing check that no caller
   reaches today, or a loss of speed with no effect on correctness.
 
-A serious defect, in the senior-model trial (nifeos/agent_workflow#60), is a `high` one.
+A serious defect, in the senior-model trial (nifeos/agent_workflow#168), is a `high` one.
 
 ## Finding the origin
 
@@ -64,13 +64,15 @@ A serious defect, in the senior-model trial (nifeos/agent_workflow#60), is a `hi
    `gh api repos/<owner>/<repo>/commits/<sha>/pulls --jq '.[].number'`. Its merge commit:
    `gh pr view <N> -R <owner>/<repo> --json mergeCommit --jq .mergeCommit.oid`.
 4. The senior model: the model that the `Co-Authored-By:` trailer of the pull request's claim
-   commit names. The claim commit is its first commit,
-   `gh pr view <N> -R <owner>/<repo> --json commits --jq '.commits[0].messageHeadline, .commits[0].messageBody'`,
-   when that headline begins `Claim ` or `claim:`. Write the model as the trailer names it, such
-   as `Claude Opus 5.5`. A pull request with no claim commit, a person's or a bot's, is
-   `senior: none`. A claim commit whose trailer names no model (`Claude Code` alone, or no
-   trailer) is `senior: unknown`; the maintainer may fill it in from the private trial log. A lane
-   a junior claimed for mechanical work names that junior's model.
+   commit names. When a lane has several claim commits, read the **last** one, because a Flash
+   lane whose plan is sent back twice moves to a Sonnet senior that makes its own empty `claim:`
+   commit with its trailer:
+   `gh pr view <N> -R <owner>/<repo> --json commits --jq '[.commits[] | select(.messageHeadline | test("^[Cc]laim[: ]"))] | last | .messageHeadline, .messageBody'`,
+   and read the commit whose headline begins `Claim ` or `claim:`. Write the model as the trailer
+   names it, such as `Claude Opus 5.5`. A pull request with no claim commit, a person's or a
+   bot's, is `senior: none`. A claim commit whose trailer names no model (`Claude Code` alone, or
+   no trailer) is `senior: unknown`; the maintainer may fill it in from the private trial log. A
+   lane a junior claimed for mechanical work names that junior's model.
 
 When the bug lies in how two pull requests meet, name the later one: its review was the one that
 could have seen both. When the bug came in with no pull request, write
