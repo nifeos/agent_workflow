@@ -372,6 +372,12 @@ class _Stub:
         elif self.switch == "expires-no-offset":
             expires_at = (datetime.datetime.now() + datetime.timedelta(hours=1)).strftime(
                 "%Y-%m-%dT%H:%M:%S")
+        elif self.switch == "expires-far":
+            expires_at = (datetime.datetime.now(datetime.timezone.utc)
+                          + datetime.timedelta(seconds=7200)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        elif self.switch == "expires-past":
+            expires_at = (datetime.datetime.now(datetime.timezone.utc)
+                          - datetime.timedelta(seconds=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
         payload = {}
         if self.switch != "omit-token":
             value = f"ghs_test_token_{len(self.minted_all) + 1}"
@@ -550,10 +556,25 @@ class _Selftest:
 
     def check_request(self):
         self.stub.requests.clear()
-        code, out, err = self.run_main(
-            ["token", "--role", "lane", "--repository", "nifeos/example"])
+        self.recorder.requests.clear()
+        names = ("http_proxy", "https_proxy", "all_proxy",
+                 "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
+        saved = {name: os.environ.get(name) for name in names}
+        try:
+            for name in names:
+                os.environ[name] = self.recorder.url
+            code, out, err = self.run_main(
+                ["token", "--role", "lane", "--repository", "nifeos/example"])
+        finally:
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
         if code != 0:
-            return f"exits {code}: {err.strip()}"
+            return f"exits {code} with every proxy set: {err.strip()}"
+        if self.recorder.requests:
+            return f"a proxy saw {self.recorder.requests!r}"
         if self.stub.requests != [("GET", "/repos/nifeos/example/installation"),
                                    ("POST", "/app/installations/7/access_tokens")]:
             return f"the stub saw {self.stub.requests!r}"
@@ -626,6 +647,8 @@ class _Selftest:
             ("expires-soon", "expires_at"),
             ("expires-int", "expires_at"),
             ("expires-no-offset", "expires_at"),
+            ("expires-far", "expires_at"),
+            ("expires-past", "expires_at"),
             ("omit-permissions", "permissions"),
             ("omit-token", "token"),
             ("token-crlf", "header-safe"),
