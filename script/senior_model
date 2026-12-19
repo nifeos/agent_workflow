@@ -12,15 +12,15 @@ exit 0: Claude Opus 5.5 under Claude Code.
 
 THE SECURITY TEST. A lane is `security` when any of these holds:
 
-- (a) its issue or pull request carries the `security` label. The label does not exist yet in
-  nifeos/agent_workflow or nifeos/nife; creating it is a settings action outside this pull
-  request, and conditions (b) to (d) decide until it exists;
+- (a) its issue or pull request carries the `security` label. Creating it is a repository settings
+  action; until it exists, conditions (b) to (d) decide;
 - (b) it comes from a private security advisory or a fuzz finding;
 - (c) its diff will change a listed path or section:
   - in nifeos/agent_workflow:
     - the rule hook and tool permissions: `script/hooks/`, `opencode/plugins/rule_hook/`,
       `script/opencode_junior` (which holds `ROLES`, the role permission lists and the
-      nested-start guard);
+      nested-start guard), and `script/senior_model` (the security routing: changing it is a
+      security change);
     - workflow permissions and tokens: `.github/workflows/`;
     - the outbox approver: the `[outbox]` table of `agents/repo-owner/config.toml`, the `outbox`
       default in `agents/repo-owner/scripts/config.py`, and `agents/repo-owner/scripts/outbound.py`;
@@ -29,8 +29,8 @@ THE SECURITY TEST. A lane is `security` when any of these holds:
       `skills/queue/SKILL.md` only, and `script/dependency_verdict`; a change elsewhere in that
       file does not count;
     - the permission and trust guard files: `script/role_permissions.py`,
-      `script/role_permissions.toml` and `script/permission_probe` (merged in 4654a35, #159), and
-      `agents/repo-owner/scripts/trust.py` (merged in e5b0522, #181), unconditionally;
+      `script/role_permissions.toml`, `script/permission_probe` and
+      `agents/repo-owner/scripts/trust.py`, unconditionally;
   - in nifeos/nife:
     - system calls and capability checks: `kernel/src/system_call.rs`, `kernel/src/system_call/`,
       `kernel/src/capability_object.rs`, `kernel/src/sched/capabilities.rs`,
@@ -50,25 +50,6 @@ THE SECURITY TEST. A lane is `security` when any of these holds:
 
 When the four conditions leave a doubt, the lane is `security`, the stricter option. The list
 grows as security files merge.
-
-Path check, against `git ls-files`: at this branch's base fd191cd, agent_workflow matches 11 files
-(`.github/workflows/lint.yml`, `.github/workflows/pin-drift.yml`,
-`.github/workflows/schedule-stale-pull-requests.yml`, `agents/repo-owner/config.toml`,
-`agents/repo-owner/scripts/config.py`, `agents/repo-owner/scripts/outbound.py`,
-`opencode/plugins/rule_hook/index.ts`, `script/dependency_verdict`,
-`script/hooks/refuse-rule-breaks`, `script/opencode_junior`, `skills/queue/SKILL.md`); at
-origin/main (e5b0522, now f4f3b2d) it matches 15 files, adding `script/permission_probe`,
-`script/role_permissions.py`, `script/role_permissions.toml` (#159) and
-`agents/repo-owner/scripts/trust.py` (#181). In nifeos/nife at origin/main f9cf803 the patterns
-match 74 files (12 in `kernel/src/system_call*`, 1 `kernel/src/capability_object.rs`, 1
-`kernel/src/sched/capabilities.rs`, 1 `kernel/src/revoke.rs`, 1
-`kernel/src/unconfined_device.rs`, 4 `kernel/src/user/..._grant.rs`, 1
-`components/src/swish/capabilities.rs`, 8 `crates/capability_plan/`, 2
-`crates/capability_witness_contract/`, 2 `crates/confined_system_call_fuzzer_contract/`, 10
-`crates/direct_memory_access_validator/`, 1
-`crates/machine_discovery/src/unconfined_direct_memory_access.rs`, 1
-`fixtures/src/confined_system_call_fuzzer.rs`, 2 `helpers/system_call_*.py`, and 27 under
-`system_tests/src/user/`, covering every file the earlier review names).
 
 THE SONNET FALLBACK. A send-back is a plan review whose verdict is `hand off after the blocking
 items` (a `needs the architect` verdict is not a send-back). When a Flash senior's plan is sent
@@ -124,6 +105,8 @@ def selftest():
 
     check('standard', run(['standard']), (0, 'flash\n', []))
     check('security', run(['security']), (0, 'opus\n', []))
+    check('the security test names script/senior_model',
+          'and `script/senior_model`' in (__doc__ or ''), True)
 
     refusals = (
         ('no argument', []),
