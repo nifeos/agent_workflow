@@ -1021,10 +1021,13 @@ def selftest():
     add('outside pull request not asked',
         (result.wake, result.routed, list(asked)),
         ((), ({'repository': 'o/r', 'number': 7, 'kind': 'pull_request'},), []))
-    result = _partition([_outside(), _outside(number=8, author='calef')],
-                        verdict=Failure('read failed'))
+    failed_hold = _partition([_outside(), _outside(number=8, author='calef')],
+                             verdict=Failure('read failed'))
     add('failed acceptance holds one item',
-        (result.held, result.wake, result.routed, result.needs_label),
+        (getattr(failed_hold, 'held', failed_hold),
+         getattr(failed_hold, 'wake', failed_hold),
+         getattr(failed_hold, 'routed', failed_hold),
+         getattr(failed_hold, 'needs_label', failed_hold)),
         ((7,), (8,), (), ()))
     no_verdict = _partition([_outside()], verdict=True)
     add('no verdict refused',
