@@ -36,7 +36,8 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/stale_lanes --selftest`, `script/trial_log --selftest`, `script/owner_state --selftest`,
 `script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
-`script/pin_drift --selftest`, `script/ownership_table --selftest` and `script/owners --selftest`.
+`script/pin_drift --selftest`, `script/ownership_table --selftest`,
+`script/visible_text --selftest` and `script/owners --selftest`.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
 duplicate action or a missing owner definition is a red run.
 CI also runs `script/opencode_junior --selftest`, `script/trial_log --selftest` and
@@ -380,6 +381,16 @@ rm -r "$dir"
 It prints the owner string and `running 0m since <time> here`: the hook steps past the shell that
 runs it to that shell's parent, and `show`, run from the same shell, has that process among its
 own.
+
+## Visible text
+
+Every reader of outside text calls the sanitizer, `script/visible_text`, before an agent reads it,
+so the agent reads only what a person sees on GitHub (#160, to meet outside issues with a
+low-privilege intake agent). `script/visible_text.py` is the library: `plain(text)` removes
+invisible and bidirectional Unicode by class and records counts by class, never the removed text.
+A script puts `script/` on `sys.path`, imports `visible_text`, and reads
+`visible_text.plain(text).text` and `.note()`. A person runs `script/visible_text plain`, which
+reads standard input and prints the text, a blank line and the note.
 
 ## Starting context
 
