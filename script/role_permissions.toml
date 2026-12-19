@@ -43,9 +43,10 @@ permissions = { pull_requests = "write", contents = "read", issues = "read", act
 
 # checks, statuses and actions read: the shepherd reads check results and run logs. issues write: it
 # writes the ownership-table issue and closes the issues `script/merge_records` names. actions
-# write: it re-runs a failed job once (`skills/queue/SKILL.md`, "Routing").
+# write: it re-runs a failed job once (`skills/queue/SKILL.md`, "Routing"). contents write: enabling
+# auto-merge was refused without it on the canary and allowed with it.
 [roles.shepherd]
-permissions = { pull_requests = "write", issues = "write", actions = "write", contents = "read", checks = "read", statuses = "read" }
+permissions = { pull_requests = "write", issues = "write", actions = "write", contents = "write", checks = "read", statuses = "read" }
 
 # ruled 2026-12-19: it comments and labels on its one repository and reads contents, nothing else;
 # `definition` names where its definition comes from until `agents/intake.md` lands.

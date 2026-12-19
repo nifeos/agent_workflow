@@ -188,7 +188,7 @@ jobs:
     permissions:
       actions: write
       checks: read
-      contents: read
+      contents: write
       issues: write
       pull-requests: write
       statuses: read
