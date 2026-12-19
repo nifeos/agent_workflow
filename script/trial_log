@@ -43,6 +43,12 @@ copies the original's mode, fsyncs and replaces the log with it, so no reader se
 every other line is written back byte for byte. The temporary file is removed on any failure. It
 prints `trial_log: set <n> cells in row <n>`.
 
+The `arm` column, when the header has one, holds the senior's model: `flash` (the default senior
+arm), `sonnet` (the fallback) or `opus` (security). `excluded` is also accepted, for rows written
+before the trial. `append` refuses any other value, and so does `set` when it writes the `arm` cell;
+a `set` that changes only other cells never checks the arm already in the row, so a legacy `auto`
+or blank cell stays readable.
+
 Success exits 0 and prints one line on stdout. Every refusal exits 1, prints one line on stderr
 naming the problem, and writes nothing.
 
@@ -79,6 +85,7 @@ import time
 DEFAULT_LOCK_TIMEOUT = 30
 LOCK_POLL = 0.05
 RACE_PAUSE = 0.0
+ARMS = ("flash", "sonnet", "opus", "excluded")
 
 
 class TrialLogError(Exception):
@@ -148,6 +155,12 @@ def check_cell(value, what):
             raise TrialLogError(f"{what} holds {name}: {value!r}")
 
 
+def check_arm(value):
+    """Refuse a cell that is not one of `ARMS`."""
+    if value not in ARMS:
+        raise TrialLogError(f"arm must be flash, sonnet, opus or excluded: {value}")
+
+
 def whole_seconds(text):
     """`text` as a count of whole seconds, or a refusal."""
     try:
@@ -211,6 +224,8 @@ def append_row(path, cells, timeout=None, lock=locked):
                 f"the row has {len(cells)} cells but the header has {len(columns)} columns")
         for cell in cells:
             check_cell(cell, "a cell")
+        if "arm" in columns:
+            check_arm(cells[columns.index("arm")])
         if "repo" in columns and "pr" in columns:
             i, j = columns.index("repo"), columns.index("pr")
             for number, line in enumerate(lines[1:], 2):
@@ -239,6 +254,7 @@ def set_cells(path, matches, assigns, timeout=None, lock=locked):
     with lock(path, timeout):
         lines = read_log(path)
         columns = lines[0].split("\t")
+        arm_index = columns.index("arm") if "arm" in columns else None
         if not matches:
             raise TrialLogError("set needs at least one --match")
         if not assigns:
@@ -280,6 +296,8 @@ def set_cells(path, matches, assigns, timeout=None, lock=locked):
                 row[index] = value if row[index] == "" else row[index] + " " + value
             else:
                 row[index] = value
+            if index == arm_index:
+                check_arm(row[index])
         lines[number - 1] = "\t".join(row)
         data = ("\n".join(lines) + "\n").encode("utf-8", "surrogateescape")
         time.sleep(RACE_PAUSE)
@@ -656,6 +674,40 @@ def case_set_add_to_cell():
         assert slurp(filled) == (head + "seed\t0\tL1 L2\n").encode()
 
 
+def case_arm_vocabulary():
+    with tempfile.TemporaryDirectory() as d:
+        head = "repo\tpr\tarm\n"
+        log = write_log(d, head)
+        for n, arm in enumerate(ARMS):
+            code, out, err = run(["append", "--log", log, "--", "abcd"[n], str(n + 1), arm])
+            assert code == 0, (code, out, err)
+            assert out == f"trial_log: appended row {n + 2}\n", out
+        assert slurp(log) == (head
+                              + "a\t1\tflash\nb\t2\tsonnet\nc\t3\topus\nd\t4\texcluded\n"
+                              ).encode()
+        before = slurp(log)
+        refused(["append", "--log", log, "--", "e", "5", "orange"],
+                "arm must be flash, sonnet, opus or excluded", log, before)
+        code, out, err = run(["set", "--log", log, "--match", "repo=a", "--match", "pr=1",
+                              "--", "arm=opus"])
+        assert code == 0, (code, out, err)
+        assert slurp(log) == (head
+                              + "a\t1\topus\nb\t2\tsonnet\nc\t3\topus\nd\t4\texcluded\n"
+                              ).encode()
+        before = slurp(log)
+        refused(["set", "--log", log, "--match", "repo=a", "--match", "pr=1", "--",
+                 "arm=bogus"], "arm must be flash, sonnet, opus or excluded", log, before)
+
+
+def case_set_legacy_arm():
+    with tempfile.TemporaryDirectory() as d:
+        head = "repo\tpr\tarm\tnotes\n"
+        log = write_log(d, head + "old\t0\tauto\t\n")
+        code, out, err = run(["set", "--log", log, "--match", "repo=old", "--", "notes=done"])
+        assert code == 0, (code, out, err)
+        assert slurp(log) == (head + "old\t0\tauto\tdone\n").encode()
+
+
 def case_set_through_symlink():
     with tempfile.TemporaryDirectory() as d:
         log = write_log(d, HEADER + "seed\t0\tstart\n")
@@ -857,6 +909,8 @@ def selftest():
         case_set_short_matched_row,
         case_set_short_other_row,
         case_set_add_to_cell,
+        case_arm_vocabulary,
+        case_set_legacy_arm,
         case_set_through_symlink,
         case_set_leaves_lock_and_new_inode,
         case_set_replace_failure,
