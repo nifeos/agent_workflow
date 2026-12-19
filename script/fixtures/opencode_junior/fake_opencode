@@ -8,6 +8,9 @@ prints, right after the first event, an event of type `text` whose part's text i
 each two-character sequence `\\n` (backslash, n) replaced by a newline, flushes it, and exits 0 at
 once; it neither starts a grandchild nor writes the pid file.
 
+When $FAKE_OPENCODE_RUN is set, `run` first runs it with `sh -c`, as a junior's tool call would,
+then waits up to 30 seconds for the file $FAKE_OPENCODE_RUN_DONE to exist, and goes on as above.
+
 `session export <id>`, when $FAKE_OPENCODE_EXPORT is set, writes a padded export of the session to
 stdout: all of it when stdout is a regular file, and only its first 262,144 bytes when it is not,
 as opencode 2.2.0 does. Its `info` is the shape opencode 2.2.0 writes: `id`, `directory` (the value
@@ -52,6 +55,13 @@ if sys.argv[1:2] != ['run']:
     sys.exit(1)
 session = sys.argv[sys.argv.index('--session') + 1] if '--session' in sys.argv else 'ses_fake'
 print(json.dumps({'type': 'step_start', 'sessionID': session}), flush=True)
+command = os.environ.get('FAKE_OPENCODE_RUN')
+if command is not None:
+    subprocess.run(['sh', '-c', command], check=False)
+    for _ in range(600):
+        if os.path.exists(os.environ['FAKE_OPENCODE_RUN_DONE']):
+            break
+        time.sleep(0.05)
 say = os.environ.get('FAKE_OPENCODE_SAY')
 if say is not None:
     print(json.dumps({'type': 'text', 'sessionID': session,
