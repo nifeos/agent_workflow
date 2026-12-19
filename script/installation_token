@@ -40,9 +40,9 @@ running as the same user can read the key file and mint any row. Two callers tha
 stale at the same moment both mint: tokens are independent, so this costs a request, not
 correctness. A cache write that fails leaves the token uncached, and a temporary file a crash
 leaves behind (`.tmp-*`) is never read and never removed. A token the cache holds stays valid at
-GitHub until it expires; `forget` drops the file and does not revoke the token. The cache
-directory follows `XDG_CACHE_HOME` and `HOME`, so a caller who controls the environment chooses
-which cached token is served; part 3's broker sets its own. GitHub Enterprise Server is not
+GitHub until it expires; `forget` drops the file and does not revoke the token; `revoke` does both.
+The cache directory follows `XDG_CACHE_HOME` and `HOME`, so a caller who controls the environment
+chooses which cached token is served; part 3's broker sets its own. GitHub Enterprise Server is not
 supported, because the API address is fixed. The caller chooses the configuration file, and so
 which key is used; proxies are ignored
 and redirects refused, but the TLS trust store (`SSL_CERT_FILE`, `SSL_CERT_DIR`) and the `openssl`
@@ -275,6 +275,9 @@ class _Stub:
                 method = self.command
                 stub.requests.append((method, path))
                 if method == "DELETE" and path == "/installation/token":
+                    if stub.switch == "delete307":
+                        self._redirect(307, "/revoked")
+                        return
                     stub.deleted.append(self._bearer())
                     self._send(204, None)
                     return
@@ -455,6 +458,7 @@ class _Selftest:
                     ("apps", self.check_apps),
                     ("identity", self.check_identity),
                     ("cache", self.check_cache),
+                    ("revoke", self.check_revoke),
                     ("no secret", self.check_no_secret)):
                 self.check(name, function)
         finally:
@@ -1172,7 +1176,139 @@ class _Selftest:
             installation_tokens.forget("lane", "nifeos/example", workflows=True)
         except Exception:  # noqa: BLE001 - the step says it must not raise
             return "forget on an absent file raised"
+        code, out, err = self.run_main(argv)
+        if code != 0:
+            return f"step 10: token exits {code}: {err.strip()}"
+        path = os.path.join(installation_tokens.cache_directory(), self.cache_files()[0])
+        os.unlink(path)
+        os.mkdir(path, 0o700)
+        try:
+            try:
+                installation_tokens.forget("lane", "nifeos/example")
+            except installation_tokens.CacheError:
+                pass
+            except Exception as error:  # noqa: BLE001 - the step judges the type
+                return f"forget on a directory raised {type(error).__name__}, want CacheError"
+            else:
+                return "forget on a directory raised nothing"
+        finally:
+            os.rmdir(path)
         return None
+
+    def check_revoke(self):
+        config = dataclasses.replace(installation_tokens.load_config(), api=self.stub.url)
+        saved = {key: os.environ.get(key) for key in
+                 ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "NO_PROXY",
+                  "no_proxy")}
+        try:
+            for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+                os.environ[key] = "http://127.0.0.1:9"
+            for key in ("NO_PROXY", "no_proxy"):
+                os.environ.pop(key, None)
+            for workflows, leftover in ((False, "revoke left the cache file"),
+                                        (True, "revoke left the workflows file")):
+                shutil.rmtree(installation_tokens.cache_directory(), ignore_errors=True)
+                token = installation_tokens.mint("lane", "nifeos/example", workflows=workflows,
+                                                 config=config)
+                files = self.cache_files()
+                if len(files) != 1:
+                    return f"the mint left {len(files)} cache files, want 1"
+                self.stub.deleted.clear()
+                try:
+                    status = installation_tokens.revoke(token, config=config)
+                except MintError as error:
+                    return f"revoke with a proxy in the environment raised: {error}"
+                if status != 204:
+                    return f"revoke returned {status}, want 204"
+                if self.stub.deleted != [token.value]:
+                    return "revoke did not send the token to DELETE /installation/token"
+                if self.cache_files() != []:
+                    return leftover
+
+            shutil.rmtree(installation_tokens.cache_directory(), ignore_errors=True)
+            token = installation_tokens.mint("lane", "nifeos/example", config=config)
+            self.stub.switch = "delete307"
+            self.recorder.requests.clear()
+            try:
+                try:
+                    installation_tokens.revoke(token, config=config)
+                except MintError:
+                    pass
+                else:
+                    return "revoke followed or accepted a 307"
+            finally:
+                self.stub.switch = None
+            if self.recorder.requests:
+                return "revoke sent a request to the redirect's target"
+            if self.cache_files():
+                return "revoke left the cache file after a redirect"
+
+            shutil.rmtree(installation_tokens.cache_directory(), ignore_errors=True)
+            token = installation_tokens.mint("lane", "nifeos/example", config=config)
+            self.stub.deleted.clear()
+            try:
+                installation_tokens.revoke(dataclasses.replace(token, value="unsafe\r\nvalue"),
+                                           config=config)
+            except MintError as error:
+                if "header-safe" not in str(error) or "unsafe\r\nvalue" in str(error):
+                    return "revoke of a value that is not header-safe was not refused cleanly"
+            except Exception:  # noqa: BLE001 - the check judges the type
+                return "revoke of a value that is not header-safe was not refused cleanly"
+            else:
+                return "revoke of a value that is not header-safe was not refused cleanly"
+            if self.stub.deleted:
+                return "revoke sent a value that is not header-safe"
+            if self.cache_files():
+                return "revoke left the cache file after refusing a value"
+
+            shutil.rmtree(installation_tokens.cache_directory(), ignore_errors=True)
+            token = installation_tokens.mint("lane", "nifeos/example", config=config)
+            path = os.path.join(installation_tokens.cache_directory(), self.cache_files()[0])
+            os.unlink(path)
+            os.mkdir(path, 0o700)
+            try:
+                self.stub.deleted.clear()
+                try:
+                    installation_tokens.revoke(token, config=config)
+                except installation_tokens.CacheError as error:
+                    if error.status != 204 or token.value in str(error):
+                        return ("a cache fault after a 204 did not raise CacheError with "
+                                "status 204")
+                except Exception:  # noqa: BLE001 - the check judges the type
+                    return "a cache fault after a 204 did not raise CacheError with status 204"
+                else:
+                    return "a cache fault after a 204 did not raise CacheError with status 204"
+                if self.stub.deleted != [token.value]:
+                    return "revoke did not send the token before the cache fault"
+            finally:
+                os.rmdir(path)
+
+            shutil.rmtree(installation_tokens.cache_directory(), ignore_errors=True)
+            token = installation_tokens.mint("lane", "nifeos/example", config=config)
+            path = os.path.join(installation_tokens.cache_directory(), self.cache_files()[0])
+            os.unlink(path)
+            os.mkdir(path, 0o700)
+            try:
+                try:
+                    installation_tokens.revoke(
+                        token, config=dataclasses.replace(config, api="http://127.0.0.1:9"))
+                except installation_tokens.CacheError:
+                    return ("a failed request and a cache fault did not raise the request's "
+                            "MintError")
+                except MintError:
+                    pass
+                else:
+                    return ("a failed request and a cache fault did not raise the request's "
+                            "MintError")
+            finally:
+                os.rmdir(path)
+            return None
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
 
     def check_no_secret(self):
         tokens = set(self.stub.minted_all)
