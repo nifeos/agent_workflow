@@ -11,7 +11,8 @@ token carries (nifeos/agent_workflow#158). Keys and values are App permission na
 `ValueError` carrying every problem when it is not. The faults are: a permission outside `KNOWN`; a
 level other than `read` or `write`; `metadata` written; a permission in `FORBIDDEN`; `workflows`
 written in `permissions`, since it comes only through `workflows_on_request`; `token = false` with
-a permission or with `workflows_on_request`; a row key other than `permissions`,
+a permission or with `workflows_on_request`; `workflows_on_request` or `token` that is not a
+boolean; a `definition` that is not a non-empty string; a row key other than `permissions`,
 `workflows_on_request`, `token` and `definition`; a role with no `agents/<role>.md` and no
 `definition`; and an `agents/<name>.md` other than `agents/README.md` with no row. A `definition`
 on a role whose file exists is not a fault, so #160 can land in either order.
@@ -107,6 +108,13 @@ def validate(document, agents_dir):
             if row.get("workflows_on_request"):
                 problems.append(f"{prefix}: workflows_on_request: token = false cannot request "
                                 f"workflows")
+        if "workflows_on_request" in row and not isinstance(row["workflows_on_request"], bool):
+            problems.append(f"{prefix}: workflows_on_request: not a boolean")
+        if "token" in row and not isinstance(row["token"], bool):
+            problems.append(f"{prefix}: token: not a boolean")
+        if "definition" in row and not (isinstance(row["definition"], str)
+                                        and row["definition"]):
+            problems.append(f"{prefix}: definition: not a non-empty string")
     agent_names = set()
     if os.path.isdir(agents_dir):
         agent_names = {entry[:-3] for entry in os.listdir(agents_dir)
@@ -138,7 +146,7 @@ def load(path=None):
             name=name,
             permissions=dict(row.get("permissions", {})),
             definition=row.get("definition"),
-            workflows_on_request=bool(row.get("workflows_on_request", False)),
-            token=bool(row.get("token", True)),
+            workflows_on_request=row.get("workflows_on_request", False),
+            token=row.get("token", True),
         )
     return roles

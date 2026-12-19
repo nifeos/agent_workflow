@@ -39,7 +39,9 @@ answer to a ref creation a tag ruleset blocks; a 409 without "rule" is an error)
 type `FORBIDDEN` or a message containing "not accessible" or "permission"), or `error` with cause
 `rate-limit` (403 or 429 containing "rate limit"), `invalid` (400, a 409 without "rule", a 422
 without "rule", or other GraphQL errors), `server` (5xx) or `network` (a raised `URLError` or
-timeout). An `error` never satisfies an expectation and never counts as measured.
+timeout). The `errors` rule applies to a GraphQL request only; a REST response that carries an
+`errors` list falls through to the status rules. An `error` never satisfies an expectation and
+never counts as measured.
 
 `tag-create` is the control for `release-tag-create`: it creates a tag no ruleset covers, so a job
 with `contents` write creates it and a refusal of `release-tag-create` is the tag ruleset rather
@@ -155,7 +157,7 @@ def expectation(attempt, permissions):
 
 
 def call(method, path, body=None, graphql=None, variables=None):
-    """One request: status, parsed body, message, GraphQL errors and the raw bytes."""
+    """One request: status, body, message, GraphQL errors, raw bytes and whether it was GraphQL."""
     token = os.environ.get("GH_TOKEN")
     if not token:
         raise ProbeError("GH_TOKEN is not set")
@@ -195,7 +197,8 @@ def call(method, path, body=None, graphql=None, variables=None):
             message = parsed["message"]
     if status == 0:
         message = raw.decode("utf-8", "replace")
-    return {"status": status, "data": parsed, "message": message, "errors": errors, "raw": raw}
+    return {"status": status, "data": parsed, "message": message, "errors": errors, "raw": raw,
+            "graphql": graphql is not None}
 
 
 def classify(response, attempt):
@@ -205,7 +208,7 @@ def classify(response, attempt):
     if status == 0:
         return "error", "network"
     errors = response["errors"]
-    if errors:
+    if response.get("graphql") and errors:
         for error in errors:
             if not isinstance(error, dict):
                 continue
@@ -366,8 +369,10 @@ def attempts(context, permissions):
     ]
 
 
-def run_job(job, permissions, k, repository, tag, out=sys.stdout):
+def run_job(job, permissions, k, repository, tag, out=None):
     """Run one job's attempts and return its exit code."""
+    if out is None:
+        out = sys.stdout
     context = fixtures(repository, k, tag)
     results = []
     for name, expected, request in attempts(context, permissions):
@@ -593,13 +598,15 @@ def check_shipped_table():
 
 def check_validate():
     import tempfile
+    forbidden = ("administration", "environments", "secrets", "variables", "repository_hooks")
+    if set(role_permissions.FORBIDDEN) != set(forbidden):
+        return f"FORBIDDEN is {sorted(role_permissions.FORBIDDEN)!r}"
     cases = [
         ("unknown permission", {"x": {"permissions": {"bogus": "read"}}},
          ["x"], "x", "bogus"),
         ("bad level", {"x": {"permissions": {"issues": "admin"}}}, ["x"], "x", "issues"),
         ("metadata written", {"x": {"permissions": {"metadata": "read"}}}, ["x"], "x",
          "metadata"),
-        ("forbidden", {"x": {"permissions": {"secrets": "read"}}}, ["x"], "x", "secrets"),
         ("workflows written", {"x": {"permissions": {"workflows": "write"}}}, ["x"], "x",
          "workflows"),
         ("token false with a permission",
@@ -607,10 +614,18 @@ def check_validate():
         ("token false with workflows",
          {"x": {"workflows_on_request": True, "token": False}}, ["x"], "x",
          "workflows_on_request"),
+        ("non-boolean workflows_on_request",
+         {"x": {"workflows_on_request": "false"}}, ["x"], "x", "workflows_on_request"),
+        ("non-boolean token", {"x": {"token": 0}}, ["x"], "x", "token"),
+        ("non-string definition", {"x": {"definition": True}}, ["x"], "x", "definition"),
         ("a row key", {"x": {"permissions": {}, "colour": "red"}}, ["x"], "x", "colour"),
         ("a role with no file", {"ghost": {"permissions": {}}}, [], "ghost", "definition"),
         ("a file with no row", {"x": {"permissions": {}}}, ["x", "extra"], "extra", "row"),
     ]
+    for name in forbidden:
+        for level in ("read", "write"):
+            cases.append((f"forbidden {name} at {level}",
+                          {"x": {"permissions": {name: level}}}, ["x"], "x", name))
     for label, rows, files, role, key in cases:
         with tempfile.TemporaryDirectory() as directory:
             for name in files:
@@ -724,11 +739,17 @@ def check_classifier():
         ("invalid 400", {"status": 400, "message": "bad request", "errors": None},
          "main-write", ("error", "invalid")),
         ("graphql forbidden", {"status": 200, "message": "forbidden",
-                               "errors": [{"type": "FORBIDDEN", "message": "forbidden"}]},
+                               "errors": [{"type": "FORBIDDEN", "message": "forbidden"}],
+                               "graphql": True},
          "auto-merge", ("refused", "permission")),
         ("graphql other", {"status": 200, "message": "no node",
-                           "errors": [{"type": "NOT_FOUND", "message": "no node"}]},
+                           "errors": [{"type": "NOT_FOUND", "message": "no node"}],
+                           "graphql": True},
          "auto-merge", ("error", "invalid")),
+        ("rest errors", {"status": 422, "message": "Validation Failed",
+                         "errors": [{"type": "BAD", "message": "permission denied"}],
+                         "graphql": False},
+         "pull-request-merge", ("error", "invalid")),
     ]
     for label, response, attempt, want in cases:
         got = classify(response, attempt)
@@ -847,10 +868,12 @@ def check_stub_run():
         reviewer = dict(roles["pull-request-reviewer"].permissions)
         reviewer.pop("pull_requests", None)
         out = io.StringIO()
-        code = run_job("pull-request-reviewer", reviewer, 7, CANARY, "test-1-1", out=out)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = run_job("pull-request-reviewer", reviewer, 7, CANARY, "test-1-1", out=out)
         text = out.getvalue()
         _STUB_RUN_OUTPUT["text"] = text
-        _STUB_RUN_OUTPUT["stderr"] = ""
+        _STUB_RUN_OUTPUT["stderr"] = err.getvalue()
         lines = text.splitlines()
         if code != 0:
             return f"the reviewer row without pull_requests exits {code}: {lines[-1:]}"
@@ -867,7 +890,12 @@ def check_stub_run():
         if names != expected_names:
             return f"the attempts print out of order: {names}"
         lane = io.StringIO()
-        lane_code = run_job("lane", roles["lane"].permissions, 3, CANARY, "test-1-1", out=lane)
+        lane_err = io.StringIO()
+        with contextlib.redirect_stderr(lane_err):
+            lane_code = run_job("lane", roles["lane"].permissions, 3, CANARY, "test-1-1",
+                                out=lane)
+        _STUB_RUN_OUTPUT["lane_text"] = lane.getvalue()
+        _STUB_RUN_OUTPUT["lane_stderr"] = lane_err.getvalue()
         if lane_code != 1:
             return f"the lane row exits {lane_code}, want 1"
         if not lane.getvalue().splitlines()[-1].startswith(
@@ -909,9 +937,13 @@ def check_refusals():
             else:
                 os.environ["GITHUB_ACTIONS"] = actions
             before = stub.count()
-            with contextlib.redirect_stderr(io.StringIO()), \
-                    contextlib.redirect_stdout(io.StringIO()):
+            out = io.StringIO()
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
                 code = main(argv)
+            for stream, value in (("stdout", out.getvalue()), ("stderr", err.getvalue())):
+                if "fake-token-value" in value:
+                    return f"{label}: {stream} contains the token's value"
             if code != 2:
                 return f"{label}: exits {code}, want 2"
             if stub.count() != before:
@@ -927,13 +959,11 @@ def check_refusals():
 
 
 def check_no_token():
-    text = _STUB_RUN_OUTPUT.get("text")
-    if text is None:
+    if "text" not in _STUB_RUN_OUTPUT:
         return "the stub run did not happen"
-    if "fake-token-value" in text:
-        return "an output line contains the token's value"
-    if "fake-token-value" in _STUB_RUN_OUTPUT.get("stderr", ""):
-        return "stderr contains the token's value"
+    for key in ("text", "stderr", "lane_text", "lane_stderr"):
+        if "fake-token-value" in _STUB_RUN_OUTPUT.get(key, ""):
+            return f"{key} contains the token's value"
     return None
 
 
