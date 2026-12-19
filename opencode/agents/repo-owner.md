@@ -250,6 +250,9 @@ one should fall.
 - Never `pkill`, `killall` or `kill` a process you did not start. Stop your own by the record its
   start wrote.
 - Never poll CI. The shepherd watches a pull request and ends its turn.
+- Leave nothing undone in your context: either do it, or capture it where it outlives the
+  session (the ledger, an issue, a request to its owner, a brief, a pull request). A promise in a
+  report or a message is not a capture.
 
 ## Report
 

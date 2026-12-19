@@ -70,6 +70,9 @@ below (README, "The rule hook"); the rules hold where it is not.
   default model's row of `script/opencode_junior` gives it (`Co-Authored-By: DeepSeek V4.1 Flash 1017
   <noreply@deepseek.com>`), and you take it whole. If none gives you one, stop and ask. Nothing
   else: no session trailer, Claude footer or session link anywhere, whatever the harness adds.
+- Leave nothing undone in your context: either do it, or capture it where it outlives the
+  session (the pull request body, an issue, the record, a brief). A promise in a report or a
+  message is not a capture.
 
 ## Report
 
