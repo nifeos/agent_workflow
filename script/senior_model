@@ -1,73 +1,108 @@
 #!/usr/bin/env python3
-"""Pick the senior engineer's model for a new lane in the senior-model trial.
+"""Pick the senior engineer's model from the lane's class.
 
-    script/senior_model <agent-uuid> <kind>
+    script/senior_model <class>
     script/senior_model --selftest
 
-<agent-uuid> is the new lane's agent id: a UUIDv7 in lower-case canonical form, as script/agent_id
-makes one (its `new` command is nifeos/agent_workflow#62). <kind> is the lane's kind, by what its
-diff changes:
+<class> is required, one word. `standard` prints `flash` and a newline, exit 0: DeepSeek V4.1
+Flash 1214 under opencode, the default for every senior lane that is not security work, whatever
+its kind (kernel, crates or tooling), including wire formats, on-disk layouts, upstream
+submissions, publish preparation and `needs-architect`. `security` prints `opus` and a newline,
+exit 0: Claude Opus 5.5 under Claude Code.
 
-- `kernel`: nifeos/nife code under the kernel, its crates or its programs;
-- `crates`: a library crate's repository (every partsfoundry repository, and nifeos's moho_abi and
-  subtree_scope);
-- `tooling`: everything else: scripts, helpers, CI and gates in any repository, nifeos/nife lanes
-  that change only those or prose, agent_workflow, basalt, record, nifeos.org and fuzz-host.
+THE SECURITY TEST. A lane is `security` when any of these holds:
 
-A lane that spans two kinds takes the first of kernel, crates, tooling that it touches. It prints
-`sonnet` or `opus` and a newline, and exits 0.
+- (a) its issue or pull request carries the `security` label. The label does not exist yet in
+  nifeos/agent_workflow or nifeos/nife; creating it is a settings action outside this pull
+  request, and conditions (b) to (d) decide until it exists;
+- (b) it comes from a private security advisory or a fuzz finding;
+- (c) its diff will change a listed path or section:
+  - in nifeos/agent_workflow:
+    - the rule hook and tool permissions: `script/hooks/`, `opencode/plugins/rule_hook/`,
+      `script/opencode_junior` (which holds `ROLES`, the role permission lists and the
+      nested-start guard);
+    - workflow permissions and tokens: `.github/workflows/`;
+    - the outbox approver: the `[outbox]` table of `agents/repo-owner/config.toml`, the `outbox`
+      default in `agents/repo-owner/scripts/config.py`, and `agents/repo-owner/scripts/outbound.py`;
+    - the arming and dependency-review rules: the `## Arming, per repository`, `## Armed` and
+      `## Dependency reviews` sections, and step 6 of `## The hourly sweep`, in
+      `skills/queue/SKILL.md` only, and `script/dependency_verdict`; a change elsewhere in that
+      file does not count;
+    - the permission and trust guard files: `script/role_permissions.py`,
+      `script/role_permissions.toml` and `script/permission_probe` (merged in 4654a35, #159), and
+      `agents/repo-owner/scripts/trust.py` (merged in e5b0522, #181), unconditionally;
+  - in nifeos/nife:
+    - system calls and capability checks: `kernel/src/system_call.rs`, `kernel/src/system_call/`,
+      `kernel/src/capability_object.rs`, `kernel/src/sched/capabilities.rs`,
+      `components/src/swish/capabilities.rs`;
+    - revocation and confinement: `kernel/src/revoke.rs`, `kernel/src/unconfined_device.rs`, any
+      file under `kernel/src/user/` whose name ends `_grant.rs`, `crates/capability_plan/`,
+      `crates/capability_witness_contract/`, `crates/confined_system_call_fuzzer_contract/`,
+      `crates/direct_memory_access_validator/`,
+      `crates/machine_discovery/src/unconfined_direct_memory_access.rs`,
+      `fixtures/src/confined_system_call_fuzzer.rs`, `helpers/system_call_*.py`
+      (`helpers/system_call_asm.py` and `helpers/system_call_names.py`);
+    - the capability, confinement, revocation, authority, grant, credential, boundary, escape and
+      usurper tests: any file under `system_tests/src/user/` whose name contains any of the stems
+      `capab`, `system_call`, `confin`, `revo`, `authority`, `grant`, `credential`, `el0_boundary`,
+      `escape` or `usurper`;
+- (d) its issue is #156, #158 or #160, the three worked examples of the class.
 
-THE RULE. Take the SHA-256 digest of the UTF-8 text `<agent-uuid> <kind>`, one space between. The
-low bit of its first byte is 1 for `sonnet` and 0 for `opus`. The same UUID and kind give the same
-model on any machine, so anyone can check a lane's arm from its id, and across many lanes each kind
-splits about evenly.
+When the four conditions leave a doubt, the lane is `security`, the stricter option. The list
+grows as security files merge.
 
-EXCLUDED LANES. The launcher, not this script, decides whether a new lane is in the trial, and it
-never calls the script for an excluded lane, which runs on opus: trust boundaries and security
-fixes, wire formats and on-disk layouts, upstream submissions, publish preparation, and lanes whose
-issue or pull request carries `needs-architect`. The script knows nothing of a lane's subject and
-cannot tell. Plan and code reviews, junior engineers and the technical writer are outside the trial.
+Path check, against `git ls-files`: at this branch's base fd191cd, agent_workflow matches 11 files
+(`.github/workflows/lint.yml`, `.github/workflows/pin-drift.yml`,
+`.github/workflows/schedule-stale-pull-requests.yml`, `agents/repo-owner/config.toml`,
+`agents/repo-owner/scripts/config.py`, `agents/repo-owner/scripts/outbound.py`,
+`opencode/plugins/rule_hook/index.ts`, `script/dependency_verdict`,
+`script/hooks/refuse-rule-breaks`, `script/opencode_junior`, `skills/queue/SKILL.md`); at
+origin/main (e5b0522, now f4f3b2d) it matches 15 files, adding `script/permission_probe`,
+`script/role_permissions.py`, `script/role_permissions.toml` (#159) and
+`agents/repo-owner/scripts/trust.py` (#181). In nifeos/nife at origin/main f9cf803 the patterns
+match 74 files (12 in `kernel/src/system_call*`, 1 `kernel/src/capability_object.rs`, 1
+`kernel/src/sched/capabilities.rs`, 1 `kernel/src/revoke.rs`, 1
+`kernel/src/unconfined_device.rs`, 4 `kernel/src/user/..._grant.rs`, 1
+`components/src/swish/capabilities.rs`, 8 `crates/capability_plan/`, 2
+`crates/capability_witness_contract/`, 2 `crates/confined_system_call_fuzzer_contract/`, 10
+`crates/direct_memory_access_validator/`, 1
+`crates/machine_discovery/src/unconfined_direct_memory_access.rs`, 1
+`fixtures/src/confined_system_call_fuzzer.rs`, 2 `helpers/system_call_*.py`, and 27 under
+`system_tests/src/user/`, covering every file the earlier review names).
 
-Exit 1 on bad usage: a wrong number of arguments, an id that is not a lower-case canonical UUIDv7,
-or a kind not in the list. One line on stderr names the problem and the usage.
+THE SONNET FALLBACK. A send-back is a plan review whose verdict is `hand off after the blocking
+items` (a `needs the architect` verdict is not a send-back). When a Flash senior's plan is sent
+back twice, the lane moves to a Claude Sonnet senior (`sonnet`). This script prints neither
+`sonnet` nor handles the fallback; the launcher records the move.
 
-`--selftest` checks the rule against fixed vectors, checks that 3000 generated ids split each kind
-between 1410 and 1590 `sonnet`, and checks each refusal, with no network. It prints
+A refusal prints one problem line on stderr, starting `senior_model: `, then
+`usage: script/senior_model <class>`, writes nothing on stdout and exits 1. It refuses no
+argument, more than one argument, any word other than the exact lower-case `standard` or
+`security` (including `Standard`, `Security`, an old UUID, an old kind or an empty argument), and
+`--security`.
+
+`--selftest` checks `standard`, `security` and each refusal above, with no network. It prints
 `senior_model selftest: <n> cases pass`.
 
-BUGS. The split is a coin for each lane, not a balanced allocation: over 10 to 15 lanes a kind can
-lean well away from half. The trial accepts that (nifeos/agent_workflow#60).
-
-Name: provisional, minted 2026-12-13 (UTC) by lane/trial-setup (#60).
+Name: provisional, minted 2026-12-13 (UTC) by lane/trial-setup (#60); the class rule and the
+security test replaced the coin in lane/senior-routing (#176).
 """
 
 import contextlib
-import hashlib
 import io
-import re
 import sys
 
-KINDS = ("kernel", "crates", "tooling")
-UUID7 = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+MODELS = {'standard': 'flash', 'security': 'opus'}
 
-USAGE = "usage: script/senior_model <agent-uuid> <kind>"
-
-
-def arm(agent, kind):
-    """The model for this lane and kind: the low bit of the digest's first byte."""
-    digest = hashlib.sha256(f"{agent} {kind}".encode("utf-8")).digest()
-    return "sonnet" if digest[0] & 1 else "opus"
+USAGE = 'usage: script/senior_model <class>'
 
 
 def problem(args):
     """One line naming what is wrong with the arguments, or None when they are valid."""
-    if len(args) != 2:
-        return "expected two arguments, <agent-uuid> <kind>"
-    agent, kind = args
-    if not UUID7.fullmatch(agent):
-        return f"<agent-uuid> must be a lower-case canonical UUIDv7: {agent}"
-    if kind not in KINDS:
-        return f"<kind> must be kernel, crates or tooling: {kind}"
+    if len(args) != 1:
+        return 'expected one argument, <class>'
+    if args[0] not in MODELS:
+        return f'<class> must be standard or security: {args[0]}'
     return None
 
 
@@ -75,65 +110,56 @@ def selftest():
     failures = []
     count = [0]
 
+    def run(args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(['senior_model', *args])
+        return code, out.getvalue(), err.getvalue().splitlines()
+
     def check(label, got, want):
         count[0] += 1
         if got != want:
             failures.append(label)
-            print(f"senior_model selftest: {label}: got {got}, want {want}", file=sys.stderr)
+            print(f'senior_model selftest: {label}: got {got}, want {want}', file=sys.stderr)
 
-    vectors = (
-        ("019b1a2c-3d4e-7f60-8a1b-2c3d4e5f6a7b", ("sonnet", "sonnet", "opus")),
-        ("019b1a2c-3d4e-7f60-8a1b-2c3d4e5f6a7c", ("opus", "opus", "sonnet")),
-        ("00000000-0000-7000-8000-000000000000", ("opus", "sonnet", "opus")),
-        ("ffffffff-ffff-7fff-bfff-ffffffffffff", ("sonnet", "opus", "opus")),
-        ("019b1f00-0000-7abc-9def-0123456789ab", ("sonnet", "sonnet", "opus")),
-        ("019b2000-1111-7222-8333-444455556666", ("sonnet", "sonnet", "sonnet")),
-    )
-    for agent, models in vectors:
-        for kind, model in zip(KINDS, models):
-            check(f"{agent} {kind}", arm(agent, kind), model)
+    check('standard', run(['standard']), (0, 'flash\n', []))
+    check('security', run(['security']), (0, 'opus\n', []))
 
-    for kind in KINDS:
-        sons = 0
-        for i in range(3000):
-            h = hashlib.sha256(str(i).encode()).hexdigest()
-            ident = f"{h[:8]}-{h[8:12]}-7{h[13:16]}-8{h[17:20]}-{h[20:32]}"
-            sons += arm(ident, kind) == "sonnet"
-        check(f"balance {kind}: {sons} sonnet of 3000", 1410 <= sons <= 1590, True)
-
-    first = vectors[0][0]
     refusals = (
-        ("no arguments", []),
-        ("one argument", [first]),
-        ("three arguments", [first, "kernel", "tooling"]),
-        ("upper-case id", [first.upper(), "kernel"]),
-        ("version 4 id", [first[:14] + "4" + first[15:], "kernel"]),
-        ("capitalized kind", [first, "Kernel"]),
-        ("unknown kind", [first, "docs"]),
+        ('no argument', []),
+        ('two arguments', ['standard', 'security']),
+        ('other class', ['other']),
+        ('capital Standard', ['Standard']),
+        ('capital Security', ['Security']),
+        ('old pair', ['019b1a2c-3d4e-7f60-8a1b-2c3d4e5f6a7b', 'kernel']),
+        ('old UUID', ['019b1a2c-3d4e-7f60-8a1b-2c3d4e5f6a7b']),
+        ('--security', ['--security']),
+        ('empty argument', ['']),
     )
     for label, args in refusals:
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = main(["senior_model", *args])
-        check(label, (code, out.getvalue(), len(err.getvalue().splitlines())), (1, "", 2))
+        code, out, err = run(args)
+        check(label, (code, out, len(err),
+                      bool(err) and err[0].startswith('senior_model: '),
+                      err[1] if len(err) > 1 else None),
+              (1, '', 2, True, USAGE))
 
     if failures:
         return 1
-    print(f"senior_model selftest: {count[0]} cases pass")
+    print(f'senior_model selftest: {count[0]} cases pass')
     return 0
 
 
 def main(argv):
-    if argv[1:] == ["--selftest"]:
+    if argv[1:] == ['--selftest']:
         return selftest()
     found = problem(argv[1:])
     if found is not None:
-        print(f"senior_model: {found}", file=sys.stderr)
+        print(f'senior_model: {found}', file=sys.stderr)
         print(USAGE, file=sys.stderr)
         return 1
-    print(arm(argv[1], argv[2]))
+    print(MODELS[argv[1]])
     return 0
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     sys.exit(main(sys.argv))
