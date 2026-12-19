@@ -5,7 +5,7 @@
     script/opencode_junior start <worktree> <brief-file> (--parent <uuid|none> | --session ID)
                                  [--agent ROLE] [--model PROVIDER/MODEL] [--title TITLE]
                                  [--timeout SECONDS]
-                                 [--detach (--pull-request OWNER/REPO#N | --seat OWNER/REPO)] [--rank N]
+                                 [--detach (--pull-request OWNER/REPO#N | --repository OWNER/REPO)] [--rank N]
     script/opencode_junior continue <worktree> <session> <message-file> [--model PROVIDER/MODEL]
                                  [--timeout SECONDS] [--detach]
     script/opencode_junior wait <session> [--timeout SECONDS]
@@ -135,7 +135,7 @@ at the detached `start`), the run count, the status, the launcher's pid, the tim
 summary text. Beside it, the launcher holds an exclusive `flock` on `<session>.lock` for its whole
 life, as FreeBSD's `pidfile(3)` does, and writes its own output to `<session>.launcher`. A lock that
 can be taken means the launcher is gone, whatever became of its pid. `start --detach` needs
-`--pull-request <owner>/<repo>#<N>` or `--seat <owner>/<repo>`. `continue --detach` needs a session
+`--pull-request <owner>/<repo>#<N>` or `--repository <owner>/<repo>`. `continue --detach` needs a session
 that a detached `start` made and whose launcher is gone; a `--model` it is given is recorded, and
 without one it keeps the session's model. A session the launcher started cannot start another, nor
 run or detach one: `start`, `continue`, `drain` and `--detach` are refused in any process that
@@ -180,14 +180,17 @@ held list (every whitespace-bounded `--remove` deleted, never an added `--force`
 not free enough; the credit fallback sums the launcher's own session state `cost` lines. The
 example policy is `orchestrator.example.toml`.
 
-`start --agent repo-owner --seat <owner>/<repo>` starts a repository's owner seat. Its admission
-owner is `seat:<owner>/<repo>` instead of the launcher's owner string, and its lane is the
-repository, so `per_owner` counts seats per repository and a dispatcher can tell a queued or running
-seat from its row. `--rank N` (an integer at least 0, only with `--seat`) is the queue rank `drain`
-reads under `order = "highest-risk-first"`. A seat may detach without `--pull-request`; its `wait`
-brief opens `seat <session> <ended|failed> <owner>/<repo>` and wakes no senior. `--seat` is refused
-with any other `--agent`, with `--pull-request`, and in a malformed form; `--rank` is refused
-without `--seat`.
+`start --agent repo-owner --repository <owner>/<repo>` starts a repository's owner seat. Its
+admission owner is `repo-owner:<owner>/<repo>` instead of the launcher's owner string, and its
+lane is the repository, so `per_owner` counts seats per repository and a dispatcher can tell a
+queued or running seat from its row. `--rank N` (an integer at least 0, only with
+`--repository`) is the queue rank `drain` reads under `order = "highest-risk-first"`. A
+seat may detach without `--pull-request`; its `wait` brief opens
+`repo-owner <session> <succeeded|failed> <owner>/<repo>` and wakes no senior. `--repository` is
+refused with any other `--agent`, with `--pull-request`, and in a malformed form; `--rank` is
+refused without `--repository`. The session state names the repository under `repository`. A
+state file written before the rename carries `"seat": null` and no `repository`, and reads as
+a junior's.
 
 Every run holds that lock, detached or not: a foreground `start` or `continue` takes
 `<session>.lock` before opencode starts and lets it go when opencode ends, and refuses with
@@ -199,13 +202,13 @@ or `--timeout` seconds pass (default 86400; `0` reads once). When the junior has
 the return brief and exits 0. The brief's first line is
 `junior <session> <outcome> <owner>/<repo>#<N>`. A junior's outcome is `done` when the first line
 of the junior's last message is `Outcome: done` and opencode exited 0, `stopped` when it is
-`Outcome: stopped`, and `failed` otherwise. A seat's is `seat <session> <outcome> <owner>/<repo>`,
-and its outcome is `ended` when opencode exited 0 and `failed` otherwise. A state that reads running
+`Outcome: stopped`, and `failed` otherwise. A seat's is `repo-owner <session> <outcome> <owner>/<repo>`,
+and its outcome is `succeeded` when opencode exited 0 and `failed` otherwise. A state that reads running
 while its lock is free counts as `failed`, with `exit launcher gone`. After the first line the brief
 gives the pull request's URL, the worktree, the branch, the junior's session, owner, model, run and
 exit, the commits `<base>..<head>`, the launcher's summary lines, the junior's last message, and one
 line saying what the senior it wakes does. At the timeout it prints
-`junior <session> running <owner>/<repo>#<N>`, or `seat <session> running <owner>/<repo>` for a
+`junior <session> running <owner>/<repo>#<N>`, or `repo-owner <session> running <owner>/<repo>` for a
 seat, and exits 2. `wait` changes nothing.
 
 `agent` writes `opencode/agents/<role>.md` for every role in `ROLES`: the source's
@@ -459,8 +462,8 @@ ANY_SESSION_FORM = r'ses_[0-9A-Za-z]{26}'
 PULL_REQUEST_FORM = r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([1-9][0-9]*)'
 REPOSITORY_FORM = r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)'
 SEAT_ROLE = 'repo-owner'
-SEAT_OWNER = 'seat:{repository}'
-SEAT_INSTRUCTION = ('A repo-owner seat for {seat} ended. No senior returns to it; its report is '
+SEAT_OWNER = 'repo-owner:{repository}'
+SEAT_INSTRUCTION = ('A repo-owner seat for {repository} ended. No senior returns to it; its report is '
                     'the last message above.')
 
 # Every role this repository runs under opencode, and the parts of its generated definition that
@@ -1575,7 +1578,7 @@ def owner_of(ids, parent):
 
 def run_start(args, admitted=None):
     binary = find_binary()
-    seat = getattr(args, 'seat', None)
+    repository = getattr(args, 'repository', None)
     rank = getattr(args, 'rank', None)
     need_directory(args.worktree)
     brief = read_text(args.brief, 'brief')
@@ -1614,11 +1617,11 @@ def run_start(args, admitted=None):
                        'model': args.model, 'title': args.title, 'timeout': args.timeout,
                        'session': session, 'detach': args.detach,
                        'pull_request': args.pull_request, 'parent': args.parent,
-                       'agent': args.agent, 'seat': seat, 'rank': rank}
+                       'agent': args.agent, 'repository': repository, 'rank': rank}
             decision = orchestrator.admit(
                 policy, state_path, request, session,
-                SEAT_OWNER.format(repository=seat) if seat else owner,
-                seat if seat else os.path.basename(os.path.realpath(args.worktree)),
+                SEAT_OWNER.format(repository=repository) if repository else owner,
+                repository if repository else os.path.basename(os.path.realpath(args.worktree)),
                 pid=os.getpid())
         except orchestrator.Error as err:
             raise Failure(str(err))
@@ -1653,7 +1656,7 @@ def run_start(args, admitted=None):
              'worktree': os.path.realpath(args.worktree),
              'branch': git_out(args.worktree, 'branch', '--show-current'),
              'pull_request': args.pull_request,
-             'seat': seat,
+             'repository': repository,
              'agent': role,
              'model': model,
              'base': git_out(args.worktree, 'rev-parse', 'HEAD'),
@@ -1683,7 +1686,7 @@ def queued_start(entry):
     args.pull_request = stored.get('pull_request')
     args.parent = stored.get('parent')
     args.agent = stored.get('agent')
-    args.seat = stored.get('seat')
+    args.repository = stored.get('repository')
     args.rank = stored.get('rank')
     args.session = stored.get('session') if args.parent is None else None
     return args
@@ -1735,8 +1738,8 @@ def run_status(args):
         stored = entry.get('args') or {}
         line = (f"queued {position} owner={entry['owner']} lane={entry['lane']} "
                 f"worktree={stored.get('worktree')} requested={entry['requested']}")
-        if stored.get('seat') is not None:
-            line += f" seat={stored.get('seat')} rank={stored.get('rank')}"
+        if stored.get('repository') is not None:
+            line += f" repository={stored.get('repository')} rank={stored.get('rank')}"
         print(line)
     print(f"policy {policy['source']} slots={policy['slots']} per_owner={policy['per_owner']} "
           f"disk_floor_gb={policy['disk_floor_gb']} reserve_usd={policy['reserve_usd']} "
@@ -1936,12 +1939,12 @@ def return_brief(state, head):
     def show(value):
         return value if value else 'unknown'
 
-    seat = state.get('seat')
-    if seat:
-        word = 'ended' if state['status'] != 'running' and state['exit'] == 0 else 'failed'
-        first = f"seat {state['session']} {word} {seat}"
-        target = f'Repository: https://github.com/{seat}'
-        instruction = SEAT_INSTRUCTION.format(seat=seat)
+    repository = state.get('repository')
+    if repository:
+        word = 'succeeded' if state['status'] != 'running' and state['exit'] == 0 else 'failed'
+        first = f"repo-owner {state['session']} {word} {repository}"
+        target = f'Repository: https://github.com/{repository}'
+        instruction = SEAT_INSTRUCTION.format(repository=repository)
     else:
         owner, repo, number = re.fullmatch(PULL_REQUEST_FORM, state['pull_request']).groups()
         word = outcome(state)
@@ -1952,7 +1955,7 @@ def return_brief(state, head):
     lines = [first, '', target,
              f"Worktree: {state['worktree']}",
              f"Branch: {show(state['branch'])}",
-             f"{'Seat' if seat else 'Junior'}: session {state['session']}, owner "
+             f"{'Seat' if repository else 'Junior'}: session {state['session']}, owner "
              f"{state['owner']}, model {state['model']}, "
              f"run {state['runs']}, exit {'none' if state['exit'] is None else state['exit']}",
              f"Commits: {show(state['base'])}..{show(head)}"]
@@ -1963,7 +1966,7 @@ def return_brief(state, head):
         lines.append('Launcher summary: none')
     else:
         lines += ['Launcher summary:'] + head_lines
-    lines += ['', "The seat's last message:" if seat else "The junior's last message:", '',
+    lines += ['', "The seat's last message:" if repository else "The junior's last message:", '',
               last_message(state).rstrip('\n') or '(none)', '', instruction]
     return '\n'.join(lines) + '\n'
 
@@ -1990,8 +1993,8 @@ def run_wait(args):
             return 0
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            if state.get('seat'):
-                print(f'seat {args.session} running {state["seat"]}')
+            if state.get('repository'):
+                print(f'repo-owner {args.session} running {state["repository"]}')
             else:
                 print(f'junior {args.session} running {state["pull_request"]}')
             return 2
@@ -2041,7 +2044,7 @@ def parse(argv):
         pull_request = None
         parent = None
         agent = None
-        seat = None
+        repository = None
         rank = None
 
     if not argv:
@@ -2053,7 +2056,7 @@ def parse(argv):
     if command not in positional:
         raise Failure(f'unknown subcommand {command!r}')
     flags = {'start': ('--model', '--title', '--timeout', '--session', '--detach',
-                       '--pull-request', '--parent', '--agent', '--seat', '--rank'),
+                       '--pull-request', '--parent', '--agent', '--repository', '--rank'),
              'continue': ('--model', '--timeout', '--detach'), 'wait': ('--timeout',),
              'mint': ('--parent',), 'agent': (), 'check': (), 'drain': (), 'status': ()}[command]
     ns = Namespace()
@@ -2099,14 +2102,14 @@ def parse(argv):
     if ns.pull_request is not None:
         if not re.fullmatch(PULL_REQUEST_FORM, ns.pull_request):
             raise Failure(f'bad --pull-request {ns.pull_request!r}')
-    if ns.seat is not None and not re.fullmatch(REPOSITORY_FORM, ns.seat):
-        raise Failure(f'bad --seat {ns.seat!r}')
-    if ns.rank is not None and ns.seat is None:
-        raise Failure('--rank needs --seat')
-    if ns.seat is not None and ns.agent != SEAT_ROLE:
-        raise Failure(f'--seat needs --agent {SEAT_ROLE}')
-    if ns.seat is not None and ns.pull_request is not None:
-        raise Failure('--seat names the repository; drop --pull-request')
+    if ns.repository is not None and not re.fullmatch(REPOSITORY_FORM, ns.repository):
+        raise Failure(f'bad --repository {ns.repository!r}')
+    if ns.rank is not None and ns.repository is None:
+        raise Failure('--rank needs --repository')
+    if ns.repository is not None and ns.agent != SEAT_ROLE:
+        raise Failure(f'--repository needs --agent {SEAT_ROLE}')
+    if ns.repository is not None and ns.pull_request is not None:
+        raise Failure('--repository names the repository; drop --pull-request')
     if ns.detach and inside_lane_session():
         raise Failure('--detach is refused inside a lane session: the detached launcher dies with '
                       'this tool call; launch the child from the session that started this one')
@@ -2119,8 +2122,8 @@ def parse(argv):
     if command == 'drain' and inside_lane_session():
         raise Failure('drain is refused inside a lane session: a session the launcher started '
                       'cannot start another')
-    if command == 'start' and ns.detach and ns.pull_request is None and ns.seat is None:
-        raise Failure('--detach needs --pull-request or --seat')
+    if command == 'start' and ns.detach and ns.pull_request is None and ns.repository is None:
+        raise Failure('--detach needs --pull-request or --repository')
     if ns.pull_request is not None and not ns.detach:
         raise Failure('--pull-request needs --detach')
     if command == 'mint' and ns.parent is None:
@@ -2779,7 +2782,7 @@ def selftest_orchestrator(expect):
                     args.session = fields.get('session')
                     args.detach = fields.get('detach', False)
                     args.pull_request = fields.get('pull_request')
-                    args.seat = fields.get('seat')
+                    args.repository = fields.get('repository')
                     args.rank = fields.get('rank')
                     args.parent = fields.get('parent', 'none')
                     args.agent = fields.get('agent')
@@ -3161,9 +3164,9 @@ def selftest_orchestrator(expect):
                 state_path = use(name, slots=10, per_owner=10)
                 orchestrator.save_state(state_path, {
                     'rows': [],
-                    'queue': [queued('seat:o/a', 'ses_A', 3, '2026-01-01T00:00:01Z'),
-                              queued('seat:o/b', 'ses_B', 1, '2026-01-01T00:00:02Z'),
-                              queued('seat:o/c', 'ses_C', None, '2026-01-01T00:00:03Z')],
+                    'queue': [queued('repo-owner:o/a', 'ses_A', 3, '2026-01-01T00:00:01Z'),
+                              queued('repo-owner:o/b', 'ses_B', 1, '2026-01-01T00:00:02Z'),
+                              queued('repo-owner:o/c', 'ses_C', None, '2026-01-01T00:00:03Z')],
                     'last_prune': None})
                 started = []
                 for _ in range(3):
@@ -3181,9 +3184,9 @@ def selftest_orchestrator(expect):
 
             capped_path = use('risk-capped', slots=10, per_owner=1)
             orchestrator.save_state(capped_path, {
-                'rows': [row(os.getpid(), 'ses_seed', 'seat:o/a')],
-                'queue': [queued('seat:o/a', 'ses_X', 1, '2026-01-01T00:00:01Z'),
-                          queued('seat:o/b', 'ses_Y', 3, '2026-01-01T00:00:02Z')],
+                'rows': [row(os.getpid(), 'ses_seed', 'repo-owner:o/a')],
+                'queue': [queued('repo-owner:o/a', 'ses_X', 1, '2026-01-01T00:00:01Z'),
+                          queued('repo-owner:o/b', 'ses_Y', 3, '2026-01-01T00:00:02Z')],
                 'last_prune': None})
             result = orchestrator.drain(risk(slots=10, per_owner=1), capped_path,
                                         lambda: 'ses_made', measure=lambda p: 1000.0)
@@ -3196,19 +3199,19 @@ def selftest_orchestrator(expect):
 
             blocked_path = use('risk-blocked', slots=10, per_owner=1)
             orchestrator.save_state(blocked_path, {
-                'rows': [row(os.getpid(), 'ses_a', 'seat:o/a'),
-                         row(os.getpid(), 'ses_b', 'seat:o/b')],
-                'queue': [queued('seat:o/a', 'ses_X', 1, '2026-01-01T00:00:01Z'),
-                          queued('seat:o/b', 'ses_Y', 3, '2026-01-01T00:00:02Z')],
+                'rows': [row(os.getpid(), 'ses_a', 'repo-owner:o/a'),
+                         row(os.getpid(), 'ses_b', 'repo-owner:o/b')],
+                'queue': [queued('repo-owner:o/a', 'ses_X', 1, '2026-01-01T00:00:01Z'),
+                          queued('repo-owner:o/b', 'ses_Y', 3, '2026-01-01T00:00:02Z')],
                 'last_prune': None})
             result = orchestrator.drain(risk(slots=10, per_owner=1), blocked_path,
                                         lambda: 'ses_made', measure=lambda p: 1000.0)
             expect('orchestrator risk order names the best refusal', result,
                    {'started': False, 'position': 1,
-                    'reason': 'per_owner cap 1/1 for seat:o/a'})
+                    'reason': 'per_owner cap 1/1 for repo-owner:o/a'})
 
             def admit_behind(name, order, queue_rank, request_rank,
-                             queued_owner='seat:o/q', rows=None):
+                             queued_owner='repo-owner:o/q', rows=None):
                 """Admit a ranked start behind a queued one: (decision, the queue's owners)."""
                 state_path = use(name, slots=10, per_owner=1)
                 orchestrator.save_state(state_path, {
@@ -3217,7 +3220,7 @@ def selftest_orchestrator(expect):
                     'last_prune': None})
                 decision = orchestrator.admit(
                     pol(slots=10, per_owner=1, order=order), state_path,
-                    request('ses_new', seat='o/n', rank=request_rank), 'ses_new', 'seat:o/n',
+                    request('ses_new', repository='o/n', rank=request_rank), 'ses_new', 'repo-owner:o/n',
                     'o/n', os.getpid(), measure=lambda p: 1000.0)
                 state = orchestrator.load_state(state_path)
                 return decision, [entry['owner'] for entry in state['queue']]
@@ -3225,69 +3228,82 @@ def selftest_orchestrator(expect):
             expect('orchestrator risk order queues behind a better rank',
                    admit_behind('risk-behind', 'highest-risk-first', 0, 3),
                    ({'admitted': False, 'position': 2, 'reason': 'queued behind rank 0'},
-                    ['seat:o/q', 'seat:o/n']))
+                    ['repo-owner:o/q', 'repo-owner:o/n']))
             expect('orchestrator risk order skips a capped queued owner',
                    admit_behind('risk-skip-queued', 'highest-risk-first', 0, 3,
-                                rows=[row(os.getpid(), 'ses_seed', 'seat:o/q')]),
-                   ({'admitted': True}, ['seat:o/q']))
+                                rows=[row(os.getpid(), 'ses_seed', 'repo-owner:o/q')]),
+                   ({'admitted': True}, ['repo-owner:o/q']))
             expect('orchestrator risk order queues behind an equal rank',
                    admit_behind('risk-equal', 'highest-risk-first', 2, 2),
                    ({'admitted': False, 'position': 2, 'reason': 'queued behind rank 2'},
-                    ['seat:o/q', 'seat:o/n']))
+                    ['repo-owner:o/q', 'repo-owner:o/n']))
             expect('orchestrator risk order admits ahead of a worse rank',
                    admit_behind('risk-ahead', 'highest-risk-first', 3, 1),
-                   ({'admitted': True}, ['seat:o/q']))
+                   ({'admitted': True}, ['repo-owner:o/q']))
             expect('orchestrator oldest order admits ahead of the queue',
                    admit_behind('oldest-ahead', 'oldest-waiting-first', 0, 3),
-                   ({'admitted': True}, ['seat:o/q']))
+                   ({'admitted': True}, ['repo-owner:o/q']))
 
-            # A seat's admission owner is `seat:<owner>/<repo>`, not the launcher's owner string,
-            # so `per_owner` counts seats per repository.
+            # A repo-owner start's admission owner is `repo-owner:<owner>/<repo>`, not the
+            # launcher's owner string, so `per_owner` counts seats per repository.
             path = use('seat-queued', slots=10, per_owner=1)
-            orchestrator.save_state(path, {'rows': [row(os.getpid(), 'ses_seed', 'seat:o/r')],
+            orchestrator.save_state(path, {'rows': [row(os.getpid(), 'ses_seed', 'repo-owner:o/r')],
                                            'queue': [], 'last_prune': None})
             code, refusal, recorded, out, err = recorded_start(
-                'do the thing', agent='repo-owner', seat='o/r', rank=2)
+                'do the thing', agent='repo-owner', repository='o/r', rank=2)
             state = orchestrator.load_state(path)
             entry = state['queue'][0] if state['queue'] else {}
             stored = entry.get('args') or {}
-            expect('orchestrator seat queues by repository',
+            expect('orchestrator repo-owner start queues by repository',
                    (code, refusal, recorded, out, entry.get('owner'), entry.get('lane'),
-                    stored.get('seat'), stored.get('rank')),
-                   (0, None, [], 'orchestrator: queued 1 (per_owner cap 1/1 for seat:o/r)\n',
-                    'seat:o/r', 'o/r', 'o/r', 2))
+                    stored.get('repository'), stored.get('rank')),
+                   (0, None, [],
+                    'orchestrator: queued 1 (per_owner cap 1/1 for repo-owner:o/r)\n',
+                    'repo-owner:o/r', 'o/r', 'o/r', 2))
 
             path = use('seat-clear', slots=10, per_owner=1)
             orchestrator.save_state(path, {'rows': [row(os.getpid(), 'ses_seed', 'none')],
                                            'queue': [], 'last_prune': None})
             code, refusal, recorded, out, err = recorded_start(
-                'do the thing', agent='repo-owner', seat='o/r', rank=2)
-            expect("orchestrator seat ignores the launcher's cap",
+                'do the thing', agent='repo-owner', repository='o/r', rank=2)
+            expect("orchestrator repo-owner start ignores the launcher's cap",
                    (refusal, len(recorded) > 0, 'queued' in out), (None, True, False))
 
-            carried = queued_start({'args': request('ses_q', seat='o/r', rank=2)})
-            expect('queued start carries the seat', (carried.seat, carried.rank), ('o/r', 2))
+            carried = queued_start({'args': request('ses_q', repository='o/r', rank=2)})
+            expect('queued start carries the repository',
+                   (carried.repository, carried.rank), ('o/r', 2))
 
             seat_session = 'ses_' + 'b' * 26
             seat_state = {'session': seat_session, 'owner': 'opencode@h/' + seat_session,
                           'worktree': '/w', 'branch': 'lane/x', 'pull_request': None,
-                          'seat': 'o/r', 'model': FLASH, 'base': '1111111', 'runs': 1,
+                          'repository': 'o/r', 'model': FLASH, 'base': '1111111', 'runs': 1,
                           'status': 'ended', 'launcher_pid': 1,
                           'started': '2026-12-19T00:00:00Z', 'ended': '2026-12-19T01:00:00Z',
                           'exit': 0,
                           'summary': ('session ' + seat_session + '\nexit 0\nlog /l.jsonl\n\n'
                                       'From: x · To: y\nA seat report.\n')}
             lines = return_brief(seat_state, '2222222').split('\n')
-            expect('seat return brief',
+            expect('repo-owner return brief',
                    (lines[0], 'Repository: https://github.com/o/r' in lines,
                     any(line.startswith('Pull request:') for line in lines),
                     any(line.startswith('Seat: session') for line in lines),
                     "The seat's last message:" in lines,
                     lines[-2] if lines[-1] == '' else lines[-1]),
-                   (f'seat {seat_session} ended o/r', True, False, True, True,
-                    SEAT_INSTRUCTION.format(seat='o/r')))
+                   (f'repo-owner {seat_session} succeeded o/r', True, False, True, True,
+                    SEAT_INSTRUCTION.format(repository='o/r')))
             failed = return_brief(dict(seat_state, exit=1), '2222222').split('\n')
-            expect('seat return brief failed', failed[0], f'seat {seat_session} failed o/r')
+            expect('repo-owner return brief failed', failed[0],
+                   f'repo-owner {seat_session} failed o/r')
+            old_seat = {key: value for key, value in seat_state.items()
+                        if key != 'repository'}
+            old_seat.update({'seat': None, 'pull_request': 'o/r#1', 'status': 'ended',
+                             'exit': 0,
+                             'summary': ('session ' + seat_session +
+                                         '\nexit 0\nlog /l.jsonl\n\n'
+                                         'Outcome: done\nA report.\n')})
+            expect('return brief reads an old null seat key',
+                   return_brief(old_seat, '2222222').split('\n')[0],
+                   f'junior {seat_session} done o/r#1')
 
             os.environ['OPENCODE_JUNIOR_LAUNCHED'] = '1'
             expect('orchestrator refuses a marked start',
@@ -3963,24 +3979,34 @@ def selftest_cases():
     detach_ns = parse(['start', '/w', 'b', '--parent', 'none', '--detach', '--pull-request',
                        'o/r#1'])[1]
     expect('parse detach', (detach_ns.detach, detach_ns.pull_request), (True, 'o/r#1'))
-    seat_ns = parse(['start', '/w', 'b', '--parent', 'none', '--agent', 'repo-owner', '--seat',
-                     'o/r', '--rank', '2', '--detach'])[1]
-    expect('parse seat', (seat_ns.seat, seat_ns.rank, seat_ns.detach, seat_ns.pull_request),
-           ('o/r', 2, True, None))
+    try:
+        repository_ns = parse(['start', '/w', 'b', '--parent', 'none', '--agent', 'repo-owner',
+                               '--repository', 'o/r', '--rank', '2', '--detach'])[1]
+        got = (repository_ns.repository, repository_ns.rank, repository_ns.detach,
+               repository_ns.pull_request)
+    except Failure as err:
+        got = str(err)
+    expect('parse repository', got, ('o/r', 2, True, None))
     for label, argv, want in (
-            ('parse seat needs repo-owner', ['--seat', 'o/r'],
-             '--seat needs --agent repo-owner'),
-            ('parse seat other role', ['--agent', 'junior-engineer', '--seat', 'o/r'],
-             '--seat needs --agent repo-owner'),
-            ('parse rank needs seat', ['--rank', '2'], '--rank needs --seat'),
-            ('parse bad rank', ['--agent', 'repo-owner', '--seat', 'o/r', '--rank', '-1'],
+            ('parse repository needs repo-owner', ['--repository', 'o/r'],
+             '--repository needs --agent repo-owner'),
+            ('parse repository other role', ['--agent', 'junior-engineer', '--repository', 'o/r'],
+             '--repository needs --agent repo-owner'),
+            ('parse rank needs repository', ['--rank', '2'], '--rank needs --repository'),
+            ('parse bad rank',
+             ['--agent', 'repo-owner', '--repository', 'o/r', '--rank', '-1'],
              "bad --rank '-1'"),
-            ('parse bad seat', ['--agent', 'repo-owner', '--seat', 'bad'], "bad --seat 'bad'"),
-            ('parse seat and pull request',
-             ['--agent', 'repo-owner', '--seat', 'o/r', '--detach', '--pull-request', 'o/r#1'],
-             '--seat names the repository; drop --pull-request'),
+            ('parse bad repository',
+             ['--agent', 'repo-owner', '--repository', 'bad'],
+             "bad --repository 'bad'"),
+            ('parse repository and pull request',
+             ['--agent', 'repo-owner', '--repository', 'o/r', '--detach', '--pull-request',
+              'o/r#1'],
+             '--repository names the repository; drop --pull-request'),
             ('parse detach needs a target', ['--detach'],
-             '--detach needs --pull-request or --seat')):
+             '--detach needs --pull-request or --repository'),
+            ('parse old seat option refused', ['--agent', 'repo-owner', '--seat', 'o/r'],
+             'bad option --seat')):
         expect(label, raises(lambda: parse(['start', '/w', 'b', '--parent', 'none'] + argv)),
                want)
 

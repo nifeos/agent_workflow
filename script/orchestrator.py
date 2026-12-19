@@ -28,7 +28,7 @@ cap` or `queued behind rank <r>`); the launcher prints that line and exits 0.
 the queue unchanged. Under `order = "oldest-waiting-first"` (the default) that is the oldest
 request. Under `"highest-risk-first"` it is the request with the smallest rank (a queue entry's
 `args.rank`, 0 when it names none), then the oldest, skipping one whose owner is at `per_owner`; a
-launcher started with `--seat` gives the rank (`script/opencode_junior`). `register_pid` and
+launcher started with `--repository` gives the rank (`script/opencode_junior`). `register_pid` and
 `release` set and remove a row; `continue` resumes a session and takes no slot.
 
 THE DISK. `disk_free_gb` measures the state file's directory. Below `disk_floor_gb`, a configured
