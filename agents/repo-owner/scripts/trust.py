@@ -38,9 +38,9 @@ unattended until part 4a (#164).
 
 Part 2a-iii (#186) adds `pull_request_state`, which reads a pull request's head, newest
 reviews, newest rename, force push, head branch deletion, head branch restore and reopening, and
-edit time in one query, and `review_acceptance`, the pure verdict on them. `acceptance` and `check` use
-them. `ReadBudget` caps those reads at `pull_request_reads_per_run` across every repository of one
-run.
+edit time in one query, and `review_acceptance`, the pure verdict on them. `acceptance` and
+`check` use them. `ReadBudget` caps those reads at `pull_request_reads_per_run` across every
+repository of one run.
 
 BUGS.
 
@@ -1277,7 +1277,7 @@ def selftest():
 
     try:
         pulled = acceptance('o/r', _outside(pull_request=True), trust,
-                        run=fake_pull_request_record)
+                            run=fake_pull_request_record)
     except Failure as err:
         pulled = str(err)
     add('outside pull request costs one call', (pulled, len(calls)),
@@ -1542,7 +1542,7 @@ def selftest():
 
     try:
         read_verdict = acceptance('o/r', _outside(pull_request=True, labels=[]), trust,
-                              run=fake_read)
+                                  run=fake_read)
     except Failure as err:
         read_verdict = str(err)
     add('pull request read in one call',
@@ -1649,7 +1649,8 @@ def selftest():
     reads = ReadBudget(_trust(pull_request_reads_per_run=1))
     result = _partition([_pull_request(7), _pull_request(8)], verdict=Failure('read failed'),
                         reads=reads)
-    add('failed pull request read leaves it unread and counts', (result, _asked_numbers(), reads.left),
+    add('failed pull request read leaves it unread and counts',
+        (result, _asked_numbers(), reads.left),
         (((), (), ({'repository': 'o/r', 'number': 8, 'kind': 'pull_request'},), (8,), (7,)),
          [7], 0))
 
