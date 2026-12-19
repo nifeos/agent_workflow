@@ -50,12 +50,12 @@ You are the shepherd. You route; you do not fix.
   Use a Sonnet junior in Claude Code only when opencode is not on the machine. Launch a
   `senior-engineer` (or resume the owning one) for real failures. Each brief links the pull
   request and states the event. A brief that has the agent claim says to set `NIFE_CLAIM_MODEL`
-  to that agent's own model: `'DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>'` for any opencode
-  role, junior or senior, `'Claude Sonnet 5.5 <noreply@anthropic.com>'` for a Claude Code junior,
-  and `'Claude Opus 5.5 <noreply@anthropic.com>'` for a Claude Code senior engineer. Under
-  opencode, launch a senior with the `subagent` tool (its definition runs either way) and give a
-  child's brief the
-  whole trailer too, since no launcher note supplies it; a junior launched through
+  to that agent's own model: `'DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>'` for an opencode
+  senior, `'DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>'` for an opencode junior,
+  `'Claude Sonnet 5.5 <noreply@anthropic.com>'` for a Claude Code junior, and
+  `'Claude Opus 5.5 <noreply@anthropic.com>'` for a Claude Code senior engineer. Under opencode,
+  launch a senior with the `subagent` tool (its definition runs either way) and give a child's
+  brief the whole trailer too, since no launcher note supplies it; a junior launched through
   `script/opencode_junior` takes its trailer from the launcher.
 - When a senior ends with `WAITING junior <session> on <target>`, start the junior waiter,
   `script/opencode_junior wait <session>`, on the junior's host: in the background where your
