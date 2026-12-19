@@ -1124,6 +1124,54 @@ class _Selftest:
                 return f"a cache entry is not a digest: {name!r}"
         if len(entries) != 4:
             return f"want four cache files, have {len(entries)}"
+
+        saved = {name: os.environ.get(name) for name in ("XDG_CACHE_HOME", "HOME")}
+        try:
+            tree = os.path.join(self.base, "tree")
+            os.makedirs(os.path.join(tree, ".git"))
+            os.environ["XDG_CACHE_HOME"] = os.path.join(tree, "cache")
+            before = self.stub.count()
+            code, out, err = self.run_main(argv, keep_cache=True)
+            if code != 2 or "inside a git work tree" not in err or self.stub.count() != before:
+                return f"a cache directory inside a git work tree exits {code}, want 2"
+            if os.path.lexists(os.path.join(tree, "cache")):
+                return "a cache directory inside a git work tree was created"
+
+            os.environ.pop("XDG_CACHE_HOME", None)
+            os.environ["HOME"] = "relative-home"
+            before = self.stub.count()
+            code, out, err = self.run_main(argv, keep_cache=True)
+            if code != 2 or "not an absolute path" not in err or self.stub.count() != before:
+                return f"a relative cache path exits {code}, want 2"
+            if os.path.lexists("relative-home"):
+                return "a relative cache path was created"
+        finally:
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+
+        code, out, err = self.run_main(argv)
+        if code != 0:
+            return f"step 9b: token exits {code}: {err.strip()}"
+        code, out, err = self.run_main(
+            ["token", "--role", "lane", "--repository", "nifeos/example", "--workflows"],
+            keep_cache=True)
+        if code != 0:
+            return f"step 9b: token exits {code}: {err.strip()}"
+        installation_tokens.forget("lane", "nifeos/Example")
+        workflows_name = installation_tokens.cache_file_name(
+            "agents", "lane", "nifeos/example", True)
+        if self.cache_files() != [workflows_name]:
+            return "forget removed the wrong file"
+        installation_tokens.forget("lane", "nifeos/example", workflows=True)
+        if self.cache_files():
+            return "forget left the workflows file"
+        try:
+            installation_tokens.forget("lane", "nifeos/example", workflows=True)
+        except Exception:  # noqa: BLE001 - the step says it must not raise
+            return "forget on an absent file raised"
         return None
 
     def check_no_secret(self):

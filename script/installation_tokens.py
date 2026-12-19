@@ -33,7 +33,9 @@ end an `Authorization` header or a line. Any difference revokes the token when i
 and raises `MintError` naming what differed.
 
 THE CACHE. `mint` caches each token at `<base>/agent_workflow/installation_token`, where `<base>`
-is `XDG_CACHE_HOME` when it holds an absolute path, else `~/.cache`. The directory is mode 0700 and
+is `XDG_CACHE_HOME` when it holds an absolute path, else `~/.cache`. A cache path that is not
+absolute (a relative `HOME`), or that lies inside a git work tree, is refused, as the key file is.
+The directory is mode 0700 and
 each file mode 0600; the directory is opened once with `O_DIRECTORY | O_NOFOLLOW`, and every file
 in it is opened, read and replaced through that descriptor, whose owner and mode the read checks
 from `fstat`. A file's name is a digest of the App, the role, the lowercased repository and the
@@ -439,6 +441,11 @@ def cache_file_name(app, role, repository, workflows):
 def _open_cache_directory(create):
     """The cache directory's descriptor after its checks, or `None` when it is absent."""
     path = cache_directory()
+    if not os.path.isabs(path):
+        raise ConfigError(f"{path}: the token cache directory is not an absolute path")
+    if inside_git_work_tree(path):
+        raise ConfigError(f"{path}: the token cache directory is inside a git work tree; "
+                          f"the cache belongs outside every checkout")
     if create:
         try:
             os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
