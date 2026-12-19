@@ -185,10 +185,10 @@ taken means no run of that session is alive, however it was started.
 `wait <session>` waits, reading the state file and testing the lock, until the detached junior ends
 or `--timeout` seconds pass (default 86400; `0` reads once). When the junior has ended, it prints
 the return brief and exits 0. The brief's first line is
-`junior <session> <outcome> <owner>/<repo>#<N>`. A seat's is `seat <session> <outcome>
-<owner>/<repo>`, and its outcome is `ended` when opencode exited 0 and `failed` otherwise. The
-outcome is `done` when the first line of the junior's last message is `Outcome: done` and opencode
-exited 0, `stopped` when it is `Outcome: stopped`, and `failed` otherwise. A state that reads running
+`junior <session> <outcome> <owner>/<repo>#<N>`. A junior's outcome is `done` when the first line
+of the junior's last message is `Outcome: done` and opencode exited 0, `stopped` when it is
+`Outcome: stopped`, and `failed` otherwise. A seat's is `seat <session> <outcome> <owner>/<repo>`,
+and its outcome is `ended` when opencode exited 0 and `failed` otherwise. A state that reads running
 while its lock is free counts as `failed`, with `exit launcher gone`. After the first line the brief
 gives the pull request's URL, the worktree, the branch, the junior's session, owner, model, run and
 exit, the commits `<base>..<head>`, the launcher's summary lines, the junior's last message, and one
@@ -1825,7 +1825,8 @@ def return_brief(state, head):
     lines = [first, '', target,
              f"Worktree: {state['worktree']}",
              f"Branch: {show(state['branch'])}",
-             f"Junior: session {state['session']}, owner {state['owner']}, model {state['model']}, "
+             f"{'Seat' if seat else 'Junior'}: session {state['session']}, owner "
+             f"{state['owner']}, model {state['model']}, "
              f"run {state['runs']}, exit {'none' if state['exit'] is None else state['exit']}",
              f"Commits: {show(state['base'])}..{show(head)}"]
     head_lines = []
@@ -1835,7 +1836,7 @@ def return_brief(state, head):
         lines.append('Launcher summary: none')
     else:
         lines += ['Launcher summary:'] + head_lines
-    lines += ['', "The junior's last message:", '',
+    lines += ['', "The seat's last message:" if seat else "The junior's last message:", '',
               last_message(state).rstrip('\n') or '(none)', '', instruction]
     return '\n'.join(lines) + '\n'
 
@@ -2953,11 +2954,13 @@ def selftest_orchestrator(expect):
                    {'started': False, 'position': 1,
                     'reason': 'per_owner cap 1/1 for seat:o/a'})
 
-            def admit_behind(name, order, queue_rank, request_rank):
+            def admit_behind(name, order, queue_rank, request_rank,
+                             queued_owner='seat:o/q', rows=None):
                 """Admit a ranked start behind a queued one: (decision, the queue's owners)."""
                 state_path = use(name, slots=10, per_owner=1)
                 orchestrator.save_state(state_path, {
-                    'rows': [], 'queue': [queued('seat:o/q', 'ses_Q', queue_rank)],
+                    'rows': rows if rows is not None else [],
+                    'queue': [queued(queued_owner, 'ses_Q', queue_rank)],
                     'last_prune': None})
                 decision = orchestrator.admit(
                     pol(slots=10, per_owner=1, order=order), state_path,
@@ -2969,6 +2972,14 @@ def selftest_orchestrator(expect):
             expect('orchestrator risk order queues behind a better rank',
                    admit_behind('risk-behind', 'highest-risk-first', 0, 3),
                    ({'admitted': False, 'position': 2, 'reason': 'queued behind rank 0'},
+                    ['seat:o/q', 'seat:o/n']))
+            expect('orchestrator risk order skips a capped queued owner',
+                   admit_behind('risk-skip-queued', 'highest-risk-first', 0, 3,
+                                rows=[row(os.getpid(), 'ses_seed', 'seat:o/q')]),
+                   ({'admitted': True}, ['seat:o/q']))
+            expect('orchestrator risk order queues behind an equal rank',
+                   admit_behind('risk-equal', 'highest-risk-first', 2, 2),
+                   ({'admitted': False, 'position': 2, 'reason': 'queued behind rank 2'},
                     ['seat:o/q', 'seat:o/n']))
             expect('orchestrator risk order admits ahead of a worse rank',
                    admit_behind('risk-ahead', 'highest-risk-first', 3, 1),
@@ -3017,8 +3028,10 @@ def selftest_orchestrator(expect):
             expect('seat return brief',
                    (lines[0], 'Repository: https://github.com/o/r' in lines,
                     any(line.startswith('Pull request:') for line in lines),
+                    any(line.startswith('Seat: session') for line in lines),
+                    "The seat's last message:" in lines,
                     lines[-2] if lines[-1] == '' else lines[-1]),
-                   (f'seat {seat_session} ended o/r', True, False,
+                   (f'seat {seat_session} ended o/r', True, False, True, True,
                     SEAT_INSTRUCTION.format(seat='o/r')))
             failed = return_brief(dict(seat_state, exit=1), '2222222').split('\n')
             expect('seat return brief failed', failed[0], f'seat {seat_session} failed o/r')

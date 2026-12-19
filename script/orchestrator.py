@@ -19,9 +19,11 @@ THE STATE. `default_state_path()` is `$XDG_STATE_HOME/agent_workflow/orchestrato
 "lane", "started", "heartbeat", "pid"}`; a queue entry is `{"requested", "owner", "lane", "args"}`,
 where `args` holds what a `start` needs to run again.
 
-ADMISSION AND THE QUEUE. `admit` reclaims rows whose launch pid is gone, then admits when a slot
-and the requester's `per_owner` cap allow. A full slot table or an overrun appends the request to
-the queue, oldest waiting first, and names its position; the launcher prints that line and exits 0.
+ADMISSION AND THE QUEUE. `admit` reclaims rows whose launch pid is gone, then admits when a slot and
+the requester's `per_owner` cap allow and, under `order = "highest-risk-first"`, no queued request
+of the same or a better rank whose owner is under `per_owner` could take the slot. Otherwise it
+appends the request to the queue and names its position, with the reason (`slots full`, `per_owner
+cap` or `queued behind rank <r>`); the launcher prints that line and exits 0.
 `drain` starts the request `next_index` names when a slot frees, or reports the same refusal with
 the queue unchanged. Under `order = "oldest-waiting-first"` (the default) that is the oldest
 request. Under `"highest-risk-first"` it is the request with the smallest rank (a queue entry's
@@ -366,9 +368,11 @@ def next_index(policy, state):
 
 def admit(policy, path, request, session, owner, lane, pid, measure=disk_free_gb,
           run_shell=run_shell, out=sys.stderr):
-    """Admit a start when a slot and the owner cap allow and, under
-    highest-risk-first, no queued request of the same or a better rank could take the slot; else
-    queue it and name its position."""
+    """Admit a start, or queue it and name its position.
+
+    Admit a start when a slot and the owner cap allow and, under highest-risk-first, no queued
+    request of the same or a better rank could take the slot; else queue it and name its position.
+    """
     with locked(path):
         state = load_state(path)
         reclaim_stale(state, out=out)
