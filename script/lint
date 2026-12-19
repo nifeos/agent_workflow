@@ -35,7 +35,9 @@ When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass it
 `--selftest` must exit 0, and likewise for `script/opencode_junior`'s `check` and `script/owners`'s
 `check`.
 It runs `--selftest` of every executable regular file directly under `agents/<role>/scripts/`, so a
-role script's selftest cannot go unrun.
+role script's selftest cannot go unrun. Every executable regular file directly under `script/`,
+`script/hooks/` or `agents/<role>/scripts/` must start with `#!`. Without one, a shell runs a Python
+file as shell, and its docstring's backtick spans as commands.
 
 BUGS. The frontmatter parser reads the subset of YAML these files use, not YAML; a definition that
 needs more should extend it, and the self-test with it. A contraction inside a quoted command name
@@ -101,6 +103,13 @@ def check_prose(path, text):
             if m.group(0).lower() not in SKIP_WORDS:
                 problems.append(f"{path}:{n}: contraction {m.group(0)!r}; spell it out")
     return problems
+
+
+def check_interpreter(relative, head):
+    """An executable script's first two bytes must be `#!`."""
+    if head == b"#!":
+        return []
+    return [f"{relative}: executable with no #! line"]
 
 
 TOOL_NAMES = ("Agent", "Bash", "Edit", "Glob", "Grep", "Monitor", "NotebookEdit", "Read",
@@ -172,6 +181,22 @@ def scan(root):
             if f.endswith(".md"):
                 full = os.path.join(dirpath, f)
                 problems += check_prose(os.path.relpath(full, root), open(full).read())
+    directories = [os.path.join(root, "script"), os.path.join(root, "script", "hooks")]
+    agents = os.path.join(root, "agents")
+    if os.path.isdir(agents):
+        for role in sorted(os.listdir(agents)):
+            scripts = os.path.join(agents, role, "scripts")
+            if os.path.isdir(scripts):
+                directories.append(scripts)
+    for directory in directories:
+        if not os.path.isdir(directory):
+            continue
+        for name in sorted(os.listdir(directory)):
+            path = os.path.join(directory, name)
+            if os.path.isfile(path) and os.access(path, os.X_OK):
+                with open(path, "rb") as handle:
+                    head = handle.read(2)
+                problems += check_interpreter(os.path.relpath(path, root), head)
     hook = os.path.join(root, "script", "hooks", "refuse-rule-breaks")
     if os.path.isfile(hook):
         if not os.access(hook, os.X_OK):
@@ -267,6 +292,8 @@ def selftest():
         ("an alias whose body differs fails", check_same(
             "l", "---\nname: l\n---\nBody.\n\nName: provisional.\n",
             "s", "---\nname: s\n---\nBody!\n\nName: ratified 2026-12-12.\n"), 1),
+        ("an executable with #! passes", check_interpreter("script/x", b"#!"), 0),
+        ("an executable with no #! fails", check_interpreter("script/x", b'""'), 1),
     ]
     bad = 0
     for label, problems, want in cases:
