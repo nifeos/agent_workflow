@@ -232,7 +232,10 @@ Measured by https://github.com/calef/agent-workflow-permission-canary/actions/ru
   allows the edit under `issues` write, and no narrower permission exists. The dispatcher detects
   an agent's edit of another author's comment, under the same ruling (#164).
 - `auto-merge`: every row holding `contents` write enables auto-merge on a pull request, so a lane
-  token can arm one. GitHub requires `contents` write, and no narrower permission exists.
+  token can arm one. GitHub requires `contents` write, and no narrower permission exists. The
+  dispatcher detects auto-merge armed by any actor other than the shepherd's token or a human
+  member, ruled at https://github.com/nifeos/agent_workflow/issues/164#issuecomment-7873254083 as
+  part of the detection ruling (#164).
 
 ## Bracketed lanes
 
