@@ -137,14 +137,23 @@ life, as FreeBSD's `pidfile(3)` does, and writes its own output to `<session>.la
 can be taken means the launcher is gone, whatever became of its pid. `start --detach` needs
 `--pull-request <owner>/<repo>#<N>` or `--seat <owner>/<repo>`. `continue --detach` needs a session
 that a detached `start` made and whose launcher is gone; a `--model` it is given is recorded, and
-without one it keeps the session's model. A session the launcher started carries
-`OPENCODE_JUNIOR_LAUNCHED=1` in its environment, and its shells inherit it. `start` and `continue`
-refuse `--detach` there, because the detached launcher dies with the tool call's process namespace:
-launch the child from the session that started this one. `start` is refused there altogether: a
-session the launcher started cannot start another. A tool shell may drop the marker, so when only
-`OPENCODE_SESSION_ID` is left the launcher asks the agent ledger: every session it starts gets a
-launch row keyed by its handle, and only a handle with such a row is refused. A top-level session
-the harness started has no row and stays allowed. The rule is the ledger, not the variable.
+without one it keeps the session's model. A session the launcher started cannot start another, nor
+run or detach one: `start`, `continue`, `drain` and `--detach` are refused in any process that
+belongs to it, because the child would die with the tool call that ran it, and a detached launcher
+with that call's process namespace; launch the child from the session that started this one. Any one
+of three signals refuses. `OPENCODE_JUNIOR_LAUNCHED=1`, which the launcher writes into opencode's
+environment and its shells inherit, is the fast path. `OPENCODE_SESSION_ID` naming a handle with a
+launch row in the agent ledger is the second; a top-level session the harness started has no row.
+Both are the caller's environment, which the caller can edit, so the rule is the third, process
+ancestry: the launcher reads the process table (`ps -A -ww -o pid= -o ppid= -o args=`) and walks the
+parent chain from its own process, and an ancestor whose arguments are `opencode_junior` (as the
+first word, or after a `python` interpreter and its options) then `start`, `continue` or `drain` is
+a launcher. A caller that unsets both variables (`env -u OPENCODE_JUNIOR_LAUNCHED -u
+OPENCODE_SESSION_ID`) is still refused. A table that cannot be read, that does not list the calling
+process, that lists a pid twice, or whose parent for the calling process is not the one the system
+gives, refuses too. Ancestry is not consulted when `OPENCODE_BIN` is exactly this checkout's
+`script/fixtures/opencode_junior/fake_opencode`, the self-test's stand-in, which runs no model, so
+the self-test passes inside a junior's own session.
 
 `start` is the host's one fork point and takes its limits from the orchestrator
 (`script/orchestrator.py`, imported through `load_orchestrator()`). The policy is the TOML file
@@ -280,7 +289,11 @@ with no network, a reclaimed stale row, `status`, and `drain` empty, blocked and
 model configuration (the shipped
 defaults, an override, a route with no trailer row, a stated snapshot, `none`, no snapshot, the
 retained `none` of an overridden free row, a non-string snapshot, a missing or malformed explicit
-config and the built-in fallback), and the depth refusal of a marked foreground `start`, and prints
+config and the built-in fallback), the depth refusal of a marked foreground `start`, a marked
+`continue` and a marked `drain`, the reading of `ps` output (a duplicated pid refused), and the
+ancestry walk over fixed process tables (a launcher above opencode, a shell whose command names the
+launcher, the process itself, a loop, a table without the process, a parent the table contradicts,
+the stand-in exception), and prints
 `opencode_junior selftest: <n> cases pass`. No network and no real opencode.
 
 On Linux it also runs `reap_orphans` in process, where it must collect a finished child and leave a
@@ -313,9 +326,8 @@ reports `launcher gone`, while an opencode it started may still run. A `continue
 session then starts a second opencode beside it; check `ps` for the first before continuing. A
 detached junior outlives its caller only when the caller runs without a process-namespace sandbox
 (Claude Code's Bash sandbox gives each call its own); in one, the launcher dies with the call and
-`wait` reports `launcher gone`, so a session the launcher started refuses `--detach` and any
-`start`: the marker is the fast path, and without it the agent ledger's row for the session's
-handle decides. A top-level session has no such row and may start one. Meanwhile the
+`wait` reports `launcher gone`, so a session the launcher started refuses `--detach`, `start`,
+`continue` and `drain`. Meanwhile the
 orchestrator's queue is machine-local and its disk prune runs a policy command, so the policy is
 part of what a machine trusts. A `continue --detach` with `--model` records that model, and
 later detached `continue`s of the session run on it. The junior's row is minted before opencode
@@ -323,6 +335,18 @@ starts, so a junior whose opencode fails to start, or whose detached launcher fa
 with no session behind it. The ledger is the machine's: a junior's senior is in it only when both
 run on the same machine. A read-only role holds no `shell`, so it cannot run a command to reach a
 source: its brief names the paths and URLs that `read`, `grep` and `webfetch` reach.
+The nested-start refusal governs this launcher only, and holds against the caller's environment, not
+against a caller set on leaving the launcher's descendants. A caller can run `opencode run` itself.
+On macOS, which has no subreaper, a command that double-forks (`(cmd &)`, `nohup`, `setsid`) leaves
+an orphan under `launchd`. On either system a command handed to a process outside the tree
+(`systemd-run --user`, `launchctl`, `at`, a `tmux` server already running) has no launcher above it,
+and a caller that kills the launcher (`kill -9`) leaves its opencode running in its own session with
+no launcher above it. On Linux a new process namespace with its own `/proc` (`bwrap --unshare-pid
+--proc /proc`, `unshare --pid --fork --mount-proc`) shows no launcher. With `OPENCODE_BIN` set to
+the stand-in, which skips ancestry, `FAKE_OPENCODE_RUN` runs any command under a launcher. A
+launcher installed under a path with whitespace in it is not recognised, because `ps` joins the
+arguments with spaces. No check this script makes holds against a caller that edits the script, its
+stand-in or the ledger.
 """
 
 import contextlib
@@ -336,6 +360,7 @@ import os
 import re
 import secrets
 import select
+import shlex
 import shutil
 import socket
 import signal
@@ -349,6 +374,8 @@ import traceback
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG_DIR = os.path.join(ROOT, 'opencode')
 FIXTURES = os.path.join(ROOT, 'script', 'fixtures', 'opencode_junior')
+STAND_IN = os.path.join(FIXTURES, 'fake_opencode')
+LAUNCHER_COMMANDS = ('start', 'continue', 'drain')
 AGENT_ID_PATH = os.path.join(ROOT, 'script', 'agent_id')
 ORCHESTRATOR_PATH = os.path.join(ROOT, 'script', 'orchestrator.py')
 REPO_CONFIG_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'config.toml')
@@ -991,6 +1018,73 @@ def process_table():
         if len(fields) == 2 and all(f.isdigit() for f in fields):
             table[int(fields[0])] = int(fields[1])
     return table
+
+
+def process_arguments(text=None):
+    """`{pid: (ppid, words)}` for every process, from `text`, else from `ps -A -ww -o pid= -o
+    ppid= -o args=` (same on macOS and Linux); `words` is the process's arguments split on
+    whitespace. Empty when `ps` fails or a pid appears twice: an argument holding a newline could
+    forge a row, and an empty table refuses."""
+    if text is None:
+        try:
+            r = subprocess.run(['ps', '-A', '-ww', '-o', 'pid=', '-o', 'ppid=', '-o', 'args='],
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                               timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            return {}
+        text = r.stdout
+    table = {}
+    for line in text.splitlines():
+        fields = line.split(None, 2)
+        if len(fields) >= 2 and fields[0].isdigit() and fields[1].isdigit():
+            pid = int(fields[0])
+            if pid in table:
+                return {}
+            table[pid] = (int(fields[1]), fields[2].split() if len(fields) == 3 else [])
+    return table
+
+
+def is_launcher_run(words):
+    """Whether `words` are the arguments of a launcher run: `opencode_junior` (by base name) as
+    the first word, or after a `python` interpreter and only its options, then `start`,
+    `continue` or `drain`. A shell whose `-c` command names the launcher is not one."""
+    for i, word in enumerate(words):
+        if os.path.basename(word) == 'opencode_junior':
+            break
+    else:
+        return False
+    if i + 1 >= len(words) or words[i + 1] not in LAUNCHER_COMMANDS:
+        return False
+    if i == 0:
+        return True
+    return (os.path.basename(words[0]).lower().startswith('python')
+            and all(word.startswith('-') for word in words[1:i]))
+
+
+def launcher_ancestor(table=None, pid=None):
+    """The pid of the nearest ancestor of `pid` (this process by default) that is a launcher run,
+    else None; the process itself does not count. The caller cannot edit its ancestors'
+    arguments, and on Linux the launcher is the subreaper, so an orphan stays its descendant.
+    Raises Failure when the table does not list `pid`, so an unreadable table refuses, and, for
+    this process, when the table's parent is not `os.getppid()` (a process namespace reading
+    another namespace's table)."""
+    table = process_arguments() if table is None else table
+    this = pid is None
+    pid = os.getpid() if this else pid
+    if pid not in table:
+        raise Failure('the process table does not list this process, so whether it is inside a '
+                      'lane session cannot be told')
+    if this and table[pid][0] != os.getppid():
+        raise Failure('the process table disagrees with this process about its parent, so '
+                      'whether it is inside a lane session cannot be told')
+    seen = {pid}
+    at = table[pid][0]
+    while at in table and at not in seen:
+        seen.add(at)
+        if is_launcher_run(table[at][1]):
+            return at
+        at = table[at][0]
+    return None
 
 
 def descendants(pid, table):
@@ -1876,26 +1970,31 @@ def run_wait(args):
 USAGE = __doc__.split('\n\n')[1]
 
 
-def inside_lane_session(env=None):
-    """Whether this shell belongs to a session the launcher started.
+def inside_lane_session(env=None, table=None, pid=None):
+    """Whether this process belongs to a session the launcher started.
 
-    `OPENCODE_JUNIOR_LAUNCHED` in the environment is the fast path: the launcher writes it into
-    every child. A tool shell may drop it, so when only `OPENCODE_SESSION_ID` remains, the agent
-    ledger decides: every session the launcher starts gets a launch row keyed by its handle. A
-    handle with no row is a session the harness started (the top-level launcher), not one of ours.
+    Any one of three signals says so. `OPENCODE_JUNIOR_LAUNCHED` in the environment is the fast
+    path: the launcher writes it into every child. `OPENCODE_SESSION_ID` naming a handle with a
+    launch row in the agent ledger is the second. Both come from the caller's environment, which
+    the caller can edit, so the rule is the third: a launcher run among this process's ancestors
+    (`launcher_ancestor`). Ancestry is not consulted when `OPENCODE_BIN` is exactly STAND_IN, the
+    self-test's stand-in for opencode, which runs no model.
     """
     env = os.environ if env is None else env
     if 'OPENCODE_JUNIOR_LAUNCHED' in env:
         return True
     session = env.get('OPENCODE_SESSION_ID')
-    if not session:
+    if session:
+        ids = load_agent_id()
+        try:
+            record = ids.by_handle(ids.agents(ids.read_rows(ids.default_ledger())), session)
+        except OSError:
+            record = None
+        if record is not None:
+            return True
+    if env.get('OPENCODE_BIN') == STAND_IN:
         return False
-    ids = load_agent_id()
-    try:
-        record = ids.by_handle(ids.agents(ids.read_rows(ids.default_ledger())), session)
-    except OSError:
-        return False
-    return record is not None
+    return launcher_ancestor(table, pid) is not None
 
 
 def parse(argv):
@@ -1980,6 +2079,12 @@ def parse(argv):
                       'this tool call; launch the child from the session that started this one')
     if command == 'start' and inside_lane_session():
         raise Failure('start is refused inside a lane session: a session the launcher started '
+                      'cannot start another')
+    if command == 'continue' and inside_lane_session():
+        raise Failure('continue is refused inside a lane session: a session the launcher '
+                      'started cannot run another')
+    if command == 'drain' and inside_lane_session():
+        raise Failure('drain is refused inside a lane session: a session the launcher started '
                       'cannot start another')
     if command == 'start' and ns.detach and ns.pull_request is None and ns.seat is None:
         raise Failure('--detach needs --pull-request or --seat')
@@ -3041,6 +3146,13 @@ def selftest_orchestrator(expect):
                    failure_of(lambda: parse(['start', '/w', 'b', '--parent', 'none'])),
                    'start is refused inside a lane session: a session the launcher started '
                    'cannot start another')
+            expect('orchestrator refuses a marked drain', failure_of(lambda: parse(['drain'])),
+                   'drain is refused inside a lane session: a session the launcher started '
+                   'cannot start another')
+            expect('orchestrator refuses a marked continue',
+                   failure_of(lambda: parse(['continue', '/w', 'ses_x', 'm'])),
+                   'continue is refused inside a lane session: a session the launcher started '
+                   'cannot run another')
             os.environ.pop('OPENCODE_JUNIOR_LAUNCHED', None)
             ours = 'ses_' + '9' * 26
             ids.mint(ledger, None, 'opencode', handle=ours, model=FLASH, agent_type=AGENT)
@@ -3335,7 +3447,8 @@ def selftest():
     cache in a scratch directory."""
     names = ('AGENT_WORKFLOW_LEDGER', 'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
              'XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
-             'AGENT_WORKFLOW_ORCHESTRATOR', 'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG')
+             'AGENT_WORKFLOW_ORCHESTRATOR', 'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG',
+             'OPENCODE_BIN')
     saved = {name: os.environ.get(name) for name in names}
     with tempfile.TemporaryDirectory() as home:
         policy = os.path.join(home, 'orchestrator.toml')
@@ -3344,6 +3457,7 @@ def selftest():
                     'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
                     '[queue]\norder = "oldest-waiting-first"\n')
         os.environ['AGENT_WORKFLOW_LEDGER'] = os.path.join(home, 'agents.jsonl')
+        os.environ['OPENCODE_BIN'] = STAND_IN
         os.environ.pop('OPENCODE_JUNIOR_LAUNCHED', None)
         os.environ.pop('OPENCODE_SESSION_ID', None)
         os.environ.pop('REPO_OWNER_CONFIG', None)
@@ -4013,6 +4127,57 @@ def selftest_cases():
         globals()['find_binary'] = real_find
     expect('continue refuses an unknown model', got.startswith('no trailer for model'), True)
     expect('continue refuses before opencode', reached, [])
+
+    launcher = ['python3', '/a/script/opencode_junior', 'start', '/w', '/b', '--session', 'ses_x']
+    nested = ['/usr/bin/python3', 'script/opencode_junior', 'start', '/w', '/b']
+    ancestors = {1: (0, ['/sbin/init']), 20: (1, launcher),
+                 30: (20, ['/usr/local/bin/opencode', 'run', '--standalone']),
+                 40: (30, ['/bin/zsh', '-c', 'env', '-u', 'OPENCODE_JUNIOR_LAUNCHED',
+                           'script/opencode_junior', 'start']),
+                 50: (40, nested)}
+    alone = {1: (0, ['/sbin/init']), 50: (1, nested)}
+    expect('ancestry finds the launcher above opencode', launcher_ancestor(ancestors, 50), 20)
+    expect('ancestry ignores a shell whose command names the launcher',
+           launcher_ancestor({1: (0, ['/sbin/init']),
+                              40: (1, ['/bin/bash', '-c', 'script/opencode_junior', 'start']),
+                              50: (40, nested)}, 50), None)
+    expect('ancestry does not count the process itself', launcher_ancestor(alone, 50), None)
+    expect('ancestry stops at a loop',
+           launcher_ancestor({1: (2, ['a']), 2: (1, ['b']), 50: (1, nested)}, 50), None)
+    expect('ancestry refuses a table without this process',
+           raises(lambda: launcher_ancestor({}, 50)),
+           'the process table does not list this process, so whether it is inside a lane '
+           'session cannot be told')
+    expect('ancestry refuses a parent the table contradicts',
+           raises(lambda: launcher_ancestor({os.getpid(): (os.getppid() + 1, ['x'])})),
+           'the process table disagrees with this process about its parent, so whether it is '
+           'inside a lane session cannot be told')
+    expect('process table reads ps output',
+           process_arguments('    1     0 /sbin/init\n   50     1 python3 x/opencode_junior start\n'
+                             '   51    50\n'),
+           {1: (0, ['/sbin/init']), 50: (1, ['python3', 'x/opencode_junior', 'start']),
+            51: (50, [])})
+    expect('process table refuses a duplicated pid',
+           process_arguments('    1     0 /sbin/init\n   50     1 a\n   50     1 forged\n'), {})
+    expect('launcher runs', [is_launcher_run(words) for words in (
+        ['python3', 'x/opencode_junior', 'continue', '/w', 's', 'm'],
+        ['/x/script/opencode_junior', 'drain'],
+        ['Python', '-I', '/x/opencode_junior', 'start', '/w', '/b'],
+        ['python3', 'x/opencode_junior', 'wait', 's'],
+        ['python3', 'x/opencode_junior', '--selftest'],
+        ['python3', 'x/opencode_junior'],
+        ['python3', '-c', 'x', 'x/opencode_junior', 'start'],
+        ['sh', 'x/opencode_junior', 'start'])],
+           [True, True, True, False, False, False, False, False])
+    expect('ancestry reads this process',
+           '--selftest' in process_arguments().get(os.getpid(), (0, []))[1], True)
+    expect('inside by ancestry with neither variable', inside_lane_session({}, ancestors, 50),
+           True)
+    expect('inside: the stand-in skips ancestry',
+           inside_lane_session({'OPENCODE_BIN': STAND_IN}, ancestors, 50), False)
+    expect('inside: a stand-in elsewhere does not',
+           inside_lane_session({'OPENCODE_BIN': '/elsewhere/fake_opencode'}, ancestors, 50), True)
+    expect('inside: no launcher above', inside_lane_session({}, alone, 50), False)
 
     table = {10: 1, 11: 10, 12: 11, 13: 12, 20: 1, 21: 20, 30: 11}
     expect('descendants', descendants(10, table), {11, 12, 13, 30})
