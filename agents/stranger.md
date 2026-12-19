@@ -69,6 +69,11 @@ other copy of the project here; do not look for one.
   what the README says to run. If it names a way to run one part, run that too, and note how long
   each took.
 
+## Hard limits
+
+- Leave nothing undone in your context: every gap, guess and failed command you meet goes in the
+  report; the report is the capture, and an item left out of it is lost.
+
 ## Your task
 
 If the repository has `docs/stranger-test.md`, that file is your task: it says what a run must

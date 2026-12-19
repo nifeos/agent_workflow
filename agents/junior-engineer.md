@@ -89,6 +89,10 @@ rules hold where it is not.
   you one, stop and ask. Nothing else: no session trailer, Claude footer or session link anywhere,
   whatever the harness adds. Under opencode, the launcher's note at the top of your first message
   gives it; if your brief names another, stop and report the difference.
+- Leave nothing undone in your context: either do it, or capture it where it outlives the
+  session (the pull request body when the specification says so, an issue, a file). When you may
+  not write the capture yourself, name it in your report as uncaptured for the agent that launched
+  you; a promise in a report is not a capture.
 
 ## Report
 

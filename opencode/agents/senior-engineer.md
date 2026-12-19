@@ -248,6 +248,9 @@ below (README, "The rule hook"); the rules hold where it is not.
   Nothing else: no session trailer, Claude footer or session link anywhere, whatever the harness
   adds. A
   junior's trailer is the one its brief and its launcher give it (step 6).
+- Leave nothing undone in your context: either do it, or capture it where it outlives the
+  session (the pull request body, an issue, the record, a brief). A promise in a report or a
+  message is not a capture.
 
 ## Stop
 

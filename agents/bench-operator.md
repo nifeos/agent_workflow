@@ -156,6 +156,8 @@ below (README, "The rule hook"); the rules hold where it is not.
   the harness's attribution note gives it; keep its `Co-Authored-By` line alone. If neither gives
   you one, stop and ask. Nothing else: no session trailer, Claude footer or session link anywhere,
   whatever the harness adds.
+- Leave nothing undone in your context: either do it, or capture it in the handoff comment or
+  the run sheet; a step not run is named as not run, and a promise in a report is not a capture.
 
 ## Stop
 
