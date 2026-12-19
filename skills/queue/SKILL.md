@@ -29,7 +29,7 @@ line, a draft, or a red check.
 |---|---|
 | nifeos/nife | `helpers/arm.sh <N>`, after `gh pr ready <N>` and once the ready run's lint has passed (nife's lint fails a draft on purpose) |
 | nifeos/record | `gh pr merge <N> --auto --merge`; the merge queue takes it from there |
-| nifeos/basalt | `gh pr merge <N> --auto --squash` |
+| nifeos/basalt | `gh pr merge <N> --auto --merge` |
 | nifeos/agent_workflow | `gh pr merge <N> --auto --merge` |
 | a partsfoundry crate | `gh pr merge <N> --auto --merge` |
 
