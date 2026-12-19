@@ -272,7 +272,8 @@ def issue_edits(repository, number, run=gh):
     edited_at = record.get('lastEditedAt')
     items = record.get('timelineItems')
     count = items.get('totalCount') if isinstance(items, dict) else None
-    if ((edited_at is not None and not isinstance(edited_at, str))
+    if ('lastEditedAt' not in record
+            or (edited_at is not None and not isinstance(edited_at, str))
             or not isinstance(count, int) or isinstance(count, bool) or count < 0):
         raise Failure(f'{repository}#{number}: the edit record is malformed')
     return edited_at, count
@@ -349,6 +350,7 @@ def pull_request_state(repository, number, run=gh):
     head = record.get('headRefOid')
     edited_at = record.get('lastEditedAt')
     if ((not isinstance(head, str) or not OBJECT_ID.fullmatch(head))
+            or 'lastEditedAt' not in record
             or (edited_at is not None and not isinstance(edited_at, str))):
         raise Failure(f'{repository}#{number}: the pull request record is malformed')
     reviews_record = record.get('reviews')
@@ -1082,6 +1084,12 @@ def selftest():
     add('pending review refused',
         _reviewed([_review(state='PENDING', submitted_at=None)]),
         Verdict(False, NO_ACCEPTANCE))
+    add('dismissed review on the head refused beside an older review',
+        _reviewed([_review(commit=OLD_HEAD), _review(state='DISMISSED')]),
+        Verdict(False, OLDER_COMMIT))
+    add('pending review on the head refused beside an older review',
+        _reviewed([_review(commit=OLD_HEAD), _review(state='PENDING', submitted_at=None)]),
+        Verdict(False, OLDER_COMMIT))
     add('no review refused', _reviewed([]), Verdict(False, NO_ACCEPTANCE))
     add('review before the cut-over refused',
         _reviewed([_review(submitted_at='2026-12-31T00:00:00Z')]),
@@ -1254,6 +1262,13 @@ def selftest():
             return json.dumps(_event()) + '\n'
         return fake
 
+    def fake_no_edit(*args):
+        return json.dumps({'__typename': 'Issue', 'timelineItems': {'totalCount': 0}})
+
+    no_edit = error_of(lambda: issue_edits('o/r', 7, run=fake_no_edit)) or ''
+    add('missing issue edit time fails closed',
+        'the edit record is malformed' in no_edit, True)
+
     add('accept passes the edit time',
         (accept('o/r', _outside(), trust, run=fake_edited('2027-01-02T00:00:01Z')),
          accept('o/r', _outside(), trust, run=fake_edited(None))),
@@ -1335,6 +1350,12 @@ def selftest():
 
     unread = _read(_record(headRefOid='xyz'))
     add('malformed head fails closed',
+        isinstance(unread, str) and 'the pull request record is malformed' in unread, True)
+
+    missing_edit = _record()
+    del missing_edit['lastEditedAt']
+    unread = _read(missing_edit)
+    add('missing pull request edit time fails closed',
         isinstance(unread, str) and 'the pull request record is malformed' in unread, True)
 
     unread = _read(_record(renames={'nodes': [{'createdAt': '2027-01-04T00:00:00Z'},
