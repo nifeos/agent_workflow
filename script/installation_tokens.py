@@ -45,11 +45,13 @@ reported. A cached token is used only when all eight match the request, `expires
 600 seconds and at most 3700 seconds after the mint, and its permissions are the request's or the
 request's plus `metadata: read`; a file failing any check is ignored and replaced, and `os.replace`
 replaces a symbolic link at the name and never its target. `forget` removes one file and needs no
-configuration, key or request.
+configuration, key or request. `revoke` asks GitHub to revoke a token and then removes its file.
 
 ERRORS. `ConfigError` is a usage or configuration fault: `script/installation_token` exits 2.
-`MintError` is a refusal or a wider grant: it exits 1. A message names the HTTP status and
-GitHub's message when there is one, and never a token, a JWT or key material.
+`CacheError`, a `ConfigError`, is a cache file that cannot be removed; it carries `status`,
+GitHub's answer to a revocation that came first. `MintError` is a refusal or a wider grant: it
+exits 1. A message names the HTTP status and GitHub's message when there is one, and never a token,
+a JWT or key material.
 
 BUGS. Until part 3's sandbox, the broker is a guard against accident, not a boundary: a session
 running as the same user can read the key file and mint any row. The checks on the key file keep
@@ -57,11 +59,12 @@ the key out of every repository and away from other users. Two callers that find
 at the same moment both mint: tokens are independent, so this costs a request, not correctness. A
 cache write that fails leaves the token uncached, and a temporary file a crash leaves behind
 (`.tmp-*`) is never read and never removed. A token the cache holds stays valid at GitHub until it
-expires; `forget` drops the file and does not revoke the token. The cache directory follows
-`XDG_CACHE_HOME` and `HOME`, so a caller who controls the environment chooses which cached token
-is served; part 3's broker sets its own. The API address is fixed at `https://api.github.com`, so
-GitHub Enterprise Server is not supported. The caller chooses the configuration file
-(`INSTALLATION_TOKEN_CONFIG`), and so which App ID and which key file are used. The address is
+expires; `forget` drops the file and does not revoke the token; `revoke` does both. The cache
+directory follows `XDG_CACHE_HOME` and `HOME`, so a caller who controls the environment chooses
+which cached token is served; part 3's broker sets its own. The API address is fixed at
+`https://api.github.com`, so GitHub Enterprise Server is not supported. The caller chooses the
+configuration file (`INSTALLATION_TOKEN_CONFIG`), and so which App ID and which key file are used.
+The address is
 fixed and proxies are ignored, but
 the TLS trust store (`SSL_CERT_FILE`, `SSL_CERT_DIR`) and the `openssl` found on `PATH` still
 follow the environment, so a caller who controls the environment and the network can intercept the
@@ -113,6 +116,15 @@ class ConfigError(Exception):
 
 class MintError(Exception):
     """GitHub refused, or granted something other than asked: the caller exits 1."""
+
+
+class CacheError(ConfigError):
+    """A cache file that cannot be removed. `status` is GitHub's answer to the revocation
+    that came first, or `None` when there was none."""
+
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
 
 
 @dataclass(frozen=True)
@@ -583,12 +595,47 @@ def forget(role_name, repository, workflows=False, roles=None):
     fd = _open_cache_directory(create=False)
     if fd is None:
         return
+    name = cache_file_name(role.app, role_name, repository, workflows)
     try:
-        os.unlink(cache_file_name(role.app, role_name, repository, workflows), dir_fd=fd)
+        os.unlink(name, dir_fd=fd)
     except FileNotFoundError:
         pass
+    except OSError as error:
+        raise CacheError(f"{name}: the cache file cannot be removed: {error.strerror}") from None
     finally:
         os.close(fd)
+
+
+def revoke(token, config=None, roles=None):
+    """Ask GitHub to revoke `token`, then remove its cache file; return GitHub's status.
+
+    204 means revoked. A value that is not header-safe is never sent and raises `MintError`, as
+    does a network fault or a redirect. The cache file is removed in every case. When the request
+    failed, its `MintError` is raised even if the removal failed too. When only the removal failed,
+    `CacheError` carries GitHub's status. `roles` replaces the role table for the selftest in
+    process only.
+    """
+    api = (config or Config()).api
+    failure = None
+    status = None
+    if not isinstance(token.value, str) or not TOKEN.fullmatch(token.value):
+        failure = MintError("not revoked: the token is not a header-safe value")
+    else:
+        try:
+            status, _raw = _request(_opener(), "DELETE", f"{api}/installation/token",
+                                    token=token.value)
+        except MintError as error:
+            failure = error
+    try:
+        forget(token.role, token.repository, "workflows" in token.permissions, roles)
+    except ConfigError as error:
+        if failure is not None:
+            raise failure from None
+        raise CacheError(f"GitHub answered {status} to the revocation, but the cache file "
+                         f"was not removed: {error}", status) from None
+    if failure is not None:
+        raise failure
+    return status
 
 
 def mint(role_name, repository, workflows=False, config=None, now=None, roles=None):
