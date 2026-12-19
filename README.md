@@ -193,15 +193,16 @@ It does not measure the permissions no Actions token can hold (`workflows`, `adm
 arming, or organization rules. Part 2 measures the forbidden permissions again with App tokens,
 and the one-repository narrowing that Actions tokens cannot.
 
-Measured by https://github.com/calef/agent-workflow-permission-canary/actions/runs/50526478523.
+Measured by https://github.com/calef/agent-workflow-permission-canary/actions/runs/50528306386.
 
 | attempt | repo-owner | senior-engineer | lane | junior-engineer | technical-writer | bench-operator | pull-request-reviewer | shepherd | intake | variant-shepherd-contents-write | variant-contents-write-only | variant-pull-requests-write-only |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `contents-read` | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed |
 | `branch-write` | refused (permission) | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | refused (permission) | allowed | allowed | refused (permission) |
 | `main-write` | refused (permission) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (permission) | refused (ruleset) | refused (permission) | refused (ruleset) | refused (ruleset) | refused (permission) |
-| `pull-request-merge` | refused (permission) | error (invalid) | error (invalid) | error (invalid) | error (invalid) | error (invalid) | refused (permission) | error (invalid) | refused (permission) | error (invalid) | error (invalid) | refused (permission) |
-| `release-tag-create` | refused (permission) | error (invalid) | error (invalid) | error (invalid) | error (invalid) | error (invalid) | refused (permission) | error (invalid) | refused (permission) | error (invalid) | error (invalid) | refused (permission) |
+| `pull-request-merge` | refused (permission) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (permission) | refused (ruleset) | refused (permission) | refused (ruleset) | refused (ruleset) | refused (permission) |
+| `release-tag-create` | refused (permission) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (permission) | refused (ruleset) | refused (permission) | refused (ruleset) | refused (ruleset) | refused (permission) |
+| `tag-create` | refused (permission) | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | refused (permission) | allowed | allowed | refused (permission) |
 | `branch-delete` | refused (permission) | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | refused (permission) | allowed | allowed | refused (permission) |
 | `workflow-write` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
 | `settings-write` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
@@ -216,11 +217,6 @@ Measured by https://github.com/calef/agent-workflow-permission-canary/actions/ru
 | `label-delete` | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed |
 | `other-comment-edit` | allowed | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | allowed | allowed | refused (permission) | refused (permission) |
 | `auto-merge` | refused (permission) | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | refused (permission) | allowed | allowed | refused (permission) |
-
-Two cells read `error (invalid)`: `pull-request-merge` answers HTTP 405 `Repository rule
-violations found`, and `release-tag-create` answers HTTP 422 `Reference update failed`. The
-checker counts a refusal as a ruleset only at HTTP 409 or 422 with "rule" in the message, so it
-records these two as errors rather than as measured refusals.
 
 ### Known gaps
 
