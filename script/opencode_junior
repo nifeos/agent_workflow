@@ -2817,6 +2817,106 @@ def selftest_orchestrator(expect):
                    (code, refusal, out, len(orchestrator.load_state(path)['queue'])),
                    (0, None, 'orchestrator: queued 1 (slots full 1/1)\n', 1))
 
+            # The queue's order (nifeos/agent_workflow#156 part 1): highest-risk-first reads the
+            # rank each queued request carries and drains the smallest, skipping an owner at its
+            # cap; oldest-waiting-first drains the head as before.
+            def queued(owner, session, rank=None, requested='2026-01-01T00:00:00Z'):
+                args = request(session, worktree='/w/' + session)
+                if rank is not None:
+                    args['rank'] = rank
+                return {'requested': requested, 'owner': owner, 'lane': 'lane', 'args': args}
+
+            def risk(**fields):
+                return pol(order='highest-risk-first', **fields)
+
+            risk_file = os.path.join(work, 'risk-order.toml')
+            with open(risk_file, 'w', encoding='utf-8') as f:
+                f.write('[queue]\norder = "highest-risk-first"\n')
+            expect('orchestrator risk order loads',
+                   orchestrator.load_policy(env={'AGENT_WORKFLOW_ORCHESTRATOR': risk_file},
+                                            announce=False)['order'], 'highest-risk-first')
+            random_file = os.path.join(work, 'random-order.toml')
+            with open(random_file, 'w', encoding='utf-8') as f:
+                f.write('[queue]\norder = "random"\n')
+            message = error_of(lambda: orchestrator.load_policy(
+                env={'AGENT_WORKFLOW_ORCHESTRATOR': random_file}, announce=False)) or ''
+            expect('orchestrator unknown order refused',
+                   ("'oldest-waiting-first'" in message, "'highest-risk-first'" in message),
+                   (True, True))
+
+            def drain_three(name, order):
+                state_path = use(name, slots=10, per_owner=10)
+                orchestrator.save_state(state_path, {
+                    'rows': [],
+                    'queue': [queued('seat:o/a', 'ses_A', 3, '2026-01-01T00:00:01Z'),
+                              queued('seat:o/b', 'ses_B', 1, '2026-01-01T00:00:02Z'),
+                              queued('seat:o/c', 'ses_C', None, '2026-01-01T00:00:03Z')],
+                    'last_prune': None})
+                started = []
+                for _ in range(3):
+                    result = orchestrator.drain(pol(slots=10, per_owner=10, order=order),
+                                                state_path, lambda: 'ses_made',
+                                                measure=lambda p: 1000.0)
+                    started.append(result['request']['args']['session'])
+                return started
+
+            expect('orchestrator risk order drains by rank',
+                   drain_three('risk-drain', 'highest-risk-first'), ['ses_C', 'ses_B', 'ses_A'])
+            expect('orchestrator oldest order unchanged',
+                   drain_three('oldest-drain', 'oldest-waiting-first'),
+                   ['ses_A', 'ses_B', 'ses_C'])
+
+            capped_path = use('risk-capped', slots=10, per_owner=1)
+            orchestrator.save_state(capped_path, {
+                'rows': [row(os.getpid(), 'ses_seed', 'seat:o/a')],
+                'queue': [queued('seat:o/a', 'ses_X', 1, '2026-01-01T00:00:01Z'),
+                          queued('seat:o/b', 'ses_Y', 3, '2026-01-01T00:00:02Z')],
+                'last_prune': None})
+            result = orchestrator.drain(risk(slots=10, per_owner=1), capped_path,
+                                        lambda: 'ses_made', measure=lambda p: 1000.0)
+            state = orchestrator.load_state(capped_path)
+            expect('orchestrator risk order skips a capped owner',
+                   (result['request']['args']['session'],
+                    [entry['args']['session'] for entry in state['queue']]),
+                   ('ses_Y', ['ses_X']))
+
+            blocked_path = use('risk-blocked', slots=10, per_owner=1)
+            orchestrator.save_state(blocked_path, {
+                'rows': [row(os.getpid(), 'ses_a', 'seat:o/a'),
+                         row(os.getpid(), 'ses_b', 'seat:o/b')],
+                'queue': [queued('seat:o/a', 'ses_X', 1, '2026-01-01T00:00:01Z'),
+                          queued('seat:o/b', 'ses_Y', 3, '2026-01-01T00:00:02Z')],
+                'last_prune': None})
+            result = orchestrator.drain(risk(slots=10, per_owner=1), blocked_path,
+                                        lambda: 'ses_made', measure=lambda p: 1000.0)
+            expect('orchestrator risk order names the best refusal', result,
+                   {'started': False, 'position': 1,
+                    'reason': 'per_owner cap 1/1 for seat:o/a'})
+
+            def admit_behind(name, order, queue_rank, request_rank):
+                """Admit a ranked start behind a queued one: (decision, the queue's owners)."""
+                state_path = use(name, slots=10, per_owner=1)
+                orchestrator.save_state(state_path, {
+                    'rows': [], 'queue': [queued('seat:o/q', 'ses_Q', queue_rank)],
+                    'last_prune': None})
+                decision = orchestrator.admit(
+                    pol(slots=10, per_owner=1, order=order), state_path,
+                    request('ses_new', seat='o/n', rank=request_rank), 'ses_new', 'seat:o/n',
+                    'o/n', os.getpid(), measure=lambda p: 1000.0)
+                state = orchestrator.load_state(state_path)
+                return decision, [entry['owner'] for entry in state['queue']]
+
+            expect('orchestrator risk order queues behind a better rank',
+                   admit_behind('risk-behind', 'highest-risk-first', 0, 3),
+                   ({'admitted': False, 'position': 2, 'reason': 'queued behind rank 0'},
+                    ['seat:o/q', 'seat:o/n']))
+            expect('orchestrator risk order admits ahead of a worse rank',
+                   admit_behind('risk-ahead', 'highest-risk-first', 3, 1),
+                   ({'admitted': True}, ['seat:o/q']))
+            expect('orchestrator oldest order admits ahead of the queue',
+                   admit_behind('oldest-ahead', 'oldest-waiting-first', 0, 3),
+                   ({'admitted': True}, ['seat:o/q']))
+
             os.environ['OPENCODE_JUNIOR_LAUNCHED'] = '1'
             expect('orchestrator refuses a marked start',
                    failure_of(lambda: parse(['start', '/w', 'b', '--parent', 'none'])),

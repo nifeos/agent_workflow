@@ -22,9 +22,12 @@ where `args` holds what a `start` needs to run again.
 ADMISSION AND THE QUEUE. `admit` reclaims rows whose launch pid is gone, then admits when a slot
 and the requester's `per_owner` cap allow. A full slot table or an overrun appends the request to
 the queue, oldest waiting first, and names its position; the launcher prints that line and exits 0.
-`drain` starts the oldest request when a slot frees, or reports the same refusal with the queue
-unchanged. `register_pid` and `release` set and remove a row; `continue` resumes a session and
-takes no slot.
+`drain` starts the request `next_index` names when a slot frees, or reports the same refusal with
+the queue unchanged. Under `order = "oldest-waiting-first"` (the default) that is the oldest
+request. Under `"highest-risk-first"` it is the request with the smallest rank (a queue entry's
+`args.rank`, 0 when it names none), then the oldest, skipping one whose owner is at `per_owner`; a
+launcher started with `--seat` gives the rank (`script/opencode_junior`). `register_pid` and
+`release` set and remove a row; `continue` resumes a session and takes no slot.
 
 THE DISK. `disk_free_gb` measures the state file's directory. Below `disk_floor_gb`, a configured
 `prune_command` runs once and the disk is measured again. If it is now above the floor, admission
@@ -76,6 +79,8 @@ SECTIONS = {
     'queue': ('order',),
 }
 ORDER = 'oldest-waiting-first'
+RISK_ORDER = 'highest-risk-first'
+ORDERS = (ORDER, RISK_ORDER)
 
 
 class Error(Exception):
@@ -126,8 +131,9 @@ def _check_value(path, key, value):
         if not isinstance(value, str):
             raise Error(f'{path}: prune_command must be a string')
     elif key == 'order':
-        if value != ORDER:
-            raise Error(f'{path}: order must be {ORDER!r}')
+        if value not in ORDERS:
+            raise Error(f'{path}: order must be one of '
+                        + ', '.join(repr(order) for order in ORDERS))
 
 
 def _overlay(path, document, values):
@@ -334,9 +340,35 @@ def _count_owner(rows, owner):
     return sum(1 for row in rows if row.get('owner') == owner)
 
 
+def _rank(entry):
+    """A queued request's rank: its `args` rank when that is an integer at least 0, else 0."""
+    rank = (entry.get('args') or {}).get('rank')
+    return rank if _is_int(rank) and rank >= 0 else 0
+
+
+def next_index(policy, state):
+    """The queue position `drain` starts next.
+
+    Under oldest-waiting-first it is the head. Under highest-risk-first it is the entry with the
+    smallest (rank, requested time, position) whose owner is under `per_owner`; when every owner
+    is at its cap, the smallest entry, so the refusal names that entry's reason.
+    """
+    queue = state['queue']
+    if policy['order'] != RISK_ORDER:
+        return 0
+    ordered = sorted(range(len(queue)),
+                     key=lambda i: (_rank(queue[i]), queue[i].get('requested', ''), i))
+    for i in ordered:
+        if _count_owner(state['rows'], queue[i]['owner']) < policy['per_owner']:
+            return i
+    return ordered[0]
+
+
 def admit(policy, path, request, session, owner, lane, pid, measure=disk_free_gb,
           run_shell=run_shell, out=sys.stderr):
-    """Admit a start when a slot and the owner cap allow; else queue it and name its position."""
+    """Admit a start when a slot and the owner cap allow and, under
+    highest-risk-first, no queued request of the same or a better rank could take the slot; else
+    queue it and name its position."""
     with locked(path):
         state = load_state(path)
         reclaim_stale(state, out=out)
@@ -356,6 +388,14 @@ def admit(policy, path, request, session, owner, lane, pid, measure=disk_free_gb
             save_state(path, state)
             return {'admitted': False, 'position': len(state['queue']),
                     'reason': f'per_owner cap {count}/{per_owner} for {owner}'}
+        if policy['order'] == RISK_ORDER:
+            waiting = [_rank(entry) for entry in state['queue']
+                       if _count_owner(rows, entry['owner']) < per_owner]
+            if waiting and min(waiting) <= _rank({'args': request}):
+                state['queue'].append(_requested(owner, lane, request))
+                save_state(path, state)
+                return {'admitted': False, 'position': len(state['queue']),
+                        'reason': f'queued behind rank {min(waiting)}'}
         try:
             _check_disk(policy, path, state, measure, run_shell, out)
         except Error:
@@ -397,32 +437,34 @@ def release(session, path=None):
 
 def drain(policy, path, make_session, measure=disk_free_gb, run_shell=run_shell,
           out=sys.stderr):
-    """Start the oldest queued request when the slot table and the owner cap allow."""
+    """Start the queued request `next_index` names when the slot table and the owner cap allow."""
     with locked(path):
         state = load_state(path)
         reclaim_stale(state, out=out)
         if not state['queue']:
             save_state(path, state)
             return {'empty': True}
-        entry = state['queue'][0]
+        index = next_index(policy, state)
+        entry = state['queue'][index]
         rows = state['rows']
         slots = policy['slots']
         if len(rows) >= slots:
             save_state(path, state)
-            return {'started': False, 'reason': f'slots full {len(rows)}/{slots}', 'position': 1}
+            return {'started': False, 'reason': f'slots full {len(rows)}/{slots}',
+                    'position': index + 1}
         count = _count_owner(rows, entry['owner'])
         per_owner = policy['per_owner']
         if count >= per_owner:
             save_state(path, state)
             return {'started': False,
                     'reason': f'per_owner cap {count}/{per_owner} for {entry["owner"]}',
-                    'position': 1}
+                    'position': index + 1}
         try:
             _check_disk(policy, path, state, measure, run_shell, out)
         except Error:
             save_state(path, state)
             raise
-        state['queue'].pop(0)
+        state['queue'].pop(index)
         args = entry.get('args') or {}
         session = args.get('session') or make_session()
         worktree = args.get('worktree')
