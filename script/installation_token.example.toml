@@ -1,0 +1,17 @@
+# The installation-token broker's configuration (nifeos/agent_workflow#189), as
+# `script/installation_token` reads it. Copy it to
+# ~/.config/agent_workflow/installation_token.toml, keep both keys at mode 0600 outside every
+# repository, and fill in the App IDs once the architect has created the two Apps. This file
+# itself holds no real App ID, path or key.
+#
+# There are two Apps (ruled 2026-12-19): `agents` mints every row's token but the reviewer's, and
+# `reviewer` mints `pull-request-reviewer`'s. A row's `app` key in script/role_permissions.toml
+# names which one.
+
+[apps.agents]
+app_id = 0
+key_file = "~/.config/agent_workflow/keys/agents.pem"
+
+[apps.reviewer]
+app_id = 0
+key_file = "~/.config/agent_workflow/keys/reviewer.pem"

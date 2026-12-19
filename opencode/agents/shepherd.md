@@ -77,6 +77,10 @@ You are the shepherd. You route; you do not fix.
   review, labelled `dependency-review` or not. Route it by `skills/queue/SKILL.md`, "Dependency
   reviews", on the first word `script/dependency_verdict read` prints, and on nothing else: never
   judge a dependency yourself, and never arm one on a comment you read.
+- A workflow comment that says its pull request is not armed, or that a person merges it, is not
+  an architect fork and not a hold: a ready, green pull request a bot or a workflow opened (a pin
+  bump, generated pages, metrics) is armed by the queue skill's table like any other. The holds
+  are the ones the repository's checks enforce.
 - A failure whose cause is a bug already merged on a default branch is an escaped defect: route it
   to a `senior-engineer`, whose brief says to find or file its issue as
   `skills/escaped-defects/SKILL.md` in nifeos/agent_workflow says, before the fix.

@@ -199,6 +199,9 @@ def selftest():
                      'partsfoundry-smelter[bot]'),
             'accepting_label': 'intake-accepted',
             'acceptance_not_before': '',
+            'untrusted_role': 'intake',
+            'untrusted_label': 'untrusted-intake',
+            'label_writes_per_run': 30,
         },
         'models': {
             'routes': {

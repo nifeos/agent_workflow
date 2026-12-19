@@ -82,11 +82,10 @@ machine's global opencode configuration stays as it is. A role starts its childr
 `subagent` tool, and a senior starts a junior through `script/opencode_junior`, which supplies the
 owner ledger, the brief notes and the timeout.
 
-In the senior-model trial (#60), whoever launches a new Claude Code lane picks its senior's model
-with `script/senior_model <agent-uuid> <kind>`; excluded lanes stay on opus, and the documentation
-at the top of the script lists them. Under opencode every senior runs on DeepSeek V4.1 Flash 1214,
-outside the Claude trial. A bug found in merged code is filed and traced as `skills/escaped-defects/SKILL.md`
-says, whoever finds it.
+In the senior-model trial (#60), whoever launches a senior lane calls `script/senior_model <class>`
+with `standard` or `security`; no argument is refused. The security test and the Sonnet fallback
+are in the script's docstring. A bug found in merged code is filed and traced as
+`skills/escaped-defects/SKILL.md` says, whoever finds it.
 
 `stranger` is never launched as a subagent. A subagent inherits the session's instructions, memory
 and checkouts, and a stranger that knows them is not one. `script/stranger_run <owner>/<repo> --out

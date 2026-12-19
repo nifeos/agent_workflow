@@ -17,7 +17,9 @@ empty when the organization has no claim command); `[ledger]` (`wip_limit`); `[g
 (`organizations`, the organizations whose members are trusted; `bots`, the bot logins trusted as
 authors; `accepting_label`, the label a human member applies to accept an outside issue;
 `acceptance_not_before`, the UTC time after which an accepting label event can count, empty when
-none counts); and `[models]` with
+none counts; `untrusted_role`, the role untrusted events are routed to; `untrusted_label`, the
+label written on an untrusted item; `label_writes_per_run`, the cap on `untrusted_label` writes in
+one run); and `[models]` with
 `[models.routes]` mapping each role `ROLES` in `script/opencode_junior` names to a model id and
 `[models.trailers.<model>]` carrying `name`, `address` and optionally `snapshot`
 (a build string, taking precedence over the build read from the model id, or `none` for a router
@@ -94,6 +96,9 @@ DEFAULTS = {
                  'partsfoundry-smelter[bot]'),
         'accepting_label': 'intake-accepted',
         'acceptance_not_before': '',
+        'untrusted_role': 'intake',
+        'untrusted_label': 'untrusted-intake',
+        'label_writes_per_run': 30,
     },
     'models': {
         'routes': {
@@ -131,14 +136,15 @@ SECTIONS = {
     'claim': ('command',),
     'ledger': ('wip_limit',),
     'governance': ('decision_maker',),
-    'trust': ('organizations', 'bots', 'accepting_label', 'acceptance_not_before'),
+    'trust': ('organizations', 'bots', 'accepting_label', 'acceptance_not_before',
+              'untrusted_role', 'untrusted_label', 'label_writes_per_run'),
 }
 LIST_KEYS = {
     ('labels', 'ready'), ('labels', 'holds'), ('labels', 'closed'), ('labels', 'ignore'),
     ('trust', 'organizations'), ('trust', 'bots'),
 }
 INT_KEYS = {
-    ('lease', 'ttl_minutes'), ('ledger', 'wip_limit'),
+    ('lease', 'ttl_minutes'), ('ledger', 'wip_limit'), ('trust', 'label_writes_per_run'),
 }
 NONEMPTY_KEYS = {
     ('lease', 'repository'),
@@ -153,6 +159,8 @@ NONEMPTY_KEYS = {
     ('claim', 'command'),
     ('governance', 'decision_maker'),
     ('trust', 'accepting_label'),
+    ('trust', 'untrusted_role'),
+    ('trust', 'untrusted_label'),
 }
 
 
@@ -237,6 +245,9 @@ def _check_value(path, section, key, value):
         if (section, key) == ('claim', 'command') and value == '':
             return value
         raise Failure(f'{path}: {key} in [{section}] must be a non-empty string')
+    if (section, key) == ('trust', 'untrusted_role') and not re.fullmatch(
+            r'[a-z][a-z0-9-]*', value):
+        raise Failure(f'{path}: untrusted_role in [trust] must be a role name')
     return value
 
 
@@ -315,6 +326,21 @@ def load(env=None):
         raise Failure(f'{path}: cannot parse: {err}')
     values = copy.deepcopy(DEFAULTS)
     _overlay(path, document, values)
+    clashes = [('[trust] accepting_label', values['trust']['accepting_label'])]
+    clashes += [('[labels] ready', member) for member in values['labels']['ready']]
+    clashes.append(('[labels] primary_ready', values['labels']['primary_ready']))
+    clashes += [('[labels] closed', member) for member in values['labels']['closed']]
+    clashes += [
+        ('[labels] ledger', values['labels']['ledger']),
+        ('[labels] request', values['labels']['request']),
+        ('[lease] label', values['lease']['label']),
+        ('[outbox] pending_label', values['outbox']['pending_label']),
+        ('[outbox] sent_label', values['outbox']['sent_label']),
+    ]
+    untrusted = values['trust']['untrusted_label'].strip().casefold()
+    for name, label in clashes:
+        if untrusted == label.strip().casefold():
+            raise Failure(f'{path}: untrusted_label in [trust] must differ from {name}')
     ignore = list(values['labels']['ignore'])
     for name in (values['lease']['label'], values['outbox']['pending_label'],
                  values['outbox']['sent_label']):

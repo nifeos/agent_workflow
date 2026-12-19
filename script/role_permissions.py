@@ -12,8 +12,9 @@ token carries (nifeos/agent_workflow#158). Keys and values are App permission na
 level other than `read` or `write`; `metadata` written; a permission in `FORBIDDEN`; `workflows`
 written in `permissions`, since it comes only through `workflows_on_request`; `token = false` with
 a permission or with `workflows_on_request`; `workflows_on_request` or `token` that is not a
-boolean; a `definition` that is not a non-empty string; a row key other than `permissions`,
-`workflows_on_request`, `token` and `definition`; a role with no `agents/<role>.md` and no
+boolean; a `definition` that is not a non-empty string; an `app` that is not a string in `APPS`;
+an `app` on a row with `token = false`; a row key other than `permissions`,
+`workflows_on_request`, `token`, `definition` and `app`; a role with no `agents/<role>.md` and no
 `definition`; and an `agents/<name>.md` other than `agents/README.md` with no row. A `definition`
 on a role whose file exists is not a fault, so #160 can land in either order.
 
@@ -54,8 +55,9 @@ ACTIONS_KEYS = {
     "statuses": "statuses",
 }
 
-ROW_KEYS = frozenset({"permissions", "workflows_on_request", "token", "definition"})
+ROW_KEYS = frozenset({"permissions", "workflows_on_request", "token", "definition", "app"})
 LEVELS = ("read", "write")
+APPS = ("agents", "reviewer")
 
 
 @dataclass(frozen=True)
@@ -67,6 +69,7 @@ class Role:
     definition: str | None = None
     workflows_on_request: bool = False
     token: bool = True
+    app: str | None = None
 
 
 def validate(document, agents_dir):
@@ -115,6 +118,13 @@ def validate(document, agents_dir):
         if "definition" in row and not (isinstance(row["definition"], str)
                                         and row["definition"]):
             problems.append(f"{prefix}: definition: not a non-empty string")
+        if "app" in row:
+            app = row["app"]
+            if not isinstance(app, str) or app not in APPS:
+                problems.append(f"{prefix}: app: {app!r} is not "
+                                f"{' or '.join(APPS)}")
+            if row.get("token", True) is False:
+                problems.append(f"{prefix}: app: token = false holds no App")
     agent_names = set()
     if os.path.isdir(agents_dir):
         agent_names = {entry[:-3] for entry in os.listdir(agents_dir)
@@ -142,11 +152,13 @@ def load(path=None):
         raise ValueError("\n".join(problems))
     roles = {}
     for name, row in document["roles"].items():
+        token = row.get("token", True)
         roles[name] = Role(
             name=name,
             permissions=dict(row.get("permissions", {})),
             definition=row.get("definition"),
             workflows_on_request=row.get("workflows_on_request", False),
-            token=row.get("token", True),
+            token=token,
+            app=row.get("app", "agents") if token else None,
         )
     return roles

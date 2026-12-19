@@ -50,6 +50,11 @@
     "owner": "pull-request-reviewer",
     "description": "Print and read the verdict line of a dependency review."
   },
+  "installation_token": {
+    "script": "script/installation_token",
+    "owner": "repo-owner",
+    "description": "Mint a role's GitHub App installation token, narrowed to its row and one repository."
+  },
   "lane_measures": {
     "script": "script/lane_measures",
     "owner": "senior-engineer",
@@ -108,7 +113,7 @@
   "senior_model": {
     "script": "script/senior_model",
     "owner": "repo-owner",
-    "description": "Pick the senior engineer's model for a new lane in the senior-model trial."
+    "description": "Pick the senior engineer's model from the lane's class: flash for standard, opus for security."
   },
   "stale_lanes": {
     "script": "script/stale_lanes",

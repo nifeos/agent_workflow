@@ -37,7 +37,8 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
-`script/ownership_table --selftest`, `script/visible_text --selftest`, `script/owners --selftest`,
+`script/installation_token --selftest`, `script/ownership_table --selftest`,
+`script/visible_text --selftest`, `script/owners --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
 duplicate action or a missing owner definition is a red run.
@@ -173,13 +174,19 @@ force-push and branch deletion are also refused on the server by a ruleset.
 
 ## Role permissions
 
-Every agent role's token, once part 2 of #158 mints it, carries the role's row from
-`script/role_permissions.toml` on one repository. The table's keys and values are GitHub App
-permission names and levels; `metadata: read` is implied for every token and never written. No
-role holds `administration`, `environments`, `secrets`, `variables` or `repository_hooks`:
-`script/role_permissions.py` refuses a row that does, so the operations workflows are the only
-path to those permissions. `workflows` is not written in a row either; a role gets it only when
-its launcher passes `--workflows` for a brief that names a workflow file.
+Every agent role's token carries the role's row from `script/role_permissions.toml` on one
+repository. The table's keys and values are GitHub App permission names and levels;
+`metadata: read` is implied for every token and never written. No role holds `administration`,
+`environments`, `secrets`, `variables` or `repository_hooks`: `script/role_permissions.py` refuses
+a row that does, so the operations workflows are the only path to those permissions. `workflows`
+is not written in a row either; a role gets it only when its launcher passes `--workflows` for a
+brief that names a workflow file.
+
+Each row names the App that mints its token in `app`: `agents` for every row but
+`pull-request-reviewer`, which names `reviewer`. `script/installation_token` mints a row's token for
+one repository, and refuses and revokes a wider grant. Its configuration is local to your machine,
+shaped like `script/installation_token.example.toml`; `script/installation_token apps` prints the
+permissions each App must hold.
 
 `script/permission_probe` measures each row on `calef/agent-workflow-permission-canary` with
 Actions tokens narrowed by each job's `permissions:` block. `script/permission_probe workflow`
@@ -190,7 +197,7 @@ rebuild the canary and what each attempt sends.
 
 It does not measure the permissions no Actions token can hold (`workflows`, `administration`,
 `environments` and `secrets`), reads (the canary is public), opening a pull request, merge-queue
-arming, or organization rules. Part 2 measures the forbidden permissions again with App tokens,
+arming, or organization rules. #190 measures the forbidden permissions again with App tokens,
 and the one-repository narrowing that Actions tokens cannot.
 
 Measured by https://github.com/calef/agent-workflow-permission-canary/actions/runs/50528306386.
