@@ -434,6 +434,44 @@ def selftest():
             all('must be empty or a UTC time such as 2027-01-01T00:00:00Z' in err
                 for err in bad_errors), True)
 
+        add('trust keys default',
+            (settings['trust']['untrusted_role'], settings['trust']['untrusted_label'],
+             settings['trust']['label_writes_per_run']),
+            ('intake', 'untrusted-intake', 30))
+
+        role_path = write('bad-role.toml', '[trust]\nuntrusted_role = "Intake Role"\n')
+        role_error = error_of(
+            lambda: config.load(env={'REPO_OWNER_CONFIG': role_path})) or ''
+        add('bad untrusted role refused', 'must be a role name' in role_error, True)
+
+        zero_path = write('zero-writes.toml', '[trust]\nlabel_writes_per_run = 0\n')
+        zero_error = error_of(
+            lambda: config.load(env={'REPO_OWNER_CONFIG': zero_path})) or ''
+        add('zero label writes refused', 'must be an integer at least 1' in zero_error, True)
+
+        accept_path = write('accept-clash.toml',
+                            '[trust]\nuntrusted_label = "intake-accepted"\n')
+        accept_error = error_of(
+            lambda: config.load(env={'REPO_OWNER_CONFIG': accept_path})) or ''
+        add('labels must differ', 'must differ from [trust] accepting_label' in accept_error,
+            True)
+
+        clash_path = write('clash.toml', '[trust]\nuntrusted_label = "triaged"\n')
+        clash_error = error_of(
+            lambda: config.load(env={'REPO_OWNER_CONFIG': clash_path})) or ''
+        hold_path = write('hold.toml', '[trust]\nuntrusted_label = "blocked"\n')
+        hold_label = config.load(
+            env={'REPO_OWNER_CONFIG': hold_path})['trust']['untrusted_label']
+        add('untrusted label clash refused',
+            ('must differ from [labels] ready' in clash_error, hold_label),
+            (True, 'blocked'))
+
+        type_path = write('role-type.toml', '[trust]\nuntrusted_role = 5\n')
+        type_error = error_of(
+            lambda: config.load(env={'REPO_OWNER_CONFIG': type_path})) or ''
+        add('untrusted role type refused',
+            (type_path in type_error, 'must be a string' in type_error), (True, True))
+
     add('member trusted', author_trusted('calef', trust), True)
     add('member trusted ignoring case',
         (author_trusted('ARCHITECT', trust), author_trusted('architect', trust)),
