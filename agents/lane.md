@@ -103,10 +103,10 @@ not code: the one edit you make yourself is a pull request's body or a comment.
      whole specification, gates and pushes included, to run each gate alone on its own line, and
      to begin the last message with the outcome line (`agents/junior-engineer.md`, "Report").
    - Run `script/opencode_junior start <worktree> <brief-file> --session <session> --detach
-     --pull-request <owner>/<repo>#<N>`. It returns once the junior is running. End your turn with
-     `WAITING junior <session> on <owner>/<repo>#<N>`. Whoever launched you runs the waiter, and a
-     fresh senior engineer returns when the junior ends (`skills/queue/SKILL.md`, "The junior
-     waiter"). When `start --detach` fails, take the lane back for your own owner string and stop.
+     --pull-request <owner>/<repo>#<N>`. It returns once running. Post a comment whose last line is
+     `WAITING junior <session> on <owner>/<repo>#<N>` and end with it. Whoever launched you runs the
+     waiter, and a fresh senior returns at the junior's end (`skills/queue/SKILL.md`, "The junior
+     waiter"). If `start --detach` fails, take the lane back for your own owner string and stop.
 
    A bracketed lane runs one junior at a time. Stay with the junior instead (supervised) only when
    your brief says so, or on the fallback. To supervise, run `start` without `--detach` as a
@@ -213,8 +213,8 @@ session: the brief carries everything the junior said.
    checks.
 5. Send each fix back to the same junior. Write the fix as a message file. Take the lane again for
    the junior's owner string (the brief's `Junior:` line). Run `script/opencode_junior continue
-   <worktree> <session> <message-file> --detach`, and end your turn with `WAITING junior <session>
-   on <owner>/<repo>#<N>`. Code review answers go back the same way.
+   <worktree> <session> <message-file> --detach`, post a comment whose last line is `WAITING junior
+   <session> on <owner>/<repo>#<N>` and end with it. Code review answers go back the same way.
 6. With nothing to send back, continue at step 8; record the lane (below) only when step 9
    finishes in the same turn.
 
@@ -327,8 +327,9 @@ Then, when your brief names the private trial log, add the lane's row to it: one
 says whether you sent a junior's work back; `ci_failures_before_green` counts them; `notes` holds
 your own UUID and each junior's (the `agent` line of `script/agent_id show <session or agent id>`),
 then, for each opencode session, the cost line of its last `script/opencode_junior` run (the line
-is cumulative over `start` and `continue`), and anything a reader of the row needs; each
-reviewer's tokens go to `script/trial_cost --reviewer`, not to `notes`. `kind` and `arm` are as
+is cumulative over `start` and `continue`), the tokens your harness reported for each Claude Code
+junior you launched, and anything a reader of the row needs; each reviewer's tokens go to
+`script/trial_cost --reviewer`, not to `notes`. `kind` and `arm` are as
 your brief gives them: `kernel`, `crates` or `tooling`, and `flash`, `opus` or `sonnet` (not
 `excluded`); a Sonnet senior that took over from a Flash lane adds `notes+=fallback_from=flash`.
 Leave `limit_share` and

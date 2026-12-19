@@ -34,10 +34,11 @@ You are the shepherd. You route; you do not fix.
   ("Stalled lanes" below): the line `script/stale_lanes` prints for the pull request, or, when it
   prints none, `script/owner_state show` for the owner and for each owner string its last `WAITING`
   line names, read by the same rules. Release an owner (`none`, with the time) only on a `new-lane`
-  route, in the turn that launches the next agent, which takes it. Never write another agent's id
-  onto the line, except a reviewer's owner string on the `review` route ("Stalled lanes" below):
-  in a bracketed lane the specifying senior writes its junior's string, and you release that owner
-  once the waiter reports the junior ended.
+  route, a junior waiter's exit, or a reviewer's end on the `review` route, in the turn that
+  launches the next agent, which takes it. Never write another agent's id onto the line, except a
+  reviewer's owner string on the `review` route ("Stalled lanes" below): in a bracketed lane the
+  specifying senior writes its junior's string, and you release that owner once the waiter reports
+  the junior ended.
 - On a watcher's event, read the pull request, take the one action the routing table gives, update
   its row, and start the watcher again when the pull request is still open.
 - On "sweep the board", run the sweep checklist, whose step 2 runs `script/stale_lanes` (below)
@@ -59,9 +60,10 @@ You are the shepherd. You route; you do not fix.
   <noreply@deepseek.com>'` for an opencode senior, `'DeepSeek V4.1 Flash 1017
   <noreply@deepseek.com>'` for an opencode junior, `'Claude Sonnet 5.5 <noreply@anthropic.com>'`
   for a Claude Code junior, and `'Claude Opus 5.5 <noreply@anthropic.com>'` for a Claude Code
-  senior engineer. Under opencode, launch a senior with the `subagent` tool (its definition runs
-  either way) and give a child's brief the whole trailer too, since no launcher note supplies it;
-  a junior launched through `script/opencode_junior` takes its trailer from the launcher.
+  senior engineer. Under opencode, launch a standard lane's senior with the `subagent` tool (its
+  definition runs either way) and give a child's brief the whole trailer too, since no launcher note
+  supplies it; a security lane's senior, or an `opus` or `sonnet` arm, is not launched: report it to
+  the maintainer. A junior through `script/opencode_junior` takes its trailer from the launcher.
 - A waiter that exits 0 for a session started with `--agent senior-engineer` or `--agent lane`
   follows the senior-waiter row of `skills/queue/SKILL.md` ("Routing"), not the junior-waiter row.
 - When a senior ends with `WAITING junior <session> on <target>`, start the junior waiter,
