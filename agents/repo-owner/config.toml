@@ -57,6 +57,12 @@ accepting_label = "intake-accepted"
 # agent's label event and a person's look the same, so no acceptance counts. The architect sets it
 # by a commit at the cut-over.
 acceptance_not_before = ""
+# Untrusted events are routed to this role; nothing starts it until nifeos/agent_workflow#170.
+untrusted_role = "intake"
+# Written on an item whose author is not trusted; it must differ from accepting_label.
+untrusted_label = "untrusted-intake"
+# At most this many untrusted_label writes in one run, across every repository, so a flood costs label writes and no session.
+label_writes_per_run = 30
 
 [models.routes]
 repo-owner = "openrouter/deepseek/deepseek-v4.1-flash-1214"
