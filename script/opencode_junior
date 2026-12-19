@@ -148,10 +148,13 @@ Both are the caller's environment, which the caller can edit, so the rule is the
 ancestry: the launcher reads the process table (`ps -A -ww -o pid= -o ppid= -o args=`) and walks the
 parent chain from its own process, and an ancestor whose arguments are `opencode_junior` (as the
 first word, or after a `python` interpreter and its options) then `start`, `continue` or `drain` is
-a launcher. A caller that unsets both variables (`env -u OPENCODE_JUNIOR_LAUNCHED -u
-OPENCODE_SESSION_ID`) is still refused. A table that cannot be read, that does not list the calling
-process, that lists a pid twice, or whose parent for the calling process is not the one the system
-gives, refuses too. Ancestry is not consulted when `OPENCODE_BIN` is exactly this checkout's
+a launcher. The launcher reads the table with `/bin/ps` (else `/usr/bin/ps`), never through `PATH`,
+and before it reads its arguments it re-runs itself under `python3 -I`, which ignores `PYTHONPATH`,
+the other `PYTHON` variables, a `sitecustomize` module and the user's site directory. A caller that
+unsets both variables (`env -u OPENCODE_JUNIOR_LAUNCHED -u OPENCODE_SESSION_ID`) is still refused. A
+table that cannot be read, that does not list the calling process, that lists a pid twice, or whose
+parent for the calling process is not the one the system gives, refuses too. Ancestry is not
+consulted when `OPENCODE_BIN` is exactly this checkout's
 `script/fixtures/opencode_junior/fake_opencode`, the self-test's stand-in, which runs no model, so
 the self-test passes inside a junior's own session.
 
@@ -282,8 +285,9 @@ refused while another run holds the session's lock (one of opencode's own mixed-
 them), a foreground continue of a malformed id refused, and detached runs against `fake_opencode`
 (done, stopped, a SIGTERM, a dead launcher continued, the nested `--detach` refusals, a nested
 `start` and `continue --detach` run with both variables unset by a session under a launcher and
-refused (on Linux also from an orphan), a continue from the wrong directory refused naming the row's
-directory, a continue with no row saying so, a
+refused (on Linux also from an orphan), a nested `start` with a forged `ps` first on `PATH` and one
+with a `sitecustomize` on `PYTHONPATH`, each refused, a continue from the wrong directory refused
+naming the row's directory, a continue with no row saying so, a
 `status` row carrying `dir=`, and the others), the orchestrator (the example policy and the defaults
 line, an unknown key and value, a full slot table and an owner overrun and the queued `start` line,
 the disk floor with a prune and one that does not free enough, the reserve and the credit shapes
@@ -337,8 +341,9 @@ starts, so a junior whose opencode fails to start, or whose detached launcher fa
 with no session behind it. The ledger is the machine's: a junior's senior is in it only when both
 run on the same machine. A read-only role holds no `shell`, so it cannot run a command to reach a
 source: its brief names the paths and URLs that `read`, `grep` and `webfetch` reach.
-The nested-start refusal governs this launcher only, and holds against the caller's environment, not
-against a caller set on leaving the launcher's descendants. A caller can run `opencode run` itself.
+The nested-start refusal governs this launcher only. It holds against the caller's environment
+variables, including `PATH` for `ps` and `PYTHONPATH`, but not against a caller set on leaving the
+launcher's descendants. A caller can run `opencode run` itself.
 On macOS, which has no subreaper, a command that double-forks (`(cmd &)`, `nohup`, `setsid`) leaves
 an orphan under `launchd`. On either system a command handed to a process outside the tree
 (`systemd-run --user`, `launchctl`, `at`, a `tmux` server already running) has no launcher above it,
@@ -347,7 +352,9 @@ no launcher above it. On Linux a new process namespace with its own `/proc` (`bw
 --proc /proc`, `unshare --pid --fork --mount-proc`) shows no launcher. With `OPENCODE_BIN` set to
 the stand-in, which skips ancestry, `FAKE_OPENCODE_RUN` runs any command under a launcher. A
 launcher installed under a path with whitespace in it is not recognised, because `ps` joins the
-arguments with spaces. No check this script makes holds against a caller that edits the script, its
+arguments with spaces. No check this script makes holds against a caller that chooses the
+interpreter (`PATH` picks the `python3` that the first line names, and a wrapper of the caller's can
+run code of its own before the script), nor against one that edits or copies the script, its
 stand-in or the ledger.
 """
 
@@ -373,15 +380,35 @@ import threading
 import time
 import traceback
 
+if __name__ == '__main__' and not sys.flags.isolated:
+    # Re-run under -I, so PYTHONPATH, PYTHONHOME, a sitecustomize module and the user's site
+    # directory cannot replace any code the guard runs.
+    try:
+        os.execv(sys.executable,
+                 [sys.executable, '-I', os.path.abspath(__file__), *sys.argv[1:]])
+    except (OSError, ValueError) as err:
+        sys.exit(f'opencode_junior: cannot re-run under python3 -I: {err}')
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG_DIR = os.path.join(ROOT, 'opencode')
 FIXTURES = os.path.join(ROOT, 'script', 'fixtures', 'opencode_junior')
 STAND_IN = os.path.join(FIXTURES, 'fake_opencode')
+PS_PATHS = ('/bin/ps', '/usr/bin/ps')
 LAUNCHER_COMMANDS = ('start', 'continue', 'drain')
 AGENT_ID_PATH = os.path.join(ROOT, 'script', 'agent_id')
 ORCHESTRATOR_PATH = os.path.join(ROOT, 'script', 'orchestrator.py')
 REPO_CONFIG_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'config.toml')
 REPO_CONFIG_LOADER = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'config.py')
+
+
+def ps_path():
+    """`/bin/ps`, else `/usr/bin/ps`: never found through the caller's `PATH`, which the caller can
+    point at a `ps` of its own."""
+    for path in PS_PATHS:
+        if os.path.exists(path):
+            return path
+    return PS_PATHS[0]
+
 # The workhorse model for the execution and support roles (nifeos/agent_workflow#42): DeepSeek
 # V4.1 Flash 1017, the cheaper snapshot, for the roles that spend most of the tokens. The name
 # FLASH is provisional: it was the workhorse while OPUS bracketed a senior lane.
@@ -1008,9 +1035,11 @@ def alive(pid):
 
 
 def process_table():
-    """`{pid: ppid}` for every process, from `ps -A -o pid= -o ppid=` (same on macOS and Linux)."""
+    """`{pid: ppid}` for every process, from `/bin/ps -A -o pid= -o ppid=` (same on macOS and
+    Linux)."""
     try:
-        r = subprocess.run(['ps', '-A', '-o', 'pid=', '-o', 'ppid='], stdin=subprocess.DEVNULL,
+        r = subprocess.run([ps_path(), '-A', '-o', 'pid=', '-o', 'ppid='],
+                           stdin=subprocess.DEVNULL,
                            capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return {}
@@ -1023,15 +1052,15 @@ def process_table():
 
 
 def process_arguments(text=None):
-    """`{pid: (ppid, words)}` for every process, from `text`, else from `ps -A -ww -o pid= -o
+    """`{pid: (ppid, words)}` for every process, from `text`, else from `/bin/ps -A -ww -o pid= -o
     ppid= -o args=` (same on macOS and Linux); `words` is the process's arguments split on
     whitespace. Empty when `ps` fails or a pid appears twice: an argument holding a newline could
     forge a row, and an empty table refuses."""
     if text is None:
         try:
-            r = subprocess.run(['ps', '-A', '-ww', '-o', 'pid=', '-o', 'ppid=', '-o', 'args='],
-                               stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                               timeout=30)
+            r = subprocess.run([ps_path(), '-A', '-ww', '-o', 'pid=', '-o', 'ppid=', '-o',
+                                'args='], stdin=subprocess.DEVNULL, capture_output=True,
+                               text=True, timeout=30)
         except (OSError, subprocess.SubprocessError):
             return {}
         text = r.stdout
@@ -2540,6 +2569,54 @@ def selftest_detach(expect):
                     expect('nest 3 an orphaned start under a launcher on Linux is refused',
                            (r.returncode, first(orphan['c']), first(orphan['e'])),
                            (0, '1', refused_start))
+
+                fakebin = os.path.join(tmp, 'fakebin')
+                os.makedirs(fakebin, exist_ok=True)
+                with open(os.path.join(fakebin, 'ps'), 'w') as f:
+                    f.write('''#!/bin/sh
+p=$PPID
+pp=$(/bin/ps -o ppid= -p "$p" | tr -d ' ')
+echo "    1     0 /sbin/init"
+echo "$pp     1 sh"
+echo "$p $pp python3 x"
+''')
+                os.chmod(os.path.join(fakebin, 'ps'), 0o755)
+                pythonpath = os.path.join(tmp, 'pythonpath')
+                os.makedirs(pythonpath, exist_ok=True)
+                with open(os.path.join(pythonpath, 'sitecustomize.py'), 'w') as f:
+                    f.write('''import os
+import subprocess
+real = subprocess.run
+def run(args, *rest, **options):
+    if args and os.path.basename(str(args[0])) == 'ps':
+        out = (f'    1     0 /sbin/init\\n{os.getppid()}     1 sh\\n'
+               f'{os.getpid()} {os.getppid()} python3 x\\n')
+        return subprocess.CompletedProcess(args, 0, out, '')
+    return real(args, *rest, **options)
+subprocess.run = run
+''')
+                forge = {name: os.path.join(tmp, f'forge.{name}')
+                         for name in ('c4', 'e4', 'c5', 'e5', 'done')}
+                forged_ps = (f'env -u OPENCODE_JUNIOR_LAUNCHED -u OPENCODE_SESSION_ID '
+                             f'PATH={q(fakebin)}:$PATH '
+                             f'OPENCODE_BIN={q(os.path.join(tmp, "absent", "opencode"))} '
+                             f'{q(script)} start {q(tmp)} {q(brief)} --session ses_{"f" * 26}')
+                sitecustomize = (f'env -u OPENCODE_JUNIOR_LAUNCHED -u OPENCODE_SESSION_ID '
+                                 f'PYTHONPATH={q(pythonpath)} '
+                                 f'OPENCODE_BIN={q(os.path.join(tmp, "absent", "opencode"))} '
+                                 f'{q(script)} start {q(tmp)} {q(brief)} --session '
+                                 f'ses_{"f" * 26}')
+                command = (f'{forged_ps} 2> {q(forge["e4"])}; echo $? > {q(forge["c4"])}; '
+                           f'{sitecustomize} 2> {q(forge["e5"])}; echo $? > {q(forge["c5"])}; '
+                           f'touch {q(forge["done"])}')
+                r = run('start', tmp, brief, '--parent', 'none',
+                        FAKE_OPENCODE_SAY='Outcome: done', FAKE_OPENCODE_RUN=command,
+                        FAKE_OPENCODE_RUN_DONE=forge['done'])
+                expect('nest 4 a start with a forged ps first on PATH is refused',
+                       (r.returncode, first(forge['c4']), first(forge['e4'])),
+                       (0, '1', refused_start))
+                expect('nest 5 a start with a sitecustomize on PYTHONPATH is refused',
+                       (first(forge['c5']), first(forge['e5'])), ('1', refused_start))
             finally:
                 for session in (S, T, U):
                     state = read_state(session_path(session, '.json'))
@@ -4220,6 +4297,7 @@ def selftest_cases():
            [True, True, True, False, False, False, False, False])
     expect('ancestry reads this process',
            '--selftest' in process_arguments().get(os.getpid(), (0, []))[1], True)
+    expect('the launcher runs isolated', sys.flags.isolated, 1)
     expect('inside by ancestry with neither variable', inside_lane_session({}, ancestors, 50),
            True)
     expect('inside: the stand-in skips ancestry',
