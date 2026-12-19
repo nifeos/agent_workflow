@@ -124,5 +124,10 @@
     "script": "script/trial_log",
     "owner": "senior-engineer",
     "description": "Append and update rows in the maintainers' private trial log under one lock."
+  },
+  "visible_text": {
+    "script": "script/visible_text",
+    "owner": "repo-owner",
+    "description": "Reduce issue, pull request and comment text to what a person sees on GitHub."
   }
 }
