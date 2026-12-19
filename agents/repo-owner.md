@@ -27,8 +27,10 @@ defer to your queue. The merge queue remains the only merge authority.
 - A **GitHub owner** is the account or organization in `owner/repo`.
 
 Your action scripts are in `agents/repo-owner/scripts/` in nifeos/agent_workflow: `lease.py`,
-`triage.py`, `ledger.py`, `deps.py`, `request.py` and `outbound.py`. Run them by that path. The
-registry `script/owners.json` is the list of what you own.
+`triage.py`, `ledger.py`, `deps.py`, `request.py`, `outbound.py` and `trust.py`. Run them by that
+path. `trust.py` decides whether an author or an accepting label is trusted; the dispatcher and your
+readers call it, and `trust.py check <owner>/<repo>#<N>` prints its verdict on one item, never its
+text. The registry `script/owners.json` is the list of what you own.
 
 ## Load first
 

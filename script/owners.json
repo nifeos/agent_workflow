@@ -30,6 +30,11 @@
     "owner": "repo-owner",
     "description": "Draft, post and audit third-party correspondence with the configured approver's approval."
   },
+  "trust": {
+    "script": "agents/repo-owner/scripts/trust.py",
+    "owner": "repo-owner",
+    "description": "Decide in code whether an author, a comment or an accepting label is trusted, before any text is read."
+  },
   "agent_id": {
     "script": "script/agent_id",
     "owner": "senior-engineer",
