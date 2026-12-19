@@ -337,8 +337,9 @@ def load(env=None):
         ('[outbox] pending_label', values['outbox']['pending_label']),
         ('[outbox] sent_label', values['outbox']['sent_label']),
     ]
+    untrusted = values['trust']['untrusted_label'].strip().casefold()
     for name, label in clashes:
-        if values['trust']['untrusted_label'] == label:
+        if untrusted == label.strip().casefold():
             raise Failure(f'{path}: untrusted_label in [trust] must differ from {name}')
     ignore = list(values['labels']['ignore'])
     for name in (values['lease']['label'], values['outbox']['pending_label'],

@@ -365,6 +365,8 @@ def partition(repository, items, comments, trust, accepted_of):
     """
     if not isinstance(repository, str) or not REPOSITORY.fullmatch(repository):
         raise Failure(f'{repository!r}: not a repository')
+    items = list(items)
+    comments = list(comments)
     if not all(_item_shape(found) for found in items):
         raise Failure(f'{repository}: an item is malformed')
     numbers = set()
@@ -476,8 +478,11 @@ def mark_untrusted(targets, settings, run=gh):
     the rest.
     """
     targets = list(targets)
-    for repository, number in targets:
-        if not (isinstance(repository, str) and REPOSITORY.fullmatch(repository)
+    for target in targets:
+        repository = target[0] if isinstance(target, tuple) and len(target) > 0 else None
+        number = target[1] if isinstance(target, tuple) and len(target) > 1 else None
+        if not (isinstance(target, tuple) and len(target) == 2
+                and isinstance(repository, str) and REPOSITORY.fullmatch(repository)
                 and isinstance(number, int) and not isinstance(number, bool) and number >= 1):
             raise Failure('a label target is malformed')
     cap = settings['trust']['label_writes_per_run']
@@ -486,9 +491,10 @@ def mark_untrusted(targets, settings, run=gh):
     distinct = []
     seen = set()
     for target in targets:
-        if target not in seen:
-            seen.add(target)
-            distinct.append(target)
+        pair = (target[0], target[1])
+        if pair not in seen:
+            seen.add(pair)
+            distinct.append(pair)
     label = settings['trust']['untrusted_label']
     written = []
     failed = []
@@ -570,9 +576,25 @@ def _partition(items, comments=(), verdict=Verdict(True, ACCEPTED)):
         return verdict
 
     try:
-        return partition('o/r', items, comments, _trust(), accepted_of)
+        found = partition('o/r', items, comments, _trust(), accepted_of)
     except Failure as err:
         return str(err)
+    return (found.wake, found.comments, found.routed, found.needs_label, found.held)
+
+
+def _routed(records, settings):
+    try:
+        return route_untrusted(records, settings)
+    except Failure as err:
+        return str(err)
+
+
+def _marked(targets, settings, run):
+    try:
+        marked = mark_untrusted(targets, settings, run=run)
+    except Failure as err:
+        return str(err)
+    return (marked.written, marked.failed, marked.deferred)
 
 
 @contextlib.contextmanager
@@ -685,15 +707,25 @@ def selftest():
         add('labels must differ', 'must differ from [trust] accepting_label' in accept_error,
             True)
 
-        clash_path = write('clash.toml', '[trust]\nuntrusted_label = "triaged"\n')
-        clash_error = error_of(
-            lambda: config.load(env={'REPO_OWNER_CONFIG': clash_path})) or ''
+        clash_errors = []
+        for index, text in enumerate(('triaged', 'Triaged', 'triaged ')):
+            clash_path = write(f'clash{index}.toml',
+                               '[trust]\nuntrusted_label = "' + text + '"\n')
+            clash_errors.append(error_of(
+                lambda clash_path=clash_path: config.load(
+                    env={'REPO_OWNER_CONFIG': clash_path})) or '')
+        accept_clash_path = write('accept-space.toml',
+                                  '[trust]\nuntrusted_label = " Intake-Accepted"\n')
+        accept_clash_error = error_of(
+            lambda: config.load(env={'REPO_OWNER_CONFIG': accept_clash_path})) or ''
         hold_path = write('hold.toml', '[trust]\nuntrusted_label = "blocked"\n')
         hold_label = config.load(
             env={'REPO_OWNER_CONFIG': hold_path})['trust']['untrusted_label']
         add('untrusted label clash refused',
-            ('must differ from [labels] ready' in clash_error, hold_label),
-            (True, 'blocked'))
+            (all('must differ from [labels] ready' in err for err in clash_errors),
+             'must differ from [trust] accepting_label' in accept_clash_error,
+             hold_label),
+            (True, True, 'blocked'))
 
         type_path = write('role-type.toml', '[trust]\nuntrusted_role = 5\n')
         type_error = error_of(
@@ -999,36 +1031,30 @@ def selftest():
     add('check refuses a bad reference', (short_rc, bad_ref_rc, len(calls)), (2, 2, 0))
 
     result = _partition([_outside(author='calef')])
-    add('trusted author wakes unasked',
-        (result.wake, result.routed, list(asked)), ((7,), (), []))
+    add('trusted author wakes unasked', (result, list(asked)),
+        (((7,), (), (), (), ()), []))
     result = _partition([_outside(labels=[])])
-    add('outside issue routed and labelled',
-        (result.wake, result.routed, result.needs_label, list(asked)),
-        ((), ({'repository': 'o/r', 'number': 7, 'kind': 'issue'},), (7,), []))
+    add('outside issue routed and labelled', (result, list(asked)),
+        (((), (), ({'repository': 'o/r', 'number': 7, 'kind': 'issue'},), (7,), ()),
+         []))
     result = _partition([_outside(labels=['untrusted-intake'])])
-    add('already labelled not relabelled',
-        (result.wake, result.routed, result.needs_label),
-        ((), ({'repository': 'o/r', 'number': 7, 'kind': 'issue'},), ()))
+    add('already labelled not relabelled', result,
+        ((), (), ({'repository': 'o/r', 'number': 7, 'kind': 'issue'},), (), ()))
     accepted_item = _outside()
     result = _partition([accepted_item])
-    add('accepted issue wakes',
-        (result.wake, result.routed, list(asked)), ((7,), (), [accepted_item]))
+    add('accepted issue wakes', (result, list(asked)),
+        (((7,), (), (), (), ()), [accepted_item]))
     result = _partition([_outside()], verdict=Verdict(False, EDITED))
-    add('refused acceptance routes',
-        (result.wake, result.routed, result.needs_label),
-        ((), ({'repository': 'o/r', 'number': 7, 'kind': 'issue'},), (7,)))
+    add('refused acceptance routes', result,
+        ((), (), ({'repository': 'o/r', 'number': 7, 'kind': 'issue'},), (7,), ()))
     result = _partition([_outside(pull_request=True)])
-    add('outside pull request not asked',
-        (result.wake, result.routed, list(asked)),
-        ((), ({'repository': 'o/r', 'number': 7, 'kind': 'pull_request'},), []))
-    failed_hold = _partition([_outside(), _outside(number=8, author='calef')],
-                             verdict=Failure('read failed'))
-    add('failed acceptance holds one item',
-        (getattr(failed_hold, 'held', failed_hold),
-         getattr(failed_hold, 'wake', failed_hold),
-         getattr(failed_hold, 'routed', failed_hold),
-         getattr(failed_hold, 'needs_label', failed_hold)),
-        ((7,), (8,), (), ()))
+    add('outside pull request not asked', (result, list(asked)),
+        (((), (), ({'repository': 'o/r', 'number': 7, 'kind': 'pull_request'},), (7,), ()),
+         []))
+    result = _partition([_outside(), _outside(number=8, author='calef')],
+                        verdict=Failure('read failed'))
+    add('failed acceptance holds one item', result,
+        ((8,), (), (), (), (7,)))
     no_verdict = _partition([_outside()], verdict=True)
     add('no verdict refused',
         (isinstance(no_verdict, str), 'returned no verdict' in str(no_verdict)),
@@ -1036,19 +1062,18 @@ def selftest():
     result = _partition([_outside(author='calef')],
                         [_comment(author='architect'),
                          _comment(comment_id=101, author='github-actions[bot]')])
-    add('trusted comment kept',
-        (result.comments, result.routed), ((100, 101), ()))
+    add('trusted comment kept', result,
+        ((7,), (100, 101), (), (), ()))
     result = _partition([_outside(author='calef')],
                         [_comment(comment_id=100), _comment(comment_id=102)])
-    add('untrusted comment routed',
-        (result.wake, result.comments, result.routed, result.needs_label),
-        ((7,), (), ({'repository': 'o/r', 'number': 7, 'kind': 'comment'},), ()))
+    add('untrusted comment routed', result,
+        ((7,), (), ({'repository': 'o/r', 'number': 7, 'kind': 'comment'},), (), ()))
     result = _partition([_outside(labels=[])],
                         [_comment(author='calef'),
                          _comment(comment_id=101, author='stranger')])
-    add('comment on routed item adds nothing',
-        (result.comments, result.routed),
-        ((), ({'repository': 'o/r', 'number': 7, 'kind': 'issue'},)))
+    add('comment on routed item adds nothing', result,
+        ((), (), ({'repository': 'o/r', 'number': 7, 'kind': 'issue'},), (7,), ()))
+
     labelled = _outside()
     bad_results = []
     bad_asked = []
@@ -1082,15 +1107,17 @@ def selftest():
          all(not left for left in bad_asked),
          repo_error != '', not direct_asked),
         (True, True, True, True))
+
     route_stdout = io.StringIO()
     with contextlib.redirect_stdout(route_stdout):
-        routed_text = route_untrusted(
+        routed_text = _routed(
             [{'repository': 'o/r', 'number': 7, 'kind': 'issue', 'title': 'T',
               'body': 'B', 'role': 'owner'}], settings)
     add('route passes no text',
         (routed_text, route_stdout.getvalue()),
         ([{'repository': 'o/r', 'number': 7, 'kind': 'issue', 'role': 'intake'}],
          'untrusted o/r#7 issue to intake\n'))
+
     good_record = {'repository': 'o/r', 'number': 7, 'kind': 'issue'}
     bad_role_settings = {'trust': dict(settings['trust'], untrusted_role='Intake')}
     bad_routes = (
@@ -1108,16 +1135,18 @@ def selftest():
                 route_untrusted(bad_records, bad_settings))
         silent.append((bad_route_error is not None, batch_stdout.getvalue() == ''))
     add('bad route refused silently', silent, [(True, True)] * 4)
+
     result = _partition([_outside(number=7, labels=[]),
                          _outside(number=8, author='calef')],
                         [_comment(number=8, author='stranger')])
     with _no_start(), contextlib.redirect_stdout(io.StringIO()):
-        seam = route_untrusted(result.routed, settings)
+        seam = _routed(result[2], settings)
     add('untrusted events reach the seam, no owner',
-        (seam, result.wake),
+        (seam, result[0]),
         ([{'repository': 'o/r', 'number': 7, 'kind': 'issue', 'role': 'intake'},
           {'repository': 'o/r', 'number': 8, 'kind': 'comment', 'role': 'intake'}],
          (8,)))
+
     flood_items = []
     flood_comments = []
     for number in range(1, 501):
@@ -1133,12 +1162,13 @@ def selftest():
     with _no_start():
         flood = _partition(flood_items, flood_comments)
         flood_targets = [(record['repository'], record['number'])
-                         for record in flood.routed]
-        marked = mark_untrusted(flood_targets, settings, run=fake_flood_write)
+                         for record in flood[2]]
+        marked = _marked(flood_targets, settings, fake_flood_write)
     add('flood starts nothing',
-        (flood.wake, list(asked), len(flood.routed), len(flood.needs_label),
-         len(flood_writes), marked.written, marked.deferred),
-        ((), [], 500, 500, 30, tuple(flood_targets[:30]), 470))
+        (flood[0], list(asked), len(flood[2]), len(flood[3]),
+         len(flood_writes), marked),
+        ((), [], 500, 500, 30, (tuple(flood_targets[:30]), (), 470)))
+
     cross_targets = ([('o/a', number) for number in range(1, 21)]
                      + [('o/b', number) for number in range(1, 21)])
     cross_writes = []
@@ -1147,21 +1177,23 @@ def selftest():
         cross_writes.append(args)
         return ''
 
-    cross_marked = mark_untrusted(cross_targets, settings, run=fake_cross_write)
+    cross_marked = _marked(cross_targets, settings, fake_cross_write)
     add('cap spans repositories',
-        (cross_marked.written, cross_marked.deferred, len(cross_writes)),
-        (tuple(cross_targets[:30]), 10, 30))
+        (len(cross_writes), cross_marked),
+        (30, (tuple(cross_targets[:30]), (), 10)))
+
     pinned_writes = []
 
     def fake_pinned_write(*args):
         pinned_writes.append(args)
         return ''
 
-    mark_untrusted([('o/r', 7)], settings, run=fake_pinned_write)
+    _marked([('o/r', 7)], settings, fake_pinned_write)
     add('label write call pinned',
         pinned_writes,
         [('api', '--method', 'POST', 'repos/o/r/issues/7/labels', '-f',
           'labels[]=untrusted-intake')])
+
     failed_writes = []
 
     def fake_failing_write(*args):
@@ -1171,31 +1203,35 @@ def selftest():
         return ''
 
     two_settings = {'trust': dict(settings['trust'], label_writes_per_run=2)}
-    failed_marked = mark_untrusted(
-        [('o/r', 1), ('o/r', 2), ('o/r', 3)], two_settings, run=fake_failing_write)
+    failed_marked = _marked(
+        [('o/r', 1), ('o/r', 2), ('o/r', 3)], two_settings, fake_failing_write)
     add('failed write counted',
-        (failed_marked.written, failed_marked.failed, failed_marked.deferred,
-         len(failed_writes)),
-        ((('o/r', 1),), (('o/r', 2),), 1, 2))
+        (len(failed_writes), failed_marked),
+        (2, ((('o/r', 1),), (('o/r', 2),), 1)))
+
     repeat_writes = []
 
     def fake_repeat_write(*args):
         repeat_writes.append(args)
         return ''
 
-    repeated = mark_untrusted([('o/r', 7)] * 3, settings, run=fake_repeat_write)
+    repeated = _marked([('o/r', 7)] * 3, settings, fake_repeat_write)
     add('repeated target written once',
-        (len(repeat_writes), repeated.written, repeated.deferred),
-        (1, (('o/r', 7),), 0))
+        (len(repeat_writes), repeated), (1, ((('o/r', 7),), (), 0)))
+
     target_writes = []
 
     def fake_target_write(*args):
         target_writes.append(args)
         return ''
 
-    target_error = error_of(
-        lambda: mark_untrusted([('o/r', 7), ('o/r', 0)], settings,
-                               run=fake_target_write)) or ''
+    bad_targets = ([('o/r', 7), ('o/r', 0)], [7], [('o/r', 7, 'x')],
+                   [['o/r', 7]], [{'o/r': 1, 7: 2}])
+    target_errors = []
+    for targets in bad_targets:
+        target_errors.append(error_of(
+            lambda targets=targets: mark_untrusted(
+                targets, settings, run=fake_target_write)) or '')
     cap_errors = []
     for cap in (0, -1, True):
         cap_settings = {'trust': dict(settings['trust'], label_writes_per_run=cap)}
@@ -1203,12 +1239,36 @@ def selftest():
             lambda cap_settings=cap_settings: mark_untrusted(
                 [('o/r', 7)], cap_settings, run=fake_target_write)) or '')
     add('bad target refused before writing',
-        (target_error != '', [err != '' for err in cap_errors], len(target_writes)),
+        (target_errors == ['a label target is malformed'] * 5,
+         [err != '' for err in cap_errors], len(target_writes)),
         (True, [True, True, True], 0))
 
     result = _partition([_outside(labels=['intake-accepted', 'untrusted-intake'])])
-    add('accepted issue keeps its label',
-        (result.wake, result.needs_label, result.routed), ((7,), (), ()))
+    add('accepted issue keeps its label', result, ((7,), (), (), (), ()))
+
+    result = _partition([_outside(author='renovate[bot]', author_type='Bot', labels=[])])
+    add('untrusted bot routed', result,
+        ((), (), ({'repository': 'o/r', 'number': 7, 'kind': 'issue'},), (7,), ()))
+
+    result = _partition([_outside(author='calef')], [_comment(author=None)])
+    add('authorless comment routed', result,
+        ((7,), (), ({'repository': 'o/r', 'number': 7, 'kind': 'comment'},), (), ()))
+
+    result = _partition([_outside(), _outside(number=8, author='calef')],
+                        [_comment(number=7, comment_id=100, author='calef'),
+                         _comment(number=7, comment_id=101, author='stranger')],
+                        verdict=Failure('read failed'))
+    add("held item's comments add nothing", result,
+        ((8,), (), (), (), (7,)))
+
+    result = _partition(
+        (x for x in [_outside(labels=[]), _outside(number=8, author='calef')]),
+        (c for c in [_comment(number=8, comment_id=100, author='stranger'),
+                     _comment(number=8, comment_id=101, author='calef')]))
+    add('generators read once', result,
+        ((8,), (101,), ({'repository': 'o/r', 'number': 7, 'kind': 'issue'},
+                        {'repository': 'o/r', 'number': 8, 'kind': 'comment'}),
+         (7,), ()))
 
     bad = 0
     for label, got, want in cases:
