@@ -5,7 +5,8 @@
     script/opencode_junior start <worktree> <brief-file> (--parent <uuid|none> | --session ID)
                                  [--agent ROLE] [--model PROVIDER/MODEL] [--title TITLE]
                                  [--timeout SECONDS]
-                                 [--detach (--pull-request OWNER/REPO#N | --repository OWNER/REPO)] [--rank N]
+                                 [--detach (--pull-request OWNER/REPO#N | --repository OWNER/REPO)]
+                                 [--rank N]
     script/opencode_junior continue <worktree> <session> <message-file> [--model PROVIDER/MODEL]
                                  [--timeout SECONDS] [--detach]
     script/opencode_junior wait <session> [--timeout SECONDS]
@@ -135,9 +136,10 @@ at the detached `start`), the run count, the status, the launcher's pid, the tim
 summary text. Beside it, the launcher holds an exclusive `flock` on `<session>.lock` for its whole
 life, as FreeBSD's `pidfile(3)` does, and writes its own output to `<session>.launcher`. A lock that
 can be taken means the launcher is gone, whatever became of its pid. `start --detach` needs
-`--pull-request <owner>/<repo>#<N>` or `--repository <owner>/<repo>`. `continue --detach` needs a session
-that a detached `start` made and whose launcher is gone; a `--model` it is given is recorded, and
-without one it keeps the session's model. A session the launcher started cannot start another, nor
+`--pull-request <owner>/<repo>#<N>` or `--repository <owner>/<repo>`. `continue --detach` needs a
+session that a detached `start` made and whose launcher is gone; a `--model` it is given is
+recorded, and without one it keeps the session's model. A session the launcher started cannot start
+another, nor
 run or detach one: `start`, `continue`, `drain` and `--detach` are refused in any process that
 belongs to it, because the child would die with the tool call that ran it, and a detached launcher
 with that call's process namespace; launch the child from the session that started this one. Any one
@@ -172,14 +174,14 @@ foreground run prints the same summary as before. `drain` starts the queued requ
 order names (`next_index` in `script/orchestrator.py`) in the same way and prints
 `orchestrator: queue empty` or `orchestrator: queued <position> (<reason>)` when there is nothing to
 start. Under `earliest-deadline-first` a request's deadline is the time it was queued plus its rank
-times the policy's `minutes_per_rank` (default 60). `status` prints the slots used, every row with its session's start directory as
-`dir=<path>`, the queue, the policy source and the budget, reading the state under the lock without
-reclaiming or writing it. An admitted row records that directory in `dir`; a row without one reads
-its session's state file, else opencode's export, else `unknown`. `continue` takes no slot. The
-disk floor runs the policy's `prune_command` once before refusing and prints the dry run's
-held list (every whitespace-bounded `--remove` deleted, never an added `--force`) when that does
-not free enough; the credit fallback sums the launcher's own session state `cost` lines. The
-example policy is `orchestrator.example.toml`.
+times the policy's `minutes_per_rank` (default 60). `status` prints the slots used, every row with
+its session's start directory as `dir=<path>`, the queue, the policy source and the budget, reading
+the state under the lock without reclaiming or writing it. An admitted row records that directory
+in `dir`; a row without one reads its session's state file, else opencode's export, else
+`unknown`. `continue` takes no slot. The disk floor runs the policy's `prune_command` once before
+refusing and prints the dry run's held list (every whitespace-bounded `--remove` deleted, never an
+added `--force`) when that does not free enough; the credit fallback sums the launcher's own
+session state `cost` lines. The example policy is `orchestrator.example.toml`.
 
 `start --agent repo-owner --repository <owner>/<repo>` starts a repository's owner seat. Its
 admission owner is `repo-owner:<owner>/<repo>` instead of the launcher's owner string, and its
@@ -203,14 +205,15 @@ or `--timeout` seconds pass (default 86400; `0` reads once). When the junior has
 the return brief and exits 0. The brief's first line is
 `junior <session> <outcome> <owner>/<repo>#<N>`. A junior's outcome is `done` when the first line
 of the junior's last message is `Outcome: done` and opencode exited 0, `stopped` when it is
-`Outcome: stopped`, and `failed` otherwise. A seat's is `repo-owner <session> <outcome> <owner>/<repo>`,
-and its outcome is `succeeded` when opencode exited 0 and `failed` otherwise. A state that reads running
-while its lock is free counts as `failed`, with `exit launcher gone`. After the first line the brief
+`Outcome: stopped`, and `failed` otherwise. A seat's is
+`repo-owner <session> <outcome> <owner>/<repo>`, and its outcome is `succeeded` when opencode
+exited 0 and `failed` otherwise. A state that reads running while its lock is free counts as
+`failed`, with `exit launcher gone`. After the first line the brief
 gives the pull request's URL, the worktree, the branch, the junior's session, owner, model, run and
 exit, the commits `<base>..<head>`, the launcher's summary lines, the junior's last message, and one
 line saying what the senior it wakes does. At the timeout it prints
-`junior <session> running <owner>/<repo>#<N>`, or `repo-owner <session> running <owner>/<repo>` for a
-seat, and exits 2. `wait` changes nothing.
+`junior <session> running <owner>/<repo>#<N>`, or
+`repo-owner <session> running <owner>/<repo>` for a seat, and exits 2. `wait` changes nothing.
 
 `agent` writes `opencode/agents/<role>.md` for every role in `ROLES`: the source's
 `description`, opencode's frontmatter (mode, model, an ordered permissions list whose first rule
@@ -464,8 +467,8 @@ PULL_REQUEST_FORM = r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([1-9][0-9]*)'
 REPOSITORY_FORM = r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)'
 SEAT_ROLE = 'repo-owner'
 SEAT_OWNER = 'repo-owner:{repository}'
-SEAT_INSTRUCTION = ('A repo-owner seat for {repository} ended. No senior returns to it; its report is '
-                    'the last message above.')
+SEAT_INSTRUCTION = ('A repo-owner seat for {repository} ended. No senior returns to it; its '
+                    'report is the last message above.')
 
 # Every role this repository runs under opencode, and the parts of its generated definition that
 # differ. `mode` is opencode's: `primary` is a session that `opencode run --agent <name>` starts,
@@ -3192,7 +3195,7 @@ def selftest_orchestrator(expect):
                 orchestrator.save_state(state_path, {
                     'rows': [], 'queue': entries, 'last_prune': None})
                 started = []
-                while True:
+                for _ in range(len(entries) + 1):
                     result = orchestrator.drain(pol(slots=10, per_owner=10, order=order),
                                                 state_path, lambda: 'ses_made',
                                                 measure=lambda p: 1000.0)
