@@ -48,8 +48,10 @@ replaces a symbolic link at the name and never its target. `forget` removes one 
 configuration, key or request. `revoke` asks GitHub to revoke a token and then removes its file.
 
 ERRORS. `ConfigError` is a usage or configuration fault: `script/installation_token` exits 2.
-`MintError` is a refusal or a wider grant: it exits 1. A message names the HTTP status and
-GitHub's message when there is one, and never a token, a JWT or key material.
+`CacheError`, a `ConfigError`, is a cache file that cannot be removed; it carries `status`,
+GitHub's answer to a revocation that came first. `MintError` is a refusal or a wider grant: it
+exits 1. A message names the HTTP status and GitHub's message when there is one, and never a token,
+a JWT or key material.
 
 BUGS. Until part 3's sandbox, the broker is a guard against accident, not a boundary: a session
 running as the same user can read the key file and mint any row. The checks on the key file keep
@@ -114,6 +116,15 @@ class ConfigError(Exception):
 
 class MintError(Exception):
     """GitHub refused, or granted something other than asked: the caller exits 1."""
+
+
+class CacheError(ConfigError):
+    """A cache file that cannot be removed. `status` is GitHub's answer to the revocation
+    that came first, or `None` when there was none."""
+
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
 
 
 @dataclass(frozen=True)
@@ -584,10 +595,13 @@ def forget(role_name, repository, workflows=False, roles=None):
     fd = _open_cache_directory(create=False)
     if fd is None:
         return
+    name = cache_file_name(role.app, role_name, repository, workflows)
     try:
-        os.unlink(cache_file_name(role.app, role_name, repository, workflows), dir_fd=fd)
+        os.unlink(name, dir_fd=fd)
     except FileNotFoundError:
         pass
+    except OSError as error:
+        raise CacheError(f"{name}: the cache file cannot be removed: {error.strerror}") from None
     finally:
         os.close(fd)
 

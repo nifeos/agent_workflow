@@ -1173,6 +1173,23 @@ class _Selftest:
             installation_tokens.forget("lane", "nifeos/example", workflows=True)
         except Exception:  # noqa: BLE001 - the step says it must not raise
             return "forget on an absent file raised"
+        code, out, err = self.run_main(argv)
+        if code != 0:
+            return f"step 10: token exits {code}: {err.strip()}"
+        path = os.path.join(installation_tokens.cache_directory(), self.cache_files()[0])
+        os.unlink(path)
+        os.mkdir(path, 0o700)
+        try:
+            try:
+                installation_tokens.forget("lane", "nifeos/example")
+            except installation_tokens.CacheError:
+                pass
+            except Exception as error:  # noqa: BLE001 - the step judges the type
+                return f"forget on a directory raised {type(error).__name__}, want CacheError"
+            else:
+                return "forget on a directory raised nothing"
+        finally:
+            os.rmdir(path)
         return None
 
     def check_revoke(self):
