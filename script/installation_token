@@ -28,7 +28,9 @@ problem. No network.
 `git-credential` speaks git's credential-helper protocol (gitcredentials(7)) for one role on one
 repository. For `get` on `https://github.com/<owner>/<name>` (with or without `.git`, in any case),
 it prints `username=x-access-token`, the role's token as `password`, and `password_expiry_utc`. It
-prints nothing for any other protocol, host or path, or for input that is malformed. A declined
+prints nothing for any other protocol, host or path, or for input that is malformed. A host or path
+that is not ASCII is declined before any comparison, since case folding would map some of them
+onto an ASCII name. A declined
 `get` leaves git to its next helper or its own prompt, which the launcher closes with
 `GIT_TERMINAL_PROMPT=0`. When minting fails, or the helper's own arguments are wrong on a `get`, it
 prints `quit=1`, so git stops. `erase` drops the cached token; `store` and any other operation do
@@ -172,10 +174,14 @@ def _read_credential(stream):
 
 def _matches(fields, repository):
     """Whether the credential input names `repository` over HTTPS on github.com."""
+    host = fields.get("host", "")
+    path = fields.get("path", "")
+    if not (host.isascii() and path.isascii()):
+        return False
     repository = repository.lower()
     return (fields.get("protocol") == "https"
-            and fields.get("host", "").lower() == "github.com"
-            and fields.get("path", "").lower() in (repository, repository + ".git"))
+            and host.lower() == "github.com"
+            and path.lower() in (repository, repository + ".git"))
 
 
 def _git_credential(rest, api, stdin):
@@ -1417,6 +1423,15 @@ class _Selftest:
                 else:
                     os.environ[key] = value
 
+    def answer_lines(self):
+        """The three lines a `get` answers with, from the cache the mint wrote."""
+        with open(os.path.join(installation_tokens.cache_directory(),
+                               self.cache_files()[0]), encoding="utf-8") as handle:
+            expiry = json.load(handle)["expires_at"]
+        return ["username=x-access-token",
+                f"password={self.stub.minted[-1]}",
+                f"password_expiry_utc={expiry}"]
+
     def check_credential_helper(self):
         base = ["git-credential", "--role", "lane", "--repository", "nifeos/example"]
         lines = ["capability[]=authtype",
@@ -1440,17 +1455,10 @@ class _Selftest:
 
         good = input_with()
         code, out, _ = self.run_main(base + ["get"], stdin=good)
-        answered = out.splitlines()
         if code != 0 or not self.stub.minted or len(self.cache_files()) != 1:
-            return f"get answered {answered!r}"
-        with open(os.path.join(installation_tokens.cache_directory(),
-                               self.cache_files()[0]), encoding="utf-8") as handle:
-            expiry = json.load(handle)["expires_at"]
-        wanted = ["username=x-access-token",
-                  f"password={self.stub.minted[-1]}",
-                  f"password_expiry_utc={expiry}"]
-        if answered != wanted:
-            return f"get answered {answered!r}"
+            return "get did not answer in full"
+        if out.splitlines() != self.answer_lines():
+            return "get did not answer in full"
 
         declined = [
             ("path=nifeos/other", input_with(replace={"path": "nifeos/other"})),
@@ -1460,6 +1468,8 @@ class _Selftest:
             ("host=github.com:443", input_with(replace={"host": "github.com:443"})),
             ("a line with no =", input_with(insert=["garbage"])),
             ("two path lines", input_with(insert=["path=nifeos/example"])),
+            ("two host lines", input_with(insert=["host=github.com"])),
+            ("two protocol lines", input_with(insert=["protocol=https"])),
             ("an undecodable path", input_with(replace={"path": "nifeos/\udcff"})),
         ]
         for label, text in declined:
@@ -1468,17 +1478,26 @@ class _Selftest:
             if code != 0 or out or self.stub.count() != before or self.cache_files():
                 return f"get with {label} answered"
 
+        book = ["git-credential", "--role", "lane", "--repository", "nifeos/book"]
+        before = self.stub.count()
+        code, out, _ = self.run_main(book + ["get"],
+                                     stdin=input_with(replace={"path": "nifeos/boo\u212a"}))
+        if code != 0 or out or self.stub.count() != before or self.cache_files():
+            return "get with a non-ASCII path that lowers to the repository answered"
+
         code, out, _ = self.run_main(
             base + ["get"], stdin=input_with(replace={"path": "NIFEOS/Example"}))
-        if code != 0 or out.splitlines()[:1] != ["username=x-access-token"]:
-            return "get with path=NIFEOS/Example did not answer"
+        if code != 0 or out.splitlines() != self.answer_lines():
+            return "get with path=NIFEOS/Example did not answer in full"
 
         code, out, _ = self.run_main(base + ["store"],
                                      stdin=input_with(insert=["password=x"]))
         if code != 0 or out:
             return "store printed something"
 
-        self.run_main(base + ["get"], stdin=good)
+        code, out, _ = self.run_main(base + ["get"], stdin=good)
+        if code != 0 or out.splitlines() != self.answer_lines():
+            return "the get before erase did not answer in full"
         self.run_main(base + ["erase"], keep_cache=True,
                       stdin=input_with(replace={"path": "nifeos/other"}))
         if not self.cache_files():
@@ -1524,9 +1543,16 @@ class _Selftest:
                 return f"{argv[0]} wrote key material to stderr"
             if "ghs_test_token_" in err:
                 return f"{argv[0]} wrote a token-shaped string to stderr"
-            if argv and argv[0] != "token" and not (
-                    argv[0] == "git-credential" and argv[-1] == "get"):
-                if any(secret in out for secret in tokens):
+            if argv and argv[0] != "token":
+                checked = out
+                if argv[0] == "git-credential" and argv[-1] == "get":
+                    answer = out.splitlines()
+                    if (len(answer) == 3 and answer[0] == "username=x-access-token"
+                            and answer[1].startswith("password=")
+                            and answer[1][len("password="):] in tokens
+                            and answer[2].startswith("password_expiry_utc=")):
+                        checked = out.replace(out.splitlines(keepends=True)[1], "", 1)
+                if any(secret in checked for secret in tokens):
                     return f"{argv[0]} printed a token on stdout"
         token = Token(value="a-secret-value", expires_at=0, permissions={},
                       repository="nifeos/example", app="agents", role="lane")
