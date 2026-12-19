@@ -40,7 +40,7 @@ running as the same user can read the key file and mint any row. Two callers tha
 stale at the same moment both mint: tokens are independent, so this costs a request, not
 correctness. A cache write that fails leaves the token uncached, and a temporary file a crash
 leaves behind (`.tmp-*`) is never read and never removed. A token the cache holds stays valid at
-GitHub until it expires; `forget` drops the file and does not revoke the token. The cache
+GitHub until it expires; `forget` drops the file and does not revoke the token; `revoke` does both. The cache
 directory follows `XDG_CACHE_HOME` and `HOME`, so a caller who controls the environment chooses
 which cached token is served; part 3's broker sets its own. GitHub Enterprise Server is not
 supported, because the API address is fixed. The caller chooses the configuration file, and so
@@ -455,6 +455,7 @@ class _Selftest:
                     ("apps", self.check_apps),
                     ("identity", self.check_identity),
                     ("cache", self.check_cache),
+                    ("revoke", self.check_revoke),
                     ("no secret", self.check_no_secret)):
                 self.check(name, function)
         finally:
@@ -1172,6 +1173,26 @@ class _Selftest:
             installation_tokens.forget("lane", "nifeos/example", workflows=True)
         except Exception:  # noqa: BLE001 - the step says it must not raise
             return "forget on an absent file raised"
+        return None
+
+    def check_revoke(self):
+        config = dataclasses.replace(installation_tokens.load_config(), api=self.stub.url)
+        for workflows, leftover in ((False, "revoke left the cache file"),
+                                    (True, "revoke left the workflows file")):
+            shutil.rmtree(installation_tokens.cache_directory(), ignore_errors=True)
+            token = installation_tokens.mint("lane", "nifeos/example", workflows=workflows,
+                                             config=config)
+            files = self.cache_files()
+            if len(files) != 1:
+                return f"the mint left {len(files)} cache files, want 1"
+            self.stub.deleted.clear()
+            status = installation_tokens.revoke(token, config=config)
+            if status != 204:
+                return f"revoke returned {status}, want 204"
+            if self.stub.deleted != [token.value]:
+                return "revoke did not send the token to DELETE /installation/token"
+            if self.cache_files() != []:
+                return leftover
         return None
 
     def check_no_secret(self):

@@ -45,7 +45,7 @@ reported. A cached token is used only when all eight match the request, `expires
 600 seconds and at most 3700 seconds after the mint, and its permissions are the request's or the
 request's plus `metadata: read`; a file failing any check is ignored and replaced, and `os.replace`
 replaces a symbolic link at the name and never its target. `forget` removes one file and needs no
-configuration, key or request.
+configuration, key or request. `revoke` asks GitHub to revoke a token and then removes its file.
 
 ERRORS. `ConfigError` is a usage or configuration fault: `script/installation_token` exits 2.
 `MintError` is a refusal or a wider grant: it exits 1. A message names the HTTP status and
@@ -57,7 +57,7 @@ the key out of every repository and away from other users. Two callers that find
 at the same moment both mint: tokens are independent, so this costs a request, not correctness. A
 cache write that fails leaves the token uncached, and a temporary file a crash leaves behind
 (`.tmp-*`) is never read and never removed. A token the cache holds stays valid at GitHub until it
-expires; `forget` drops the file and does not revoke the token. The cache directory follows
+expires; `forget` drops the file and does not revoke the token; `revoke` does both. The cache directory follows
 `XDG_CACHE_HOME` and `HOME`, so a caller who controls the environment chooses which cached token
 is served; part 3's broker sets its own. The API address is fixed at `https://api.github.com`, so
 GitHub Enterprise Server is not supported. The caller chooses the configuration file
@@ -589,6 +589,21 @@ def forget(role_name, repository, workflows=False, roles=None):
         pass
     finally:
         os.close(fd)
+
+
+def revoke(token, config=None, roles=None):
+    """Ask GitHub to revoke `token`, then remove its cache file; return GitHub's status.
+
+    204 means revoked. A network fault or a redirect raises `MintError`; the cache file is
+    removed either way. `roles` replaces the role table for the selftest in process only.
+    """
+    api = (config or Config()).api
+    try:
+        status, _raw = _request(_opener(), "DELETE", f"{api}/installation/token",
+                                token=token.value)
+    finally:
+        forget(token.role, token.repository, "workflows" in token.permissions, roles)
+    return status
 
 
 def mint(role_name, repository, workflows=False, config=None, now=None, roles=None):
