@@ -38,8 +38,9 @@ BUGS. Until part 3's sandbox the broker is a guard against accident, not a bound
 running as the same user can read the key file and mint any row. Every `token` call mints a fresh
 token; #194 adds the cache. GitHub Enterprise Server is not supported, because the API address is
 fixed. The caller chooses the configuration file, and so which key is used; proxies are ignored
-and redirects refused, but the TLS trust store still follows the environment, so a caller who
-controls the environment and the network can intercept the JWT. The work-tree rule judges the
+and redirects refused, but the TLS trust store (`SSL_CERT_FILE`, `SSL_CERT_DIR`) and the `openssl`
+found on `PATH` still follow the environment, so a caller who controls the environment and the
+network can intercept the JWT. The work-tree rule judges the
 resolved path's name, not the open file, so a directory renamed between `realpath` and `open` is
 not seen; the mode and owner rules judge the open file. The names are provisional
 (nifeos/record:design/naming.md).
@@ -419,12 +420,12 @@ class _Selftest:
             print("FAIL openssl: not found")
             return 3
         self.base = tempfile.mkdtemp(prefix="installation-token-selftest-")
-        if installation_tokens.inside_git_work_tree(self.base):
-            print("FAIL setup: temporary directory is inside a git work tree")
-            return 3
         saved = {key: os.environ.get(key) for key in
                  ("INSTALLATION_TOKEN_CONFIG", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "HOME")}
         try:
+            if installation_tokens.inside_git_work_tree(self.base):
+                print("FAIL setup: temporary directory is inside a git work tree")
+                return 3
             try:
                 self.prepare()
             except Exception as error:  # noqa: BLE001 - a selftest reports any failure

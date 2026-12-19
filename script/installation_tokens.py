@@ -41,8 +41,9 @@ the key out of every repository and away from other users. Every `token` call mi
 #194 adds the cache. The API address is fixed at `https://api.github.com`, so GitHub Enterprise
 Server is not supported. The caller chooses the configuration file (`INSTALLATION_TOKEN_CONFIG`),
 and so which App ID and which key file are used. The address is fixed and proxies are ignored, but
-the TLS trust store still follows the environment (`SSL_CERT_FILE`, `SSL_CERT_DIR`), so a caller
-who controls the environment and the network can intercept the JWT. Part 3's broker therefore runs
+the TLS trust store (`SSL_CERT_FILE`, `SSL_CERT_DIR`) and the `openssl` found on `PATH` still
+follow the environment, so a caller who controls the environment and the network can intercept the
+JWT. Part 3's broker therefore runs
 with its own environment, not the session's, and keeps sessions from naming a configuration that
 points at a key they cannot otherwise read: the broker that holds the keys reads its own
 configuration, never the session's. Whether GitHub reports `metadata: read` in a narrowed grant is
