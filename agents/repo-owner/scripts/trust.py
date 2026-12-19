@@ -19,9 +19,9 @@ event for the same label, and is not followed by a rename or an edit. An outside
 accepted only when a human member's review, in any state but dismissed or pending, names the
 current head commit, falls strictly after `acceptance_not_before`, and is not followed by a
 rename, a force push, a deleted or restored head branch, a reopening or an edit. A push after the
-review moves the head and voids it. Until
-`acceptance_not_before` is set, no acceptance counts, because until #158's cut-over an agent acts
-under a human login and its label event cannot be told apart from a person's.
+review moves the head and voids it. Until `acceptance_not_before` is set, no acceptance counts,
+because until #158's cut-over an agent acts under a human login and its label event cannot be told
+apart from a person's.
 
 `check` prints one line, `<owner>/<repo>#<N> <reason>`, and exits 0 whatever the verdict. It reads
 membership, the item and, when needed, the timeline and edit time, or a pull request's one read,
@@ -102,6 +102,10 @@ BUGS.
     repository. A flood of more than that pushes the rest past the budget each run; they are routed
     unaccepted, which fails closed, so a reviewed pull request waits until the flood is closed. The
     dispatcher (#164) makes one `ReadBudget` per run and orders the items.
+21. Issue reads are not capped: only a member can apply the accepting label. Each read pages the
+    issue's whole REST timeline, which an outsider can lengthen with comments and
+    cross-references, so one accepted issue can cost many REST calls a run. Bounding it, for
+    example with a filtered GraphQL timeline in place of the REST read, is #213.
 """
 
 import contextlib
@@ -1398,12 +1402,12 @@ def selftest():
         '{ nodes { ... on RenamedTitleEvent { createdAt } } } '
         'forcePushes: timelineItems(itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT], last: 1) '
         '{ nodes { ... on HeadRefForcePushedEvent { createdAt } } } '
-    'deletions: timelineItems(itemTypes: [HEAD_REF_DELETED_EVENT], last: 1) '
-    '{ nodes { ... on HeadRefDeletedEvent { createdAt } } } '
-    'restores: timelineItems(itemTypes: [HEAD_REF_RESTORED_EVENT], last: 1) '
-    '{ nodes { ... on HeadRefRestoredEvent { createdAt } } } '
-    'reopenings: timelineItems(itemTypes: [REOPENED_EVENT], last: 1) '
-    '{ nodes { ... on ReopenedEvent { createdAt } } } } } } }')
+        'deletions: timelineItems(itemTypes: [HEAD_REF_DELETED_EVENT], last: 1) '
+        '{ nodes { ... on HeadRefDeletedEvent { createdAt } } } '
+        'restores: timelineItems(itemTypes: [HEAD_REF_RESTORED_EVENT], last: 1) '
+        '{ nodes { ... on HeadRefRestoredEvent { createdAt } } } '
+        'reopenings: timelineItems(itemTypes: [REOPENED_EVENT], last: 1) '
+        '{ nodes { ... on ReopenedEvent { createdAt } } } } } } }')
 
     state = _read(_record(lastEditedAt='2027-01-06T00:00:00Z',
                           renames={'nodes': [{'createdAt': '2027-01-04T00:00:00Z'}]},
@@ -1622,11 +1626,11 @@ def selftest():
         (((7, 8), (), (), (), ()), [7, 8], 0))
 
     budget_errors = []
-    for value in (0, -1, True, '20'):
+    for value in (0, -1, True, '20', 1.5):
         budget_errors.append(error_of(
             lambda value=value: ReadBudget(_trust(pull_request_reads_per_run=value))) or '')
     add('bad read budget key refused', budget_errors,
-        ['pull_request_reads_per_run must be an integer at least 1'] * 4)
+        ['pull_request_reads_per_run must be an integer at least 1'] * 5)
 
     budget_checked = []
     recorded = []
