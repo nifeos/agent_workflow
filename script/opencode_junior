@@ -164,14 +164,15 @@ the self-test passes inside a junior's own session.
 else the built-in defaults (slots 4, one session per owner, a 10 GB floor, a 1.00 USD reserve, no
 prune command). Before minting, `start` reads the provider credit and refuses a remaining amount
 under the reserve, then asks `admit` for a slot: the state file is flocked, its stale rows are
-reclaimed, and a full slot table, an owner overrun or, under `order = "highest-risk-first"`, a
-queued request of the same or a better rank records the request and prints
+reclaimed, and a full slot table, an owner overrun or, under `order = "earliest-deadline-first"`, a
+queued request whose deadline is at or before the new one's records the request and prints
 `orchestrator: queued <position> (<reason>)` with exit 0. An admitted row is released when the run
 ends; a detached start leaves the row to the child, which registers its own pid and releases it. A
 foreground run prints the same summary as before. `drain` starts the queued request the policy's
 order names (`next_index` in `script/orchestrator.py`) in the same way and prints
 `orchestrator: queue empty` or `orchestrator: queued <position> (<reason>)` when there is nothing to
-start. `status` prints the slots used, every row with its session's start directory as
+start. Under `earliest-deadline-first` a request's deadline is the time it was queued plus its rank
+times the policy's `minutes_per_rank` (default 60). `status` prints the slots used, every row with its session's start directory as
 `dir=<path>`, the queue, the policy source and the budget, reading the state under the lock without
 reclaiming or writing it. An admitted row records that directory in `dir`; a row without one reads
 its session's state file, else opencode's export, else `unknown`. `continue` takes no slot. The
@@ -184,7 +185,7 @@ example policy is `orchestrator.example.toml`.
 admission owner is `repo-owner:<owner>/<repo>` instead of the launcher's owner string, and its
 lane is the repository, so `per_owner` counts seats per repository and a dispatcher can tell a
 queued or running seat from its row. `--rank N` (an integer at least 0, only with
-`--repository`) is the queue rank `drain` reads under `order = "highest-risk-first"`. A
+`--repository`) is the queue rank `drain` reads under `order = "earliest-deadline-first"`. A
 seat may detach without `--pull-request`; its `wait` brief opens
 `repo-owner <session> <succeeded|failed> <owner>/<repo>` and wakes no senior. `--repository` is
 refused with any other `--agent`, with `--pull-request`, and in a malformed form; `--rank` is
@@ -1743,7 +1744,8 @@ def run_status(args):
         print(line)
     print(f"policy {policy['source']} slots={policy['slots']} per_owner={policy['per_owner']} "
           f"disk_floor_gb={policy['disk_floor_gb']} reserve_usd={policy['reserve_usd']} "
-          f"prune_command={json.dumps(policy['prune_command'])} order={policy['order']}")
+          f"prune_command={json.dumps(policy['prune_command'])} order={policy['order']} "
+          f"minutes_per_rank={policy['minutes_per_rank']}")
     if remaining is not None:
         print(f"budget {remaining:.2f} USD reserve={policy['reserve_usd']:.2f} USD")
     else:
@@ -2796,7 +2798,7 @@ def selftest_orchestrator(expect):
                    {'slots': 24, 'per_owner': 2, 'disk_floor_gb': 20, 'reserve_usd': 1.0,
                     'prune_command': 'python3 helpers/prune_worktrees.py --remove && '
                                      'python3 helpers/prune_build_output.py --remove',
-                    'order': 'oldest-waiting-first'})
+                    'order': 'oldest-waiting-first', 'minutes_per_rank': 60})
             empty_config = os.path.join(work, 'empty-config')
             buffer = io.StringIO()
             with contextlib.redirect_stderr(buffer):
@@ -2808,7 +2810,7 @@ def selftest_orchestrator(expect):
             expect('orchestrator defaults line', buffer.getvalue(),
                    'orchestrator: using built-in defaults (slots=4 per_owner=1 '
                    'disk_floor_gb=10 reserve_usd=1.0 prune_command="" '
-                   'order=oldest-waiting-first)\n')
+                   'order=oldest-waiting-first minutes_per_rank=60)\n')
 
             bad = os.path.join(work, 'bad-key.toml')
             with open(bad, 'w', encoding='utf-8') as f:
@@ -3081,7 +3083,8 @@ def selftest_orchestrator(expect):
                                         'requested=2026-01-01T00:00:00Z')
                         for line in lines),
                     f'policy {policy_source} slots=7 per_owner=2 disk_floor_gb=3 '
-                    'reserve_usd=1.0 prune_command="" order=oldest-waiting-first' in lines,
+                    'reserve_usd=1.0 prune_command="" order=oldest-waiting-first '
+                    'minutes_per_rank=60' in lines,
                     'budget credit unread (measured cost 0.00 USD)' in lines),
                    (0, True, True, True, True, True, True))
             out = io.StringIO()
@@ -3133,116 +3136,215 @@ def selftest_orchestrator(expect):
                    (code, refusal, out, len(orchestrator.load_state(path)['queue'])),
                    (0, None, 'orchestrator: queued 1 (slots full 1/1)\n', 1))
 
-            # The queue's order (nifeos/agent_workflow#156 part 1): highest-risk-first reads the
-            # rank each queued request carries and drains the smallest, skipping an owner at its
-            # cap; oldest-waiting-first drains the head as before.
+            # The queue's order: earliest-deadline-first reads each queued request's rank and time
+            # and drains the earliest deadline, skipping an owner at its cap;
+            # oldest-waiting-first drains the head as before.
             def queued(owner, session, rank=None, requested='2026-01-01T00:00:00Z'):
                 args = request(session, worktree='/w/' + session)
                 if rank is not None:
                     args['rank'] = rank
                 return {'requested': requested, 'owner': owner, 'lane': 'lane', 'args': args}
 
-            def risk(**fields):
-                return pol(order='highest-risk-first', **fields)
+            def deadline_policy(**fields):
+                return pol(order='earliest-deadline-first', **fields)
 
-            risk_file = os.path.join(work, 'risk-order.toml')
-            with open(risk_file, 'w', encoding='utf-8') as f:
+            old_order_file = os.path.join(work, 'old-risk-order.toml')
+            with open(old_order_file, 'w', encoding='utf-8') as f:
                 f.write('[queue]\norder = "highest-risk-first"\n')
-            expect('orchestrator risk order loads',
-                   orchestrator.load_policy(env={'AGENT_WORKFLOW_ORCHESTRATOR': risk_file},
-                                            announce=False)['order'], 'highest-risk-first')
+            expect('orchestrator old risk order refused',
+                   'order must be one of' in
+                   (error_of(lambda: orchestrator.load_policy(
+                       env={'AGENT_WORKFLOW_ORCHESTRATOR': old_order_file},
+                       announce=False)) or ''), True)
+            deadline_file = os.path.join(work, 'deadline-order.toml')
+            with open(deadline_file, 'w', encoding='utf-8') as f:
+                f.write('[queue]\norder = "earliest-deadline-first"\nminutes_per_rank = 30\n')
+            try:
+                loaded = orchestrator.load_policy(
+                    env={'AGENT_WORKFLOW_ORCHESTRATOR': deadline_file}, announce=False)
+                got = (loaded['order'], loaded['minutes_per_rank'])
+            except orchestrator.Error as err:
+                got = str(err)
+            expect('orchestrator deadline order loads', got, ('earliest-deadline-first', 30))
             random_file = os.path.join(work, 'random-order.toml')
             with open(random_file, 'w', encoding='utf-8') as f:
                 f.write('[queue]\norder = "random"\n')
             message = error_of(lambda: orchestrator.load_policy(
                 env={'AGENT_WORKFLOW_ORCHESTRATOR': random_file}, announce=False)) or ''
             expect('orchestrator unknown order refused',
-                   ("'oldest-waiting-first'" in message, "'highest-risk-first'" in message),
+                   ("'oldest-waiting-first'" in message, "'earliest-deadline-first'" in message),
                    (True, True))
+            bad_minutes = []
+            for value in ('0', '-1', 'true', '1.5', '"60"'):
+                minutes_file = os.path.join(work, 'bad-minutes-per-rank.toml')
+                with open(minutes_file, 'w', encoding='utf-8') as f:
+                    f.write('[queue]\nminutes_per_rank = %s\n' % value)
+                bad_minutes.append(
+                    'minutes_per_rank must be an integer at least 1' in
+                    (error_of(lambda: orchestrator.load_policy(
+                        env={'AGENT_WORKFLOW_ORCHESTRATOR': minutes_file},
+                        announce=False)) or ''))
+            expect('orchestrator bad minutes_per_rank refused', bad_minutes,
+                   [True, True, True, True, True])
 
-            def drain_three(name, order):
+            def drain_all(name, entries, order):
                 state_path = use(name, slots=10, per_owner=10)
                 orchestrator.save_state(state_path, {
-                    'rows': [],
-                    'queue': [queued('repo-owner:o/a', 'ses_A', 3, '2026-01-01T00:00:01Z'),
-                              queued('repo-owner:o/b', 'ses_B', 1, '2026-01-01T00:00:02Z'),
-                              queued('repo-owner:o/c', 'ses_C', None, '2026-01-01T00:00:03Z')],
-                    'last_prune': None})
+                    'rows': [], 'queue': entries, 'last_prune': None})
                 started = []
-                for _ in range(3):
+                while True:
                     result = orchestrator.drain(pol(slots=10, per_owner=10, order=order),
                                                 state_path, lambda: 'ses_made',
                                                 measure=lambda p: 1000.0)
+                    if result.get('empty'):
+                        break
                     started.append(result['request']['args']['session'])
                 return started
 
-            expect('orchestrator risk order drains by rank',
-                   drain_three('risk-drain', 'highest-risk-first'), ['ses_C', 'ses_B', 'ses_A'])
+            three_entries = [
+                queued('repo-owner:o/a', 'ses_A', 3, '2026-01-01T00:00:01Z'),
+                queued('repo-owner:o/b', 'ses_B', 1, '2026-01-01T00:00:02Z'),
+                queued('repo-owner:o/c', 'ses_C', None, '2026-01-01T00:00:03Z')]
+            expect('orchestrator deadline order drains by deadline',
+                   drain_all('deadline-drain', three_entries, 'earliest-deadline-first'),
+                   ['ses_C', 'ses_B', 'ses_A'])
             expect('orchestrator oldest order unchanged',
-                   drain_three('oldest-drain', 'oldest-waiting-first'),
+                   drain_all('oldest-drain', three_entries, 'oldest-waiting-first'),
                    ['ses_A', 'ses_B', 'ses_C'])
+            expect('orchestrator deadline order keeps rank order in a deep backlog',
+                   drain_all('deep-backlog', [
+                       queued('repo-owner:o/a', 'ses_R3', 3, '2026-01-01T00:00:00Z'),
+                       queued('repo-owner:o/b', 'ses_R2', 2, '2026-01-01T00:10:00Z'),
+                       queued('repo-owner:o/c', 'ses_R1', 1, '2026-01-01T00:20:00Z'),
+                       queued('repo-owner:o/d', 'ses_R0', 0, '2026-01-01T00:30:00Z')],
+                       'earliest-deadline-first'),
+                   ['ses_R0', 'ses_R1', 'ses_R2', 'ses_R3'])
+            expect('orchestrator deadline order starts an old rank-3 request before a newer rank-0',
+                   drain_all('old-rank3', [
+                       queued('repo-owner:o/a', 'ses_old', 3, '2026-01-01T00:00:00Z'),
+                       queued('repo-owner:o/b', 'ses_new', 0, '2026-01-01T03:00:01Z')],
+                       'earliest-deadline-first'),
+                   ['ses_old', 'ses_new'])
+            expect('orchestrator deadline order starts a rank-0 request with the earlier deadline',
+                   drain_all('new-rank0', [
+                       queued('repo-owner:o/a', 'ses_old', 3, '2026-01-01T00:00:00Z'),
+                       queued('repo-owner:o/b', 'ses_new', 0, '2026-01-01T02:59:59Z')],
+                       'earliest-deadline-first'),
+                   ['ses_new', 'ses_old'])
+            expect('orchestrator deadline tie starts the oldest request',
+                   drain_all('deadline-tie', [
+                       queued('repo-owner:o/a', 'ses_late', 0, '2026-01-01T01:00:00Z'),
+                       queued('repo-owner:o/b', 'ses_early', 1, '2026-01-01T00:00:00Z')],
+                       'earliest-deadline-first'),
+                   ['ses_early', 'ses_late'])
+            expect('orchestrator deadline reads an unparsed time as the epoch',
+                   drain_all('unparsed-time', [
+                       queued('repo-owner:o/a', 'ses_ranked', 0, '2026-01-01T00:00:00Z'),
+                       queued('repo-owner:o/b', 'ses_unparsed', 3, 'yesterday')],
+                       'earliest-deadline-first'),
+                   ['ses_unparsed', 'ses_ranked'])
 
-            capped_path = use('risk-capped', slots=10, per_owner=1)
+            try:
+                huge_drained = drain_all('huge-rank', [
+                    queued('repo-owner:o/a', 'ses_huge', 100000000, '2026-01-01T00:00:00Z'),
+                    queued('repo-owner:o/b', 'ses_small', 0, '2026-01-01T00:00:01Z')],
+                    'earliest-deadline-first')
+            except OverflowError:
+                huge_drained = 'overflow'
+            huge_path = use('huge-admit', slots=10, per_owner=1)
+            orchestrator.save_state(huge_path, {
+                'rows': [],
+                'queue': [queued('repo-owner:o/q', 'ses_Q', 100000000,
+                                 '2026-01-01T00:00:00Z')],
+                'last_prune': None})
+            try:
+                huge_admitted = orchestrator.admit(
+                    deadline_policy(slots=10, per_owner=1), huge_path,
+                    request('ses_new', repository='o/n', rank=0), 'ses_new',
+                    'repo-owner:o/n', 'o/n', os.getpid(), measure=lambda p: 1000.0)
+            except OverflowError:
+                huge_admitted = 'overflow'
+            expect('orchestrator deadline caps a huge rank',
+                   (huge_drained, huge_admitted),
+                   (['ses_small', 'ses_huge'], {'admitted': True}))
+
+            capped_path = use('deadline-capped', slots=10, per_owner=1)
             orchestrator.save_state(capped_path, {
                 'rows': [row(os.getpid(), 'ses_seed', 'repo-owner:o/a')],
                 'queue': [queued('repo-owner:o/a', 'ses_X', 1, '2026-01-01T00:00:01Z'),
                           queued('repo-owner:o/b', 'ses_Y', 3, '2026-01-01T00:00:02Z')],
                 'last_prune': None})
-            result = orchestrator.drain(risk(slots=10, per_owner=1), capped_path,
+            result = orchestrator.drain(deadline_policy(slots=10, per_owner=1), capped_path,
                                         lambda: 'ses_made', measure=lambda p: 1000.0)
             started = result.get('request') or {}
             state = orchestrator.load_state(capped_path)
-            expect('orchestrator risk order skips a capped owner',
+            expect('orchestrator deadline order skips a capped owner',
                    ((started.get('args') or {}).get('session'),
                     [entry['args']['session'] for entry in state['queue']]),
                    ('ses_Y', ['ses_X']))
 
-            blocked_path = use('risk-blocked', slots=10, per_owner=1)
+            blocked_path = use('deadline-blocked', slots=10, per_owner=1)
             orchestrator.save_state(blocked_path, {
                 'rows': [row(os.getpid(), 'ses_a', 'repo-owner:o/a'),
                          row(os.getpid(), 'ses_b', 'repo-owner:o/b')],
                 'queue': [queued('repo-owner:o/a', 'ses_X', 1, '2026-01-01T00:00:01Z'),
                           queued('repo-owner:o/b', 'ses_Y', 3, '2026-01-01T00:00:02Z')],
                 'last_prune': None})
-            result = orchestrator.drain(risk(slots=10, per_owner=1), blocked_path,
+            result = orchestrator.drain(deadline_policy(slots=10, per_owner=1), blocked_path,
                                         lambda: 'ses_made', measure=lambda p: 1000.0)
-            expect('orchestrator risk order names the best refusal', result,
+            expect('orchestrator deadline order names the best refusal', result,
                    {'started': False, 'position': 1,
                     'reason': 'per_owner cap 1/1 for repo-owner:o/a'})
 
+            now = '2026-06-01T00:00:00Z'
+
             def admit_behind(name, order, queue_rank, request_rank,
-                             queued_owner='repo-owner:o/q', rows=None):
+                             queued_owner='repo-owner:o/q', rows=None, requested=None):
                 """Admit a ranked start behind a queued one: (decision, the queue's owners)."""
                 state_path = use(name, slots=10, per_owner=1)
                 orchestrator.save_state(state_path, {
                     'rows': rows if rows is not None else [],
-                    'queue': [queued(queued_owner, 'ses_Q', queue_rank)],
+                    'queue': [queued(queued_owner, 'ses_Q', queue_rank,
+                                     now if requested is None else requested)],
                     'last_prune': None})
                 decision = orchestrator.admit(
                     pol(slots=10, per_owner=1, order=order), state_path,
-                    request('ses_new', repository='o/n', rank=request_rank), 'ses_new', 'repo-owner:o/n',
-                    'o/n', os.getpid(), measure=lambda p: 1000.0)
+                    request('ses_new', repository='o/n', rank=request_rank), 'ses_new',
+                    'repo-owner:o/n', 'o/n', os.getpid(), measure=lambda p: 1000.0)
                 state = orchestrator.load_state(state_path)
                 return decision, [entry['owner'] for entry in state['queue']]
 
-            expect('orchestrator risk order queues behind a better rank',
-                   admit_behind('risk-behind', 'highest-risk-first', 0, 3),
-                   ({'admitted': False, 'position': 2, 'reason': 'queued behind rank 0'},
-                    ['repo-owner:o/q', 'repo-owner:o/n']))
-            expect('orchestrator risk order skips a capped queued owner',
-                   admit_behind('risk-skip-queued', 'highest-risk-first', 0, 3,
-                                rows=[row(os.getpid(), 'ses_seed', 'repo-owner:o/q')]),
-                   ({'admitted': True}, ['repo-owner:o/q']))
-            expect('orchestrator risk order queues behind an equal rank',
-                   admit_behind('risk-equal', 'highest-risk-first', 2, 2),
-                   ({'admitted': False, 'position': 2, 'reason': 'queued behind rank 2'},
-                    ['repo-owner:o/q', 'repo-owner:o/n']))
-            expect('orchestrator risk order admits ahead of a worse rank',
-                   admit_behind('risk-ahead', 'highest-risk-first', 3, 1),
-                   ({'admitted': True}, ['repo-owner:o/q']))
-            expect('orchestrator oldest order admits ahead of the queue',
-                   admit_behind('oldest-ahead', 'oldest-waiting-first', 0, 3),
-                   ({'admitted': True}, ['repo-owner:o/q']))
+            real_utc_now = orchestrator.utc_now
+            orchestrator.utc_now = lambda: now
+            try:
+                expect('orchestrator deadline order queues behind an earlier deadline',
+                       admit_behind('deadline-behind', 'earliest-deadline-first', 0, 3),
+                       ({'admitted': False, 'position': 2,
+                         'reason': f'queued behind deadline {now}'},
+                        ['repo-owner:o/q', 'repo-owner:o/n']))
+                expect('orchestrator deadline order skips a capped queued owner',
+                       admit_behind('deadline-skip-queued', 'earliest-deadline-first', 0, 3,
+                                    rows=[row(os.getpid(), 'ses_seed', 'repo-owner:o/q')]),
+                       ({'admitted': True}, ['repo-owner:o/q']))
+                expect('orchestrator deadline order queues behind an equal deadline',
+                       admit_behind('deadline-equal', 'earliest-deadline-first', 2, 2),
+                       ({'admitted': False, 'position': 2,
+                         'reason': 'queued behind deadline 2026-06-01T02:00:00Z'},
+                        ['repo-owner:o/q', 'repo-owner:o/n']))
+                expect('orchestrator deadline order admits ahead of a later deadline',
+                       admit_behind('deadline-ahead', 'earliest-deadline-first', 3, 1),
+                       ({'admitted': True}, ['repo-owner:o/q']))
+                expect('orchestrator deadline order queues behind an old rank-3 request',
+                       admit_behind('deadline-old-rank3', 'earliest-deadline-first', 3, 0,
+                                    requested='2026-01-01T00:00:00Z'),
+                       ({'admitted': False, 'position': 2,
+                         'reason': 'queued behind deadline 2026-01-01T03:00:00Z'},
+                        ['repo-owner:o/q', 'repo-owner:o/n']))
+                expect('orchestrator oldest order admits ahead of the queue',
+                       admit_behind('oldest-ahead', 'oldest-waiting-first', 0, 3),
+                       ({'admitted': True}, ['repo-owner:o/q']))
+            finally:
+                orchestrator.utc_now = real_utc_now
 
             # A repo-owner start's admission owner is `repo-owner:<owner>/<repo>`, not the
             # launcher's owner string, so `per_owner` counts seats per repository.
