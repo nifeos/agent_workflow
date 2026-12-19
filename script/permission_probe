@@ -593,6 +593,15 @@ def check_shipped_table():
         return "no roles loaded"
     if not any(role.token for role in roles.values()):
         return "no role holds a token"
+    if "pull-request-reviewer" not in roles:
+        return "no pull-request-reviewer row"
+    if roles["pull-request-reviewer"].app != "reviewer":
+        return f"pull-request-reviewer loads with app {roles['pull-request-reviewer'].app!r}"
+    for name, role in roles.items():
+        if name == "pull-request-reviewer" or not role.token:
+            continue
+        if role.app != "agents":
+            return f"{name} loads with app {role.app!r}, want 'agents'"
     return None
 
 
@@ -618,6 +627,10 @@ def check_validate():
          {"x": {"workflows_on_request": "false"}}, ["x"], "x", "workflows_on_request"),
         ("non-boolean token", {"x": {"token": 0}}, ["x"], "x", "token"),
         ("non-string definition", {"x": {"definition": True}}, ["x"], "x", "definition"),
+        ("an unknown app", {"x": {"permissions": {}, "app": "other"}}, ["x"], "x", "app"),
+        ("a non-string app", {"x": {"permissions": {}, "app": 1}}, ["x"], "x", "app"),
+        ("an app on a tokenless row",
+         {"x": {"permissions": {}, "token": False, "app": "agents"}}, ["x"], "x", "app"),
         ("a row key", {"x": {"permissions": {}, "colour": "red"}}, ["x"], "x", "colour"),
         ("a role with no file", {"ghost": {"permissions": {}}}, [], "ghost", "definition"),
         ("a file with no row", {"x": {"permissions": {}}}, ["x", "extra"], "extra", "row"),

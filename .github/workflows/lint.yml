@@ -28,3 +28,4 @@ jobs:
       - run: python3 script/trial_log --selftest
       - run: python3 script/owner_state --selftest
       - run: python3 script/stale_lanes --selftest
+      - run: python3 script/installation_token --selftest
