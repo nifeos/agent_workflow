@@ -44,7 +44,16 @@ BUGS.
 6. Every session still acts as one login with broad scopes; a scoped token for owner sessions is
    not designed here (#158). Until it lands, this gate is the only barrier between public text and
    that login.
-7. An outside pull request is never accepted; whether it can be is asked on #161.
+7. An outside pull request is refused here; #186 accepts one by a member's review of its head
+   commit.
+8. The acceptance check reads two things, the edit record with its event count and then the
+   timeline. An event that arrives between them makes the counts differ, and the item is refused
+   until the next run. Pull requests are not read this way; GitHub's filtered `totalCount` is wrong
+   on them.
+9. Unmeasured: whether GitHub's timeline names a label by its name when applied or by its current
+   name. If the current name, renaming another label to the accepting label would make a member's
+   old event read as acceptance. Renaming a label needs maintain rights, so only a member can do
+   it.
 """
 
 import contextlib
@@ -139,11 +148,12 @@ PROJECTION = (
     '| {event, created_at, label: (.label.name // null), actor: {login: (.actor.login // null), '
     'type: (.actor.type // null)}, app: (.performed_via_github_app != null)}')
 
-EDITED_QUERY = (
+ISSUE_QUERY = (
     'query($owner: String!, $name: String!, $number: Int!) { '
     'repository(owner: $owner, name: $name) { '
-    'issueOrPullRequest(number: $number) { ... on Issue { lastEditedAt } '
-    '... on PullRequest { lastEditedAt } } } }')
+    'issueOrPullRequest(number: $number) { __typename ... on Issue { lastEditedAt '
+    'timelineItems(itemTypes: [LABELED_EVENT, UNLABELED_EVENT, RENAMED_TITLE_EVENT]) '
+    '{ totalCount } } } } }')
 
 
 def _when(text):
@@ -153,23 +163,63 @@ def _when(text):
         raise Failure(f'cannot read the time {text!r}')
 
 
+def _check_event(repository, number, event):
+    actor = event.get('actor') if isinstance(event, dict) else None
+    ok = (
+        isinstance(event, dict)
+        and set(('event', 'created_at', 'label', 'actor', 'app')) <= set(event)
+        and isinstance(event['event'], str)
+        and isinstance(event['created_at'], str)
+        and (event['label'] is None or isinstance(event['label'], str))
+        and isinstance(actor, dict)
+        and set(('login', 'type')) <= set(actor)
+        and (actor['login'] is None or isinstance(actor['login'], str))
+        and (actor['type'] is None or isinstance(actor['type'], str))
+        and isinstance(event['app'], bool))
+    if not ok:
+        raise Failure(f'{repository}#{number}: a timeline event is malformed')
+
+
 def timeline(repository, number, run=gh):
     """The projected timeline events, sorted stably by their parsed `created_at`."""
     out = run('api', '--paginate',
               f'repos/{repository}/issues/{number}/timeline?per_page=100', '--jq', PROJECTION)
-    events = [json.loads(line) for line in out.splitlines() if line.strip()]
+    events = []
+    for line in out.splitlines():
+        if not line.strip():
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            raise Failure(f'{repository}#{number}: the timeline is not JSON')
+        _check_event(repository, number, event)
+        events.append(event)
     return sorted(events, key=lambda event: _when(event['created_at']))
 
 
-def last_edited_at(repository, number, run=gh):
+def issue_edits(repository, number, run=gh):
+    """The issue's last edit time and its count of label and rename events."""
     owner, name = repository.split('/')
     out = run('api', 'graphql', '-f', f'owner={owner}', '-f', f'name={name}',
-              '-F', f'number={number}', '-f', 'query=' + EDITED_QUERY,
-              '--jq', '.data.repository.issueOrPullRequest.lastEditedAt')
-    text = out.strip()
-    if not text or text == 'null':
-        return None
-    return text
+              '-F', f'number={number}', '-f', 'query=' + ISSUE_QUERY,
+              '--jq', '.data.repository.issueOrPullRequest')
+    try:
+        record = json.loads(out)
+    except ValueError:
+        raise Failure(f'{repository}#{number}: no such issue')
+    if record is None:
+        raise Failure(f'{repository}#{number}: no such issue')
+    if not isinstance(record, dict):
+        raise Failure(f'{repository}#{number}: the edit record is malformed')
+    if record.get('__typename') != 'Issue':
+        raise Failure(f'{repository}#{number}: not an issue')
+    edited_at = record.get('lastEditedAt')
+    items = record.get('timelineItems')
+    count = items.get('totalCount') if isinstance(items, dict) else None
+    if ((edited_at is not None and not isinstance(edited_at, str))
+            or not isinstance(count, int) or isinstance(count, bool) or count < 0):
+        raise Failure(f'{repository}#{number}: the edit record is malformed')
+    return edited_at, count
 
 
 def acceptance(item, trust, events, edited_at):
@@ -214,15 +264,18 @@ def acceptance(item, trust, events, edited_at):
 
 
 def accept(repository, item, trust, run=gh):
-    """The network form: checks the item first, and reads the timeline only when it may count."""
+    """The network form: checks the item first, and reads the issue only when it may count."""
     if author_trusted(item['author'], trust):
         return Verdict(True, TRUSTED)
     if item['pull_request']:
         return Verdict(False, PULL_REQUEST)
     if trust.settings['accepting_label'] not in item['labels']:
         return Verdict(False, NO_ACCEPTANCE)
+    edited_at, event_count = issue_edits(repository, item['number'], run=run)
     events = timeline(repository, item['number'], run=run)
-    edited_at = last_edited_at(repository, item['number'], run=run)
+    if len(events) != event_count:
+        raise Failure(f'{repository}#{item["number"]}: read {len(events)} label and rename '
+                      f'events, GitHub counts {event_count}')
     return acceptance(item, trust, events, edited_at)
 
 
@@ -239,7 +292,23 @@ ITEM_PROJECTION = (
 
 def item(repository, number, run=gh):
     out = run('api', f'repos/{repository}/issues/{number}', '--jq', ITEM_PROJECTION)
-    return json.loads(out)
+    try:
+        found = json.loads(out)
+    except ValueError:
+        raise Failure(f'{repository}#{number}: the item is not JSON')
+    ok = (
+        isinstance(found, dict)
+        and set(('number', 'author', 'author_type', 'labels', 'pull_request')) <= set(found)
+        and isinstance(found['number'], int) and not isinstance(found['number'], bool)
+        and found['number'] == number
+        and (found['author'] is None or isinstance(found['author'], str))
+        and (found['author_type'] is None or isinstance(found['author_type'], str))
+        and isinstance(found['labels'], list)
+        and all(isinstance(label, str) for label in found['labels'])
+        and isinstance(found['pull_request'], bool))
+    if not ok:
+        raise Failure(f'{repository}#{number}: the item is malformed')
+    return found
 
 
 CHECK = re.compile(REPOSITORY.pattern + r'#[1-9][0-9]*')
@@ -496,16 +565,20 @@ def selftest():
 
     calls = []
 
-    def fake_timeline(*args):
+    def fake_network(*args):
         calls.append(args)
+        if 'graphql' in args:
+            return json.dumps({'__typename': 'Issue', 'lastEditedAt': None,
+                               'timelineItems': {'totalCount': 0}})
         return ''
 
     add('labeled item reads timeline and edit time',
-        (accept('o/r', _outside(), trust, run=fake_timeline), len(calls),
-         calls[0], 'number=7' in calls[1]),
-        (Verdict(False, NO_ACCEPTANCE), 2,
-         ('api', '--paginate', 'repos/o/r/issues/7/timeline?per_page=100', '--jq',
-          PROJECTION), True))
+        (accept('o/r', _outside(), trust, run=fake_network), calls),
+        (Verdict(False, NO_ACCEPTANCE),
+         [('api', 'graphql', '-f', 'owner=o', '-f', 'name=r', '-F', 'number=7',
+           '-f', 'query=' + ISSUE_QUERY, '--jq', '.data.repository.issueOrPullRequest'),
+          ('api', '--paginate', 'repos/o/r/issues/7/timeline?per_page=100', '--jq',
+           PROJECTION)]))
 
     def fake_out_of_order(*args):
         return (json.dumps(_event(at='2027-01-02T00:00:02Z')) + '\n'
@@ -527,6 +600,64 @@ def selftest():
         ('rename:' in PROJECTION, '.rename' in PROJECTION,
          '.body' in PROJECTION, '.title' in PROJECTION),
         (False, False, False, False))
+
+    def fake_dropped(*args):
+        if 'graphql' in args:
+            return json.dumps({'__typename': 'Issue', 'lastEditedAt': None,
+                               'timelineItems': {'totalCount': 3}})
+        return (json.dumps(_event()) + '\n'
+                + json.dumps(_unlabeled('2027-01-02T00:00:01Z')) + '\n')
+
+    dropped = error_of(lambda: accept('o/r', _outside(), trust, run=fake_dropped)) or ''
+    add('dropped page refused',
+        ('read 2 label and rename events' in dropped
+         and 'GitHub counts 3' in dropped), True)
+
+    def fake_null_item(*args):
+        return 'null'
+
+    null_item = error_of(lambda: accept('o/r', _outside(), trust, run=fake_null_item)) or ''
+
+    def fake_pull_request(*args):
+        return json.dumps({'__typename': 'PullRequest'})
+
+    pull_request = error_of(
+        lambda: accept('o/r', _outside(), trust, run=fake_pull_request)) or ''
+    add('missing item refused',
+        ('no such issue' in null_item and 'not an issue' in pull_request), True)
+
+    bad_items = ['not json', 'null',
+                 json.dumps({'number': 7, 'author': 'stranger', 'author_type': 'User',
+                             'labels': None, 'pull_request': False}),
+                 json.dumps({'number': 7, 'author': 'stranger', 'author_type': 'User',
+                             'labels': [], 'pull_request': 'false'})]
+    item_errors = [
+        error_of(lambda out=out: item('o/r', 7, run=lambda *args: out))
+        for out in bad_items]
+    timeline_errors = [
+        error_of(lambda: timeline('o/r', 7, run=lambda *args: 'not json\n')),
+        error_of(lambda: timeline('o/r', 7, run=lambda *args: json.dumps(
+            {'event': 'labeled', 'created_at': LABEL_TIME, 'label': 'intake-accepted',
+             'actor': {'login': 'calef', 'type': 'User'}}) + '\n')),
+    ]
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+
+    def fake_not_json(*args):
+        text = ' '.join(args)
+        if 'members?per_page=100' in text:
+            return 'calef\n'
+        if 'issues/7' in text:
+            return 'not json'
+        return ''
+
+    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+        bad_main_rc = main(['check', 'o/r#7'], run=fake_not_json, settings=settings)
+    add('bad reads refused',
+        (all(err is not None for err in item_errors),
+         all(err is not None for err in timeline_errors),
+         bad_main_rc, stdout.getvalue(), 'trust.py:' in stderr.getvalue()),
+        (True, True, 1, '', True))
 
     comments = [{'author': 'calef'}, {'author': 'stranger'},
                 {'author': 'github-actions[bot]'}]
