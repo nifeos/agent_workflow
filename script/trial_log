@@ -697,6 +697,13 @@ def case_arm_vocabulary():
         before = slurp(log)
         refused(["set", "--log", log, "--match", "repo=a", "--match", "pr=1", "--",
                  "arm=bogus"], "arm must be flash, sonnet, opus or excluded", log, before)
+        refused(["set", "--log", log, "--match", "repo=a", "--match", "pr=1", "--",
+                 "arm+=opus"], "arm must be flash, sonnet, opus or excluded", log, before)
+        blank = write_log(d, head + "e\t5\t\n", "blank.tsv")
+        code, out, err = run(["set", "--log", blank, "--match", "repo=e", "--match", "pr=5",
+                              "--", "arm+=opus"])
+        assert code == 0, (code, out, err)
+        assert slurp(blank) == (head + "e\t5\topus\n").encode()
 
 
 def case_set_legacy_arm():
