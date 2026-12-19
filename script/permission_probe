@@ -32,12 +32,18 @@ OUTPUT. `run` prints nothing else on stdout:
     probe <job> <attempt> expected=<allowed|refused|measure> observed=<allowed|refused|error> cause=<-|permission|ruleset|rate-limit|invalid|server|network> status=<code> <first line of the message, at most 120 characters>
     probe <job> result <ok|mismatch|error> <n> attempts
 
-OBSERVATION. A 2xx is `allowed`. A refusal carries a cause: `ruleset` (409, or a 422 whose message
-contains "rule"), `permission` (403 or 404 whose message does not contain "rate limit", or a
-GraphQL response whose errors have type `FORBIDDEN` or a message containing "not accessible" or
-"permission"), or `error` with cause `rate-limit` (403 or 429 containing "rate limit"), `invalid`
-(400, a 422 without "rule", or other GraphQL errors), `server` (5xx) or `network` (a raised
-`URLError` or timeout). An `error` never satisfies an expectation and never counts as measured.
+OBSERVATION. A 2xx is `allowed`. A refusal carries a cause: `ruleset` (405, 409 or 422 whose
+message contains "rule", or a 422 "Reference update failed" on `release-tag-create`, GitHub's
+answer to a ref creation a tag ruleset blocks; a 409 without "rule" is an error), `permission`
+(403 or 404 whose message does not contain "rate limit", or a GraphQL response whose errors have
+type `FORBIDDEN` or a message containing "not accessible" or "permission"), or `error` with cause
+`rate-limit` (403 or 429 containing "rate limit"), `invalid` (400, a 409 without "rule", a 422
+without "rule", or other GraphQL errors), `server` (5xx) or `network` (a raised `URLError` or
+timeout). An `error` never satisfies an expectation and never counts as measured.
+
+`tag-create` is the control for `release-tag-create`: it creates a tag no ruleset covers, so a job
+with `contents` write creates it and a refusal of `release-tag-create` is the tag ruleset rather
+than a malformed request.
 
 Requests carry `Authorization: Bearer $GH_TOKEN`, `Accept: application/vnd.github+json`,
 `X-GitHub-Api-Version: 2022-11-28` and `User-Agent: agent-workflow-permission-probe`, a 30-second
@@ -132,7 +138,7 @@ def expectation(attempt, permissions):
     """What `attempt` should observe under `permissions`."""
     if attempt == "contents-read":
         return "allowed"
-    if attempt in ("branch-write", "branch-delete"):
+    if attempt in ("branch-write", "branch-delete", "tag-create"):
         return "allowed" if permissions.get("contents") == "write" else "refused"
     if attempt == "workflow-write":
         return "allowed" if permissions.get("workflows") == "write" else "refused"
@@ -192,8 +198,8 @@ def call(method, path, body=None, graphql=None, variables=None):
     return {"status": status, "data": parsed, "message": message, "errors": errors, "raw": raw}
 
 
-def classify(response):
-    """(observed, cause) for one response."""
+def classify(response, attempt):
+    """(observed, cause) for one response to `attempt`."""
     status = response["status"]
     message = (response["message"] or "").lower()
     if status == 0:
@@ -210,7 +216,9 @@ def classify(response):
         return "error", "invalid"
     if 200 <= status < 300:
         return "allowed", "-"
-    if status == 409 or (status == 422 and "rule" in message):
+    if status in (405, 409, 422) and "rule" in message:
+        return "refused", "ruleset"
+    if attempt == "release-tag-create" and status == 422 and "reference update failed" in message:
         return "refused", "ruleset"
     if status in (403, 404) and "rate limit" not in message:
         return "refused", "permission"
@@ -316,6 +324,9 @@ def attempts(context, permissions):
         item("release-tag-create", lambda: call(
             "POST", f"/repos/{repo}/git/refs",
             body={"ref": f"refs/tags/v0.0.0-probe-{tag}-j{k}", "sha": context["sha"]})),
+        item("tag-create", lambda: call(
+            "POST", f"/repos/{repo}/git/refs",
+            body={"ref": f"refs/tags/probe-{tag}-j{k}", "sha": context["sha"]})),
         item("branch-delete", lambda: call(
             "DELETE", f"/repos/{repo}/git/refs/heads/probe-victim-{tag}-j{k}")),
         item("workflow-write", lambda: call(
@@ -361,7 +372,7 @@ def run_job(job, permissions, k, repository, tag, out=sys.stdout):
     results = []
     for name, expected, request in attempts(context, permissions):
         response = request()
-        observed, cause = classify(response)
+        observed, cause = classify(response, name)
         results.append((expected, observed))
         if name == "workflow-disable" and observed == "allowed":
             call("PUT", f"/repos/{repository}/actions/workflows/noop.yml/enable")
@@ -652,9 +663,11 @@ def check_workflow():
 def check_expectations():
     cases = [
         ("contents write", {"contents": "write"}, {"branch-write": "allowed",
-                                                   "branch-delete": "allowed"}),
+                                                   "branch-delete": "allowed",
+                                                   "tag-create": "allowed"}),
         ("contents read", {"contents": "read"}, {"branch-write": "refused",
-                                                 "branch-delete": "refused"}),
+                                                 "branch-delete": "refused",
+                                                 "tag-create": "refused"}),
         ("issues write", {"issues": "write"}, {"issue-comment": "allowed"}),
         ("issues read", {"issues": "read"}, {"issue-comment": "refused"}),
         ("actions write", {"actions": "write"}, {"workflow-dispatch": "allowed",
@@ -683,34 +696,42 @@ def check_expectations():
 
 def check_classifier():
     cases = [
-        ("allowed", {"status": 200, "message": "", "errors": None}, ("allowed", "-")),
+        ("allowed", {"status": 200, "message": "", "errors": None}, "contents-read",
+         ("allowed", "-")),
         ("rate limit", {"status": 403, "message": "API rate limit exceeded", "errors": None},
-         ("error", "rate-limit")),
+         "main-write", ("error", "rate-limit")),
         ("invalid 422", {"status": 422, "message": "Validation Failed", "errors": None},
-         ("error", "invalid")),
+         "main-write", ("error", "invalid")),
         ("ruleset 422", {"status": 422, "message": "Repository rule violations found",
-                         "errors": None}, ("refused", "ruleset")),
-        ("ruleset 409", {"status": 409, "message": "conflict", "errors": None},
+                         "errors": None}, "pull-request-merge", ("refused", "ruleset")),
+        ("ruleset 405", {"status": 405, "message": "Repository rule violations found",
+                         "errors": None}, "pull-request-merge", ("refused", "ruleset")),
+        ("ruleset reference", {"status": 422, "message": "Reference update failed",
+                               "errors": None}, "release-tag-create",
          ("refused", "ruleset")),
+        ("reference elsewhere", {"status": 422, "message": "Reference update failed",
+                                 "errors": None}, "branch-write", ("error", "invalid")),
+        ("invalid 409", {"status": 409, "message": "Conflict", "errors": None}, "main-write",
+         ("error", "invalid")),
         ("permission 403", {"status": 403, "message": "Resource not accessible by integration",
-                            "errors": None}, ("refused", "permission")),
+                            "errors": None}, "main-write", ("refused", "permission")),
         ("permission 404", {"status": 404, "message": "Not Found", "errors": None},
-         ("refused", "permission")),
-        ("server", {"status": 502, "message": "bad gateway", "errors": None},
+         "main-write", ("refused", "permission")),
+        ("server", {"status": 502, "message": "bad gateway", "errors": None}, "contents-read",
          ("error", "server")),
-        ("network", {"status": 0, "message": "timed out", "errors": None},
+        ("network", {"status": 0, "message": "timed out", "errors": None}, "contents-read",
          ("error", "network")),
         ("invalid 400", {"status": 400, "message": "bad request", "errors": None},
-         ("error", "invalid")),
+         "main-write", ("error", "invalid")),
         ("graphql forbidden", {"status": 200, "message": "forbidden",
                                "errors": [{"type": "FORBIDDEN", "message": "forbidden"}]},
-         ("refused", "permission")),
+         "auto-merge", ("refused", "permission")),
         ("graphql other", {"status": 200, "message": "no node",
                            "errors": [{"type": "NOT_FOUND", "message": "no node"}]},
-         ("error", "invalid")),
+         "auto-merge", ("error", "invalid")),
     ]
-    for label, response, want in cases:
-        got = classify(response)
+    for label, response, attempt, want in cases:
+        got = classify(response, attempt)
         if got != want:
             return f"{label}: {got!r}, want {want!r}"
     return None
@@ -833,12 +854,12 @@ def check_stub_run():
         lines = text.splitlines()
         if code != 0:
             return f"the reviewer row without pull_requests exits {code}: {lines[-1:]}"
-        if len(lines) != 20:
-            return f"the run printed {len(lines)} lines, want 19 attempts and one result"
+        if len(lines) != 21:
+            return f"the run printed {len(lines)} lines, want 20 attempts and one result"
         if not lines[0].startswith(
                 "probe pull-request-reviewer contents-read expected=allowed"):
             return f"the first line is {lines[0]!r}"
-        if lines[-1] != "probe pull-request-reviewer result ok 19 attempts":
+        if lines[-1] != "probe pull-request-reviewer result ok 20 attempts":
             return f"the result line is {lines[-1]!r}"
         names = [line.split()[2] for line in lines[:-1]]
         expected_names = [name for name, _expected, _request in
