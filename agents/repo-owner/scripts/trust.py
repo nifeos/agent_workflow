@@ -659,6 +659,44 @@ def selftest():
          bad_main_rc, stdout.getvalue(), 'trust.py:' in stderr.getvalue()),
         (True, True, 1, '', True))
 
+    def fake_edited(last_edited):
+        def fake(*args):
+            if 'graphql' in args:
+                return json.dumps({'__typename': 'Issue', 'lastEditedAt': last_edited,
+                                   'timelineItems': {'totalCount': 1}})
+            return json.dumps(_event()) + '\n'
+        return fake
+
+    add('accept passes the edit time',
+        (accept('o/r', _outside(), trust, run=fake_edited('2027-01-02T00:00:01Z')),
+         accept('o/r', _outside(), trust, run=fake_edited(None))),
+        (Verdict(False, EDITED), Verdict(True, ACCEPTED)))
+
+    add('projection text pinned',
+        all(literal in PROJECTION for literal in (
+            'app: (.performed_via_github_app != null)',
+            'type: (.actor.type // null)',
+            'label: (.label.name // null)',
+            'login: (.actor.login // null)',
+            'select(.event == "labeled" or .event == "unlabeled" or .event == "renamed")')),
+        True)
+
+    add('item projection text pinned',
+        all(literal in ITEM_PROJECTION for literal in (
+            'pull_request: (.pull_request != null)',
+            'author: .user.login',
+            'author_type: .user.type',
+            'labels: [.labels[].name]')),
+        True)
+
+    add('issue query pinned',
+        all(literal in ISSUE_QUERY for literal in (
+            '__typename',
+            'lastEditedAt',
+            'timelineItems(itemTypes: [LABELED_EVENT, UNLABELED_EVENT, '
+            'RENAMED_TITLE_EVENT]) { totalCount }')),
+        True)
+
     comments = [{'author': 'calef'}, {'author': 'stranger'},
                 {'author': 'github-actions[bot]'}]
     add('untrusted comments dropped', trusted_comments(comments, trust),
