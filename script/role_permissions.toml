@@ -5,6 +5,7 @@
 # is implied for every token and never written. `script/role_permissions.py` refuses a row holding
 # a forbidden permission: administration, environments, secrets, variables or repository_hooks.
 # `workflows` comes only through `workflows_on_request`, and `token = false` mints no token at all.
+# `app` names the GitHub App that mints the row's token: `agents` (the default) or `reviewer`.
 #
 # A token carries its row on one repository; part 2 mints them. The names `role_permissions` and
 # `permission_probe` are provisional (nifeos/record:design/naming.md).
@@ -40,6 +41,9 @@ permissions = { contents = "write", pull_requests = "write", issues = "write", a
 # reads the issue a pull request closes.
 [roles.pull-request-reviewer]
 permissions = { pull_requests = "write", contents = "read", issues = "read", actions = "read", checks = "read", statuses = "read" }
+# ruled 2026-12-19: a verdict check trusts only the reviewer App's bot
+# (https://github.com/nifeos/agent_workflow/pull/159#issuecomment-7873123648).
+app = "reviewer"
 
 # checks, statuses and actions read: the shepherd reads check results and run logs. issues write: it
 # writes the ownership-table issue and closes the issues `script/merge_records` names. actions
