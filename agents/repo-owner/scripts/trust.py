@@ -18,7 +18,8 @@ event counts only when the timeline's `labeled` event names a human (type `User`
 event for the same label, and is not followed by a rename or an edit. An outside pull request is
 accepted only when a human member's review, in any state but dismissed or pending, names the
 current head commit, falls strictly after `acceptance_not_before`, and is not followed by a
-rename, a force push or an edit. A push after the review moves the head and voids it. Until
+rename, a force push, a deleted or restored head branch, a reopening or an edit. A push after the
+review moves the head and voids it. Until
 `acceptance_not_before` is set, no acceptance counts, because until #158's cut-over an agent acts
 under a human login and its label event cannot be told apart from a person's.
 
@@ -35,9 +36,9 @@ no title or body can pass. `mark_untrusted` writes the untrusted label on at mos
 the cap. Nothing calls them unattended until part 4a (#164).
 
 Part 2a-iii (#186) adds `pull_request_state`, which reads a pull request's head, newest
-reviews, newest rename, newest force push and edit time in one query, and `review_acceptance`,
-the pure verdict on them. `accept` and `check` use them. `partition` still routes an outside
-pull request without a read until #201.
+reviews, newest rename, force push, head branch deletion, head branch restore and reopening, and
+edit time in one query, and `review_acceptance`, the pure verdict on them. `accept` and `check` use
+them. `partition` still routes an outside pull request without a read until #201.
 
 BUGS.
 
@@ -65,8 +66,9 @@ BUGS.
 8. The acceptance check reads two things, the edit record with its event count and then the
    timeline. An event that arrives between them makes the counts differ, and the item is refused
    until the next run. A pull request is read in one query with no count, since GitHub's filtered
-   `totalCount` is wrong on pull requests. Its newest rename and newest force push each come from a
-   filtered `last: 1` page, which was measured to match the REST timeline.
+   `totalCount` is wrong on pull requests. Its newest rename, force push, head branch deletion,
+   head branch restore and reopening each come from a filtered `last: 1` page, which was measured
+   to match the REST timeline.
 9. Unmeasured: whether GitHub's timeline names a label by its name when applied or by its current
    name. If the current name, renaming another label to the accepting label would make a member's
    old event read as acceptance. Renaming a label needs maintain rights, so only a member can do
@@ -91,9 +93,10 @@ BUGS.
 18. Any review a member submits accepts the head at that moment, including a reply in a thread
     anchored on an older commit, a single line comment, or a review asking for changes. The intake
     comment (#170) tells members so.
-19. Deleting the head branch, recreating it at the reviewed commit and reopening the pull request
-    does not yet void acceptance. #201 adds the restored-branch and reopened voids; until then this
-    is open.
+19. A deleted or restored head branch, or a reopening, at or after the review voids acceptance.
+    Unmeasured: whether GitHub records a restore when a deleted head branch is pushed again rather
+    than restored with the button. The deletion voids acceptance either way, so a member must
+    review again.
 """
 
 import contextlib
@@ -181,6 +184,9 @@ EDITED = 'edited after acceptance'
 OLDER_COMMIT = 'acceptance refused: the review is of an older commit'
 NOT_A_PERSON = 'acceptance refused: the reviewer is not a person'
 FORCE_PUSHED = 'force-pushed after acceptance'
+DELETED = 'head branch deleted after acceptance'
+RESTORED = 'head branch restored after acceptance'
+REOPENED = 'reopened after acceptance'
 COUNTED_REVIEWS = frozenset({'COMMENTED', 'APPROVED', 'CHANGES_REQUESTED'})
 
 
@@ -211,7 +217,13 @@ PULL_REQUEST_QUERY = (
     'renames: timelineItems(itemTypes: [RENAMED_TITLE_EVENT], last: 1) '
     '{ nodes { ... on RenamedTitleEvent { createdAt } } } '
     'forcePushes: timelineItems(itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT], last: 1) '
-    '{ nodes { ... on HeadRefForcePushedEvent { createdAt } } } } } } }')
+    '{ nodes { ... on HeadRefForcePushedEvent { createdAt } } } '
+    'deletions: timelineItems(itemTypes: [HEAD_REF_DELETED_EVENT], last: 1) '
+    '{ nodes { ... on HeadRefDeletedEvent { createdAt } } } '
+    'restores: timelineItems(itemTypes: [HEAD_REF_RESTORED_EVENT], last: 1) '
+    '{ nodes { ... on HeadRefRestoredEvent { createdAt } } } '
+    'reopenings: timelineItems(itemTypes: [REOPENED_EVENT], last: 1) '
+    '{ nodes { ... on ReopenedEvent { createdAt } } } } } } }')
 
 
 def _when(text):
@@ -287,6 +299,9 @@ class PullRequestState:
     edited_at: object
     renamed_at: object
     force_pushed_at: object
+    deleted_at: object
+    restored_at: object
+    reopened_at: object
     reviews: tuple
 
 
@@ -334,7 +349,8 @@ def _newest_event(repository, number, record, key, what):
 
 
 def pull_request_state(repository, number, run=gh):
-    """A pull request's head, edit time, newest rename and force push, and reviews, in one read."""
+    """A pull request's head, edit time, newest rename, force push, head branch deletion, head
+    branch restore and reopening, and reviews, in one read."""
     owner, name = repository.split('/')
     out = run('api', 'graphql', '-f', f'owner={owner}', '-f', f'name={name}',
               '-F', f'number={number}', '-f', 'query=' + PULL_REQUEST_QUERY,
@@ -361,7 +377,11 @@ def pull_request_state(repository, number, run=gh):
     reviews = [_review_of(repository, number, node) for node in reviews_record['nodes']]
     renamed_at = _newest_event(repository, number, record, 'renames', 'rename')
     force_pushed_at = _newest_event(repository, number, record, 'forcePushes', 'force push')
-    return PullRequestState(head, edited_at, renamed_at, force_pushed_at, tuple(reviews))
+    deleted_at = _newest_event(repository, number, record, 'deletions', 'branch deletion')
+    restored_at = _newest_event(repository, number, record, 'restores', 'branch restore')
+    reopened_at = _newest_event(repository, number, record, 'reopenings', 'reopening')
+    return PullRequestState(head, edited_at, renamed_at, force_pushed_at, deleted_at, restored_at,
+                            reopened_at, tuple(reviews))
 
 
 def acceptance(item, trust, events, edited_at):
@@ -442,6 +462,12 @@ def review_acceptance(item, trust, state):
         return Verdict(False, RENAMED)
     if state.force_pushed_at is not None and _when(state.force_pushed_at) >= at:
         return Verdict(False, FORCE_PUSHED)
+    if state.deleted_at is not None and _when(state.deleted_at) >= at:
+        return Verdict(False, DELETED)
+    if state.restored_at is not None and _when(state.restored_at) >= at:
+        return Verdict(False, RESTORED)
+    if state.reopened_at is not None and _when(state.reopened_at) >= at:
+        return Verdict(False, REOPENED)
     if state.edited_at is not None and _when(state.edited_at) >= at:
         return Verdict(False, EDITED)
     return Verdict(True, ACCEPTED)
@@ -740,7 +766,8 @@ def _node(type='User', login='calef', commit=HEAD):
 def _record(**overrides):
     out = {'__typename': 'PullRequest', 'headRefOid': HEAD, 'lastEditedAt': None,
            'reviews': {'nodes': [_node()]}, 'renames': {'nodes': []},
-           'forcePushes': {'nodes': []}}
+           'forcePushes': {'nodes': []}, 'deletions': {'nodes': []},
+           'restores': {'nodes': []}, 'reopenings': {'nodes': []}}
     out.update(overrides)
     return out
 
@@ -761,12 +788,13 @@ def _review(state='COMMENTED', submitted_at=REVIEW_TIME, commit=HEAD, type='User
             'author': {'type': type, 'login': login}}
 
 
-def _reviewed(reviews, head=HEAD, renamed_at=None, force_pushed_at=None, edited_at=None,
-              item=None, trust=None):
+def _reviewed(reviews, head=HEAD, renamed_at=None, force_pushed_at=None, deleted_at=None,
+              restored_at=None, reopened_at=None, edited_at=None, item=None, trust=None):
     try:
         return review_acceptance(
             item or _outside(pull_request=True, labels=[]), trust or _trust(),
-            PullRequestState(head, edited_at, renamed_at, force_pushed_at, tuple(reviews)))
+            PullRequestState(head, edited_at, renamed_at, force_pushed_at, deleted_at,
+                             restored_at, reopened_at, tuple(reviews)))
     except Failure as err:
         return str(err)
 
@@ -1110,6 +1138,18 @@ def selftest():
     add('force-pushed before the review accepted',
         _reviewed([_review()], force_pushed_at='2027-01-02T12:00:00Z'),
         Verdict(True, ACCEPTED))
+    add('deleted after the review refused',
+        _reviewed([_review()], deleted_at=REVIEW_TIME), Verdict(False, DELETED))
+    add('deleted before the review accepted',
+        _reviewed([_review()], deleted_at='2027-01-02T12:00:00Z'), Verdict(True, ACCEPTED))
+    add('restored after the review refused',
+        _reviewed([_review()], restored_at=REVIEW_TIME), Verdict(False, RESTORED))
+    add('restored before the review accepted',
+        _reviewed([_review()], restored_at='2027-01-02T12:00:00Z'), Verdict(True, ACCEPTED))
+    add('reopened after the review refused',
+        _reviewed([_review()], reopened_at=REVIEW_TIME), Verdict(False, REOPENED))
+    add('reopened before the review accepted',
+        _reviewed([_review()], reopened_at='2027-01-02T12:00:00Z'), Verdict(True, ACCEPTED))
     add('edited after the review refused',
         _reviewed([_review()], edited_at=REVIEW_TIME), Verdict(False, EDITED))
     add('newer member review after a rename accepted',
@@ -1311,18 +1351,28 @@ def selftest():
         'renames: timelineItems(itemTypes: [RENAMED_TITLE_EVENT], last: 1) '
         '{ nodes { ... on RenamedTitleEvent { createdAt } } } '
         'forcePushes: timelineItems(itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT], last: 1) '
-        '{ nodes { ... on HeadRefForcePushedEvent { createdAt } } } } } } }')
+        '{ nodes { ... on HeadRefForcePushedEvent { createdAt } } } '
+    'deletions: timelineItems(itemTypes: [HEAD_REF_DELETED_EVENT], last: 1) '
+    '{ nodes { ... on HeadRefDeletedEvent { createdAt } } } '
+    'restores: timelineItems(itemTypes: [HEAD_REF_RESTORED_EVENT], last: 1) '
+    '{ nodes { ... on HeadRefRestoredEvent { createdAt } } } '
+    'reopenings: timelineItems(itemTypes: [REOPENED_EVENT], last: 1) '
+    '{ nodes { ... on ReopenedEvent { createdAt } } } } } } }')
 
     state = _read(_record(lastEditedAt='2027-01-06T00:00:00Z',
                           renames={'nodes': [{'createdAt': '2027-01-04T00:00:00Z'}]},
-                          forcePushes={'nodes': [{'createdAt': '2027-01-05T00:00:00Z'}]}))
+                          forcePushes={'nodes': [{'createdAt': '2027-01-05T00:00:00Z'}]},
+                          deletions={'nodes': [{'createdAt': '2027-01-09T00:00:00Z'}]},
+                          restores={'nodes': [{'createdAt': '2027-01-07T00:00:00Z'}]},
+                          reopenings={'nodes': [{'createdAt': '2027-01-08T00:00:00Z'}]}))
     if isinstance(state, str):
         read_value = state
     else:
         read_value = (state.head, state.edited_at, state.renamed_at, state.force_pushed_at,
-                      len(state.reviews))
-    add('rename, force push and edit read', read_value,
-        (HEAD, '2027-01-06T00:00:00Z', '2027-01-04T00:00:00Z', '2027-01-05T00:00:00Z', 1))
+                      state.deleted_at, state.restored_at, state.reopened_at, len(state.reviews))
+    add('newest events and edit read', read_value,
+        (HEAD, '2027-01-06T00:00:00Z', '2027-01-04T00:00:00Z', '2027-01-05T00:00:00Z',
+         '2027-01-09T00:00:00Z', '2027-01-07T00:00:00Z', '2027-01-08T00:00:00Z', 1))
 
     missing_reviews = _record()
     del missing_reviews['reviews']
@@ -1370,6 +1420,36 @@ def selftest():
     unread = _read(missing_force_pushes)
     add('missing force-push page fails closed',
         isinstance(unread, str) and 'the force push record is malformed' in unread, True)
+
+    missing_deletions = _record()
+    del missing_deletions['deletions']
+    unread = _read(missing_deletions)
+    add('missing deletion page fails closed',
+        isinstance(unread, str) and 'the branch deletion record is malformed' in unread, True)
+
+    missing_restores = _record()
+    del missing_restores['restores']
+    unread = _read(missing_restores)
+    add('missing restore page fails closed',
+        isinstance(unread, str) and 'the branch restore record is malformed' in unread, True)
+
+    missing_reopenings = _record()
+    del missing_reopenings['reopenings']
+    unread = _read(missing_reopenings)
+    add('missing reopening page fails closed',
+        isinstance(unread, str) and 'the reopening record is malformed' in unread, True)
+
+    add('deleted branch read through accept refused',
+        _accept_pull_request(_record(deletions={'nodes': [{'createdAt': REVIEW_TIME}]})),
+        Verdict(False, DELETED))
+
+    add('restored branch read through accept refused',
+        _accept_pull_request(_record(restores={'nodes': [{'createdAt': REVIEW_TIME}]})),
+        Verdict(False, RESTORED))
+
+    add('reopening read through accept refused',
+        _accept_pull_request(_record(reopenings={'nodes': [{'createdAt': REVIEW_TIME}]})),
+        Verdict(False, REOPENED))
 
     calls = []
 
