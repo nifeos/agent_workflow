@@ -7,9 +7,9 @@ THE POLICY. `POLICY_ENV` (`AGENT_WORKFLOW_ORCHESTRATOR`) names an explicit TOML 
 variable is unset, the policy is `$XDG_CONFIG_HOME/agent_workflow/orchestrator.toml`, with
 `~/.config` when `XDG_CONFIG_HOME` is unset or empty. A policy that is absent falls back to
 `DEFAULTS` and says so once on stderr. A found file overlays `DEFAULTS` key by key; an unknown
-section or key, or a value of the wrong type or range, is refused. The six keys are `slots`,
-`per_owner`, `disk_floor_gb`, `reserve_usd`, `prune_command` and `order`; `load_policy` adds
-`source`, the path it read or `built-in-defaults`.
+section or key, or a value of the wrong type or range, is refused. The seven keys are `slots`,
+`per_owner`, `disk_floor_gb`, `reserve_usd`, `prune_command`, `order` and `minutes_per_rank`;
+`load_policy` adds `source`, the path it read or `built-in-defaults`.
 
 THE STATE. `default_state_path()` is `$XDG_STATE_HOME/agent_workflow/orchestrator.json`, else
 `~/.local/state/agent_workflow/orchestrator.json`. Every read-modify-write holds an exclusive
@@ -19,17 +19,21 @@ THE STATE. `default_state_path()` is `$XDG_STATE_HOME/agent_workflow/orchestrato
 "lane", "started", "heartbeat", "pid"}`; a queue entry is `{"requested", "owner", "lane", "args"}`,
 where `args` holds what a `start` needs to run again.
 
-ADMISSION AND THE QUEUE. `admit` reclaims rows whose launch pid is gone, then admits when a slot and
-the requester's `per_owner` cap allow and, under `order = "highest-risk-first"`, no queued request
-of the same or a better rank whose owner is under `per_owner` could take the slot. Otherwise it
-appends the request to the queue and names its position, with the reason (`slots full`, `per_owner
-cap` or `queued behind rank <r>`); the launcher prints that line and exits 0.
-`drain` starts the request `next_index` names when a slot frees, or reports the same refusal with
-the queue unchanged. Under `order = "oldest-waiting-first"` (the default) that is the oldest
-request. Under `"highest-risk-first"` it is the request with the smallest rank (a queue entry's
-`args.rank`, 0 when it names none), then the oldest, skipping one whose owner is at `per_owner`; a
-launcher started with `--seat` gives the rank (`script/opencode_junior`). `register_pid` and
-`release` set and remove a row; `continue` resumes a session and takes no slot.
+ADMISSION AND THE QUEUE. `admit` reclaims rows whose launch pid is gone, then admits when a
+slot and the requester's `per_owner` cap allow and, under `order = "earliest-deadline-first"`,
+no queued request whose owner is under `per_owner` has a deadline at or before the new
+request's. Otherwise it appends the request to the queue and names its position, with the
+reason (`slots full`, `per_owner cap` or `queued behind deadline <time>`); the launcher prints
+that line and exits 0. `drain` starts the request `next_index` names when a slot frees, or
+reports the same refusal with the queue unchanged. Under `order = "oldest-waiting-first"` (the
+default) that is the oldest request. Under `"earliest-deadline-first"` a request's deadline is
+the time it was queued plus its rank (a queue entry's `args.rank`, 0 when it names none) times
+`minutes_per_rank`, and `drain` starts the earliest deadline, then the oldest request on a tie,
+skipping one whose owner is at `per_owner`; a launcher started with `--repository` gives the
+rank (`script/opencode_junior`). A `requested` time that does not parse counts as the epoch. A
+deadline never moves, so no request starves, and ranks keep their order however deep the queue
+grows. `register_pid` and `release` set and remove a row; `continue` resumes a session and
+takes no slot.
 
 THE DISK. `disk_free_gb` measures the state file's directory. Below `disk_floor_gb`, a configured
 `prune_command` runs once and the disk is measured again. If it is now above the floor, admission
@@ -74,15 +78,18 @@ DEFAULTS = {
     'reserve_usd': 1.0,
     'prune_command': '',
     'order': 'oldest-waiting-first',
+    'minutes_per_rank': 60,
 }
 SECTIONS = {
     'host': ('slots', 'per_owner', 'disk_floor_gb', 'reserve_usd'),
     'remediate': ('prune_command',),
-    'queue': ('order',),
+    'queue': ('order', 'minutes_per_rank'),
 }
 ORDER = 'oldest-waiting-first'
-RISK_ORDER = 'highest-risk-first'
-ORDERS = (ORDER, RISK_ORDER)
+DEADLINE_ORDER = 'earliest-deadline-first'
+ORDERS = (ORDER, DEADLINE_ORDER)
+EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
+LATEST = datetime.datetime.max.replace(tzinfo=datetime.timezone.utc)
 
 
 class Error(Exception):
@@ -116,10 +123,11 @@ def _is_number(value):
 def _defaults_line(values):
     return ('orchestrator: using built-in defaults (slots={slots} per_owner={per_owner} '
             'disk_floor_gb={disk_floor_gb} reserve_usd={reserve_usd} prune_command={prune} '
-            'order={order})').format(
+            'order={order} minutes_per_rank={minutes_per_rank})').format(
                 slots=values['slots'], per_owner=values['per_owner'],
                 disk_floor_gb=values['disk_floor_gb'], reserve_usd=values['reserve_usd'],
-                prune=json.dumps(values['prune_command']), order=values['order'])
+                prune=json.dumps(values['prune_command']), order=values['order'],
+                minutes_per_rank=values['minutes_per_rank'])
 
 
 def _check_value(path, key, value):
@@ -136,6 +144,9 @@ def _check_value(path, key, value):
         if value not in ORDERS:
             raise Error(f'{path}: order must be one of '
                         + ', '.join(repr(order) for order in ORDERS))
+    elif key == 'minutes_per_rank':
+        if not _is_int(value) or value < 1:
+            raise Error(f'{path}: minutes_per_rank must be an integer at least 1')
 
 
 def _overlay(path, document, values):
@@ -152,7 +163,7 @@ def _overlay(path, document, values):
 
 
 def load_policy(env=None, announce=True):
-    """The flat policy: the six keys and `source`. A missing default file falls back to DEFAULTS
+    """The flat policy: the seven keys and `source`. A missing default file falls back to DEFAULTS
     and says so on stderr; an explicit file that is missing or bad is an Error."""
     env = os.environ if env is None else env
     explicit = env.get(POLICY_ENV)
@@ -348,18 +359,40 @@ def _rank(entry):
     return rank if _is_int(rank) and rank >= 0 else 0
 
 
+def _requested_at(entry):
+    """When a queued request was queued. A time that does not parse reads as the epoch, so that
+    request starts first and leaves the queue."""
+    try:
+        return datetime.datetime.strptime(entry.get('requested'), '%Y-%m-%dT%H:%M:%SZ').replace(
+            tzinfo=datetime.timezone.utc)
+    except (TypeError, ValueError):
+        return EPOCH
+
+
+def _deadline(entry, minutes_per_rank):
+    """A queued request's deadline: when it was queued, plus its rank times minutes_per_rank.
+    A deadline past the last time `datetime` holds is that last time, so a huge rank queues
+    last instead of failing every later admit and drain."""
+    try:
+        return _requested_at(entry) + datetime.timedelta(minutes=_rank(entry) * minutes_per_rank)
+    except OverflowError:
+        return LATEST
+
+
 def next_index(policy, state):
     """The queue position `drain` starts next.
 
-    Under oldest-waiting-first it is the head. Under highest-risk-first it is the entry with the
-    smallest (rank, requested time, position) whose owner is under `per_owner`; when every owner
-    is at its cap, the smallest entry, so the refusal names that entry's reason.
+    Under oldest-waiting-first it is the head. Under earliest-deadline-first it is the entry with
+    the earliest (deadline, requested time, position) whose owner is under `per_owner`; when every
+    owner is at its cap, the first entry in that order.
     """
     queue = state['queue']
-    if policy['order'] != RISK_ORDER:
+    if policy['order'] != DEADLINE_ORDER:
         return 0
+    minutes = policy['minutes_per_rank']
     ordered = sorted(range(len(queue)),
-                     key=lambda i: (_rank(queue[i]), queue[i].get('requested', ''), i))
+                     key=lambda i: (_deadline(queue[i], minutes),
+                                    _requested_at(queue[i]), i))
     for i in ordered:
         if _count_owner(state['rows'], queue[i]['owner']) < policy['per_owner']:
             return i
@@ -370,8 +403,9 @@ def admit(policy, path, request, session, owner, lane, pid, measure=disk_free_gb
           run_shell=run_shell, out=sys.stderr):
     """Admit a start, or queue it and name its position.
 
-    Admit a start when a slot and the owner cap allow and, under highest-risk-first, no queued
-    request of the same or a better rank could take the slot; else queue it and name its position.
+    Admit a start when a slot and the owner cap allow and, under earliest-deadline-first, no queued
+    request with a deadline at or before the new request's could take the slot; else queue it and
+    name its position.
     """
     with locked(path):
         state = load_state(path)
@@ -392,14 +426,17 @@ def admit(policy, path, request, session, owner, lane, pid, measure=disk_free_gb
             save_state(path, state)
             return {'admitted': False, 'position': len(state['queue']),
                     'reason': f'per_owner cap {count}/{per_owner} for {owner}'}
-        if policy['order'] == RISK_ORDER:
-            waiting = [_rank(entry) for entry in state['queue']
-                       if _count_owner(rows, entry['owner']) < per_owner]
-            if waiting and min(waiting) <= _rank({'args': request}):
-                state['queue'].append(_requested(owner, lane, request))
+        if policy['order'] == DEADLINE_ORDER:
+            entry = _requested(owner, lane, request)
+            minutes = policy['minutes_per_rank']
+            waiting = [_deadline(queued, minutes) for queued in state['queue']
+                       if _count_owner(rows, queued['owner']) < per_owner]
+            if waiting and min(waiting) <= _deadline(entry, minutes):
+                state['queue'].append(entry)
                 save_state(path, state)
+                earliest = min(waiting).strftime('%Y-%m-%dT%H:%M:%SZ')
                 return {'admitted': False, 'position': len(state['queue']),
-                        'reason': f'queued behind rank {min(waiting)}'}
+                        'reason': f'queued behind deadline {earliest}'}
         try:
             _check_disk(policy, path, state, measure, run_shell, out)
         except Error:

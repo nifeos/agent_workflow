@@ -9,3 +9,6 @@ prune_command = "python3 helpers/prune_worktrees.py --remove && python3 helpers/
 
 [queue]
 order = "oldest-waiting-first"
+
+# Under order = "earliest-deadline-first", each rank adds this many minutes to a request's deadline.
+minutes_per_rank = 60
