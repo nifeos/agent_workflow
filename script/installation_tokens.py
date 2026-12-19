@@ -31,16 +31,35 @@ seconds after it; a JSON body; and a `token` that is a non-empty string of lette
 underscores, the only shape GitHub mints and one safe in an `Authorization` header. Any difference
 revokes the token when it is header-safe and raises `MintError` naming what differed.
 
+THE CACHE. `mint` caches each token at `<base>/agent_workflow/installation_token`, where `<base>`
+is `XDG_CACHE_HOME` when it holds an absolute path, else `~/.cache`. The directory is mode 0700 and
+each file mode 0600; the directory is opened once with `O_DIRECTORY | O_NOFOLLOW`, and every file
+in it is opened, read and replaced through that descriptor, whose owner and mode the read checks
+from `fstat`. A file's name is a digest of the App, the role, the lowercased repository and the
+workflows flag. Each file holds eight fields: the App's name and `app_id`, the role, the
+repository, the workflows flag, the token's value and `expires_at`, and the permissions GitHub
+reported. A cached token is used only when all eight match the request, `expires_at` is more than
+600 seconds and at most 3700 seconds after the mint, and its permissions are the request's or the
+request's plus `metadata: read`; a file failing any check is ignored and replaced, and `os.replace`
+replaces a symbolic link at the name and never its target. `forget` removes one file and needs no
+configuration, key or request.
+
 ERRORS. `ConfigError` is a usage or configuration fault: `script/installation_token` exits 2.
 `MintError` is a refusal or a wider grant: it exits 1. A message names the HTTP status and
 GitHub's message when there is one, and never a token, a JWT or key material.
 
 BUGS. Until part 3's sandbox, the broker is a guard against accident, not a boundary: a session
 running as the same user can read the key file and mint any row. The checks on the key file keep
-the key out of every repository and away from other users. Every `token` call mints a fresh token;
-#194 adds the cache. The API address is fixed at `https://api.github.com`, so GitHub Enterprise
-Server is not supported. The caller chooses the configuration file (`INSTALLATION_TOKEN_CONFIG`),
-and so which App ID and which key file are used. The address is fixed and proxies are ignored, but
+the key out of every repository and away from other users. Two callers that find the cache stale
+at the same moment both mint: tokens are independent, so this costs a request, not correctness. A
+cache write that fails leaves the token uncached, and a temporary file a crash leaves behind
+(`.tmp-*`) is never read and never removed. A token the cache holds stays valid at GitHub until it
+expires; `forget` drops the file and does not revoke the token. The cache directory follows
+`XDG_CACHE_HOME` and `HOME`, so a caller who controls the environment chooses which cached token
+is served; part 3's broker sets its own. The API address is fixed at `https://api.github.com`, so
+GitHub Enterprise Server is not supported. The caller chooses the configuration file
+(`INSTALLATION_TOKEN_CONFIG`), and so which App ID and which key file are used. The address is
+fixed and proxies are ignored, but
 the TLS trust store (`SSL_CERT_FILE`, `SSL_CERT_DIR`) and the `openssl` found on `PATH` still
 follow the environment, so a caller who controls the environment and the network can intercept the
 JWT. Part 3's broker therefore runs
@@ -59,9 +78,11 @@ from __future__ import annotations
 import base64
 import datetime
 import errno
+import hashlib
 import json
 import os
 import re
+import secrets
 import stat
 import subprocess
 import time
@@ -78,6 +99,9 @@ TIMEOUT = 30
 REPOSITORY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")
 TOKEN = re.compile(r"^[A-Za-z0-9_]+$")
 APP_KEYS = ("app_id", "key_file")
+CACHE_MARGIN = 600          # a cached token is used only with more than this many seconds left
+CACHE_NAME = re.compile(r"^[0-9a-f]{64}\.json$")
+CACHE_LIMIT = 65536         # bytes read from one cache file at most
 
 
 class ConfigError(Exception):
@@ -375,9 +399,10 @@ def load_roles():
                           + "; ".join(str(error).splitlines()))
 
 
-def _row(role_name):
+def _row(role_name, roles=None):
     """The role's row; an unknown role and a row with no token are `ConfigError`."""
-    roles = load_roles()
+    if roles is None:
+        roles = load_roles()
     role = roles.get(role_name)
     if role is None:
         raise ConfigError(f"no role {role_name!r} in the table")
@@ -396,55 +421,234 @@ def _app_key(role, config):
     return app, config, open_key_file(app.key_file)
 
 
-def mint(role_name, repository, workflows=False, config=None, now=None):
-    """Mint one token for `role_name` on `repository`, or raise `ConfigError`/`MintError`."""
+def cache_directory():
+    """The token cache's directory: `<base>/agent_workflow/installation_token`."""
+    base = os.environ.get("XDG_CACHE_HOME")
+    if not base or not os.path.isabs(base):
+        base = os.path.join(os.path.expanduser("~"), ".cache")
+    return os.path.join(base, "agent_workflow", "installation_token")
+
+
+def cache_file_name(app, role, repository, workflows):
+    """The cache file's name: a digest of everything a cached token is good for."""
+    text = f"{app}\n{role}\n{repository.lower()}\n{'workflows' if workflows else 'plain'}"
+    return hashlib.sha256(text.encode()).hexdigest() + ".json"
+
+
+def _open_cache_directory(create):
+    """The cache directory's descriptor after its checks, or `None` when it is absent."""
+    path = cache_directory()
+    if create:
+        try:
+            os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+            try:
+                os.mkdir(path, 0o700)
+            except FileExistsError:
+                pass
+            else:
+                os.chmod(path, 0o700)
+        except OSError:
+            raise ConfigError(f"{path}: the token cache directory cannot be opened")
+    elif not os.path.lexists(path):
+        return None
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        raise ConfigError(f"{path}: the token cache directory cannot be opened")
+    try:
+        status = os.fstat(fd)
+        if not stat.S_ISDIR(status.st_mode):
+            raise ConfigError(f"{path}: the token cache directory is not a directory")
+        if status.st_uid != os.getuid():
+            raise ConfigError(f"{path}: the token cache directory is owned by another user")
+        if status.st_mode & 0o077:
+            raise ConfigError(f"{path}: the token cache directory has mode "
+                              f"{oct(status.st_mode & 0o777)}; it must be 0700")
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _read_cached(dir_fd, name, app, app_id, role, repository, workflows, permissions, now):
+    """The cached token when the file passes every check; else `None`. Never raises."""
+    fd = None
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+        status = os.fstat(fd)
+        if not stat.S_ISREG(status.st_mode):
+            return None
+        if status.st_uid != os.getuid():
+            return None
+        if status.st_mode & 0o777 != 0o600:
+            return None
+        raw = b""
+        while len(raw) <= CACHE_LIMIT:
+            chunk = os.read(fd, CACHE_LIMIT + 1 - len(raw))
+            if not chunk:
+                break
+            raw += chunk
+        if len(raw) > CACHE_LIMIT:
+            return None
+        entry = json.loads(raw.decode("utf-8"))
+        if not isinstance(entry, dict):
+            return None
+        if set(entry) != {"app", "app_id", "role", "repository", "workflows", "value",
+                          "expires_at", "permissions"}:
+            return None
+        if entry["app"] != app:
+            return None
+        if not isinstance(entry["app_id"], int) or isinstance(entry["app_id"], bool):
+            return None
+        if entry["app_id"] != app_id:
+            return None
+        if entry["role"] != role:
+            return None
+        if entry["repository"] != repository.lower():
+            return None
+        if entry["workflows"] is not workflows:
+            return None
+        value = entry["value"]
+        if not isinstance(value, str) or not TOKEN.fullmatch(value):
+            return None
+        expires_at = entry["expires_at"]
+        if not isinstance(expires_at, int) or isinstance(expires_at, bool):
+            return None
+        if not now + CACHE_MARGIN < expires_at <= now + 3700:
+            return None
+        cached_permissions = entry["permissions"]
+        if not (cached_permissions == permissions
+                or cached_permissions == {**permissions, "metadata": "read"}):
+            return None
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        return None
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+    return Token(value=value, expires_at=expires_at, permissions=dict(cached_permissions),
+                 repository=repository, app=app, role=role)
+
+
+def _write_cached(dir_fd, name, token, app_id, workflows):
+    """Write one cache file; a failure leaves the token uncached and is ignored."""
+    tmp = f".tmp-{secrets.token_hex(8)}"
+    fd = None
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600,
+                     dir_fd=dir_fd)
+        os.fchmod(fd, 0o600)
+        data = json.dumps({
+            "app": token.app,
+            "app_id": app_id,
+            "role": token.role,
+            "repository": token.repository.lower(),
+            "workflows": workflows,
+            "value": token.value,
+            "expires_at": token.expires_at,
+            "permissions": token.permissions,
+        }, sort_keys=True).encode()
+        while data:
+            written = os.write(fd, data)
+            data = data[written:]
+        os.close(fd)
+        fd = None
+        os.replace(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+    except OSError:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            os.unlink(tmp, dir_fd=dir_fd)
+        except OSError:
+            pass
+
+
+def forget(role_name, repository, workflows=False, roles=None):
+    """Remove the cache file for one role, repository and workflows flag."""
+    _check_repository(repository)
+    role = _row(role_name, roles)
+    fd = _open_cache_directory(create=False)
+    if fd is None:
+        return
+    try:
+        os.unlink(cache_file_name(role.app, role_name, repository, workflows), dir_fd=fd)
+    except FileNotFoundError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def mint(role_name, repository, workflows=False, config=None, now=None, roles=None):
+    """Mint one token for `role_name` on `repository`, or raise `ConfigError`/`MintError`.
+
+    `roles` replaces the role table for the selftest in process only; no flag or environment
+    variable reaches it.
+    """
     if now is None:
         now = int(time.time())
     _check_repository(repository)
-    role = _row(role_name)
+    role = _row(role_name, roles)
     permissions = requested(role, workflows)
     app, config, key_fd = _app_key(role, config)
+    dir_fd = None
     try:
-        jwt = app_jwt(app.app_id, key_fd, now)
+        try:
+            dir_fd = _open_cache_directory(create=True)
+            cache_name = cache_file_name(role.app, role_name, repository, workflows)
+            cached = _read_cached(dir_fd, cache_name, role.app, app.app_id, role_name,
+                                  repository, workflows, permissions, now)
+            if cached is not None:
+                return cached
+            jwt = app_jwt(app.app_id, key_fd, now)
+        finally:
+            os.close(key_fd)
+        client = _opener()
+        status, raw = _request(client, "GET",
+                              f"{config.api}/repos/{repository}/installation", jwt=jwt)
+        if status == 404:
+            raise MintError(f"the {role.app} App is not installed on {repository}")
+        if not 200 <= status < 300:
+            raise MintError(_status_message("the installation lookup", status, raw))
+        lookup = _json(raw)
+        installation = lookup.get("id") if isinstance(lookup, dict) else None
+        if not isinstance(installation, int) or isinstance(installation, bool):
+            raise MintError("the installation lookup named no installation id")
+        name = repository.split("/", 1)[1]
+        status, raw = _request(
+            client, "POST", f"{config.api}/app/installations/{installation}/access_tokens",
+            jwt=jwt, body={"repositories": [name], "permissions": permissions})
+        if not 200 <= status < 300:
+            raise MintError(_status_message("the token mint", status, raw))
+        body = _json(raw)
+        differences = _grant_differences(body, permissions, repository, now)
+        if differences:
+            note = "not revoked: there was no token to revoke"
+            value = body.get("token") if isinstance(body, dict) else None
+            if isinstance(value, str) and TOKEN.fullmatch(value):
+                try:
+                    revoke_status, _raw = _request(client, "DELETE",
+                                                  f"{config.api}/installation/token", token=value)
+                except MintError:
+                    note = "the revocation request failed"
+                else:
+                    note = f"revocation answered {revoke_status}"
+            elif isinstance(value, str) and value:
+                note = "not revoked: the token is not a header-safe value"
+            raise MintError("; ".join(differences) + "; " + note)
+        expires = int(datetime.datetime.fromisoformat(body["expires_at"]).timestamp())
+        token = Token(value=body["token"], expires_at=expires,
+                      permissions=dict(body["permissions"]), repository=repository,
+                      app=role.app, role=role_name)
+        _write_cached(dir_fd, cache_name, token, app.app_id, workflows)
+        return token
     finally:
-        os.close(key_fd)
-    client = _opener()
-    status, raw = _request(client, "GET",
-                          f"{config.api}/repos/{repository}/installation", jwt=jwt)
-    if status == 404:
-        raise MintError(f"the {role.app} App is not installed on {repository}")
-    if not 200 <= status < 300:
-        raise MintError(_status_message("the installation lookup", status, raw))
-    lookup = _json(raw)
-    installation = lookup.get("id") if isinstance(lookup, dict) else None
-    if not isinstance(installation, int) or isinstance(installation, bool):
-        raise MintError("the installation lookup named no installation id")
-    name = repository.split("/", 1)[1]
-    status, raw = _request(
-        client, "POST", f"{config.api}/app/installations/{installation}/access_tokens",
-        jwt=jwt, body={"repositories": [name], "permissions": permissions})
-    if not 200 <= status < 300:
-        raise MintError(_status_message("the token mint", status, raw))
-    body = _json(raw)
-    differences = _grant_differences(body, permissions, repository, now)
-    if differences:
-        note = "not revoked: there was no token to revoke"
-        value = body.get("token") if isinstance(body, dict) else None
-        if isinstance(value, str) and TOKEN.fullmatch(value):
-            try:
-                revoke_status, _raw = _request(client, "DELETE",
-                                              f"{config.api}/installation/token", token=value)
-            except MintError:
-                note = "the revocation request failed"
-            else:
-                note = f"revocation answered {revoke_status}"
-        elif isinstance(value, str) and value:
-            note = "not revoked: the token is not a header-safe value"
-        raise MintError("; ".join(differences) + "; " + note)
-    expires = int(datetime.datetime.fromisoformat(body["expires_at"]).timestamp())
-    return Token(value=body["token"], expires_at=expires,
-                 permissions=dict(body["permissions"]), repository=repository,
-                 app=role.app, role=role_name)
+        if dir_fd is not None:
+            os.close(dir_fd)
 
 
 def identity(role_name, config=None, now=None):
