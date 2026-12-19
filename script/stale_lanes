@@ -7,7 +7,9 @@
 A pull request, draft or ready, is stalled when all four hold:
 
 1. the first line of its body is an owner line (skills/queue/SKILL.md, "The owner line") whose
-   owner is not `none`;
+   owner is not `none`, or whose newest waiting line is an unanswered `plan-review ` or
+   `final-review ` wait. A pull request with owner `none` and any other waiting reason, an
+   answered review wait, or no waiting reason stays skipped;
 2. neither its head commit nor its body has changed for N minutes (default 20): the newer of the
    head commit's `committedDate` and the body's `lastEditedAt` (its `createdAt` when never edited)
    is at least N minutes old;
@@ -17,14 +19,18 @@ A pull request, draft or ready, is stalled when all four hold:
 
 It prints one line per stalled pull request, the longest idle first (then by `<owner>/<repo>#<N>`):
 
-    <owner>/<repo>#<N> <owner string> idle <minutes>m <route> (<cause>)[ waiting <reason>]
+    <owner>/<repo>#<N> <owner string> idle <minutes>m <route> (<cause>) waiting <reason>
+    <owner>/<repo>#<N> <owner string> idle <minutes>m <route> (<cause>) answered waiting <reason>
 
 `<route>` is one of `leave`, `resume`, `new-lane` and `maintainer`, picked by "THE ROUTES" below
 from the state of the owner and of each owner string its `WAITING` reason names.
 
 `<reason>` is the text after `WAITING ` on the last line that states one (below) in the newest of
-its last five comments that states one, else in its body; with neither, the ` waiting` part is
-left out.
+its last five comments and last 20 reviews, read together in time order, that states one, else in
+its body; with neither, the ` waiting <reason>` part is left out. A review with an empty body or no
+`submittedAt` (a pending review) is not read. An answered review wait keeps its reason, and
+`answered` prints before ` waiting` from that boolean, never from the reason's wording: a reason's
+own text is printed only after ` waiting`, so it cannot forge the marker.
 
 A line states a WAITING reason when, outside a fenced code block, it starts with `WAITING ` once its
 leading spaces and any leading `>`, `-` and `*` characters (and the spaces between them) are
@@ -44,19 +50,35 @@ matches gives the route and the cause printed in parentheses:
 3. the owner is `running`, age `R` or more: `maintainer`, `owner running <m>m, past <R>m`;
 4. a waited agent is `running`, age `R` or more: `maintainer`,
    `waits on <owner string> running <m>m, past <R>m`;
-5. the owner is `idle here` and is not a top-level session: `resume`, `owner idle here`;
-6. the owner is `ended` and every waited agent is `ended` or `idle`, or there is none: `new-lane`,
+5. the owner is `none` and the reason is an unanswered `plan-review ` or `final-review ` wait:
+   `review`, `waiting <kind>`;
+6. the owner is `idle here` and is not a top-level session: `resume`, `owner idle here`;
+7. the owner is `ended` and every waited agent is `ended` or `idle`, or there is none: `new-lane`,
    `owner ended`;
-7. the owner is `ended` and a waited agent is `unknown`: `maintainer`,
+8. the owner is `ended` and a waited agent is `unknown`: `maintainer`,
    `owner ended, waits on <owner string> unknown` (the first such, in reason order);
-8. the owner is `idle here` and is a top-level session: `maintainer`,
+9. the owner is `idle here` and is a top-level session: `maintainer`,
    `owner idle here, a top-level session`;
-9. the owner is `idle`, not `here`: `maintainer`, `owner idle in another session`;
-10. otherwise, the owner is `unknown`: `maintainer`, `owner unknown`.
+10. the owner is `idle`, not `here`: `maintainer`, `owner idle in another session`;
+11. otherwise, the owner is `unknown`: `maintainer`, `owner unknown`.
 
 A top-level session is an owner whose agent part, or the handle `script/owner_state`'s
-`resolve_ledger` gives for its UUID, starts with `session-`. Within rules 1, 4 and 7 the first
+`resolve_ledger` gives for its UUID, starts with `session-`. Within rules 1, 4 and 8 the first
 waited agent in reason order that matches is named.
+
+RULE 5, THE REVIEW ROUTE. A pull request whose owner is `none` and whose newest waiting line is an
+unanswered `plan-review <target>` or `final-review <target>` is offered to a reviewer: `review`
+tells the sweep to start one. The launcher writes the reviewer's owner string on the owner line
+while it runs, so rules 2 and 3 leave a running reviewer and a past-`R` one goes to the
+maintainer. A comment or pull-request review answers the wait when one of its first three lines,
+stripped of leading spaces, opens with `# Plan review of`, `# Plan re-review of`, `# Review of` or
+`Review model:` and it is newer than the waiting line, or, for a wait taken from the body, strictly
+newer than the body's edit (`lastEditedAt`, or `createdAt` when never edited); a non-review wait is
+never answered by a review. An answered wait keeps its reason, and its line carries `answered`
+before ` waiting`, so an ended reviewer routes `new-lane (owner ended)` with
+`answered waiting plan-review on <target>` and the sweep launches the fresh senior on the lane's
+arm. A pull request with owner `none` labelled `needs-architect` is never routed to a reviewer,
+since a parked pull request is not waiting for one.
 
 Exit 0 when no pull request is stalled, 1 when any is, 2 on bad usage, when GitHub gives no answer,
 or when its answer has an unexpected shape (one line on stderr). `--selftest` runs the checks over
@@ -64,7 +86,9 @@ the fixtures in `script/fixtures/stale_lanes/` with no network call and prints
 `stale_lanes selftest: <n> cases pass`, or one line per failing case on stderr and exits 1.
 
 Name: provisional, minted 2026-12-13 (UTC) by lane/stale-lanes (#64). The routes and
---running-minutes: provisional, minted 2026-12-14 (UTC) by lane/owner-routing (#78).
+--running-minutes: provisional, minted 2026-12-14 (UTC) by lane/owner-routing (#78). REVIEW_WAITS,
+review_wait, REVIEW_HEADERS, REVIEW_MODEL_PREFIX, opens_review, timed_events, waiting_state and
+the `review` route word: provisional, minted 2026-12-19 (UTC) by lane/senior-routing (#176).
 
 # THE API CONTRACT
 
@@ -72,8 +96,10 @@ It shares one API budget with every agent and script on the account, so:
 
 1. It runs one GraphQL search,
    `is:pr is:open is:public archived:false org:nifeos org:partsfoundry`, 50 pull requests a page
-   (about 2 points a page), through `gh api graphql`. It never runs `gh pr checks`, whose gh
-   2.106.0 has no `--json`, nor `gh pr view --json`, which has no `mergeQueueEntry`.
+   (about 2 points a page), through `gh api graphql`. Each node reads its body, its
+   `comments(last:5)` and `reviews(last:20)` for the waiting line, and its `labels(first:20)`. It
+   never runs `gh pr checks`, whose gh 2.106.0 has no `--json`, nor `gh pr view --json`, which has
+   no `mergeQueueEntry`.
 2. It does not poll and does not loop on a timer: it runs once and exits.
 3. It reads the owner state from this machine's files, with no network call, and changes nothing.
 
@@ -83,10 +109,13 @@ commit and the body count, so a lane that talks only in comments reads as idle. 
 at most 1000 pull requests; past that, one line on stderr names the count and the rest are not
 read. Private repositories are left out on purpose (`is:public`), since a WAITING reason from one
 could carry machine-local text into the public ownership table; a lane there is swept by hand.
-Only the last five comments are read for a WAITING reason. An owner line anywhere but the body's
-first line is not read. An owner on another machine, or one the hook has no record of, reads
+Only the last five comments and last 20 reviews are read for a WAITING reason. An owner line
+anywhere but the body's first line is not read. An owner on another machine, or one the hook has no record of, reads
 `unknown` and routes to the maintainer; the routes are only as exact as `script/owner_state` (its
-BUGS). An owner string in a WAITING reason is read only from the reason's last WAITING line.
+BUGS). An owner string in a WAITING reason is read only from the reason's last WAITING line. A
+review with an empty body, such as a reply to an inline thread, or with a null `submittedAt` is
+skipped, so the review that answers a wait needs its own body; only the last 20 reviews are read,
+and a newer reply can push the opening review out of that window.
 """
 
 import contextlib
@@ -107,12 +136,17 @@ DEFAULT_RUNNING_MINUTES = 180
 RUNNING_CHECK_STATES = {'QUEUED', 'IN_PROGRESS', 'WAITING', 'PENDING'}
 RUNNING_STATUS_STATES = {'PENDING'}
 REASON_LIMIT = 120
+REVIEW_WAITS = ('plan-review', 'final-review')
+REVIEW_HEADERS = ('# Plan review of', '# Plan re-review of', '# Review of')
+REVIEW_MODEL_PREFIX = 'Review model:'
 OWNER_IN_REASON = re.compile(r'(?:claude-code|opencode)@[A-Za-z0-9][A-Za-z0-9.-]*/[A-Za-z0-9_-]+')
 STATE_LINE = re.compile(r'^(\S+) (running|idle|ended|unknown)(?: ([0-9]+)m since (\S+))?( here)?$')
 SEARCH_QUERY = '''query($q:String!,$after:String){search(query:$q,type:ISSUE,first:50,after:$after){issueCount pageInfo{hasNextPage endCursor}
 nodes{... on PullRequest{number isDraft createdAt lastEditedAt body repository{nameWithOwner}
 mergeQueueEntry{state}
-comments(last:5){nodes{body}}
+labels(first:20){nodes{name}}
+comments(last:5){nodes{body createdAt}}
+reviews(last:20){nodes{body submittedAt}}
 commits(last:1){nodes{commit{oid committedDate statusCheckRollup{contexts(first:1){checkRunCountsByState{state count} statusContextCountsByState{state count}}}}}}}}}}'''
 
 
@@ -169,9 +203,88 @@ def cut_reason(reason):
     return reason
 
 
+def review_wait(reason):
+    """The review wait word `reason` starts with, or None.
+
+    The words are `REVIEW_WAITS`; `reason` must start with the word and a space. A None `reason`
+    gives None.
+    """
+    if reason is None:
+        return None
+    for word in REVIEW_WAITS:
+        if reason.startswith(word + ' '):
+            return word
+    return None
+
+
 def waiting_reason(text):
     """`waiting_line(text)`, cut as the listing prints it, or None."""
     return cut_reason(waiting_line(text))
+
+
+def opens_review(body):
+    """True when one of the first three lines of `body` opens a review.
+
+    A line opens one when, stripped of leading spaces, it starts with a heading in
+    `REVIEW_HEADERS` or with `REVIEW_MODEL_PREFIX`.
+    """
+    for line in body.split('\n')[:3]:
+        stripped = line.lstrip()
+        if stripped.startswith(REVIEW_HEADERS) or stripped.startswith(REVIEW_MODEL_PREFIX):
+            return True
+    return False
+
+
+def timed_events(node):
+    """Every comment and review of `node` as `(time, body)`, in time order.
+
+    A comment's time is its `createdAt`; a review's is its `submittedAt`. A review whose body is
+    empty or whitespace-only, or whose `submittedAt` is null, is skipped. When any event has a
+    timestamp the list is sorted by it, ISO strings comparing lexicographically; when none does,
+    the array order is kept, comments before reviews.
+    """
+    comments = (node.get('comments') or {}).get('nodes') or []
+    reviews = (node.get('reviews') or {}).get('nodes') or []
+    events = [(comment.get('createdAt'), comment.get('body') or '') for comment in comments]
+    for review in reviews:
+        body = review.get('body') or ''
+        if not body.strip() or review.get('submittedAt') is None:
+            continue
+        events.append((review['submittedAt'], body))
+    if any(time is not None for time, _ in events):
+        events.sort(key=lambda event: event[0] or '')
+    return events
+
+
+def waiting_state(events, body, body_time=None):
+    """`(line, answered)` for one pull request, from its events and then its body.
+
+    Scan `events` newest to oldest: a review sets the `newer_review` flag and is not a wait, and
+    the first event holding a WAITING line gives the line. When no event holds one, the body's
+    line is used, and the wait is answered only by a review with a timestamp strictly later than
+    `body_time` (the body's `lastEditedAt`, else its `createdAt`), ISO strings comparing
+    lexicographically; when no event has a timestamp, the array order decides, as it does for an
+    event wait. The wait is answered when it is a review wait and a newer review was seen; a
+    non-review wait is never answered by a review.
+    """
+    line = None
+    newer_review = False
+    for _, text in reversed(events):
+        if opens_review(text):
+            newer_review = True
+            continue
+        candidate = waiting_line(text)
+        if candidate is not None:
+            line = candidate
+            break
+    if line is None:
+        line = waiting_line(body)
+        if line is not None and body_time is not None \
+                and any(time is not None for time, _ in events):
+            newer_review = any(opens_review(text) and time is not None and time > body_time
+                               for time, text in events)
+    answered = review_wait(line) is not None and newer_review
+    return line, answered
 
 
 def waited_owners(line, owner):
@@ -202,11 +315,13 @@ def parse_state_line(owner, line):
     return (matched.group(2), minutes, bool(matched.group(5)))
 
 
-def route(owner, owner_state, waited, running_minutes):
+def route(owner, owner_state, waited, running_minutes, reason=None, answered=False):
     """`(route, cause)` for one owner, by the rules of "THE ROUTES".
 
     `owner_state` is `(state, minutes, here, top_level)`; `waited` a list of
-    `(owner string, (state, minutes, here, top_level))` in reason order.
+    `(owner string, (state, minutes, here, top_level))` in reason order; `reason` the cut waiting
+    reason, which rule 5 reads for a review wait; `answered` the boolean from `waiting_state`,
+    which keeps an answered review wait from being routed to a reviewer.
     """
     state, minutes, here, top_level = owner_state
     for name, (wstate, wminutes, _, _) in waited:
@@ -220,6 +335,9 @@ def route(owner, owner_state, waited, running_minutes):
         if wstate == 'running':
             return ('maintainer',
                     f'waits on {name} running {wminutes}m, past {running_minutes}m')
+    kind = review_wait(reason)
+    if owner == 'none' and kind is not None and not answered:
+        return ('review', f'waiting {kind}')
     if state == 'idle' and here and not top_level:
         return ('resume', 'owner idle here')
     if state == 'ended' and all(
@@ -257,18 +375,23 @@ def checks_running(commit):
 
 
 def assess(node, now, minutes):
-    """One search node judged at `now`, as None or `(target, owner, idle, reason, waited)`.
+    """One search node judged at `now`, as None or
+    `(target, owner, idle, reason, waited, answered)`.
 
-    A node is skipped when it carries no number, when its owner line names no owner or `none`, when
-    it has a merge-queue entry, when it has no head commit, when a check on that head is running, or
-    when the newer of the head commit and the body is under `minutes` old. The reason is the newest
-    of the last five comments that states one, else the body's; `waited` is `waited_owners` of the
-    uncut line the reason comes from.
+    A node is skipped when it carries no number, when its owner line names no owner, when it has
+    a merge-queue entry, when it has no head commit, when a check on that head is running, or
+    when the newer of the head commit and the body is under `minutes` old. An owner of `none` is
+    accepted only for an unanswered `plan-review ` or `final-review ` wait, and with the
+    `needs-architect` label it is skipped. The reason comes from the newest review event or body
+    line that states a WAITING line (`timed_events` and `waiting_state`); `waited` is
+    `waited_owners` of the uncut line the reason comes from. The reason is `cut_reason` of that
+    line and never carries an ` answered` suffix; `answered` is the boolean `waiting_state`
+    returns, measured against the body's time for a body wait.
     """
     if not node.get('number'):
         return None
     owner = parse_owner(node.get('body') or '')
-    if owner is None or owner == 'none':
+    if owner is None:
         return None
     if node.get('mergeQueueEntry') is not None:
         return None
@@ -283,24 +406,29 @@ def assess(node, now, minutes):
     idle = int((now - last).total_seconds() // 60)
     if idle < minutes:
         return None
-    comments = (node.get('comments') or {}).get('nodes') or []
-    line = None
-    for comment in reversed(comments):
-        line = waiting_line(comment.get('body') or '')
-        if line is not None:
-            break
-    if line is None:
-        line = waiting_line(node.get('body') or '')
+    line, answered = waiting_state(
+        timed_events(node), node.get('body') or '', node.get('lastEditedAt') or node['createdAt'])
+    labels = [label.get('name') for label in (node.get('labels') or {}).get('nodes') or []]
+    if owner == 'none' and 'needs-architect' in labels:
+        return None
+    if owner == 'none' and (line is None or answered or review_wait(line) is None):
+        return None
     reason = cut_reason(line)
     waited = waited_owners(line, owner)
     target = f"{node['repository']['nameWithOwner']}#{node['number']}"
-    return target, owner, idle, reason, waited
+    return target, owner, idle, reason, waited, answered
 
 
 def format_line(stalled):
-    """One stalled tuple from `collect` as the line `script/stale_lanes` prints."""
-    target, owner, idle, reason, route_name, cause = stalled
+    """One stalled tuple from `collect` as the line `script/stale_lanes` prints.
+
+    The tuple is `(target, owner, idle, reason, route, cause, answered)`; `answered` prints the
+    marker before ` waiting`, and the reason's own wording follows it.
+    """
+    target, owner, idle, reason, route_name, cause, answered = stalled
     line = f'{target} {owner} idle {idle}m {route_name} ({cause})'
+    if answered:
+        line += ' answered'
     if reason is not None:
         line += f' waiting {reason}'
     return line
@@ -318,7 +446,8 @@ def collect(fetch, now, minutes, states, running_minutes):
     with the sorted distinct owner strings among the owners and their waited lists. It returns a
     dict from owner string to `(state, minutes, here, top_level)`; a missing key reads
     `('unknown', None, False, False)`. Each result becomes
-    `(target, owner, idle, reason, route, cause)`.
+    `(target, owner, idle, reason, route, cause, answered)`, the reason and the answered flag
+    passed to `route` for rule 5.
     """
     stalled = []
     after = None
@@ -346,11 +475,11 @@ def collect(fetch, now, minutes, states, running_minutes):
     known = states(owners, now)
     unknown = ('unknown', None, False, False)
     routed = []
-    for target, owner, idle, reason, waited in stalled:
+    for target, owner, idle, reason, waited, answered in stalled:
         waited_states = [(name, known.get(name, unknown)) for name in waited]
         route_name, cause = route(owner, known.get(owner, unknown), waited_states,
-                                  running_minutes)
-        routed.append((target, owner, idle, reason, route_name, cause))
+                                  running_minutes, reason=reason, answered=answered)
+        routed.append((target, owner, idle, reason, route_name, cause, answered))
     return sorted(routed, key=lambda item: (-item[2], item[0]))
 
 
@@ -477,7 +606,8 @@ def main(argv):
 
 
 def selftest():
-    """Check `assess`, `waiting_reason`, `main` and `collect` with no network call; 0 or 1.
+    """Check `assess`, `opens_review`, `timed_events`, `waiting_state`, `route`,
+    `waiting_reason`, `main` and `collect` with no network call; 0 or 1.
 
     Every case runs even when an earlier one fails; each failure prints one line naming the case
     number and a few words of label, and the count of checks made prints on success. The fixture
@@ -494,7 +624,9 @@ def selftest():
                           'since 2026-12-13T09:00Z\n',
                   'repository': {'nameWithOwner': 'nifeos/nife'},
                   'mergeQueueEntry': None,
+                  'labels': {'nodes': []},
                   'comments': {'nodes': []},
+                  'reviews': {'nodes': []},
                   'committedDate': '2026-12-13T11:00:00Z',
                   'rollup': None}
         fields.update(kw)
@@ -506,7 +638,9 @@ def selftest():
             'body': fields['body'],
             'repository': fields['repository'],
             'mergeQueueEntry': fields['mergeQueueEntry'],
+            'labels': fields['labels'],
             'comments': fields['comments'],
+            'reviews': fields['reviews'],
             'commits': {'nodes': [{'commit': {
                 'oid': '0' * 40,
                 'committedDate': fields['committedDate'],
@@ -526,11 +660,17 @@ def selftest():
     def check(case, label, got, want):
         checks.append((case, label, got, want))
 
-    def stalled(value, reason, waited=()):
-        return (target, 'claude-code@anvil/a1', value, reason, list(waited))
+    def stalled(value, reason, waited=(), answered=False):
+        return (target, 'claude-code@anvil/a1', value, reason, list(waited), answered)
 
     def st(state_name, minutes=None, here=False, top_level=False):
         return (state_name, minutes, here, top_level)
+
+    def comment(body, at):
+        return {'body': body, 'createdAt': at}
+
+    def review(body, at):
+        return {'body': body, 'submittedAt': at}
 
     check(1, 'defaults', assess(node(), now, 20), stalled(60, None))
     check(2, 'owner none', assess(node(
@@ -674,21 +814,21 @@ def selftest():
     check(17, 'rule 4', route('o', st('ended', 5), [('w', st('running', 180))],
                               run_limit),
           ('maintainer', 'waits on w running 180m, past 180m'))
-    check(17, 'rule 5', route('o', st('idle', 10, True, False), [], run_limit),
+    check(17, 'rule 6', route('o', st('idle', 10, True, False), [], run_limit),
           ('resume', 'owner idle here'))
-    check(17, 'rule 6 with no waited', route('o', st('ended', 5), [], run_limit),
+    check(17, 'rule 7 with no waited', route('o', st('ended', 5), [], run_limit),
           ('new-lane', 'owner ended'))
-    check(17, 'rule 6 with idle and ended waited', route(
+    check(17, 'rule 7 with idle and ended waited', route(
         'o', st('ended', 5), [('a', st('idle', 3)), ('b', st('ended', 3))], run_limit),
         ('new-lane', 'owner ended'))
-    check(17, 'rule 7', route(
+    check(17, 'rule 8', route(
         'o', st('ended', 5), [('a', st('unknown')), ('b', st('unknown'))], run_limit),
         ('maintainer', 'owner ended, waits on a unknown'))
-    check(17, 'rule 8', route('o', st('idle', 10, True, True), [], run_limit),
+    check(17, 'rule 9', route('o', st('idle', 10, True, True), [], run_limit),
           ('maintainer', 'owner idle here, a top-level session'))
-    check(17, 'rule 9', route('o', st('idle', 10, False, False), [], run_limit),
+    check(17, 'rule 10', route('o', st('idle', 10, False, False), [], run_limit),
           ('maintainer', 'owner idle in another session'))
-    check(17, 'rule 10', route('o', st('unknown'), [], run_limit),
+    check(17, 'rule 11', route('o', st('unknown'), [], run_limit),
           ('maintainer', 'owner unknown'))
     check(17, 'owner running 179', route('o', st('running', 179), [], run_limit),
           ('leave', 'owner running'))
@@ -703,7 +843,7 @@ def selftest():
     check(17, 'rule 1 wins over rule 3', route(
         'o', st('running', 300), [('w', st('running', 5))], run_limit),
         ('leave', 'waits on w running'))
-    check(17, 'rule 5 needs here', route('o', st('idle', 10, False, False), [], run_limit),
+    check(17, 'rule 6 needs here', route('o', st('idle', 10, False, False), [], run_limit),
           ('maintainer', 'owner idle in another session'))
 
     state_calls = []
@@ -726,9 +866,9 @@ def selftest():
           [(['claude-code@anvil/a1', 'opencode@anvil/ses_w', 'opencode@anvil/ses_z'], now)])
     check(18, 'missing owners route unknown', collected,
           [('nifeos/nife#1', 'claude-code@anvil/a1', 60, 'opencode@anvil/ses_w on it',
-            'maintainer', 'owner unknown'),
+            'maintainer', 'owner unknown', False),
            ('nifeos/nife#2', 'opencode@anvil/ses_z', 60, None,
-            'maintainer', 'owner unknown')])
+            'maintainer', 'owner unknown', False)])
 
     stderr = io.StringIO()
     saved_loader = load_owner_state
@@ -804,6 +944,170 @@ def selftest():
         live_fetch = saved_fetch
         live_states = saved_states
     check(21, 'both options in any order', got, 0)
+
+    for label, text in (
+            ('plan review', '# Plan review of x'),
+            ('plan re-review', '# Plan re-review of x'),
+            ('review', '# Review of x'),
+            ('model line then plan review',
+             'Review model: z-ai/glm-5.3 (Claude week exhausted)\n# Plan review of x'),
+            ('a header on the third line', 'line one\nline two\n# Review of x'),
+            ('a model line with no heading',
+             'Review model: z-ai/glm-5.3 (Claude week exhausted)\n'
+             'line two\nline three\nline four')):
+        check(22, label, opens_review(text), True)
+    check(22, 'a header on the fourth line', opens_review('one\ntwo\nthree\n# Review of x'),
+          False)
+    check(22, 'plain text', opens_review('Pushed the fix.'), False)
+
+    events = timed_events(node(
+        comments={'nodes': [comment('WAITING final-review on nifeos/nife#1',
+                                    '2026-12-13T11:50:00Z')]},
+        reviews={'nodes': [review('', '2026-12-13T11:52:00Z'),
+                           review('  \n ', '2026-12-13T11:53:00Z'),
+                           review('# Review of nifeos/nife#1', None)]}))
+    check(23, 'an empty body or a null submittedAt is skipped', events,
+          [('2026-12-13T11:50:00Z', 'WAITING final-review on nifeos/nife#1')])
+
+    pending = node(
+        comments={'nodes': [comment('WAITING final-review on nifeos/nife#1',
+                                    '2026-12-13T11:50:00Z')]},
+        reviews={'nodes': [review('# Review of nifeos/nife#1', None)]})
+    check(24, 'a pending review leaves the wait', assess(pending, now, 20),
+          stalled(60, 'final-review on nifeos/nife#1'))
+
+    replied = node(
+        comments={'nodes': [comment('WAITING final-review on nifeos/nife#1',
+                                    '2026-12-13T11:50:00Z')]},
+        reviews={'nodes': [review('', f'2026-12-13T11:5{i}:00Z') for i in range(1, 6)]
+                 + [review('# Review of nifeos/nife#1', '2026-12-13T11:55:00Z')]})
+    check(25, 'a review after five empty replies answers the wait', assess(replied, now, 20),
+          stalled(60, 'final-review on nifeos/nife#1', answered=True))
+
+    long_line = 'final-review on nifeos/nife#1 ' + 'x' * 100
+    long_wait = node(
+        comments={'nodes': [comment('WAITING ' + long_line, '2026-12-13T11:50:00Z')]},
+        reviews={'nodes': [review('# Review of nifeos/nife#1', '2026-12-13T11:55:00Z')]})
+    check(26, 'the answered reason is cut like any other',
+          (len(long_line), assess(long_wait, now, 20)),
+          (130, stalled(60, cut_reason(long_line), answered=True)))
+
+    none_body = '**Lane:** `lane/x` · **Owner:** `none` since 2026-12-13T09:00Z\n'
+    check(27, 'owner none with an unanswered plan review', assess(node(
+        body=none_body + '\nWAITING plan-review on nifeos/nife#1\n'), now, 20),
+        ('nifeos/nife#1', 'none', 60, 'plan-review on nifeos/nife#1', [], False))
+    check(27, 'owner none with another wait', assess(node(
+        body=none_body + '\nWAITING blocked on x\n'), now, 20), None)
+    check(27, 'needs-architect with owner none', assess(node(
+        body=none_body + '\nWAITING plan-review on nifeos/nife#1\n',
+        labels={'nodes': [{'name': 'needs-architect'}]}), now, 20), None)
+
+    answered_review = node(
+        comments={'nodes': [comment('WAITING final-review on nifeos/nife#1',
+                                    '2026-12-13T11:50:00Z')]},
+        reviews={'nodes': [review('# Review of nifeos/nife#1', '2026-12-13T11:55:00Z')]})
+    check(28, 'a review answers a final-review wait on a named owner',
+          assess(answered_review, now, 20),
+          stalled(60, 'final-review on nifeos/nife#1', answered=True))
+    check(28, 'and leaves owner none skipped', assess(node(
+        body=none_body + '\nWAITING final-review on nifeos/nife#1\n',
+        reviews={'nodes': [review('# Review of nifeos/nife#1', '2026-12-13T11:55:00Z')]}),
+        now, 20), None)
+
+    check(29, 'a plan re-review answers the wait', assess(node(
+        comments={'nodes': [comment('WAITING plan-review on nifeos/nife#1',
+                                    '2026-12-13T11:50:00Z'),
+                            comment('# Plan re-review of nifeos/nife#1',
+                                    '2026-12-13T11:55:00Z')]}), now, 20),
+        stalled(60, 'plan-review on nifeos/nife#1', answered=True))
+
+    check(30, 'a Review model line answers the wait', assess(node(
+        comments={'nodes': [comment('WAITING plan-review on nifeos/nife#1',
+                                    '2026-12-13T11:50:00Z'),
+                            comment('Review model: z-ai/glm-5.3 (Claude week exhausted)\n'
+                                    'line two\nline three\nline four',
+                                    '2026-12-13T11:55:00Z')]}), now, 20),
+        stalled(60, 'plan-review on nifeos/nife#1', answered=True))
+
+    check(31, 'an older review does not answer', assess(node(
+        comments={'nodes': [comment('WAITING final-review on nifeos/nife#1',
+                                    '2026-12-13T11:50:00Z')]},
+        reviews={'nodes': [review('# Review of nifeos/nife#1', '2026-12-13T11:40:00Z')]}),
+        now, 20), stalled(60, 'final-review on nifeos/nife#1'))
+
+    check(32, 'an answered line', format_line(
+        ('nifeos/nife#1', 'claude-code@anvil/a1', 60, 'final-review on nifeos/nife#1',
+         'new-lane', 'owner ended', True)),
+        'nifeos/nife#1 claude-code@anvil/a1 idle 60m new-lane (owner ended) '
+        'answered waiting final-review on nifeos/nife#1')
+
+    check(33, 'no reason, ended owner', route(
+        'claude-code@anvil/a1', st('ended', 5), [], 180, reason=None),
+        ('new-lane', 'owner ended'))
+    check(33, 'a running reviewer', route(
+        'opencode@anvil/ses_r', st('running', 5), [], 180, reason='plan-review on x'),
+        ('leave', 'owner running'))
+    for label, state in (('ended', st('ended', 5)),
+                         ('idle elsewhere', st('idle', 10, False, False)),
+                         ('unknown', st('unknown'))):
+        check(33, f'owner none, plan-review, {label}', route(
+            'none', state, [], 180, reason='plan-review on x'),
+            ('review', 'waiting plan-review'))
+    check(33, 'owner none, final-review', route(
+        'none', st('ended', 5), [], 180, reason='final-review on x'),
+        ('review', 'waiting final-review'))
+    check(33, 'rule 5 is only for owner none', route(
+        'claude-code@anvil/a1', st('ended', 5), [], 180, reason='plan-review on x'),
+        ('new-lane', 'owner ended'))
+    check(33, 'a plain reason, ended owner', route(
+        'claude-code@anvil/a1', st('ended', 5), [], 180, reason='blocked on x'),
+        ('new-lane', 'owner ended'))
+    check(33, 'owner none, an answered review wait', route(
+        'none', st('ended', 5), [], 180, reason='plan-review on x', answered=True),
+        ('new-lane', 'owner ended'))
+
+    wording = node(
+        body='**Lane:** `lane/x` · **Owner:** `none` since 2026-12-13T09:00Z\n'
+             '\nWAITING plan-review on nifeos/nife#1, round 3 findings answered\n')
+    check(34, 'a reason that ends in answered is not an answered wait',
+          assess(wording, now, 20),
+          ('nifeos/nife#1', 'none', 60,
+           'plan-review on nifeos/nife#1, round 3 findings answered', [], False))
+    check(34, 'and it still routes to a reviewer', route(
+        'none', st('ended', 5), [], 180,
+        reason='plan-review on nifeos/nife#1, round 3 findings answered'),
+        ('review', 'waiting plan-review'))
+
+    body_wait = node(
+        body=none_body + '\nWAITING plan-review on nifeos/nife#1\n',
+        lastEditedAt='2026-12-13T11:00:00Z',
+        comments={'nodes': [comment('# Plan review of nifeos/nife#1',
+                                    '2026-12-13T10:00:00Z')]})
+    check(35, 'a review older than the body edit does not answer', assess(body_wait, now, 20),
+          ('nifeos/nife#1', 'none', 60, 'plan-review on nifeos/nife#1', [], False))
+
+    body_answered = node(
+        body=owner_line + '\nWAITING plan-review on nifeos/nife#1\n',
+        lastEditedAt='2026-12-13T11:00:00Z',
+        comments={'nodes': [comment('# Plan review of nifeos/nife#1',
+                                    '2026-12-13T11:30:00Z')]})
+    check(35, 'a review after the body edit answers the body wait',
+          assess(body_answered, now, 20),
+          stalled(60, 'plan-review on nifeos/nife#1', answered=True))
+    check(35, 'and the printed line carries the marker', format_line(
+        ('nifeos/nife#1', 'claude-code@anvil/a1', 60, 'plan-review on nifeos/nife#1',
+         'new-lane', 'owner ended', True)),
+        'nifeos/nife#1 claude-code@anvil/a1 idle 60m new-lane (owner ended) '
+        'answered waiting plan-review on nifeos/nife#1')
+
+    junior_wait = node(
+        comments={'nodes': [
+            comment('WAITING junior ses_x on nifeos/nife#1', '2026-12-13T11:50:00Z'),
+            comment('# Plan review of nifeos/nife#1', '2026-12-13T11:55:00Z'),
+        ]})
+    check(36, 'a junior wait is not answered by a review',
+          assess(junior_wait, now, 20),
+          stalled(60, 'junior ses_x on nifeos/nife#1'))
 
     bad = 0
     for case, label, got, want in checks:
