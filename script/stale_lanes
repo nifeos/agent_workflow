@@ -1100,6 +1100,15 @@ def selftest():
         'nifeos/nife#1 claude-code@anvil/a1 idle 60m new-lane (owner ended) '
         'answered waiting plan-review on nifeos/nife#1')
 
+    junior_wait = node(
+        comments={'nodes': [
+            comment('WAITING junior ses_x on nifeos/nife#1', '2026-12-13T11:50:00Z'),
+            comment('# Plan review of nifeos/nife#1', '2026-12-13T11:55:00Z'),
+        ]})
+    check(36, 'a junior wait is not answered by a review',
+          assess(junior_wait, now, 20),
+          stalled(60, 'junior ses_x on nifeos/nife#1'))
+
     bad = 0
     for case, label, got, want in checks:
         if got != want:
