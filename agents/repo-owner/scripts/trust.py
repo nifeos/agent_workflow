@@ -16,14 +16,15 @@ configured accepting label, and only after the configured `acceptance_not_before
 event counts only when the timeline's `labeled` event names a human (type `User`) with no
 `performed_via_github_app`, falls strictly after `acceptance_not_before`, has no later `unlabeled`
 event for the same label, and is not followed by a rename or an edit. An outside pull request is
-refused whatever its labels: a push after acceptance changes what a seat would read, and leaves no
-`renamed` event and no `lastEditedAt`. Until `acceptance_not_before` is set, no acceptance counts,
-because until #158's cut-over an agent acts under a human login and its label event cannot be told
-apart from a person's.
+accepted only when a human member's review, in any state but dismissed or pending, names the
+current head commit, falls strictly after `acceptance_not_before`, and is not followed by a
+rename, a force push or an edit. A push after the review moves the head and voids it. Until
+`acceptance_not_before` is set, no acceptance counts, because until #158's cut-over an agent acts
+under a human login and its label event cannot be told apart from a person's.
 
 `check` prints one line, `<owner>/<repo>#<N> <reason>`, and exits 0 whatever the verdict. It reads
-membership, the item and, when needed, the timeline and edit time, and it never prints a title, a
-body or a comment.
+membership, the item and, when needed, the timeline and edit time, or a pull request's one read,
+and it never prints a title, a body or a comment.
 
 Part 2a-ii (#183) adds three functions. `partition` sorts one repository's items and comments into
 five sets that carry no text, asking `accepted_of` only for an outside issue that carries the
@@ -33,28 +34,40 @@ no title or body can pass. `mark_untrusted` writes the untrusted label on at mos
 `label_writes_per_run` items across every repository of one run, and a failed write counts against
 the cap. Nothing calls them unattended until part 4a (#164).
 
+Part 2a-iii (#186) adds `pull_request_state`, which reads a pull request's head, newest
+reviews, newest rename, newest force push and edit time in one query, and `review_acceptance`,
+the pure verdict on them. `accept` and `check` use them. `partition` still routes an outside
+pull request without a read until #201.
+
 BUGS.
 
 1. Membership is read with the session's own login, which sees private members. A login that cannot
    see them reads a smaller set and trusts less, never more.
-2. Until `acceptance_not_before` is set, no outside issue is accepted (the ruling's cut-over).
-3. After the cut-over, a label applied through a member's own user token (a `gh` login or a
-   personal access token) still reads as that person's. The rule holds only while no agent holds
-   such a token after `acceptance_not_before`.
+2. Until `acceptance_not_before` is set, no outside issue or pull request is accepted (the ruling's
+   cut-over).
+3. After the cut-over, a label applied or a review submitted through a member's own user token (a
+   `gh` login or a personal access token) still reads as that person's. The rule holds only while
+   no agent holds such a token after `acceptance_not_before`. The pull request reviewer agent
+   posts its reviews under the default login when it has no reviewer token; removing that fallback
+   is a precondition of the cut-over (#158).
 4. A verdict holds for the moment it was read. A reader that fetches the body later (part 3) must
    take the verdict and the body from one read, or check again after it, or an edit in between goes
-   unseen.
+   unseen. For a pull request, the reader reads at the reviewed head commit, or checks again after
+   the read; a push between them moves the head, and a force push back to the reviewed commit is
+   refused by `FORCE_PUSHED`.
 5. `github-actions[bot]` and `dependabot[bot]` are only as trusted as the text they copy (the
    configuration's comment).
 6. Every session still acts as one login with broad scopes; a scoped token for owner sessions is
    not designed here (#158). Until it lands, this gate is the only barrier between public text and
    that login.
-7. An outside pull request is refused here; #186 accepts one by a member's review of its head
-   commit.
+7. An outside pull request is read as its newest 100 reviews. An accepting review older than those
+   is not seen, and the pull request is refused. `partition` does not yet ask for outside pull
+   requests (#201).
 8. The acceptance check reads two things, the edit record with its event count and then the
    timeline. An event that arrives between them makes the counts differ, and the item is refused
-   until the next run. Pull requests are not read this way; GitHub's filtered `totalCount` is wrong
-   on them.
+   until the next run. A pull request is read in one query with no count, since GitHub's filtered
+   `totalCount` is wrong on pull requests. Its newest rename and newest force push each come from a
+   filtered `last: 1` page, which was measured to match the REST timeline.
 9. Unmeasured: whether GitHub's timeline names a label by its name when applied or by its current
    name. If the current name, renaming another label to the accepting label would make a member's
    old event read as acceptance. Renaming a label needs maintain rights, so only a member can do
@@ -72,6 +85,13 @@ BUGS.
 15. An issue accepted after it was labelled keeps `untrusted_label`. A reader or the
     dispatcher must decide by the verdict, never by that label (#162, #164); removing it is
     #170's.
+16. A change of a pull request's base branch does not void acceptance. The diff it shows is drawn
+    from the head's own history, which the reviewed commit fixes.
+17. Acceptance is not approval to merge. It says only that the item's text may reach an owner
+    session.
+18. Any review a member submits accepts the head at that moment, including a reply in a thread
+    anchored on an older commit, a single line comment, or a review asking for changes. The intake
+    comment (#170) tells members so.
 """
 
 import contextlib
@@ -156,6 +176,10 @@ NOT_MEMBER = 'acceptance refused: {login} is not a member'
 BEFORE_CUT_OVER = 'acceptance before the cut-over'
 RENAMED = 'renamed after acceptance'
 EDITED = 'edited after acceptance'
+OLDER_COMMIT = 'acceptance refused: the review is of an older commit'
+NOT_A_PERSON = 'acceptance refused: the reviewer is not a person'
+FORCE_PUSHED = 'force-pushed after acceptance'
+COUNTED_REVIEWS = frozenset({'COMMENTED', 'APPROVED', 'CHANGES_REQUESTED'})
 
 
 @dataclass(frozen=True)
@@ -377,12 +401,56 @@ def acceptance(item, trust, events, edited_at):
     return Verdict(True, ACCEPTED)
 
 
+def _newest(reviews):
+    """The review with the greatest time; on a tie, the later one in list order."""
+    return max(enumerate(reviews),
+               key=lambda pair: (_when(pair[1]['submitted_at']), pair[0]))[1]
+
+
+def review_acceptance(item, trust, state):
+    """The verdict on one pull request, from one `PullRequestState`, with no network call."""
+    if author_trusted(item['author'], trust):
+        return Verdict(True, TRUSTED)
+    if not item['pull_request']:
+        raise Failure(f'#{item["number"]}: not a pull request')
+    counted = [review for review in state.reviews
+               if review['state'] in COUNTED_REVIEWS and review['submitted_at'] is not None]
+    if not counted:
+        return Verdict(False, NO_ACCEPTANCE)
+    on_head = [review for review in counted if review['commit'] == state.head]
+    if not on_head:
+        return Verdict(False, OLDER_COMMIT)
+    by_members = [review for review in on_head if human_member(review['author'], trust)]
+    if not by_members:
+        author = _newest(on_head)['author']
+        if author['type'] != 'User':
+            return Verdict(False, NOT_A_PERSON)
+        login = author['login']
+        named = login if isinstance(login, str) and LOGIN.fullmatch(login) else (
+            'an unreadable login')
+        return Verdict(False, NOT_MEMBER.format(login=named))
+    review = _newest(by_members)
+    at = _when(review['submitted_at'])
+    not_before = trust.settings['acceptance_not_before']
+    if not not_before or at <= _when(not_before):
+        return Verdict(False, BEFORE_CUT_OVER)
+    if state.renamed_at is not None and _when(state.renamed_at) >= at:
+        return Verdict(False, RENAMED)
+    if state.force_pushed_at is not None and _when(state.force_pushed_at) >= at:
+        return Verdict(False, FORCE_PUSHED)
+    if state.edited_at is not None and _when(state.edited_at) >= at:
+        return Verdict(False, EDITED)
+    return Verdict(True, ACCEPTED)
+
+
 def accept(repository, item, trust, run=gh):
-    """The network form: checks the item first, and reads the issue only when it may count."""
+    """The network form: checks the item first, and reads the issue or pull request only when it
+    may count."""
     if author_trusted(item['author'], trust):
         return Verdict(True, TRUSTED)
     if item['pull_request']:
-        return Verdict(False, PULL_REQUEST)
+        return review_acceptance(item, trust, pull_request_state(repository, item['number'],
+                                                                 run=run))
     if trust.settings['accepting_label'] not in item['labels']:
         return Verdict(False, NO_ACCEPTANCE)
     edited_at, event_count = issue_edits(repository, item['number'], run=run)
@@ -683,6 +751,32 @@ def _read(record):
         return str(err)
 
 
+def _review(state='COMMENTED', submitted_at=REVIEW_TIME, commit=HEAD, type='User',
+            login='calef'):
+    return {'state': state, 'submitted_at': submitted_at, 'commit': commit,
+            'author': {'type': type, 'login': login}}
+
+
+def _reviewed(reviews, head=HEAD, renamed_at=None, force_pushed_at=None, edited_at=None,
+              item=None, trust=None):
+    try:
+        return review_acceptance(
+            item or _outside(pull_request=True, labels=[]), trust or _trust(),
+            PullRequestState(head, edited_at, renamed_at, force_pushed_at, tuple(reviews)))
+    except Failure as err:
+        return str(err)
+
+
+def _accept_pull_request(record):
+    def fake(*args):
+        return record if isinstance(record, str) else json.dumps(record)
+
+    try:
+        return accept('o/r', _outside(pull_request=True, labels=[]), _trust(), run=fake)
+    except Failure as err:
+        return str(err)
+
+
 asked = []
 
 
@@ -962,6 +1056,71 @@ def selftest():
         error_of(lambda: acceptance(_outside(), trust, [_event(at='yesterday')], None))
         is not None, True)
 
+    add('review on the current head accepted',
+        _reviewed([_review()]), Verdict(True, ACCEPTED))
+    add('approving review accepted',
+        _reviewed([_review(state='APPROVED')]), Verdict(True, ACCEPTED))
+    add('changes requested review accepted',
+        _reviewed([_review(state='CHANGES_REQUESTED')]), Verdict(True, ACCEPTED))
+    add('review on an older commit refused',
+        _reviewed([_review(commit=OLD_HEAD)]), Verdict(False, OLDER_COMMIT))
+    add('push after the review voids acceptance',
+        _reviewed([_review()], head=OLD_HEAD), Verdict(False, OLDER_COMMIT))
+    add('bot review refused',
+        _reviewed([_review(type='Bot', login='copilot-pull-request-reviewer')]),
+        Verdict(False, NOT_A_PERSON))
+    add('deleted reviewer refused',
+        _reviewed([_review(type=None, login=None)]), Verdict(False, NOT_A_PERSON))
+    add('non-member review refused',
+        _reviewed([_review(login='outsider')]),
+        Verdict(False, NOT_MEMBER.format(login='outsider')))
+    add('unreadable reviewer login named',
+        _reviewed([_review(login='bad login!')]),
+        Verdict(False, NOT_MEMBER.format(login='an unreadable login')))
+    add('dismissed review refused',
+        _reviewed([_review(state='DISMISSED')]), Verdict(False, NO_ACCEPTANCE))
+    add('pending review refused',
+        _reviewed([_review(state='PENDING', submitted_at=None)]),
+        Verdict(False, NO_ACCEPTANCE))
+    add('no review refused', _reviewed([]), Verdict(False, NO_ACCEPTANCE))
+    add('review before the cut-over refused',
+        _reviewed([_review(submitted_at='2026-12-31T00:00:00Z')]),
+        Verdict(False, BEFORE_CUT_OVER))
+    add('review at the cut-over refused',
+        _reviewed([_review(submitted_at=NOT_BEFORE)]), Verdict(False, BEFORE_CUT_OVER))
+    add('no cut-over refuses every review',
+        _reviewed([_review()], trust=_trust(acceptance_not_before='')),
+        Verdict(False, BEFORE_CUT_OVER))
+    add('renamed after the review refused',
+        _reviewed([_review()], renamed_at=REVIEW_TIME), Verdict(False, RENAMED))
+    add('renamed before the review accepted',
+        _reviewed([_review()], renamed_at='2027-01-02T12:00:00Z'), Verdict(True, ACCEPTED))
+    add('force-pushed after the review refused',
+        _reviewed([_review()], force_pushed_at=REVIEW_TIME), Verdict(False, FORCE_PUSHED))
+    add('force-pushed before the review accepted',
+        _reviewed([_review()], force_pushed_at='2027-01-02T12:00:00Z'),
+        Verdict(True, ACCEPTED))
+    add('edited after the review refused',
+        _reviewed([_review()], edited_at=REVIEW_TIME), Verdict(False, EDITED))
+    add('newer member review after a rename accepted',
+        _reviewed([_review(), _review(submitted_at='2027-01-05T00:00:00Z')],
+                  renamed_at='2027-01-04T00:00:00Z'),
+        Verdict(True, ACCEPTED))
+    add('bot review does not hide a member review',
+        _reviewed([_review(), _review(type='Bot', submitted_at='2027-01-04T00:00:00Z')]),
+        Verdict(True, ACCEPTED))
+    add('member review on an older commit refused beside a bot review',
+        _reviewed([_review(commit=OLD_HEAD), _review(type='Bot')]),
+        Verdict(False, NOT_A_PERSON))
+    add('trusted pull request author accepted',
+        _reviewed([], item=_outside(author='calef', pull_request=True, labels=[])),
+        Verdict(True, TRUSTED))
+    issue_refused = _reviewed([_review()], item=_outside())
+    add('issue refused by the review check',
+        isinstance(issue_refused, str) and 'not a pull request' in issue_refused, True)
+    add('reviewer login case ignored',
+        _reviewed([_review(login='Calef')]), Verdict(True, ACCEPTED))
+
     calls = []
 
     def fake_none(*args):
@@ -978,9 +1137,15 @@ def selftest():
         (Verdict(True, TRUSTED), 0))
 
     calls = []
-    add('pull request costs no call',
-        (accept('o/r', _outside(pull_request=True), trust, run=fake_none), len(calls)),
-        (Verdict(False, PULL_REQUEST), 0))
+
+    def fake_pull_request_record(*args):
+        calls.append(args)
+        return json.dumps(_record(reviews={'nodes': []}))
+
+    add('outside pull request costs one call',
+        (accept('o/r', _outside(pull_request=True), trust, run=fake_pull_request_record),
+         len(calls)),
+        (Verdict(False, NO_ACCEPTANCE), 1))
 
     calls = []
 
@@ -1176,6 +1341,26 @@ def selftest():
     unread = _read(missing_force_pushes)
     add('missing force-push page fails closed',
         isinstance(unread, str) and 'the force push record is malformed' in unread, True)
+
+    calls = []
+
+    def fake_read(*args):
+        calls.append(args)
+        return json.dumps(_record())
+
+    read_verdict = accept('o/r', _outside(pull_request=True, labels=[]), trust, run=fake_read)
+    add('pull request read in one call',
+        (read_verdict, len(calls), 'query=' + PULL_REQUEST_QUERY in calls[0]),
+        (Verdict(True, ACCEPTED), 1, True))
+
+    add('bot reviewer read as not a person',
+        _accept_pull_request(_record(reviews={'nodes': [
+            _node(type='Bot', login='copilot-pull-request-reviewer')]})),
+        Verdict(False, NOT_A_PERSON))
+
+    add('deleted reviewer read as not a person',
+        _accept_pull_request(_record(reviews={'nodes': [dict(_node(), author=None)]})),
+        Verdict(False, NOT_A_PERSON))
 
     comments = [{'author': 'calef'}, {'author': 'stranger'},
                 {'author': 'github-actions[bot]'}]

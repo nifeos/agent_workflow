@@ -51,11 +51,12 @@ organizations = ["nifeos", "partsfoundry"]
 bots = ["dependabot[bot]", "github-actions[bot]", "nife-smelter[bot]", "partsfoundry-smelter[bot]"]
 # A human member applies this label to accept an outside issue. It counts only when the timeline's
 # labeled event names a human member (type User, no performed_via_github_app) and falls after
-# acceptance_not_before. An outside pull request is never accepted.
+# acceptance_not_before. An outside pull request is accepted instead by a human member's review of
+# its head commit (scripts/trust.py).
 accepting_label = "intake-accepted"
 # Empty until agents act under their own App tokens (nifeos/agent_workflow#158). Until then an
-# agent's label event and a person's look the same, so no acceptance counts. The architect sets it
-# by a commit at the cut-over.
+# agent's label event or review and a person's look the same, so no acceptance counts. The architect
+# sets it by a commit at the cut-over.
 acceptance_not_before = ""
 # Untrusted events are routed to this role; nothing starts it until nifeos/agent_workflow#170.
 untrusted_role = "intake"
