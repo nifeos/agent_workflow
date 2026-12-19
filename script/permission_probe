@@ -141,6 +141,11 @@ class Client:
     def __repr__(self):
         return f"Client(token=<hidden>, base={self.base!r})"
 
+    def __post_init__(self):
+        if (not isinstance(self.token, str)
+                or not installation_tokens.TOKEN.fullmatch(self.token)):
+            raise ProbeError("the client's token is not a header-safe value")
+
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """Refuse every redirect: a 3xx becomes an `HTTPError`, which `call` reports as a status."""
@@ -1084,6 +1089,18 @@ def check_client_run():
             os.environ[key] = "http://127.0.0.1:9"
         for key in ("GITHUB_ACTIONS", "NO_PROXY", "no_proxy"):
             os.environ.pop(key, None)
+        urllib.request.install_opener(urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": "http://127.0.0.1:9",
+                                         "https": "http://127.0.0.1:9"})))
+        try:
+            Client("unsafe\r\nvalue", stub.url, _app_opener())
+        except ProbeError as error:
+            if "unsafe" in str(error):
+                return "a client with a value that is not header-safe was not refused cleanly"
+        except Exception:  # noqa: BLE001 - the check judges the type
+            return "a client with a value that is not header-safe was not refused cleanly"
+        else:
+            return "a client with a value that is not header-safe was not refused cleanly"
         roles = role_permissions.load()
         client = Client(token="app-token-value-1", base=stub.url, opener=_app_opener())
         permissions = installation_tokens.requested(roles["lane"], True)
@@ -1118,6 +1135,7 @@ def check_client_run():
         return None
     finally:
         stub.close()
+        urllib.request.install_opener(None)
         for key, value in saved.items():
             if value is None:
                 os.environ.pop(key, None)
@@ -1137,6 +1155,9 @@ def check_client_redirect():
             os.environ[key] = "http://127.0.0.1:9"
         for key in ("GITHUB_ACTIONS", "NO_PROXY", "no_proxy"):
             os.environ.pop(key, None)
+        urllib.request.install_opener(urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": "http://127.0.0.1:9",
+                                         "https": "http://127.0.0.1:9"})))
         stub.redirect_readme = True
         roles = role_permissions.load()
         out = io.StringIO()
@@ -1159,6 +1180,7 @@ def check_client_redirect():
         return None
     finally:
         stub.close()
+        urllib.request.install_opener(None)
         for key, value in saved.items():
             if value is None:
                 os.environ.pop(key, None)
