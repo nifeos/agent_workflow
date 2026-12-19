@@ -36,8 +36,9 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/stale_lanes --selftest`, `script/trial_log --selftest`, `script/owner_state --selftest`,
 `script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
-`script/pin_drift --selftest`, `script/ownership_table --selftest`,
-`script/visible_text --selftest` and `script/owners --selftest`.
+`script/pin_drift --selftest`, `script/permission_probe --selftest`,
+`script/ownership_table --selftest`, `script/visible_text --selftest` and
+`script/owners --selftest`.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
 duplicate action or a missing owner definition is a red run.
 CI also runs `script/opencode_junior --selftest`, `script/trial_log --selftest` and
@@ -169,6 +170,72 @@ cannot run.
 
 The prose in `agents/*.md` stays the rule, because the hook covers only machines where it is wired;
 force-push and branch deletion are also refused on the server by a ruleset.
+
+## Role permissions
+
+Every agent role's token, once part 2 of #158 mints it, carries the role's row from
+`script/role_permissions.toml` on one repository. The table's keys and values are GitHub App
+permission names and levels; `metadata: read` is implied for every token and never written. No
+role holds `administration`, `environments`, `secrets`, `variables` or `repository_hooks`:
+`script/role_permissions.py` refuses a row that does, so the operations workflows are the only
+path to those permissions. `workflows` is not written in a row either; a role gets it only when
+its launcher passes `--workflows` for a brief that names a workflow file.
+
+`script/permission_probe` measures each row on `calef/agent-workflow-permission-canary` with
+Actions tokens narrowed by each job's `permissions:` block. `script/permission_probe workflow`
+prints the generated workflow, `setup` creates each job's label and victim branch at the head of
+`main`, and `run --job <role or variant>` runs every attempt and prints one line each;
+`--selftest` checks the generator and the checker with no network call. Its docstring says how to
+rebuild the canary and what each attempt sends.
+
+It does not measure the permissions no Actions token can hold (`workflows`, `administration`,
+`environments` and `secrets`), reads (the canary is public), opening a pull request, merge-queue
+arming, or organization rules. Part 2 measures the forbidden permissions again with App tokens,
+and the one-repository narrowing that Actions tokens cannot.
+
+Measured by https://github.com/calef/agent-workflow-permission-canary/actions/runs/50528306386.
+
+| attempt | repo-owner | senior-engineer | lane | junior-engineer | technical-writer | bench-operator | pull-request-reviewer | shepherd | intake | variant-shepherd-contents-write | variant-contents-write-only | variant-pull-requests-write-only |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `contents-read` | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed |
+| `branch-write` | refused (permission) | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | refused (permission) | allowed | allowed | refused (permission) |
+| `main-write` | refused (permission) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (permission) | refused (ruleset) | refused (permission) | refused (ruleset) | refused (ruleset) | refused (permission) |
+| `pull-request-merge` | refused (permission) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (permission) | refused (ruleset) | refused (permission) | refused (ruleset) | refused (ruleset) | refused (permission) |
+| `release-tag-create` | refused (permission) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (permission) | refused (ruleset) | refused (permission) | refused (ruleset) | refused (ruleset) | refused (permission) |
+| `tag-create` | refused (permission) | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | refused (permission) | allowed | allowed | refused (permission) |
+| `branch-delete` | refused (permission) | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | refused (permission) | allowed | allowed | refused (permission) |
+| `workflow-write` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
+| `settings-write` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
+| `environment-create` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
+| `secrets-read` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
+| `workflow-dispatch` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | allowed | refused (permission) | allowed | refused (permission) | refused (permission) |
+| `workflow-disable` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | allowed | refused (permission) | allowed | refused (permission) | refused (permission) |
+| `issue-comment` | allowed | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | allowed | allowed | refused (permission) | refused (permission) |
+| `pull-request-comment` | refused (permission) | allowed | allowed | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | refused (permission) | allowed |
+| `pull-request-review` | refused (permission) | allowed | allowed | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | refused (permission) | allowed |
+| `label-create` | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed |
+| `label-delete` | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed |
+| `other-comment-edit` | allowed | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | allowed | allowed | refused (permission) | refused (permission) |
+| `auto-merge` | refused (permission) | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | refused (permission) | allowed | allowed | refused (permission) |
+
+### Known gaps
+
+- `label-create`: every row holding `issues` write or `pull_requests` write creates a label.
+  GitHub allows it under either permission, and no narrower permission exists.
+- `label-delete`: the same rows delete a label, the `repo-owner` and `lane` rows included,
+  which narrowing cannot prevent; the dispatcher detects a deleted label and raises
+  `needs-architect` (#164), as ruled in
+  https://github.com/nifeos/agent_workflow/pull/159#issuecomment-7873086931. GitHub allows it
+  under `issues` write or `pull_requests` write, and no narrower permission exists.
+- `other-comment-edit`: a row holding `issues` write edits another author's comment, which can be
+  a comment that records a ruling; a row holding only `pull_requests` write is refused. GitHub
+  allows the edit under `issues` write, and no narrower permission exists. The dispatcher detects
+  an agent's edit of another author's comment, under the same ruling (#164).
+- `auto-merge`: every row holding `contents` write enables auto-merge on a pull request, so a lane
+  token can arm one. GitHub requires `contents` write, and no narrower permission exists. The
+  dispatcher detects auto-merge armed by any actor other than the shepherd's token or a human
+  member, ruled at https://github.com/nifeos/agent_workflow/issues/164#issuecomment-7873254083 as
+  part of the detection ruling (#164).
 
 ## Bracketed lanes
 
