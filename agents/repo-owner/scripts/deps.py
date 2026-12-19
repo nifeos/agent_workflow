@@ -162,11 +162,11 @@ def selftest():
             'repository': 'nifeos/agent_workflow',
             'label': 'repo-owners',
             'title': 'Repo owners: the single-threaded lease for each repository',
-            'ttl_minutes': 1440,
+            'ttl_minutes': 240,
         },
         'outbox': {
             'repository': '',
-            'approver': 'calef',
+            'approver': 'partsfoundry-smelter[bot]',
             'pending_label': 'outbound-pending',
             'sent_label': 'outbound-sent',
         },
@@ -192,6 +192,13 @@ def selftest():
         },
         'governance': {
             'decision_maker': 'calef',
+        },
+        'trust': {
+            'organizations': ('nifeos', 'partsfoundry'),
+            'bots': ('dependabot[bot]', 'github-actions[bot]', 'nife-smelter[bot]',
+                     'partsfoundry-smelter[bot]'),
+            'accepting_label': 'intake-accepted',
+            'acceptance_not_before': '',
         },
         'models': {
             'routes': {

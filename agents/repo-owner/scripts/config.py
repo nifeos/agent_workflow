@@ -13,7 +13,11 @@ The sections and keys are: `[lease]` (`repository`, `label`, `title`, `ttl_minut
 `primary_ready`, `holds`, `closed`, `ignore`, `ledger`, `ledger_title`, `ledger_description`,
 `request`, `request_description`, `ready_color`, `ready_description`); `[claim]` (`command`;
 empty when the organization has no claim command); `[ledger]` (`wip_limit`); `[governance]`
-(`decision_maker`, a non-empty string, a GitHub login or an `org/team` slug); and `[models]` with
+(`decision_maker`, a non-empty string, a GitHub login or an `org/team` slug); `[trust]`
+(`organizations`, the organizations whose members are trusted; `bots`, the bot logins trusted as
+authors; `accepting_label`, the label a human member applies to accept an outside issue;
+`acceptance_not_before`, the UTC time after which an accepting label event can count, empty when
+none counts); and `[models]` with
 `[models.routes]` mapping each role `ROLES` in `script/opencode_junior` names to a model id and
 `[models.trailers.<model>]` carrying `name`, `address` and optionally `snapshot`
 (a build string, taking precedence over the build read from the model id, or `none` for a router
@@ -34,7 +38,9 @@ Requires Python 3.11 or newer for `tomllib`.
 
 import ast
 import copy
+import datetime
 import os
+import re
 import tomllib
 from pathlib import Path
 
@@ -82,6 +88,13 @@ DEFAULTS = {
     'governance': {
         'decision_maker': 'calef',
     },
+    'trust': {
+        'organizations': ('nifeos', 'partsfoundry'),
+        'bots': ('dependabot[bot]', 'github-actions[bot]', 'nife-smelter[bot]',
+                 'partsfoundry-smelter[bot]'),
+        'accepting_label': 'intake-accepted',
+        'acceptance_not_before': '',
+    },
     'models': {
         'routes': {
             'repo-owner': 'openrouter/deepseek/deepseek-v4.1-flash-1214',
@@ -118,9 +131,11 @@ SECTIONS = {
     'claim': ('command',),
     'ledger': ('wip_limit',),
     'governance': ('decision_maker',),
+    'trust': ('organizations', 'bots', 'accepting_label', 'acceptance_not_before'),
 }
 LIST_KEYS = {
     ('labels', 'ready'), ('labels', 'holds'), ('labels', 'closed'), ('labels', 'ignore'),
+    ('trust', 'organizations'), ('trust', 'bots'),
 }
 INT_KEYS = {
     ('lease', 'ttl_minutes'), ('ledger', 'wip_limit'),
@@ -137,6 +152,7 @@ NONEMPTY_KEYS = {
     ('labels', 'request'),
     ('claim', 'command'),
     ('governance', 'decision_maker'),
+    ('trust', 'accepting_label'),
 }
 
 
@@ -180,6 +196,14 @@ def config_path(env=None):
     return str(DEFAULT_PATH)
 
 
+def _parses_utc(value):
+    try:
+        datetime.datetime.strptime(value, '%Y-%m-%dT%H:%M:%SZ')
+    except ValueError:
+        return False
+    return True
+
+
 def _check_value(path, section, key, value):
     if (section, key) in LIST_KEYS:
         if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
@@ -188,7 +212,19 @@ def _check_value(path, section, key, value):
             if not item.strip():
                 raise Failure(f'{path}: {key} in [{section}] must not hold an empty or '
                               'whitespace-only label')
+        if (section, key) == ('trust', 'organizations') and not value:
+            raise Failure(f'{path}: organizations in [trust] must name at least one organization')
         return tuple(value)
+    if (section, key) == ('trust', 'acceptance_not_before'):
+        if isinstance(value, str) and value == '':
+            return value
+        if (isinstance(value, str)
+                and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z',
+                                 value)
+                and _parses_utc(value)):
+            return value
+        raise Failure(f'{path}: acceptance_not_before in [trust] must be empty or a UTC time '
+                      'such as 2027-01-01T00:00:00Z')
     if (section, key) in INT_KEYS:
         if not isinstance(value, int) or isinstance(value, bool) or value < 1:
             raise Failure(f'{path}: {key} in [{section}] must be an integer at least 1')
