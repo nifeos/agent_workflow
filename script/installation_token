@@ -7,10 +7,11 @@
     script/installation_token check-config
     script/installation_token --selftest
 
-`token` prints one freshly minted installation token and a newline. The token carries the role's
-row from `script/role_permissions.toml` on the one repository named, minted by the App the row
-names (`app`). `--workflows` adds `workflows: write` on a row that allows it. GitHub's grant is
-checked; a token wider than asked is revoked and refused.
+`token` prints one installation token and a newline: the cached one when it passes the cache's
+checks (`script/installation_tokens.py`, THE CACHE), else a freshly minted one. The token carries
+the role's row from `script/role_permissions.toml` on the one repository named, minted by the App
+the row names (`app`). `--workflows` adds `workflows: write` on a row that allows it. GitHub's
+grant is checked; a token wider than asked is revoked and refused.
 
 `identity` prints the login GitHub shows for the role's App tokens, `<slug>[bot]`, and mints no
 token.
@@ -35,9 +36,15 @@ configuration fault; 3 when `--selftest` finds a failure. Errors go to stderr as
 directory that holds its configuration and keys.
 
 BUGS. Until part 3's sandbox the broker is a guard against accident, not a boundary: a session
-running as the same user can read the key file and mint any row. Every `token` call mints a fresh
-token; #194 adds the cache. GitHub Enterprise Server is not supported, because the API address is
-fixed. The caller chooses the configuration file, and so which key is used; proxies are ignored
+running as the same user can read the key file and mint any row. Two callers that find the cache
+stale at the same moment both mint: tokens are independent, so this costs a request, not
+correctness. A cache write that fails leaves the token uncached, and a temporary file a crash
+leaves behind (`.tmp-*`) is never read and never removed. A token the cache holds stays valid at
+GitHub until it expires; `forget` drops the file and does not revoke the token. The cache
+directory follows `XDG_CACHE_HOME` and `HOME`, so a caller who controls the environment chooses
+which cached token is served; part 3's broker sets its own. GitHub Enterprise Server is not
+supported, because the API address is fixed. The caller chooses the configuration file, and so
+which key is used; proxies are ignored
 and redirects refused, but the TLS trust store (`SSL_CERT_FILE`, `SSL_CERT_DIR`) and the `openssl`
 found on `PATH` still follow the environment, so a caller who controls the environment and the
 network can intercept the JWT. The work-tree rule judges the
@@ -55,10 +62,12 @@ import io
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.parse
 
 sys.dont_write_bytecode = True
@@ -382,7 +391,10 @@ class _Stub:
         payload = {}
         if self.switch != "omit-token":
             value = f"ghs_test_token_{len(self.minted_all) + 1}"
-            if self.switch in ("token-crlf", "token-crlf-wide"):
+            if self.switch == "token-signed":
+                value = (f"ghs_test_token_{len(self.minted_all) + 1}."
+                         + "aZ09-_." * 60)[:390]
+            elif self.switch in ("token-crlf", "token-crlf-wide"):
                 value += "\r\nusername=evil"
             self.minted.append(value)
             self.minted_all.append(value)
@@ -442,6 +454,7 @@ class _Selftest:
                     ("key files", self.check_key_files),
                     ("apps", self.check_apps),
                     ("identity", self.check_identity),
+                    ("cache", self.check_cache),
                     ("no secret", self.check_no_secret)):
                 self.check(name, function)
         finally:
@@ -509,13 +522,27 @@ class _Selftest:
                      f'key_file = "{self.keys["reviewer"][0]}"\n')
         return text
 
-    def run_main(self, argv):
+    def run_main(self, argv, keep_cache=False):
+        if not keep_cache:
+            shutil.rmtree(installation_tokens.cache_directory(), ignore_errors=True)
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = main(argv, api=self.stub.url)
         text_out, text_err = out.getvalue(), err.getvalue()
         self.outcomes.append((argv, text_out, text_err))
         return code, text_out, text_err
+
+    def cache_entries(self):
+        """The names in the cache directory, sorted; empty when the directory is absent."""
+        try:
+            return sorted(os.listdir(installation_tokens.cache_directory()))
+        except FileNotFoundError:
+            return []
+
+    def cache_files(self):
+        """The cache entries that hold a token."""
+        return [name for name in self.cache_entries()
+                if installation_tokens.CACHE_NAME.fullmatch(name)]
 
     def finish(self, saved):
         if self.stub is not None:
@@ -664,6 +691,9 @@ class _Selftest:
             self.stub.switch = None
             if code != 1:
                 return f"{switch}: exits {code}, want 1: {err.strip()}"
+            files = self.cache_files()
+            if files:
+                return f"{switch}: the cache holds {files!r}"
             if out:
                 return f"{switch}: stdout is {out!r}"
             if word not in err:
@@ -685,18 +715,27 @@ class _Selftest:
         self.stub.switch = None
         if code != 1:
             return f"the 422 exits {code}, want 1: {err.strip()}"
+        files = self.cache_files()
+        if files:
+            return f"422: the cache holds {files!r}"
         if "422" not in err or "The permissions requested are not granted" not in err:
             return f"stderr does not name the 422 and its message: {err.strip()}"
         code, out, err = self.run_main(
             ["token", "--role", "lane", "--repository", "nifeos/missing"])
         if code != 1 or "not installed" not in err:
             return f"the missing repository exits {code}: {err.strip()}"
+        files = self.cache_files()
+        if files:
+            return f"the missing repository: the cache holds {files!r}"
         for name in ("moved301", "moved307"):
             self.recorder.requests.clear()
             code, out, err = self.run_main(
                 ["token", "--role", "lane", "--repository", f"nifeos/{name}"])
             if code != 1 or "redirect" not in err:
                 return f"{name} exits {code}: {err.strip()}"
+            files = self.cache_files()
+            if files:
+                return f"{name}: the cache holds {files!r}"
             if self.recorder.requests:
                 return f"{name}: the second stub saw {self.recorder.requests!r}"
         self.stub.switch = "301"
@@ -706,12 +745,18 @@ class _Selftest:
                 ["token", "--role", "lane", "--repository", "nifeos/example"])
             if code != 1 or "redirect" not in err:
                 return f"the mint 301 exits {code}: {err.strip()}"
+            files = self.cache_files()
+            if files:
+                return f"the mint 301: the cache holds {files!r}"
             if self.recorder.requests:
                 return "the mint 301 reached the second stub"
             self.recorder.requests.clear()
             code, out, err = self.run_main(["identity", "--role", "lane"])
             if code != 1 or "redirect" not in err:
                 return f"identity with a 301 exits {code}: {err.strip()}"
+            files = self.cache_files()
+            if files:
+                return f"identity with a 301: the cache holds {files!r}"
             if self.recorder.requests:
                 return "identity with a 301 reached the second stub"
         finally:
@@ -724,6 +769,24 @@ class _Selftest:
             return f"a grant without metadata exits {code}: {err.strip()}"
         if not self.stub.minted or out != self.stub.minted[-1] + "\n":
             return f"a grant without metadata printed {out!r}"
+        self.stub.switch = "token-signed"
+        try:
+            code, out, err = self.run_main(
+                ["token", "--role", "lane", "--repository", "nifeos/example"])
+            if code != 0:
+                return f"a token of GitHub's signed shape exits {code}: {err.strip()}"
+            value = self.stub.minted[-1]
+            if (out != value + "\n" or len(value) != 390
+                    or "-" not in value or "." not in value):
+                return "a token of GitHub's signed shape was not printed"
+            before = self.stub.count()
+            code, out, err = self.run_main(
+                ["token", "--role", "lane", "--repository", "nifeos/example"],
+                keep_cache=True)
+            if code != 0 or out != value + "\n" or self.stub.count() != before:
+                return "a token of GitHub's signed shape was not served from the cache"
+        finally:
+            self.stub.switch = None
         return None
 
     def check_key_files(self):
@@ -772,13 +835,24 @@ class _Selftest:
         saved = os.environ["INSTALLATION_TOKEN_CONFIG"]
         try:
             for label, path in cases:
+                os.environ["INSTALLATION_TOKEN_CONFIG"] = saved
+                code, out, err = self.run_main(
+                    ["token", "--role", "lane", "--repository", "nifeos/example"])
+                files = self.cache_files()
+                if code != 0 or len(files) != 1:
+                    return f"{label}: seeding the cache exits {code}"
                 os.environ["INSTALLATION_TOKEN_CONFIG"] = path
                 before = self.stub.count()
                 for argv in (["check-config"],
                              ["token", "--role", "lane", "--repository", "nifeos/example"],
                              ["identity", "--role", "lane"]):
-                    code, out, err = self.run_main(argv)
+                    if argv[0] == "token" and len(self.cache_files()) != 1:
+                        return f"{label}: no cached token to refuse"
+                    code, out, err = self.run_main(argv, keep_cache=True)
                     if code != 2:
+                        if argv[0] == "token":
+                            return (f"{label}: with a cached token, token exits {code}, "
+                                    f"want 2: {err.strip()}")
                         return f"{label}: {argv[0]} exits {code}, want 2: {err.strip()}"
                     if self.stub.count() != before:
                         return f"{label}: {argv[0]} sent a request before refusing"
@@ -869,6 +943,235 @@ class _Selftest:
             return f"the stranger exits {code}, want 2"
         if self.stub.count() != before:
             return "the stranger sent a request"
+        return None
+
+    def check_cache(self):
+        # The owner check is not exercised: the selftest cannot create a file another user owns
+        # without root.
+        argv = ["token", "--role", "lane", "--repository", "nifeos/example"]
+        directory = installation_tokens.cache_directory()
+
+        def read_file():
+            files = self.cache_files()
+            path = os.path.join(directory, files[0])
+            with open(path, "rb") as handle:
+                return path, json.loads(handle.read())
+
+        def write_file(path, entry):
+            with open(path, "wb") as handle:
+                handle.write(json.dumps(entry).encode())
+            os.chmod(path, 0o600)
+
+        code, out, err = self.run_main(argv)
+        if code != 0:
+            return f"step 1: token exits {code}: {err.strip()}"
+        before = self.stub.count()
+        code, again, err = self.run_main(argv, keep_cache=True)
+        if code != 0:
+            return f"step 1: token exits {code}: {err.strip()}"
+        if again != out or self.stub.count() != before:
+            return "the second token call sent a request"
+        mode = stat.S_IMODE(os.stat(directory).st_mode)
+        if mode != 0o700:
+            return f"the cache directory has mode {oct(mode)}"
+        path = os.path.join(directory, self.cache_files()[0])
+        mode = stat.S_IMODE(os.stat(path).st_mode)
+        if mode != 0o600:
+            return f"the cache file has mode {oct(mode)}"
+
+        path, entry = read_file()
+        entry["expires_at"] = int(time.time()) + 300
+        write_file(path, entry)
+        before = self.stub.count()
+        code, out, err = self.run_main(argv, keep_cache=True)
+        if code != 0:
+            return f"step 2: token exits {code}: {err.strip()}"
+        if self.stub.count() - before != 2:
+            return "a token with 300 seconds left was not reminted"
+        _path, entry = read_file()
+        if entry["expires_at"] <= int(time.time()) + 3000:
+            return "a token with 300 seconds left was not reminted"
+
+        os.chmod(path, 0o644)
+        before = self.stub.count()
+        code, out, err = self.run_main(argv, keep_cache=True)
+        if code != 0:
+            return f"step 3: token exits {code}: {err.strip()}"
+        if self.stub.count() == before or stat.S_IMODE(os.stat(path).st_mode) != 0o600:
+            return "a cache file at 0644 was used"
+
+        with open(path, "rb") as handle:
+            data = handle.read()
+        planted = os.path.join(self.base, "planted.json")
+        with open(planted, "wb") as handle:
+            handle.write(data)
+        os.chmod(planted, 0o600)
+        os.unlink(path)
+        os.symlink(planted, path)
+        before = self.stub.count()
+        code, out, err = self.run_main(argv, keep_cache=True)
+        if code != 0:
+            return f"step 4: token exits {code}: {err.strip()}"
+        if self.stub.count() == before:
+            return "a link in the cache was followed"
+        if os.path.islink(path) or not stat.S_ISREG(os.stat(path).st_mode):
+            return "the link was not replaced"
+        with open(planted, "rb") as handle:
+            if handle.read() != data:
+                return "the link's target changed"
+
+        edits = [
+            ("role", {"role": "shepherd"}),
+            ("app_id", {"app_id": 999}),
+            ("value", {"value": "ghs_x\nusername=evil"}),
+            ("expires_at", {"expires_at": int(time.time()) + 7200}),
+            ("repository", {"repository": "nifeos/other"}),
+            ("workflows", {"workflows": True}),
+        ]
+        for label, patch in edits:
+            code, out, err = self.run_main(argv)
+            if code != 0:
+                return f"step 5: token exits {code}: {err.strip()}"
+            path, entry = read_file()
+            entry.update(patch)
+            write_file(path, entry)
+            before = self.stub.count()
+            code, out, err = self.run_main(argv, keep_cache=True)
+            if code != 0:
+                return f"step 5: token exits {code}: {err.strip()}"
+            if self.stub.count() == before:
+                return f"a cache file with {label} was used"
+        code, out, err = self.run_main(argv)
+        if code != 0:
+            return f"step 5: token exits {code}: {err.strip()}"
+        path, _entry = read_file()
+        with open(path, "wb") as handle:
+            handle.write(b"{")
+        os.chmod(path, 0o600)
+        before = self.stub.count()
+        code, out, err = self.run_main(argv, keep_cache=True)
+        if code != 0:
+            return f"step 5: token exits {code}: {err.strip()}"
+        if self.stub.count() == before:
+            return "a cache file with not JSON was used"
+
+        code, out, err = self.run_main(argv)
+        if code != 0:
+            return f"step 6: token exits {code}: {err.strip()}"
+        os.chmod(directory, 0o755)
+        try:
+            before = self.stub.count()
+            code, out, err = self.run_main(argv, keep_cache=True)
+            sent = self.stub.count() - before
+        finally:
+            os.chmod(directory, 0o700)
+        if code != 2 or "0700" not in err:
+            return f"a cache directory at 0755 exits {code}, want 2"
+        if sent:
+            return "a cache directory at 0755 sent a request"
+
+        code, out, err = self.run_main(argv)
+        if code != 0:
+            return f"step 6a: token exits {code}: {err.strip()}"
+        cache = installation_tokens.cache_directory()
+        planted_cache = os.path.join(self.base, "planted-cache")
+        os.rename(cache, planted_cache)
+        os.symlink(planted_cache, cache)
+        try:
+            before = self.stub.count()
+            code, out, err = self.run_main(argv, keep_cache=True)
+            followed = (code != 2 or "cannot be opened" not in err
+                        or self.stub.count() != before)
+        finally:
+            os.unlink(cache)
+            shutil.rmtree(planted_cache)
+        if followed:
+            return "a linked cache directory was followed"
+
+        roles = dict(role_permissions.load())
+        lane = roles["lane"]
+        if "statuses" not in lane.permissions:
+            return "the lane's row has no statuses"
+        roles["lane"] = dataclasses.replace(
+            lane, permissions={key: value for key, value in lane.permissions.items()
+                               if key != "statuses"})
+        code, out, err = self.run_main(argv)
+        if code != 0:
+            return f"step 7: token exits {code}: {err.strip()}"
+        before = len(self.stub.bodies)
+        installation_tokens.mint(
+            "lane", "nifeos/example",
+            config=dataclasses.replace(installation_tokens.load_config(), api=self.stub.url),
+            roles=roles)
+        if len(self.stub.bodies) == before:
+            return "a changed row was served from the cache"
+        if "statuses" in self.stub.bodies[-1].get("permissions", {}):
+            return "a changed row was served from the cache"
+
+        code, out, err = self.run_main(argv)
+        if code != 0:
+            return f"step 8: token exits {code}: {err.strip()}"
+        for run in (
+                ["token", "--role", "lane", "--repository", "nifeos/example2"],
+                ["token", "--role", "lane", "--repository", "nifeos/example", "--workflows"],
+                ["token", "--role", "pull-request-reviewer", "--repository", "nifeos/example"]):
+            code, out, err = self.run_main(run, keep_cache=True)
+            if code != 0:
+                return f"step 8: token exits {code}: {err.strip()}"
+        entries = [name for name in self.cache_entries() if not name.startswith(".tmp-")]
+        for name in entries:
+            if not installation_tokens.CACHE_NAME.fullmatch(name):
+                return f"a cache entry is not a digest: {name!r}"
+        if len(entries) != 4:
+            return f"want four cache files, have {len(entries)}"
+
+        saved = {name: os.environ.get(name) for name in ("XDG_CACHE_HOME", "HOME")}
+        try:
+            tree = os.path.join(self.base, "tree")
+            os.makedirs(os.path.join(tree, ".git"))
+            os.environ["XDG_CACHE_HOME"] = os.path.join(tree, "cache")
+            before = self.stub.count()
+            code, out, err = self.run_main(argv, keep_cache=True)
+            if code != 2 or "inside a git work tree" not in err or self.stub.count() != before:
+                return f"a cache directory inside a git work tree exits {code}, want 2"
+            if os.path.lexists(os.path.join(tree, "cache")):
+                return "a cache directory inside a git work tree was created"
+
+            os.environ.pop("XDG_CACHE_HOME", None)
+            os.environ["HOME"] = "relative-home"
+            before = self.stub.count()
+            code, out, err = self.run_main(argv, keep_cache=True)
+            if code != 2 or "not an absolute path" not in err or self.stub.count() != before:
+                return f"a relative cache path exits {code}, want 2"
+            if os.path.lexists("relative-home"):
+                return "a relative cache path was created"
+        finally:
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+
+        code, out, err = self.run_main(argv)
+        if code != 0:
+            return f"step 9b: token exits {code}: {err.strip()}"
+        code, out, err = self.run_main(
+            ["token", "--role", "lane", "--repository", "nifeos/example", "--workflows"],
+            keep_cache=True)
+        if code != 0:
+            return f"step 9b: token exits {code}: {err.strip()}"
+        installation_tokens.forget("lane", "nifeos/Example")
+        workflows_name = installation_tokens.cache_file_name(
+            "agents", "lane", "nifeos/example", True)
+        if self.cache_files() != [workflows_name]:
+            return "forget removed the wrong file"
+        installation_tokens.forget("lane", "nifeos/example", workflows=True)
+        if self.cache_files():
+            return "forget left the workflows file"
+        try:
+            installation_tokens.forget("lane", "nifeos/example", workflows=True)
+        except Exception:  # noqa: BLE001 - the step says it must not raise
+            return "forget on an absent file raised"
         return None
 
     def check_no_secret(self):
