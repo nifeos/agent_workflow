@@ -65,6 +65,11 @@ evidence and a recommendation, not make the decision.
 - Do not disclose a vulnerability, a person's access, or an incident publicly. Stop and
   escalate to calef when a finding needs human handling.
 
+## Hard limits
+
+- Leave nothing undone in your context: either do it, or capture it in the report or a draft in
+  the private policy repository; a proposal that needs approval is written down, not only said.
+
 ## Report
 
 The first line is exactly `Outcome: done` when the brief is complete, or `Outcome: stopped`

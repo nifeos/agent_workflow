@@ -76,6 +76,9 @@ Use `gh`. Never use `gh run watch` or a sleep loop.
 - Never `pkill`, `killall` or `kill` a process you did not start: stop your own with `kill $!`,
   `kill "$(cat <your pid file>)"`, the harness's own stop, or, for a group you started under
   `setsid`, `kill -- -$!` or `kill -- "-$(cat <your pid file>)"`.
+- Leave nothing undone in your context: every finding goes in the one review comment, and
+  anything you could not check is named under Not checked; a finding left in your context is not
+  a review.
 
 ## Method
 

@@ -36,6 +36,12 @@ came from. You change nothing.
   no command, commit nothing and push nothing, and you never ask for a lane. Your last message is
   your report.
 
+## Hard limits
+
+- Leave nothing undone in your context: the report names every question the brief asked that you
+  could not answer and every source you could not reach, so the agent that sent you can capture
+  it; a gap left out of the report is an undone action.
+
 ## Report
 
 The first line is exactly `Outcome: done` when the brief's question is answered from the sources it

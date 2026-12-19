@@ -124,6 +124,9 @@ waiting in a merge queue can carry the label; the queue is its mover while the e
 - Never `pkill`, `killall` or `kill` a process you did not start: stop your own with `kill $!`,
   `kill "$(cat <your pid file>)"`, the harness's own stop, or, for a group you started under
   `setsid`, `kill -- -$!` or `kill -- "-$(cat <your pid file>)"`.
+- Leave nothing undone in your context: either do it, or capture it where it outlives the
+  session (an issue, the ownership table, a brief, a pull request). A promise in a report or a
+  message is not a capture.
 
 ## Report
 
