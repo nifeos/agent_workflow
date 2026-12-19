@@ -4,6 +4,8 @@
     script/permission_probe setup --repository <owner>/<repo> --run-tag <tag>
     script/permission_probe run --job <role or variant> --repository <owner>/<repo> \
         --run-tag <tag>
+    script/permission_probe app-setup --run-tag <tag>
+    script/permission_probe app-run --job <job> --run-tag <tag>
     script/permission_probe --selftest
 
 `workflow` prints the canary's GitHub Actions workflow, generated from
@@ -22,6 +24,15 @@ Both `setup` and `run` refuse, exit 2 and before any request, unless `GITHUB_ACT
 probe would create an environment and a release tag and edit a comment in whatever repository it
 named; the refusal keeps it to the canary's own Actions.
 
+`app-setup` and `app-run` do the same on your machine with the Apps' own tokens, on the canary
+only. Each mints one token through `installation_tokens.mint`: `lane`'s row for `app-setup`, and the
+job's row for `app-run`. The token goes through a `Client` (CLIENT, below), so it never reads
+`GH_TOKEN`. Each revokes the token through `installation_tokens.revoke` before it exits, the error
+paths included. The jobs are the rows that mint a token, in table order, and each row with
+`workflows_on_request` is followed by `<row>+workflows`. `app-run` adds the three App-only attempts.
+Both refuse inside GitHub Actions, and refuse a run tag that is not 1 to 64 letters, digits or
+hyphens.
+
 CLIENT. `run_job` takes an optional `Client`, whose token and base replace `GH_TOKEN` and
 `GITHUB_API_URL`. Its opener (`_app_opener`) ignores proxies from the environment and follows no
 redirect, so the token reaches only the base. A redirect is observed as `error` with its 3xx status.
@@ -31,12 +42,18 @@ and `variables-read` (`GET /repos/<repo>/actions/variables`), each expected `ref
 EXITS. `workflow`: 0, or 2 when a row has a permission a workflow cannot carry. `setup`: 0, or 2 on
 a usage or setup error. `run`: 0 when every attempt with an `allowed` or `refused` expectation
 held, 1 when any did not, 2 on a usage or setup error (a missing fixture included), 3 when any
-attempt observed `error`. `--selftest`: 0 when every check passes.
+attempt observed `error`. `app-setup` exits 0, 2 or 3, and `app-run` exits as `run` does. Both also
+exit 3 when the revocation does not answer 204, or the cache file stays, unless an error has already
+set exit 2. `--selftest`: 0 when every check passes.
 
 OUTPUT. `run` prints nothing else on stdout:
 
     probe <job> <attempt> expected=<allowed|refused|measure> observed=<allowed|refused|error> cause=<-|permission|ruleset|rate-limit|invalid|server|network> status=<code> <first line of the message, at most 120 characters>
     probe <job> result <ok|mismatch|error> <n> attempts
+
+`app-run` prints `probe <job> grant <permission>=<level>,...` first and `probe <job> revoke
+status=<code>` last; `app-setup` prints `probe setup revoke status=<code>`. For both, ` cache=kept`
+is appended when GitHub answered but the cache file could not be removed.
 
 OBSERVATION. A 2xx is `allowed`. A refusal carries a cause: `ruleset` (405, 409 or 422 whose
 message contains "rule", or a 422 "Reference update failed" on `release-tag-create`, GitHub's
@@ -84,9 +101,12 @@ Then dispatch `probe.yml` with `agent_workflow_ref` at the head of the branch to
 BUGS. An Actions token can never hold `workflows`, `administration`, `environments` or `secrets`,
 so `workflow-write`, `settings-write`, `environment-create` and `secrets-read` are refused whatever
 the row says; they show only that no row's Actions token gets them. The App's tokens (part 2)
-measure them for real, with the workflows row and the one-repository narrowing. No command builds a
-`Client` yet; the App-token commands are #207. A client's TLS trust store (`SSL_CERT_FILE`,
-`SSL_CERT_DIR`) still follows the environment. The canary is public, so read permissions are not
+measure them for real, with the workflows row and the one-repository narrowing. `app-run` measures
+the rows with the Apps' own tokens; #206 measures the one-repository narrowing. A process killed by
+a signal revokes nothing, and its token stays valid, and cached, for up to an hour. `app-run` and
+`app-setup` revoke the row's cached token on the canary, so another session holding that same token
+loses it. A client's TLS trust store (`SSL_CERT_FILE`, `SSL_CERT_DIR`) still follows the
+environment. The canary is public, so read permissions are not
 measured: anyone can read it. Not measured: opening a pull
 request (a canary setting governs it for Actions), merge-queue arming (a personal repository has no
 merge queue; `main` is held by a ruleset requiring a pull request, the refusal path a queue ruleset
@@ -101,7 +121,9 @@ import dataclasses
 import io
 import json
 import os
+import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -113,6 +135,7 @@ import installation_tokens
 import role_permissions
 
 CANARY = "calef/agent-workflow-permission-canary"
+APP_API = installation_tokens.API
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURES = os.path.join(HERE, "fixtures", "permission_canary")
 USER_AGENT = "agent-workflow-permission-probe"
@@ -174,6 +197,18 @@ def job_list(roles):
     """Every job with a token, in table order, then the variants: (name, permissions)."""
     jobs = [(name, dict(role.permissions)) for name, role in roles.items() if role.token]
     jobs.extend(variants(roles).items())
+    return jobs
+
+
+def app_job_list(roles):
+    """Every job that mints a token, in table order: (job, role name, workflows)."""
+    jobs = []
+    for name, role in roles.items():
+        if not role.token:
+            continue
+        jobs.append((name, name, False))
+        if role.workflows_on_request:
+            jobs.append((name + "+workflows", name, True))
     return jobs
 
 
@@ -487,31 +522,45 @@ def guard(repository):
         raise ProbeError(f"--repository must be {CANARY}")
 
 
-def setup(repository, tag):
-    """Create every job's label and victim branch at the head of main."""
-    guard(repository)
-    roles = role_permissions.load()
-    jobs = job_list(roles)
-    main = get_json(f"/repos/{repository}/git/ref/heads/main", "main")
+def app_guard(tag):
+    """Refuse an App-token command inside Actions, or with a tag unsafe in a request path."""
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        raise ProbeError("the App-token probe runs on your machine, never inside GitHub Actions")
+    if not re.fullmatch(r"[A-Za-z0-9-]{1,64}", tag):
+        raise ProbeError(f"run tag {tag!r} is not 1 to 64 letters, digits or hyphens")
+
+
+def _setup_jobs(repository, tag, names, client=None):
+    """Create each named job's label and victim branch at the head of main."""
+    main = get_json(f"/repos/{repository}/git/ref/heads/main", "main", client=client)
     sha = (main.get("object") or {}).get("sha")
     if not sha:
         raise ProbeError("fixture main: no head")
-    for k, (name, _permissions) in enumerate(jobs, 1):
+    for k, name in enumerate(names, 1):
         label = f"probe-target-{tag}-j{k}"
         branch = f"probe-victim-{tag}-j{k}"
-        if call("GET", f"/repos/{repository}/labels/{label}")["status"] != 200:
+        if call("GET", f"/repos/{repository}/labels/{label}",
+                client=client)["status"] != 200:
             response = call("POST", f"/repos/{repository}/labels",
-                            body={"name": label, "color": "ededed"})
+                            body={"name": label, "color": "ededed"}, client=client)
             if not 200 <= response["status"] < 300:
                 raise ProbeError(f"setup {name}: label {label}: HTTP {response['status']} "
                                  f"{response['message']}")
-        if call("GET", f"/repos/{repository}/git/ref/heads/{branch}")["status"] != 200:
+        if call("GET", f"/repos/{repository}/git/ref/heads/{branch}",
+                client=client)["status"] != 200:
             response = call("POST", f"/repos/{repository}/git/refs",
-                            body={"ref": f"refs/heads/{branch}", "sha": sha})
+                            body={"ref": f"refs/heads/{branch}", "sha": sha}, client=client)
             if not 200 <= response["status"] < 300:
                 raise ProbeError(f"setup {name}: branch {branch}: HTTP {response['status']} "
                                  f"{response['message']}")
     return 0
+
+
+def setup(repository, tag):
+    """Create every job's label and victim branch at the head of main."""
+    guard(repository)
+    return _setup_jobs(repository, tag,
+                       [name for name, _permissions in job_list(role_permissions.load())])
 
 
 def run(repository, tag, job_name):
@@ -524,6 +573,68 @@ def run(repository, tag, job_name):
         raise ProbeError(f"unknown job {job_name!r}; jobs are {', '.join(names)}")
     k = names.index(job_name) + 1
     return run_job(job_name, jobs[k - 1][1], k, repository, tag)
+
+
+def _mint(minter, role_name, workflows):
+    """Mint one token, turning the token module's faults into a `ProbeError`."""
+    try:
+        return minter(role_name, CANARY, workflows)
+    except (installation_tokens.ConfigError, installation_tokens.MintError) as error:
+        raise ProbeError(f"mint: {error}") from None
+
+
+def _revoke(revoker, token, err):
+    """Revoke `token`: (status, whether the cache file stays). A fault is printed, not raised."""
+    try:
+        return revoker(token), False
+    except installation_tokens.CacheError as error:
+        print(f"permission_probe: {error}", file=err)
+        return error.status or 0, True
+    except (installation_tokens.MintError, installation_tokens.ConfigError) as error:
+        print(f"permission_probe: revoke: {error}", file=err)
+        return 0, False
+
+
+def _revoke_line(prefix, status, kept):
+    """The line an App-token command prints once it has revoked its token."""
+    return f"probe {prefix} revoke status={status}" + (" cache=kept" if kept else "")
+
+
+def app_setup(tag, minter, revoker, api, out, err):
+    """Mint the lane token, create every job's fixtures on the canary, then revoke it."""
+    app_guard(tag)
+    roles = role_permissions.load()
+    token = _mint(minter, "lane", False)
+    try:
+        _setup_jobs(CANARY, tag, [job for job, _role, _workflows in app_job_list(roles)],
+                    client=Client(token.value, api, _app_opener()))
+    finally:
+        status, kept = _revoke(revoker, token, err)
+        print(_revoke_line("setup", status, kept), file=out)
+    return 3 if status != 204 or kept else 0
+
+
+def app_run(job_name, tag, minter, revoker, api, out, err):
+    """Mint the job's token, run its attempts on the canary, then revoke the token."""
+    app_guard(tag)
+    roles = role_permissions.load()
+    jobs = app_job_list(roles)
+    names = [job for job, _role, _workflows in jobs]
+    if job_name not in names:
+        raise ProbeError(f"unknown job {job_name!r}; jobs are {', '.join(names)}")
+    k = names.index(job_name) + 1
+    _job, role_name, workflows = jobs[k - 1]
+    permissions = installation_tokens.requested(roles[role_name], workflows)
+    token = _mint(minter, role_name, workflows)
+    try:
+        print(f"probe {job_name} grant " + ",".join(
+            f"{key}={token.permissions[key]}" for key in sorted(token.permissions)), file=out)
+        code = run_job(job_name, permissions, k, CANARY, tag, out=out,
+                       client=Client(token.value, api, _app_opener()), app=True)
+    finally:
+        status, kept = _revoke(revoker, token, err)
+        print(_revoke_line(job_name, status, kept), file=out)
+    return 3 if status != 204 or kept else code
 
 
 def workflow_text(roles):
@@ -609,7 +720,14 @@ def parse(args, names):
     return values
 
 
-def main(argv):
+def main(argv, *, minter=None, revoker=None, api=None):
+    if minter is None:
+        minter = lambda role, repository, workflows: installation_tokens.mint(
+            role, repository, workflows=workflows)
+    if revoker is None:
+        revoker = installation_tokens.revoke
+    if api is None:
+        api = APP_API
     try:
         if argv[1:] == ["--selftest"]:
             return selftest()
@@ -624,7 +742,15 @@ def main(argv):
         if argv[1:2] == ["run"]:
             flags = parse(argv[2:], ("job", "repository", "run-tag"))
             return run(flags["repository"], flags["run-tag"], flags["job"])
-        raise ProbeError("usage: permission_probe workflow | setup | run | --selftest")
+        if argv[1:2] == ["app-setup"]:
+            flags = parse(argv[2:], ("run-tag",))
+            return app_setup(flags["run-tag"], minter, revoker, api, sys.stdout, sys.stderr)
+        if argv[1:2] == ["app-run"]:
+            flags = parse(argv[2:], ("job", "run-tag"))
+            return app_run(flags["job"], flags["run-tag"], minter, revoker, api,
+                           sys.stdout, sys.stderr)
+        raise ProbeError("usage: permission_probe workflow | setup | run | app-setup | "
+                         "app-run | --selftest")
     except ProbeError as error:
         print(f"permission_probe: {error}", file=sys.stderr)
         return 2
@@ -670,6 +796,13 @@ def selftest():
     check("refusals", check_refusals)
     check("client run", check_client_run)
     check("client redirect", check_client_redirect)
+    check("app jobs", check_app_jobs)
+    check("app run", check_app_run)
+    check("app setup", check_app_setup)
+    check("app revoke on failure", check_app_revoke_on_failure)
+    check("app revoke refused", check_app_revoke_refused)
+    check("app revoke cache fault", check_app_revoke_cache_fault)
+    check("app refusals", check_app_refusals)
     check("no token printed", check_no_token)
     return 1 if failures else 0
 
@@ -905,6 +1038,18 @@ class _Stub:
                 if path == "/graphql":
                     self._send(403, {"message": "Resource not accessible by integration"})
                     return
+                if stub.missing_fixtures and path.endswith("/contents/probe-fixtures.json"):
+                    self._send(404, {"message": "Not Found"})
+                    return
+                if stub.setup_absent and method == "GET" and (
+                        "/labels/probe-target-" in path
+                        or "/git/ref/heads/probe-victim-" in path):
+                    self._send(404, {"message": "Not Found"})
+                    return
+                if stub.setup_absent and method == "POST" and (
+                        path.endswith("/labels") or path.endswith("/git/refs")):
+                    self._send(201, {})
+                    return
                 if method != "GET":
                     self._send(403, {"message": "Resource not accessible by integration"})
                     return
@@ -957,6 +1102,8 @@ class _Stub:
         self.requests = []
         self.authorizations = []
         self.redirect_readme = False
+        self.missing_fixtures = False
+        self.setup_absent = False
         self.server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -971,6 +1118,65 @@ class _Stub:
 
 
 _STUB_RUN_OUTPUT = {}
+
+
+class _FakeApps:
+    """The token mint and revoke the App-token selftest passes in process."""
+
+    def __init__(self):
+        self.minted = []
+        self.revoked = []
+        self.revoke_status = 204
+        self.revoke_raises = None
+
+    def mint(self, role_name, repository, workflows):
+        roles = role_permissions.load()
+        permissions = installation_tokens.requested(roles[role_name], workflows)
+        token = installation_tokens.Token(
+            value=f"app-token-value-{len(self.minted) + 1}",
+            expires_at=int(time.time()) + 3600,
+            permissions={**permissions, "metadata": "read"},
+            repository=repository, app=roles[role_name].app, role=role_name)
+        self.minted.append(token.value)
+        return token
+
+    def revoke(self, token):
+        self.revoked.append(token.value)
+        if self.revoke_raises is not None:
+            raise self.revoke_raises
+        return self.revoke_status
+
+
+def _app_main(argv, fake, stub, actions=False):
+    """Run `main` for an App-token command against `fake` and `stub`, as on your machine."""
+    saved = {key: os.environ.get(key) for key in
+             ("GH_TOKEN", "GITHUB_API_URL", "HTTP_PROXY", "HTTPS_PROXY", "http_proxy",
+              "https_proxy", "GITHUB_ACTIONS", "NO_PROXY", "no_proxy")}
+    out = io.StringIO()
+    err = io.StringIO()
+    try:
+        os.environ["GH_TOKEN"] = "fake-token-value"
+        os.environ["GITHUB_API_URL"] = "http://127.0.0.1:9"
+        for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+            os.environ[key] = "http://127.0.0.1:9"
+        for key in ("GITHUB_ACTIONS", "NO_PROXY", "no_proxy"):
+            os.environ.pop(key, None)
+        if actions:
+            os.environ["GITHUB_ACTIONS"] = "true"
+        urllib.request.install_opener(urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": "http://127.0.0.1:9",
+                                         "https": "http://127.0.0.1:9"})))
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+            code = main(argv, minter=fake.mint, revoker=fake.revoke, api=stub.url)
+        _STUB_RUN_OUTPUT.setdefault("app", []).extend([out.getvalue(), err.getvalue()])
+        return code, out.getvalue(), err.getvalue()
+    finally:
+        urllib.request.install_opener(None)
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
 
 
 def check_stub_run():
@@ -1188,6 +1394,154 @@ def check_client_redirect():
                 os.environ[key] = value
 
 
+def check_app_jobs():
+    got = [job for job, _role, _workflows in app_job_list(role_permissions.load())]
+    want = ["repo-owner", "senior-engineer", "senior-engineer+workflows", "lane",
+            "lane+workflows", "junior-engineer", "junior-engineer+workflows",
+            "technical-writer", "bench-operator", "pull-request-reviewer", "shepherd",
+            "intake"]
+    if got != want:
+        return f"app jobs are {got!r}"
+    return None
+
+
+def check_app_run():
+    fake = _FakeApps()
+    stub = _Stub()
+    try:
+        code, out, _err = _app_main(
+            ["probe", "app-run", "--job", "lane+workflows", "--run-tag", "test-app"],
+            fake, stub)
+        if fake.revoked != fake.minted or fake.minted != ["app-token-value-1"]:
+            return f"revoked {fake.revoked!r}, minted {fake.minted!r}"
+        if code != 1:
+            return f"app-run exits {code}, want 1"
+        lines = out.splitlines()
+        if len(lines) != 26:
+            return f"app-run printed {len(lines)} lines, want 26"
+        grant = ("probe lane+workflows grant actions=read,checks=read,contents=write,"
+                 "issues=write,metadata=read,pull_requests=write,statuses=read,workflows=write")
+        if lines[0] != grant:
+            return f"the grant line is {lines[0]!r}"
+        names = [line.split()[2] for line in lines[1:24]]
+        if names != APP_ATTEMPTS:
+            return f"the attempts are {names!r}"
+        want_last = ["probe lane+workflows result mismatch 23 attempts",
+                     "probe lane+workflows revoke status=204"]
+        if lines[-2:] != want_last:
+            return f"the last lines are {lines[-2:]!r}"
+        if any(entry != "Bearer app-token-value-1" for entry in stub.authorizations):
+            return "a request did not carry the minted token"
+        return None
+    finally:
+        stub.close()
+
+
+def check_app_setup():
+    fake = _FakeApps()
+    stub = _Stub()
+    try:
+        stub.setup_absent = True
+        code, out, _err = _app_main(
+            ["probe", "app-setup", "--run-tag", "test-app"], fake, stub)
+        if fake.revoked != fake.minted or len(fake.minted) != 1:
+            return f"revoked {fake.revoked!r}, minted {fake.minted!r}"
+        if code != 0 or out != "probe setup revoke status=204\n":
+            return f"app-setup exits {code} and prints {out!r}"
+        n = stub.count()
+        if n != 49:
+            return f"app-setup sent {n} requests, want 49"
+        if any(entry != "Bearer app-token-value-1" for entry in stub.authorizations):
+            return "a request did not carry the minted token"
+        return None
+    finally:
+        stub.close()
+
+
+def check_app_revoke_on_failure():
+    fake = _FakeApps()
+    stub = _Stub()
+    try:
+        stub.missing_fixtures = True
+        code, out, _err = _app_main(
+            ["probe", "app-run", "--job", "lane", "--run-tag", "test-app"], fake, stub)
+        if fake.revoked != fake.minted:
+            return f"revoked {fake.revoked!r}, minted {fake.minted!r}"
+        lines = out.splitlines()
+        last = lines[-1] if lines else None
+        if code != 2 or last != "probe lane revoke status=204":
+            return f"app-run exits {code}, last line {last!r}"
+        return None
+    finally:
+        stub.close()
+
+
+def check_app_revoke_refused():
+    fake = _FakeApps()
+    stub = _Stub()
+    try:
+        fake.revoke_status = 404
+        code, out, _err = _app_main(
+            ["probe", "app-run", "--job", "intake", "--run-tag", "test-app"], fake, stub)
+        if fake.revoked != fake.minted:
+            return f"revoked {fake.revoked!r}, minted {fake.minted!r}"
+        lines = out.splitlines()
+        last = lines[-1] if lines else None
+        if last != "probe intake revoke status=404":
+            return f"the last line is {last!r}"
+        if code != 3:
+            return f"app-run exits {code}, want 3"
+        return None
+    finally:
+        stub.close()
+
+
+def check_app_revoke_cache_fault():
+    fake = _FakeApps()
+    stub = _Stub()
+    try:
+        fake.revoke_raises = installation_tokens.CacheError(
+            "x: the cache file cannot be removed", 204)
+        code, out, _err = _app_main(
+            ["probe", "app-run", "--job", "intake", "--run-tag", "test-app"], fake, stub)
+        if fake.revoked != fake.minted:
+            return f"revoked {fake.revoked!r}, minted {fake.minted!r}"
+        lines = out.splitlines()
+        last = lines[-1] if lines else None
+        if last != "probe intake revoke status=204 cache=kept":
+            return f"the last line is {last!r}"
+        if code != 3:
+            return f"app-run exits {code}, want 3"
+        return None
+    finally:
+        stub.close()
+
+
+def check_app_refusals():
+    cases = [
+        ("app-run under Actions", True,
+         ["probe", "app-run", "--job", "lane", "--run-tag", "t"]),
+        ("app-setup under Actions", True, ["probe", "app-setup", "--run-tag", "t"]),
+        ("unknown job", False, ["probe", "app-run", "--job", "ghost", "--run-tag", "t"]),
+        ("missing run tag", False, ["probe", "app-run", "--job", "lane"]),
+        ("bad run tag", False, ["probe", "app-run", "--job", "lane", "--run-tag", "a/b"]),
+    ]
+    for label, actions, argv in cases:
+        fake = _FakeApps()
+        stub = _Stub()
+        try:
+            code, _out, _err = _app_main(argv, fake, stub, actions=actions)
+            if fake.minted:
+                return f"{label}: minted {fake.minted!r}"
+            if code != 2:
+                return f"{label}: exits {code}, want 2"
+            if stub.count():
+                return f"{label}: sent a request"
+        finally:
+            stub.close()
+    return None
+
+
 def check_no_token():
     if "text" not in _STUB_RUN_OUTPUT:
         return "the stub run did not happen"
@@ -1196,6 +1550,9 @@ def check_no_token():
         value = _STUB_RUN_OUTPUT.get(key, "")
         if "fake-token-value" in value or "app-token-value" in value:
             return f"{key} contains a token's value"
+    for value in _STUB_RUN_OUTPUT.get("app", []):
+        if "fake-token-value" in value or "app-token-value" in value:
+            return "an app check printed a token's value"
     return None
 
 
