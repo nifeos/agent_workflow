@@ -52,9 +52,8 @@ BUGS.
    is a precondition of the cut-over (#158).
 4. A verdict holds for the moment it was read. A reader that fetches the body later (part 3) must
    take the verdict and the body from one read, or check again after it, or an edit in between goes
-   unseen. For a pull request, the reader reads at the reviewed head commit, or checks again after
-   the read; a push between them moves the head, and a force push back to the reviewed commit is
-   refused by `FORCE_PUSHED`.
+   unseen. For a pull request, the reader checks again after the read; a push between them moves
+   the head, and a force push back to the reviewed commit is refused by `FORCE_PUSHED`.
 5. `github-actions[bot]` and `dependabot[bot]` are only as trusted as the text they copy (the
    configuration's comment).
 6. Every session still acts as one login with broad scopes; a scoped token for owner sessions is
@@ -92,6 +91,9 @@ BUGS.
 18. Any review a member submits accepts the head at that moment, including a reply in a thread
     anchored on an older commit, a single line comment, or a review asking for changes. The intake
     comment (#170) tells members so.
+19. Deleting the head branch, recreating it at the reviewed commit and reopening the pull request
+    does not yet void acceptance. #201 adds the restored-branch and reopened voids; until then this
+    is open.
 """
 
 import contextlib
