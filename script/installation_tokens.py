@@ -609,15 +609,32 @@ def forget(role_name, repository, workflows=False, roles=None):
 def revoke(token, config=None, roles=None):
     """Ask GitHub to revoke `token`, then remove its cache file; return GitHub's status.
 
-    204 means revoked. A network fault or a redirect raises `MintError`; the cache file is
-    removed either way. `roles` replaces the role table for the selftest in process only.
+    204 means revoked. A value that is not header-safe is never sent and raises `MintError`, as
+    does a network fault or a redirect. The cache file is removed in every case. When the request
+    failed, its `MintError` is raised even if the removal failed too. When only the removal failed,
+    `CacheError` carries GitHub's status. `roles` replaces the role table for the selftest in
+    process only.
     """
     api = (config or Config()).api
+    failure = None
+    status = None
+    if not isinstance(token.value, str) or not TOKEN.fullmatch(token.value):
+        failure = MintError("not revoked: the token is not a header-safe value")
+    else:
+        try:
+            status, _raw = _request(_opener(), "DELETE", f"{api}/installation/token",
+                                    token=token.value)
+        except MintError as error:
+            failure = error
     try:
-        status, _raw = _request(_opener(), "DELETE", f"{api}/installation/token",
-                                token=token.value)
-    finally:
         forget(token.role, token.repository, "workflows" in token.permissions, roles)
+    except ConfigError as error:
+        if failure is not None:
+            raise failure from None
+        raise CacheError(f"GitHub answered {status} to the revocation, but the cache file "
+                         f"was not removed: {error}", status) from None
+    if failure is not None:
+        raise failure
     return status
 
 
