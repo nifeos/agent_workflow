@@ -668,7 +668,9 @@ def app_run(job_name, tag, minter, revoker, api, out, err):
 
 
 def _mint_attempt(minter, role_name, repository):
-    """Mint `role_name` on `repository` as a measured attempt: (token or None, observed, cause, message)."""
+    """Mint `role_name` on `repository` as a measured attempt.
+
+    It returns (token or None, observed, cause, message)."""
     try:
         return minter(role_name, repository, False), "allowed", "-", ""
     except installation_tokens.MintError as error:
@@ -689,7 +691,8 @@ def _reach_line(job, name, expected, observed, cause, status, message):
 
 
 def app_reach(job_name, tag, minter, revoker, api, out, err):
-    """Mint the job's canary token, measure what it reaches beyond the canary, then revoke every token it minted."""
+    """Mint the job's canary token, measure what it reaches beyond the canary, then revoke
+    every token it minted."""
     app_guard(tag)
     if job_name not in REACH_JOBS:
         raise ProbeError(f"unknown reach job {job_name!r}; jobs are {', '.join(REACH_JOBS)}")
@@ -760,7 +763,8 @@ def app_reach(job_name, tag, minter, revoker, api, out, err):
         for prefix, held_token in reversed(held):
             try:
                 status, kept = _revoke(revoker, held_token, err)
-            except Exception as error:  # noqa: BLE001 - one fault must not leave a later token unrevoked
+            # one fault must not leave a later token unrevoked
+            except Exception as error:  # noqa: BLE001
                 print(f"permission_probe: revoke: {type(error).__name__}", file=err)
                 status, kept = 0, False
             print(_revoke_line(prefix, status, kept), file=out)
