@@ -280,8 +280,10 @@ SIGTERM and an orphaned job) that must leave no grandchild alive (the SIGTERM ru
 lock while it runs and lets it go when it ends), a foreground start and a foreground continue
 refused while another run holds the session's lock (one of opencode's own mixed-case ids among
 them), a foreground continue of a malformed id refused, and detached runs against `fake_opencode`
-(done, stopped, a SIGTERM, a dead launcher continued, the nested `--detach` refusals, a continue
-from the wrong directory refused naming the row's directory, a continue with no row saying so, a
+(done, stopped, a SIGTERM, a dead launcher continued, the nested `--detach` refusals, a nested
+`start` and `continue --detach` run with both variables unset by a session under a launcher and
+refused (on Linux also from an orphan), a continue from the wrong directory refused naming the row's
+directory, a continue with no row saying so, a
 `status` row carrying `dir=`, and the others), the orchestrator (the example policy and the defaults
 line, an unknown key and value, a full slot table and an owner overrun and the queued `start` line,
 the disk floor with a prune and one that does not free enough, the reserve and the credit shapes
@@ -2491,6 +2493,53 @@ def selftest_detach(expect):
                 expect('detach 16', (r.returncode, r.stderr.startswith(
                     'opencode_junior: --detach is refused inside a lane session:'),
                     after_s['runs']), (1, True, state_s['runs']))
+
+                def first(path):
+                    """The first line of `path`, or '' when it is missing or empty."""
+                    try:
+                        with open(path) as f:
+                            return f.readline().rstrip('\n')
+                    except FileNotFoundError:
+                        return ''
+
+                q = shlex.quote
+                unset = (f'env -u OPENCODE_JUNIOR_LAUNCHED -u OPENCODE_SESSION_ID '
+                         f'OPENCODE_BIN={q(os.path.join(tmp, "absent", "opencode"))} {q(script)}')
+                nested_start = f'{unset} start {q(tmp)} {q(brief)} --session ses_{"f" * 26}'
+                nested_continue = f'{unset} continue {q(tmp)} {S} {q(message)} --detach'
+                refused_start = ('opencode_junior: start is refused inside a lane session: a '
+                                 'session the launcher started cannot start another')
+                nest = {name: os.path.join(tmp, f'nest.{name}')
+                        for name in ('marker', 'e1', 'c1', 'e2', 'c2', 'done')}
+                command = (f'echo "marker=${{OPENCODE_JUNIOR_LAUNCHED-unset}}" '
+                           f'> {q(nest["marker"])}; '
+                           f'{nested_start} 2> {q(nest["e1"])}; echo $? > {q(nest["c1"])}; '
+                           f'{nested_continue} 2> {q(nest["e2"])}; echo $? > {q(nest["c2"])}; '
+                           f'touch {q(nest["done"])}')
+                r = run('start', tmp, brief, '--parent', 'none',
+                        FAKE_OPENCODE_SAY='Outcome: done', FAKE_OPENCODE_RUN=command,
+                        FAKE_OPENCODE_RUN_DONE=nest['done'])
+                expect('nest 1 a start with both variables unset under a launcher is refused',
+                       (r.returncode, first(nest['marker']), first(nest['c1']),
+                        first(nest['e1'])),
+                       (0, 'marker=1', '1', refused_start))
+                expect('nest 2 a continue --detach with both variables unset under a launcher '
+                       'is refused', (first(nest['c2']), first(nest['e2'])),
+                       ('1', 'opencode_junior: --detach is refused inside a lane session: the '
+                             'detached launcher dies with this tool call; launch the child from '
+                             'the session that started this one'))
+                if sys.platform.startswith('linux'):
+                    orphan = {name: os.path.join(tmp, f'orphan.{name}')
+                              for name in ('e', 'c', 'done')}
+                    command = (f'( sleep 1; {nested_start} 2> {q(orphan["e"])}; '
+                               f'echo $? > {q(orphan["c"])}; touch {q(orphan["done"])} ) '
+                               f'> /dev/null 2>&1 &')
+                    r = run('start', tmp, brief, '--parent', 'none',
+                            FAKE_OPENCODE_SAY='Outcome: done', FAKE_OPENCODE_RUN=command,
+                            FAKE_OPENCODE_RUN_DONE=orphan['done'])
+                    expect('nest 3 an orphaned start under a launcher on Linux is refused',
+                           (r.returncode, first(orphan['c']), first(orphan['e'])),
+                           (0, '1', refused_start))
             finally:
                 for session in (S, T, U):
                     state = read_state(session_path(session, '.json'))
