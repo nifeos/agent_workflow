@@ -98,8 +98,10 @@ Rules:
   owner it knows has ended; the next agent takes it. Nobody writes another agent's id onto the
   line, except that a bracketed lane's specifying senior writes the owner string that
   `script/opencode_junior mint` printed for the junior it is about to start
-  (`agents/senior-engineer.md`, step 6). A pull request parked for the architect or the bench has
-  its owner set to `none`, with the time, when it is parked.
+  (`agents/senior-engineer.md`, step 6), and that a shepherd starting a Claude Opus
+  `pull-request-reviewer` on the `review` route writes the reviewer's owner string on the line
+  while it runs (`agents/shepherd.md`, "Stalled lanes"). A pull request parked for the architect
+  or the bench has its owner set to `none`, with the time, when it is parked.
 - **Juniors** work under the owner their brief names: the senior's, or in a bracketed lane their
   own string. They read the line, confirm it, and never rewrite it or set `lane.owner`. Where the
   rule hook is wired, it lets a `junior-engineer` commit under an owner whose UUID is among its
@@ -144,11 +146,23 @@ action: the first row that matches it.
 | `check-failed` on a real test, proof or design failure; `queue-unmergeable` or `ejected` with a cause in the code | resume the agent the owner line names where its harness has a way to message it (SendMessage, or `script/opencode_junior continue`); otherwise, or when nobody owns the lane, start a `senior-engineer` with the event in its brief |
 | a draft | read its hold paragraph (`Held on`, `Blocked-by:`, `## What I need from you`); every item it waits on needs a mover. A reviewed draft is never held for demand: route it to finish and merge |
 | an architect fork, a credential, a bench session or a crates.io step | report to the maintainer and park it; never route these to a lane. A bench session runs under `bench-operator` (`agents/bench-operator.md`), with the architect at the desk |
-| the junior waiter exits 0 (`junior <session> done`, `stopped` or `failed`) | release the junior's owner (`none`, with the time), then launch a fresh `senior-engineer` with the waiter's whole output as its brief, plus one line saying whether it may mark ready and arm (as the first senior's brief said; without that brief, it may not) |
+| the waiter on a session started with `--agent senior-engineer` or `--agent lane` exits 0 (`script/agent_id show <session>` names its `agent_type`) | read the pull request's newest `WAITING` or `STOP` line: `WAITING junior <session>` starts that junior's waiter; `WAITING plan-review` or `WAITING final-review` does nothing, since the `review` route takes it; `STOP sonnet-fallback` starts a Claude Code `senior-engineer` with `model: sonnet`, whose brief names the pull request and the two send-backs; anything else goes to the maintainer |
+| the junior waiter exits 0 (`junior <session> done`, `stopped` or `failed`) | release the junior's owner (`none`, with the time), then launch a fresh `senior-engineer` on the lane's arm (`sonnet` when the pull request carries a `STOP sonnet-fallback` line, `opus` for a security lane, else `flash`) with the waiter's whole output as its brief, plus one line saying whether it may mark ready and arm (as the first senior's brief said; without that brief, it may not) |
 | the junior waiter exits 2 (`running`) | not an event; start the waiter again |
+| a `review` route, or `new-lane` on an answered review wait | as `agents/shepherd.md` ("Stalled lanes") says |
 | `closed` | drop the row |
 | `merged` | drop the row, then run `script/merge_records list <owner>/<repo>#<N>` and give each record it names to its consumer ("The records a merge leaves"); a record it refuses has no consumer and is reported to the maintainer |
 | `timeout` | not an event; start the watcher again |
+
+When the Claude week is exhausted, no reviewer is launched: a review wait stays on the line and
+the sweep leaves it standing until the week resets. THE CLAUDE WEEK. The Claude week is exhausted
+when `claude -p "/usage"`, run with stdin from `/dev/null`, prints a line
+`Current week (all models): <N>% used · day <d> of 7 · resets <when>` (the separator is U+00B7)
+whose integer before `% used` is 100, or when a Claude Code launch fails with the usage-limit
+error. The text at 100% is assumed, not observed. Neither condition may be assumed: run the
+command, or see the launch fail. A review answers the wait as `script/stale_lanes` ("RULE 5")
+says. The shepherd runs the test at each sweep before it launches a reviewer; a wait held by a
+failed launch is tried again at the next sweep.
 
 ## Dependency reviews
 

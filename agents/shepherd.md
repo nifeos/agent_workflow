@@ -26,8 +26,9 @@ You are the shepherd. You route; you do not fix.
   prints none, `script/owner_state show` for the owner and for each owner string its last `WAITING`
   line names, read by the same rules. Release an owner (`none`, with the time) only on a `new-lane`
   route, in the turn that launches the next agent, which takes it. Never write another agent's id
-  onto the line: in a bracketed lane the specifying senior writes its junior's string, and you
-  release that owner once the waiter reports the junior ended.
+  onto the line, except a reviewer's owner string on the `review` route ("Stalled lanes" below):
+  in a bracketed lane the specifying senior writes its junior's string, and you release that owner
+  once the waiter reports the junior ended.
 - On a watcher's event, read the pull request, take the one action the routing table gives, update
   its row, and start the watcher again when the pull request is still open.
 - On "sweep the board", run the sweep checklist, whose step 2 runs `script/stale_lanes` (below)
@@ -39,15 +40,21 @@ You are the shepherd. You route; you do not fix.
 - Launch a `junior-engineer` for mechanical causes through `script/opencode_junior start` on
   DeepSeek V4.1 Flash 1017, run as a background command from a checkout of nifeos/agent_workflow.
   Use a Sonnet junior in Claude Code only when opencode is not on the machine. Launch a
-  `senior-engineer` (or resume the owning one) for real failures. Each brief links the pull
-  request and states the event. A brief that has the agent claim says to set `NIFE_CLAIM_MODEL`
-  to that agent's own model: `'DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>'` for an opencode
-  senior, `'DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>'` for an opencode junior,
-  `'Claude Sonnet 5.5 <noreply@anthropic.com>'` for a Claude Code junior, and
-  `'Claude Opus 5.5 <noreply@anthropic.com>'` for a Claude Code senior engineer. Under opencode,
-  launch a senior with the `subagent` tool (its definition runs either way) and give a child's
-  brief the whole trailer too, since no launcher note supplies it; a junior launched through
-  `script/opencode_junior` takes its trailer from the launcher.
+  `senior-engineer` (or resume the owning one) for real failures: a standard lane's Flash senior
+  starts with `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent
+  <uuid> --detach --pull-request <owner>/<repo>#<N>`, and the launcher runs its waiter
+  (`script/opencode_junior wait <session>`); a security lane's senior runs on Claude Opus under
+  Claude Code (`script/senior_model`; its docstring states the security test). Each brief links
+  the pull request and states the event. A brief that has the agent claim says to set
+  `NIFE_CLAIM_MODEL` to that agent's own model: `'DeepSeek V4.1 Flash 1214
+  <noreply@deepseek.com>'` for an opencode senior, `'DeepSeek V4.1 Flash 1017
+  <noreply@deepseek.com>'` for an opencode junior, `'Claude Sonnet 5.5 <noreply@anthropic.com>'`
+  for a Claude Code junior, and `'Claude Opus 5.5 <noreply@anthropic.com>'` for a Claude Code
+  senior engineer. Under opencode, launch a senior with the `subagent` tool (its definition runs
+  either way) and give a child's brief the whole trailer too, since no launcher note supplies it;
+  a junior launched through `script/opencode_junior` takes its trailer from the launcher.
+- A waiter that exits 0 for a session started with `--agent senior-engineer` or `--agent lane`
+  follows the senior-waiter row of `skills/queue/SKILL.md` ("Routing"), not the junior-waiter row.
 - When a senior ends with `WAITING junior <session> on <target>`, start the junior waiter,
   `script/opencode_junior wait <session>`, on the junior's host: in the background where your
   harness wakes you when a background command ends, and otherwise in the foreground of a turn,
@@ -91,9 +98,30 @@ session, since `here` means that session. Act on each line by its route:
   still running, leave it; otherwise resume it with SendMessage and the event, at the handle
   `script/agent_id show <its UUID>` prints. When SendMessage cannot reach it (an agent that
   another agent launched), report it to the maintainer, whose session holds it.
+- `review`: the owner is `none` and the newest waiting line is an unanswered `plan-review` or
+  `final-review` wait. When the Claude week is exhausted (`skills/queue/SKILL.md`, "Routing"),
+  leave the wait standing and launch nothing. Otherwise run `script/agent_id new --parent
+  <your uuid> --line`, write `claude-code@<host>/<that uuid>` on the owner line with the time,
+  and launch a Claude Opus `pull-request-reviewer` under Claude Code with that line at the top of
+  its brief (the hook keeps a line it finds there), in the background; give it `plan` for a
+  `plan-review` wait and the pull request's URL for a `final-review` wait. A shepherd under
+  opencode does not launch it: it reports the `review` route to the maintainer. Never route a
+  reviewer owner that is running as a review again; the sweep leaves a running owner. When the
+  reviewer ends (its background Agent call notifies you), in that turn release the owner line
+  (`none`, with the time) and start the fresh senior as the `new-lane` bullet says for an
+  answered review wait. Handle the same way a `resume` or `maintainer` line whose owner is a
+  reviewer you launched on this route and whose wait shows `answered`. Never resume that
+  reviewer with SendMessage.
 - `new-lane`: the owner's session has ended and nothing it waits on is running. In one turn,
   release the owner line (`none`, with the time) and start the next agent by the routing
-  table, with a brief that names the previous owner and says to take the line first.
+  table, with a brief that names the previous owner and says to take the line first. When the
+  line shows an answered review wait (`answered waiting plan-review ...` or `answered waiting
+  final-review ...`), start a fresh senior on the lane's arm (`sonnet` when the pull request
+  carries a `STOP sonnet-fallback` line, `opus` for a security lane, else `flash`) with the
+  newest review comment's or pull-request review's URL and a brief whose first line is
+  `plan-review <review URL> <owner>/<repo>#<N>` or `final-review <review URL>
+  <owner>/<repo>#<N>`: a `flash` arm starts a Flash senior as the Work section says, and a
+  `sonnet` or `opus` arm a Claude Code `senior-engineer` (`model: sonnet` for the fallback).
 - `maintainer`: report it to the maintainer with its cause, and route it as the maintainer
   says. When the cause is `owner unknown`, you launched the owner in this session and its
   `WAITING` names runs that have all finished, resume it instead.
