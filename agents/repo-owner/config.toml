@@ -39,6 +39,25 @@ wip_limit = 4
 # questions and settings changes wait on.
 decision_maker = "calef"
 
+[trust]
+# Members of these organizations are trusted, read from GET /orgs/<org>/members, never from a
+# comment's author_association.
+organizations = ["nifeos", "partsfoundry"]
+# Bot logins trusted as authors. A bot is only as trusted as what writes its text.
+# github-actions[bot] writes for every workflow in every repository of these organizations, so a
+# workflow that copies outside text (a tag name, a server's reply, an upstream path) into an issue,
+# a pull request or a comment widens what this login carries: review that copy before such a
+# workflow merges. Dependabot's pull request bodies quote upstream release notes.
+bots = ["dependabot[bot]", "github-actions[bot]", "nife-smelter[bot]", "partsfoundry-smelter[bot]"]
+# A human member applies this label to accept an outside issue. It counts only when the timeline's
+# labeled event names a human member (type User, no performed_via_github_app) and falls after
+# acceptance_not_before. An outside pull request is never accepted.
+accepting_label = "intake-accepted"
+# Empty until agents act under their own App tokens (nifeos/agent_workflow#158). Until then an
+# agent's label event and a person's look the same, so no acceptance counts. The architect sets it
+# by a commit at the cut-over.
+acceptance_not_before = ""
+
 [models.routes]
 repo-owner = "openrouter/deepseek/deepseek-v4.1-flash-1214"
 senior-engineer = "openrouter/deepseek/deepseek-v4.1-flash-1214"
