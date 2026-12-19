@@ -28,7 +28,7 @@ membership, the item and, when needed, the timeline and edit time, or a pull req
 and it never prints a title, a body or a comment.
 
 Part 2a-ii (#183) adds three functions. `partition` sorts one repository's items and comments into
-five sets that carry no text, asking `accepted_of` only for an outside issue that carries the
+five sets that carry no text, asking `acceptance` only for an outside issue that carries the
 accepting label, or for an outside pull request while the run's `ReadBudget` lasts.
 `route_untrusted` is the one seam an untrusted event leaves by: it checks every record, then prints
 a new record holding only the repository, number, kind and configured role, so no title or body can
@@ -38,9 +38,9 @@ unattended until part 4a (#164).
 
 Part 2a-iii (#186) adds `pull_request_state`, which reads a pull request's head, newest
 reviews, newest rename, force push, head branch deletion, head branch restore and reopening, and
-edit time in one query, and `review_acceptance`, the pure verdict on them. `accept` and `check` use
-them. `ReadBudget` caps those reads at `pull_request_reads_per_run` across every repository of one
-run.
+edit time in one query, and `review_acceptance`, the pure verdict on them. `acceptance` and
+`check` use them. `ReadBudget` caps those reads at `pull_request_reads_per_run` across every
+repository of one run.
 
 BUGS.
 
@@ -109,7 +109,9 @@ BUGS.
 """
 
 import contextlib
+import dataclasses
 import datetime
+import inspect
 import io
 import json
 import os
@@ -393,13 +395,13 @@ def pull_request_state(repository, number, run=gh):
                             reopened_at, tuple(reviews))
 
 
-def acceptance(item, trust, events, edited_at):
+def label_acceptance(item, trust, events, edited_at):
     """The verdict on one item, from its labels and timeline, with no network call."""
     if author_trusted(item['author'], trust):
         return Verdict(True, TRUSTED)
     if item['pull_request']:
         return Verdict(False, PULL_REQUEST)
-    label = trust.settings['accepting_label']
+    label = trust.settings['accepted_label']
     if label not in item['labels']:
         return Verdict(False, NO_ACCEPTANCE)
     at = None
@@ -482,7 +484,7 @@ def review_acceptance(item, trust, state):
     return Verdict(True, ACCEPTED)
 
 
-def accept(repository, item, trust, run=gh):
+def acceptance(repository, item, trust, run=gh):
     """The network form: checks the item first, and reads the issue or pull request only when it
     may count."""
     if author_trusted(item['author'], trust):
@@ -490,14 +492,14 @@ def accept(repository, item, trust, run=gh):
     if item['pull_request']:
         return review_acceptance(item, trust, pull_request_state(repository, item['number'],
                                                                  run=run))
-    if trust.settings['accepting_label'] not in item['labels']:
+    if trust.settings['accepted_label'] not in item['labels']:
         return Verdict(False, NO_ACCEPTANCE)
     edited_at, event_count = issue_edits(repository, item['number'], run=run)
     events = timeline(repository, item['number'], run=run)
     if len(events) != event_count:
         raise Failure(f'{repository}#{item["number"]}: read {len(events)} label and rename '
                       f'events, GitHub counts {event_count}')
-    return acceptance(item, trust, events, edited_at)
+    return label_acceptance(item, trust, events, edited_at)
 
 
 def trusted_comments(comments, trust):
@@ -554,7 +556,7 @@ class Partition:
     comments: tuple
     routed: tuple
     needs_label: tuple
-    held: tuple
+    unread: tuple
 
 
 class ReadBudget:
@@ -577,14 +579,14 @@ class ReadBudget:
         return True
 
 
-def partition(repository, items, comments, trust, accepted_of, reads):
+def partition(repository, items, comments, trust, acceptance, reads):
     """Sort one repository's items and comments into the five sets that carry no text.
 
-    Every shape and identity check runs before `accepted_of` is first called, so a bad batch costs
-    no read. `accepted_of` is asked for an outside issue carrying the accepting label, and for an
-    outside pull request while `reads.take()` holds. A `Failure` from it holds that item until the
-    next run, and a pull request's read still counts. An outside pull request past the budget is
-    routed without a read.
+    Every shape and identity check runs before `acceptance` is first called, so a bad batch costs
+    no read. `acceptance` is asked for an outside issue carrying the accepting label, and for an
+    outside pull request while `reads.take()` holds. A `Failure` from it leaves that item unread
+    until the next run, and a pull request's read still counts. An outside pull request past the
+    budget is routed without a read.
     """
     if not isinstance(repository, str) or not REPOSITORY.fullmatch(repository):
         raise Failure(f'{repository!r}: not a repository')
@@ -610,13 +612,13 @@ def partition(repository, items, comments, trust, accepted_of, reads):
         if found['number'] not in numbers:
             raise Failure(f'{repository}#{found["number"]}: a comment on an item not read')
 
-    accepting = trust.settings['accepting_label']
+    accepted_label = trust.settings['accepted_label']
     label = trust.settings['untrusted_label']
     wake = []
     comment_ids = []
     routed = []
     needs_label = []
-    held = []
+    unread = []
     for found in items:
         number = found['number']
         if author_trusted(found['author'], trust):
@@ -627,15 +629,15 @@ def partition(repository, items, comments, trust, accepted_of, reads):
             ask = reads.take()
         else:
             kind = 'issue'
-            ask = accepting in found['labels']
+            ask = accepted_label in found['labels']
         if ask:
             try:
-                verdict = accepted_of(found)
+                verdict = acceptance(found)
             except Failure:
-                held.append(number)
+                unread.append(number)
                 continue
             if not isinstance(verdict, Verdict):
-                raise Failure(f'{repository}#{number}: accepted_of returned no verdict')
+                raise Failure(f'{repository}#{number}: acceptance returned no verdict')
             if verdict.accepted:
                 wake.append(number)
                 continue
@@ -655,7 +657,7 @@ def partition(repository, items, comments, trust, accepted_of, reads):
             commented.add(number)
             routed.append({'repository': repository, 'number': number, 'kind': 'comment'})
     return Partition(wake=tuple(sorted(wake)), comments=tuple(comment_ids),
-                     routed=tuple(routed), needs_label=tuple(needs_label), held=tuple(held))
+                     routed=tuple(routed), needs_label=tuple(needs_label), unread=tuple(unread))
 
 
 def route_untrusted(records, settings):
@@ -755,7 +757,7 @@ def main(argv, run=None, settings=None):
             settings = config.load()
         trust = load_trust(settings, run=run)
         one = item(repository, number, run=run)
-        verdict = accept(repository, one, trust, run=run)
+        verdict = acceptance(repository, one, trust, run=run)
     except Failure as err:
         print(f'trust.py: {err}', file=sys.stderr)
         return 1
@@ -837,7 +839,7 @@ def _accept_pull_request(record):
         return record if isinstance(record, str) else json.dumps(record)
 
     try:
-        return accept('o/r', _outside(pull_request=True, labels=[]), _trust(), run=fake)
+        return acceptance('o/r', _outside(pull_request=True, labels=[]), _trust(), run=fake)
     except Failure as err:
         return str(err)
 
@@ -856,18 +858,18 @@ def _asked_numbers():
 def _partition(items, comments=(), verdict=Verdict(True, ACCEPTED), reads=None):
     asked.clear()
 
-    def accepted_of(found):
+    def fake_acceptance(found):
         asked.append(found)
         if isinstance(verdict, Failure):
             raise verdict
         return verdict
 
     try:
-        found = partition('o/r', items, comments, _trust(), accepted_of,
+        found = partition('o/r', items, comments, _trust(), fake_acceptance,
                           reads if reads is not None else ReadBudget(_trust()))
     except Failure as err:
         return str(err)
-    return (found.wake, found.comments, found.routed, found.needs_label, found.held)
+    return (found.wake, found.comments, found.routed, found.needs_label, found.unread)
 
 
 def _routed(records, settings):
@@ -914,10 +916,35 @@ def _renamed(at):
             'actor': {'login': 'calef', 'type': 'User'}, 'app': False}
 
 
+def _names_ratified():
+    """The names #175 ratified, read so that an old name fails this case instead of crashing."""
+    found = globals()
+
+    def parameters(name):
+        value = found.get(name)
+        return list(inspect.signature(value).parameters) if callable(value) else None
+
+    return (parameters('acceptance'), parameters('label_acceptance'), 'accept' in found,
+            [field.name for field in dataclasses.fields(Partition)], parameters('partition'),
+            sorted(config.DEFAULTS['trust']), config.DEFAULTS['trust'].get('untrusted_label'))
+
+
 def selftest():
+    ratified = _names_ratified()
+    wanted_names = (
+        ['repository', 'item', 'trust', 'run'], ['item', 'trust', 'events', 'edited_at'], False,
+        ['wake', 'comments', 'routed', 'needs_label', 'unread'],
+        ['repository', 'items', 'comments', 'trust', 'acceptance', 'reads'],
+        ['acceptance_not_before', 'accepted_label', 'bots', 'label_writes_per_run',
+         'organizations', 'pull_request_reads_per_run', 'untrusted_label', 'untrusted_role'],
+        'intake-untrusted')
+    if ratified != wanted_names:
+        print(f'trust.py selftest: ratified trust names: {ratified!r}, want {wanted_names!r}',
+              file=sys.stderr)
+        return 1
     settings = config.load(env={})
     trust = _trust()
-    cases = []
+    cases = [('ratified trust names', ratified, wanted_names)]
 
     def add(name, got, want):
         cases.append((name, got, want))
@@ -930,7 +957,7 @@ def selftest():
         return None
 
     def verdict(one, events, edited_at=None, trust=trust):
-        return acceptance(one, trust, events, edited_at)
+        return label_acceptance(one, trust, events, edited_at)
 
     add('shipped trust equals defaults', settings['trust'], config.DEFAULTS['trust'])
     add('shipped acceptance is off', settings['trust']['acceptance_not_before'], '')
@@ -945,7 +972,7 @@ def selftest():
         alt_path = write('alt.toml', '[trust]\norganizations = ["a"]\n')
         alt = config.load(env={'REPO_OWNER_CONFIG': alt_path})['trust']
         add('trust section overlays',
-            (alt['organizations'], alt['bots'], alt['accepting_label'],
+            (alt['organizations'], alt['bots'], alt['accepted_label'],
              alt['acceptance_not_before']),
             (('a',), settings['trust']['bots'], 'intake-accepted', ''))
 
@@ -962,6 +989,12 @@ def selftest():
         add('unknown trust key refused',
             unknown_path in unknown_error and "'members'" in unknown_error, True)
 
+        old_path = write('old.toml', '[trust]\naccepting_label = "x"\n')
+        old_error = error_of(
+            lambda: config.load(env={'REPO_OWNER_CONFIG': old_path})) or ''
+        add('old accepting label key refused',
+            old_path in old_error and 'accepting_label' in old_error, True)
+
         bad_errors = []
         for index, text in enumerate(('"2027-01-01"', '"2027-13-01T00:00:00Z"',
                                       '"2027-01-01T00:00:00Z\\n"')):
@@ -977,7 +1010,7 @@ def selftest():
             (settings['trust']['untrusted_role'], settings['trust']['untrusted_label'],
              settings['trust']['label_writes_per_run'],
              settings['trust']['pull_request_reads_per_run']),
-            ('intake', 'untrusted-intake', 30, 20))
+            ('intake', 'intake-untrusted', 30, 20))
 
         role_path = write('bad-role.toml', '[trust]\nuntrusted_role = "Intake Role"\n')
         role_error = error_of(
@@ -1000,7 +1033,7 @@ def selftest():
                             '[trust]\nuntrusted_label = "intake-accepted"\n')
         accept_error = error_of(
             lambda: config.load(env={'REPO_OWNER_CONFIG': accept_path})) or ''
-        add('labels must differ', 'must differ from [trust] accepting_label' in accept_error,
+        add('labels must differ', 'must differ from [trust] accepted_label' in accept_error,
             True)
 
         clash_errors = []
@@ -1019,7 +1052,7 @@ def selftest():
             env={'REPO_OWNER_CONFIG': hold_path})['trust']['untrusted_label']
         add('untrusted label clash refused',
             (all('must differ from [labels] ready' in err for err in clash_errors),
-             'must differ from [trust] accepting_label' in accept_clash_error,
+             'must differ from [trust] accepted_label' in accept_clash_error,
              hold_label),
             (True, True, 'blocked'))
 
@@ -1135,7 +1168,7 @@ def selftest():
          verdict(_outside(), [_event()], edited_at=None)),
         (Verdict(True, ACCEPTED), Verdict(True, ACCEPTED)))
     add('bad time refused',
-        error_of(lambda: acceptance(_outside(), trust, [_event(at='yesterday')], None))
+        error_of(lambda: label_acceptance(_outside(), trust, [_event(at='yesterday')], None))
         is not None, True)
 
     add('review on the current head accepted',
@@ -1228,12 +1261,12 @@ def selftest():
         return ''
 
     add('unlabeled item costs no call',
-        (accept('o/r', _outside(labels=[]), trust, run=fake_none), len(calls)),
+        (acceptance('o/r', _outside(labels=[]), trust, run=fake_none), len(calls)),
         (Verdict(False, NO_ACCEPTANCE), 0))
 
     calls = []
     add('trusted item costs no call',
-        (accept('o/r', _outside(author='calef'), trust, run=fake_none), len(calls)),
+        (acceptance('o/r', _outside(author='calef'), trust, run=fake_none), len(calls)),
         (Verdict(True, TRUSTED), 0))
 
     calls = []
@@ -1243,8 +1276,8 @@ def selftest():
         return json.dumps(_record(reviews={'nodes': []}))
 
     try:
-        pulled = accept('o/r', _outside(pull_request=True), trust,
-                        run=fake_pull_request_record)
+        pulled = acceptance('o/r', _outside(pull_request=True), trust,
+                            run=fake_pull_request_record)
     except Failure as err:
         pulled = str(err)
     add('outside pull request costs one call', (pulled, len(calls)),
@@ -1260,7 +1293,7 @@ def selftest():
         return ''
 
     add('labeled item reads timeline and edit time',
-        (accept('o/r', _outside(), trust, run=fake_network), calls),
+        (acceptance('o/r', _outside(), trust, run=fake_network), calls),
         (Verdict(False, NO_ACCEPTANCE),
          [('api', 'graphql', '-f', 'owner=o', '-f', 'name=r', '-F', 'number=7',
            '-f', 'query=' + ISSUE_QUERY, '--jq', '.data.repository.issueOrPullRequest'),
@@ -1279,7 +1312,7 @@ def selftest():
 
     same_second = timeline('o/r', 7, run=fake_same_second)
     add('timeline sorted by time',
-        (acceptance(_outside(), trust, sorted_events, None),
+        (label_acceptance(_outside(), trust, sorted_events, None),
          [event['event'] for event in same_second]),
         (Verdict(True, ACCEPTED), ['labeled', 'unlabeled']))
 
@@ -1295,7 +1328,7 @@ def selftest():
         return (json.dumps(_event()) + '\n'
                 + json.dumps(_unlabeled('2027-01-02T00:00:01Z')) + '\n')
 
-    dropped = error_of(lambda: accept('o/r', _outside(), trust, run=fake_dropped)) or ''
+    dropped = error_of(lambda: acceptance('o/r', _outside(), trust, run=fake_dropped)) or ''
     add('dropped page refused',
         ('read 2 label and rename events' in dropped
          and 'GitHub counts 3' in dropped), True)
@@ -1303,13 +1336,13 @@ def selftest():
     def fake_null_item(*args):
         return 'null'
 
-    null_item = error_of(lambda: accept('o/r', _outside(), trust, run=fake_null_item)) or ''
+    null_item = error_of(lambda: acceptance('o/r', _outside(), trust, run=fake_null_item)) or ''
 
     def fake_pull_request(*args):
         return json.dumps({'__typename': 'PullRequest'})
 
     pull_request = error_of(
-        lambda: accept('o/r', _outside(), trust, run=fake_pull_request)) or ''
+        lambda: acceptance('o/r', _outside(), trust, run=fake_pull_request)) or ''
     add('missing item refused',
         ('no such issue' in null_item and 'not an issue' in pull_request), True)
 
@@ -1361,9 +1394,9 @@ def selftest():
     add('missing issue edit time fails closed',
         'the edit record is malformed' in no_edit, True)
 
-    add('accept passes the edit time',
-        (accept('o/r', _outside(), trust, run=fake_edited('2027-01-02T00:00:01Z')),
-         accept('o/r', _outside(), trust, run=fake_edited(None))),
+    add('acceptance passes the edit time',
+        (acceptance('o/r', _outside(), trust, run=fake_edited('2027-01-02T00:00:01Z')),
+         acceptance('o/r', _outside(), trust, run=fake_edited(None))),
         (Verdict(False, EDITED), Verdict(True, ACCEPTED)))
 
     add('projection text pinned',
@@ -1489,15 +1522,15 @@ def selftest():
     add('missing reopening page fails closed',
         isinstance(unread, str) and 'the reopening record is malformed' in unread, True)
 
-    add('deleted branch read through accept refused',
+    add('deleted branch read through acceptance refused',
         _accept_pull_request(_record(deletions={'nodes': [{'createdAt': REVIEW_TIME}]})),
         Verdict(False, DELETED))
 
-    add('restored branch read through accept refused',
+    add('restored branch read through acceptance refused',
         _accept_pull_request(_record(restores={'nodes': [{'createdAt': REVIEW_TIME}]})),
         Verdict(False, RESTORED))
 
-    add('reopening read through accept refused',
+    add('reopening read through acceptance refused',
         _accept_pull_request(_record(reopenings={'nodes': [{'createdAt': REVIEW_TIME}]})),
         Verdict(False, REOPENED))
 
@@ -1508,8 +1541,8 @@ def selftest():
         return json.dumps(_record())
 
     try:
-        read_verdict = accept('o/r', _outside(pull_request=True, labels=[]), trust,
-                              run=fake_read)
+        read_verdict = acceptance('o/r', _outside(pull_request=True, labels=[]), trust,
+                                  run=fake_read)
     except Failure as err:
         read_verdict = str(err)
     add('pull request read in one call',
@@ -1567,7 +1600,7 @@ def selftest():
     add('outside issue routed and labelled', (result, list(asked)),
         (((), (), ({'repository': 'o/r', 'number': 7, 'kind': 'issue'},), (7,), ()),
          []))
-    result = _partition([_outside(labels=['untrusted-intake'])])
+    result = _partition([_outside(labels=['intake-untrusted'])])
     add('already labelled not relabelled', result,
         ((), (), ({'repository': 'o/r', 'number': 7, 'kind': 'issue'},), (), ()))
     accepted_item = _outside()
@@ -1601,14 +1634,14 @@ def selftest():
     reads = ReadBudget(_trust(pull_request_reads_per_run=3))
     recorded = []
 
-    def recording_accepted_of(found):
+    def recording_acceptance(found):
         recorded.append(found)
         return Verdict(True, ACCEPTED)
 
     first = partition('o/a', [_pull_request(1), _pull_request(2)], (), _trust(),
-                      recording_accepted_of, reads)
+                      recording_acceptance, reads)
     second = partition('o/b', [_pull_request(1), _pull_request(2)], (), _trust(),
-                       recording_accepted_of, reads)
+                       recording_acceptance, reads)
     add('budget spans repositories',
         (first.wake, second.wake, second.routed, len(recorded), reads.left),
         ((1, 2), (1,), ({'repository': 'o/b', 'number': 2, 'kind': 'pull_request'},), 3, 0))
@@ -1616,7 +1649,8 @@ def selftest():
     reads = ReadBudget(_trust(pull_request_reads_per_run=1))
     result = _partition([_pull_request(7), _pull_request(8)], verdict=Failure('read failed'),
                         reads=reads)
-    add('failed pull request read holds it and counts', (result, _asked_numbers(), reads.left),
+    add('failed pull request read leaves it unread and counts',
+        (result, _asked_numbers(), reads.left),
         (((), (), ({'repository': 'o/r', 'number': 8, 'kind': 'pull_request'},), (8,), (7,)),
          [7], 0))
 
@@ -1635,20 +1669,20 @@ def selftest():
     budget_checked = []
     recorded = []
 
-    def checked_accepted_of(found):
+    def checked_acceptance(found):
         recorded.append(found)
         return Verdict(True, ACCEPTED)
 
     for bad in (None, 20):
         checked_error = error_of(
-            lambda bad=bad: partition('o/r', [_outside()], (), _trust(), checked_accepted_of,
+            lambda bad=bad: partition('o/r', [_outside()], (), _trust(), checked_acceptance,
                                       bad)) or ''
         budget_checked.append('not a read budget' in checked_error)
     add('bad budget refused', (budget_checked, len(recorded)), ([True, True], 0))
 
     result = _partition([_outside(), _outside(number=8, author='calef')],
                         verdict=Failure('read failed'))
-    add('failed acceptance holds one item', result,
+    add('failed acceptance leaves one item unread', result,
         ((8,), (), (), (), (7,)))
     no_verdict = _partition([_outside()], verdict=True)
     add('no verdict refused',
@@ -1691,12 +1725,12 @@ def selftest():
         bad_asked.append(list(asked))
     direct_asked = []
 
-    def direct_accepted_of(found):
+    def direct_acceptance(found):
         direct_asked.append(found)
         return Verdict(True, ACCEPTED)
 
     repo_error = error_of(
-        lambda: partition('o/r/x', [labelled], (), _trust(), direct_accepted_of,
+        lambda: partition('o/r/x', [labelled], (), _trust(), direct_acceptance,
                           ReadBudget(_trust()))) or ''
     add('bad batch refused before asking',
         (all(isinstance(found, str) for found in bad_results),
@@ -1788,7 +1822,7 @@ def selftest():
     add('label write call pinned',
         pinned_writes,
         [('api', '--method', 'POST', 'repos/o/r/issues/7/labels', '-f',
-          'labels[]=untrusted-intake')])
+          'labels[]=intake-untrusted')])
 
     failed_writes = []
 
@@ -1839,7 +1873,7 @@ def selftest():
          [err != '' for err in cap_errors], len(target_writes)),
         (True, [True, True, True], 0))
 
-    result = _partition([_outside(labels=['intake-accepted', 'untrusted-intake'])])
+    result = _partition([_outside(labels=['intake-accepted', 'intake-untrusted'])])
     add('accepted issue keeps its label', result, ((7,), (), (), (), ()))
 
     result = _partition([_outside(author='renovate[bot]', author_type='Bot', labels=[])])
@@ -1854,7 +1888,7 @@ def selftest():
                         [_comment(number=7, comment_id=100, author='calef'),
                          _comment(number=7, comment_id=101, author='stranger')],
                         verdict=Failure('read failed'))
-    add("held item's comments add nothing", result,
+    add("unread item's comments add nothing", result,
         ((8,), (), (), (), (7,)))
 
     result = _partition(
