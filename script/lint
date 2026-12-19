@@ -32,6 +32,8 @@ When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass it
 `script/owner_state`, `script/dependency_verdict`, `script/merge_records`, `script/block_edit`,
 `script/trial_cost`, `script/pin_drift`, `script/ownership_table` or `script/visible_text` exists, it must be executable and `--selftest` must
 exit 0, and likewise for `script/opencode_junior`'s `check` and `script/owners`'s `check`.
+It runs `--selftest` of every executable regular file directly under `agents/<role>/scripts/`, so a
+role script's selftest cannot go unrun.
 
 BUGS. The frontmatter parser reads the subset of YAML these files use, not YAML; a definition that
 needs more should extend it, and the self-test with it. A contraction inside a quoted command name
@@ -191,6 +193,25 @@ def scan(root):
                 if run.returncode != 0:
                     problems.append(f"script/{name} {arg} failed (exit {run.returncode})")
                     problems += [f"  {line}" for line in run.stderr.split("\n") if line.strip()]
+    agents = os.path.join(root, "agents")
+    if os.path.isdir(agents):
+        paths = []
+        for role in sorted(os.listdir(agents)):
+            scripts = os.path.join(agents, role, "scripts")
+            if not os.path.isdir(scripts):
+                continue
+            for name in sorted(os.listdir(scripts)):
+                path = os.path.join(scripts, name)
+                if os.path.isfile(path) and os.access(path, os.X_OK):
+                    paths.append(path)
+        for path in sorted(paths):
+            run = subprocess.run([sys.executable, path, "--selftest"], capture_output=True,
+                                 text=True,
+                                 env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+            if run.returncode != 0:
+                relative = os.path.relpath(path, root)
+                problems.append(f"{relative} --selftest failed (exit {run.returncode})")
+                problems += [f"  {line}" for line in run.stderr.split("\n") if line.strip()]
     owners = os.path.join(root, "script", "owners")
     if os.path.isfile(owners):
         run = subprocess.run([sys.executable, owners, "check"], capture_output=True, text=True)
