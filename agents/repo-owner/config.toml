@@ -53,15 +53,15 @@ bots = ["dependabot[bot]", "github-actions[bot]", "nife-smelter[bot]", "partsfou
 # labeled event names a human member (type User, no performed_via_github_app) and falls after
 # acceptance_not_before. An outside pull request is accepted instead by a human member's review of
 # its head commit (scripts/trust.py).
-accepting_label = "intake-accepted"
+accepted_label = "intake-accepted"
 # Empty until agents act under their own App tokens (nifeos/agent_workflow#158). Until then an
 # agent's label event or review and a person's look the same, so no acceptance counts. The architect
 # sets it by a commit at the cut-over.
 acceptance_not_before = ""
 # Untrusted events are routed to this role; nothing starts it until nifeos/agent_workflow#170.
 untrusted_role = "intake"
-# Written on an item whose author is not trusted; it must differ from accepting_label.
-untrusted_label = "untrusted-intake"
+# Written on an item whose author is not trusted; it must differ from accepted_label.
+untrusted_label = "intake-untrusted"
 # At most this many untrusted_label writes in one run, across every repository, so a flood costs label writes and no session.
 label_writes_per_run = 30
 # At most this many outside pull requests are read for a member's review in one run, across every

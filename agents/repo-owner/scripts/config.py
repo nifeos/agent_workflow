@@ -15,7 +15,7 @@ The sections and keys are: `[lease]` (`repository`, `label`, `title`, `ttl_minut
 organization has no claim command); `[ledger]` (`wip_limit`); `[governance]` (`decision_maker`, a
 non-empty string, a GitHub login or an `org/team` slug); `[trust]` (`organizations`, the
 organizations whose members are trusted; `bots`, the bot logins trusted as authors;
-`accepting_label`, the label a human member applies to accept an outside issue;
+`accepted_label`, the label a human member applies to accept an outside issue;
 `acceptance_not_before`, the UTC time after which an accepting label event can count, empty when
 none counts; `untrusted_role`, the role untrusted events are routed to; `untrusted_label`, the label
 written on an untrusted item; `label_writes_per_run`, the cap on `untrusted_label` writes in one
@@ -94,10 +94,10 @@ DEFAULTS = {
         'organizations': ('nifeos', 'partsfoundry'),
         'bots': ('dependabot[bot]', 'github-actions[bot]', 'nife-smelter[bot]',
                  'partsfoundry-smelter[bot]'),
-        'accepting_label': 'intake-accepted',
+        'accepted_label': 'intake-accepted',
         'acceptance_not_before': '',
         'untrusted_role': 'intake',
-        'untrusted_label': 'untrusted-intake',
+        'untrusted_label': 'intake-untrusted',
         'label_writes_per_run': 30,
         'pull_request_reads_per_run': 20,
     },
@@ -137,7 +137,7 @@ SECTIONS = {
     'claim': ('command',),
     'ledger': ('wip_limit',),
     'governance': ('decision_maker',),
-    'trust': ('organizations', 'bots', 'accepting_label', 'acceptance_not_before',
+    'trust': ('organizations', 'bots', 'accepted_label', 'acceptance_not_before',
               'untrusted_role', 'untrusted_label', 'label_writes_per_run',
               'pull_request_reads_per_run'),
 }
@@ -161,7 +161,7 @@ NONEMPTY_KEYS = {
     ('labels', 'request'),
     ('claim', 'command'),
     ('governance', 'decision_maker'),
-    ('trust', 'accepting_label'),
+    ('trust', 'accepted_label'),
     ('trust', 'untrusted_role'),
     ('trust', 'untrusted_label'),
 }
@@ -329,7 +329,7 @@ def load(env=None):
         raise Failure(f'{path}: cannot parse: {err}')
     values = copy.deepcopy(DEFAULTS)
     _overlay(path, document, values)
-    clashes = [('[trust] accepting_label', values['trust']['accepting_label'])]
+    clashes = [('[trust] accepted_label', values['trust']['accepted_label'])]
     clashes += [('[labels] ready', member) for member in values['labels']['ready']]
     clashes.append(('[labels] primary_ready', values['labels']['primary_ready']))
     clashes += [('[labels] closed', member) for member in values['labels']['closed']]
