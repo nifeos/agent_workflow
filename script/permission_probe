@@ -800,9 +800,12 @@ def selftest():
     check("app jobs", check_app_jobs)
     check("app run", check_app_run)
     check("app setup", check_app_setup)
+    check("app setup revoke on failure", check_app_setup_revoke_on_failure)
+    check("app setup revoke refused", check_app_setup_revoke_refused)
     check("app revoke on failure", check_app_revoke_on_failure)
     check("app revoke refused", check_app_revoke_refused)
     check("app revoke cache fault", check_app_revoke_cache_fault)
+    check("app revoke network fault", check_app_revoke_network_fault)
     check("app refusals", check_app_refusals)
     check("no token printed", check_no_token)
     return 1 if failures else 0
@@ -1042,7 +1045,7 @@ class _Stub:
                 if stub.missing_fixtures and path.endswith("/contents/probe-fixtures.json"):
                     self._send(404, {"message": "Not Found"})
                     return
-                if stub.setup_absent and method == "GET" and (
+                if (stub.setup_absent or stub.setup_refused) and method == "GET" and (
                         "/labels/probe-target-" in path
                         or "/git/ref/heads/probe-victim-" in path):
                     self._send(404, {"message": "Not Found"})
@@ -1105,6 +1108,7 @@ class _Stub:
         self.redirect_readme = False
         self.missing_fixtures = False
         self.setup_absent = False
+        self.setup_refused = False
         self.server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -1459,6 +1463,41 @@ def check_app_setup():
         stub.close()
 
 
+def check_app_setup_revoke_on_failure():
+    fake = _FakeApps()
+    stub = _Stub()
+    try:
+        stub.setup_refused = True
+        code, out, err = _app_main(
+            ["probe", "app-setup", "--run-tag", "test-app"], fake, stub)
+        if fake.revoked != fake.minted or len(fake.minted) != 1:
+            return f"revoked {fake.revoked!r}, minted {fake.minted!r}"
+        if code != 2 or out != "probe setup revoke status=204\n":
+            return f"app-setup exits {code} and prints {out!r}"
+        if "HTTP 403" not in err:
+            return f"stderr has no 'HTTP 403': {err!r}"
+        return None
+    finally:
+        stub.close()
+
+
+def check_app_setup_revoke_refused():
+    fake = _FakeApps()
+    stub = _Stub()
+    try:
+        stub.setup_absent = True
+        fake.revoke_status = 404
+        code, out, _err = _app_main(
+            ["probe", "app-setup", "--run-tag", "test-app"], fake, stub)
+        if fake.revoked != fake.minted:
+            return f"revoked {fake.revoked!r}, minted {fake.minted!r}"
+        if code != 3 or out != "probe setup revoke status=404\n":
+            return f"app-setup exits {code} and prints {out!r}"
+        return None
+    finally:
+        stub.close()
+
+
 def check_app_revoke_on_failure():
     fake = _FakeApps()
     stub = _Stub()
@@ -1518,6 +1557,28 @@ def check_app_revoke_cache_fault():
         stub.close()
 
 
+def check_app_revoke_network_fault():
+    fake = _FakeApps()
+    stub = _Stub()
+    try:
+        fake.revoke_raises = installation_tokens.MintError("network: connection refused")
+        code, out, err = _app_main(
+            ["probe", "app-run", "--job", "intake", "--run-tag", "test-app"], fake, stub)
+        if fake.revoked != fake.minted:
+            return f"revoked {fake.revoked!r}, minted {fake.minted!r}"
+        lines = out.splitlines()
+        last = lines[-1] if lines else None
+        if last != "probe intake revoke status=0":
+            return f"the last line is {last!r}"
+        if code != 3:
+            return f"app-run exits {code}, want 3"
+        if "permission_probe: revoke:" not in err:
+            return f"stderr is {err!r}"
+        return None
+    finally:
+        stub.close()
+
+
 def check_app_refusals():
     cases = [
         ("app-run under Actions", True,
@@ -1526,6 +1587,10 @@ def check_app_refusals():
         ("unknown job", False, ["probe", "app-run", "--job", "ghost", "--run-tag", "t"]),
         ("missing run tag", False, ["probe", "app-run", "--job", "lane"]),
         ("bad run tag", False, ["probe", "app-run", "--job", "lane", "--run-tag", "a/b"]),
+        ("run tag with a question mark", False,
+         ["probe", "app-run", "--job", "lane", "--run-tag", "a?b"]),
+        ("run tag of 65 characters", False,
+         ["probe", "app-run", "--job", "lane", "--run-tag", "a" * 65]),
     ]
     for label, actions, argv in cases:
         fake = _FakeApps()
