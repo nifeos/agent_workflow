@@ -40,8 +40,15 @@ BUGS.
    stricter choice: the prepended concatenation marks U+0600 to U+0605, U+06DD, U+070F, U+0890,
    U+0891, U+08E2, U+110BD and U+110CD, the interlinear annotation characters U+FFF9 to U+FFFB,
    the Egyptian hieroglyph format controls U+13430 to U+1343F, the joiners U+200C and U+200D
-   (which shape Persian and Indic text and join emoji sequences) and the variation selector
-   U+FE0F (emoji presentation).
+   (which shape Persian and Indic text and join emoji sequences), the variation selectors U+FE0E
+   and U+FE0F (text and emoji presentation), the ideographic variation selectors U+E0100 to
+   U+E01EF (a different form of the character is shown), the Mongolian variation selectors U+180B
+   to U+180D and U+180F (the letter changes shape), the tag characters in subdivision flag
+   sequences (the flags of England, Scotland and Wales show as a plain black flag) and the soft
+   hyphen U+00AD (shown as a hyphen at a line break).
+3. Characters drawn as blank that are neither format characters nor in `FILLERS` are kept:
+   U+2800, U+1D159, U+16FE4 and the visible spaces. None can spell a letter, so none carries an
+   instruction, but each can make a field look empty.
 """
 
 import collections
@@ -162,6 +169,18 @@ def selftest():
         ("note", "a\u202Eb\u200B", "removed: bidi-control 1, invisible-format 1"),
         ("note nothing", "a", "removed: nothing"),
     ]
+    sets = [
+        ("every bidi control",
+         (0x061C, 0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067,
+          0x2068, 0x2069),
+         "bidi-control"),
+        ("every tag character", range(0xE0000, 0xE0080), "tag-character"),
+        ("every variation selector",
+         (*range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0), 0x180B, 0x180C, 0x180D, 0x180F),
+         "variation-selector"),
+        ("every filler",
+         (0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x3164, 0xFFA0), "invisible-filler"),
+    ]
     failures = 0
     for name, text, want_text, want_removed in cases:
         got = plain(text)
@@ -181,7 +200,16 @@ def selftest():
             failures += 1
         else:
             print(f"ok {name}", file=sys.stderr)
-    total = len(cases) + len(notes)
+    for name, points, want_class in sets:
+        wrong = [(code, classify(chr(code))) for code in points
+                 if classify(chr(code)) != want_class]
+        if wrong:
+            code, got = wrong[0]
+            print(f"FAIL {name}: U+{code:04X}: {got}", file=sys.stderr)
+            failures += 1
+        else:
+            print(f"ok {name}", file=sys.stderr)
+    total = len(cases) + len(notes) + len(sets)
     if failures:
         print(f"visible_text selftest: {failures} of {total} cases fail", file=sys.stderr)
         return 1
