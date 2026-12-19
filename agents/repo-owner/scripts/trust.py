@@ -1142,9 +1142,12 @@ def selftest():
         calls.append(args)
         return json.dumps(_record(reviews={'nodes': []}))
 
-    add('outside pull request costs one call',
-        (accept('o/r', _outside(pull_request=True), trust, run=fake_pull_request_record),
-         len(calls)),
+    try:
+        pulled = accept('o/r', _outside(pull_request=True), trust,
+                        run=fake_pull_request_record)
+    except Failure as err:
+        pulled = str(err)
+    add('outside pull request costs one call', (pulled, len(calls)),
         (Verdict(False, NO_ACCEPTANCE), 1))
 
     calls = []
@@ -1296,9 +1299,12 @@ def selftest():
     state = _read(_record(lastEditedAt='2027-01-06T00:00:00Z',
                           renames={'nodes': [{'createdAt': '2027-01-04T00:00:00Z'}]},
                           forcePushes={'nodes': [{'createdAt': '2027-01-05T00:00:00Z'}]}))
-    add('rename, force push and edit read',
-        (state.head, state.edited_at, state.renamed_at, state.force_pushed_at,
-         len(state.reviews)),
+    if isinstance(state, str):
+        read_value = state
+    else:
+        read_value = (state.head, state.edited_at, state.renamed_at, state.force_pushed_at,
+                      len(state.reviews))
+    add('rename, force push and edit read', read_value,
         (HEAD, '2027-01-06T00:00:00Z', '2027-01-04T00:00:00Z', '2027-01-05T00:00:00Z', 1))
 
     missing_reviews = _record()
@@ -1348,9 +1354,14 @@ def selftest():
         calls.append(args)
         return json.dumps(_record())
 
-    read_verdict = accept('o/r', _outside(pull_request=True, labels=[]), trust, run=fake_read)
+    try:
+        read_verdict = accept('o/r', _outside(pull_request=True, labels=[]), trust,
+                              run=fake_read)
+    except Failure as err:
+        read_verdict = str(err)
     add('pull request read in one call',
-        (read_verdict, len(calls), 'query=' + PULL_REQUEST_QUERY in calls[0]),
+        (read_verdict, len(calls),
+         bool(calls) and 'query=' + PULL_REQUEST_QUERY in calls[0]),
         (Verdict(True, ACCEPTED), 1, True))
 
     add('bot reviewer read as not a person',
