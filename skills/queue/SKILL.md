@@ -19,10 +19,16 @@ how to tell, and what to do when nothing is.
 
 Read the repository's own `AGENTS.md` first; it wins over this table.
 
+A workflow comment that says it does not arm, or that a person merges its pull request, is not a
+hold and not an architect fork: arm any ready, green pull request by this table, including one a
+bot or a workflow opened (a pin bump, generated pages, metrics). The holds are the ones the
+repository's checks enforce: a hold label such as `needs-architect`, a `Held on` or `Blocked-by:`
+line, a draft, or a red check.
+
 | repository | how to arm |
 |---|---|
 | nifeos/nife | `helpers/arm.sh <N>`, after `gh pr ready <N>` and once the ready run's lint has passed (nife's lint fails a draft on purpose) |
-| nifeos/record | its own merge queue, as its `AGENTS.md` says |
+| nifeos/record | `gh pr merge <N> --auto --merge`; the merge queue takes it from there |
 | nifeos/basalt | `gh pr merge <N> --auto --squash` |
 | nifeos/agent_workflow | `gh pr merge <N> --auto --merge` |
 | a partsfoundry crate | `gh pr merge <N> --auto --merge` |
