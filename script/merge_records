@@ -24,10 +24,12 @@ another file). A kind with no row there is refused: its line is not printed, one
 accumulate without a consumer.
 
 `sweep` lists the open issues in nifeos and partsfoundry whose body names a pull request that
-merged: one search per repository, then one GraphQL query per 50 cited pull requests. It prints
-`issue <owner>/<repo>#<M> names merged <owner>/<repo>#<N>`, one per pair, and exits 1 when it
-lists any, 0 when none. It sleeps `--pause` seconds (default 2) between repository searches, since
-GitHub answers 30 search requests a minute. The shepherd runs it with the hourly sweep.
+merged after the issue was last updated: one search per repository, then one GraphQL query per 50
+cited pull requests. It prints `issue <owner>/<repo>#<M> names merged <owner>/<repo>#<N>`, one per
+pair, and exits 1 when it lists any, 0 when none. A handled issue (closed, commented or edited)
+moves its update time past the merge and leaves the next sweep. It sleeps `--pause` seconds
+(default 2) between repository searches, since GitHub answers 30 search requests a minute. The
+shepherd runs it with the hourly sweep.
 
 `list` exits 0 when it routed every record, 3 when it refused one, 5 when the pull request did not
 merge, 2 on bad usage and 1 when `gh` fails. `--selftest` runs the cases below with no network call
@@ -37,6 +39,7 @@ exit 1.
 Name: provisional, minted 2026-12-16 (UTC) by lane/100-route-records.
 """
 
+import datetime
 import json
 import os
 import re
@@ -219,21 +222,41 @@ def citations(text, repo):
     return unique[:MAX_REFS_PER_ISSUE]
 
 
-def sweep_rows(issues, is_merged):
-    """One `(issue ref, pull ref)` row per open issue that names a merged pull request.
+def timestamp(text):
+    """`text` as an aware time, or None when it is missing or unreadable."""
+    if not isinstance(text, str) or not text:
+        return None
+    try:
+        moment = datetime.datetime.fromisoformat(text.replace('Z', '+00:00'))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=datetime.timezone.utc)
+    return moment
 
-    `issues` are `(repo, number, body)` triples, in the order the sweep read them; `is_merged`
-    takes `(repo, number)` and returns whether that pull request merged.
+
+def sweep_rows(issues, merged_at):
+    """One `(issue ref, pull ref)` row per open issue that names a freshly merged pull request.
+
+    `issues` are `(repo, number, body, updated_at)` tuples, in the order the sweep read them;
+    `merged_at` takes `(repo, number)` and returns when that pull request merged, as an ISO-8601
+    timestamp, or None. A row is listed only when the merge time is strictly later than the
+    issue's last update time; a missing or unreadable time is not listed.
     """
     rows = []
-    for repo, number, body in issues:
+    for repo, number, body, updated in issues:
+        updated_time = timestamp(updated)
+        if updated_time is None:
+            continue
         for ref_repo, ref_number in citations(body, repo):
             if (ref_repo, ref_number) == (repo, number):
                 continue
-            if is_merged(ref_repo, ref_number):
-                row = (f'{repo}#{number}', f'{ref_repo}#{ref_number}')
-                if row not in rows:
-                    rows.append(row)
+            merged_time = timestamp(merged_at(ref_repo, ref_number))
+            if merged_time is None or merged_time <= updated_time:
+                continue
+            row = (f'{repo}#{number}', f'{ref_repo}#{ref_number}')
+            if row not in rows:
+                rows.append(row)
     return rows
 
 
@@ -248,19 +271,20 @@ def default_repos():
 
 
 def open_issues(repo, limit):
-    """The open issues of `repo` that are not the ownership table, as triples.
+    """The open issues of `repo` that are not the ownership table, as 4-tuples.
 
     The ownership table is one issue per organization and its body names open pull requests, not
     merged work, so its own rows are not records of a merge.
     """
     answer = json.loads(run(['gh', 'search', 'issues', '--repo', repo, '--state', 'open',
-                             '--limit', str(limit), '--json', 'number,body,labels']))
-    return [(repo, item['number'], item.get('body') or '') for item in answer
+                             '--limit', str(limit), '--json', 'number,body,labels,updatedAt']))
+    return [(repo, item['number'], item.get('body') or '', item.get('updatedAt'))
+            for item in answer
             if 'ownership-table' not in [label.get('name') for label in item.get('labels') or []]]
 
 
 def merged_states(refs):
-    """Map each `(repo, number)` in `refs` to True when its pull request merged."""
+    """Map each `(repo, number)` in `refs` to its merge timestamp, or None when not merged."""
     by_repo = {}
     for repo, number in refs:
         by_repo.setdefault(repo, set()).add(number)
@@ -270,8 +294,9 @@ def merged_states(refs):
         numbers = sorted(by_repo[repo])
         for start in range(0, len(numbers), 50):
             chunk = numbers[start:start + 50]
-            aliases = '\n'.join(f'p{index}: pullRequest(number: {number}) {{ number state }}'
-                                for index, number in enumerate(chunk))
+            aliases = '\n'.join(
+                f'p{index}: pullRequest(number: {number}) {{ number state mergedAt }}'
+                for index, number in enumerate(chunk))
             query = (f'query {{ repository(owner: {json.dumps(owner)}, '
                      f'name: {json.dumps(name)}) {{ {aliases} }} }}')
             try:
@@ -284,18 +309,20 @@ def merged_states(refs):
                     # One unresolvable number fails the whole query; ask for each alone.
                     try:
                         one = json.loads(run(['gh', 'pr', 'view', str(number), '-R', repo,
-                                              '--json', 'state']))
-                        states[(repo, number)] = one.get('state') == 'MERGED'
+                                              '--json', 'state,mergedAt']))
+                        states[(repo, number)] = (one.get('mergedAt')
+                                                  if one.get('state') == 'MERGED' else None)
                     except RuntimeError:
-                        states[(repo, number)] = False
+                        states[(repo, number)] = None
                     continue
                 item = found.get(f'p{index}') or {}
-                states[(repo, number)] = item.get('state') == 'MERGED'
+                states[(repo, number)] = (item.get('mergedAt')
+                                          if item.get('state') == 'MERGED' else None)
     return states
 
 
 def command_sweep(args):
-    """`sweep`: list the open issues whose body names a merged pull request; 0 or 1."""
+    """`sweep`: list the open issues whose body names a freshly merged pull request; 0 or 1."""
     repos = []
     limit = 100
     pause = 2.0
@@ -324,10 +351,10 @@ def command_sweep(args):
                 time.sleep(pause)
             issues += open_issues(repo, limit)
         refs = []
-        for repo, _, body in issues:
+        for repo, _, body, _ in issues:
             refs += citations(body, repo)
         states = merged_states(refs)
-        rows = sweep_rows(issues, lambda repo, number: states.get((repo, number), False))
+        rows = sweep_rows(issues, lambda repo, number: states.get((repo, number)))
     except (RuntimeError, KeyError, TypeError, ValueError) as error:
         print(f'merge_records: {error}', file=sys.stderr)
         return 2
@@ -389,13 +416,30 @@ def selftest():
     nested = records_of(dict(pull, files=[{'path': 'crates/x/CHANGELOG.md'}]),
                         'nifeos/agent_workflow#2')
     unmerged = dict(pull, state='OPEN', mergedAt=None, mergeCommit=None)
-    issues = [('nifeos/nife', 1, 'work landed in #12 and nifeos/record#7, see also #13'),
-              ('nifeos/nife', 2, 'nothing merged yet: #14'),
-              ('nifeos/nife', 3, 'a code fence says #12 twice: #12'),
-              ('nifeos/nife', 12, 'self reference #12'),
-              ('nifeos/nife', 5, 'upstream actions/stale#1378, unrelated')]
-    merged_set = {('nifeos/nife', 12), ('nifeos/record', 7)}
-    rows = sweep_rows(issues, lambda repo, number: (repo, number) in merged_set)
+    issues = [('nifeos/nife', 1, 'work landed in #12 and nifeos/record#7, see also #13',
+               '2026-12-14T00:00:00Z'),
+              ('nifeos/nife', 2, 'nothing merged yet: #14', '2026-12-14T00:00:00Z'),
+              ('nifeos/nife', 3, 'a code fence says #12 twice: #12', '2026-12-14T00:00:00Z'),
+              ('nifeos/nife', 12, 'self reference #12', '2026-12-14T00:00:00Z'),
+              ('nifeos/nife', 5, 'upstream actions/stale#1378, unrelated',
+               '2026-12-14T00:00:00Z'),
+              ('nifeos/nife', 6, 'merged before the last update: #20',
+               '2026-12-14T00:00:00Z'),
+              ('nifeos/nife', 7, 'merged at the last update: #21', '2026-12-14T00:00:00Z'),
+              ('nifeos/nife', 8, 'missing update time: #12', None),
+              ('nifeos/nife', 9, 'unreadable update time: #12', 'yesterday'),
+              ('nifeos/nife', 10, 'offset time before the update: #22',
+               '2026-12-14T00:00:00Z'),
+              ('nifeos/nife', 11, 'unreadable merge time: #23', '2026-12-14T00:00:00Z')]
+    merged_at = {
+        ('nifeos/nife', 12): '2026-12-14T03:00:00Z',
+        ('nifeos/record', 7): '2026-12-14T04:00:00Z',
+        ('nifeos/nife', 20): '2026-12-13T00:00:00Z',
+        ('nifeos/nife', 21): '2026-12-14T00:00:00Z',
+        ('nifeos/nife', 22): '2026-12-14T01:00:00+02:00',
+        ('nifeos/nife', 23): 'not a timestamp',
+    }
+    rows = sweep_rows(issues, lambda repo, number: merged_at.get((repo, number)))
 
     checks = []
 
@@ -428,9 +472,23 @@ def selftest():
           [row for row in rows if row[0] == 'nifeos/nife#12'], [])
     check('sweep ignores another organization',
           [row for row in rows if row[0] == 'nifeos/nife#5'], [])
+    check('sweep lists a merge after the issue was last updated',
+          ('nifeos/nife#1', 'nifeos/nife#12') in rows, True)
+    check('sweep drops a merge before the issue was last updated',
+          [row for row in rows if row[0] == 'nifeos/nife#6'], [])
+    check('sweep drops a merge at the issue update time',
+          [row for row in rows if row[0] == 'nifeos/nife#7'], [])
+    check('sweep drops an unmerged pull request',
+          [row for row in rows if row[0] == 'nifeos/nife#2'], [])
+    check('sweep drops a missing or unreadable update time',
+          [row for row in rows if row[0] in ('nifeos/nife#8', 'nifeos/nife#9')], [])
+    check('sweep compares times rather than raw text',
+          [row for row in rows if row[0] == 'nifeos/nife#10'], [])
+    check('sweep drops an unreadable merge time',
+          [row for row in rows if row[0] == 'nifeos/nife#11'], [])
     check('sweep finds nothing with no merged citation',
-          sweep_rows([('nifeos/nife', 2, 'nothing merged yet: #14')],
-                     lambda repo, number: False), [])
+          sweep_rows([('nifeos/nife', 2, 'nothing merged yet: #14', '2026-12-14T00:00:00Z')],
+                     lambda repo, number: None), [])
     check('the consumer table skips prose and malformed rows', len(consumers), len(KINDS))
     check('a malformed row adds no kind', 'not backticked' in consumers, False)
     check('a row outside the section is not a record kind', 'closed' in consumers, False)
