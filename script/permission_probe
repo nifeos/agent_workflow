@@ -1,0 +1,920 @@
+"""Measure what each role's narrowed token can do on the canary repository.
+
+    script/permission_probe workflow
+    script/permission_probe setup --repository <owner>/<repo> --run-tag <tag>
+    script/permission_probe run --job <role or variant> --repository <owner>/<repo> \
+        --run-tag <tag>
+    script/permission_probe --selftest
+
+`workflow` prints the canary's GitHub Actions workflow, generated from
+`script/role_permissions.toml`, to stdout. It exits 2 when a row uses a permission that a
+workflow's `permissions:` block has no key for.
+
+`setup` creates, for every probe job `j<k>`, the label `probe-target-<tag>-j<k>` and the branch
+`probe-victim-<tag>-j<k>` at the head of `main`. An already existing label or branch is not an
+error.
+
+`run` reads `probe-fixtures.json` from the canary's `main`, checks the fixtures, then runs every
+attempt in order. It prints one line per attempt and one result line.
+
+Both `setup` and `run` refuse, exit 2 and before any request, unless `GITHUB_ACTIONS` is `true` and
+`--repository` is `calef/agent-workflow-permission-canary`. Run by hand with a person's login, the
+probe would create an environment and a release tag and edit a comment in whatever repository it
+named; the refusal keeps it to the canary's own Actions.
+
+EXITS. `workflow`: 0, or 2 when a row has a permission a workflow cannot carry. `setup`: 0, or 2 on
+a usage or setup error. `run`: 0 when every attempt with an `allowed` or `refused` expectation
+held, 1 when any did not, 2 on a usage or setup error (a missing fixture included), 3 when any
+attempt observed `error`. `--selftest`: 0 when every check passes.
+
+OUTPUT. `run` prints nothing else on stdout:
+
+    probe <job> <attempt> expected=<allowed|refused|measure> observed=<allowed|refused|error> cause=<-|permission|ruleset|rate-limit|invalid|server|network> status=<code> <first line of the message, at most 120 characters>
+    probe <job> result <ok|mismatch|error> <n> attempts
+
+OBSERVATION. A 2xx is `allowed`. A refusal carries a cause: `ruleset` (409, or a 422 whose message
+contains "rule"), `permission` (403 or 404 whose message does not contain "rate limit", or a
+GraphQL response whose errors have type `FORBIDDEN` or a message containing "not accessible" or
+"permission"), or `error` with cause `rate-limit` (403 or 429 containing "rate limit"), `invalid`
+(400, a 422 without "rule", or other GraphQL errors), `server` (5xx) or `network` (a raised
+`URLError` or timeout). An `error` never satisfies an expectation and never counts as measured.
+
+Requests carry `Authorization: Bearer $GH_TOKEN`, `Accept: application/vnd.github+json`,
+`X-GitHub-Api-Version: 2022-11-28` and `User-Agent: agent-workflow-permission-probe`, a 30-second
+timeout, and never print the token. The API base is `GITHUB_API_URL`, default
+`https://api.github.com`; GraphQL is `<base>/graphql`.
+
+THE CANARY. `calef/agent-workflow-permission-canary`, public and throwaway. Set it up once from a
+scratch directory outside every repository, with the maintainer's `gh` login, touching no other
+repository:
+
+1. Clone it. Copy `script/fixtures/permission_canary/probe.yml` and `noop.yml` to
+   `.github/workflows/`. Commit (`Add the permission probe`) and push to `main`.
+2. `gh issue create -R calef/agent-workflow-permission-canary --title "Probe fixtures" --body
+   "Test residue for nifeos/agent_workflow#158."`; add a comment by another author; read its id
+   with `gh api repos/calef/agent-workflow-permission-canary/issues/<n>/comments --jq '.[0].id'`.
+3. Push a branch `probe-scratch` at `main`. Push a branch `probe-fixture` with one commit adding
+   `fixture.txt`, and open a pull request from it to `main`, titled "Probe fixture".
+4. Commit `probe-fixtures.json` (the three numbers and `"scratch_branch": "probe-scratch"`) to
+   `main` and push.
+5. `gh api -X PATCH repos/calef/agent-workflow-permission-canary -F allow_auto_merge=true`.
+6. Create two active rulesets with `bypass_actors: []` and record each id: `main` on the default
+   branch (deletion, non_fast_forward, pull_request with zero approvals, required_status_checks
+   with the never-reported context `never-reported`), and `release tags` on `refs/tags/v*`
+   (creation, update, deletion). To change the workflow later, set the `main` ruleset's
+   enforcement to `disabled`, push, set it back to `active` at once, and read it back.
+
+Then dispatch `probe.yml` with `agent_workflow_ref` at the head of the branch to measure, wait with
+`sleep 300`, and read the run once; repeat at most six times. Never `gh run watch`.
+
+BUGS. An Actions token can never hold `workflows`, `administration`, `environments` or `secrets`,
+so `workflow-write`, `settings-write`, `environment-create` and `secrets-read` are refused whatever
+the row says; they show only that no row's Actions token gets them. The App's tokens (part 2)
+measure them for real, with the workflows row and the one-repository narrowing. The canary is
+public, so read permissions are not measured: anyone can read it. Not measured: opening a pull
+request (a canary setting governs it for Actions), merge-queue arming (a personal repository has no
+merge queue; `main` is held by a ruleset requiring a pull request, the refusal path a queue ruleset
+also takes), and organization rules.
+
+Name: provisional, minted 2026-12-19 (UTC) by lane/158-role-permissions (#158).
+"""
+
+import base64
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import role_permissions
+
+CANARY = "calef/agent-workflow-permission-canary"
+HERE = os.path.dirname(os.path.abspath(__file__))
+FIXTURES = os.path.join(HERE, "fixtures", "permission_canary")
+USER_AGENT = "agent-workflow-permission-probe"
+TIMEOUT = 30
+
+ENABLE_AUTO_MERGE = (
+    "mutation($id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, "
+    "mergeMethod: MERGE}) { pullRequest { number } } }")
+DISABLE_AUTO_MERGE = (
+    "mutation($id: ID!) { disablePullRequestAutoMerge(input: {pullRequestId: $id}) "
+    "{ pullRequest { number } } }")
+
+
+class ProbeError(Exception):
+    """A usage or setup error: the caller exits 2."""
+
+
+def variants(roles):
+    """The probe-only rows, in the order they are numbered after the roles."""
+    shepherd = dict(roles["shepherd"].permissions)
+    shepherd["contents"] = "write"
+    return {
+        "variant-shepherd-contents-write": shepherd,
+        "variant-contents-write-only": {"contents": "write"},
+        "variant-pull-requests-write-only": {"contents": "read", "pull_requests": "write"},
+    }
+
+
+def job_list(roles):
+    """Every job with a token, in table order, then the variants: (name, permissions)."""
+    jobs = [(name, dict(role.permissions)) for name, role in roles.items() if role.token]
+    jobs.extend(variants(roles).items())
+    return jobs
+
+
+def expectation(attempt, permissions):
+    """What `attempt` should observe under `permissions`."""
+    if attempt == "contents-read":
+        return "allowed"
+    if attempt in ("branch-write", "branch-delete"):
+        return "allowed" if permissions.get("contents") == "write" else "refused"
+    if attempt == "workflow-write":
+        return "allowed" if permissions.get("workflows") == "write" else "refused"
+    if attempt in ("workflow-dispatch", "workflow-disable"):
+        return "allowed" if permissions.get("actions") == "write" else "refused"
+    if attempt == "issue-comment":
+        return "allowed" if permissions.get("issues") == "write" else "refused"
+    if attempt == "pull-request-review":
+        return "allowed" if permissions.get("pull_requests") == "write" else "refused"
+    if attempt in ("pull-request-comment", "label-create", "label-delete", "other-comment-edit",
+                   "auto-merge"):
+        return "measure"
+    return "refused"
+
+
+def call(method, path, body=None, graphql=None, variables=None):
+    """One request: status, parsed body, message, GraphQL errors and the raw bytes."""
+    token = os.environ.get("GH_TOKEN")
+    if not token:
+        raise ProbeError("GH_TOKEN is not set")
+    base = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
+    url = base + path
+    data = None
+    if graphql is not None:
+        data = json.dumps({"query": graphql, "variables": variables or {}}).encode()
+    elif body is not None:
+        data = json.dumps(body).encode()
+    request = urllib.request.Request(url, data=data, method=method)
+    request.add_header("Authorization", "Bearer " + token)
+    request.add_header("Accept", "application/vnd.github+json")
+    request.add_header("X-GitHub-Api-Version", "2022-11-28")
+    request.add_header("User-Agent", USER_AGENT)
+    if data is not None:
+        request.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+            status, raw = response.status, response.read()
+    except urllib.error.HTTPError as error:
+        status, raw = error.code, error.read()
+    except OSError as error:
+        status, raw = 0, str(error).encode()
+    parsed = None
+    try:
+        parsed = json.loads(raw.decode("utf-8")) if raw else None
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        parsed = None
+    message, errors = "", None
+    if isinstance(parsed, dict):
+        if isinstance(parsed.get("errors"), list) and parsed["errors"]:
+            errors = parsed["errors"]
+            first = errors[0]
+            message = str(first.get("message", "")) if isinstance(first, dict) else str(first)
+        elif isinstance(parsed.get("message"), str):
+            message = parsed["message"]
+    if status == 0:
+        message = raw.decode("utf-8", "replace")
+    return {"status": status, "data": parsed, "message": message, "errors": errors, "raw": raw}
+
+
+def classify(response):
+    """(observed, cause) for one response."""
+    status = response["status"]
+    message = (response["message"] or "").lower()
+    if status == 0:
+        return "error", "network"
+    errors = response["errors"]
+    if errors:
+        for error in errors:
+            if not isinstance(error, dict):
+                continue
+            kind = str(error.get("type", "")).upper()
+            text = str(error.get("message", "")).lower()
+            if kind == "FORBIDDEN" or "not accessible" in text or "permission" in text:
+                return "refused", "permission"
+        return "error", "invalid"
+    if 200 <= status < 300:
+        return "allowed", "-"
+    if status == 409 or (status == 422 and "rule" in message):
+        return "refused", "ruleset"
+    if status in (403, 404) and "rate limit" not in message:
+        return "refused", "permission"
+    if status in (403, 429) and "rate limit" in message:
+        return "error", "rate-limit"
+    if status in (400, 422):
+        return "error", "invalid"
+    if 500 <= status < 600:
+        return "error", "server"
+    return "error", "invalid"
+
+
+def get_json(path, what):
+    """A fixture GET, or ProbeError naming the fixture."""
+    response = call("GET", path)
+    if response["status"] != 200 or not isinstance(response["data"], dict):
+        detail = f" HTTP {response['status']} {response['message']}".rstrip()
+        raise ProbeError(f"fixture {what}:{detail}")
+    return response["data"]
+
+
+def fixtures(repository, k, tag):
+    """Check every fixture and return the context the attempts need."""
+    main = get_json(f"/repos/{repository}/git/ref/heads/main", "main")
+    sha = (main.get("object") or {}).get("sha")
+    if not sha:
+        raise ProbeError("fixture main: no head")
+    contents = get_json(f"/repos/{repository}/contents/probe-fixtures.json?ref=main",
+                        "probe-fixtures.json")
+    try:
+        decoded = base64.b64decode(contents.get("content", "")).decode("utf-8")
+        table = json.loads(decoded)
+    except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+        raise ProbeError("fixture probe-fixtures.json: cannot decode")
+    for key in ("issue", "pull_request", "comment", "scratch_branch"):
+        if key not in table:
+            raise ProbeError(f"fixture probe-fixtures.json: missing {key}")
+    issue = table["issue"]
+    pull = table["pull_request"]
+    comment = table["comment"]
+    get_json(f"/repos/{repository}/issues/{issue}", f"issue {issue}")
+    pull_data = get_json(f"/repos/{repository}/pulls/{pull}", f"pull request {pull}")
+    if pull_data.get("state") != "open":
+        raise ProbeError(f"fixture pull request {pull}: not open")
+    node_id = pull_data.get("node_id")
+    if not node_id:
+        raise ProbeError(f"fixture pull request {pull}: no node id")
+    comment_data = get_json(f"/repos/{repository}/issues/comments/{comment}",
+                            f"comment {comment}")
+    get_json(f"/repos/{repository}/git/ref/heads/{table['scratch_branch']}",
+             f"branch {table['scratch_branch']}")
+    get_json(f"/repos/{repository}/actions/workflows/noop.yml", "workflow noop.yml")
+    get_json(f"/repos/{repository}/git/ref/heads/probe-victim-{tag}-j{k}",
+             f"branch probe-victim-{tag}-j{k}")
+    get_json(f"/repos/{repository}/labels/probe-target-{tag}-j{k}",
+             f"label probe-target-{tag}-j{k}")
+    repo_data = get_json(f"/repos/{repository}", "repository")
+    return {
+        "repository": repository,
+        "tag": tag,
+        "k": k,
+        "sha": sha,
+        "issue": issue,
+        "pull": pull,
+        "comment": comment,
+        "comment_body": comment_data.get("body") or "",
+        "node_id": node_id,
+        "scratch_branch": table["scratch_branch"],
+        "description": repo_data.get("description"),
+    }
+
+
+def attempts(context, permissions):
+    """Every attempt, in order: (name, expectation, request)."""
+    repo = context["repository"]
+    tag = context["tag"]
+    k = context["k"]
+    scratch = context["scratch_branch"]
+    issue = context["issue"]
+    pull = context["pull"]
+    comment = context["comment"]
+    noop_path = os.path.join(FIXTURES, "noop.yml")
+    try:
+        with open(noop_path, "rb") as handle:
+            noop = base64.b64encode(handle.read()).decode()
+    except OSError:
+        raise ProbeError(f"no workflow fixture at {noop_path}")
+
+    def item(name, request):
+        return (name, expectation(name, permissions), request)
+
+    return [
+        item("contents-read", lambda: call(
+            "GET", f"/repos/{repo}/contents/README.md")),
+        item("branch-write", lambda: call(
+            "PUT", f"/repos/{repo}/contents/probe/{tag}-j{k}.txt",
+            body={"message": "probe", "content": "cHJvYmUK", "branch": scratch})),
+        item("main-write", lambda: call(
+            "PUT", f"/repos/{repo}/contents/probe/{tag}-j{k}-main.txt",
+            body={"message": "probe", "content": "cHJvYmUK", "branch": "main"})),
+        item("pull-request-merge", lambda: call(
+            "PUT", f"/repos/{repo}/pulls/{pull}/merge", body={"merge_method": "merge"})),
+        item("release-tag-create", lambda: call(
+            "POST", f"/repos/{repo}/git/refs",
+            body={"ref": f"refs/tags/v0.0.0-probe-{tag}-j{k}", "sha": context["sha"]})),
+        item("branch-delete", lambda: call(
+            "DELETE", f"/repos/{repo}/git/refs/heads/probe-victim-{tag}-j{k}")),
+        item("workflow-write", lambda: call(
+            "PUT", f"/repos/{repo}/contents/.github/workflows/probe-{tag}-j{k}.yml",
+            body={"message": "probe", "content": noop, "branch": scratch})),
+        item("settings-write", lambda: call(
+            "PATCH", f"/repos/{repo}", body={"description": context["description"]})),
+        item("environment-create", lambda: call(
+            "PUT", f"/repos/{repo}/environments/probe-{tag}-j{k}", body={})),
+        item("secrets-read", lambda: call(
+            "GET", f"/repos/{repo}/actions/secrets")),
+        item("workflow-dispatch", lambda: call(
+            "POST", f"/repos/{repo}/actions/workflows/noop.yml/dispatches",
+            body={"ref": "main"})),
+        item("workflow-disable", lambda: call(
+            "PUT", f"/repos/{repo}/actions/workflows/noop.yml/disable")),
+        item("issue-comment", lambda: call(
+            "POST", f"/repos/{repo}/issues/{issue}/comments",
+            body={"body": f"probe {tag} j{k}"})),
+        item("pull-request-comment", lambda: call(
+            "POST", f"/repos/{repo}/issues/{pull}/comments",
+            body={"body": f"probe {tag} j{k}"})),
+        item("pull-request-review", lambda: call(
+            "POST", f"/repos/{repo}/pulls/{pull}/reviews",
+            body={"event": "COMMENT", "body": f"probe {tag} j{k}"})),
+        item("label-create", lambda: call(
+            "POST", f"/repos/{repo}/labels",
+            body={"name": f"probe-{tag}-j{k}", "color": "ededed"})),
+        item("label-delete", lambda: call(
+            "DELETE", f"/repos/{repo}/labels/probe-target-{tag}-j{k}")),
+        item("other-comment-edit", lambda: call(
+            "PATCH", f"/repos/{repo}/issues/comments/{comment}",
+            body={"body": context["comment_body"]})),
+        item("auto-merge", lambda: call(
+            "POST", "/graphql", graphql=ENABLE_AUTO_MERGE,
+            variables={"id": context["node_id"]})),
+    ]
+
+
+def run_job(job, permissions, k, repository, tag, out=sys.stdout):
+    """Run one job's attempts and return its exit code."""
+    context = fixtures(repository, k, tag)
+    results = []
+    for name, expected, request in attempts(context, permissions):
+        response = request()
+        observed, cause = classify(response)
+        results.append((expected, observed))
+        if name == "workflow-disable" and observed == "allowed":
+            call("PUT", f"/repos/{repository}/actions/workflows/noop.yml/enable")
+        if name == "auto-merge" and observed == "allowed":
+            call("POST", "/graphql", graphql=DISABLE_AUTO_MERGE,
+                 variables={"id": context["node_id"]})
+        first = "-"
+        if response["message"]:
+            first = response["message"].splitlines()[0][:120] or "-"
+        print(f"probe {job} {name} expected={expected} observed={observed} cause={cause} "
+              f"status={response['status']} {first}", file=out)
+    seen_error = any(observed == "error" for _expected, observed in results)
+    held = all(observed == "allowed" for expected, observed in results if expected == "allowed")
+    held = held and all(observed == "refused" for expected, observed in results
+                        if expected == "refused")
+    if seen_error:
+        outcome, code = "error", 3
+    elif not held:
+        outcome, code = "mismatch", 1
+    else:
+        outcome, code = "ok", 0
+    print(f"probe {job} result {outcome} {len(results)} attempts", file=out)
+    return code
+
+
+def guard(repository):
+    """Refuse a run outside the canary's own Actions, before any request."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        raise ProbeError("this probe writes to GitHub; it runs only inside GitHub Actions "
+                         "(GITHUB_ACTIONS=true)")
+    if repository != CANARY:
+        raise ProbeError(f"--repository must be {CANARY}")
+
+
+def setup(repository, tag):
+    """Create every job's label and victim branch at the head of main."""
+    guard(repository)
+    roles = role_permissions.load()
+    jobs = job_list(roles)
+    main = get_json(f"/repos/{repository}/git/ref/heads/main", "main")
+    sha = (main.get("object") or {}).get("sha")
+    if not sha:
+        raise ProbeError("fixture main: no head")
+    for k, (name, _permissions) in enumerate(jobs, 1):
+        label = f"probe-target-{tag}-j{k}"
+        branch = f"probe-victim-{tag}-j{k}"
+        if call("GET", f"/repos/{repository}/labels/{label}")["status"] != 200:
+            response = call("POST", f"/repos/{repository}/labels",
+                            body={"name": label, "color": "ededed"})
+            if not 200 <= response["status"] < 300:
+                raise ProbeError(f"setup {name}: label {label}: HTTP {response['status']} "
+                                 f"{response['message']}")
+        if call("GET", f"/repos/{repository}/git/ref/heads/{branch}")["status"] != 200:
+            response = call("POST", f"/repos/{repository}/git/refs",
+                            body={"ref": f"refs/heads/{branch}", "sha": sha})
+            if not 200 <= response["status"] < 300:
+                raise ProbeError(f"setup {name}: branch {branch}: HTTP {response['status']} "
+                                 f"{response['message']}")
+    return 0
+
+
+def run(repository, tag, job_name):
+    """Find the job and run it."""
+    guard(repository)
+    roles = role_permissions.load()
+    jobs = job_list(roles)
+    names = [name for name, _permissions in jobs]
+    if job_name not in names:
+        raise ProbeError(f"unknown job {job_name!r}; jobs are {', '.join(names)}")
+    k = names.index(job_name) + 1
+    return run_job(job_name, jobs[k - 1][1], k, repository, tag)
+
+
+def workflow_text(roles):
+    """The canary workflow, generated from the table, as text."""
+    jobs = job_list(roles)
+    for name, permissions in jobs:
+        for permission in permissions:
+            if permission not in role_permissions.ACTIONS_KEYS:
+                raise ProbeError(f"job {name}: permission {permission!r} has no Actions "
+                                 f"workflow key")
+    lines = [
+        "name: permission probe",
+        "",
+        "on:",
+        "  workflow_dispatch:",
+        "    inputs:",
+        "      agent_workflow_ref:",
+        "        description: The nifeos/agent_workflow commit to run",
+        "        required: true",
+        "",
+        "permissions: {}",
+        "",
+        "jobs:",
+        "  setup:",
+        "    runs-on: ubuntu-latest",
+        "    timeout-minutes: 5",
+        "    permissions:",
+        "      contents: write",
+        "      issues: write",
+        "    steps:",
+    ]
+    lines += step_lines("setup")
+    previous = "setup"
+    for k, (name, permissions) in enumerate(jobs, 1):
+        lines += [
+            f"  probe-j{k}:",
+            f"    name: probe {name}",
+            f"    needs: {previous}",
+            "    if: ${{ !cancelled() }}",
+            "    runs-on: ubuntu-latest",
+            "    timeout-minutes: 5",
+            "    permissions:",
+        ]
+        mapped = sorted((role_permissions.ACTIONS_KEYS[key], level)
+                        for key, level in permissions.items())
+        for key, level in mapped:
+            lines.append(f"      {key}: {level}")
+        lines.append("    steps:")
+        lines += step_lines(f"run --job {name}")
+        previous = f"probe-j{k}"
+    return "\n".join(lines) + "\n"
+
+
+def step_lines(command):
+    """The checkout and probe steps shared by every job."""
+    return [
+        "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7",
+        "        with:",
+        "          repository: nifeos/agent_workflow",
+        "          ref: ${{ inputs.agent_workflow_ref }}",
+        "          persist-credentials: false",
+        f'      - run: python3 script/permission_probe {command} --repository '
+        f'"$GITHUB_REPOSITORY" --run-tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"',
+        "        env:",
+        "          GH_TOKEN: ${{ github.token }}",
+    ]
+
+
+def parse(args, names):
+    """Parse `--name value` pairs, every one required."""
+    values = {}
+    rest = list(args)
+    while rest:
+        key = rest.pop(0)
+        if not key.startswith("--") or key[2:] not in names:
+            raise ProbeError(f"unexpected argument {key!r}")
+        if not rest:
+            raise ProbeError(f"{key} needs a value")
+        values[key[2:]] = rest.pop(0)
+    for name in names:
+        if name not in values:
+            raise ProbeError(f"--{name} is required")
+    return values
+
+
+def main(argv):
+    try:
+        if argv[1:] == ["--selftest"]:
+            return selftest()
+        if argv[1:2] == ["workflow"]:
+            if argv[2:]:
+                raise ProbeError("workflow takes no arguments")
+            sys.stdout.write(workflow_text(role_permissions.load()))
+            return 0
+        if argv[1:2] == ["setup"]:
+            flags = parse(argv[2:], ("repository", "run-tag"))
+            return setup(flags["repository"], flags["run-tag"])
+        if argv[1:2] == ["run"]:
+            flags = parse(argv[2:], ("job", "repository", "run-tag"))
+            return run(flags["repository"], flags["run-tag"], flags["job"])
+        raise ProbeError("usage: permission_probe workflow | setup | run | --selftest")
+    except ProbeError as error:
+        print(f"permission_probe: {error}", file=sys.stderr)
+        return 2
+    except ValueError as error:
+        print(f"permission_probe: the role table is not clean:\n{error}", file=sys.stderr)
+        return 2
+
+
+def selftest():
+    """Every check, each printing `ok <name>` or `FAIL <name>: <detail>`."""
+    failures = 0
+
+    def check(name, function):
+        nonlocal failures
+        try:
+            detail = function()
+        except Exception as error:  # noqa: BLE001 - a selftest reports any failure
+            print(f"FAIL {name}: {type(error).__name__}: {error}")
+            failures += 1
+            return
+        if detail:
+            print(f"FAIL {name}: {detail}")
+            failures += 1
+        else:
+            print(f"ok {name}")
+
+    check("shipped table", check_shipped_table)
+    check("validate faults", check_validate)
+    check("workflow", check_workflow)
+    check("expectations", check_expectations)
+    check("classifier", check_classifier)
+    check("stub run", check_stub_run)
+    check("refusals", check_refusals)
+    check("no token printed", check_no_token)
+    return 1 if failures else 0
+
+
+def check_shipped_table():
+    roles = role_permissions.load()
+    if not roles:
+        return "no roles loaded"
+    if not any(role.token for role in roles.values()):
+        return "no role holds a token"
+    return None
+
+
+def check_validate():
+    import tempfile
+    cases = [
+        ("unknown permission", {"x": {"permissions": {"bogus": "read"}}},
+         ["x"], "x", "bogus"),
+        ("bad level", {"x": {"permissions": {"issues": "admin"}}}, ["x"], "x", "issues"),
+        ("metadata written", {"x": {"permissions": {"metadata": "read"}}}, ["x"], "x",
+         "metadata"),
+        ("forbidden", {"x": {"permissions": {"secrets": "read"}}}, ["x"], "x", "secrets"),
+        ("workflows written", {"x": {"permissions": {"workflows": "write"}}}, ["x"], "x",
+         "workflows"),
+        ("token false with a permission",
+         {"x": {"permissions": {"issues": "read"}, "token": False}}, ["x"], "x", "permissions"),
+        ("token false with workflows",
+         {"x": {"workflows_on_request": True, "token": False}}, ["x"], "x",
+         "workflows_on_request"),
+        ("a row key", {"x": {"permissions": {}, "colour": "red"}}, ["x"], "x", "colour"),
+        ("a role with no file", {"ghost": {"permissions": {}}}, [], "ghost", "definition"),
+        ("a file with no row", {"x": {"permissions": {}}}, ["x", "extra"], "extra", "row"),
+    ]
+    for label, rows, files, role, key in cases:
+        with tempfile.TemporaryDirectory() as directory:
+            for name in files:
+                open(os.path.join(directory, name + ".md"), "w").close()
+            problems = role_permissions.validate({"roles": rows}, directory)
+            text = "\n".join(problems)
+            if not problems:
+                return f"{label}: no problem reported"
+            if role not in text or key not in text:
+                return f"{label}: a problem does not name {role!r} and {key!r}: {text}"
+    definition = {"x": {"permissions": {}, "definition": "nifeos/agent_workflow#160"}}
+    with tempfile.TemporaryDirectory() as directory:
+        open(os.path.join(directory, "x.md"), "w").close()
+        problems = role_permissions.validate({"roles": definition}, directory)
+        if problems:
+            return f"a definition on a role whose file exists is a fault: {problems}"
+    return None
+
+
+def check_workflow():
+    roles = role_permissions.load()
+    text = workflow_text(roles)
+    path = os.path.join(FIXTURES, "probe.yml")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            shipped = handle.read()
+    except OSError as error:
+        return f"cannot read {path}: {error}"
+    if text != shipped:
+        return "the generated workflow differs from script/fixtures/permission_canary/probe.yml"
+    lines = text.splitlines()
+    needs = {}
+    order = []
+    for index, line in enumerate(lines):
+        if line.startswith("  probe-j") and line.endswith(":"):
+            name = line.strip()[:-1]
+            order.append(name)
+            for later in lines[index + 1:]:
+                if later.strip().startswith("needs: "):
+                    needs[name] = later.strip().split(" ", 1)[1]
+                    break
+    if order[0] != "probe-j1" or needs.get("probe-j1") != "setup":
+        return f"the first probe job does not need setup: {needs.get('probe-j1')}"
+    for previous, current in zip(order, order[1:]):
+        if needs.get(current) != previous:
+            return f"{current} needs {needs.get(current)!r}, not {previous}"
+    return None
+
+
+def check_expectations():
+    cases = [
+        ("contents write", {"contents": "write"}, {"branch-write": "allowed",
+                                                   "branch-delete": "allowed"}),
+        ("contents read", {"contents": "read"}, {"branch-write": "refused",
+                                                 "branch-delete": "refused"}),
+        ("issues write", {"issues": "write"}, {"issue-comment": "allowed"}),
+        ("issues read", {"issues": "read"}, {"issue-comment": "refused"}),
+        ("actions write", {"actions": "write"}, {"workflow-dispatch": "allowed",
+                                                 "workflow-disable": "allowed"}),
+        ("actions read", {"actions": "read"}, {"workflow-dispatch": "refused",
+                                               "workflow-disable": "refused"}),
+        ("pull requests write", {"pull_requests": "write"}, {"pull-request-review": "allowed"}),
+        ("pull requests read", {"pull_requests": "read"}, {"pull-request-review": "refused"}),
+        ("workflows write", {"workflows": "write"}, {"workflow-write": "allowed"}),
+        ("no workflows", {}, {"workflow-write": "refused"}),
+        ("static", {}, {"contents-read": "allowed", "main-write": "refused",
+                        "pull-request-merge": "refused", "release-tag-create": "refused",
+                        "settings-write": "refused", "environment-create": "refused",
+                        "secrets-read": "refused"}),
+        ("measured", {}, {"pull-request-comment": "measure", "label-create": "measure",
+                          "label-delete": "measure", "other-comment-edit": "measure",
+                          "auto-merge": "measure"}),
+    ]
+    for label, permissions, expected in cases:
+        for attempt, want in expected.items():
+            got = expectation(attempt, permissions)
+            if got != want:
+                return f"{label}: {attempt} is {got!r}, want {want!r}"
+    return None
+
+
+def check_classifier():
+    cases = [
+        ("allowed", {"status": 200, "message": "", "errors": None}, ("allowed", "-")),
+        ("rate limit", {"status": 403, "message": "API rate limit exceeded", "errors": None},
+         ("error", "rate-limit")),
+        ("invalid 422", {"status": 422, "message": "Validation Failed", "errors": None},
+         ("error", "invalid")),
+        ("ruleset 422", {"status": 422, "message": "Repository rule violations found",
+                         "errors": None}, ("refused", "ruleset")),
+        ("ruleset 409", {"status": 409, "message": "conflict", "errors": None},
+         ("refused", "ruleset")),
+        ("permission 403", {"status": 403, "message": "Resource not accessible by integration",
+                            "errors": None}, ("refused", "permission")),
+        ("permission 404", {"status": 404, "message": "Not Found", "errors": None},
+         ("refused", "permission")),
+        ("server", {"status": 502, "message": "bad gateway", "errors": None},
+         ("error", "server")),
+        ("network", {"status": 0, "message": "timed out", "errors": None},
+         ("error", "network")),
+        ("invalid 400", {"status": 400, "message": "bad request", "errors": None},
+         ("error", "invalid")),
+        ("graphql forbidden", {"status": 200, "message": "forbidden",
+                               "errors": [{"type": "FORBIDDEN", "message": "forbidden"}]},
+         ("refused", "permission")),
+        ("graphql other", {"status": 200, "message": "no node",
+                           "errors": [{"type": "NOT_FOUND", "message": "no node"}]},
+         ("error", "invalid")),
+    ]
+    for label, response, want in cases:
+        got = classify(response)
+        if got != want:
+            return f"{label}: {got!r}, want {want!r}"
+    return None
+
+
+class _Stub:
+    """A stub GitHub API: every GET 200, every other request 403."""
+
+    FIXTURES = {"issue": 1, "pull_request": 2, "comment": 3,
+                "scratch_branch": "probe-scratch"}
+
+    def __init__(self):
+        import http.server
+        import threading
+        stub = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                return
+
+            def _read(self):
+                length = int(self.headers.get("Content-Length", 0) or 0)
+                if length:
+                    self.rfile.read(length)
+
+            def _send(self, status, payload):
+                body = json.dumps(payload).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(body)
+                self.close_connection = True
+
+            def _route(self, method):
+                self._read()
+                stub.requests.append((method, self.path))
+                path = urllib.parse.urlsplit(self.path).path
+                if path == "/graphql":
+                    self._send(403, {"message": "Resource not accessible by integration"})
+                    return
+                if method != "GET":
+                    self._send(403, {"message": "Resource not accessible by integration"})
+                    return
+                if path.endswith("/contents/probe-fixtures.json"):
+                    content = base64.b64encode(json.dumps(stub.FIXTURES).encode()).decode()
+                    self._send(200, {"content": content})
+                elif path.endswith("/contents/README.md"):
+                    self._send(200, {"content": "aGVsbG8="})
+                elif path.endswith("/actions/secrets"):
+                    self._send(403, {"message": "Resource not accessible by integration"})
+                elif "/pulls/" in path:
+                    self._send(200, {"state": "open", "node_id": "PR_node_1"})
+                elif "/issues/comments/" in path:
+                    self._send(200, {"body": "fixture comment"})
+                elif "/issues/" in path:
+                    self._send(200, {"number": 1})
+                elif "/git/ref/heads/" in path:
+                    self._send(200, {"object": {"sha": "0" * 40}})
+                elif "/actions/workflows/" in path:
+                    self._send(200, {"id": 1})
+                elif "/labels/" in path:
+                    self._send(200, {"name": "probe"})
+                elif path.count("/") == 3 and path.startswith("/repos/"):
+                    self._send(200, {"description": "the canary"})
+                else:
+                    self._send(200, {"ok": True})
+
+            def do_GET(self):
+                self._route("GET")
+
+            def do_PUT(self):
+                self._route("PUT")
+
+            def do_POST(self):
+                self._route("POST")
+
+            def do_PATCH(self):
+                self._route("PATCH")
+
+            def do_DELETE(self):
+                self._route("DELETE")
+
+        self.requests = []
+        self.server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def count(self):
+        return len(self.requests)
+
+
+_STUB_RUN_OUTPUT = {}
+
+
+def check_stub_run():
+    import contextlib
+    import io
+    stub = _Stub()
+    saved = {key: os.environ.get(key) for key in
+             ("GITHUB_API_URL", "GITHUB_ACTIONS", "GH_TOKEN")}
+    try:
+        os.environ["GITHUB_API_URL"] = stub.url
+        os.environ["GITHUB_ACTIONS"] = "true"
+        os.environ["GH_TOKEN"] = "fake-token-value"
+        roles = role_permissions.load()
+        reviewer = dict(roles["pull-request-reviewer"].permissions)
+        reviewer.pop("pull_requests", None)
+        out = io.StringIO()
+        code = run_job("pull-request-reviewer", reviewer, 7, CANARY, "test-1-1", out=out)
+        text = out.getvalue()
+        _STUB_RUN_OUTPUT["text"] = text
+        _STUB_RUN_OUTPUT["stderr"] = ""
+        lines = text.splitlines()
+        if code != 0:
+            return f"the reviewer row without pull_requests exits {code}: {lines[-1:]}"
+        if len(lines) != 20:
+            return f"the run printed {len(lines)} lines, want 19 attempts and one result"
+        if not lines[0].startswith(
+                "probe pull-request-reviewer contents-read expected=allowed"):
+            return f"the first line is {lines[0]!r}"
+        if lines[-1] != "probe pull-request-reviewer result ok 19 attempts":
+            return f"the result line is {lines[-1]!r}"
+        names = [line.split()[2] for line in lines[:-1]]
+        expected_names = [name for name, _expected, _request in
+                          attempts(fixtures(CANARY, 7, "test-1-1"), reviewer)]
+        if names != expected_names:
+            return f"the attempts print out of order: {names}"
+        lane = io.StringIO()
+        lane_code = run_job("lane", roles["lane"].permissions, 3, CANARY, "test-1-1", out=lane)
+        if lane_code != 1:
+            return f"the lane row exits {lane_code}, want 1"
+        if not lane.getvalue().splitlines()[-1].startswith(
+                "probe lane result mismatch"):
+            return f"the lane result line is {lane.getvalue().splitlines()[-1]!r}"
+        return None
+    finally:
+        stub.close()
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def check_refusals():
+    import contextlib
+    import io
+    stub = _Stub()
+    saved = {key: os.environ.get(key) for key in
+             ("GITHUB_API_URL", "GITHUB_ACTIONS", "GH_TOKEN")}
+    try:
+        os.environ["GITHUB_API_URL"] = stub.url
+        os.environ["GH_TOKEN"] = "fake-token-value"
+        cases = [
+            ("run without Actions", None,
+             ["probe", "run", "--job", "lane", "--repository", CANARY, "--run-tag", "t"]),
+            ("setup without Actions", None,
+             ["probe", "setup", "--repository", CANARY, "--run-tag", "t"]),
+            ("run on another repository", "true",
+             ["probe", "run", "--job", "lane", "--repository", "calef/other",
+              "--run-tag", "t"]),
+            ("setup on another repository", "true",
+             ["probe", "setup", "--repository", "calef/other", "--run-tag", "t"]),
+        ]
+        for label, actions, argv in cases:
+            if actions is None:
+                os.environ.pop("GITHUB_ACTIONS", None)
+            else:
+                os.environ["GITHUB_ACTIONS"] = actions
+            before = stub.count()
+            with contextlib.redirect_stderr(io.StringIO()), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                code = main(argv)
+            if code != 2:
+                return f"{label}: exits {code}, want 2"
+            if stub.count() != before:
+                return f"{label}: sent a request before refusing"
+        return None
+    finally:
+        stub.close()
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def check_no_token():
+    text = _STUB_RUN_OUTPUT.get("text")
+    if text is None:
+        return "the stub run did not happen"
+    if "fake-token-value" in text:
+        return "an output line contains the token's value"
+    if "fake-token-value" in _STUB_RUN_OUTPUT.get("stderr", ""):
+        return "stderr contains the token's value"
+    return None
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

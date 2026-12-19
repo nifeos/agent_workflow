@@ -36,7 +36,8 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/stale_lanes --selftest`, `script/trial_log --selftest`, `script/owner_state --selftest`,
 `script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
-`script/pin_drift --selftest`, `script/ownership_table --selftest` and `script/owners --selftest`.
+`script/pin_drift --selftest`, `script/permission_probe --selftest`,
+`script/ownership_table --selftest` and `script/owners --selftest`.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
 duplicate action or a missing owner definition is a red run.
 CI also runs `script/opencode_junior --selftest`, `script/trial_log --selftest` and

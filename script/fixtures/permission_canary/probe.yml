@@ -1,0 +1,278 @@
+name: permission probe
+
+on:
+  workflow_dispatch:
+    inputs:
+      agent_workflow_ref:
+        description: The nifeos/agent_workflow commit to run
+        required: true
+
+permissions: {}
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: nifeos/agent_workflow
+          ref: ${{ inputs.agent_workflow_ref }}
+          persist-credentials: false
+      - run: python3 script/permission_probe setup --repository "$GITHUB_REPOSITORY" --run-tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+  probe-j1:
+    name: probe repo-owner
+    needs: setup
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      issues: write
+      pull-requests: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: nifeos/agent_workflow
+          ref: ${{ inputs.agent_workflow_ref }}
+          persist-credentials: false
+      - run: python3 script/permission_probe run --job repo-owner --repository "$GITHUB_REPOSITORY" --run-tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+  probe-j2:
+    name: probe senior-engineer
+    needs: probe-j1
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+      contents: write
+      issues: write
+      pull-requests: write
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: nifeos/agent_workflow
+          ref: ${{ inputs.agent_workflow_ref }}
+          persist-credentials: false
+      - run: python3 script/permission_probe run --job senior-engineer --repository "$GITHUB_REPOSITORY" --run-tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+  probe-j3:
+    name: probe lane
+    needs: probe-j2
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+      contents: write
+      issues: write
+      pull-requests: write
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: nifeos/agent_workflow
+          ref: ${{ inputs.agent_workflow_ref }}
+          persist-credentials: false
+      - run: python3 script/permission_probe run --job lane --repository "$GITHUB_REPOSITORY" --run-tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+  probe-j4:
+    name: probe junior-engineer
+    needs: probe-j3
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+      contents: write
+      issues: write
+      pull-requests: write
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: nifeos/agent_workflow
+          ref: ${{ inputs.agent_workflow_ref }}
+          persist-credentials: false
+      - run: python3 script/permission_probe run --job junior-engineer --repository "$GITHUB_REPOSITORY" --run-tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+  probe-j5:
+    name: probe technical-writer
+    needs: probe-j4
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+      contents: write
+      issues: write
+      pull-requests: write
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: nifeos/agent_workflow
+          ref: ${{ inputs.agent_workflow_ref }}
+          persist-credentials: false
+      - run: python3 script/permission_probe run --job technical-writer --repository "$GITHUB_REPOSITORY" --run-tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+  probe-j6:
+    name: probe bench-operator
+    needs: probe-j5
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+      contents: write
+      issues: write
+      pull-requests: write
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: nifeos/agent_workflow
+          ref: ${{ inputs.agent_workflow_ref }}
+          persist-credentials: false
+      - run: python3 script/permission_probe run --job bench-operator --repository "$GITHUB_REPOSITORY" --run-tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+  probe-j7:
+    name: probe pull-request-reviewer
+    needs: probe-j6
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      issues: read
+      pull-requests: write
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: nifeos/agent_workflow
+          ref: ${{ inputs.agent_workflow_ref }}
+          persist-credentials: false
+      - run: python3 script/permission_probe run --job pull-request-reviewer --repository "$GITHUB_REPOSITORY" --run-tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+  probe-j8:
+    name: probe shepherd
+    needs: probe-j7
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+      issues: write
+      pull-requests: write
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: nifeos/agent_workflow
+          ref: ${{ inputs.agent_workflow_ref }}
+          persist-credentials: false
+      - run: python3 script/permission_probe run --job shepherd --repository "$GITHUB_REPOSITORY" --run-tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+  probe-j9:
+    name: probe intake
+    needs: probe-j8
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: nifeos/agent_workflow
+          ref: ${{ inputs.agent_workflow_ref }}
+          persist-credentials: false
+      - run: python3 script/permission_probe run --job intake --repository "$GITHUB_REPOSITORY" --run-tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+  probe-j10:
+    name: probe variant-shepherd-contents-write
+    needs: probe-j9
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+      contents: write
+      issues: write
+      pull-requests: write
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: nifeos/agent_workflow
+          ref: ${{ inputs.agent_workflow_ref }}
+          persist-credentials: false
+      - run: python3 script/permission_probe run --job variant-shepherd-contents-write --repository "$GITHUB_REPOSITORY" --run-tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+  probe-j11:
+    name: probe variant-contents-write-only
+    needs: probe-j10
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: nifeos/agent_workflow
+          ref: ${{ inputs.agent_workflow_ref }}
+          persist-credentials: false
+      - run: python3 script/permission_probe run --job variant-contents-write-only --repository "$GITHUB_REPOSITORY" --run-tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+  probe-j12:
+    name: probe variant-pull-requests-write-only
+    needs: probe-j11
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: nifeos/agent_workflow
+          ref: ${{ inputs.agent_workflow_ref }}
+          persist-credentials: false
+      - run: python3 script/permission_probe run --job variant-pull-requests-write-only --repository "$GITHUB_REPOSITORY" --run-tag "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        env:
+          GH_TOKEN: ${{ github.token }}
