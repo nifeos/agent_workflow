@@ -5,7 +5,8 @@
     script/installation_token identity --role <role>
     script/installation_token apps
     script/installation_token check-config
-    script/installation_token git-credential --role <role> --repository <owner>/<name> [--workflows] <operation>
+    script/installation_token git-credential --role <role> --repository <owner>/<name> \
+        [--workflows] <operation>
     script/installation_token --selftest
 
 `token` prints one installation token and a newline: the cached one when it passes the cache's
