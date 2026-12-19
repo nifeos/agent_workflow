@@ -27,9 +27,10 @@ it on every call, before signing, and signs from the descriptor it returns.
 THE GRANT. A token is used only when GitHub reports exactly the requested permissions, or the
 requested permissions plus `metadata: read`; one repository whose `full_name` is the repository
 asked for, case-insensitively; an `expires_at` with a UTC offset after the mint and at most 3700
-seconds after it; a JSON body; and a `token` that is a non-empty string of letters, digits and
-underscores, the only shape GitHub mints and one safe in an `Authorization` header. Any difference
-revokes the token when it is header-safe and raises `MintError` naming what differed.
+seconds after it; a JSON body; and a `token` that is a non-empty string of letters, digits,
+underscores, hyphens and dots: GitHub's tokens hold `-` and `.`, and none of these characters can
+end an `Authorization` header or a line. Any difference revokes the token when it is header-safe
+and raises `MintError` naming what differed.
 
 THE CACHE. `mint` caches each token at `<base>/agent_workflow/installation_token`, where `<base>`
 is `XDG_CACHE_HOME` when it holds an absolute path, else `~/.cache`. The directory is mode 0700 and
@@ -97,7 +98,7 @@ API = "https://api.github.com"
 USER_AGENT = "agent-workflow-installation-token"
 TIMEOUT = 30
 REPOSITORY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")
-TOKEN = re.compile(r"^[A-Za-z0-9_]+$")
+TOKEN = re.compile(r"^[A-Za-z0-9_.-]+$")
 APP_KEYS = ("app_id", "key_file")
 CACHE_MARGIN = 600          # a cached token is used only with more than this many seconds left
 CACHE_NAME = re.compile(r"^[0-9a-f]{64}\.json$")

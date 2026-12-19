@@ -391,7 +391,10 @@ class _Stub:
         payload = {}
         if self.switch != "omit-token":
             value = f"ghs_test_token_{len(self.minted_all) + 1}"
-            if self.switch in ("token-crlf", "token-crlf-wide"):
+            if self.switch == "token-signed":
+                value = (f"ghs_test_token_{len(self.minted_all) + 1}."
+                         + "aZ09-_." * 60)[:390]
+            elif self.switch in ("token-crlf", "token-crlf-wide"):
                 value += "\r\nusername=evil"
             self.minted.append(value)
             self.minted_all.append(value)
@@ -766,6 +769,24 @@ class _Selftest:
             return f"a grant without metadata exits {code}: {err.strip()}"
         if not self.stub.minted or out != self.stub.minted[-1] + "\n":
             return f"a grant without metadata printed {out!r}"
+        self.stub.switch = "token-signed"
+        try:
+            code, out, err = self.run_main(
+                ["token", "--role", "lane", "--repository", "nifeos/example"])
+            if code != 0:
+                return f"a token of GitHub's signed shape exits {code}: {err.strip()}"
+            value = self.stub.minted[-1]
+            if (out != value + "\n" or len(value) != 390
+                    or "-" not in value or "." not in value):
+                return "a token of GitHub's signed shape was not printed"
+            before = self.stub.count()
+            code, out, err = self.run_main(
+                ["token", "--role", "lane", "--repository", "nifeos/example"],
+                keep_cache=True)
+            if code != 0 or out != value + "\n" or self.stub.count() != before:
+                return "a token of GitHub's signed shape was not served from the cache"
+        finally:
+            self.stub.switch = None
         return None
 
     def check_key_files(self):
