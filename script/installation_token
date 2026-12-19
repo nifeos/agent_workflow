@@ -40,9 +40,9 @@ running as the same user can read the key file and mint any row. Two callers tha
 stale at the same moment both mint: tokens are independent, so this costs a request, not
 correctness. A cache write that fails leaves the token uncached, and a temporary file a crash
 leaves behind (`.tmp-*`) is never read and never removed. A token the cache holds stays valid at
-GitHub until it expires; `forget` drops the file and does not revoke the token; `revoke` does both. The cache
-directory follows `XDG_CACHE_HOME` and `HOME`, so a caller who controls the environment chooses
-which cached token is served; part 3's broker sets its own. GitHub Enterprise Server is not
+GitHub until it expires; `forget` drops the file and does not revoke the token; `revoke` does both.
+The cache directory follows `XDG_CACHE_HOME` and `HOME`, so a caller who controls the environment
+chooses which cached token is served; part 3's broker sets its own. GitHub Enterprise Server is not
 supported, because the API address is fixed. The caller chooses the configuration file, and so
 which key is used; proxies are ignored
 and redirects refused, but the TLS trust store (`SSL_CERT_FILE`, `SSL_CERT_DIR`) and the `openssl`

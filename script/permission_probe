@@ -96,7 +96,9 @@ Name: provisional, minted 2026-12-19 (UTC) by lane/158-role-permissions (#158).
 """
 
 import base64
+import contextlib
 import dataclasses
+import io
 import json
 import os
 import sys
@@ -1071,8 +1073,6 @@ def check_refusals():
 
 
 def check_client_run():
-    import contextlib
-    import io
     stub = _Stub()
     saved = {key: os.environ.get(key) for key in
              ("GH_TOKEN", "GITHUB_API_URL", "HTTP_PROXY", "HTTPS_PROXY", "http_proxy",
@@ -1126,8 +1126,6 @@ def check_client_run():
 
 
 def check_client_redirect():
-    import contextlib
-    import io
     stub = _Stub()
     saved = {key: os.environ.get(key) for key in
              ("GH_TOKEN", "GITHUB_API_URL", "HTTP_PROXY", "HTTPS_PROXY", "http_proxy",

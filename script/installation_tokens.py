@@ -57,11 +57,12 @@ the key out of every repository and away from other users. Two callers that find
 at the same moment both mint: tokens are independent, so this costs a request, not correctness. A
 cache write that fails leaves the token uncached, and a temporary file a crash leaves behind
 (`.tmp-*`) is never read and never removed. A token the cache holds stays valid at GitHub until it
-expires; `forget` drops the file and does not revoke the token; `revoke` does both. The cache directory follows
-`XDG_CACHE_HOME` and `HOME`, so a caller who controls the environment chooses which cached token
-is served; part 3's broker sets its own. The API address is fixed at `https://api.github.com`, so
-GitHub Enterprise Server is not supported. The caller chooses the configuration file
-(`INSTALLATION_TOKEN_CONFIG`), and so which App ID and which key file are used. The address is
+expires; `forget` drops the file and does not revoke the token; `revoke` does both. The cache
+directory follows `XDG_CACHE_HOME` and `HOME`, so a caller who controls the environment chooses
+which cached token is served; part 3's broker sets its own. The API address is fixed at
+`https://api.github.com`, so GitHub Enterprise Server is not supported. The caller chooses the
+configuration file (`INSTALLATION_TOKEN_CONFIG`), and so which App ID and which key file are used.
+The address is
 fixed and proxies are ignored, but
 the TLS trust store (`SSL_CERT_FILE`, `SSL_CERT_DIR`) and the `openssl` found on `PATH` still
 follow the environment, so a caller who controls the environment and the network can intercept the
