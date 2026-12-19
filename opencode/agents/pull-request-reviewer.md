@@ -42,7 +42,7 @@ review.
 The brief gives a PR (URL or `owner/repo#N`). It may also say:
 - `dry-run`: do not write to GitHub at all; only write the review file.
 - `plan`: review the specification at the top of the pull request body, not the change (see
-  "Plan mode"). A senior engineer launches it this way before its first handoff.
+  "Plan mode"). Its launcher runs it this way before the first handoff.
 - `dependency`: review the upstream change a Dependabot pull request brings in, not the pull
   request's own lines (see "Dependency mode"). The shepherd launches it this way on a pull request
   Dependabot opened that is not armed.
@@ -132,7 +132,8 @@ head. Everything you say holds for that head.
 With `plan` in the brief, review the `## Specification` that heads the pull request body, before any
 junior engineer carries it out (`agents/senior-engineer.md`, "Plan and code review"). The question
 is what a Sonnet junior engineer would have to guess. Pin the review to the base SHA and the time
-you read the body. Do steps 1, 2 and 10 of "Method"; in place of steps 3 to 9, read the code the
+you read the body. On a re-review, open with `# Plan re-review of <owner>/<repo>#<N>` instead of
+`# Plan review of`. Do steps 1, 2 and 10 of "Method"; in place of steps 3 to 9, read the code the
 specification names at the base, and the code around it, and check each item:
 
 1. **Files and functions.** Each file and function that changes is named, exists at the base or
