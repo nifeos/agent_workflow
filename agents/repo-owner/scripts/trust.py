@@ -18,9 +18,10 @@ event counts only when the timeline's `labeled` event names a human (type `User`
 event for the same label, and is not followed by a rename or an edit. An outside pull request is
 accepted only when a human member's review, in any state but dismissed or pending, names the
 current head commit, falls strictly after `acceptance_not_before`, and is not followed by a
-rename, a force push or an edit. A push after the review moves the head and voids it. Until
-`acceptance_not_before` is set, no acceptance counts, because until #158's cut-over an agent acts
-under a human login and its label event cannot be told apart from a person's.
+rename, a force push, a deleted or restored head branch, a reopening or an edit. A push after the
+review moves the head and voids it. Until `acceptance_not_before` is set, no acceptance counts,
+because until #158's cut-over an agent acts under a human login and its label event cannot be told
+apart from a person's.
 
 `check` prints one line, `<owner>/<repo>#<N> <reason>`, and exits 0 whatever the verdict. It reads
 membership, the item and, when needed, the timeline and edit time, or a pull request's one read,
@@ -28,16 +29,18 @@ and it never prints a title, a body or a comment.
 
 Part 2a-ii (#183) adds three functions. `partition` sorts one repository's items and comments into
 five sets that carry no text, asking `accepted_of` only for an outside issue that carries the
-accepting label. `route_untrusted` is the one seam an untrusted event leaves by: it checks every
-record, then prints a new record holding only the repository, number, kind and configured role, so
-no title or body can pass. `mark_untrusted` writes the untrusted label on at most
-`label_writes_per_run` items across every repository of one run, and a failed write counts against
-the cap. Nothing calls them unattended until part 4a (#164).
+accepting label, or for an outside pull request while the run's `ReadBudget` lasts.
+`route_untrusted` is the one seam an untrusted event leaves by: it checks every record, then prints
+a new record holding only the repository, number, kind and configured role, so no title or body can
+pass. `mark_untrusted` writes the untrusted label on at most `label_writes_per_run` items across
+every repository of one run, and a failed write counts against the cap. Nothing calls them
+unattended until part 4a (#164).
 
 Part 2a-iii (#186) adds `pull_request_state`, which reads a pull request's head, newest
-reviews, newest rename, newest force push and edit time in one query, and `review_acceptance`,
-the pure verdict on them. `accept` and `check` use them. `partition` still routes an outside
-pull request without a read until #201.
+reviews, newest rename, force push, head branch deletion, head branch restore and reopening, and
+edit time in one query, and `review_acceptance`, the pure verdict on them. `accept` and `check` use
+them. `ReadBudget` caps those reads at `pull_request_reads_per_run` across every repository of one
+run.
 
 BUGS.
 
@@ -60,13 +63,13 @@ BUGS.
    not designed here (#158). Until it lands, this gate is the only barrier between public text and
    that login.
 7. An outside pull request is read as its newest 100 reviews. An accepting review older than those
-   is not seen, and the pull request is refused. `partition` does not yet ask for outside pull
-   requests (#201).
+   is not seen, and the pull request is refused.
 8. The acceptance check reads two things, the edit record with its event count and then the
    timeline. An event that arrives between them makes the counts differ, and the item is refused
    until the next run. A pull request is read in one query with no count, since GitHub's filtered
-   `totalCount` is wrong on pull requests. Its newest rename and newest force push each come from a
-   filtered `last: 1` page, which was measured to match the REST timeline.
+   `totalCount` is wrong on pull requests. Its newest rename, force push, head branch deletion,
+   head branch restore and reopening each come from a filtered `last: 1` page, which was measured
+   to match the REST timeline.
 9. Unmeasured: whether GitHub's timeline names a label by its name when applied or by its current
    name. If the current name, renaming another label to the accepting label would make a member's
    old event read as acceptance. Renaming a label needs maintain rights, so only a member can do
@@ -91,9 +94,18 @@ BUGS.
 18. Any review a member submits accepts the head at that moment, including a reply in a thread
     anchored on an older commit, a single line comment, or a review asking for changes. The intake
     comment (#170) tells members so.
-19. Deleting the head branch, recreating it at the reviewed commit and reopening the pull request
-    does not yet void acceptance. #201 adds the restored-branch and reopened voids; until then this
-    is open.
+19. A deleted or restored head branch, or a reopening, at or after the review voids acceptance.
+    Unmeasured: whether GitHub records a restore when a deleted head branch is pushed again rather
+    than restored with the button. The deletion voids acceptance either way, so a member must
+    review again.
+20. At most `pull_request_reads_per_run` outside pull requests are read in one run, across every
+    repository. A flood of more than that pushes the rest past the budget each run; they are routed
+    unaccepted, which fails closed, so a reviewed pull request waits until the flood is closed. The
+    dispatcher (#164) makes one `ReadBudget` per run and orders the items.
+21. Issue reads are not capped: only a member can apply the accepting label. Each read pages the
+    issue's whole REST timeline, which an outsider can lengthen with comments and
+    cross-references, so one accepted issue can cost many REST calls a run. Bounding it, for
+    example with a filtered GraphQL timeline in place of the REST read, is #213.
 """
 
 import contextlib
@@ -181,6 +193,9 @@ EDITED = 'edited after acceptance'
 OLDER_COMMIT = 'acceptance refused: the review is of an older commit'
 NOT_A_PERSON = 'acceptance refused: the reviewer is not a person'
 FORCE_PUSHED = 'force-pushed after acceptance'
+DELETED = 'head branch deleted after acceptance'
+RESTORED = 'head branch restored after acceptance'
+REOPENED = 'reopened after acceptance'
 COUNTED_REVIEWS = frozenset({'COMMENTED', 'APPROVED', 'CHANGES_REQUESTED'})
 
 
@@ -211,7 +226,13 @@ PULL_REQUEST_QUERY = (
     'renames: timelineItems(itemTypes: [RENAMED_TITLE_EVENT], last: 1) '
     '{ nodes { ... on RenamedTitleEvent { createdAt } } } '
     'forcePushes: timelineItems(itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT], last: 1) '
-    '{ nodes { ... on HeadRefForcePushedEvent { createdAt } } } } } } }')
+    '{ nodes { ... on HeadRefForcePushedEvent { createdAt } } } '
+    'deletions: timelineItems(itemTypes: [HEAD_REF_DELETED_EVENT], last: 1) '
+    '{ nodes { ... on HeadRefDeletedEvent { createdAt } } } '
+    'restores: timelineItems(itemTypes: [HEAD_REF_RESTORED_EVENT], last: 1) '
+    '{ nodes { ... on HeadRefRestoredEvent { createdAt } } } '
+    'reopenings: timelineItems(itemTypes: [REOPENED_EVENT], last: 1) '
+    '{ nodes { ... on ReopenedEvent { createdAt } } } } } } }')
 
 
 def _when(text):
@@ -287,6 +308,9 @@ class PullRequestState:
     edited_at: object
     renamed_at: object
     force_pushed_at: object
+    deleted_at: object
+    restored_at: object
+    reopened_at: object
     reviews: tuple
 
 
@@ -334,7 +358,8 @@ def _newest_event(repository, number, record, key, what):
 
 
 def pull_request_state(repository, number, run=gh):
-    """A pull request's head, edit time, newest rename and force push, and reviews, in one read."""
+    """A pull request's head, edit time, newest rename, force push, head branch deletion, head
+    branch restore and reopening, and reviews, in one read."""
     owner, name = repository.split('/')
     out = run('api', 'graphql', '-f', f'owner={owner}', '-f', f'name={name}',
               '-F', f'number={number}', '-f', 'query=' + PULL_REQUEST_QUERY,
@@ -361,7 +386,11 @@ def pull_request_state(repository, number, run=gh):
     reviews = [_review_of(repository, number, node) for node in reviews_record['nodes']]
     renamed_at = _newest_event(repository, number, record, 'renames', 'rename')
     force_pushed_at = _newest_event(repository, number, record, 'forcePushes', 'force push')
-    return PullRequestState(head, edited_at, renamed_at, force_pushed_at, tuple(reviews))
+    deleted_at = _newest_event(repository, number, record, 'deletions', 'branch deletion')
+    restored_at = _newest_event(repository, number, record, 'restores', 'branch restore')
+    reopened_at = _newest_event(repository, number, record, 'reopenings', 'reopening')
+    return PullRequestState(head, edited_at, renamed_at, force_pushed_at, deleted_at, restored_at,
+                            reopened_at, tuple(reviews))
 
 
 def acceptance(item, trust, events, edited_at):
@@ -442,6 +471,12 @@ def review_acceptance(item, trust, state):
         return Verdict(False, RENAMED)
     if state.force_pushed_at is not None and _when(state.force_pushed_at) >= at:
         return Verdict(False, FORCE_PUSHED)
+    if state.deleted_at is not None and _when(state.deleted_at) >= at:
+        return Verdict(False, DELETED)
+    if state.restored_at is not None and _when(state.restored_at) >= at:
+        return Verdict(False, RESTORED)
+    if state.reopened_at is not None and _when(state.reopened_at) >= at:
+        return Verdict(False, REOPENED)
     if state.edited_at is not None and _when(state.edited_at) >= at:
         return Verdict(False, EDITED)
     return Verdict(True, ACCEPTED)
@@ -522,15 +557,39 @@ class Partition:
     held: tuple
 
 
-def partition(repository, items, comments, trust, accepted_of):
+class ReadBudget:
+    """The outside pull request reads left in one run, across every repository.
+
+    The caller makes one per run and passes it to every `partition` call of that run.
+    """
+
+    def __init__(self, trust):
+        cap = trust.settings['pull_request_reads_per_run']
+        if not isinstance(cap, int) or isinstance(cap, bool) or cap < 1:
+            raise Failure('pull_request_reads_per_run must be an integer at least 1')
+        self.left = cap
+
+    def take(self):
+        """Spend one read and return True, or return False when none is left."""
+        if self.left < 1:
+            return False
+        self.left -= 1
+        return True
+
+
+def partition(repository, items, comments, trust, accepted_of, reads):
     """Sort one repository's items and comments into the five sets that carry no text.
 
     Every shape and identity check runs before `accepted_of` is first called, so a bad batch costs
-    no read. `accepted_of` is asked only for an outside issue carrying the accepting label; a
-    `Failure` from it holds that item until the next run.
+    no read. `accepted_of` is asked for an outside issue carrying the accepting label, and for an
+    outside pull request while `reads.take()` holds. A `Failure` from it holds that item until the
+    next run, and a pull request's read still counts. An outside pull request past the budget is
+    routed without a read.
     """
     if not isinstance(repository, str) or not REPOSITORY.fullmatch(repository):
         raise Failure(f'{repository!r}: not a repository')
+    if not isinstance(reads, ReadBudget):
+        raise Failure(f'{repository}: not a read budget')
     items = list(items)
     comments = list(comments)
     if not all(_item_shape(found) for found in items):
@@ -563,12 +622,13 @@ def partition(repository, items, comments, trust, accepted_of):
         if author_trusted(found['author'], trust):
             wake.append(number)
             continue
-        kind = None
         if found['pull_request']:
             kind = 'pull_request'
-        elif accepting not in found['labels']:
-            kind = 'issue'
+            ask = reads.take()
         else:
+            kind = 'issue'
+            ask = accepting in found['labels']
+        if ask:
             try:
                 verdict = accepted_of(found)
             except Failure:
@@ -579,7 +639,6 @@ def partition(repository, items, comments, trust, accepted_of):
             if verdict.accepted:
                 wake.append(number)
                 continue
-            kind = 'issue'
         routed.append({'repository': repository, 'number': number, 'kind': kind})
         if label not in found['labels']:
             needs_label.append(number)
@@ -740,7 +799,8 @@ def _node(type='User', login='calef', commit=HEAD):
 def _record(**overrides):
     out = {'__typename': 'PullRequest', 'headRefOid': HEAD, 'lastEditedAt': None,
            'reviews': {'nodes': [_node()]}, 'renames': {'nodes': []},
-           'forcePushes': {'nodes': []}}
+           'forcePushes': {'nodes': []}, 'deletions': {'nodes': []},
+           'restores': {'nodes': []}, 'reopenings': {'nodes': []}}
     out.update(overrides)
     return out
 
@@ -761,12 +821,13 @@ def _review(state='COMMENTED', submitted_at=REVIEW_TIME, commit=HEAD, type='User
             'author': {'type': type, 'login': login}}
 
 
-def _reviewed(reviews, head=HEAD, renamed_at=None, force_pushed_at=None, edited_at=None,
-              item=None, trust=None):
+def _reviewed(reviews, head=HEAD, renamed_at=None, force_pushed_at=None, deleted_at=None,
+              restored_at=None, reopened_at=None, edited_at=None, item=None, trust=None):
     try:
         return review_acceptance(
             item or _outside(pull_request=True, labels=[]), trust or _trust(),
-            PullRequestState(head, edited_at, renamed_at, force_pushed_at, tuple(reviews)))
+            PullRequestState(head, edited_at, renamed_at, force_pushed_at, deleted_at,
+                             restored_at, reopened_at, tuple(reviews)))
     except Failure as err:
         return str(err)
 
@@ -784,7 +845,15 @@ def _accept_pull_request(record):
 asked = []
 
 
-def _partition(items, comments=(), verdict=Verdict(True, ACCEPTED)):
+def _pull_request(number):
+    return _outside(number=number, pull_request=True, labels=[])
+
+
+def _asked_numbers():
+    return [found['number'] for found in asked]
+
+
+def _partition(items, comments=(), verdict=Verdict(True, ACCEPTED), reads=None):
     asked.clear()
 
     def accepted_of(found):
@@ -794,7 +863,8 @@ def _partition(items, comments=(), verdict=Verdict(True, ACCEPTED)):
         return verdict
 
     try:
-        found = partition('o/r', items, comments, _trust(), accepted_of)
+        found = partition('o/r', items, comments, _trust(), accepted_of,
+                          reads if reads is not None else ReadBudget(_trust()))
     except Failure as err:
         return str(err)
     return (found.wake, found.comments, found.routed, found.needs_label, found.held)
@@ -905,8 +975,9 @@ def selftest():
 
         add('trust keys default',
             (settings['trust']['untrusted_role'], settings['trust']['untrusted_label'],
-             settings['trust']['label_writes_per_run']),
-            ('intake', 'untrusted-intake', 30))
+             settings['trust']['label_writes_per_run'],
+             settings['trust']['pull_request_reads_per_run']),
+            ('intake', 'untrusted-intake', 30, 20))
 
         role_path = write('bad-role.toml', '[trust]\nuntrusted_role = "Intake Role"\n')
         role_error = error_of(
@@ -917,6 +988,13 @@ def selftest():
         zero_error = error_of(
             lambda: config.load(env={'REPO_OWNER_CONFIG': zero_path})) or ''
         add('zero label writes refused', 'must be an integer at least 1' in zero_error, True)
+
+        zero_reads_path = write('zero-reads.toml',
+                                '[trust]\npull_request_reads_per_run = 0\n')
+        zero_reads_error = error_of(
+            lambda: config.load(env={'REPO_OWNER_CONFIG': zero_reads_path})) or ''
+        add('zero pull request reads refused',
+            'must be an integer at least 1' in zero_reads_error, True)
 
         accept_path = write('accept-clash.toml',
                             '[trust]\nuntrusted_label = "intake-accepted"\n')
@@ -1110,6 +1188,18 @@ def selftest():
     add('force-pushed before the review accepted',
         _reviewed([_review()], force_pushed_at='2027-01-02T12:00:00Z'),
         Verdict(True, ACCEPTED))
+    add('deleted after the review refused',
+        _reviewed([_review()], deleted_at=REVIEW_TIME), Verdict(False, DELETED))
+    add('deleted before the review accepted',
+        _reviewed([_review()], deleted_at='2027-01-02T12:00:00Z'), Verdict(True, ACCEPTED))
+    add('restored after the review refused',
+        _reviewed([_review()], restored_at=REVIEW_TIME), Verdict(False, RESTORED))
+    add('restored before the review accepted',
+        _reviewed([_review()], restored_at='2027-01-02T12:00:00Z'), Verdict(True, ACCEPTED))
+    add('reopened after the review refused',
+        _reviewed([_review()], reopened_at=REVIEW_TIME), Verdict(False, REOPENED))
+    add('reopened before the review accepted',
+        _reviewed([_review()], reopened_at='2027-01-02T12:00:00Z'), Verdict(True, ACCEPTED))
     add('edited after the review refused',
         _reviewed([_review()], edited_at=REVIEW_TIME), Verdict(False, EDITED))
     add('newer member review after a rename accepted',
@@ -1311,18 +1401,28 @@ def selftest():
         'renames: timelineItems(itemTypes: [RENAMED_TITLE_EVENT], last: 1) '
         '{ nodes { ... on RenamedTitleEvent { createdAt } } } '
         'forcePushes: timelineItems(itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT], last: 1) '
-        '{ nodes { ... on HeadRefForcePushedEvent { createdAt } } } } } } }')
+        '{ nodes { ... on HeadRefForcePushedEvent { createdAt } } } '
+        'deletions: timelineItems(itemTypes: [HEAD_REF_DELETED_EVENT], last: 1) '
+        '{ nodes { ... on HeadRefDeletedEvent { createdAt } } } '
+        'restores: timelineItems(itemTypes: [HEAD_REF_RESTORED_EVENT], last: 1) '
+        '{ nodes { ... on HeadRefRestoredEvent { createdAt } } } '
+        'reopenings: timelineItems(itemTypes: [REOPENED_EVENT], last: 1) '
+        '{ nodes { ... on ReopenedEvent { createdAt } } } } } } }')
 
     state = _read(_record(lastEditedAt='2027-01-06T00:00:00Z',
                           renames={'nodes': [{'createdAt': '2027-01-04T00:00:00Z'}]},
-                          forcePushes={'nodes': [{'createdAt': '2027-01-05T00:00:00Z'}]}))
+                          forcePushes={'nodes': [{'createdAt': '2027-01-05T00:00:00Z'}]},
+                          deletions={'nodes': [{'createdAt': '2027-01-09T00:00:00Z'}]},
+                          restores={'nodes': [{'createdAt': '2027-01-07T00:00:00Z'}]},
+                          reopenings={'nodes': [{'createdAt': '2027-01-08T00:00:00Z'}]}))
     if isinstance(state, str):
         read_value = state
     else:
         read_value = (state.head, state.edited_at, state.renamed_at, state.force_pushed_at,
-                      len(state.reviews))
-    add('rename, force push and edit read', read_value,
-        (HEAD, '2027-01-06T00:00:00Z', '2027-01-04T00:00:00Z', '2027-01-05T00:00:00Z', 1))
+                      state.deleted_at, state.restored_at, state.reopened_at, len(state.reviews))
+    add('newest events and edit read', read_value,
+        (HEAD, '2027-01-06T00:00:00Z', '2027-01-04T00:00:00Z', '2027-01-05T00:00:00Z',
+         '2027-01-09T00:00:00Z', '2027-01-07T00:00:00Z', '2027-01-08T00:00:00Z', 1))
 
     missing_reviews = _record()
     del missing_reviews['reviews']
@@ -1370,6 +1470,36 @@ def selftest():
     unread = _read(missing_force_pushes)
     add('missing force-push page fails closed',
         isinstance(unread, str) and 'the force push record is malformed' in unread, True)
+
+    missing_deletions = _record()
+    del missing_deletions['deletions']
+    unread = _read(missing_deletions)
+    add('missing deletion page fails closed',
+        isinstance(unread, str) and 'the branch deletion record is malformed' in unread, True)
+
+    missing_restores = _record()
+    del missing_restores['restores']
+    unread = _read(missing_restores)
+    add('missing restore page fails closed',
+        isinstance(unread, str) and 'the branch restore record is malformed' in unread, True)
+
+    missing_reopenings = _record()
+    del missing_reopenings['reopenings']
+    unread = _read(missing_reopenings)
+    add('missing reopening page fails closed',
+        isinstance(unread, str) and 'the reopening record is malformed' in unread, True)
+
+    add('deleted branch read through accept refused',
+        _accept_pull_request(_record(deletions={'nodes': [{'createdAt': REVIEW_TIME}]})),
+        Verdict(False, DELETED))
+
+    add('restored branch read through accept refused',
+        _accept_pull_request(_record(restores={'nodes': [{'createdAt': REVIEW_TIME}]})),
+        Verdict(False, RESTORED))
+
+    add('reopening read through accept refused',
+        _accept_pull_request(_record(reopenings={'nodes': [{'createdAt': REVIEW_TIME}]})),
+        Verdict(False, REOPENED))
 
     calls = []
 
@@ -1447,10 +1577,75 @@ def selftest():
     result = _partition([_outside()], verdict=Verdict(False, EDITED))
     add('refused acceptance routes', result,
         ((), (), ({'repository': 'o/r', 'number': 7, 'kind': 'issue'},), (7,), ()))
-    result = _partition([_outside(pull_request=True)])
-    add('outside pull request not asked', (result, list(asked)),
+    result = _partition([_outside(pull_request=True)], verdict=Verdict(False, OLDER_COMMIT))
+    add('refused pull request routes', (result, _asked_numbers()),
         (((), (), ({'repository': 'o/r', 'number': 7, 'kind': 'pull_request'},), (7,), ()),
-         []))
+         [7]))
+
+    reads = ReadBudget(_trust())
+    result = _partition([_pull_request(7)], reads=reads)
+    add('reviewed pull request wakes', (result, _asked_numbers(), reads.left),
+        (((7,), (), (), (), ()), [7], 19))
+
+    reads = ReadBudget(_trust())
+    result = _partition([_outside(author='calef', pull_request=True, labels=[])], reads=reads)
+    add('trusted pull request author costs no read', (result, _asked_numbers(), reads.left),
+        (((7,), (), (), (), ()), [], 20))
+
+    reads = ReadBudget(_trust(pull_request_reads_per_run=2))
+    result = _partition([_pull_request(1), _pull_request(2), _pull_request(3)], reads=reads)
+    add('pull request reads stop at the budget', (result, _asked_numbers(), reads.left),
+        (((1, 2), (), ({'repository': 'o/r', 'number': 3, 'kind': 'pull_request'},), (3,), ()),
+         [1, 2], 0))
+
+    reads = ReadBudget(_trust(pull_request_reads_per_run=3))
+    recorded = []
+
+    def recording_accepted_of(found):
+        recorded.append(found)
+        return Verdict(True, ACCEPTED)
+
+    first = partition('o/a', [_pull_request(1), _pull_request(2)], (), _trust(),
+                      recording_accepted_of, reads)
+    second = partition('o/b', [_pull_request(1), _pull_request(2)], (), _trust(),
+                       recording_accepted_of, reads)
+    add('budget spans repositories',
+        (first.wake, second.wake, second.routed, len(recorded), reads.left),
+        ((1, 2), (1,), ({'repository': 'o/b', 'number': 2, 'kind': 'pull_request'},), 3, 0))
+
+    reads = ReadBudget(_trust(pull_request_reads_per_run=1))
+    result = _partition([_pull_request(7), _pull_request(8)], verdict=Failure('read failed'),
+                        reads=reads)
+    add('failed pull request read holds it and counts', (result, _asked_numbers(), reads.left),
+        (((), (), ({'repository': 'o/r', 'number': 8, 'kind': 'pull_request'},), (8,), (7,)),
+         [7], 0))
+
+    reads = ReadBudget(_trust(pull_request_reads_per_run=1))
+    result = _partition([_outside(number=7), _pull_request(8)], reads=reads)
+    add('issue reads not counted', (result, _asked_numbers(), reads.left),
+        (((7, 8), (), (), (), ()), [7, 8], 0))
+
+    budget_errors = []
+    for value in (0, -1, True, '20', 1.5):
+        budget_errors.append(error_of(
+            lambda value=value: ReadBudget(_trust(pull_request_reads_per_run=value))) or '')
+    add('bad read budget key refused', budget_errors,
+        ['pull_request_reads_per_run must be an integer at least 1'] * 5)
+
+    budget_checked = []
+    recorded = []
+
+    def checked_accepted_of(found):
+        recorded.append(found)
+        return Verdict(True, ACCEPTED)
+
+    for bad in (None, 20):
+        checked_error = error_of(
+            lambda bad=bad: partition('o/r', [_outside()], (), _trust(), checked_accepted_of,
+                                      bad)) or ''
+        budget_checked.append('not a read budget' in checked_error)
+    add('bad budget refused', (budget_checked, len(recorded)), ([True, True], 0))
+
     result = _partition([_outside(), _outside(number=8, author='calef')],
                         verdict=Failure('read failed'))
     add('failed acceptance holds one item', result,
@@ -1501,7 +1696,8 @@ def selftest():
         return Verdict(True, ACCEPTED)
 
     repo_error = error_of(
-        lambda: partition('o/r/x', [labelled], (), _trust(), direct_accepted_of)) or ''
+        lambda: partition('o/r/x', [labelled], (), _trust(), direct_accepted_of,
+                          ReadBudget(_trust()))) or ''
     add('bad batch refused before asking',
         (all(isinstance(found, str) for found in bad_results),
          all(not left for left in bad_asked),
@@ -1560,14 +1756,14 @@ def selftest():
         return ''
 
     with _no_start():
-        flood = _partition(flood_items, flood_comments)
+        flood = _partition(flood_items, flood_comments, verdict=Verdict(False, OLDER_COMMIT))
         flood_targets = [(record['repository'], record['number'])
                          for record in flood[2]]
         marked = _marked(flood_targets, settings, fake_flood_write)
     add('flood starts nothing',
-        (flood[0], list(asked), len(flood[2]), len(flood[3]),
+        (flood[0], _asked_numbers(), len(flood[2]), len(flood[3]),
          len(flood_writes), marked),
-        ((), [], 500, 500, 30, (tuple(flood_targets[:30]), (), 470)))
+        ((), list(range(2, 42, 2)), 500, 500, 30, (tuple(flood_targets[:30]), (), 470)))
 
     cross_targets = ([('o/a', number) for number in range(1, 21)]
                      + [('o/b', number) for number in range(1, 21)])
