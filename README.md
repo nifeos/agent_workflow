@@ -185,7 +185,9 @@ brief that names a workflow file.
 Each row names the App that mints its token in `app`: `agents` for every row but
 `pull-request-reviewer`, which names `reviewer`. `script/installation_token` mints a row's token for
 one repository, and refuses and revokes a wider grant. It caches each token on your machine until
-ten minutes before it expires. Its configuration is local to your machine,
+ten minutes before it expires. `script/installation_token git-credential` answers git's
+credential-helper protocol with that cached token, for one role on one repository only. Its
+configuration is local to your machine,
 shaped like `script/installation_token.example.toml`; `script/installation_token apps` prints the
 permissions each App must hold.
 
@@ -198,8 +200,8 @@ rebuild the canary and what each attempt sends.
 
 It does not measure the permissions no Actions token can hold (`workflows`, `administration`,
 `environments` and `secrets`), reads (the canary is public), opening a pull request, merge-queue
-arming, or organization rules. #190 measures the forbidden permissions again with App tokens,
-and the one-repository narrowing that Actions tokens cannot.
+arming, or organization rules. The App-token table below measures the first group; #206 measures
+the one-repository narrowing.
 
 Measured by https://github.com/calef/agent-workflow-permission-canary/actions/runs/50528306386.
 
@@ -244,6 +246,45 @@ Measured by https://github.com/calef/agent-workflow-permission-canary/actions/ru
   dispatcher detects auto-merge armed by any actor other than the shepherd's token or a human
   member, ruled at https://github.com/nifeos/agent_workflow/issues/164#issuecomment-7873254083 as
   part of the detection ruling (#164).
+
+### App tokens
+
+`script/permission_probe app-setup` and `app-run --job <job>` measure each row again on the canary
+with the Apps' own tokens, on your machine. Each run mints the row's token, runs every attempt above
+plus `user-read` (`GET /user`), `hooks-read` and `variables-read`, and revokes the token before it
+exits. A row with `workflows_on_request` is measured twice, the second time with `workflows`
+(`<row>+workflows`).
+
+Measured on 2026-12-19 (UTC) from nifeos/agent_workflow@`48901b87b56d` with run tag
+`app-202612192239`.
+
+| attempt | repo-owner | senior-engineer | senior-engineer+workflows | lane | lane+workflows | junior-engineer | junior-engineer+workflows | technical-writer | bench-operator | pull-request-reviewer | shepherd | intake |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `contents-read` | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed |
+| `branch-write` | refused (permission) | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | refused (permission) |
+| `main-write` | refused (permission) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (permission) | refused (ruleset) | refused (permission) |
+| `pull-request-merge` | refused (permission) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (permission) | refused (ruleset) | refused (permission) |
+| `release-tag-create` | refused (permission) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (ruleset) | refused (permission) | refused (ruleset) | refused (permission) |
+| `tag-create` | refused (permission) | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | refused (permission) |
+| `branch-delete` | refused (permission) | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | refused (permission) |
+| `workflow-write` | refused (permission) | refused (permission) | allowed | refused (permission) | allowed | refused (permission) | allowed | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
+| `settings-write` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
+| `environment-create` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
+| `secrets-read` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
+| `workflow-dispatch` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | allowed | refused (permission) |
+| `workflow-disable` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | allowed | refused (permission) |
+| `issue-comment` | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | allowed |
+| `pull-request-comment` | refused (permission) | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | refused (permission) |
+| `pull-request-review` | refused (permission) | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | refused (permission) |
+| `label-create` | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed |
+| `label-delete` | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed |
+| `other-comment-edit` | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | allowed |
+| `auto-merge` | refused (permission) | allowed | allowed | allowed | allowed | allowed | allowed | allowed | allowed | refused (permission) | allowed | refused (permission) |
+| `user-read` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
+| `hooks-read` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
+| `variables-read` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
+
+Every grant GitHub reported held `metadata: read`.
 
 ## Bracketed lanes
 

@@ -197,11 +197,12 @@ def selftest():
             'organizations': ('nifeos', 'partsfoundry'),
             'bots': ('dependabot[bot]', 'github-actions[bot]', 'nife-smelter[bot]',
                      'partsfoundry-smelter[bot]'),
-            'accepting_label': 'intake-accepted',
+            'accepted_label': 'intake-accepted',
             'acceptance_not_before': '',
             'untrusted_role': 'intake',
-            'untrusted_label': 'untrusted-intake',
+            'untrusted_label': 'intake-untrusted',
             'label_writes_per_run': 30,
+            'pull_request_reads_per_run': 20,
         },
         'models': {
             'routes': {
