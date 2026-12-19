@@ -346,13 +346,15 @@ while `set` replaces the log is not lost. The log's path is passed as `--log <pa
 it), and neither is the sidecar. The commands and every refusal are at the top of
 `script/trial_log`.
 
-The launcher fills a lane's `limit_share` and `api_usd` with `script/trial_cost cells`, which
-turns the token count the harness reported into both, from one quantity, the lane's
-input-equivalent tokens at the weights `script/lane_tokens` uses. A harness that reports the four
-counts is priced exactly; a single total is weighted by the mix a lane runs, stated in the script.
-A share the harness reports itself wins over a computed one, and a missing count or an unmeasured
-week limit reads `missing`, never `0`. The raw count goes into the row's `notes` as
-`senior_tokens=<n>`, so the analysis can recompute both cells when a price or the weight changes.
+The launcher fills a lane's `limit_share` and `api_usd` with `script/trial_cost cells`. `limit_share`
+is the Claude components' observed share of the measured week limit, or the harness's own reading
+when it gives one, which wins; a missing count or an unmeasured week limit reads `missing`, never
+`0`. `api_usd` is OpenRouter's reported cost for every opencode session in the lane (the senior,
+its reviewers and its juniors): `missing` when an opencode session ran without a reported cost, and
+`0.000` when the launcher reports `--api-usd 0` for a lane in which no opencode session ran. The raw
+counts go into the row's `notes` (`senior_tokens=<n>`, `review_model=<MODEL>`,
+`review_tokens=<TOKENS>`) so the analysis can recompute the share and the input-equivalent figures
+when a weight changes.
 The rule and its assumptions are at the top of `script/trial_cost`.
 
 ## Stalled lanes
