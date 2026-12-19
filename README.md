@@ -222,12 +222,15 @@ Measured by https://github.com/calef/agent-workflow-permission-canary/actions/ru
 
 - `label-create`: every row holding `issues` write or `pull_requests` write creates a label.
   GitHub allows it under either permission, and no narrower permission exists.
-- `label-delete`: the same rows delete a label, the `repo-owner` and `lane` rows included, so
-  #158's acceptance that neither can is not met by narrowing. GitHub allows it under `issues`
-  write or `pull_requests` write, and no narrower permission exists.
+- `label-delete`: the same rows delete a label, the `repo-owner` and `lane` rows included,
+  which narrowing cannot prevent; the dispatcher detects a deleted label and raises
+  `needs-architect` (#164), as ruled in
+  https://github.com/nifeos/agent_workflow/pull/159#issuecomment-7873086931. GitHub allows it
+  under `issues` write or `pull_requests` write, and no narrower permission exists.
 - `other-comment-edit`: a row holding `issues` write edits another author's comment, which can be
   a comment that records a ruling; a row holding only `pull_requests` write is refused. GitHub
-  allows the edit under `issues` write, and no narrower permission exists.
+  allows the edit under `issues` write, and no narrower permission exists. The dispatcher detects
+  an agent's edit of another author's comment, under the same ruling (#164).
 - `auto-merge`: every row holding `contents` write enables auto-merge on a pull request, so a lane
   token can arm one. GitHub requires `contents` write, and no narrower permission exists.
 

@@ -179,7 +179,7 @@ def scan(root):
             problems += [f"  {line}" for line in run.stderr.split("\n") if line.strip()]
     for name in ("lane_measures", "lane_tokens", "starting_context", "agent_id", "senior_model",
                  "stale_lanes", "trial_log", "owner_state", "dependency_verdict",
-"merge_records", "block_edit", "trial_cost", "pin_drift", "permission_probe",
+                 "merge_records", "block_edit", "trial_cost", "pin_drift", "permission_probe",
                  "ownership_table", "visible_text", "owners"):
         script = os.path.join(root, "script", name)
         if os.path.isfile(script):
