@@ -64,6 +64,9 @@ untrusted_role = "intake"
 untrusted_label = "untrusted-intake"
 # At most this many untrusted_label writes in one run, across every repository, so a flood costs label writes and no session.
 label_writes_per_run = 30
+# At most this many outside pull requests are read for a member's review in one run, across every
+# repository. Each read costs 1 GraphQL point; one past the cap is routed unaccepted.
+pull_request_reads_per_run = 20
 
 [models.routes]
 repo-owner = "openrouter/deepseek/deepseek-v4.1-flash-1214"

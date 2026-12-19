@@ -202,6 +202,7 @@ def selftest():
             'untrusted_role': 'intake',
             'untrusted_label': 'untrusted-intake',
             'label_writes_per_run': 30,
+            'pull_request_reads_per_run': 20,
         },
         'models': {
             'routes': {

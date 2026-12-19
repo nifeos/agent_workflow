@@ -8,22 +8,22 @@ of a key whose emptiness is meaningless, and a `[models.routes]` key that is not
 launcher knows are refused with a Failure naming the path and the offending name. A found file
 overlays `DEFAULTS` key by key.
 
-The sections and keys are: `[lease]` (`repository`, `label`, `title`, `ttl_minutes`);
-`[outbox]` (`repository`, `approver`, `pending_label`, `sent_label`); `[labels]` (`ready`,
-`primary_ready`, `holds`, `closed`, `ignore`, `ledger`, `ledger_title`, `ledger_description`,
-`request`, `request_description`, `ready_color`, `ready_description`); `[claim]` (`command`;
-empty when the organization has no claim command); `[ledger]` (`wip_limit`); `[governance]`
-(`decision_maker`, a non-empty string, a GitHub login or an `org/team` slug); `[trust]`
-(`organizations`, the organizations whose members are trusted; `bots`, the bot logins trusted as
-authors; `accepting_label`, the label a human member applies to accept an outside issue;
+The sections and keys are: `[lease]` (`repository`, `label`, `title`, `ttl_minutes`); `[outbox]`
+(`repository`, `approver`, `pending_label`, `sent_label`); `[labels]` (`ready`, `primary_ready`,
+`holds`, `closed`, `ignore`, `ledger`, `ledger_title`, `ledger_description`, `request`,
+`request_description`, `ready_color`, `ready_description`); `[claim]` (`command`; empty when the
+organization has no claim command); `[ledger]` (`wip_limit`); `[governance]` (`decision_maker`, a
+non-empty string, a GitHub login or an `org/team` slug); `[trust]` (`organizations`, the
+organizations whose members are trusted; `bots`, the bot logins trusted as authors;
+`accepting_label`, the label a human member applies to accept an outside issue;
 `acceptance_not_before`, the UTC time after which an accepting label event can count, empty when
-none counts; `untrusted_role`, the role untrusted events are routed to; `untrusted_label`, the
-label written on an untrusted item; `label_writes_per_run`, the cap on `untrusted_label` writes in
-one run); and `[models]` with
-`[models.routes]` mapping each role `ROLES` in `script/opencode_junior` names to a model id and
-`[models.trailers.<model>]` carrying `name`, `address` and optionally `snapshot`
-(a build string, taking precedence over the build read from the model id, or `none` for a router
-with no single build).
+none counts; `untrusted_role`, the role untrusted events are routed to; `untrusted_label`, the label
+written on an untrusted item; `label_writes_per_run`, the cap on `untrusted_label` writes in one
+run; `pull_request_reads_per_run`, the cap on outside pull request reads in one run); and `[models]`
+with `[models.routes]` mapping each role `ROLES` in `script/opencode_junior` names to a model id and
+`[models.trailers.<model>]` carrying `name`, `address` and optionally `snapshot` (a build string,
+taking precedence over the build read from the model id, or `none` for a router with no single
+build).
 
 `load(env=None)` returns the sections as nested dicts, with `decision_maker` at
 `values['governance']['decision_maker']`. `ttl_minutes` and `wip_limit` are
@@ -99,6 +99,7 @@ DEFAULTS = {
         'untrusted_role': 'intake',
         'untrusted_label': 'untrusted-intake',
         'label_writes_per_run': 30,
+        'pull_request_reads_per_run': 20,
     },
     'models': {
         'routes': {
@@ -137,7 +138,8 @@ SECTIONS = {
     'ledger': ('wip_limit',),
     'governance': ('decision_maker',),
     'trust': ('organizations', 'bots', 'accepting_label', 'acceptance_not_before',
-              'untrusted_role', 'untrusted_label', 'label_writes_per_run'),
+              'untrusted_role', 'untrusted_label', 'label_writes_per_run',
+              'pull_request_reads_per_run'),
 }
 LIST_KEYS = {
     ('labels', 'ready'), ('labels', 'holds'), ('labels', 'closed'), ('labels', 'ignore'),
@@ -145,6 +147,7 @@ LIST_KEYS = {
 }
 INT_KEYS = {
     ('lease', 'ttl_minutes'), ('ledger', 'wip_limit'), ('trust', 'label_writes_per_run'),
+    ('trust', 'pull_request_reads_per_run'),
 }
 NONEMPTY_KEYS = {
     ('lease', 'repository'),
