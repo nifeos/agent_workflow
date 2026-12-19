@@ -132,29 +132,29 @@ starts. `continue` mints nothing; the junior keeps its ID.
 and returns once it is running; it prints `session <id>` and `state <path>`. The state file,
 `<cache>/agent_workflow/opencode/sessions/<session>.json`, holds the session, the owner string (by
 the junior's UUID), the worktree, its branch, the pull request, the model, the base commit (`HEAD`
-at the detached `start`), the run count, the status, the launcher's pid, the times, the exit and the
-summary text. Beside it, the launcher holds an exclusive `flock` on `<session>.lock` for its whole
-life, as FreeBSD's `pidfile(3)` does, and writes its own output to `<session>.launcher`. A lock that
-can be taken means the launcher is gone, whatever became of its pid. `start --detach` needs
-`--pull-request <owner>/<repo>#<N>` or `--repository <owner>/<repo>`. `continue --detach` needs a
-session that a detached `start` made and whose launcher is gone; a `--model` it is given is
-recorded, and without one it keeps the session's model. A session the launcher started cannot start
-another, nor
-run or detach one: `start`, `continue`, `drain` and `--detach` are refused in any process that
-belongs to it, because the child would die with the tool call that ran it, and a detached launcher
-with that call's process namespace; launch the child from the session that started this one. Any one
-of three signals refuses. `OPENCODE_JUNIOR_LAUNCHED=1`, which the launcher writes into opencode's
-environment and its shells inherit, is the fast path. `OPENCODE_SESSION_ID` naming a handle with a
-launch row in the agent ledger is the second; a top-level session the harness started has no row.
-Both are the caller's environment, which the caller can edit, so the rule is the third, process
-ancestry: the launcher reads the process table (`ps -A -ww -o pid= -o ppid= -o args=`) and walks the
-parent chain from its own process, and an ancestor whose arguments are `opencode_junior` (as the
-first word, or after a `python` interpreter and its options) then `start`, `continue` or `drain` is
-a launcher. The launcher reads the table with `/bin/ps` (else `/usr/bin/ps`), never through `PATH`,
-and before it reads its arguments it re-runs itself under `python3 -I`, which ignores `PYTHONPATH`,
-the other `PYTHON` variables, a `sitecustomize` module and the user's site directory. A caller that
-unsets both variables (`env -u OPENCODE_JUNIOR_LAUNCHED -u OPENCODE_SESSION_ID`) is still refused. A
-table that cannot be read, that does not list the calling process, that lists a pid twice, or whose
+at the detached `start`), the run count, the status, the launcher's pid, the times, the exit and
+the summary text. Beside it, the launcher holds an exclusive `flock` on `<session>.lock` for its
+whole life, as FreeBSD's `pidfile(3)` does, and writes its own output to `<session>.launcher`. A
+lock that can be taken means the launcher is gone, whatever became of its pid. `start --detach`
+needs `--pull-request <owner>/<repo>#<N>` or `--repository <owner>/<repo>`. `continue --detach`
+needs a session that a detached `start` made and whose launcher is gone; a `--model` it is
+given is recorded, and without one it keeps the session's model. A session the launcher started
+cannot start another, nor run or detach one: `start`, `continue`, `drain` and `--detach` are
+refused in any process that belongs to it, because the child would die with the tool call that
+ran it, and a detached launcher with that call's process namespace; launch the child from the
+session that started this one. Any one of three signals refuses. `OPENCODE_JUNIOR_LAUNCHED=1`,
+which the launcher writes into opencode's environment and its shells inherit, is the fast path.
+`OPENCODE_SESSION_ID` naming a handle with a launch row in the agent ledger is the second; a
+top-level session the harness started has no row. Both are the caller's environment, which the
+caller can edit, so the rule is the third, process ancestry: the launcher reads the process
+table (`ps -A -ww -o pid= -o ppid= -o args=`) and walks the parent chain from its own process,
+and an ancestor whose arguments are `opencode_junior` (as the first word, or after a `python`
+interpreter and its options) then `start`, `continue` or `drain` is a launcher. The launcher
+reads the table with `/bin/ps` (else `/usr/bin/ps`), never through `PATH`, and before it reads
+its arguments it re-runs itself under `python3 -I`, which ignores `PYTHONPATH`, the other `PYTHON`
+variables, a `sitecustomize` module and the user's site directory. A caller that unsets both
+variables (`env -u OPENCODE_JUNIOR_LAUNCHED -u OPENCODE_SESSION_ID`) is still refused. A table
+that cannot be read, that does not list the calling process, that lists a pid twice, or whose
 parent for the calling process is not the one the system gives, refuses too. Ancestry is not
 consulted when `OPENCODE_BIN` is exactly the real path (symbolic links resolved) of this checkout's
 `script/fixtures/opencode_junior/fake_opencode`, the self-test's stand-in, which runs no model, so
@@ -208,12 +208,11 @@ of the junior's last message is `Outcome: done` and opencode exited 0, `stopped`
 `Outcome: stopped`, and `failed` otherwise. A seat's is
 `repo-owner <session> <outcome> <owner>/<repo>`, and its outcome is `succeeded` when opencode
 exited 0 and `failed` otherwise. A state that reads running while its lock is free counts as
-`failed`, with `exit launcher gone`. After the first line the brief
-gives the pull request's URL, the worktree, the branch, the junior's session, owner, model, run and
-exit, the commits `<base>..<head>`, the launcher's summary lines, the junior's last message, and one
-line saying what the senior it wakes does. At the timeout it prints
-`junior <session> running <owner>/<repo>#<N>`, or
-`repo-owner <session> running <owner>/<repo>` for a seat, and exits 2. `wait` changes nothing.
+`failed`, with `exit launcher gone`. After the first line the brief gives the pull request's URL,
+the worktree, the branch, the junior's session, owner, model, run and exit, the commits
+`<base>..<head>`, the launcher's summary lines, the junior's last message, and one line saying what
+the senior it wakes does. At the timeout it prints `junior <session> running <owner>/<repo>#<N>`,
+or `repo-owner <session> running <owner>/<repo>` for a seat, and exits 2. `wait` changes nothing.
 
 `agent` writes `opencode/agents/<role>.md` for every role in `ROLES`: the source's
 `description`, opencode's frontmatter (mode, model, an ordered permissions list whose first rule
@@ -3190,15 +3189,16 @@ def selftest_orchestrator(expect):
             expect('orchestrator bad minutes_per_rank refused', bad_minutes,
                    [True, True, True, True, True])
 
-            def drain_all(name, entries, order):
+            def drain_all(name, entries, order, minutes_per_rank=60):
                 state_path = use(name, slots=10, per_owner=10)
                 orchestrator.save_state(state_path, {
                     'rows': [], 'queue': entries, 'last_prune': None})
                 started = []
                 for _ in range(len(entries) + 1):
-                    result = orchestrator.drain(pol(slots=10, per_owner=10, order=order),
-                                                state_path, lambda: 'ses_made',
-                                                measure=lambda p: 1000.0)
+                    result = orchestrator.drain(
+                        pol(slots=10, per_owner=10, order=order,
+                            minutes_per_rank=minutes_per_rank),
+                        state_path, lambda: 'ses_made', measure=lambda p: 1000.0)
                     if result.get('empty'):
                         break
                     started.append(result['request']['args']['session'])
@@ -3234,6 +3234,12 @@ def selftest_orchestrator(expect):
                        queued('repo-owner:o/b', 'ses_new', 0, '2026-01-01T02:59:59Z')],
                        'earliest-deadline-first'),
                    ['ses_new', 'ses_old'])
+            expect('orchestrator deadline order reads minutes_per_rank',
+                   drain_all('minutes-drain', [
+                       queued('repo-owner:o/a', 'ses_old', 3, '2026-01-01T00:00:00Z'),
+                       queued('repo-owner:o/b', 'ses_new', 0, '2026-01-01T02:00:00Z')],
+                       'earliest-deadline-first', minutes_per_rank=30),
+                   ['ses_old', 'ses_new'])
             expect('orchestrator deadline tie starts the oldest request',
                    drain_all('deadline-tie', [
                        queued('repo-owner:o/a', 'ses_late', 0, '2026-01-01T01:00:00Z'),
@@ -3302,7 +3308,8 @@ def selftest_orchestrator(expect):
             now = '2026-06-01T00:00:00Z'
 
             def admit_behind(name, order, queue_rank, request_rank,
-                             queued_owner='repo-owner:o/q', rows=None, requested=None):
+                             queued_owner='repo-owner:o/q', rows=None, requested=None,
+                             minutes_per_rank=60):
                 """Admit a ranked start behind a queued one: (decision, the queue's owners)."""
                 state_path = use(name, slots=10, per_owner=1)
                 orchestrator.save_state(state_path, {
@@ -3311,7 +3318,8 @@ def selftest_orchestrator(expect):
                                      now if requested is None else requested)],
                     'last_prune': None})
                 decision = orchestrator.admit(
-                    pol(slots=10, per_owner=1, order=order), state_path,
+                    pol(slots=10, per_owner=1, order=order,
+                        minutes_per_rank=minutes_per_rank), state_path,
                     request('ses_new', repository='o/n', rank=request_rank), 'ses_new',
                     'repo-owner:o/n', 'o/n', os.getpid(), measure=lambda p: 1000.0)
                 state = orchestrator.load_state(state_path)
@@ -3342,6 +3350,13 @@ def selftest_orchestrator(expect):
                                     requested='2026-01-01T00:00:00Z'),
                        ({'admitted': False, 'position': 2,
                          'reason': 'queued behind deadline 2026-01-01T03:00:00Z'},
+                        ['repo-owner:o/q', 'repo-owner:o/n']))
+                expect('orchestrator deadline admit reads minutes_per_rank',
+                       admit_behind('deadline-minutes', 'earliest-deadline-first', 3, 0,
+                                    requested='2026-05-31T22:00:00Z',
+                                    minutes_per_rank=30),
+                       ({'admitted': False, 'position': 2,
+                         'reason': 'queued behind deadline 2026-05-31T23:30:00Z'},
                         ['repo-owner:o/q', 'repo-owner:o/n']))
                 expect('orchestrator oldest order admits ahead of the queue',
                        admit_behind('oldest-ahead', 'oldest-waiting-first', 0, 3),
