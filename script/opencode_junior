@@ -2933,9 +2933,10 @@ def selftest_orchestrator(expect):
                 'last_prune': None})
             result = orchestrator.drain(risk(slots=10, per_owner=1), capped_path,
                                         lambda: 'ses_made', measure=lambda p: 1000.0)
+            started = result.get('request') or {}
             state = orchestrator.load_state(capped_path)
             expect('orchestrator risk order skips a capped owner',
-                   (result['request']['args']['session'],
+                   ((started.get('args') or {}).get('session'),
                     [entry['args']['session'] for entry in state['queue']]),
                    ('ses_Y', ['ses_X']))
 
