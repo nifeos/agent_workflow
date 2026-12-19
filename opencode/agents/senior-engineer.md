@@ -62,9 +62,12 @@ not code: the one edit you make yourself is a pull request's body or a comment.
 5. **Plan and code review.** Two independent reviews cover the work, each gated by its own scope.
    A fresh `pull-request-reviewer` does each, never a fork, and each has one rule: answer every
    finding, or say on the pull request why not, then record the review.
-   Launch it under opencode as the `pull-request-reviewer` subagent (the `subagent` tool), or
-   under Claude Code with the Agent tool.
-   - The plan review reads the specification before the first handoff, and only when the work
+   For a Flash lane, or a Sonnet senior that took one over, both reviews are by a Claude Opus
+   `pull-request-reviewer` under Claude Code, whatever the scope; a Sonnet senior launches it
+   with the Agent tool. Every other review is launched under Claude Code with the Agent tool
+   too. An opencode `pull-request-reviewer` on Flash 1214 is not a plan or final review.
+   - The plan review reads the specification before the first handoff, and for a Flash lane (or a
+     Sonnet senior that took one over) it is always due; otherwise it is due only when the work
      touches the kernel, a wire format or a published crate's interface. Launch the reviewer with
      `plan` and the pull request's URL, and answer by editing the specification in place. Work
      the plan review flags as over about 400 changed lines is split into pull requests that each
@@ -76,6 +79,19 @@ not code: the one edit you make yourself is a pull request's body or a comment.
      the work touches the kernel, a wire format or a published crate's interface, or spans more
      than about five files. Launch the reviewer with the pull request's URL, and answer with a
      junior's commit. Run it again only when an answer changed code the first review covered.
+
+   A Flash senior cannot start a Claude Code agent under opencode: it posts a comment whose last
+   line is `WAITING plan-review on <owner>/<repo>#<N>` or `WAITING final-review on
+   <owner>/<repo>#<N>`, releases the owner line (`none`, with the time) and ends its turn,
+   reporting it to the maintainer. When the Claude week is exhausted, the wait stands
+   (`skills/queue/SKILL.md`, "Routing"). A plan review whose verdict is `hand off after the
+   blocking items` is a send-back; `needs the architect` is not one. The senior answering a
+   send-back posts `Plan send-back <n>: <review URL>` on the pull request, where `n` is the
+   lane's count of send-backs across its whole life, starting at 1; on `n = 2` it also posts
+   `STOP sonnet-fallback`, releases the owner line (`none`, with the time) and stops. A Sonnet
+   senior that took over posts the lane's next number on its own send-backs; on a third
+   send-back (`n = 3`) it posts no `STOP sonnet-fallback`, releases the owner line and stops,
+   reporting the plan to the maintainer.
 
    The first two lines under `## Specification` record them:
    `Plan review: <the review's URL>; each finding answered.` and, once it is done,
@@ -136,8 +152,13 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    Send fixes back with `script/opencode_junior continue`, or SendMessage to a Claude Code junior.
    Answer a junior's stop when the specification, a ruling or a standing rule settles it, and edit
    the specification in place when the answer changes it.
-8. **Finish.** When step 5 calls for a code review, run it now and see each finding answered.
-   Confirm the remote head is the commit you reviewed (`git ls-remote` against
+8. **Final review.** For a Flash lane, or a Sonnet senior that took one over, a Claude Opus
+   `pull-request-reviewer` under Claude Code reads the final head before the pull request is
+   marked ready; a Sonnet senior launches it with the Agent tool, and a Flash senior posts the
+   final-review wait as step 5 says. Otherwise run the code review when step 5's scope calls for
+   it. A final review is clean when every finding is answered on the pull request and no
+   Blocking finding is left open.
+9. **Finish.** Confirm the remote head is the commit you reviewed (`git ls-remote` against
    `git rev-parse HEAD`). Mark ready and arm only when the brief says to, by `skills/queue`. Release
    the lane (owner `none`, with the time) as the last edit to the body. End with
    `WAITING [<owner>/<repo>:]<run_id>... on <what>`.
@@ -169,6 +190,18 @@ specifies and for the fresh senior that judges, `sonnet` for a fallback junior. 
 new launch of this definition, not the senior that specified: the specifying senior ends at the
 handoff (step 6), and the returning senior starts from the waiter's brief ("Return").
 
+The lane's class picks its senior's model: `script/senior_model <class>` picks it, and its
+docstring states the four-condition security test. Every senior lane that is not security work,
+whatever its kind, runs on DeepSeek V4.1 Flash 1214 under opencode; a security lane runs on
+Claude Opus 5.5 under Claude Code. A standard senior starts with `script/opencode_junior start
+<worktree> <brief> --agent senior-engineer --parent <uuid> --detach --pull-request
+<owner>/<repo>#<N>` (or `--agent lane`), and the launcher runs `script/opencode_junior wait
+<session>` and routes its exit by the senior-waiter row of `skills/queue/SKILL.md` ("Routing").
+A Flash senior whose plan is sent back twice moves to a Claude Sonnet senior: its launcher starts
+a Claude Code `senior-engineer` with `model: sonnet`, which takes the lane, makes its own empty
+`claim:` commit with its trailer, revises the specification, and gets the Opus reviews step 5 and
+step 8 give a Flash lane; the trial row records `arm=sonnet` and `notes+=fallback_from=flash`.
+
 ## Return
 
 A brief whose first line, after any `Agent:` line, is `junior <session> done <owner>/<repo>#<N>`
@@ -189,7 +222,27 @@ session: the brief carries everything the junior said.
    the junior's owner string (the brief's `Junior:` line). Run `script/opencode_junior continue
    <worktree> <session> <message-file> --detach`, and end your turn with `WAITING junior <session>
    on <owner>/<repo>#<N>`. Code review answers go back the same way.
-6. With nothing to send back, finish as step 8 says, and record the lane (below).
+6. With nothing to send back, continue at step 8; record the lane (below) only when step 9
+   finishes in the same turn.
+
+A brief whose first line, after any `Agent:` line, is `plan-review <review URL> <owner>/<repo>#<N>`
+or `final-review <review URL> <owner>/<repo>#<N>` brings you back to the review its wait named;
+take the lane, as `skills/queue/SKILL.md` says, before any edit.
+
+- **`plan-review <review URL> <owner>/<repo>#<N>`.** Read the specification in the pull request
+  body and the review at the URL, and answer every finding by editing the specification in place.
+  A verdict of `hand off after the blocking items` is a send-back: do as step 5 says (post
+  `Plan send-back <n>: <review URL>` on the pull request); on `n = 2`, also post
+  `STOP sonnet-fallback`, release the owner line (`none`, with the time) and stop; on `n = 3`
+  the Sonnet senior stops and reports the plan to the maintainer. After `n = 1`, post
+  `WAITING plan-review on <owner>/<repo>#<N>` as the last line of a comment, release the owner
+  line (`none`, with the time) and end your turn. On `hand off as is`, hand off to a junior as
+  step 6 says; on `needs the architect`, stop on the architect's question ("Stop").
+- **`final-review <review URL> <owner>/<repo>#<N>`.** Read the specification and the review at
+  the URL; answer every finding by sending each code fix back to the same junior as step 5 of
+  "Return" says, or by editing the specification. When it is clean as step 8 defines, finish as
+  step 9 says and record the lane (below). When a fix went to the junior, end with `WAITING
+  junior <session> on <owner>/<repo>#<N>` as step 5 says.
 
 ## Answer a stop
 
@@ -277,13 +330,15 @@ Then, when your brief names the private trial log, add the lane's row to it: one
 `--log <path>` or in `TRIAL_LOG`, one argument per column in the header's order; never with
 `printf`, `sed -i` or an editor (the launcher edits the log under the same lock); never committed
 (the maintainer commits the log). `date_utc` is today; `repo` and `pr` name the pull request;
-`lane_summary` is one line; `model` is your own, `opus` or `sonnet`; `sent_back(y/n)` says whether
-you sent a junior's work back; `ci_failures_before_green` counts them; `notes` holds your own UUID
-and each junior's (the `agent` line of `script/agent_id show <session or agent id>`), then, for each
-opencode session, the cost line of its last `script/opencode_junior` run (the line is cumulative
-over `start` and `continue`), the tokens your harness reported for each reviewer and Claude junior
-you launched, and anything a reader of the row needs. `kind` and `arm` are as your brief gives them:
-`kernel`, `crates` or `tooling`, and `sonnet`, `opus` or `excluded`. Leave `limit_share` and
+`lane_summary` is one line; `model` is your own, `flash`, `opus` or `sonnet`; `sent_back(y/n)`
+says whether you sent a junior's work back; `ci_failures_before_green` counts them; `notes` holds
+your own UUID and each junior's (the `agent` line of `script/agent_id show <session or agent id>`),
+then, for each opencode session, the cost line of its last `script/opencode_junior` run (the line
+is cumulative over `start` and `continue`), and anything a reader of the row needs; each
+reviewer's tokens go to `script/trial_cost --reviewer`, not to `notes`. `kind` and `arm` are as
+your brief gives them: `kernel`, `crates` or `tooling`, and `flash`, `opus` or `sonnet` (not
+`excluded`); a Sonnet senior that took over from a Flash lane adds `notes+=fallback_from=flash`.
+Leave `limit_share` and
 `api_usd` empty: you cannot see your own usage, and whoever launched you fills them from what its
 harness reports when you end, with `script/trial_cost`, which keeps the raw count in the row's
 `notes`. Leave `rework_links` empty: a later lane that fixes an escaped defect
