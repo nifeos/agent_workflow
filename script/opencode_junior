@@ -195,7 +195,9 @@ Every run holds that lock, detached or not: a foreground `start` or `continue` t
 taken means no run of that session is alive, however it was started.
 
 `wait <session>` waits, reading the state file and testing the lock, until the detached junior ends
-or `--timeout` seconds pass (default 86400; `0` reads once). When the junior has ended, it prints
+or `--timeout` seconds pass (default 86400; `0` reads once). It accepts a session id of `ses_` and
+26 letters or digits, mixing case as opencode's own ids do; any other id is refused with
+`opencode_junior: bad session '<session>'`. When the junior has ended, it prints
 the return brief and exits 0. The brief's first line is
 `junior <session> <outcome> <owner>/<repo>#<N>`. A junior's outcome is `done` when the first line
 of the junior's last message is `Outcome: done` and opencode exited 0, `stopped` when it is
@@ -1969,7 +1971,7 @@ def return_brief(state, head):
 
 
 def run_wait(args):
-    if not re.fullmatch(SESSION_FORM, args.session):
+    if not re.fullmatch(ANY_SESSION_FORM, args.session):
         raise Failure(f'bad session {args.session!r}')
     path = session_path(args.session, '.json')
     deadline = time.monotonic() + args.timeout
@@ -2497,6 +2499,19 @@ def selftest_detach(expect):
                 r = run('wait', 'ses_' + '0' * 26)
                 expect('detach 12', (r.returncode, r.stderr.startswith(
                     'opencode_junior: no detached session')), (1, True))
+
+                mixed = 'ses_4f3a2b1c0d9eAbCdEfGhIjKlMn'
+                r = run('wait', mixed, '--timeout', '0')
+                expect('detach 12a a mixed-case session id reaches the state-file check',
+                       (r.returncode, r.stderr.startswith(
+                           f'opencode_junior: no detached session {mixed}\n')), (1, True))
+                for label, bad in (
+                        ('detach 12b a malformed character is refused as bad session',
+                         'ses_' + '0' * 25 + '-'),
+                        ('detach 12c a wrong-length id is refused as bad session', 'ses_bad')):
+                    r = run('wait', bad, '--timeout', '0')
+                    expect(label, (r.returncode, r.stderr.startswith(
+                        f'opencode_junior: bad session {bad!r}\n')), (1, True))
 
                 r = run('start', tmp, brief, '--detach', '--pull-request', 'o/r#4',
                         '--session', 'ses_bad')
