@@ -287,9 +287,10 @@ owner line, running checks and the merge queue, over a far shorter idle time.
      is 1, re-run it (`gh run rerun <databaseId>`) so that the arm workflow judges the head again,
      and when there is no run or it was already re-run, report it to the maintainer.
 7. Run `script/merge_records sweep` from a checkout of nifeos/agent_workflow. Each line is an open
-   issue whose body names a pull request that merged: close it when its named work landed, or
-   comment why it stays open (a hardware run, a later release, a condition the pull request did
-   not meet).
+   issue whose body names a pull request that merged after the issue was last updated: close it
+   when its named work landed, or comment why it stays open (a hardware run, a later release, a
+   condition the pull request did not meet). Closing the issue, commenting or any edit moves its
+   update time past the merge, so the row leaves the next sweep.
 8. Open `weekly-failure` issues in both organizations each need a lane. Which crate repositories
    are behind the newest crate-workflows tag is read from the open `pin-drift` issue in
    nifeos/agent_workflow, not remembered: the weekly pin drift workflow maintains it.
