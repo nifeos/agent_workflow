@@ -1,0 +1,2 @@
+agents actions=write checks=read contents=write issues=write metadata=read pull_requests=write statuses=read workflows=write
+reviewer actions=read checks=read contents=read issues=read metadata=read pull_requests=write statuses=read

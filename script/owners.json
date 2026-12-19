@@ -50,6 +50,11 @@
     "owner": "pull-request-reviewer",
     "description": "Print and read the verdict line of a dependency review."
   },
+  "installation_token": {
+    "script": "script/installation_token",
+    "owner": "repo-owner",
+    "description": "Mint a role's GitHub App installation token, narrowed to its row and one repository."
+  },
   "lane_measures": {
     "script": "script/lane_measures",
     "owner": "senior-engineer",

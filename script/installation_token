@@ -1,0 +1,832 @@
+#!/usr/bin/env python3
+"""Mint a role's GitHub App installation token, narrowed to its row and one repository.
+
+    script/installation_token token --role <role> --repository <owner>/<name> [--workflows]
+    script/installation_token identity --role <role>
+    script/installation_token apps
+    script/installation_token check-config
+    script/installation_token --selftest
+
+`token` prints one freshly minted installation token and a newline. The token carries the role's
+row from `script/role_permissions.toml` on the one repository named, minted by the App the row
+names (`app`). `--workflows` adds `workflows: write` on a row that allows it. GitHub's grant is
+checked; a token wider than asked is revoked and refused.
+
+`identity` prints the login GitHub shows for the role's App tokens, `<slug>[bot]`, and mints no
+token.
+
+`apps` prints, for each App, the permissions its rows require, in the form
+`<app> <permission>=<level> ...` with permissions sorted. This is the list the architect gives
+each App. No network.
+
+`check-config` loads the configuration and checks each App's key file, printing `ok <app>` or the
+problem. No network.
+
+The configuration is the file named by `INSTALLATION_TOKEN_CONFIG`, else
+`$XDG_CONFIG_HOME/agent_workflow/installation_token.toml` (`XDG_CONFIG_HOME` defaults to
+`~/.config`); `script/installation_token.example.toml` shows the shape. The API address is fixed
+at `https://api.github.com`.
+
+EXITS. 0 on success; 1 when GitHub refuses or grants more than asked; 2 on a usage or
+configuration fault; 3 when `--selftest` finds a failure. Errors go to stderr as one line,
+`installation_token: <message>`.
+
+`--selftest` runs every check against a local stub of the GitHub API on 127.0.0.1, in a temporary
+directory that holds its configuration and keys.
+
+BUGS. Until part 3's sandbox the broker is a guard against accident, not a boundary: a session
+running as the same user can read the key file and mint any row. Every `token` call mints a fresh
+token; #194 adds the cache. GitHub Enterprise Server is not supported, because the API address is
+fixed. The caller chooses the configuration file, and so which key is used; proxies are ignored
+and redirects refused, but the TLS trust store still follows the environment, so a caller who
+controls the environment and the network can intercept the JWT. The names are provisional
+(nifeos/record:design/naming.md).
+"""
+
+import base64
+import contextlib
+import dataclasses
+import datetime
+import http.server
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import urllib.parse
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import installation_tokens
+import role_permissions
+from installation_tokens import ConfigError, MintError, Token
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _config(api):
+    """The configuration with the in-process API address, when the selftest gives one."""
+    if api is None:
+        return None
+    return dataclasses.replace(installation_tokens.load_config(), api=api)
+
+
+def _parse(args, valued, switches):
+    """`--name value` pairs and `--switch` flags; an unknown argument is a usage fault."""
+    values = {}
+    rest = list(args)
+    while rest:
+        flag = rest.pop(0)
+        if flag in switches:
+            values[flag[2:]] = True
+        elif flag in valued:
+            if not rest:
+                raise ConfigError(f"{flag} needs a value")
+            values[flag[2:]] = rest.pop(0)
+        else:
+            raise ConfigError(f"unexpected argument {flag!r}")
+    return values
+
+
+def _check_config():
+    """Print `ok <app>` or the problem for every present App; 2 when any key fails."""
+    config = installation_tokens.load_config()
+    failed = False
+    for app in sorted(config.apps):
+        try:
+            installation_tokens.check_key_file(config.apps[app].key_file)
+        except ConfigError as error:
+            print(f"{app}: {error}")
+            failed = True
+        else:
+            print(f"ok {app}")
+    return 2 if failed else 0
+
+
+def _run(argv, api):
+    if not argv:
+        raise ConfigError("usage: installation_token token|identity|apps|check-config|"
+                          "--selftest")
+    command, rest = argv[0], argv[1:]
+    if command == "--selftest":
+        if rest:
+            raise ConfigError("--selftest takes no arguments")
+        return _Selftest().run()
+    if command == "apps":
+        if rest:
+            raise ConfigError("apps takes no arguments")
+        required = installation_tokens.required_app_permissions(role_permissions.load())
+        for app in sorted(required):
+            permissions = required[app]
+            print(app + " " + " ".join(f"{key}={permissions[key]}"
+                                       for key in sorted(permissions)))
+        return 0
+    if command == "check-config":
+        if rest:
+            raise ConfigError("check-config takes no arguments")
+        return _check_config()
+    if command == "token":
+        flags = _parse(rest, ("--role", "--repository"), ("--workflows",))
+        if "role" not in flags or "repository" not in flags:
+            raise ConfigError("token needs --role and --repository")
+        token = installation_tokens.mint(flags["role"], flags["repository"],
+                                         workflows=flags.get("workflows", False),
+                                         config=_config(api))
+        print(token.value)
+        return 0
+    if command == "identity":
+        flags = _parse(rest, ("--role",), ())
+        if "role" not in flags:
+            raise ConfigError("identity needs --role")
+        print(installation_tokens.identity(flags["role"], config=_config(api)))
+        return 0
+    raise ConfigError(f"unknown subcommand {command!r}")
+
+
+def main(argv, *, api=None):
+    """Run one subcommand; return its exit code. `api` is the selftest's in-process stub."""
+    try:
+        return _run(argv, api)
+    except ConfigError as error:
+        print(f"installation_token: {error}", file=sys.stderr)
+        return 2
+    except MintError as error:
+        print(f"installation_token: {error}", file=sys.stderr)
+        return 1
+    except ValueError as error:
+        print(f"installation_token: the role table is not clean: "
+              f"{str(error).replace(chr(10), '; ')}", file=sys.stderr)
+        return 2
+
+
+def _b64(text):
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def _encode_part(part):
+    text = json.dumps(part, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(text).rstrip(b"=").decode()
+
+
+def _inside_git_work_tree(path):
+    """Whether any directory from `path` up to `/` holds a `.git` entry."""
+    directory = os.path.abspath(path)
+    while True:
+        if os.path.exists(os.path.join(directory, ".git")):
+            return True
+        parent = os.path.dirname(directory)
+        if parent == directory:
+            return False
+        directory = parent
+
+
+class _Recorder:
+    """The second stub: records every request it receives and answers 200 with an id."""
+
+    def __init__(self):
+        recorder = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                return
+
+            def _handle(self):
+                length = int(self.headers.get("Content-Length", 0) or 0)
+                if length:
+                    self.rfile.read(length)
+                recorder.requests.append(
+                    (self.command, urllib.parse.urlsplit(self.path).path))
+                body = json.dumps({"id": 7}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(body)
+                self.close_connection = True
+
+            do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _handle
+
+        self.requests = []
+        self.server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class _Stub:
+    """The GitHub API stand-in: verifies every JWT and answers the routes the checks need."""
+
+    def __init__(self, base, public_keys, recorder):
+        stub = self
+        self.base = base
+        self.public_keys = public_keys
+        self.recorder = recorder
+        self.requests = []
+        self.bodies = []
+        self.deleted = []
+        self.minted = []
+        self.minted_all = []
+        self.issuers = []
+        self.jwts = set()
+        self.switch = None
+        self.repository = None
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                return
+
+            def _bearer(self):
+                header = self.headers.get("Authorization", "")
+                return header[7:] if header.startswith("Bearer ") else ""
+
+            def _send(self, status, payload):
+                body = b"" if payload is None else json.dumps(payload).encode()
+                self.send_response(status)
+                if payload is not None:
+                    self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                if body:
+                    self.wfile.write(body)
+                self.close_connection = True
+
+            def _redirect(self, status, suffix):
+                self.send_response(status)
+                self.send_header("Location", stub.recorder.url + suffix)
+                self.send_header("Content-Length", "0")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.close_connection = True
+
+            def _route(self):
+                length = int(self.headers.get("Content-Length", 0) or 0)
+                raw = self.rfile.read(length) if length else b""
+                path = urllib.parse.urlsplit(self.path).path
+                method = self.command
+                stub.requests.append((method, path))
+                if method == "DELETE" and path == "/installation/token":
+                    stub.deleted.append(self._bearer())
+                    self._send(204, None)
+                    return
+                claims, problem = stub.claims(self._bearer())
+                if problem:
+                    self._send(401, {"message": "Bad credentials"})
+                    return
+                parts = path.split("/")
+                if (method == "GET" and len(parts) >= 5 and parts[1] == "repos"
+                        and path.endswith("/installation")):
+                    owner, name = parts[2], parts[3]
+                    stub.repository = f"{owner}/{name}"
+                    if name == "missing":
+                        self._send(404, {"message": "Not Found"})
+                    elif name == "moved301":
+                        self._redirect(301, "/moved")
+                    elif name == "moved307":
+                        self._redirect(307, "/moved")
+                    else:
+                        self._send(200, {"id": 7 if claims["iss"] == "101" else 8})
+                    return
+                if (method == "POST" and path.startswith("/app/installations/")
+                        and path.endswith("/access_tokens")):
+                    stub.issuers.append(claims["iss"])
+                    try:
+                        body = json.loads(raw or b"{}")
+                    except json.JSONDecodeError:
+                        body = {}
+                    stub.bodies.append(body)
+                    if stub.switch == "301":
+                        self._redirect(301, "/mint")
+                    elif stub.switch == "422":
+                        self._send(422, {"message": "The permissions requested are not "
+                                                   "granted to this installation."})
+                    else:
+                        self._send(201, stub.mint_response(body))
+                    return
+                if method == "GET" and path == "/app":
+                    stub.issuers.append(claims["iss"])
+                    if stub.switch == "301":
+                        self._redirect(301, "/app")
+                    else:
+                        slug = "test-agents" if claims["iss"] == "101" else "test-reviewer"
+                        self._send(200, {"slug": slug})
+                    return
+                self._send(404, {"message": "Not Found"})
+
+            do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _route
+
+        self.server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def count(self):
+        return len(self.requests)
+
+    def claims(self, bearer):
+        """The JWT's claims after a check of its signature, or (None, why it failed)."""
+        parts = bearer.split(".")
+        if len(parts) != 3:
+            return None, "not a JWT"
+        self.jwts.add(bearer)
+        try:
+            header = json.loads(_b64(parts[0]))
+            claims = json.loads(_b64(parts[1]))
+            signature = _b64(parts[2])
+        except (ValueError, UnicodeDecodeError):
+            return None, "unreadable"
+        if not isinstance(header, dict) or header.get("alg") != "RS256":
+            return None, "not RS256"
+        issuer = claims.get("iss") if isinstance(claims, dict) else None
+        key = self.public_keys.get(issuer)
+        if key is None:
+            return None, "unknown issuer"
+        if not self.verify(f"{parts[0]}.{parts[1]}".encode(), signature, key):
+            return None, "bad signature"
+        return claims, None
+
+    def verify(self, signing_input, signature, public_key):
+        """Whether openssl verifies `signature` over `signing_input` with `public_key`."""
+        handle, path = tempfile.mkstemp(dir=self.base)
+        try:
+            with os.fdopen(handle, "wb") as file:
+                file.write(signature)
+            result = subprocess.run(
+                ["openssl", "dgst", "-sha256", "-verify", public_key, "-signature", path],
+                input=signing_input, capture_output=True)
+            return result.returncode == 0
+        finally:
+            os.unlink(path)
+
+    def mint_response(self, body):
+        """The mint answer: the default grant, or the difference the switch asks for."""
+        permissions = dict(body.get("permissions") or {})
+        if self.switch == "administration":
+            permissions["administration"] = "write"
+        if self.switch != "omit-metadata":
+            permissions["metadata"] = "read"
+        repository = self.repository or "nifeos/example"
+        moment = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
+        expires_at = moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+        if self.switch == "expires-soon":
+            expires_at = "soon"
+        elif self.switch == "expires-int":
+            expires_at = 0
+        elif self.switch == "expires-no-offset":
+            expires_at = (datetime.datetime.now() + datetime.timedelta(hours=1)).strftime(
+                "%Y-%m-%dT%H:%M:%S")
+        payload = {}
+        if self.switch != "omit-token":
+            value = f"ghs_test_token_{len(self.minted_all) + 1}"
+            self.minted.append(value)
+            self.minted_all.append(value)
+            payload["token"] = value
+        payload["expires_at"] = expires_at
+        if self.switch != "omit-permissions":
+            payload["permissions"] = permissions
+        if self.switch == "two-repositories":
+            payload["repositories"] = [{"full_name": repository},
+                                       {"full_name": "other/other"}]
+        elif self.switch == "other-repository":
+            payload["repositories"] = [{"full_name": "other/other"}]
+        else:
+            payload["repositories"] = [{"full_name": repository}]
+        return payload
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class _Selftest:
+    """Every check, against the stub, in a temporary directory with its own keys."""
+
+    def __init__(self):
+        self.base = None
+        self.failures = 0
+        self.outcomes = []
+        self.stub = None
+        self.recorder = None
+        self.keys = {}
+
+    def run(self):
+        if shutil.which("openssl") is None:
+            print("FAIL openssl: not found")
+            return 3
+        self.base = tempfile.mkdtemp(prefix="installation-token-selftest-")
+        if _inside_git_work_tree(self.base):
+            print("FAIL setup: temporary directory is inside a git work tree")
+            return 3
+        saved = {key: os.environ.get(key) for key in
+                 ("INSTALLATION_TOKEN_CONFIG", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "HOME")}
+        try:
+            try:
+                self.prepare()
+            except Exception as error:  # noqa: BLE001 - a selftest reports any failure
+                print(f"FAIL setup: {type(error).__name__}: {error}")
+                return 3
+            for name, function in (
+                    ("jwt", self.check_jwt),
+                    ("request", self.check_request),
+                    ("workflows", self.check_workflows),
+                    ("refusals", self.check_refusals),
+                    ("app choice", self.check_app_choice),
+                    ("wider grant", self.check_wider_grant),
+                    ("github refuses", self.check_github_refuses),
+                    ("key files", self.check_key_files),
+                    ("apps", self.check_apps),
+                    ("identity", self.check_identity),
+                    ("no secret", self.check_no_secret)):
+                self.check(name, function)
+        finally:
+            self.finish(saved)
+        return 3 if self.failures else 0
+
+    def check(self, name, function):
+        try:
+            detail = function()
+        except Exception as error:  # noqa: BLE001 - a selftest reports any failure
+            print(f"FAIL {name}: {type(error).__name__}: {error}")
+            self.failures += 1
+            return
+        if detail:
+            print(f"FAIL {name}: {detail}")
+            self.failures += 1
+        else:
+            print(f"ok {name}")
+
+    def prepare(self):
+        for name in ("xdg-config", "xdg-cache", "home", "keys"):
+            os.makedirs(os.path.join(self.base, name))
+        os.environ["XDG_CONFIG_HOME"] = os.path.join(self.base, "xdg-config")
+        os.environ["XDG_CACHE_HOME"] = os.path.join(self.base, "xdg-cache")
+        os.environ["HOME"] = os.path.join(self.base, "home")
+        self.keys["agents"] = self.generate_key("agents")
+        self.keys["reviewer"] = self.generate_key("reviewer")
+        config = self.write_config("installation_token.toml", self.base_config())
+        os.environ["INSTALLATION_TOKEN_CONFIG"] = config
+        self.recorder = _Recorder()
+        self.stub = _Stub(self.base,
+                          {"101": self.keys["agents"][1], "202": self.keys["reviewer"][1]},
+                          self.recorder)
+
+    def generate_key(self, name):
+        private = os.path.join(self.base, "keys", name + ".pem")
+        public = os.path.join(self.base, "keys", name + ".pub")
+        handle = os.open(private, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(handle, "wb") as file:
+            result = subprocess.run(
+                ["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt",
+                 "rsa_keygen_bits:2048"], stdout=file, stderr=subprocess.DEVNULL)
+        if result.returncode != 0:
+            raise RuntimeError("openssl could not generate a key")
+        result = subprocess.run(
+            ["openssl", "pkey", "-pubout", "-in", private, "-out", public],
+            capture_output=True)
+        if result.returncode != 0:
+            raise RuntimeError("openssl could not write a public key")
+        return private, public
+
+    def write_config(self, name, text):
+        path = os.path.join(self.base, name)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        return path
+
+    def base_config(self, agents_key=None, reviewer=True):
+        text = ("[apps.agents]\n"
+                "app_id = 101\n"
+                f'key_file = "{agents_key or self.keys["agents"][0]}"\n')
+        if reviewer:
+            text += ("\n[apps.reviewer]\n"
+                     "app_id = 202\n"
+                     f'key_file = "{self.keys["reviewer"][0]}"\n')
+        return text
+
+    def run_main(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(argv, api=self.stub.url)
+        text_out, text_err = out.getvalue(), err.getvalue()
+        self.outcomes.append((argv, text_out, text_err))
+        return code, text_out, text_err
+
+    def finish(self, saved):
+        if self.stub is not None:
+            self.stub.close()
+        if self.recorder is not None:
+            self.recorder.close()
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        if self.base:
+            shutil.rmtree(self.base, ignore_errors=True)
+
+    def check_jwt(self):
+        now = 1700000000
+        private, public = self.keys["agents"]
+        jwt = installation_tokens.app_jwt(101, private, now)
+        self.stub.jwts.add(jwt)
+        parts = jwt.split(".")
+        if len(parts) != 3:
+            return f"the JWT has {len(parts)} parts"
+        header = json.loads(_b64(parts[0]))
+        claims = json.loads(_b64(parts[1]))
+        if header != {"alg": "RS256", "typ": "JWT"}:
+            return f"the header is {header!r}"
+        if claims != {"iat": now - 60, "exp": now + 540, "iss": "101"}:
+            return f"the claims are {claims!r}"
+        if not self.stub.verify(f"{parts[0]}.{parts[1]}".encode(), _b64(parts[2]), public):
+            return "the signature does not verify"
+        changed = _encode_part({**claims, "iss": "999"})
+        if self.stub.verify(f"{parts[0]}.{changed}".encode(), _b64(parts[2]), public):
+            return "a changed payload verifies"
+        return None
+
+    def check_request(self):
+        self.stub.requests.clear()
+        code, out, err = self.run_main(
+            ["token", "--role", "lane", "--repository", "nifeos/example"])
+        if code != 0:
+            return f"exits {code}: {err.strip()}"
+        if self.stub.requests != [("GET", "/repos/nifeos/example/installation"),
+                                   ("POST", "/app/installations/7/access_tokens")]:
+            return f"the stub saw {self.stub.requests!r}"
+        expected = dict(role_permissions.load()["lane"].permissions)
+        if not self.stub.bodies or self.stub.bodies[-1] != {"repositories": ["example"],
+                                                            "permissions": expected}:
+            return f"the mint body is {self.stub.bodies[-1:]!r}"
+        if not self.stub.minted or out != self.stub.minted[-1] + "\n":
+            return f"stdout is {out!r}, the stub minted {self.stub.minted[-1:]!r}"
+        return None
+
+    def check_workflows(self):
+        self.stub.requests.clear()
+        code, out, err = self.run_main(
+            ["token", "--role", "lane", "--repository", "nifeos/example", "--workflows"])
+        if code != 0:
+            return f"--workflows on the lane exits {code}: {err.strip()}"
+        expected = dict(role_permissions.load()["lane"].permissions)
+        expected["workflows"] = "write"
+        if not self.stub.bodies or self.stub.bodies[-1].get("permissions") != expected:
+            return f"the mint body is {self.stub.bodies[-1:]!r}"
+        before = self.stub.count()
+        code, out, err = self.run_main(
+            ["token", "--role", "shepherd", "--repository", "nifeos/example", "--workflows"])
+        if code != 2:
+            return f"--workflows on the shepherd exits {code}, want 2"
+        if self.stub.count() != before:
+            return "the shepherd with --workflows sent a request"
+        return None
+
+    def check_refusals(self):
+        cases = [
+            ("a tokenless role",
+             ["token", "--role", "stranger", "--repository", "nifeos/example"]),
+            ("an unknown role", ["token", "--role", "ghost", "--repository", "nifeos/example"]),
+        ]
+        for repository in ("nifeos", "a/b/c", "../x", "nifeos/..", "nifeos/.", "-x/y"):
+            cases.append((f"the repository {repository}",
+                          ["token", "--role", "lane", "--repository", repository]))
+        for label, argv in cases:
+            before = self.stub.count()
+            code, out, err = self.run_main(argv)
+            if code != 2:
+                return f"{label}: exits {code}, want 2: {err.strip()}"
+            if self.stub.count() != before:
+                return f"{label}: sent a request before refusing"
+        return None
+
+    def check_app_choice(self):
+        self.stub.issuers.clear()
+        code, out, err = self.run_main(
+            ["token", "--role", "pull-request-reviewer", "--repository", "nifeos/example"])
+        if code != 0:
+            return f"the reviewer exits {code}: {err.strip()}"
+        if not self.stub.issuers or self.stub.issuers[-1] != "202":
+            return f"the reviewer signs with {self.stub.issuers[-1:]!r}"
+        code, out, err = self.run_main(
+            ["token", "--role", "lane", "--repository", "nifeos/example"])
+        if code != 0:
+            return f"the lane exits {code}: {err.strip()}"
+        if not self.stub.issuers or self.stub.issuers[-1] != "101":
+            return f"the lane signs with {self.stub.issuers[-1:]!r}"
+        return None
+
+    def check_wider_grant(self):
+        cases = [
+            ("administration", "permissions"),
+            ("two-repositories", "repositories"),
+            ("other-repository", "repositories"),
+            ("expires-soon", "expires_at"),
+            ("expires-int", "expires_at"),
+            ("expires-no-offset", "expires_at"),
+            ("omit-permissions", "permissions"),
+            ("omit-token", "token"),
+        ]
+        for switch, word in cases:
+            self.stub.switch = switch
+            self.stub.deleted.clear()
+            self.stub.minted.clear()
+            code, out, err = self.run_main(
+                ["token", "--role", "lane", "--repository", "nifeos/example"])
+            self.stub.switch = None
+            if code != 1:
+                return f"{switch}: exits {code}, want 1: {err.strip()}"
+            if out:
+                return f"{switch}: stdout is {out!r}"
+            if word not in err:
+                return f"{switch}: stderr does not name {word}: {err.strip()}"
+            if switch == "omit-token":
+                if self.stub.deleted:
+                    return f"{switch}: revoked a token it never got"
+                if "no token to revoke" not in err:
+                    return f"{switch}: stderr does not say there was no token: {err.strip()}"
+            elif self.stub.deleted != self.stub.minted:
+                return (f"{switch}: deleted {self.stub.deleted!r}, "
+                        f"minted {self.stub.minted!r}")
+        return None
+
+    def check_github_refuses(self):
+        self.stub.switch = "422"
+        code, out, err = self.run_main(
+            ["token", "--role", "lane", "--repository", "nifeos/example"])
+        self.stub.switch = None
+        if code != 1:
+            return f"the 422 exits {code}, want 1: {err.strip()}"
+        if "422" not in err or "The permissions requested are not granted" not in err:
+            return f"stderr does not name the 422 and its message: {err.strip()}"
+        code, out, err = self.run_main(
+            ["token", "--role", "lane", "--repository", "nifeos/missing"])
+        if code != 1 or "not installed" not in err:
+            return f"the missing repository exits {code}: {err.strip()}"
+        for name in ("moved301", "moved307"):
+            self.recorder.requests.clear()
+            code, out, err = self.run_main(
+                ["token", "--role", "lane", "--repository", f"nifeos/{name}"])
+            if code != 1 or "redirect" not in err:
+                return f"{name} exits {code}: {err.strip()}"
+            if self.recorder.requests:
+                return f"{name}: the second stub saw {self.recorder.requests!r}"
+        self.stub.switch = "301"
+        try:
+            self.recorder.requests.clear()
+            code, out, err = self.run_main(
+                ["token", "--role", "lane", "--repository", "nifeos/example"])
+            if code != 1 or "redirect" not in err:
+                return f"the mint 301 exits {code}: {err.strip()}"
+            if self.recorder.requests:
+                return "the mint 301 reached the second stub"
+            self.recorder.requests.clear()
+            code, out, err = self.run_main(["identity", "--role", "lane"])
+            if code != 1 or "redirect" not in err:
+                return f"identity with a 301 exits {code}: {err.strip()}"
+            if self.recorder.requests:
+                return "identity with a 301 reached the second stub"
+        finally:
+            self.stub.switch = None
+        self.stub.switch = "omit-metadata"
+        code, out, err = self.run_main(
+            ["token", "--role", "lane", "--repository", "nifeos/example"])
+        self.stub.switch = None
+        if code != 0:
+            return f"a grant without metadata exits {code}: {err.strip()}"
+        if not self.stub.minted or out != self.stub.minted[-1] + "\n":
+            return f"a grant without metadata printed {out!r}"
+        return None
+
+    def check_key_files(self):
+        agents_private = self.keys["agents"][0]
+        with open(agents_private, "rb") as handle:
+            key_text = handle.read()
+        loose = os.path.join(self.base, "loose.pem")
+        with open(loose, "wb") as handle:
+            handle.write(key_text)
+        os.chmod(loose, 0o644)
+        worktree = os.path.join(self.base, "worktree")
+        os.makedirs(os.path.join(worktree, ".git"))
+        inside = os.path.join(worktree, "key.pem")
+        with open(inside, "wb") as handle:
+            handle.write(key_text)
+        os.chmod(inside, 0o600)
+        link = os.path.join(self.base, "link.pem")
+        os.symlink(inside, link)
+        missing = os.path.join(self.base, "missing.pem")
+        cases = [
+            ("a key at mode 0644", self.write_config("loose.toml",
+                                                     self.base_config(agents_key=loose))),
+            ("a key inside a work tree", self.write_config("work.toml",
+                                                           self.base_config(agents_key=inside))),
+            ("a symlink to a work tree key", self.write_config("link.toml",
+                                                               self.base_config(agents_key=link))),
+            ("a missing key", self.write_config("missing.toml",
+                                                self.base_config(agents_key=missing))),
+            ("a boolean app_id", self.write_config(
+                "bool.toml",
+                "[apps.agents]\napp_id = true\n"
+                f'key_file = "{agents_private}"\n')),
+            ("a string app_id", self.write_config(
+                "string.toml",
+                "[apps.agents]\napp_id = \"1\"\n"
+                f'key_file = "{agents_private}"\n')),
+            ("an unknown App key", self.write_config(
+                "unknown.toml",
+                "[apps.agents]\napp_id = 101\n"
+                f'key_file = "{agents_private}"\ncolour = "red"\n')),
+            ("an api key", self.write_config(
+                "api.toml",
+                'api = "https://api.github.com"\n' + self.base_config())),
+            ("a missing configuration", os.path.join(self.base, "no-such.toml")),
+        ]
+        saved = os.environ["INSTALLATION_TOKEN_CONFIG"]
+        try:
+            for label, path in cases:
+                os.environ["INSTALLATION_TOKEN_CONFIG"] = path
+                before = self.stub.count()
+                for argv in (["check-config"],
+                             ["token", "--role", "lane", "--repository", "nifeos/example"],
+                             ["identity", "--role", "lane"]):
+                    code, out, err = self.run_main(argv)
+                    if code != 2:
+                        return f"{label}: {argv[0]} exits {code}, want 2: {err.strip()}"
+                    if self.stub.count() != before:
+                        return f"{label}: {argv[0]} sent a request before refusing"
+        finally:
+            os.environ["INSTALLATION_TOKEN_CONFIG"] = saved
+        path = self.write_config("no-reviewer.toml", self.base_config(reviewer=False))
+        os.environ["INSTALLATION_TOKEN_CONFIG"] = path
+        try:
+            code, out, err = self.run_main(
+                ["token", "--role", "pull-request-reviewer", "--repository", "nifeos/example"])
+        finally:
+            os.environ["INSTALLATION_TOKEN_CONFIG"] = saved
+        if code != 2 or "[apps.reviewer]" not in err:
+            return f"a configuration without the reviewer exits {code}: {err.strip()}"
+        return None
+
+    def check_apps(self):
+        expected = ("agents actions=write checks=read contents=write issues=write metadata=read "
+                    "pull_requests=write statuses=read workflows=write\n"
+                    "reviewer actions=read checks=read contents=read issues=read metadata=read "
+                    "pull_requests=write statuses=read\n")
+        path = os.path.join(HERE, "fixtures", "installation_token", "apps.txt")
+        try:
+            with open(path, encoding="utf-8") as handle:
+                shipped = handle.read()
+        except OSError as error:
+            return f"cannot read {path}: {error}"
+        if shipped != expected:
+            return "script/fixtures/installation_token/apps.txt is not the expected text"
+        code, out, err = self.run_main(["apps"])
+        if code != 0:
+            return f"apps exits {code}: {err.strip()}"
+        if out != expected:
+            return f"apps prints {out!r}"
+        return None
+
+    def check_identity(self):
+        code, out, err = self.run_main(["identity", "--role", "lane"])
+        if code != 0 or out != "test-agents[bot]\n":
+            return f"the lane exits {code} and prints {out!r}: {err.strip()}"
+        code, out, err = self.run_main(["identity", "--role", "pull-request-reviewer"])
+        if code != 0 or out != "test-reviewer[bot]\n":
+            return f"the reviewer exits {code} and prints {out!r}: {err.strip()}"
+        before = self.stub.count()
+        code, out, err = self.run_main(["identity", "--role", "stranger"])
+        if code != 2:
+            return f"the stranger exits {code}, want 2"
+        if self.stub.count() != before:
+            return "the stranger sent a request"
+        return None
+
+    def check_no_secret(self):
+        tokens = set(self.stub.minted_all)
+        for argv, out, err in self.outcomes:
+            for secret in tokens | self.stub.jwts:
+                if secret in err:
+                    return f"{argv[0]} wrote a secret to stderr"
+            if "PRIVATE KEY" in err:
+                return f"{argv[0]} wrote key material to stderr"
+            if argv and argv[0] != "token":
+                if any(secret in out for secret in tokens):
+                    return f"{argv[0]} printed a token on stdout"
+        token = Token(value="a-secret-value", expires_at=0, permissions={},
+                      repository="nifeos/example", app="agents", role="lane")
+        if "a-secret-value" in repr(token):
+            return "repr(Token) carries the value"
+        return None
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
