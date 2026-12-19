@@ -19,6 +19,7 @@ jobs:
       - run: python3 script/lint
       - run: python3 script/pr_wait --selftest
       - run: python3 script/stranger_run --selftest
+      - run: python3 script/permission_probe --selftest
   opencode-junior-macos:
     runs-on: macos-latest
     timeout-minutes: 10
