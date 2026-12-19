@@ -18,10 +18,11 @@ configurable: it is always `https://api.github.com`, so neither the file nor the
 send a JWT or a token to another host, loopback included. GitHub Enterprise Server is not
 supported.
 
-THE KEY FILE. `check_key_file` resolves the path (a symbolic link is judged by where it points)
-and refuses a file that is missing, not regular, readable or writable by group or others, owned by
-another user, or inside a git work tree. The last check keeps the key out of every checkout.
-`mint` calls it on every call, before signing.
+THE KEY FILE. `open_key_file` resolves the path (a symbolic link is judged by where it points),
+opens the resolved file without following a link, and refuses it from `fstat` and a walk of its
+parents when it is missing, not regular, readable or writable by group or others, owned by another
+user, or inside a git work tree. The last check keeps the key out of every checkout. `mint` calls
+it on every call, before signing, and signs from the descriptor it returns.
 
 THE GRANT. A token is used only when GitHub reports exactly the requested permissions, or the
 requested permissions plus `metadata: read`; one repository whose `full_name` is the repository
@@ -46,13 +47,16 @@ points at a key they cannot otherwise read: the broker that holds the keys reads
 configuration, never the session's. Whether GitHub reports `metadata: read` in a narrowed grant is
 unmeasured; both shapes are accepted until #190. The grant check trusts GitHub's response: it
 refuses a token whose reported grant is wider than asked, and cannot see a grant GitHub does not
-report. The names are provisional (nifeos/record:design/naming.md).
+report. The work-tree rule judges the resolved path's name, not the open file, so a directory
+renamed between `realpath` and `open` is not seen; the mode and owner rules judge the open file.
+The names are provisional (nifeos/record:design/naming.md).
 """
 
 from __future__ import annotations
 
 import base64
 import datetime
+import errno
 import json
 import os
 import re
@@ -178,23 +182,31 @@ def inside_git_work_tree(path):
         directory = parent
 
 
-def check_key_file(path):
-    """Refuse a key file whose place or mode lets another user or a checkout read it."""
+def open_key_file(path):
+    """Open the key file, check the open file, and return its descriptor; else `ConfigError`."""
     resolved = os.path.realpath(path)
     try:
-        status = os.stat(resolved)
-    except OSError:
-        raise ConfigError(f"{path}: no key file")
-    if not stat.S_ISREG(status.st_mode):
-        raise ConfigError(f"{path}: not a regular file")
-    if status.st_mode & 0o077:
-        raise ConfigError(f"{path}: mode {oct(status.st_mode & 0o777)}; group or others can "
-                          f"read it, and the key must be mode 0600")
-    if status.st_uid != os.getuid():
-        raise ConfigError(f"{path}: not owned by the current user")
-    if inside_git_work_tree(resolved):
-        raise ConfigError(f"{path}: inside a git work tree; the key belongs outside every "
-                          f"checkout")
+        key_fd = os.open(resolved, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as error:
+        if error.errno == errno.ENOENT:
+            raise ConfigError(f"{path}: no key file")
+        raise ConfigError(f"{path}: cannot open the key file")
+    try:
+        status = os.fstat(key_fd)
+        if not stat.S_ISREG(status.st_mode):
+            raise ConfigError(f"{path}: not a regular file")
+        if status.st_mode & 0o077:
+            raise ConfigError(f"{path}: mode {oct(status.st_mode & 0o777)}; group or others can "
+                              f"read it, and the key must be mode 0600")
+        if status.st_uid != os.getuid():
+            raise ConfigError(f"{path}: not owned by the current user")
+        if inside_git_work_tree(resolved):
+            raise ConfigError(f"{path}: inside a git work tree; the key belongs outside every "
+                              f"checkout")
+    except BaseException:
+        os.close(key_fd)
+        raise
+    return key_fd
 
 
 def _encode(part):
@@ -203,12 +215,13 @@ def _encode(part):
     return base64.urlsafe_b64encode(text).rstrip(b"=").decode()
 
 
-def app_jwt(app_id, key_file, now):
+def app_jwt(app_id, key_fd, now):
     """A signed RS256 JWT for the App: `iat` 60 seconds back, `exp` 540 seconds ahead."""
     signing_input = _encode({"alg": "RS256", "typ": "JWT"}) + "." + _encode(
         {"iat": int(now) - 60, "exp": int(now) + 540, "iss": str(app_id)})
-    result = subprocess.run(["openssl", "dgst", "-sha256", "-sign", key_file],
-                            input=signing_input.encode(), capture_output=True)
+    result = subprocess.run(["openssl", "dgst", "-sha256", "-sign", f"/dev/fd/{key_fd}"],
+                            input=signing_input.encode(), capture_output=True,
+                            pass_fds=(key_fd,))
     if result.returncode != 0:
         raise MintError("openssl could not sign with the key file")
     signature = base64.urlsafe_b64encode(result.stdout).rstrip(b"=").decode()
@@ -362,14 +375,13 @@ def _row(role_name):
 
 
 def _app_key(role, config):
-    """The App that mints the row's token, the configuration, and its checked key."""
+    """The App that mints the row's token, the configuration, and its open key."""
     if config is None:
         config = load_config()
     app = config.apps.get(role.app)
     if app is None:
         raise ConfigError(f"no [apps.{role.app}] in {config.path}")
-    check_key_file(app.key_file)
-    return app, config
+    return app, config, open_key_file(app.key_file)
 
 
 def mint(role_name, repository, workflows=False, config=None, now=None):
@@ -379,9 +391,12 @@ def mint(role_name, repository, workflows=False, config=None, now=None):
     _check_repository(repository)
     role = _row(role_name)
     permissions = requested(role, workflows)
-    app, config = _app_key(role, config)
+    app, config, key_fd = _app_key(role, config)
+    try:
+        jwt = app_jwt(app.app_id, key_fd, now)
+    finally:
+        os.close(key_fd)
     client = _opener()
-    jwt = app_jwt(app.app_id, app.key_file, now)
     status, raw = _request(client, "GET",
                           f"{config.api}/repos/{repository}/installation", jwt=jwt)
     if status == 404:
@@ -423,9 +438,12 @@ def identity(role_name, config=None, now=None):
     if now is None:
         now = int(time.time())
     role = _row(role_name)
-    app, config = _app_key(role, config)
+    app, config, key_fd = _app_key(role, config)
+    try:
+        jwt = app_jwt(app.app_id, key_fd, now)
+    finally:
+        os.close(key_fd)
     client = _opener()
-    jwt = app_jwt(app.app_id, app.key_file, now)
     status, raw = _request(client, "GET", f"{config.api}/app", jwt=jwt)
     if not 200 <= status < 300:
         raise MintError(_status_message("the App lookup", status, raw))

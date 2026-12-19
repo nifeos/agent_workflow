@@ -39,7 +39,9 @@ running as the same user can read the key file and mint any row. Every `token` c
 token; #194 adds the cache. GitHub Enterprise Server is not supported, because the API address is
 fixed. The caller chooses the configuration file, and so which key is used; proxies are ignored
 and redirects refused, but the TLS trust store still follows the environment, so a caller who
-controls the environment and the network can intercept the JWT. The names are provisional
+controls the environment and the network can intercept the JWT. The work-tree rule judges the
+resolved path's name, not the open file, so a directory renamed between `realpath` and `open` is
+not seen; the mode and owner rules judge the open file. The names are provisional
 (nifeos/record:design/naming.md).
 """
 
@@ -98,11 +100,12 @@ def _check_config():
     failed = False
     for app in sorted(config.apps):
         try:
-            installation_tokens.check_key_file(config.apps[app].key_file)
+            key_fd = installation_tokens.open_key_file(config.apps[app].key_file)
         except ConfigError as error:
             print(f"{app}: {error}")
             failed = True
         else:
+            os.close(key_fd)
             print(f"ok {app}")
     return 2 if failed else 0
 
@@ -226,6 +229,7 @@ class _Stub:
         self.minted_all = []
         self.issuers = []
         self.jwts = set()
+        self.last_jwt = None
         self.switch = None
         self.repository = None
 
@@ -324,6 +328,7 @@ class _Stub:
         if len(parts) != 3:
             return None, "not a JWT"
         self.jwts.add(bearer)
+        self.last_jwt = bearer
         try:
             header = json.loads(_b64(parts[0]))
             claims = json.loads(_b64(parts[1]))
@@ -521,8 +526,12 @@ class _Selftest:
 
     def check_jwt(self):
         now = 1700000000
-        private, public = self.keys["agents"]
-        jwt = installation_tokens.app_jwt(101, private, now)
+        public = self.keys["agents"][1]
+        key_fd = installation_tokens.open_key_file(self.keys["agents"][0])
+        try:
+            jwt = installation_tokens.app_jwt(101, key_fd, now)
+        finally:
+            os.close(key_fd)
         self.stub.jwts.add(jwt)
         parts = jwt.split(".")
         if len(parts) != 3:
@@ -759,6 +768,47 @@ class _Selftest:
             os.environ["INSTALLATION_TOKEN_CONFIG"] = saved
         if code != 2 or "[apps.reviewer]" not in err:
             return f"a configuration without the reviewer exits {code}: {err.strip()}"
+        bad_private, _bad_public = self.generate_key("bad")
+        with open(bad_private, "rb") as handle:
+            bad_text = handle.read()
+        bad_copy = os.path.join(worktree, "bad.pem")
+        with open(bad_copy, "wb") as handle:
+            handle.write(bad_text)
+        os.chmod(bad_copy, 0o644)
+        good_copy = os.path.join(self.base, "swap-target.pem")
+        with open(good_copy, "wb") as handle:
+            handle.write(key_text)
+        os.chmod(good_copy, 0o600)
+        swap = os.path.join(self.base, "swap.pem")
+        os.symlink(good_copy, swap)
+        swap_config = self.write_config("swap.toml", self.base_config(agents_key=swap))
+        real = installation_tokens.open_key_file
+
+        def swapping(path):
+            key_fd = real(path)
+            os.unlink(swap)
+            os.symlink(bad_copy, swap)
+            return key_fd
+
+        installation_tokens.open_key_file = swapping
+        os.environ["INSTALLATION_TOKEN_CONFIG"] = swap_config
+        try:
+            code, out, err = self.run_main(
+                ["token", "--role", "lane", "--repository", "nifeos/example"])
+        finally:
+            installation_tokens.open_key_file = real
+            os.environ["INSTALLATION_TOKEN_CONFIG"] = saved
+        label = "a link swapped after the check (swap.pem)"
+        if code != 0:
+            return f"{label}: exits {code}: {err.strip()}"
+        if not self.stub.last_jwt:
+            return f"{label}: the stub saw no JWT"
+        parts = self.stub.last_jwt.split(".")
+        if not self.stub.verify(f"{parts[0]}.{parts[1]}".encode(), _b64(parts[2]),
+                                self.keys["agents"][1]):
+            return f"{label}: the JWT is not signed by the agents key"
+        if not self.stub.minted or out != self.stub.minted[-1] + "\n":
+            return f"{label}: printed no minted token"
         return None
 
     def check_apps(self):
