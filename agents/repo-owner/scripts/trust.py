@@ -93,6 +93,7 @@ Failure = config.Failure
 REPOSITORY = re.compile(r'[A-Za-z0-9-]+/[A-Za-z0-9._-]+')
 LOGIN = re.compile(r'[A-Za-z0-9-]+(\[bot\])?')
 ROLE = re.compile(r'[a-z][a-z0-9-]*')
+OBJECT_ID = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 KINDS = ('issue', 'pull_request', 'comment')
 
 
@@ -175,6 +176,17 @@ ISSUE_QUERY = (
     'timelineItems(itemTypes: [LABELED_EVENT, UNLABELED_EVENT, RENAMED_TITLE_EVENT]) '
     '{ totalCount } } } } }')
 
+PULL_REQUEST_QUERY = (
+    'query($owner: String!, $name: String!, $number: Int!) { '
+    'repository(owner: $owner, name: $name) { '
+    'issueOrPullRequest(number: $number) { __typename ... on PullRequest { headRefOid '
+    'lastEditedAt reviews(last: 100) { nodes { state submittedAt commit { oid } '
+    'author { __typename login } } } '
+    'renames: timelineItems(itemTypes: [RENAMED_TITLE_EVENT], last: 1) '
+    '{ nodes { ... on RenamedTitleEvent { createdAt } } } '
+    'forcePushes: timelineItems(itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT], last: 1) '
+    '{ nodes { ... on HeadRefForcePushedEvent { createdAt } } } } } } }')
+
 
 def _when(text):
     try:
@@ -240,6 +252,88 @@ def issue_edits(repository, number, run=gh):
             or not isinstance(count, int) or isinstance(count, bool) or count < 0):
         raise Failure(f'{repository}#{number}: the edit record is malformed')
     return edited_at, count
+
+
+@dataclass(frozen=True)
+class PullRequestState:
+    head: str
+    edited_at: object
+    renamed_at: object
+    force_pushed_at: object
+    reviews: tuple
+
+
+def _review_of(repository, number, node):
+    """One review, normalized to the keys the verdict reads, or a `Failure`."""
+    author = node.get('author') if isinstance(node, dict) else None
+    commit = node.get('commit') if isinstance(node, dict) else None
+    ok = (
+        isinstance(node, dict)
+        and set(('state', 'submittedAt', 'commit', 'author')) <= set(node)
+        and isinstance(node['state'], str)
+        and (node['submittedAt'] is None or isinstance(node['submittedAt'], str))
+        and (commit is None
+             or (isinstance(commit, dict) and isinstance(commit.get('oid'), str)))
+        and (author is None
+             or (isinstance(author, dict)
+                 and isinstance(author.get('__typename'), str)
+                 and (author.get('login') is None or isinstance(author.get('login'), str)))))
+    if not ok:
+        raise Failure(f'{repository}#{number}: the review list is malformed')
+    if commit is None:
+        oid = None
+    else:
+        oid = commit['oid']
+    if author is None:
+        who = {'type': None, 'login': None}
+    else:
+        who = {'type': author['__typename'], 'login': author.get('login')}
+    return {'state': node['state'], 'submitted_at': node['submittedAt'],
+            'commit': oid, 'author': who}
+
+
+def _newest_event(repository, number, record, key, what):
+    """The newest event's `createdAt` from one filtered `last: 1` page, or None."""
+    page = record.get(key)
+    nodes = page.get('nodes') if isinstance(page, dict) else None
+    if not isinstance(nodes, list) or len(nodes) > 1:
+        raise Failure(f'{repository}#{number}: the {what} record is malformed')
+    if not nodes:
+        return None
+    node = nodes[0]
+    if not isinstance(node, dict) or not isinstance(node.get('createdAt'), str):
+        raise Failure(f'{repository}#{number}: the {what} record is malformed')
+    return node['createdAt']
+
+
+def pull_request_state(repository, number, run=gh):
+    """A pull request's head, edit time, newest rename and force push, and reviews, in one read."""
+    owner, name = repository.split('/')
+    out = run('api', 'graphql', '-f', f'owner={owner}', '-f', f'name={name}',
+              '-F', f'number={number}', '-f', 'query=' + PULL_REQUEST_QUERY,
+              '--jq', '.data.repository.issueOrPullRequest')
+    try:
+        record = json.loads(out)
+    except ValueError:
+        raise Failure(f'{repository}#{number}: no such pull request')
+    if record is None:
+        raise Failure(f'{repository}#{number}: no such pull request')
+    if not isinstance(record, dict):
+        raise Failure(f'{repository}#{number}: the pull request record is malformed')
+    if record.get('__typename') != 'PullRequest':
+        raise Failure(f'{repository}#{number}: not a pull request')
+    head = record.get('headRefOid')
+    edited_at = record.get('lastEditedAt')
+    if ((not isinstance(head, str) or not OBJECT_ID.fullmatch(head))
+            or (edited_at is not None and not isinstance(edited_at, str))):
+        raise Failure(f'{repository}#{number}: the pull request record is malformed')
+    reviews_record = record.get('reviews')
+    if not isinstance(reviews_record, dict) or not isinstance(reviews_record.get('nodes'), list):
+        raise Failure(f'{repository}#{number}: the review list is malformed')
+    reviews = [_review_of(repository, number, node) for node in reviews_record['nodes']]
+    renamed_at = _newest_event(repository, number, record, 'renames', 'rename')
+    force_pushed_at = _newest_event(repository, number, record, 'forcePushes', 'force push')
+    return PullRequestState(head, edited_at, renamed_at, force_pushed_at, tuple(reviews))
 
 
 def acceptance(item, trust, events, edited_at):
@@ -543,6 +637,9 @@ BOTS = frozenset({'dependabot[bot]', 'github-actions[bot]', 'nife-smelter[bot]',
 MEMBERS = frozenset({'calef', 'architect'})
 LABEL_TIME = '2027-01-02T00:00:00Z'
 NOT_BEFORE = '2027-01-01T00:00:00Z'
+HEAD = 'a' * 40
+OLD_HEAD = 'b' * 40
+REVIEW_TIME = '2027-01-03T00:00:00Z'
 
 
 def _trust(**overrides):
@@ -561,6 +658,29 @@ def _outside(**overrides):
 
 def _comment(number=7, comment_id=100, author='stranger'):
     return {'number': number, 'id': comment_id, 'author': author}
+
+
+def _node(type='User', login='calef', commit=HEAD):
+    return {'state': 'COMMENTED', 'submittedAt': REVIEW_TIME, 'commit': {'oid': commit},
+            'author': {'__typename': type, 'login': login}}
+
+
+def _record(**overrides):
+    out = {'__typename': 'PullRequest', 'headRefOid': HEAD, 'lastEditedAt': None,
+           'reviews': {'nodes': [_node()]}, 'renames': {'nodes': []},
+           'forcePushes': {'nodes': []}}
+    out.update(overrides)
+    return out
+
+
+def _read(record):
+    def fake(*args):
+        return record if isinstance(record, str) else json.dumps(record)
+
+    try:
+        return pull_request_state('o/r', 7, run=fake)
+    except Failure as err:
+        return str(err)
 
 
 asked = []
@@ -995,6 +1115,67 @@ def selftest():
             'timelineItems(itemTypes: [LABELED_EVENT, UNLABELED_EVENT, '
             'RENAMED_TITLE_EVENT]) { totalCount }')),
         True)
+
+    add('pull request query pinned',
+        PULL_REQUEST_QUERY,
+        'query($owner: String!, $name: String!, $number: Int!) { '
+        'repository(owner: $owner, name: $name) { '
+        'issueOrPullRequest(number: $number) { __typename ... on PullRequest { headRefOid '
+        'lastEditedAt reviews(last: 100) { nodes { state submittedAt commit { oid } '
+        'author { __typename login } } } '
+        'renames: timelineItems(itemTypes: [RENAMED_TITLE_EVENT], last: 1) '
+        '{ nodes { ... on RenamedTitleEvent { createdAt } } } '
+        'forcePushes: timelineItems(itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT], last: 1) '
+        '{ nodes { ... on HeadRefForcePushedEvent { createdAt } } } } } } }')
+
+    state = _read(_record(lastEditedAt='2027-01-06T00:00:00Z',
+                          renames={'nodes': [{'createdAt': '2027-01-04T00:00:00Z'}]},
+                          forcePushes={'nodes': [{'createdAt': '2027-01-05T00:00:00Z'}]}))
+    add('rename, force push and edit read',
+        (state.head, state.edited_at, state.renamed_at, state.force_pushed_at,
+         len(state.reviews)),
+        (HEAD, '2027-01-06T00:00:00Z', '2027-01-04T00:00:00Z', '2027-01-05T00:00:00Z', 1))
+
+    missing_reviews = _record()
+    del missing_reviews['reviews']
+    unread = _read(missing_reviews)
+    add('missing review list fails closed',
+        isinstance(unread, str) and 'the review list is malformed' in unread, True)
+
+    unread = _read(_record(reviews=None))
+    add('null review list fails closed',
+        isinstance(unread, str) and 'the review list is malformed' in unread, True)
+
+    unread = _read(_record(reviews={'nodes': [dict(_node(), state=5)]}))
+    add('malformed review fails closed',
+        isinstance(unread, str) and 'the review list is malformed' in unread, True)
+
+    unread = _read('null')
+    add('no such pull request',
+        isinstance(unread, str) and 'no such pull request' in unread, True)
+
+    unread = _read('not json')
+    add('pull request not JSON',
+        isinstance(unread, str) and 'no such pull request' in unread, True)
+
+    unread = _read(_record(__typename='Issue'))
+    add('issue read as a pull request refused',
+        isinstance(unread, str) and 'not a pull request' in unread, True)
+
+    unread = _read(_record(headRefOid='xyz'))
+    add('malformed head fails closed',
+        isinstance(unread, str) and 'the pull request record is malformed' in unread, True)
+
+    unread = _read(_record(renames={'nodes': [{'createdAt': '2027-01-04T00:00:00Z'},
+                                             {'createdAt': '2027-01-05T00:00:00Z'}]}))
+    add('two renames in the page fail closed',
+        isinstance(unread, str) and 'the rename record is malformed' in unread, True)
+
+    missing_force_pushes = _record()
+    del missing_force_pushes['forcePushes']
+    unread = _read(missing_force_pushes)
+    add('missing force-push page fails closed',
+        isinstance(unread, str) and 'the force push record is malformed' in unread, True)
 
     comments = [{'author': 'calef'}, {'author': 'stranger'},
                 {'author': 'github-actions[bot]'}]
