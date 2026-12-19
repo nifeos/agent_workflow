@@ -113,7 +113,7 @@
   "senior_model": {
     "script": "script/senior_model",
     "owner": "repo-owner",
-    "description": "Pick the senior engineer's model for a new lane in the senior-model trial."
+    "description": "Pick the senior engineer's model from the lane's class: flash for standard, opus for security."
   },
   "stale_lanes": {
     "script": "script/stale_lanes",
