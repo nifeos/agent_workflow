@@ -185,7 +185,9 @@ brief that names a workflow file.
 Each row names the App that mints its token in `app`: `agents` for every row but
 `pull-request-reviewer`, which names `reviewer`. `script/installation_token` mints a row's token for
 one repository, and refuses and revokes a wider grant. It caches each token on your machine until
-ten minutes before it expires. Its configuration is local to your machine,
+ten minutes before it expires. `script/installation_token git-credential` answers git's
+credential-helper protocol with that cached token, for one role on one repository only. Its
+configuration is local to your machine,
 shaped like `script/installation_token.example.toml`; `script/installation_token apps` prints the
 permissions each App must hold.
 

@@ -5,6 +5,8 @@
     script/installation_token identity --role <role>
     script/installation_token apps
     script/installation_token check-config
+    script/installation_token git-credential --role <role> --repository <owner>/<name> \
+        [--workflows] <operation>
     script/installation_token --selftest
 
 `token` prints one installation token and a newline: the cached one when it passes the cache's
@@ -23,14 +25,39 @@ each App. No network.
 `check-config` loads the configuration and checks each App's key file, printing `ok <app>` or the
 problem. No network.
 
+`git-credential` speaks git's credential-helper protocol (gitcredentials(7)) for one role on one
+repository. For `get` on `https://github.com/<owner>/<name>` (with or without `.git`, in any case),
+it prints `username=x-access-token`, the role's token as `password`, and `password_expiry_utc`. It
+prints nothing for any other protocol, host or path, or for input that is malformed. A host or path
+that is not ASCII is declined before any comparison, since case folding would map some of them
+onto an ASCII name. A declined
+`get` leaves git to its next helper or its own prompt, which the launcher closes with
+`GIT_TERMINAL_PROMPT=0`. When minting fails, or the helper's own arguments are wrong on a `get`, it
+prints `quit=1`, so git stops. `erase` drops the cached token; `store` and any other operation do
+nothing. One way to give it to git for one session, read after every configuration file and writing
+none, is the environment:
+
+    GIT_CONFIG_COUNT=3
+    GIT_CONFIG_KEY_0=credential.https://github.com.helper
+    GIT_CONFIG_VALUE_0=
+    GIT_CONFIG_KEY_1=credential.https://github.com.helper
+    GIT_CONFIG_VALUE_1=!"<checkout>/script/installation_token" git-credential --role <role> --repository <owner>/<name>
+    GIT_CONFIG_KEY_2=credential.https://github.com.useHttpPath
+    GIT_CONFIG_VALUE_2=true
+
+The empty first value clears every helper configured before it. `useHttpPath` makes git send the
+path, without which nothing is answered. Plain `git config` in a linked worktree writes the
+configuration that every worktree of the repository shares.
+
 The configuration is the file named by `INSTALLATION_TOKEN_CONFIG`, else
 `$XDG_CONFIG_HOME/agent_workflow/installation_token.toml` (`XDG_CONFIG_HOME` defaults to
 `~/.config`); `script/installation_token.example.toml` shows the shape. The API address is fixed
 at `https://api.github.com`.
 
 EXITS. 0 on success; 1 when GitHub refuses or grants more than asked; 2 on a usage or
-configuration fault; 3 when `--selftest` finds a failure. Errors go to stderr as one line,
-`installation_token: <message>`.
+configuration fault; 3 when `--selftest` finds a failure. `git-credential` exits 0 whenever it
+answers or declines, 1 or 2 after `quit=1`, and 2 on a usage fault that is not a `get`. Errors go
+to stderr as one line, `installation_token: <message>`.
 
 `--selftest` runs every check against a local stub of the GitHub API on 127.0.0.1, in a temporary
 directory that holds its configuration and keys.
@@ -49,7 +76,9 @@ and redirects refused, but the TLS trust store (`SSL_CERT_FILE`, `SSL_CERT_DIR`)
 found on `PATH` still follow the environment, so a caller who controls the environment and the
 network can intercept the JWT. The work-tree rule judges the
 resolved path's name, not the open file, so a directory renamed between `realpath` and `open` is
-not seen; the mode and owner rules judge the open file. The names are provisional
+not seen; the mode and owner rules judge the open file. `git-credential` trusts the path git sends;
+it serves only the repository it was configured with, so a remote that names another repository
+gets nothing. The names are provisional
 (nifeos/record:design/naming.md).
 """
 
@@ -120,10 +149,90 @@ def _check_config():
     return 2 if failed else 0
 
 
-def _run(argv, api):
+def _read_credential(stream):
+    """git's credential-helper input as a dict, or None when it is malformed."""
+    fields = {}
+    malformed = False
+    while True:
+        line = stream.readline()
+        if not line:
+            break
+        if line.endswith("\n"):
+            line = line[:-1]
+        if not line:
+            break
+        key, sep, value = line.partition("=")
+        if not sep:
+            malformed = True
+            continue
+        if key in ("protocol", "host", "path") and key in fields:
+            malformed = True
+            continue
+        fields[key] = value
+    return None if malformed else fields
+
+
+def _matches(fields, repository):
+    """Whether the credential input names `repository` over HTTPS on github.com."""
+    host = fields.get("host", "")
+    path = fields.get("path", "")
+    if not (host.isascii() and path.isascii()):
+        return False
+    repository = repository.lower()
+    return (fields.get("protocol") == "https"
+            and host.lower() == "github.com"
+            and path.lower() in (repository, repository + ".git"))
+
+
+def _git_credential(rest, api, stdin):
+    """Answer git's credential-helper protocol for one role on one repository."""
+    try:
+        if not rest or rest[-1].startswith("--"):
+            raise ConfigError("git-credential needs an operation")
+        operation = rest[-1]
+        flags = _parse(rest[:-1], ("--role", "--repository"), ("--workflows",))
+        if "role" not in flags or "repository" not in flags:
+            raise ConfigError("git-credential needs --role and --repository")
+        repository = flags["repository"]
+        _, _, name = repository.partition("/")
+        if (not installation_tokens.REPOSITORY.fullmatch(repository)
+                or name in (".", "..")):
+            raise ConfigError(f"repository {repository!r} is not owner/name")
+    except ConfigError:
+        if rest and rest[-1] == "get":
+            print("quit=1")
+        raise
+    if stdin is None:
+        stdin = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8",
+                                 errors="surrogateescape")
+    fields = _read_credential(stdin)
+    if operation not in ("get", "store", "erase"):
+        return 0
+    if fields is None or not _matches(fields, repository):
+        return 0
+    if operation == "get":
+        try:
+            token = installation_tokens.mint(
+                flags["role"], repository, workflows=flags.get("workflows", False),
+                config=_config(api))
+        except (ConfigError, MintError):
+            print("quit=1")
+            raise
+        print("username=x-access-token")
+        print(f"password={token.value}")
+        print(f"password_expiry_utc={token.expires_at}")
+        return 0
+    if operation == "store":
+        return 0
+    installation_tokens.forget(flags["role"], repository,
+                               flags.get("workflows", False))
+    return 0
+
+
+def _run(argv, api, stdin):
     if not argv:
         raise ConfigError("usage: installation_token token|identity|apps|check-config|"
-                          "--selftest")
+                          "git-credential|--selftest")
     command, rest = argv[0], argv[1:]
     if command == "--selftest":
         if rest:
@@ -143,6 +252,8 @@ def _run(argv, api):
         if rest:
             raise ConfigError("check-config takes no arguments")
         return _check_config()
+    if command == "git-credential":
+        return _git_credential(rest, api, stdin)
     if command == "token":
         flags = _parse(rest, ("--role", "--repository"), ("--workflows",))
         if "role" not in flags or "repository" not in flags:
@@ -161,10 +272,10 @@ def _run(argv, api):
     raise ConfigError(f"unknown subcommand {command!r}")
 
 
-def main(argv, *, api=None):
+def main(argv, *, api=None, stdin=None):
     """Run one subcommand; return its exit code. `api` is the selftest's in-process stub."""
     try:
-        return _run(argv, api)
+        return _run(argv, api, stdin)
     except ConfigError as error:
         print(f"installation_token: {error}", file=sys.stderr)
         return 2
@@ -459,6 +570,7 @@ class _Selftest:
                     ("identity", self.check_identity),
                     ("cache", self.check_cache),
                     ("revoke", self.check_revoke),
+                    ("credential helper", self.check_credential_helper),
                     ("no secret", self.check_no_secret)):
                 self.check(name, function)
         finally:
@@ -526,12 +638,13 @@ class _Selftest:
                      f'key_file = "{self.keys["reviewer"][0]}"\n')
         return text
 
-    def run_main(self, argv, keep_cache=False):
+    def run_main(self, argv, keep_cache=False, stdin=None):
         if not keep_cache:
             shutil.rmtree(installation_tokens.cache_directory(), ignore_errors=True)
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = main(argv, api=self.stub.url)
+            code = main(argv, api=self.stub.url,
+                        stdin=io.StringIO(stdin) if stdin is not None else io.StringIO(""))
         text_out, text_err = out.getvalue(), err.getvalue()
         self.outcomes.append((argv, text_out, text_err))
         return code, text_out, text_err
@@ -1310,6 +1423,116 @@ class _Selftest:
                 else:
                     os.environ[key] = value
 
+    def answer_lines(self):
+        """The three lines a `get` answers with, from the cache the mint wrote."""
+        with open(os.path.join(installation_tokens.cache_directory(),
+                               self.cache_files()[0]), encoding="utf-8") as handle:
+            expiry = json.load(handle)["expires_at"]
+        return ["username=x-access-token",
+                f"password={self.stub.minted[-1]}",
+                f"password_expiry_utc={expiry}"]
+
+    def check_credential_helper(self):
+        base = ["git-credential", "--role", "lane", "--repository", "nifeos/example"]
+        lines = ["capability[]=authtype",
+                 "protocol=https",
+                 "host=github.com",
+                 "path=nifeos/example.git",
+                 'wwwauth[]=Basic realm="GitHub"']
+
+        def input_with(replace=None, drop=None, insert=()):
+            body = []
+            for line in lines:
+                key = line.partition("=")[0]
+                if replace and key in replace:
+                    body.append(f"{key}={replace[key]}")
+                elif drop and key in drop:
+                    continue
+                else:
+                    body.append(line)
+            body.extend(insert)
+            return "\n".join(body) + "\n\n"
+
+        good = input_with()
+        code, out, _ = self.run_main(base + ["get"], stdin=good)
+        if code != 0 or not self.stub.minted or len(self.cache_files()) != 1:
+            return "get did not answer in full"
+        if out.splitlines() != self.answer_lines():
+            return "get did not answer in full"
+
+        declined = [
+            ("path=nifeos/other", input_with(replace={"path": "nifeos/other"})),
+            ("no path", input_with(drop={"path"})),
+            ("host=example.com", input_with(replace={"host": "example.com"})),
+            ("protocol=http", input_with(replace={"protocol": "http"})),
+            ("host=github.com:443", input_with(replace={"host": "github.com:443"})),
+            ("a line with no =", input_with(insert=["garbage"])),
+            ("two path lines", input_with(insert=["path=nifeos/example"])),
+            ("two host lines", input_with(insert=["host=github.com"])),
+            ("two protocol lines", input_with(insert=["protocol=https"])),
+            ("an undecodable path", input_with(replace={"path": "nifeos/\udcff"})),
+        ]
+        for label, text in declined:
+            before = self.stub.count()
+            code, out, _ = self.run_main(base + ["get"], stdin=text)
+            if code != 0 or out or self.stub.count() != before or self.cache_files():
+                return f"get with {label} answered"
+
+        book = ["git-credential", "--role", "lane", "--repository", "nifeos/book"]
+        before = self.stub.count()
+        code, out, _ = self.run_main(book + ["get"],
+                                     stdin=input_with(replace={"path": "nifeos/boo\u212a"}))
+        if code != 0 or out or self.stub.count() != before or self.cache_files():
+            return "get with a non-ASCII path that lowers to the repository answered"
+
+        code, out, _ = self.run_main(
+            base + ["get"], stdin=input_with(replace={"path": "NIFEOS/Example"}))
+        if code != 0 or out.splitlines() != self.answer_lines():
+            return "get with path=NIFEOS/Example did not answer in full"
+
+        code, out, _ = self.run_main(base + ["store"],
+                                     stdin=input_with(insert=["password=x"]))
+        if code != 0 or out:
+            return "store printed something"
+
+        code, out, _ = self.run_main(base + ["get"], stdin=good)
+        if code != 0 or out.splitlines() != self.answer_lines():
+            return "the get before erase did not answer in full"
+        self.run_main(base + ["erase"], keep_cache=True,
+                      stdin=input_with(replace={"path": "nifeos/other"}))
+        if not self.cache_files():
+            return "erase for another path emptied the cache"
+        self.run_main(base + ["erase"], keep_cache=True, stdin=good)
+        if self.cache_files():
+            return "erase left the cache file"
+
+        before = self.stub.count()
+        code, out, _ = self.run_main(base + ["fetch"], stdin=good)
+        if code != 0 or out or self.stub.count() != before:
+            return "fetch answered or sent a request"
+
+        self.stub.switch = "422"
+        try:
+            code, out, _ = self.run_main(base + ["get"], stdin=good)
+        finally:
+            self.stub.switch = None
+        if code != 1 or out != "quit=1\n":
+            return f"a refused mint printed {out!r} and exits {code}"
+
+        faults = [
+            (["git-credential"], ""),
+            (base, ""),
+            (["git-credential", "get"], "quit=1\n"),
+            (["git-credential", "--role", "lane", "get"], "quit=1\n"),
+            (["git-credential", "--role", "lane", "--repository", "nifeos", "get"],
+             "quit=1\n"),
+        ]
+        for argv, want in faults:
+            code, out, _ = self.run_main(argv, stdin=good)
+            if code != 2 or out != want:
+                return f"{argv!r} exits {code} and prints {out!r}"
+        return None
+
     def check_no_secret(self):
         tokens = set(self.stub.minted_all)
         for argv, out, err in self.outcomes:
@@ -1321,7 +1544,15 @@ class _Selftest:
             if "ghs_test_token_" in err:
                 return f"{argv[0]} wrote a token-shaped string to stderr"
             if argv and argv[0] != "token":
-                if any(secret in out for secret in tokens):
+                checked = out
+                if argv[0] == "git-credential" and argv[-1] == "get":
+                    answer = out.splitlines()
+                    if (len(answer) == 3 and answer[0] == "username=x-access-token"
+                            and answer[1].startswith("password=")
+                            and answer[1][len("password="):] in tokens
+                            and answer[2].startswith("password_expiry_utc=")):
+                        checked = out.replace(out.splitlines(keepends=True)[1], "", 1)
+                if any(secret in checked for secret in tokens):
                     return f"{argv[0]} printed a token on stdout"
         token = Token(value="a-secret-value", expires_at=0, permissions={},
                       repository="nifeos/example", app="agents", role="lane")
