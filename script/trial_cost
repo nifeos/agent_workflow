@@ -1,65 +1,79 @@
 #!/usr/bin/env python3
-"""Turn the token count a lane's harness reports into the trial log's cost cells.
+"""Turn a lane's harness report into the trial log's cost cells.
 
-    script/trial_cost cells --model MODEL (--tokens N | --input N --output N --cache-write N
-                            --cache-read N) [--week-limit N] [--limit-share PCT] [--json]
+    script/trial_cost cells --model MODEL (--tokens N | --input N --output N [--reasoning N]
+                            --cache-write N --cache-read N)
+                            [--reviewer MODEL:TOKENS]... [--api-usd USD]
+                            [--week-limit N] [--limit-share PCT] [--json]
     script/trial_cost --selftest
 
 `cells` prints the assignments that fill one lane's row in the private trial log (README, "The
 trial log"), one line of `COLUMN=VALUE` words for `script/trial_log set`:
 
-    limit_share=<percent|missing> api_usd=<usd|missing> notes+=senior_tokens=<n>
+    limit_share=<percent|missing> api_usd=<usd|missing> [notes+=senior_tokens=<n> ...]
 
 and with `--json` the same figures as an object, for the analysis. Nothing here writes the log:
 `script/trial_log` holds the lock and every refusal.
 
-THE ONE QUANTITY. Both cells come from the lane's input-equivalent tokens, the provider's prices
-with the input token as the unit, at the weights `script/lane_tokens` already compares roles with:
-input 1, output 5, cache write 1.25, cache read 0.1 per million input tokens. A harness that
-reports the four counts gives the figure exactly. A harness that reports one total, as Claude Code
-does when a subagent ends, gives no split, and a total has no single price: an agentic session is
-mostly cache reads at about a tenth of the input price, with output at five times it. So a total is
-weighted by `TOTAL_WEIGHT`, 0.24, the weighted count of one token of the mix a lane runs: input 5
-percent, output 1, cache write 4, cache read 90 (0.05 + 0.05 + 0.05 + 0.09). Read the split when
-the harness gives it; the total path carries its assumption here and nowhere else.
+OBSERVED COST. Both cells are observed costs, never retail prices. `--model` is the senior's arm:
+`opus` or `sonnet`, a Claude subscription component, or `flash`, billed through OpenRouter. Every
+arm passes each review it ran as `--reviewer`, so the same cells carry the senior and its reviewers:
+`opus`, `sonnet` and `flash`, and `glm-5.3` for a review on full GLM-5.3 under opencode.
 
-    api_usd = input_equivalent * INPUT_PRICE[model] / 1 000 000
-    limit_share = 100 * input_equivalent / week_limit
+Claude's cost is its observed share of the $200-a-month subscription's usage limit, recorded as
+`limit_share`. Its dollar value is that share times the subscription's weekly price, which is a
+setting used by the analysis (about $46 a week, from $200 a month times 12 divided by 52, about
+$0.46 per percent of a week's limit), never a number in this script. Retail Claude prices are never
+used and never recorded as spend. `--api-usd` is OpenRouter's reported cost for the lane's opencode
+sessions only, the sum of the `cost` lines the launcher saw for the Flash senior and any reviewer on
+Flash or `glm-5.3`, and it is never a retail estimate.
 
 `--week-limit` is one week's subscription limit in input-equivalent tokens, measured and never
 assumed: the launcher runs `script/lane_tokens report --since <the week's start> --json`, weights
-the four Claude counts it gives the way that script does, and divides that total by the fraction
-of the limit the harness's usage page reports used at the same moment. The same unit on both
-sides is what makes the share a share.
+the four Claude counts it gives the way that script does, and divides that total by the fraction of
+the limit the harness's usage page reports used at the same moment. `--limit-share PCT` is the
+harness's own reading of the lane's share of the week, from its usage page before the lane starts
+and after it ends, and it wins over the computed share. A Flash lane whose reviewers are Opus counts
+those reviewers in its share; a lane whose only components are OpenRouter-billed (a Flash senior,
+and Flash or GLM-5.3 reviewers) has `claude_equivalent` 0.0 and prints `limit_share=0.0` when the
+week limit was measured.
 
-`--limit-share PCT` is the harness's own reading of the lane's share of the week, from its usage
-page before the lane starts and after it ends. It wins over any computed share because it is the
-provider's own accounting rather than an estimate; the computed share is the fallback for a harness
-that reports no such reading.
+INPUT-EQUIVALENT. `input_equivalent` is a token-equivalent diagnostic and never a dollar column.
+Each component is weighed at its own model's ratios, with the input token as the unit: `opus` and
+`sonnet` at output 5.0, cache write 1.25 and cache read 0.1; `flash` at output 0.60 / 0.034 and
+cache read 0.0165 / 0.034; `glm-5.3` at output 1.40 / 0.0697 and cache read 0.0689 / 0.0697. The
+Flash and GLM ratios come from OpenRouter's model list at 2026-12-19. A four-count split is exact. A
+bare total is weighted by `TOTAL_WEIGHT`, the weighted count of one token of the mix a lane runs:
+input 5 percent, output 1, cache write 4, cache read 90. `--reasoning N` is an optional whole,
+non-negative count in the four-count split: it is added to the raw total `senior_tokens`, weighed at
+the model's output ratio, and never changes `api_usd`, which comes from the reported cost. A
+reviewer is passed as a total count and weighed by `TOTAL_WEIGHT`; a senior split with reasoning is
+exact.
 
-A MISSING FIGURE IS `missing`. A lane whose harness reported no count is given with no count
-option: both cells read `missing` and the notes fragment is left out. A count with no measured
-week limit leaves `limit_share=missing` and keeps `api_usd`. No cell is ever written as `0` for an
-absent quantity, because a zero asserts a measurement that was not made.
+A MISSING FIGURE IS `missing`. `api_usd` reads `missing` when it is not reported and any component
+is OpenRouter-billed, or when no component count is present; it reads `0.00` when a component is
+present and every component is Claude, a measured zero because no opencode session ran. Neither
+cell is ever written as a retail estimate, and no cell is ever written as `0` for an absent
+quantity, because a zero asserts a measurement that was not made. A share over 100 is printed as it
+stands, never capped, with one line on stderr: a count above the week's limit is either a lane that
+crossed a week boundary or a mistyped figure, and the analysis has to see which number it is.
 
-OVER 100. A share over 100 is printed as it stands, never capped at 100, with one line on stderr: a
-count above the week's limit is either a lane that crossed a week boundary or a mistyped figure,
-and the analysis has to see which number it is. It is not a refusal.
+The raw counts are kept beside the cells in the row's `notes` cell, so the analysis can recompute
+both cells when a price or a weight changes: `notes+=senior_tokens=<n>` when a senior count is
+present, then `notes+=review_model=<MODEL>` and `notes+=review_tokens=<TOKENS>` for each reviewer in
+argument order. Each word is separated by one space, and `notes+=` appends it to the cell and leaves
+every other note in place. A row written before this change holds only the senior in both cells.
 
-The raw count is kept beside the cells, in the row's `notes` cell as `senior_tokens=<n>` (the sum
-of the four counts when the split is given), so the analysis can recompute both cells when a price
-or the weight changes. `notes+=` appends it and leaves every other note in place.
+Exit 0 on success, a warning included. Exit 1 on bad usage, with one line naming the problem and the
+usage on stderr.
 
-Exit 0 on success, a warning included. Exit 1 on bad usage, with one line naming the problem and
-the usage on stderr.
-
-BUGS. The prices are the provider's list at 2026-12-16, opus at 15 US dollars per million input
-tokens and sonnet at 3, with output at 5 times input and cache write at 1.25; a later price change
-makes older rows wrong until the analysis recomputes from `senior_tokens`. The mix behind
-`TOTAL_WEIGHT` is an assumption, so a bare-total `api_usd` is an estimate within about a factor of
-two while a split is exact. Only the trial's two arms are priced, and another model is refused
-rather than guessed. `--limit-share` is a reading of the whole week, so other work inside the
-lane's window is counted in it, and a reading taken after that work is not the lane's alone.
+BUGS. The observed dollars hold only where the launcher reports them: a missing OpenRouter cost
+reads `missing` and is never estimated, and a Claude share is the harness's reading of the whole
+week, so other work inside the lane's window is counted in it. The Flash and GLM ratios and
+`TOTAL_WEIGHT` come from OpenRouter's model list at 2026-12-19; a later change leaves older
+`input_equivalent` values to be recomputed from the raw token notes. The mix behind `TOTAL_WEIGHT`
+is an assumption, so a bare-total `input_equivalent` is approximate while a split is exact. Only
+the named models are priced, and another model is refused rather than guessed.
 
 Name: provisional, minted 2026-12-16 (UTC) by lane/87-limit-share (#87).
 """
@@ -67,18 +81,30 @@ Name: provisional, minted 2026-12-16 (UTC) by lane/87-limit-share (#87).
 import contextlib
 import io
 import json
+import math
 import re
 import sys
 
-MODELS = ("opus", "sonnet")
-INPUT_PRICE = {"opus": 15.0, "sonnet": 3.0}
-WEIGHTS = {"input": 1.0, "output": 5.0, "cache_write": 1.25, "cache_read": 0.1}
-TOTAL_WEIGHT = 0.24
+MODELS = ("opus", "sonnet", "flash")
+REVIEW_MODELS = ("opus", "sonnet", "flash", "glm-5.3")
+CLAUDE_MODELS = ("opus", "sonnet")
+OPENROUTER_MODELS = ("flash", "glm-5.3")
 SPLIT = ("input", "output", "cache_write", "cache_read")
+WEIGHTS = {
+    "opus": {"input": 1.0, "output": 5.0, "cache_write": 1.25, "cache_read": 0.1},
+    "sonnet": {"input": 1.0, "output": 5.0, "cache_write": 1.25, "cache_read": 0.1},
+    "flash": {"input": 1.0, "output": 0.60 / 0.034, "cache_write": 1.0,
+              "cache_read": 0.0165 / 0.034},
+    "glm-5.3": {"input": 1.0, "output": 1.40 / 0.0697, "cache_write": 1.0,
+                "cache_read": 0.0689 / 0.0697},
+}
+TOTAL_WEIGHT = {"opus": 0.24, "sonnet": 0.24, "flash": 0.703235294117647,
+                "glm-5.3": 1.1805308464849356}
 MISSING = "missing"
 
 USAGE = ("usage: script/trial_cost cells --model MODEL (--tokens N | --input N --output N "
-         "--cache-write N --cache-read N) [--week-limit N] [--limit-share PCT]")
+         "[--reasoning N] --cache-write N --cache-read N) [--reviewer MODEL:TOKENS]... "
+         "[--api-usd USD] [--week-limit N] [--limit-share PCT] [--json]")
 
 
 class Refusal(Exception):
@@ -106,9 +132,29 @@ def percent(text):
         value = float(text)
     except ValueError:
         raise Refusal(f"--limit-share must be a percentage, not {text!r}")
-    if value != value or value < 0 or value == float("inf"):
+    if not math.isfinite(value) or value < 0:
         raise Refusal(f"--limit-share must be zero or more, not {text!r}")
     return value
+
+
+def dollars(text):
+    """A non-negative decimal from `text`, or a refusal."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise Refusal(f"--api-usd must be zero or more, not {text!r}")
+    if not math.isfinite(value) or value < 0:
+        raise Refusal(f"--api-usd must be zero or more, not {text!r}")
+    return value
+
+
+def parse_reviewer(text):
+    """One `MODEL:TOKENS` reviewer as `(text, model, tokens)`, or a refusal."""
+    model, sep, tokens = text.partition(":")
+    if not sep or not model or not tokens or model not in REVIEW_MODELS:
+        raise Refusal("--reviewer must be MODEL:TOKENS with MODEL one of "
+                      f"{', '.join(REVIEW_MODELS)}, not {text!r}")
+    return text, model, count(tokens, "--reviewer")
 
 
 def parse(args):
@@ -121,8 +167,9 @@ def parse(args):
             values["json"] = True
             i += 1
             continue
-        if arg not in ("--model", "--tokens", "--input", "--output", "--cache-write",
-                       "--cache-read", "--week-limit", "--limit-share"):
+        if arg not in ("--model", "--tokens", "--input", "--output", "--reasoning",
+                       "--cache-write", "--cache-read", "--reviewer", "--api-usd",
+                       "--week-limit", "--limit-share"):
             raise Refusal(f"unknown argument {arg!r}")
         if i + 1 >= len(args):
             raise Refusal(f"{arg} needs a value")
@@ -130,19 +177,29 @@ def parse(args):
         key = arg[2:].replace("-", "_")
         if key == "model":
             if text not in MODELS:
-                raise Refusal(f"--model must be opus or sonnet, not {text!r}")
+                raise Refusal(f"--model must be opus, sonnet or flash, not {text!r}")
             values["model"] = text
-        elif key in ("tokens", "input", "output", "cache_write", "cache_read"):
+        elif key in ("tokens", "input", "output", "reasoning", "cache_write", "cache_read"):
             values[key] = count(text, arg)
+        elif key == "reviewer":
+            values.setdefault("reviewers", []).append(parse_reviewer(text))
+        elif key == "api_usd":
+            values["api_usd"] = dollars(text)
         elif key == "week_limit":
             values["week_limit"] = positive(text, arg)
         else:
             values["limit_share"] = percent(text)
         i += 2
+    if "reasoning" in values:
+        if "tokens" in values:
+            raise Refusal("--reasoning needs the four counts, not --tokens")
+        if any(field not in values for field in SPLIT):
+            raise Refusal("--reasoning needs the four counts --input, --output, --cache-write, "
+                          "--cache-read")
     return values
 
 
-def input_equivalent(values):
+def input_equivalent(values, model):
     """`(raw total or None, input-equivalent tokens or None)` for the parsed options."""
     split = [field for field in SPLIT if field in values]
     if "tokens" in values and split:
@@ -151,52 +208,76 @@ def input_equivalent(values):
         missing = [f"--{field.replace('_', '-')}" for field in SPLIT if field not in values]
         raise Refusal("a split needs all four counts; missing " + ", ".join(missing))
     if "tokens" in values:
-        return values["tokens"], values["tokens"] * TOTAL_WEIGHT
+        return values["tokens"], values["tokens"] * TOTAL_WEIGHT[model]
     if split:
-        return sum(values[field] for field in SPLIT), sum(
-            values[field] * WEIGHTS[field] for field in SPLIT)
+        output_count = values["output"] + values.get("reasoning", 0)
+        raw_total = (values["input"] + output_count + values["cache_write"]
+                     + values["cache_read"])
+        equivalent = (WEIGHTS[model]["input"] * values["input"]
+                      + WEIGHTS[model]["output"] * output_count
+                      + WEIGHTS[model]["cache_write"] * values["cache_write"]
+                      + WEIGHTS[model]["cache_read"] * values["cache_read"])
+        return raw_total, equivalent
     return None, None
 
 
 def cells(values):
-    """`(cells, notes)` for the parsed options: the printed cells and the notes fragment or None."""
+    """The figures for the parsed options: the printed cells, notes words and the JSON object."""
     if "model" not in values:
         raise Refusal("--model is needed to price a lane")
-    total, equivalent = input_equivalent(values)
-    usd = None
-    if equivalent is not None:
-        usd = equivalent * INPUT_PRICE[values["model"]] / 1000000.0
+    model = values["model"]
+    total, equivalent = input_equivalent(values, model)
+    reviewers = [{"model": review_model, "tokens": review_tokens,
+                  "input_equivalent": review_tokens * TOTAL_WEIGHT[review_model]}
+                 for _, review_model, review_tokens in values.get("reviewers", [])]
+    present = total is not None or bool(reviewers)
     share = values.get("limit_share")
-    if share is None and equivalent is not None and "week_limit" in values:
-        share = 100.0 * equivalent / values["week_limit"]
+    if share is None and "week_limit" in values and present:
+        claude_equivalent = 0.0
+        if model in CLAUDE_MODELS and equivalent is not None:
+            claude_equivalent += equivalent
+        for reviewer in reviewers:
+            if reviewer["model"] in CLAUDE_MODELS:
+                claude_equivalent += reviewer["input_equivalent"]
+        share = 100.0 * claude_equivalent / values["week_limit"]
+    if "api_usd" in values:
+        usd, usd_missing = values["api_usd"], False
+    elif (not present or model == "flash"
+          or any(reviewer["model"] in OPENROUTER_MODELS for reviewer in reviewers)):
+        usd, usd_missing = None, True
+    else:
+        usd, usd_missing = 0.0, False
+    words = []
+    if total is not None:
+        words.append("notes+=senior_tokens=%d" % total)
+    for reviewer in reviewers:
+        words.append("notes+=review_model=%s" % reviewer["model"])
+        words.append("notes+=review_tokens=%d" % reviewer["tokens"])
     printed = "limit_share=%s api_usd=%s" % (
         MISSING if share is None else "%.1f" % share,
-        MISSING if usd is None else "%.2f" % usd)
-    notes = None if total is None else "notes+=senior_tokens=%d" % total
+        MISSING if usd_missing else "%.2f" % usd)
     if share is not None and share > 100.0:
         print("trial_cost: limit_share %.1f is over 100; check the count and the week's limit"
               % share, file=sys.stderr)
-    return printed, notes
+    return {"cells": printed, "notes": " ".join(words) if words else None,
+            "share": share, "usd": usd, "usd_missing": usd_missing,
+            "tokens": total, "input_equivalent": equivalent, "reviewers": reviewers}
 
 
 def run(args):
     """The one line for `cells`, or a refusal."""
     values = parse(args)
-    printed, notes = cells(values)
+    figures = cells(values)
     if values.get("json"):
-        total, equivalent = input_equivalent(values)
-        share = values.get("limit_share")
-        if share is None and equivalent is not None and "week_limit" in values:
-            share = 100.0 * equivalent / values["week_limit"]
         return json.dumps({
             "model": values["model"],
-            "tokens": total,
-            "input_equivalent": equivalent,
-            "api_usd": None if equivalent is None
-            else round(equivalent * INPUT_PRICE[values["model"]] / 1000000.0, 2),
-            "limit_share": None if share is None else round(share, 1),
-        }, sort_keys=True)
-    return printed + (" " + notes if notes else "")
+            "tokens": figures["tokens"],
+            "input_equivalent": figures["input_equivalent"],
+            "api_usd": None if figures["usd_missing"] else round(figures["usd"], 2),
+            "limit_share": None if figures["share"] is None else round(figures["share"], 1),
+            "reviewers": figures["reviewers"],
+        }, sort_keys=True, separators=(",", ":"))
+    return figures["cells"] + (" " + figures["notes"] if figures["notes"] else "")
 
 
 def selftest():
@@ -232,34 +313,60 @@ def selftest():
     # a lane whose count is reported
     ok("a reported total", ["cells", "--model", "sonnet", "--tokens", "10000000",
                             "--week-limit", "100000000"],
-       "limit_share=2.4 api_usd=7.20 notes+=senior_tokens=10000000\n")
+       "limit_share=2.4 api_usd=0.00 notes+=senior_tokens=10000000\n")
     # a lane whose count is absent
     ok("an absent count", ["cells", "--model", "sonnet", "--week-limit", "100000000"],
        "limit_share=missing api_usd=missing\n")
     # a lane whose count exceeds the limit
     ok("a count over the limit", ["cells", "--model", "sonnet", "--tokens", "500000000",
                                   "--week-limit", "100000000"],
-       "limit_share=120.0 api_usd=360.00 notes+=senior_tokens=500000000\n", warnings=1)
+       "limit_share=120.0 api_usd=0.00 notes+=senior_tokens=500000000\n", warnings=1)
 
     ok("the split is exact", ["cells", "--model", "sonnet", "--input", "1000000", "--output",
                               "100000", "--cache-write", "200000", "--cache-read", "5000000",
                               "--week-limit", "90000000"],
-       "limit_share=2.5 api_usd=6.75 notes+=senior_tokens=6300000\n")
-    ok("the opus price", ["cells", "--model", "opus", "--tokens", "10000000",
-                          "--week-limit", "100000000"],
-       "limit_share=2.4 api_usd=36.00 notes+=senior_tokens=10000000\n")
+       "limit_share=2.5 api_usd=0.00 notes+=senior_tokens=6300000\n")
+    ok("the opus arm", ["cells", "--model", "opus", "--tokens", "10000000",
+                        "--week-limit", "100000000"],
+       "limit_share=2.4 api_usd=0.00 notes+=senior_tokens=10000000\n")
     ok("the harness reading wins", ["cells", "--model", "sonnet", "--tokens", "10000000",
                                     "--week-limit", "100000000", "--limit-share", "12.5"],
-       "limit_share=12.5 api_usd=7.20 notes+=senior_tokens=10000000\n")
+       "limit_share=12.5 api_usd=0.00 notes+=senior_tokens=10000000\n")
     ok("a reading with no count", ["cells", "--model", "sonnet", "--limit-share", "12.5"],
        "limit_share=12.5 api_usd=missing\n")
     ok("a count with no week limit", ["cells", "--model", "sonnet", "--tokens", "10000000"],
-       "limit_share=missing api_usd=7.20 notes+=senior_tokens=10000000\n")
+       "limit_share=missing api_usd=0.00 notes+=senior_tokens=10000000\n")
     ok("a reading over 100", ["cells", "--model", "sonnet", "--limit-share", "140"],
        "limit_share=140.0 api_usd=missing\n", warnings=1)
     ok("a measured zero", ["cells", "--model", "sonnet", "--tokens", "0",
                            "--week-limit", "100000000"],
        "limit_share=0.0 api_usd=0.00 notes+=senior_tokens=0\n")
+
+    ok("a reported Flash cost", ["cells", "--model", "flash", "--tokens", "10000000",
+                                 "--api-usd", "0.25"],
+       "limit_share=missing api_usd=0.25 notes+=senior_tokens=10000000\n")
+    ok("a Flash lane with no reported cost", ["cells", "--model", "flash", "--tokens",
+                                              "10000000"],
+       "limit_share=missing api_usd=missing notes+=senior_tokens=10000000\n")
+    ok("reasoning in the raw total", ["cells", "--model", "flash", "--input", "0", "--output",
+                                      "0", "--reasoning", "1000000", "--cache-write", "0",
+                                      "--cache-read", "0", "--api-usd", "0.03"],
+       "limit_share=missing api_usd=0.03 notes+=senior_tokens=1000000\n")
+    ok("an Opus reviewer of a Flash lane", ["cells", "--model", "flash", "--tokens", "0",
+                                            "--reviewer", "opus:1000000", "--api-usd", "0.05",
+                                            "--week-limit", "10000000"],
+       "limit_share=2.4 api_usd=0.05 notes+=senior_tokens=0 notes+=review_model=opus "
+       "notes+=review_tokens=1000000\n")
+    ok("a GLM reviewer of a Flash lane", ["cells", "--model", "flash", "--tokens", "0",
+                                          "--reviewer", "glm-5.3:10000000", "--api-usd", "0.82",
+                                          "--week-limit", "100000000"],
+       "limit_share=0.0 api_usd=0.82 notes+=senior_tokens=0 notes+=review_model=glm-5.3 "
+       "notes+=review_tokens=10000000\n")
+    ok("Opus and Flash reviewers", ["cells", "--model", "sonnet", "--tokens", "10000000",
+                                    "--reviewer", "opus:2500000", "--reviewer", "flash:2000000",
+                                    "--api-usd", "0.10", "--week-limit", "100000000"],
+       "limit_share=3.0 api_usd=0.10 notes+=senior_tokens=10000000 notes+=review_model=opus "
+       "notes+=review_tokens=2500000 notes+=review_model=flash notes+=review_tokens=2000000\n")
 
     code, out, err = call(["cells", "--model", "opus", "--tokens", "10000000",
                            "--week-limit", "100000000", "--json"])
@@ -269,10 +376,17 @@ def selftest():
     except ValueError:
         payload = None
     check("json: the figures", payload, {"model": "opus", "tokens": 10000000,
-                                         "input_equivalent": 2400000.0, "api_usd": 36.0,
-                                         "limit_share": 2.4})
+                                         "input_equivalent": 2400000.0, "api_usd": 0.0,
+                                         "limit_share": 2.4, "reviewers": []})
     code, out, err = call(["cells", "--model", "sonnet", "--json"])
     check("json: missing is null", json.loads(out)["api_usd"], None)
+    code, out, err = call(["cells", "--model", "flash", "--input", "1000000", "--output", "0",
+                           "--cache-write", "0", "--cache-read", "0", "--reviewer",
+                           "opus:1000000", "--api-usd", "0.03", "--json"])
+    check("json: reviewers", out,
+          '{"api_usd":0.03,"input_equivalent":1000000.0,"limit_share":null,"model":"flash",'
+          '"reviewers":[{"input_equivalent":240000.0,"model":"opus","tokens":1000000}],'
+          '"tokens":1000000}\n')
 
     for label, args in (
             ("no model", ["cells", "--tokens", "1"]),
@@ -292,7 +406,20 @@ def selftest():
             ("an unknown option", ["cells", "--model", "sonnet", "--limit", "1"]),
             ("a value-less option", ["cells", "--model"]),
             ("no subcommand", []),
-            ("an unknown subcommand", ["cost"])):
+            ("an unknown subcommand", ["cost"]),
+            ("reasoning with a total", ["cells", "--model", "flash", "--tokens", "1",
+                                        "--reasoning", "1"]),
+            ("reasoning without the counts", ["cells", "--model", "flash", "--reasoning", "1"]),
+            ("a reviewer with no count", ["cells", "--model", "flash", "--tokens", "1",
+                                          "--reviewer", "opus"]),
+            ("an unknown reviewer", ["cells", "--model", "flash", "--tokens", "1",
+                                     "--reviewer", "haiku:1"]),
+            ("a fractional reviewer count", ["cells", "--model", "flash", "--tokens", "1",
+                                             "--reviewer", "opus:1.5"]),
+            ("a negative api cost", ["cells", "--model", "flash", "--tokens", "1",
+                                     "--api-usd", "-1"]),
+            ("an api cost that is not a number", ["cells", "--model", "flash", "--tokens", "1",
+                                                  "--api-usd", "half"])):
         refused(label, args)
 
     if failures:
