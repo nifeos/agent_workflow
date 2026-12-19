@@ -154,7 +154,7 @@ the other `PYTHON` variables, a `sitecustomize` module and the user's site direc
 unsets both variables (`env -u OPENCODE_JUNIOR_LAUNCHED -u OPENCODE_SESSION_ID`) is still refused. A
 table that cannot be read, that does not list the calling process, that lists a pid twice, or whose
 parent for the calling process is not the one the system gives, refuses too. Ancestry is not
-consulted when `OPENCODE_BIN` is exactly this checkout's
+consulted when `OPENCODE_BIN` is exactly the real path (symbolic links resolved) of this checkout's
 `script/fixtures/opencode_junior/fake_opencode`, the self-test's stand-in, which runs no model, so
 the self-test passes inside a junior's own session.
 
@@ -286,8 +286,9 @@ them), a foreground continue of a malformed id refused, and detached runs agains
 (done, stopped, a SIGTERM, a dead launcher continued, the nested `--detach` refusals, a nested
 `start` and `continue --detach` run with both variables unset by a session under a launcher and
 refused (on Linux also from an orphan), a nested `start` with a forged `ps` first on `PATH` and one
-with a `sitecustomize` on `PYTHONPATH`, each refused, a continue from the wrong directory refused
-naming the row's directory, a continue with no row saying so, a
+with a `sitecustomize` on `PYTHONPATH` and one through a tree of symbolic links to the checkout,
+each refused, a continue from the wrong directory refused naming the row's directory, a continue
+with no row saying so, a
 `status` row carrying `dir=`, and the others), the orchestrator (the example policy and the defaults
 line, an unknown key and value, a full slot table and an owner overrun and the queued `start` line,
 the disk floor with a prune and one that does not free enough, the reserve and the credit shapes
@@ -392,7 +393,8 @@ if __name__ == '__main__' and not sys.flags.isolated:
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG_DIR = os.path.join(ROOT, 'opencode')
 FIXTURES = os.path.join(ROOT, 'script', 'fixtures', 'opencode_junior')
-STAND_IN = os.path.join(FIXTURES, 'fake_opencode')
+STAND_IN = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'script',
+                        'fixtures', 'opencode_junior', 'fake_opencode')
 PS_PATHS = ('/bin/ps', '/usr/bin/ps')
 LAUNCHER_COMMANDS = ('start', 'continue', 'drain')
 AGENT_ID_PATH = os.path.join(ROOT, 'script', 'agent_id')
@@ -2008,8 +2010,8 @@ def inside_lane_session(env=None, table=None, pid=None):
     path: the launcher writes it into every child. `OPENCODE_SESSION_ID` naming a handle with a
     launch row in the agent ledger is the second. Both come from the caller's environment, which
     the caller can edit, so the rule is the third: a launcher run among this process's ancestors
-    (`launcher_ancestor`). Ancestry is not consulted when `OPENCODE_BIN` is exactly STAND_IN, the
-    self-test's stand-in for opencode, which runs no model.
+    (`launcher_ancestor`). Ancestry is not consulted when `OPENCODE_BIN` is exactly STAND_IN (a real
+    path), the self-test's stand-in for opencode, which runs no model.
     """
     env = os.environ if env is None else env
     if 'OPENCODE_JUNIOR_LAUNCHED' in env:
@@ -2179,7 +2181,7 @@ def gone(pid):
 def selftest_tree(expect):
     """Runs this script against fake_opencode: a timeout, a SIGTERM and an orphaned job must leave
     nothing alive (the orphan only on Linux)."""
-    fake = os.path.join(FIXTURES, 'fake_opencode')
+    fake = STAND_IN
     with tempfile.TemporaryDirectory() as tmp:
         brief = os.path.join(tmp, 'brief.md')
         with open(brief, 'w') as f:
@@ -2336,7 +2338,7 @@ def selftest_tree(expect):
 def selftest_detach(expect):
     """Detached runs against fake_opencode: done, stopped, a SIGTERM, a dead launcher continued, and
     the refusals. Each numbered step is one case."""
-    fake = os.path.join(FIXTURES, 'fake_opencode')
+    fake = STAND_IN
     script = os.path.abspath(__file__)
     S = 'ses_' + 'b' * 26
     T = 'ses_' + 'c' * 26
@@ -2596,7 +2598,7 @@ def run(args, *rest, **options):
 subprocess.run = run
 ''')
                 forge = {name: os.path.join(tmp, f'forge.{name}')
-                         for name in ('c4', 'e4', 'c5', 'e5', 'done')}
+                         for name in ('c4', 'e4', 'c5', 'e5', 'c6', 'e6', 'done')}
                 forged_ps = (f'env -u OPENCODE_JUNIOR_LAUNCHED -u OPENCODE_SESSION_ID '
                              f'PATH={q(fakebin)}:$PATH '
                              f'OPENCODE_BIN={q(os.path.join(tmp, "absent", "opencode"))} '
@@ -2606,8 +2608,25 @@ subprocess.run = run
                                  f'OPENCODE_BIN={q(os.path.join(tmp, "absent", "opencode"))} '
                                  f'{q(script)} start {q(tmp)} {q(brief)} --session '
                                  f'ses_{"f" * 26}')
+                tree = os.path.join(tmp, 'tree')
+                os.makedirs(os.path.join(tree, 'script'), exist_ok=True)
+                for name in os.listdir(os.path.join(ROOT, 'script')):
+                    if name != 'fixtures':
+                        os.symlink(os.path.join(ROOT, 'script', name),
+                                   os.path.join(tree, 'script', name))
+                os.symlink(os.path.join(ROOT, 'opencode'), os.path.join(tree, 'opencode'))
+                os.symlink(os.path.join(ROOT, 'agents'), os.path.join(tree, 'agents'))
+                stand_in_tree = os.path.join(tree, 'script', 'fixtures', 'opencode_junior')
+                os.makedirs(stand_in_tree, exist_ok=True)
+                os.symlink(os.path.join(tmp, 'absent', 'opencode'),
+                           os.path.join(stand_in_tree, 'fake_opencode'))
+                tree_start = (f'env -u OPENCODE_JUNIOR_LAUNCHED -u OPENCODE_SESSION_ID '
+                              f'OPENCODE_BIN={q(os.path.join(stand_in_tree, "fake_opencode"))} '
+                              f'{q(os.path.join(tree, "script", "opencode_junior"))} start '
+                              f'{q(tmp)} {q(brief)} --session ses_{"f" * 26}')
                 command = (f'{forged_ps} 2> {q(forge["e4"])}; echo $? > {q(forge["c4"])}; '
                            f'{sitecustomize} 2> {q(forge["e5"])}; echo $? > {q(forge["c5"])}; '
+                           f'{tree_start} 2> {q(forge["e6"])}; echo $? > {q(forge["c6"])}; '
                            f'touch {q(forge["done"])}')
                 r = run('start', tmp, brief, '--parent', 'none',
                         FAKE_OPENCODE_SAY='Outcome: done', FAKE_OPENCODE_RUN=command,
@@ -2617,6 +2636,9 @@ subprocess.run = run
                        (0, '1', refused_start))
                 expect('nest 5 a start with a sitecustomize on PYTHONPATH is refused',
                        (first(forge['c5']), first(forge['e5'])), ('1', refused_start))
+                expect('nest 6 a start through a tree of symbolic links to the checkout is '
+                       'refused', (first(forge['c6']), first(forge['e6'])),
+                       ('1', refused_start))
             finally:
                 for session in (S, T, U):
                     state = read_state(session_path(session, '.json'))
@@ -3504,7 +3526,7 @@ def selftest_reap(expect):
         expect('reap_orphans waits for every finished child but opencode',
                (collected, opencode.wait()), (True, 3))
         other.wait()
-    fake = os.path.join(FIXTURES, 'fake_opencode')
+    fake = STAND_IN
     with tempfile.TemporaryDirectory() as tmp:
         brief = os.path.join(tmp, 'brief.md')
         with open(brief, 'w') as f:
