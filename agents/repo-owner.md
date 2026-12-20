@@ -129,7 +129,10 @@ later issues advance.
 The helper command is `triage.py inbox <owner>/<repo>`. It checks six labelled fields: Customer,
 Driver, Scope (or What), Acceptance, Dependencies (or Needs, or a non-empty `Blocked-by:` or
 `Blocked by:` line), and Priority. A field counts when its line is bold or plain, in any case, and
-has non-empty text after the colon.
+has non-empty text after the colon, or when it is a `### <name>` heading, as an issue form renders
+it, whose section up to the next heading holds text other than `_No response_`. Filers find the
+fields, the block to copy and the priority vocabulary in `skills/writing/SKILL.md`, "Filing an
+issue", and the Work form (`.github/ISSUE_TEMPLATE/work.yml`) asks for them.
 
 The trust gate decides before any text is read. An issue whose author is not trusted under
 `[trust]` gets neither a label nor a comment; the step prints `#<number> untrusted intake` and does
