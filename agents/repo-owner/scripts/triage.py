@@ -363,6 +363,7 @@ def main(argv):
 
 
 def selftest():
+    real_gh = gh
     settings = config.load(env={})
     labels = settings['labels']
     items = [
@@ -767,7 +768,7 @@ def selftest():
             globals()['gh'] = saved_gh
             if saved_config is not None:
                 os.environ[config.ENV] = saved_config
-    cases.append(('stale restores gh', globals()['gh'] is saved_gh, True))
+    cases.append(('stale restores gh', globals()['gh'] is real_gh, True))
     bad = 0
     for label, got, want in cases:
         if got != want:
