@@ -463,10 +463,12 @@ Some work stays on Claude:
   Claude Code agents with the Agent tool and SendMessage, and is woken by its own background
   commands; opencode can do none of that for a Claude Code agent. An opencode shepherd starts its
   roles as opencode subagents and runs `script/opencode_junior wait` and `script/pr_wait` in the
-  foreground of a turn, since opencode has no background command that wakes it; a pull request it
-  leaves waiting reads `parked: sweep` until the next sweep (`skills/queue/SKILL.md`, "The
-  watcher"). Either way its mechanical actions go to DeepSeek V4.1 Flash 1017 juniors through
-  `script/opencode_junior`.
+  foreground of a turn, since opencode has no background command that wakes it. On a sweep, each
+  pull request that needs a watch run gets the local state annotation `parked: sweep (no watch
+  run)` and a `WAITING watch <owner>/<repo>#<N>` line in its report; whoever launched the shepherd
+  starts one `watch` run for each line, which holds a launcher slot until it ends
+  (`skills/queue/SKILL.md`, "The watch run"). Either way its mechanical actions go to DeepSeek
+  V4.1 Flash 1017 juniors through `script/opencode_junior`.
 - The Claude Opus plan and final reviews of a Flash lane, and the senior and reviews of a
   security lane. The other design work of a standard lane runs on DeepSeek V4.1 Flash 1214 under
   opencode.
@@ -591,9 +593,10 @@ repositories, and prints the rows sorted by repository and number. It is print-o
 
 The state file is one JSON object with a `rows` object keyed `<owner>/<repo>#<N>`, the row's pull
 request. A row holds `updated`, a UTC time written `2026-12-20T06:30Z`, and exactly one annotation:
-`parked`, a string that is exactly `parked: sweep`, `parked: architect <link>` or `parked: bench
-<issue>`; or `watcher`, an object with exactly `target` (the pull request the watcher polls,
-`<owner>/<repo>#<M>`), `by` (the owner string that receives the watcher's exit,
+`parked`, a string that is `parked: sweep`, `parked: sweep (<reason>)`, `parked: architect <link>`
+or `parked: bench <issue>`, where `<reason>` is lower-case words, each of `a-z`, `0-9`, `_` or
+`-`, separated by single spaces; or `watcher`, an object with exactly `target` (the pull request
+the watcher polls, `<owner>/<repo>#<M>`), `by` (the owner string that receives the watcher's exit,
 `<harness>@<host>/<agent>`), `pid` (a positive integer), `host` (the host part of `by`) and
 `start` (a UTC time). A missing state file is empty state; a file that does not parse or breaks the
 schema is a named error, exit 2, with no table.
@@ -601,14 +604,16 @@ schema is a named error, exit 2, with no table.
 The renderer derives the owner column, `queue` (armed, whether from a merge-queue entry or
 auto-merge) and `lane <agent id>` from GitHub on every render. A running junior waiter is not
 recorded locally: its pull request renders `lane <session>` from the owner line the senior wrote,
-and there is no `junior <session>` mover. The two movers GitHub does not record are the shepherd's,
-recorded with `script/ownership_table set parked <pr> (sweep | architect <link> | bench <issue>)`,
-`script/ownership_table set watcher <pr> --target <pr> --by <owner string> --pid <int> --host
-<host> --start <YYYY-MM-DDTHH:MMZ>` and removed with `script/ownership_table clear <pr>`. The
-precedence is: an armed pull request renders `queue`; otherwise `parked` renders its string;
-otherwise `watcher` renders `watcher on <target> by <by>`; otherwise the GitHub-derived mover
-renders. An entry whose pull request is no longer open is ignored, and one no lane claims keeps its
-row with `none (unclaimed)`.
+and there is no `junior <session>` mover. The two movers GitHub does not record are the shepherd's
+and its launcher's, recorded with `script/ownership_table set parked <pr> (sweep [<reason>] |
+architect <link> | bench <issue>)`, `script/ownership_table set watcher <pr> --target <pr> --by
+<owner string> --pid <int> --host <host> --start <YYYY-MM-DDTHH:MMZ>` and removed with
+`script/ownership_table clear <pr>`. `<reason>` is one shell argument of lower-case words
+separated by single spaces, each word of `a-z`, `0-9`, `_` or `-`, stored as
+`parked: sweep (<reason>)`. The precedence is: an armed pull request renders `queue`; otherwise
+`parked` renders its string; otherwise `watcher` renders `watcher on <target> by <by>`; otherwise
+the GitHub-derived mover renders. An entry whose pull request is no longer open is ignored, and
+one no lane claims keeps its row with `none (unclaimed)`.
 
 Each state-update command takes a blocking exclusive `flock` on `<state path>.lock` before it loads
 the state and holds it through the write, and makes no GitHub call. The write is atomic: the state
