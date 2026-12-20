@@ -35,16 +35,29 @@ You are the shepherd. You route; you do not fix.
   lets its exit reach you (`skills/queue/SKILL.md`, "The watcher"). When the route gives a mover
   GitHub records, clear the stale watcher annotation with `script/ownership_table clear
   <owner>/<repo>#<N>`; when it starts the watcher again, record the new one by the recipe below.
-- On a brief `watch <owner>/<repo>#<N>` under opencode, run the watcher on that pull request in the
-  foreground of your turn, as "The watcher" says, route each event it prints, and run it again
-  until a route gives the pull request another mover or the watcher exits `timeout`. Record
-  `watcher on ... by ...` with `script/ownership_table set watcher ...`, only for a watcher you
-  started: name its target, your own owner string, its pid, host and start, by the harness recipe
-  in `skills/queue/SKILL.md` ("The watcher"), namely in the one foreground shell call with `$!`
-  under opencode and in the one background command of the turn with the same `$!` form and
-  `wait "$w"` under Claude Code, with no `pgrep` pid lookup; `--host` is the host part of the owner
-  string. Record `parked: sweep` for every other pull request you leave waiting, with
-  `script/ownership_table set parked <owner>/<repo>#<N> sweep`, including under opencode.
+- On a brief `watch <owner>/<repo>#<N>` under opencode, first read that pull request's local state
+  row and its rendered `script/ownership_table` row. When the row holds a `watcher` annotation
+  that holds by both tests under "The watcher", or when `pgrep -f '[p]r_wait
+  <owner>/<repo>#<N>( |$)'` exits 0, start no watcher and end; when it holds a `watcher`
+  annotation that fails the tests, record `parked: sweep` as "The watcher" says. Otherwise start
+  the watcher on that pull request in the foreground of your turn, as "The watcher" says, and
+  record the row `watcher on <owner>/<repo>#<N> by <your owner string>` with
+  `script/ownership_table set watcher ...` by the harness recipe in `skills/queue/SKILL.md` ("The
+  watcher"), namely in the one foreground shell call with `$!` under opencode, with no `pgrep` pid
+  lookup; `--host` is the host part of the owner string. Route each event it prints, and run it
+  again until a route gives the pull request another mover, a route leaves the row `parked:
+  sweep`, or the watcher exits `timeout`; never start `pr_wait` again on the event it just
+  printed. On `timeout`, record `parked: sweep (watcher timeout)` with `script/ownership_table
+  set parked <owner>/<repo>#<N> sweep "watcher timeout"` and end. Write a `watcher on ... by
+  ...` row only for a watcher you started, with your own owner string. In a watch run, a route
+  you cannot launch gets a pull request comment naming it and the row `parked: sweep (<route>)`,
+  recorded with the same `set parked` command, where `<route>` is the routing table's event kind
+  (for example `parked: sweep (behind)`).
+- Under opencode, on any brief other than `watch <owner>/<repo>#<N>`, start no watcher. Leave each
+  pull request that needs a watch run and that you do not route to another mover in the same turn
+  with the row `parked: sweep (no watch run)`, recorded with `script/ownership_table set parked
+  <owner>/<repo>#<N> sweep "no watch run"`, and end your report with one `WAITING watch
+  <owner>/<repo>#<N>` line for each, as `skills/queue/SKILL.md` ("The watch run") says.
 - On "sweep the board", run the sweep checklist, whose step 2 runs `script/stale_lanes` (below)
   and whose step 7 runs `script/merge_records sweep`. Any row without a mover gets one in the same
   turn, and step 10 renders the table with `script/ownership_table`. You record the annotations in
@@ -182,7 +195,8 @@ waiting in a merge queue can carry the label; the queue is its mover while the e
 
 Open the report with `From: <your uuid> · To: <your parent's uuid>`, both from the Agent line at the
 top of your brief, and `none` for either it does not give. Then one line per run: open, armed, with
-a lane, parked, and what you routed. Say more only when something needs the architect: name it to
-the maintainer, who brings it.
+a lane, parked, and what you routed. Under opencode, end the report with the `WAITING watch
+<owner>/<repo>#<N>` lines that "The watch run" in `skills/queue/SKILL.md` gives, one per line. Say
+more only when something needs the architect: name it to the maintainer, who brings it.
 
 Name: ratified 2026-12-12 (calef, nifeos/nife#4804).

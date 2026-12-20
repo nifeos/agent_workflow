@@ -3,7 +3,7 @@
 
     script/ownership_table                    print the table
     script/ownership_table --selftest         check the renderer with no network call
-    script/ownership_table set parked <owner>/<repo>#<N> sweep
+    script/ownership_table set parked <owner>/<repo>#<N> sweep [<reason>]
     script/ownership_table set parked <owner>/<repo>#<N> architect <link>
     script/ownership_table set parked <owner>/<repo>#<N> bench <issue>
     script/ownership_table set watcher <owner>/<repo>#<N> --target <owner>/<repo>#<M>
@@ -22,7 +22,8 @@ JSON object with a `rows` object and no other top-level key, keyed by `<owner>/<
 row's pull request. A row holds `updated`, a UTC time written `2026-12-20T06:30Z`, and exactly one
 annotation:
 
-- `parked`: one of `parked: sweep`, `parked: architect <link>` and `parked: bench <issue>`;
+- `parked`: one of `parked: sweep`, `parked: sweep (<reason>)`, `parked: architect <link>`
+  and `parked: bench <issue>`, where `<reason>` is one argument with no parentheses or newline;
 - `watcher`: an object with exactly `target` (the pull request the watcher polls, written
   `<owner>/<repo>#<M>`, the row's own or a blocker), `by` (the owner string whose agent receives
   the watcher's exit, `<harness>@<host>/<agent>`), `pid` (a positive integer, never a boolean),
@@ -48,7 +49,7 @@ THE MOVER. GitHub records movement in two forms, and the local state adds two:
    `skills/queue/SKILL.md`). The queue moves it whatever its owner line says, and an armed pull
    request renders `queue` even when the local state holds a `parked` or `watcher` annotation;
 2. otherwise a `parked` annotation renders its stored string exactly, `parked: sweep`,
-   `parked: architect <link>` or `parked: bench <issue>`;
+   `parked: sweep (<reason>)`, `parked: architect <link>` or `parked: bench <issue>`;
 3. otherwise a `watcher` annotation renders `watcher on <target> by <by>`;
 4. otherwise `lane <agent id>` when the owner line names an owner string of the form
    `<harness>@<host>/<agent>`, `<agent id>` being the part after its last `/`;
@@ -73,9 +74,11 @@ table counts each row by its rendered mover:
 STATE UPDATES. `set parked`, `set watcher` and `clear` are the only forms that write the file, and
 none of them makes a GitHub call:
 
-- `set parked <ref> sweep`, `set parked <ref> architect <link>` and `set parked <ref> bench
-  <issue>` store `parked: <reason>` and `updated` as the current UTC time, replacing a watcher on
-  that row;
+- `set parked <ref> sweep`, `set parked <ref> sweep <reason>`, `set parked <ref> architect
+  <link>` and `set parked <ref> bench <issue>` store `parked: sweep`, `parked: sweep (<reason>)`,
+  `parked: architect <link>` and `parked: bench <issue>`, with `updated` as the current UTC time,
+  replacing a watcher on that row. `<reason>` is one argument with no parentheses, newline or
+  empty text;
 - `set watcher <ref> --target <pr> --by <owner string> --pid <int> --host <host> --start <time>`
   stores the five-field watcher and `updated`, replacing a parked annotation or watcher there;
 - `clear <ref>` removes the row, and is idempotent when the row is absent.
@@ -123,7 +126,8 @@ but not paged.
 
 Name: provisional, minted 2026-12-16 (UTC) by lane/86-ownership-table (#86). The state file's rows
 and the state-update subcommands `set` and `clear` with their option names are provisional, minted
-2026-12-20 (UTC) by lane/255-ownership-table-local-state.
+2026-12-20 (UTC) by lane/255-ownership-table-local-state. The `parked: sweep (<reason>)` form is
+provisional, minted 2026-12-20 (UTC) by lane/240-opencode-watch (#261).
 """
 
 import contextlib
@@ -150,14 +154,14 @@ SINCE = re.compile(r'\bsince\s+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z)\b')
 OWNER_FORM = re.compile(r'[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+/\S+')
 REF = re.compile(r'[a-z0-9_.-]+/[a-z0-9_.-]+#[1-9][0-9]*')
 WHEN = re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z')
-PARKED = re.compile(r'parked: (sweep|architect \S+|bench \S+)')
+PARKED = re.compile(r'parked: (sweep(?: \([^()\n]+\))?|architect \S+|bench \S+)')
 HOST = re.compile(r'[A-Za-z0-9_.-]+')
 FIELDS = ('number isDraft body mergeQueueEntry{state} '
           'autoMergeRequest{enabledAt}')
 WATCHER_FIELDS = ('target', 'by', 'pid', 'host', 'start')
 WATCHER_OPTIONS = tuple('--' + name for name in WATCHER_FIELDS)
 USAGE = """usage: script/ownership_table | script/ownership_table --selftest
-       script/ownership_table set parked <owner>/<repo>#<N> sweep
+       script/ownership_table set parked <owner>/<repo>#<N> sweep [<reason>]
        script/ownership_table set parked <owner>/<repo>#<N> architect <link>
        script/ownership_table set parked <owner>/<repo>#<N> bench <issue>
        script/ownership_table set watcher <owner>/<repo>#<N> --target <owner>/<repo>#<M> --by <owner string> --pid <int> --host <host> --start <YYYY-MM-DDTHH:MMZ>
@@ -565,6 +569,8 @@ def parked_reason(args):
     """`parked: <reason>` from the words after `set parked <ref>`, or None when malformed."""
     if len(args) == 1 and args[0] == 'sweep':
         reason = 'parked: sweep'
+    elif len(args) == 2 and args[0] == 'sweep':
+        reason = 'parked: sweep ({})'.format(args[1])
     elif len(args) == 2 and args[0] in ('architect', 'bench'):
         reason = 'parked: {} {}'.format(args[0], args[1])
     else:
@@ -795,6 +801,16 @@ def selftest():
         with open(valid_path, 'w', encoding='utf-8') as sink:
             json.dump(valid, sink)
         check(1, 'a valid state file loads its rows', load_state(valid_path), valid)
+        reason_row = {'parked': 'parked: sweep (no watch run)', 'updated': stamp}
+        reason_state = {'rows': {'nifeos/agent_workflow#255': reason_row}}
+        reason_path = os.path.join(scratch, 'reason.json')
+        with open(reason_path, 'w', encoding='utf-8') as sink:
+            json.dump(reason_state, sink)
+        try:
+            loaded = load_state(reason_path)
+        except StateError as error:
+            loaded = 'error: {}'.format(error)
+        check(1, 'a valid state file loads a sweep reason', loaded, reason_state)
 
         # 2. Malformed state.
         bad_dir = os.path.join(scratch, 'bad')
@@ -834,6 +850,15 @@ def selftest():
                   json.dumps({'rows': {'nifeos/a#1': {'parked': 'parked: sweep'}}}))
         malformed('a bad parked string',
                   json.dumps({'rows': {'nifeos/a#1': {'parked': 'parked: later',
+                                                      'updated': stamp}}}))
+        malformed('an empty sweep reason',
+                  json.dumps({'rows': {'nifeos/a#1': {'parked': 'parked: sweep ()',
+                                                      'updated': stamp}}}))
+        malformed('a sweep reason with a parenthesis',
+                  json.dumps({'rows': {'nifeos/a#1': {'parked': 'parked: sweep (no (x))',
+                                                      'updated': stamp}}}))
+        malformed('a sweep reason ending in a newline',
+                  json.dumps({'rows': {'nifeos/a#1': {'parked': 'parked: sweep (x)\n',
                                                       'updated': stamp}}}))
         malformed('a bad watcher target', watcher_text(target='nifeos/a'))
         malformed('a mixed-case row key',
@@ -880,6 +905,8 @@ def selftest():
 
         # 3. Parked annotations.
         for reason in ('parked: sweep',
+                       'parked: sweep (no watch run)',
+                       'parked: sweep (behind)',
                        'parked: architect https://github.com/nifeos/agent_workflow/issues/9',
                        'parked: bench nifeos/nife#9'):
             annotation = {'parked': reason, 'updated': stamp}
@@ -958,6 +985,14 @@ def selftest():
               (0, True, {'nifeos/a#7': {'parked': 'parked: sweep', 'updated': frozen}},
                'ownership_table: nifeos/a#7 parked: sweep'))
         drop_state()
+        code, out, err = run_main(['ownership_table', 'set', 'parked', 'nifeos/a#10', 'sweep',
+                                   'no watch run'])
+        check(8, 'set parked sweep with a reason stores and prints the reason form',
+              (code, os.path.isfile(path), load_state(path)['rows'], out.strip()),
+              (0, True, {'nifeos/a#10': {'parked': 'parked: sweep (no watch run)',
+                                         'updated': frozen}},
+               'ownership_table: nifeos/a#10 parked: sweep (no watch run)'))
+        drop_state()
         code, out, err = run_main(['ownership_table', 'set', 'parked', 'nifeos/a#8',
                                    'architect',
                                    'https://github.com/nifeos/agent_workflow/issues/9'])
@@ -1028,6 +1063,13 @@ def selftest():
             'a bad parked reason': ['set', 'parked', 'nifeos/a#7', 'elsewhere'],
             'a parked reason ending in a newline':
                 ['set', 'parked', 'nifeos/a#7', 'sweep\n'],
+            'an empty sweep reason': ['set', 'parked', 'nifeos/a#7', 'sweep', ''],
+            'a sweep reason with a parenthesis':
+                ['set', 'parked', 'nifeos/a#7', 'sweep', 'no (watch run)'],
+            'a sweep reason ending in a newline':
+                ['set', 'parked', 'nifeos/a#7', 'sweep', 'no watch run\n'],
+            'an unquoted sweep reason':
+                ['set', 'parked', 'nifeos/a#7', 'sweep', 'no', 'watch run'],
             'a parked architect with no link': ['set', 'parked', 'nifeos/a#7', 'architect'],
             'a missing watcher option': watcher_args[:-2],
             'a duplicate watcher option': watcher_args + ['--pid', '12345'],
