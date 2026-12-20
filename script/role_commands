@@ -49,11 +49,13 @@ option exactly. A listed option that ends in `=` also allows that option with an
 checked. `-*` allows any option, and only in a rule for a program named by a path. An argument
 that begins with a parameter or a substitution counts as an option, allowed only where the rule
 lists `-$`. A clustered or attached short option is allowed only when the rule spells it out. The
-working directory is the hook's, or the leading `cd`'s, through `realpath`. The scratch is the
-table's `scratch`, `~/.cache/agent_workflow/pr-review`, where `~` is the judging user's passwd
-home and never `HOME`, through `realpath`. A command's `$(...)` is judged against the row, except
-the one exact command a row's `assignments` names for each variable and the one exact `cat
-<path>` that `kill` may read a process ID with.
+working directory is the hook's, or the leading `cd`'s, through `realpath`. The scratch is two
+areas, each under the judging user's passwd home and never `HOME`, through `realpath`. The run
+area is the table's `scratch`, `~/.cache/agent_workflow/pr-review`: clones, checkouts and builds
+happen there, and no redirection or shell write reaches it. The notes area is the table's
+`notes`, `~/.cache/agent_workflow/pr-review-notes`: redirections and shell writes go there, and
+no program, script, build, `git` or `gh` command runs there. A command's `$(...)` is judged
+against the row, except the one exact command a row's `assignments` names for each variable.
 
 EXIT CODES. 0 for ok or allowed; 1 for refused, invalid or a failed case; 2 for bad usage.
 
@@ -1033,6 +1035,8 @@ def judge_words(words, nested, entry, cwd, anchor, notes):
     if normalized is None:
         return None
     program, args = normalized
+    if program in ("git", "gh") and in_scratch(cwd, notes):
+        return "git and gh do not run in the notes area"
     shown = " ".join([program] + args)
     if len(shown) > 120:
         shown = shown[:120] + "\u2026"
@@ -1411,6 +1415,7 @@ def test_matcher_cases(root):
          f"cd {N} && cp a b && mv b c && touch d && mkdir -p e", None),
         ("a redirection in the notes area", f"echo x > {N}/review.md", None),
         ("a cp in the notes area", f"cd {N} && cp a b", None),
+        ("a git status in the run area", f"cd {S}/r && git status", None),
         ("a clone with a branch", f"git clone -b main https://github.com/o/r {S}/r", None),
         ("a clone with a depth", f"git clone --depth 1 https://github.com/o/r {S}/r", None),
         ("a redirection to /dev/null", "git log > /dev/null 2>&1", None),
@@ -1551,6 +1556,10 @@ def test_matcher_cases(root):
         ("a script in the notes area", f"python3 {N}/a.py", None),
         ("a program in the notes area", f"{N}/a.sh", None),
         ("a make in the notes area", f"cd {N} && make", None),
+        ("a git status in the notes area", f"cd {N} && git status", None),
+        ("a git diff under the notes area", f"cd {N}/x && git diff", None),
+        ("a git log in the notes area", f"cd {N} && git log", None),
+        ("a gh command in the notes area", f"cd {N} && gh pr view 1", None),
         ("a cp into the run area", f"cd {S} && cp a b", None),
         ("a hash in an endpoint", "gh api 'repos/o/r/issues/1#/comments' -f body=x", None),
         ("a token before cat",
