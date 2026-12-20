@@ -328,8 +328,14 @@ missing or excess, and the check names each one.
 
 It reads coverage with the Apps' JWTs and mints no token. It exits 0 on a match, 1 on a mismatch,
 2 on a table or usage fault and 3 on a failed read, which is never a match. It never changes an
-installation, and it depends on the maintainer's login for the listing (#232). #235 adds `report`
-and the repo owner's step.
+installation, and it depends on the maintainer's login for the listing (#232).
+
+`script/app_installations report` runs the same check and keeps one issue labeled
+`needs-architect` in the table's `report_repository`: a mismatch opens it, or updates it when the
+list changes, and a match closes it. The issue names each installation's settings page and the
+repositories to add and to remove, and it counts private repositories without naming them. It
+holds no run time, so a mismatch that persists leaves it alone, and a failed read touches no issue.
+The repo owner of that repository runs it at most once a day.
 
 ## Bracketed lanes
 
