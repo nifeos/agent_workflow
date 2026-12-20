@@ -57,9 +57,11 @@ the one exact command a row's `assignments` names for each variable and the one 
 EXIT CODES. 0 for ok or allowed; 1 for refused, invalid or a failed case; 2 for bad usage.
 
 BUGS.
-- a program a row allows runs whatever it runs: `sed`'s `e` command, `awk`'s `system()`, `find`'s
-  actions, `cargo` and `make` through build scripts, and `:scratch-program` through a cloned
-  repository's script;
+- a program a row allows runs whatever it runs: `cargo` and `make` run build scripts and
+  `:scratch-program` runs a cloned repository's script, all only with the cwd in the scratch, and
+  outside the sandbox until layer 2 part 4 lands;
+- until then, the reviewer's definition builds only pull requests whose head repository is in
+  nifeos or partsfoundry, and reviews a fork's without building (#253);
 - a double-quoted parameter (`"$f"`) is compared as written, so it may hold an option at run time;
   every option a rule lists is one the rule allows anyway, but a parameter that expands to an
   unlisted option is not seen;
@@ -72,7 +74,8 @@ BUGS.
   not seen;
 - `gh api --input` is read from the file as it is when the command is judged, so a file the same
   command writes first is read as it was;
-- redirections and file writes are not judged; the host sandbox limits them.
+- a file one of the reviewer's builds or scripts writes is not judged; the host sandbox limits
+  it.
 """
 
 import json
@@ -88,7 +91,8 @@ TABLE_PATH = os.path.join(os.path.dirname(os.path.realpath(__file__)), "role_com
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
 PREDICATES = {"gh-api-read": 0, "gh-api-post": 1, "scratch-rm": 0, "scratch-program": 0,
-              "scratch-git": 0, "own-process": 0, "tar-read": 0}
+              "scratch-git": 0, "own-process": 0, "tar-read": 0, "scratch-write": 0,
+              "scratch-clone": 0}
 WRAPPERS = ("systemd-run", "timeout", "setsid")
 MARKER = "$(\u2026)"
 
@@ -129,7 +133,7 @@ def parse_call(text):
 def split_commands(text):
     """The simple commands in `text`, each a list of words, or raise Unjudged."""
     commands = []
-    for words, nested, _operator in parse_call(text):
+    for words, nested, _operator, _targets in parse_call(text):
         commands.extend(nested)
         commands.append(words)
     return commands
@@ -147,19 +151,21 @@ class Call:
         """Hold the text and the position."""
         self.text = text
         self.i = 0
+        self.targets = []
 
     def parse(self):
-        """Every top-level command with its nested commands and the operator after it."""
+        """Every top-level `(words, nested, operator, targets)` of the call."""
         commands = []
         while True:
             self.blanks()
             if self.i >= len(self.text):
                 break
+            self.targets = []
             words, nested = self.command()
             operator = self.operator()
             if not words:
                 raise outside(f"a dangling `{operator}`")
-            commands.append((words, nested, operator))
+            commands.append((words, nested, operator, self.targets))
         if commands and commands[-1][2] in ("&&", "||", "|"):
             raise outside(f"a dangling `{commands[-1][2]}`")
         return commands
@@ -240,12 +246,14 @@ class Call:
         self.redirect(text[self.i])
 
     def redirect(self, operator):
-        """Drop a redirection with its target word, which must hold no `$`."""
+        """Read a redirection with its target word, which must hold no `$`."""
         self.i += len(operator)
         self.blanks()
         target = self.word([])
         if not target or "$" in target:
             raise outside(f"the redirection `{operator}`")
+        if operator != "<":
+            self.targets.append((operator, target))
 
     def word(self, nested):
         """One word, its parts joined, the commands of its substitutions added to `nested`."""
@@ -378,7 +386,7 @@ class Call:
         commands = parse_call(inner) if inner.strip() else []
         if len(commands) > 1:
             raise outside("a substitution that is not one plain command")
-        for words, _nested, _operator in commands:
+        for words, _nested, _operator, _targets in commands:
             nested.append(words)
         parts.append("$(\u2026)")
         self.i = found + 1
@@ -390,7 +398,7 @@ class Call:
 def parse_rule(words, text):
     """One rule, parsed once: its verb and either its predicate or its pattern."""
     verb = words[0]
-    if verb != "allow":
+    if verb not in ("allow", "allow-in-scratch"):
         raise TableError(f"rule {text!r}: the verb `{verb}` is not allow")
     rest = words[1:]
     if not rest:
@@ -404,7 +412,7 @@ def parse_rule(words, text):
         if len(arguments) != count:
             raise TableError(f"rule {text!r}: :{name} takes {count} argument(s), "
                              f"not {len(arguments)}")
-        return {"text": text, "predicate": name, "arguments": arguments}
+        return {"text": text, "verb": verb, "predicate": name, "arguments": arguments}
     program = rest[0]
     literals, options = [], []
     for word in rest[1:]:
@@ -416,8 +424,8 @@ def parse_rule(words, text):
             literals.append(word)
     if "-*" in options and "/" not in program:
         raise TableError(f"rule {text!r}: `-*` is only for a program named by a path")
-    return {"text": text, "predicate": None, "arguments": [], "program": program,
-            "literals": literals, "options": options}
+    return {"text": text, "verb": verb, "predicate": None, "arguments": [],
+            "program": program, "literals": literals, "options": options}
 
 
 def check_program(rule, root):
@@ -532,8 +540,11 @@ def load(path=TABLE_PATH, root=ROOT):
                 raise TableError(f"role {role!r}: assignments for {name!r} must be a non-empty "
                                  "list of words with no $, / or leading -")
             parsed_assignments[name] = tuple(words)
-        table[role] = {"rules": splice(rules, parsed_groups, f"role {role!r}", root),
-                       "wrappers": tuple(wrappers), "assignments": parsed_assignments}
+        spliced = splice(rules, parsed_groups, f"role {role!r}", root)
+        uses_scratch = any(rule["predicate"] is not None
+                           and rule["predicate"].startswith("scratch-") for rule in spliced)
+        table[role] = {"rules": spliced, "wrappers": tuple(wrappers),
+                       "assignments": parsed_assignments, "uses_scratch": uses_scratch}
     return table
 
 
@@ -820,20 +831,95 @@ def own_process(program, args, cwd, anchor, nested):
 
 
 def tar_read(program, args, cwd, anchor, nested):
-    """`:tar-read`: `tar` list or extract, with a fixed set of option spellings."""
+    """`:tar-read`: `tar` list or extract, into the scratch."""
     first = ("-x", "-t", "--extract", "--list", "-xf", "-xzf", "-xjf", "-xJf", "-tf", "-tzf",
              "-tjf", "-tJf")
-    allowed = ("-f", "-z", "-j", "-J", "-v", "-C", "--file=", "--gzip", "--strip-components=")
+    allowed = ("-f", "-z", "-j", "-J", "-v", "-C", "--file=", "--gzip", "--strip-components=",
+               "--directory=")
     if program != "tar" or not args or args[0] not in first:
         return False
-    for argument in args[1:]:
+    directory = None
+    index = 1
+    while index < len(args):
+        argument = args[index]
+        if argument == "-C":
+            if index + 1 >= len(args):
+                return False
+            directory = args[index + 1]
+            index += 2
+            continue
+        if argument.startswith("--directory="):
+            directory = argument.split("=", 1)[1]
+            index += 1
+            continue
         if argument.startswith("-"):
             if argument in allowed:
+                index += 1
                 continue
             if any(option.endswith("=") and argument.startswith(option) for option in allowed):
+                index += 1
                 continue
             return False
-    return True
+        index += 1
+    if directory is None:
+        return in_scratch(cwd, anchor)
+    return in_scratch(resolve(directory, cwd), anchor)
+
+
+def scratch_write(program, args, cwd, anchor, nested):
+    """`:scratch-write`: a file write that stays in the scratch."""
+    options = {"cp": ("-r", "-R", "-p", "-a", "-f", "-v"),
+               "mv": ("-f", "-v", "-n"),
+               "tee": ("-a",),
+               "touch": (),
+               "mkdir": ("-p",)}
+    if program not in options:
+        return False
+    paths = []
+    for argument in args:
+        if argument.startswith("-"):
+            if argument not in options[program]:
+                return False
+        else:
+            paths.append(argument)
+    if not paths:
+        return False
+    return all(in_scratch(resolve(path, cwd), anchor) for path in paths)
+
+
+def scratch_clone(program, args, cwd, anchor, nested):
+    """`:scratch-clone`: a clone from an https URL, into the scratch."""
+    allowed = ("--filter=", "--depth", "--depth=", "--branch", "-b", "--single-branch",
+               "--no-checkout", "-n", "-q", "--quiet", "--no-tags")
+    positionals = []
+    if program == "git":
+        if not args or args[0] != "clone":
+            return False
+        for argument in args[1:]:
+            if argument.startswith("-"):
+                if argument in allowed:
+                    continue
+                if any(option.endswith("=") and argument.startswith(option)
+                       for option in allowed):
+                    continue
+                return False
+            positionals.append(argument)
+        if not positionals or not positionals[0].startswith("https://"):
+            return False
+    elif program == "gh":
+        if args[:2] != ["repo", "clone"]:
+            return False
+        for argument in args[2:]:
+            if argument.startswith("-"):
+                return False
+            positionals.append(argument)
+        if not positionals:
+            return False
+    else:
+        return False
+    if len(positionals) > 1:
+        return in_scratch(resolve(positionals[1], cwd), anchor)
+    return in_scratch(cwd, anchor)
 
 
 PREDICATE_FUNCTIONS = {
@@ -843,6 +929,8 @@ PREDICATE_FUNCTIONS = {
     "scratch-git": scratch_git,
     "own-process": own_process,
     "tar-read": tar_read,
+    "scratch-write": scratch_write,
+    "scratch-clone": scratch_clone,
 }
 
 
@@ -853,6 +941,8 @@ def rule_matches(rule, program, args, cwd, anchor, nested):
         return gh_api_post(program, args, rule["arguments"][0], cwd, anchor, nested)
     if predicate is not None:
         return PREDICATE_FUNCTIONS[predicate](program, args, cwd, anchor, nested)
+    if rule["verb"] == "allow-in-scratch" and not in_scratch(cwd, anchor):
+        return False
     if not program_matches(rule["program"], program):
         return False
     literals = rule["literals"]
@@ -861,10 +951,8 @@ def rule_matches(rule, program, args, cwd, anchor, nested):
     for literal, argument in zip(literals, args):
         if not literal_matches(literal, argument):
             return False
-    if rule["program"] == "git" and literals:
-        if literals[0] == "clone" and not remote_word(args, https_only=True):
-            return False
-        if literals[0] == "ls-remote" and not remote_word(args):
+    if rule["program"] == "git" and literals and literals[0] == "ls-remote":
+        if not remote_word(args):
             return False
     options = rule["options"]
     for argument in args[len(literals):]:
@@ -957,16 +1045,27 @@ def spelling_exceptions(words, entry, nested):
 
 def leading_cd(commands):
     """Whether the call begins with the one `cd` form the grammar reads."""
-    words, nested, _operator = commands[0]
+    words, nested, _operator, _targets = commands[0]
     if len(words) != 2 or nested:
         return False
     path = words[1]
     if not path.startswith("/") or any(character in path for character in "$~*?["):
         return False
-    for _words, _nested, operator in commands[:-1]:
+    for _words, _nested, operator, _targets in commands[:-1]:
         if operator not in ("&&", "|"):
             return False
     return commands[-1][2] in ("", "&")
+
+
+def judge_targets(targets, entry, cwd, anchor):
+    """None when each redirection stays in the scratch, or the refusal for the first that does not."""
+    for _operator, target in targets:
+        if target == "/dev/null":
+            continue
+        if entry["uses_scratch"] and in_scratch(resolve(target, cwd), anchor):
+            continue
+        return f"the redirection to `{target}` is outside the scratch"
+    return None
 
 
 def judge(table, role, command, cwd, home=None):
@@ -987,7 +1086,7 @@ def judge(table, role, command, cwd, home=None):
             return CD_TEXT
         cwd = os.path.realpath(commands[0][0][1])
         commands = commands[1:]
-    for words, nested, _operator in commands:
+    for words, nested, _operator, targets in commands:
         start, skipped, detail = spelling_exceptions(words, entry, nested)
         if detail is not None:
             return detail
@@ -999,6 +1098,9 @@ def judge(table, role, command, cwd, home=None):
             detail = judge_words(inner, [], entry, cwd, anchor)
             if detail is not None:
                 return detail
+        detail = judge_targets(targets, entry, cwd, anchor)
+        if detail is not None:
+            return detail
         rest = words[start:]
         if rest[:1] == ["cd"]:
             return CD_TEXT
@@ -1250,13 +1352,21 @@ def test_matcher_cases(root):
          "git clone --filter=blob:none https://github.com/o/r "
          "/home/u/.cache/agent_workflow/pr-review/o-r-1/r", None),
         ("an ls-remote of a remote name", "git ls-remote --heads origin", None),
+        ("writes in scratch",
+         f"cd {S} && cp a b && mv b c && touch d && mkdir -p e", None),
+        ("a redirection in scratch", f"echo x > {S}/review.md", None),
+        ("a redirection to /dev/null", "git log > /dev/null 2>&1", None),
+        ("a tar extract in scratch by cd", f"cd {S} && tar -xzf a.tar.gz", None),
+        ("a tar extract into scratch by -C", f"tar -xzf a.tar.gz -C {S}", None),
+        ("a cargo test in scratch", f"cd {S}/r && cargo test --workspace --locked", None),
+        ("a wrapped cargo test in scratch",
+         f"cd {S}/r && systemd-run --user --scope -p MemoryMax=16G cargo test --workspace",
+         None),
+        ("a make in scratch", f"cd {S}/r && make -j", None),
+        ("a semver check in scratch",
+         f"cd {S}/r && cargo semver-checks --baseline-rev abc", None),
         ("an ls-remote over https", "git ls-remote https://github.com/o/r", None),
         ("a curl read", "curl -s -S -f -L -A agent https://crates.io/api/v1/crates/x", None),
-        ("a tar extract", "tar -xzf a.tar.gz", None),
-        ("a cargo test", "cargo test --workspace --locked", None),
-        ("a wrapped test", "systemd-run --user --scope -p MemoryMax=16G cargo test --workspace",
-         None),
-        ("a timed build", "timeout 600 cargo build --release", None),
         ("an rm in scratch", "rm -rf /home/u/.cache/agent_workflow/pr-review/o-r-1", None),
         ("an rm in scratch by cd", "cd /home/u/.cache/agent_workflow/pr-review/o-r-1 && rm -rf r", None),
         ("a scratch program", "/home/u/.cache/agent_workflow/pr-review/o-r-1/r/script/check", None),
@@ -1265,14 +1375,12 @@ def test_matcher_cases(root):
         ("a pid from a file", 'kill "$(cat /home/u/.cache/agent_workflow/pr-review/x/pid)"', None),
         ("a process group", "kill -- -$!", None),
         ("a sort after --", 'sort -- "$(cat n)"', None),
-        ("a semver check", "cargo semver-checks --baseline-rev abc", None),
         ("sleep and wait", "sleep 1 & wait $!", None),
         ("a log inside echo", 'echo "$(git log -1)"', None),
         ("a recursive grep", "grep -n -r x src", None),
         ("a head count", "head -20 f", None),
         ("an ls", "ls -l -a", None),
         ("the owner-line answer", ": lane-owner", None),
-        ("file writes", "cp a b && mv b c && touch d", None),
         ("a block edit",
          "/home/u/agent_workflow/script/block_edit check o/r#1 --block d/x.md "
          "--record /home/u/.cache/agent_workflow/pr-review/rec", None),
@@ -1354,6 +1462,25 @@ def test_matcher_cases(root):
          "cd /home/u/.cache/agent_workflow/pr-review/o-r-1 && git fetch ext::sh", None),
         ("a fetch of a file remote",
          "cd /home/u/.cache/agent_workflow/pr-review/o-r-1 && git fetch file:///x", None),
+        ("a sed read", "sed -n 1p f", None),
+        ("a sed e command", "sed -n '1e touch x' f", None),
+        ("an awk system", "awk 'BEGIN{system(\"id\")}'", None),
+        ("an awk print", "awk -F: '{print $1}' f", None),
+        ("a find exec", "find . -name x -exec rm {} ;", None),
+        ("a find fprint", "find . -fprint /tmp/y", None),
+        ("a curl to a file", "curl -o /home/u/.bashrc https://x", None),
+        ("a curl to a remote name", "curl -O https://x/y", None),
+        ("an mv outside scratch", "mv -f a /home/u/.bashrc", None),
+        ("a cp outside scratch", "cp a /home/u/x", None),
+        ("a tee outside scratch", "tee /home/u/x", None),
+        ("a tar extract into /home", "tar -xf a.tar -C /home/u", None),
+        ("a tar extract outside scratch", "tar -xzf a.tar.gz", None),
+        ("a clone outside scratch", "git clone https://github.com/o/r /home/u/x", None),
+        ("a cargo test outside scratch", "cargo test --workspace", None),
+        ("a make outside scratch", "make -j", None),
+        ("a redirection outside scratch", "echo x > /home/u/.bashrc", None),
+        ("a descriptor outside scratch", "git log 2> /home/u/x", None),
+        ("a timed build outside scratch", "timeout 600 cargo build --release", None),
         ("a token from a file",
          'GH_TOKEN="$(cat /home/u/token)" gh api repos/o/r/pulls/1/reviews -f event=COMMENT '
          "-f body=x", None),
