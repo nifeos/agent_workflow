@@ -950,23 +950,32 @@ def selftest():
         path = state_path()
         code, out, err = run_main(['ownership_table', 'set', 'parked', 'nifeos/a#7', 'sweep'])
         check(8, 'set parked sweep creates the file with the mover and the frozen time',
-              (code, os.path.isfile(path), load_state(path)['rows']['nifeos/a#7'],
+              (code, os.path.isfile(path), load_state(path)['rows'],
                out.strip()),
-              (0, True, {'parked': 'parked: sweep', 'updated': frozen},
+              (0, True, {'nifeos/a#7': {'parked': 'parked: sweep', 'updated': frozen}},
                'ownership_table: nifeos/a#7 parked: sweep'))
+        drop_state()
         code, out, err = run_main(['ownership_table', 'set', 'parked', 'nifeos/a#8',
                                    'architect',
                                    'https://github.com/nifeos/agent_workflow/issues/9'])
-        check(8, 'set parked architect stores the link form',
-              (code, load_state(path)['rows']['nifeos/a#8']),
-              (0, {'parked': 'parked: architect '
-                             'https://github.com/nifeos/agent_workflow/issues/9',
-                   'updated': frozen}))
+        check(8, 'set parked architect creates the file with the link form',
+              (code, os.path.isfile(path), load_state(path)['rows']),
+              (0, True, {'nifeos/a#8': {'parked': 'parked: architect '
+                                                  'https://github.com/nifeos/agent_workflow/'
+                                                  'issues/9',
+                                        'updated': frozen}}))
+        drop_state()
         code, out, err = run_main(['ownership_table', 'set', 'parked', 'nifeos/a#9',
                                    'bench', 'nifeos/nife#9'])
-        check(8, 'set parked bench stores the issue form',
-              (code, load_state(path)['rows']['nifeos/a#9']),
-              (0, {'parked': 'parked: bench nifeos/nife#9', 'updated': frozen}))
+        check(8, 'set parked bench creates the file with the issue form',
+              (code, os.path.isfile(path), load_state(path)['rows']),
+              (0, True, {'nifeos/a#9': {'parked': 'parked: bench nifeos/nife#9',
+                                        'updated': frozen}}))
+        for ref, words in (('nifeos/a#7', ['sweep']),
+                           ('nifeos/a#8', ['architect',
+                                           'https://github.com/nifeos/agent_workflow/issues/9']),
+                           ('nifeos/a#9', ['bench', 'nifeos/nife#9'])):
+            run_main(['ownership_table', 'set', 'parked', ref] + words)
         code, out, err = run_main(['ownership_table', 'set', 'watcher', 'nifeos/a#7',
                                    '--target', 'nifeos/a#7', '--by', by,
                                    '--pid', '12345', '--host', 'anvil',
