@@ -7,8 +7,8 @@
 
 `needs-architect` means a decision is ready to rule. The configured decision-maker reads
 `label:needs-architect org:nifeos org:partsfoundry`, picks items in their own order, and replies on
-the item with a line that starts `Ruling:`. This script is how a repository owner handles those
-replies, and how it records the label removal in the ledger.
+the item with a line that starts `Ruling:`. This script finds that reply and removes the label;
+the owner records the ruling where the repository keeps decisions.
 
 `pending` reads the open issues and pull requests of one repository that carry the label, in
 ascending item number, and prints one line, `<owner>/<repo>#<N> <ruling text>`, for each item whose
