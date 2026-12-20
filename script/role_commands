@@ -36,9 +36,10 @@ redirection (`2>&1`, `1>&2`, `>&2`) must end where its word does. A `#` at the s
 runs to the end of the line. A call may begin with one `cd <absolute path>` with no redirection,
 and the operator after it must be `&&`; the commands after it are joined by `&&` and `|`, and the
 last may end with `&`. Everything else is refused: globs and brace expansions outside quotes,
-ANSI-C quoting, heredocs and here-strings, subshells and parentheses, backticks, process
-substitution, a backslash outside quotes (a backslash-newline included), arithmetic, unquoted
-substitutions, shell keywords, a `cd` anywhere else, and any assignment.
+tilde expansion (an unquoted `~`), ANSI-C quoting, heredocs and here-strings, subshells and
+parentheses, backticks, process substitution, a backslash outside quotes (a backslash-newline
+included), arithmetic, unquoted substitutions, shell keywords, a `cd` anywhere else, and any
+assignment.
 
 THE RULES. A rule is `allow <pattern>`, or `@<group>`, which splices that group's rules in place.
 A pattern is a program, then literal words that must be its first arguments, in order, then the
@@ -52,9 +53,10 @@ that begins with a parameter or a substitution counts as an option, allowed only
 lists `-$`. A clustered or attached short option is allowed only when the rule spells it out. A
 rule's program named by a path matches only that file in the checkout that holds this script: the
 command's word, resolved from the working directory through `realpath`, must be the rule's path
-under that checkout, through `realpath`, and `python3 <path>` is judged as `<path>`. The working
-directory is the hook's, or the leading `cd`'s, through `realpath`. A command's `$(...)` is
-judged against the row.
+under that checkout, through `realpath`, and `python3 <path>` is judged as `<path>`. A pattern
+that ends in `$` allows nothing after its literals and options. The working directory is the
+hook's, or the leading `cd`'s, through `realpath`. A command's `$(...)` is judged against the
+row.
 
 EXIT CODES. 0 for ok or allowed; 1 for refused, invalid or a failed case; 2 for bad usage.
 
@@ -72,7 +74,6 @@ BUGS.
 
 import json
 import os
-import pwd
 import re
 import shutil
 import subprocess
@@ -88,7 +89,7 @@ NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(\+?)=")
 BRACE_PARAMETER = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 PYTHON_OPTIONS = ("-I", "-B", "-u", "-E", "-s", "-S", "-O", "-OO", "-q")
-RUN = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_@%+=:,./~-^!#")
+RUN = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_@%+=:,./-^!#")
 KEYWORDS = ("if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case",
             "esac", "in", "select", "function", "time", "coproc", "{", "}", "[[", "]]", "!")
 BREAKS = " \t\n;&|<>"
@@ -108,7 +109,7 @@ class Unjudged(Exception):
 
 
 def parse_call(text):
-    """The call's top-level `(words, nested, operator)` triples, or raise Unjudged."""
+    """The call's top-level `(words, nested, operator, targets)` commands, or Unjudged."""
     return Call(text).parse()
 
 
@@ -258,6 +259,8 @@ class Call:
                 raise outside("a backslash outside quotes")
             if character == "`":
                 raise outside("a backtick")
+            if character == "~":
+                raise outside("a tilde expansion")
             if character == "$":
                 self.dollar(parts)
                 continue
@@ -401,8 +404,14 @@ def parse_rule(words, text):
     if program.startswith(":") and len(program) > 1:
         raise TableError(f"rule {text!r}: the predicate rule form is gone")
     literals, options = [], []
-    for word in rest[1:]:
-        if word.startswith("-"):
+    no_more = False
+    words = rest[1:]
+    for index, word in enumerate(words):
+        if word == "$":
+            if index != len(words) - 1:
+                raise TableError(f"rule {text!r}: `$` must be the last word")
+            no_more = True
+        elif word.startswith("-"):
             options.append(word)
         elif options:
             raise TableError(f"rule {text!r}: the literal {word!r} comes after an option")
@@ -410,7 +419,8 @@ def parse_rule(words, text):
             literals.append(word)
     if "-*" in options and "/" not in program:
         raise TableError(f"rule {text!r}: `-*` is only for a program named by a path")
-    return {"text": text, "program": program, "literals": literals, "options": options}
+    return {"text": text, "program": program, "literals": literals, "options": options,
+            "no_more": no_more}
 
 
 def check_program(rule, root):
@@ -567,6 +577,8 @@ def rule_matches(rule, program, args, cwd, root):
         if argument.startswith("$"):
             if "-$" in options:
                 continue
+            return False
+        if rule["no_more"]:
             return False
     return True
 
@@ -844,6 +856,7 @@ def test_table_cases(root):
         ("a row with assignments", changed(
             lambda t: t["roles"]["repo-owner"].__setitem__("assignments", {})), None),
         ("a predicate rule", add("allow :gh-api-read"), None),
+        ("a $ that is not last", add("allow x $ y"), None),
         ("invalid JSON", "{not json", None),
     ]
     failures = 0
@@ -955,6 +968,22 @@ def test_matcher_cases(root):
          "R"),
         ("a cd that is not first", f"ls && cd {checkout} && ls", W, "R"),
         ("a pipe after the leading cd", f"cd {checkout} | ls", W, "R"),
+        ("a cd with ;", f"cd {checkout}; ls", W, "R"),
+        ("a cd through ..", f"cd {checkout}/x/.. && ls", W, "R"),
+        ("an & before the last command",
+         f"cd {checkout} && ls & agents/repo-owner/scripts/lease.py x", "/", "R"),
+        ("a keyword", "! ls", W, "R"),
+        ("a tilde expansion", "~+/../agents/repo-owner/scripts/lease.py x", checkout, "R"),
+        ("a tilde expansion by python", "python3 ~+/../agents/repo-owner/scripts/lease.py x", W,
+         "R"),
+        ("a tilde in a word", "cat ~/x", W, "R"),
+        ("a tilde expansion in a substitution",
+         'echo "$(~+/../agents/repo-owner/scripts/lease.py x)"', W, "R"),
+        ("a quoted tilde", 'echo "~"', W, "A"),
+        ("a single-quoted tilde", "grep -c '~' /dev/null", W, "A"),
+        ("an ownership table subcommand", "script/ownership_table clear nifeos/nife#1", checkout,
+         "R"),
+        ("an ownership table with no argument", "script/ownership_table", checkout, "A"),
         ("an assignment", 'GH_TOKEN="$(cat x)" ls', W, "R"),
     ]
     cases = [(f"owner: {label}", "repo-owner", command, cwd, want)
