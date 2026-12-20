@@ -105,11 +105,6 @@
     "owner": "repo-owner",
     "description": "Measure what each role's narrowed token can do on the canary repository."
   },
-  "role_commands": {
-    "script": "script/role_commands",
-    "owner": "repo-owner",
-    "description": "Judge each shell command of a role that has a row against the commands its job names, for the rule hook."
-  },
   "pin_drift": {
     "script": "script/pin_drift",
     "owner": "repo-owner",
