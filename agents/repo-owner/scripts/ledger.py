@@ -17,9 +17,14 @@ reason or the settings state, in the issue itself. On `--write`, the Health line
 script does not write are kept, in order, under the rendered Health lines. Issues carrying the
 configured ledger label are not counted or listed, and neither are issues carrying a label in the
 configured ignore list (`labels.ignore`); the configured `[lease] label` and `[outbox]` pending
-and sent labels are added to that list.
+and sent labels are added to that list. Health's `untriaged` count uses `triage.py`'s `untriaged`
+definition, so it excludes ready, claimed, closed-label, ledger-label and ignored issues exactly as
+`triage.py` does.
 
 Exit 0 on success, 1 when GitHub fails, 2 on bad usage.
+
+BUGS. `read` lists the newest 200 open issues and the newest 200 open pull requests; past 200, the
+oldest are missing from every section and Health undercounts them.
 """
 
 import argparse
@@ -38,6 +43,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402
 import deps  # noqa: E402
+import triage  # noqa: E402
 
 SCRIPT_HEALTH_KEYS = ('open issues', 'open pull requests', 'untriaged', 'ready')
 
@@ -61,12 +67,14 @@ def names(item):
 
 def read(repo, labels):
     issues = json.loads(gh('issue', 'list', '-R', repo, '--state', 'open',
-                           '--json', 'number,title,labels,assignees,body') or '[]')
+                           '--json', 'number,title,labels,assignees,body',
+                           '--limit', '200') or '[]')
     issues = [issue for issue in issues if labels['ledger'] not in names(issue)]
     ignored = set(labels.get('ignore', ()))
     issues = [issue for issue in issues if not (names(issue) & ignored)]
     pulls = json.loads(gh('pr', 'list', '-R', repo, '--state', 'open',
-                          '--json', 'number,title,isDraft,labels,body') or '[]')
+                          '--json', 'number,title,isDraft,labels,body',
+                          '--limit', '200') or '[]')
     return issues, pulls
 
 
@@ -139,9 +147,7 @@ def sections(repo, issues, pulls, labels, wip_limit):
     out.append('## Health')
     out.append(f'- open issues: {len(issues)}')
     out.append(f'- open pull requests: {len(pulls)}')
-    untriaged = sum(1 for i in issues
-                    if not (names(i) & ready_labels) and not i.get('assignees'))
-    out.append(f'- untriaged: {untriaged}')
+    out.append(f'- untriaged: {len(triage.untriaged(issues, labels))}')
     out.append(f'- ready: {len(next_items)}')
     return '\n'.join(out)
 
@@ -316,6 +322,8 @@ def selftest():
          'labels': [{'name': 'outbound-pending'}], 'assignees': [], 'body': ''},
         {'number': 15, 'title': 'outbox-sent-issue',
          'labels': [{'name': 'outbound-sent'}], 'assignees': [], 'body': ''},
+        {'number': 16, 'title': 'closed-label', 'labels': [{'name': 'wontfix'}],
+         'assignees': [], 'body': ''},
     ]
     pulls = [
         {'number': 7, 'title': 'lane', 'isDraft': False, 'labels': [],
@@ -324,11 +332,27 @@ def selftest():
          'body': '**Lane:** `y` · **Owner:** `opencode@h/ses_b` since 2026-12-17T00:00Z'},
     ]
 
-    def fake_read_gh(*args, **kwargs):
-        return json.dumps(issues if args[0] == 'issue' else pulls)
+    def limit_of(args):
+        """The value after `--limit` in a recorded call, or None when the call has none."""
+        at = args.index('--limit') if '--limit' in args else None
+        return args[at + 1] if at is not None and at + 1 < len(args) else None
+
+    def fake_list_gh(issue_items, pull_items, calls):
+        """A fake `gh` for the two list calls: it records each call's args and returns at most
+        the call's `--limit` items, 30 when the call passes none."""
+        def fake(*args, **kwargs):
+            calls.append(args)
+            limit = int(limit_of(args) or 30)
+            if args[:2] == ('issue', 'list'):
+                return json.dumps(issue_items[:limit])
+            if args[:2] == ('pr', 'list'):
+                return json.dumps(pull_items[:limit])
+            raise AssertionError(args)
+        return fake
 
     saved_gh = gh
-    globals()['gh'] = fake_read_gh
+    read_calls = []
+    globals()['gh'] = fake_list_gh(issues, pulls, read_calls)
     try:
         read_issues, read_pulls = read('o/r', labels)
     finally:
@@ -380,10 +404,14 @@ def selftest():
          '#14' in text or 'outbox-pending-issue' in text, False),
         ('outbox sent issue is absent',
          '#15' in text or 'outbox-sent-issue' in text, False),
-        ('open issue count excludes ledger and ignored', '- open issues: 9' in text, True),
+        ('open issue count excludes ledger and ignored', '- open issues: 10' in text, True),
         ('assigned issue is in Now', '- #10 claimed: calef' in text, True),
         ('assigned issue is counted once', text.count('#10'), 1),
         ('assigned issue is not untriaged', '- untriaged: 2' in text, True),
+        ('closed label unassigned issue is not untriaged', '- untriaged: 2' in text, True),
+        ('read requests limit 200',
+         ({args[:2] for args in read_calls} == {('issue', 'list'), ('pr', 'list')}
+          and all(limit_of(args) == '200' for args in read_calls)), True),
         ('assigned held issue stays blocked', '- #11 heldassigned: needs-bench' in text,
          True),
         ('assigned held issue is not in Now', '#11 heldassigned: calef' in text, False),
@@ -392,7 +420,7 @@ def selftest():
         ('health keeps owner order',
          0 <= merged.find('- settings drift: clean') < merged.find('- weekly: all green'),
          True),
-        ('health replaces open issues', '- open issues: 9' in merged
+        ('health replaces open issues', '- open issues: 10' in merged
          and merged.count('- open issues:') == 1, True),
         ('health does not duplicate settings drift',
          merged.count('- settings drift:') == 1, True),
@@ -407,6 +435,21 @@ def selftest():
         ('default ready', labels['ready'], ('triaged', 'agent-ready')),
         ('default wip limit', wip_limit, 4),
     ]
+
+    # 31 untriaged issues: without the fetch limit GitHub's default page of 30 drops the oldest.
+    fresh = [{'number': number, 'title': f'fresh-{number}', 'labels': [], 'assignees': [],
+              'body': ''} for number in range(101, 132)]
+    fresh_calls = []
+    globals()['gh'] = fake_list_gh(fresh, pulls, fresh_calls)
+    try:
+        fresh_issues, fresh_pulls = read('o/r', labels)
+    finally:
+        globals()['gh'] = saved_gh
+    fresh_text = sections('o/r', fresh_issues, fresh_pulls, labels, wip_limit)
+    cases.append(
+        ('read does not truncate past 30 issues',
+         (len(fresh_issues), '- open issues: 31' in fresh_text, '- untriaged: 31' in fresh_text),
+         (31, True, True)))
 
     def error_of(thunk):
         try:
@@ -459,10 +502,8 @@ def selftest():
              'body': ''},
         ]
 
-        def fake_custom_gh(*args, **kwargs):
-            return json.dumps(custom_issues if args[0] == 'issue' else pulls)
-
-        globals()['gh'] = fake_custom_gh
+        custom_calls = []
+        globals()['gh'] = fake_list_gh(custom_issues, pulls, custom_calls)
         try:
             custom_read, custom_pulls = read('o/r', custom_labels)
         finally:
