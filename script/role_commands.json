@@ -1,0 +1,76 @@
+{
+  "_readme": "The commands each role's shell may run (script/role_commands). One row per role under roles, where the key is an agents/<role>.md; a role with no row is not limited. rules: ordered; the first rule that matches a simple command decides; no match refuses. A rule is 'allow <pattern>', 'deny <pattern>', or '@<group>', which splices that group's rules in place. A pattern is a program, then literal words that must be its first arguments, in order, then options (words starting with '-') that must each appear anywhere among its arguments; or ':<predicate> [<argument>]'. wrappers: programs whose inner command is judged instead (systemd-run, timeout, setsid). The reviewer runs nothing that changes GitHub or git state outside its pr-review scratch; file writes are the host sandbox's to limit.",
+  "groups": {
+    "shell": [
+      "allow cd", "allow pwd", "allow echo", "allow printf", "allow true", "allow false",
+      "allow :", "allow test", "allow [", "allow [[", "allow exit", "allow set -e",
+      "allow set -u", "allow set -o", "allow set -x", "allow local", "allow read", "allow for",
+      "allow done", "allow fi", "allow case", "allow esac", "allow date", "allow uname",
+      "allow which", "allow type", "allow command -v", "allow cat", "allow tee", "allow mkdir",
+      "allow mktemp", "allow cp", "allow mv", "allow touch", "allow id", "allow whoami",
+      "allow nproc"
+    ],
+    "read": [
+      "allow head", "allow tail", "allow wc", "allow grep", "allow rg", "allow ls",
+      "deny find -delete", "deny find -exec", "deny find -execdir", "deny find -ok",
+      "deny find -okdir", "deny find -fprint", "deny find -fprint0", "deny find -fprintf",
+      "deny find -fls", "allow find",
+      "allow file", "allow stat", "allow du", "allow diff", "allow cmp", "allow sort",
+      "allow uniq", "allow cut", "allow tr", "allow awk", "allow jq",
+      "deny sed -i", "deny sed --in-place*", "allow sed",
+      "allow basename", "allow dirname", "allow realpath", "allow readlink", "allow sha256sum",
+      "allow shasum", "allow md5sum", "allow xxd", "allow od", "allow column", "allow nl",
+      "allow comm", "allow paste", "allow tac", "allow base64"
+    ]
+  },
+  "roles": {
+    "repo-owner": {
+      "rules": [
+        "@shell", "@read",
+        "allow agents/repo-owner/scripts/lease.py", "allow agents/repo-owner/scripts/triage.py",
+        "allow agents/repo-owner/scripts/ledger.py", "allow agents/repo-owner/scripts/deps.py",
+        "allow agents/repo-owner/scripts/request.py",
+        "allow agents/repo-owner/scripts/outbound.py",
+        "allow agents/repo-owner/scripts/trust.py",
+        "allow script/app_installations report",
+        "allow script/opencode_junior start", "allow script/opencode_junior wait",
+        "allow script/senior_model",
+        "deny script/ownership_table --write", "allow script/ownership_table",
+        "allow script/agent_id show"
+      ]
+    },
+    "pull-request-reviewer": {
+      "wrappers": ["systemd-run", "timeout", "setsid"],
+      "rules": [
+        "@shell", "@read",
+        "allow kill", "allow wait",
+        "allow git clone", "allow git log", "allow git show", "allow git diff",
+        "allow git range-diff", "allow git rev-parse", "allow git ls-remote",
+        "allow git ls-files", "allow git ls-tree", "allow git status", "allow git blame",
+        "allow git grep", "allow git cat-file", "allow git merge-base", "allow git describe",
+        "allow git shortlog", "allow git rev-list", "allow git show-ref",
+        "allow git for-each-ref", "allow git config --get", "allow git config --get-all",
+        "allow git config --list", "allow git branch --list", "allow git branch --show-current",
+        "allow :scratch-git",
+        "allow gh pr view", "allow gh pr diff", "allow gh pr checks", "allow gh pr list",
+        "allow gh issue view", "allow gh issue list", "allow gh search", "allow gh run view",
+        "allow gh run list", "allow gh repo view", "allow gh repo clone",
+        "allow gh release view", "allow gh release list",
+        "deny gh auth status -t", "deny gh auth status --show-token*", "allow gh auth status",
+        "allow :gh-api-read",
+        "allow :gh-api-post repos/*/*/pulls/*/reviews",
+        "allow :gh-api-post repos/*/*/issues/*/comments",
+        "allow pull-request-reviewer-token",
+        "allow script/block_edit", "allow script/dependency_verdict",
+        "deny curl -X", "deny curl --request*", "deny curl -d", "deny curl --data*",
+        "deny curl --json", "deny curl -T", "deny curl --upload-file*", "deny curl -F",
+        "deny curl --form*", "allow curl",
+        "allow tar -x", "allow tar -t", "allow tar --extract", "allow tar --list",
+        "deny cargo publish", "deny cargo login", "deny cargo logout", "deny cargo owner",
+        "deny cargo yank", "deny cargo install", "deny cargo uninstall", "allow cargo",
+        "allow rustc", "allow make",
+        "allow :scratch-program", "allow :scratch-rm"
+      ]
+    }
+  }
+}

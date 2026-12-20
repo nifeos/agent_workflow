@@ -1,0 +1,1441 @@
+#!/usr/bin/env python3
+"""Judge each shell command of a role that has a row against the commands its job names.
+
+    script/role_commands show [<role>]                  print each role's rules, or one role's
+    script/role_commands check                          load the table; exit 0 when it is valid
+    script/role_commands judge <role> [--cwd DIR] -- <command>
+                                                        print `allow`, or the refusal; exit 1
+    script/role_commands --selftest                     check the loader, lexer, matcher and CLI
+
+WHAT THE RULE HOOK DOES, once #253 has it call this. The hook is told the caller's role, and it
+asks this module whether the call's commands are the ones that role's job names:
+
+1. The caller's role is the event's `agent_type` when that is a non-empty string; otherwise it is
+   the `agent_type` of the caller's row in the agent ledger when that is non-empty; otherwise
+   there is no role.
+2. A call with no role, or whose role has no row in the table, is not limited. That covers the
+   maintainer's plain sessions, `general-purpose`, and every role that later parts add.
+3. For a role with a row, every simple command in the call must match an `allow` rule of the row,
+   and no `deny` rule may match it first. This includes each command inside `$(...)`, backticks,
+   `<(...)` or `>(...)`, quoted or not. The first rule that matches decides, and a command that
+   no rule matches is refused.
+4. For a role with a row, a call the lexer cannot read is refused. Two forms count: an unquoted
+   heredoc whose body holds `$(` or a backtick, and an unterminated quote, substitution, `$((` or
+   heredoc.
+5. If the table fails to load (the module, the file or its validation), a call whose role names
+   an existing `agents/<role>.md` is refused, and any other call passes. `script/lint` keeps
+   main's table valid.
+6. The check runs after `refusal()`, so a hard-limit message still wins, and before
+   `lane_owner_answer`.
+
+THE GRAMMAR. A rule is `allow <pattern>`, `deny <pattern>`, or `@<group>`, which splices that
+group's rules in place. A pattern is a program, then literal words that must be its first
+arguments, in order, then options (words starting with `-`) that must each appear anywhere among
+its arguments; or `:<predicate> [<argument>]`. In a rule, a word that starts with `-` is an
+option and every other word is a literal, and every literal comes before every option. A `*` in
+a literal matches any run of characters except `/`.
+
+EXIT CODES. 0 for ok or allowed; 1 for refused, invalid or a failed case; 2 for bad usage.
+
+BUGS.
+- a quoted script run by `bash -c`, `sh -c`, `eval`, `xargs`, `awk`'s `system()`, `find -exec` or
+  an interpreter is not read; the rows allow none of `bash`, `sh`, `eval` or `xargs`, and deny
+  `find -exec`;
+- a program a row allows runs whatever it runs: `cargo` and `make` run build scripts, and
+  `:scratch-program` runs a cloned repository's script;
+- an argument that is a variable or a substitution is compared as written, so `tar $flags` with
+  `flags=-c` is refused only because no option rule matches, while an option-free rule (`allow
+  cargo`) allows `cargo $sub` whatever `sub` holds;
+- an option cluster is scanned for one-character options, so `-oXfile` is read as holding `-X`;
+  an abbreviated long option (`sed --in-pl`) is not recognized and passes;
+- a path rule matches by suffix at a `/`, so any file whose path ends in
+  `agents/repo-owner/scripts/lease.py` passes as the owner's script;
+- `cd` inside a subshell is followed as if it were not;
+- `$'...'` is read without its escapes;
+- `[[ a && b ]]` is split at `&&`, and each `case` pattern after the first is judged as a command;
+- `gh api --input` is read from the file as it is when the command is judged, so a file the same
+  command writes first is read as it was;
+- redirections and file writes are not judged; the host sandbox limits them.
+"""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+TABLE_PATH = os.path.join(os.path.dirname(os.path.realpath(__file__)), "role_commands.json")
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
+PREDICATES = {"gh-api-read": 0, "gh-api-post": 1, "scratch-rm": 0, "scratch-program": 0,
+              "scratch-git": 0}
+WRAPPERS = ("systemd-run", "timeout", "setsid")
+SCRATCH = "pr-review"
+
+TOP_KEYS = ("_readme", "groups", "roles")
+ROLE_KEYS = ("rules", "wrappers")
+NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
+ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+DOLLAR_BRACE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+
+
+class TableError(Exception):
+    """The table cannot be loaded; its argument names the first problem found."""
+
+
+class Unjudged(Exception):
+    """The lexer cannot read the call; its argument is the reason clause."""
+
+
+# The lexer of one call.
+
+
+def split_commands(text):
+    """The simple commands in `text`, each a list of words, or raise Unjudged."""
+    return Lexer(text).parse()
+
+
+def read_ticks(text, start):
+    """The text and the end index of the backtick span opening at `start`."""
+    j = start + 1
+    while j < len(text):
+        if text[j] == "\\":
+            j += 2
+            continue
+        if text[j] == "`":
+            return text[start + 1:j], j + 1
+        j += 1
+    raise Unjudged("an unterminated `")
+
+
+def skip_double(text, start):
+    """The index just after the `"` that closes the double quote opening before `start`."""
+    j = start
+    while j < len(text):
+        if text[j] == "\\":
+            j += 2
+            continue
+        if text[j] == '"':
+            return j + 1
+        j += 1
+    raise Unjudged('an unterminated "')
+
+
+def arithmetic_span(text, start):
+    """The `(start, end)` of the `$((...))` opening at `start`, `end` just after it."""
+    j = start + 3
+    depth = 2
+    while j < len(text):
+        if text[j] == "(":
+            depth += 1
+        elif text[j] == ")":
+            depth -= 1
+            if depth == 0:
+                return start, j + 1
+        j += 1
+    raise Unjudged("an unterminated $((")
+
+
+def heredoc_tag(text, start):
+    """The `(tag, strip_tabs, quoted, end)` of the heredoc operator opening at `start`."""
+    strip = text.startswith("<<-", start)
+    j = start + (3 if strip else 2)
+    while j < len(text) and text[j] in " \t":
+        j += 1
+    opening = text[start:j]
+    if j < len(text) and text[j] in "'\"":
+        quote = text[j]
+        found = text.find(quote, j + 1)
+        if found < 0:
+            raise Unjudged(f"an unterminated {quote}")
+        tag = text[j + 1:found]
+        if not NAME.fullmatch(tag):
+            raise Unjudged(f"an unterminated {opening}")
+        return tag, strip, True, found + 1
+    match = NAME.match(text, j)
+    if not match:
+        raise Unjudged(f"an unterminated {opening}")
+    return match.group(0), strip, False, match.end()
+
+
+def skip_body(text, start, tag, strip, quoted, opening):
+    """The index after the heredoc body for `tag`, its `$(` and backtick check included."""
+    i = start
+    body = []
+    end = None
+    while end is None:
+        newline = text.find("\n", i)
+        line = text[i:] if newline < 0 else text[i:newline]
+        compared = line.lstrip("\t") if strip else line
+        if compared == tag:
+            end = len(text) if newline < 0 else newline + 1
+            break
+        body.append(line)
+        if newline < 0:
+            raise Unjudged(f"an unterminated {opening}")
+        i = newline + 1
+    if not quoted:
+        content = "\n".join(body)
+        if "$(" in content or "`" in content:
+            raise Unjudged("an unquoted heredoc runs its $( and backticks: quote its tag "
+                           "(<<'EOF')")
+    return end
+
+
+def close_paren(text, start, opener):
+    """The index of the `)` closing the substitution whose text starts at `start`."""
+    j = start
+    depth = 1
+    while j < len(text):
+        c = text[j]
+        if c == "\\":
+            j += 2
+            continue
+        if c == "'":
+            found = text.find("'", j + 1)
+            if found < 0:
+                raise Unjudged("an unterminated '")
+            j = found + 1
+            continue
+        if c == '"':
+            j = skip_double(text, j + 1)
+            continue
+        if c == "`":
+            _inner, j = read_ticks(text, j)
+            continue
+        if text.startswith("<<", j) and not text.startswith("<<<", j):
+            tag, strip, quoted, end = heredoc_tag(text, j)
+            newline = text.find("\n", end)
+            if newline < 0:
+                raise Unjudged(f"an unterminated {text[j:end]}")
+            j = skip_body(text, newline + 1, tag, strip, quoted, text[j:end])
+            continue
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return j
+        j += 1
+    raise Unjudged(f"an unterminated {opener}")
+
+
+class Lexer:
+    """One call's text, read into its simple commands."""
+
+    def __init__(self, text):
+        """Hold the text and the state the reader carries across it."""
+        self.text = text
+        self.i = 0
+        self.commands = []
+        self.words = []
+        self.nested = []
+        self.pending = []
+        self.gap = True
+
+    def parse(self):
+        """Every simple command in the text, the commands inside substitutions first."""
+        text = self.text
+        while self.i < len(text):
+            c = text[self.i]
+            if c in " \t":
+                self.gap = True
+                self.i += 1
+            elif c == "\n":
+                self.i += 1
+                self.end_command()
+                self.consume_heredocs()
+            elif c == "#":
+                found = text.find("\n", self.i)
+                self.i = len(text) if found < 0 else found
+                self.gap = True
+            elif c in ";&|()":
+                self.special(c)
+            elif c in "<>":
+                if text.startswith("<(", self.i) or text.startswith(">(", self.i):
+                    self.words.append(self.read_word())
+                    self.gap = False
+                elif text.startswith("<<", self.i) and not text.startswith("<<<", self.i):
+                    self.heredoc()
+                else:
+                    self.redirection(self.i)
+            else:
+                self.words.append(self.read_word())
+                self.gap = False
+        self.end_command()
+        if self.pending:
+            raise Unjudged(f"an unterminated {self.pending[-1][3]}")
+        return self.commands
+
+    def special(self, c):
+        """Read a separator, or an `&>` or `&>>` redirection."""
+        if c == "&" and self.text.startswith("&>", self.i):
+            self.redirection(self.i)
+            return
+        self.end_command()
+        self.gap = True
+        self.i += 1
+
+    def end_command(self):
+        """Close the command in progress: its nested commands, then itself."""
+        self.commands.extend(self.nested)
+        if self.words:
+            self.commands.append(self.words)
+        self.words = []
+        self.nested = []
+        self.gap = True
+
+    def read_word(self):
+        """One word from the current position, its quoted parts joined and substitutions kept."""
+        text = self.text
+        parts = []
+        while self.i < len(text):
+            c = text[self.i]
+            if c in " \t\n" or c in ";&|()":
+                break
+            if c == "\\":
+                nxt = text[self.i + 1:self.i + 2]
+                if nxt == "\n":
+                    self.i += 2
+                    continue
+                if nxt:
+                    parts.append(nxt)
+                    self.i += 2
+                    continue
+                parts.append("\\")
+                self.i += 1
+                continue
+            if c == "'":
+                found = text.find("'", self.i + 1)
+                if found < 0:
+                    raise Unjudged("an unterminated '")
+                parts.append(text[self.i + 1:found])
+                self.i = found + 1
+                continue
+            if c == '"':
+                self.double_quote(parts)
+                continue
+            if c == "`":
+                inner, self.i = read_ticks(text, self.i)
+                self.nested.extend(split_commands(inner))
+                parts.append("`\u2026`")
+                continue
+            if c == "$":
+                self.dollar(parts)
+                continue
+            if c in "<>":
+                if text.startswith("<(", self.i):
+                    self.substitution("<(", "<(\u2026)", parts)
+                    continue
+                if text.startswith(">(", self.i):
+                    self.substitution(">(", ">(\u2026)", parts)
+                    continue
+                break
+            parts.append(c)
+            self.i += 1
+        return "".join(parts)
+
+    def double_quote(self, parts):
+        """Read a double-quoted span into `parts`, substitutions read as they are outside."""
+        text = self.text
+        j = self.i + 1
+        while j < len(text):
+            c = text[j]
+            if c == '"':
+                self.i = j + 1
+                return
+            if c == "\\":
+                nxt = text[j + 1:j + 2]
+                if nxt in ('"', "\\", "`", "$"):
+                    parts.append(nxt)
+                    j += 2
+                else:
+                    parts.append(c)
+                    j += 1
+                continue
+            if c == "`":
+                inner, j = read_ticks(text, j)
+                self.nested.extend(split_commands(inner))
+                parts.append("`\u2026`")
+                continue
+            if text.startswith("$((", j):
+                start, end = arithmetic_span(text, j)
+                self.arithmetic(start, end, parts)
+                j = end
+                continue
+            if text.startswith("$(", j):
+                end = close_paren(text, j + 2, "$(")
+                self.nested.extend(split_commands(text[j + 2:end]))
+                parts.append("$(\u2026)")
+                j = end + 1
+                continue
+            parts.append(c)
+            j += 1
+        raise Unjudged('an unterminated "')
+
+    def dollar(self, parts):
+        """Read a `$...` form into `parts`: `$'...'`, `$((...))` or `$(...)`."""
+        text = self.text
+        i = self.i
+        if text.startswith("$'", i):
+            found = text.find("'", i + 2)
+            if found < 0:
+                raise Unjudged("an unterminated $'")
+            parts.append(text[i + 2:found])
+            self.i = found + 1
+            return
+        if text.startswith("$((", i):
+            start, end = arithmetic_span(text, i)
+            self.arithmetic(start, end, parts)
+            self.i = end
+            return
+        if text.startswith("$(", i):
+            end = close_paren(text, i + 2, "$(")
+            self.nested.extend(split_commands(text[i + 2:end]))
+            parts.append("$(\u2026)")
+            self.i = end + 1
+            return
+        parts.append("$")
+        self.i += 1
+
+    def arithmetic(self, start, end, parts):
+        """Keep a `$((...))` as written, refusing one that holds a command substitution."""
+        inner = self.text[start + 3:end - 1]
+        if "$(" in inner or "`" in inner:
+            raise Unjudged("an arithmetic expansion holding a command substitution cannot be "
+                           "judged")
+        parts.append(self.text[start:end])
+
+    def substitution(self, opener, marker, parts):
+        """Read a `<(...)` or `>(...)` span, its commands ahead of the word that holds it."""
+        text = self.text
+        start = self.i + len(opener)
+        end = close_paren(text, start, opener)
+        self.nested.extend(split_commands(text[start:end]))
+        parts.append(marker)
+        self.i = end + 1
+
+    def heredoc(self):
+        """Read a heredoc operator and its tag, and queue its body for the next line."""
+        tag, strip, quoted, end = heredoc_tag(self.text, self.i)
+        opening = self.text[self.i:end]
+        self.pending.append((tag, strip, quoted, opening))
+        self.i = end
+        self.gap = True
+
+    def redirection(self, index):
+        """Drop a redirection with its target, judging a substitution inside the target."""
+        text = self.text
+        operator = None
+        for candidate in ("<<<", "&>>", ">>", ">|", "<>", ">&", "<&", "&>", ">", "<"):
+            if text.startswith(candidate, index):
+                operator = candidate
+                break
+        if operator is None:
+            self.words.append(self.read_word())
+            self.gap = False
+            return
+        if self.words and self.words[-1].isdigit() and not self.gap:
+            self.words.pop()
+        j = index + len(operator)
+        while j < len(text) and text[j] in " \t":
+            j += 1
+        self.i = j
+        self.read_word()
+        self.gap = True
+
+    def consume_heredocs(self):
+        """Read each pending heredoc's body, in order, and drop it."""
+        pending, self.pending = self.pending, []
+        for tag, strip, quoted, opening in pending:
+            self.i = skip_body(self.text, self.i, tag, strip, quoted, opening)
+
+
+# The table.
+
+
+def parse_rule(words, text):
+    """One rule, parsed once: its verb and either its predicate or its pattern."""
+    verb = words[0]
+    if verb not in ("allow", "deny"):
+        raise TableError(f"rule {text!r}: the verb {verb!r} is neither allow nor deny")
+    rest = words[1:]
+    if not rest:
+        raise TableError(f"rule {text!r}: no pattern")
+    if rest[0].startswith(":") and len(rest[0]) > 1:
+        name = rest[0][1:]
+        if name not in PREDICATES:
+            raise TableError(f"rule {text!r}: unknown predicate {name!r}")
+        arguments = rest[1:]
+        count = PREDICATES[name]
+        if len(arguments) != count:
+            raise TableError(f"rule {text!r}: :{name} takes {count} argument(s), "
+                             f"not {len(arguments)}")
+        return {"text": text, "verb": verb, "predicate": name, "arguments": arguments}
+    program = rest[0]
+    literals, options = [], []
+    for word in rest[1:]:
+        if word.startswith("-"):
+            options.append(word)
+        elif options:
+            raise TableError(f"rule {text!r}: the literal {word!r} comes after an option")
+        else:
+            literals.append(word)
+    return {"text": text, "verb": verb, "predicate": None, "arguments": [],
+            "program": program, "literals": literals, "options": options}
+
+
+def check_program(rule, root):
+    """Refuse a rule whose program is a script or agents path that is not a file under root."""
+    program = rule.get("program")
+    if not program or "/" not in program:
+        return
+    if program.split("/")[0] not in ("script", "agents"):
+        return
+    if not os.path.isfile(os.path.join(root, program)):
+        raise TableError(f"rule {rule['text']!r}: the program {program} is not a file under "
+                         f"{root}")
+
+
+def group_rules(rules, parsed_groups, where, root):
+    """The group's rules, parsed, with no `@` allowed inside a group."""
+    parsed = []
+    for text in rules:
+        if not isinstance(text, str):
+            raise TableError(f"{where}: a rule is not a string")
+        words = text.split()
+        if not words:
+            raise TableError(f"{where}: an empty rule")
+        if words[0].startswith("@"):
+            raise TableError(f"{where}: an @group inside a group: {text!r}")
+        rule = parse_rule(words, text)
+        check_program(rule, root)
+        parsed.append(rule)
+    return parsed
+
+
+def splice(rules, parsed_groups, where, root):
+    """The role's rules, each group spliced in place and each rule parsed once."""
+    spliced = []
+    for text in rules:
+        if not isinstance(text, str):
+            raise TableError(f"{where}: a rule is not a string")
+        words = text.split()
+        if not words:
+            raise TableError(f"{where}: an empty rule")
+        if words[0].startswith("@"):
+            name = words[0][1:]
+            if name not in parsed_groups:
+                raise TableError(f"{where}: unknown group @{name}")
+            spliced.extend(parsed_groups[name])
+            continue
+        rule = parse_rule(words, text)
+        check_program(rule, root)
+        spliced.append(rule)
+    return spliced
+
+
+def load(path=TABLE_PATH, root=ROOT):
+    """The table, role -> {"rules": [parsed rules], "wrappers": (names)}, or TableError."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError) as error:
+        raise TableError(f"{path}: {error}")
+    if not isinstance(data, dict):
+        raise TableError(f"{path}: the table is not an object")
+    for key in data:
+        if key not in TOP_KEYS:
+            raise TableError(f"{path}: unknown top-level key {key!r}")
+    groups = data.get("groups", {})
+    if not isinstance(groups, dict):
+        raise TableError(f"{path}: groups is not an object")
+    parsed_groups = {}
+    for name, rules in groups.items():
+        if not isinstance(rules, list):
+            raise TableError(f"group {name!r}: rules is not a list")
+        parsed_groups[name] = group_rules(rules, parsed_groups, f"group {name!r}", root)
+    roles = data.get("roles", {})
+    if not isinstance(roles, dict):
+        raise TableError(f"{path}: roles is not an object")
+    table = {}
+    for role, entry in roles.items():
+        if not isinstance(entry, dict):
+            raise TableError(f"role {role!r}: not an object")
+        for key in entry:
+            if key not in ROLE_KEYS:
+                raise TableError(f"role {role!r}: unknown key {key!r}")
+        if not os.path.isfile(os.path.join(root, "agents", role + ".md")):
+            raise TableError(f"role {role!r}: no agents/{role}.md under {root}")
+        rules = entry.get("rules")
+        if not isinstance(rules, list) or not rules:
+            raise TableError(f"role {role!r}: rules is empty")
+        wrappers = entry.get("wrappers", [])
+        if not isinstance(wrappers, list):
+            raise TableError(f"role {role!r}: wrappers is not a list")
+        for wrapper in wrappers:
+            if wrapper not in WRAPPERS:
+                raise TableError(f"role {role!r}: the wrapper {wrapper!r} is not one of "
+                                 f"{', '.join(WRAPPERS)}")
+        table[role] = {"rules": splice(rules, parsed_groups, f"role {role!r}", root),
+                       "wrappers": tuple(wrappers)}
+    return table
+
+
+# The matcher.
+
+
+def skip_prefixes(words):
+    """The words after leading keywords and assignments."""
+    i = 0
+    while i < len(words):
+        word = words[i]
+        if word in ("!", "{", "}", "if", "then", "else", "elif", "do", "while", "until", "time"):
+            i += 1
+            continue
+        if ASSIGNMENT.match(word):
+            i += 1
+            continue
+        break
+    return words[i:]
+
+
+SYSTEMD_RUN_TAKES = ("-p", "--property", "-u", "--unit", "-E", "--setenv", "--slice", "-M",
+                     "--machine", "--description", "--working-directory", "-H", "--host",
+                     "--uid", "--gid", "--nice")
+TIMEOUT_TAKES = ("-s", "-k")
+SETSID_FLAGS = ("-c", "-f", "-w", "--ctty", "--fork", "--wait")
+PYTHON_OPTIONS = ("-I", "-B", "-u", "-E", "-s", "-S", "-O", "-OO", "-q")
+GIT_TAKES = ("-C", "-c")
+GIT_FLAGS = ("-P", "--no-pager", "--paginate", "-p", "--bare", "--no-replace-objects",
+             "--literal-pathspecs", "--no-optional-locks")
+GIT_PREFIXES = ("--git-dir=", "--work-tree=", "--namespace=")
+CARGO_TAKES = ("--color", "-Z", "--config", "-C")
+CARGO_FLAGS = ("-q", "-v", "-vv", "--quiet", "--verbose", "--offline", "--locked", "--frozen")
+
+
+def unwrap(words, program):
+    """The inner words of a wrapper command, or [] when it has no inner command."""
+    rest = words[1:]
+    k = 0
+    if program == "systemd-run":
+        while k < len(rest):
+            word = rest[k]
+            if word == "--":
+                k += 1
+                break
+            if not word.startswith("-"):
+                break
+            name = word.split("=", 1)[0]
+            if name in SYSTEMD_RUN_TAKES and "=" not in word:
+                k += 2
+            else:
+                k += 1
+        return rest[k:]
+    if program == "timeout":
+        while k < len(rest):
+            word = rest[k]
+            if not word.startswith("-"):
+                break
+            name = word.split("=", 1)[0]
+            if name in TIMEOUT_TAKES and "=" not in word:
+                k += 2
+            else:
+                k += 1
+        if k < len(rest):
+            k += 1
+        return rest[k:]
+    if program == "setsid":
+        while k < len(rest) and rest[k] in SETSID_FLAGS:
+            k += 1
+        return rest[k:]
+    return rest
+
+
+def normalize(words, wrappers):
+    """`(program, args, git_dirs)` for one simple command, or None when there is nothing."""
+    words = list(words)
+    git_dirs = []
+    while True:
+        words = skip_prefixes(words)
+        if not words:
+            return None
+        program = words[0]
+        if program not in wrappers:
+            break
+        inner = unwrap(words, program)
+        if not inner:
+            return program, words[1:], git_dirs
+        words = inner
+    if program in ("python", "python3"):
+        rest = words[1:]
+        k = 0
+        while k < len(rest) and rest[k] in PYTHON_OPTIONS:
+            k += 1
+        if k < len(rest) and not rest[k].startswith("-"):
+            return rest[k], rest[k + 1:], git_dirs
+        return program, rest[k:], git_dirs
+    if program == "git":
+        rest = words[1:]
+        k = 0
+        while k < len(rest):
+            word = rest[k]
+            if word in GIT_TAKES:
+                if word == "-C" and k + 1 < len(rest):
+                    git_dirs.append(rest[k + 1])
+                k += 2
+                continue
+            if any(word.startswith(prefix) for prefix in GIT_PREFIXES) or word in GIT_FLAGS:
+                k += 1
+                continue
+            break
+        return "git", rest[k:], git_dirs
+    if program == "cargo":
+        rest = words[1:]
+        k = 0
+        while k < len(rest):
+            word = rest[k]
+            if k == 0 and word.startswith("+"):
+                k += 1
+                continue
+            name = word.split("=", 1)[0]
+            if name in CARGO_TAKES:
+                k += 1 if "=" in word else 2
+                continue
+            if word in CARGO_FLAGS:
+                k += 1
+                continue
+            break
+        return "cargo", rest[k:], git_dirs
+    return program, words[1:], git_dirs
+
+
+def expand(word, env):
+    """The word with its `~`, `$NAME`, `${NAME}` and `${NAME:-default}` replaced, or None."""
+    text = word
+    if text.startswith("~"):
+        home = env.get("HOME")
+        if text == "~":
+            return home
+        if text.startswith("~/"):
+            if home is None:
+                return None
+            text = home + text[1:]
+        else:
+            return None
+    out = []
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if c == "\u2026":
+            return None
+        if c != "$":
+            out.append(c)
+            i += 1
+            continue
+        match = DOLLAR_BRACE.match(text, i)
+        if match:
+            name, default = match.group(1), match.group(2)
+            if name in env:
+                out.append(env[name])
+            elif default is not None:
+                out.append(default)
+            else:
+                return None
+            i = match.end()
+            continue
+        match = ENV_NAME.match(text, i + 1)
+        if not match:
+            return None
+        if match.group(0) not in env:
+            return None
+        out.append(env[match.group(0)])
+        i = match.end()
+    return "".join(out)
+
+
+def resolve(word, cwd, env):
+    """The absolute path `word` names from `cwd`, or None when it cannot be known."""
+    value = expand(word, env)
+    if value is None:
+        return None
+    if ".." in value.split("/"):
+        return None
+    if not os.path.isabs(value):
+        if cwd is None:
+            return None
+        return os.path.normpath(os.path.join(cwd, value))
+    return os.path.normpath(value)
+
+
+def in_scratch(path):
+    """Whether `path` is inside the reviewer's `pr-review` scratch directory."""
+    if path is None:
+        return False
+    parts = path.split("/")
+    return any(part == SCRATCH and index < len(parts) - 1
+               for index, part in enumerate(parts))
+
+
+def program_matches(rule_program, word, env):
+    """Whether a rule's program word matches the program of a command."""
+    if "$" in word or "\u2026" in word:
+        return False
+    if "/" not in rule_program:
+        return "/" not in word and word == rule_program
+    if "/" not in word:
+        return False
+    text = word[2:] if word.startswith("./") else word
+    value = expand(text, env)
+    if value is None:
+        return False
+    value = os.path.normpath(value)
+    return value == rule_program or value.endswith("/" + rule_program)
+
+
+def literal_matches(pattern, word):
+    """Whether `pattern` matches `word` with `*` the only wildcard, and it never matches `/`."""
+    regex = "".join("[^/]*" if c == "*" else re.escape(c) for c in pattern)
+    return re.fullmatch(regex, word) is not None
+
+
+def option_present(pattern, args):
+    """Whether an argument holds the option `pattern` names."""
+    for argument in args:
+        if pattern.startswith("--"):
+            if pattern.endswith("*"):
+                if argument.startswith(pattern[:-1]):
+                    return True
+            elif argument.split("=", 1)[0] == pattern:
+                return True
+        elif pattern.startswith("-") and len(pattern) == 2:
+            if argument.startswith("-") and not argument.startswith("--") \
+                    and pattern[1] in argument[1:]:
+                return True
+        elif pattern.startswith("-") and len(pattern) > 2:
+            if argument == pattern:
+                return True
+    return False
+
+
+GH_API_TAKES = ("-H", "--header", "-X", "--method", "-f", "-F", "--field", "--raw-field",
+                "--input", "-q", "--jq", "-t", "--template", "--hostname", "--cache", "-p",
+                "--preview")
+GH_API_FIELDS = ("-f", "-F", "--field", "--raw-field")
+
+
+def gh_api(args, cwd, env):
+    """`(method, endpoint, fields, input_path)` for a `gh api` argument list."""
+    endpoint = None
+    method = None
+    input_path = None
+    fields = []
+    post = False
+    k = 1
+    while k < len(args):
+        word = args[k]
+        name, attached = word, None
+        if word.startswith("--"):
+            if "=" in word:
+                name, attached = word.split("=", 1)
+        elif word.startswith("-") and len(word) > 2:
+            if word[:2] in GH_API_TAKES:
+                name, attached = word[:2], word[2:]
+        if word.startswith("-") and name in GH_API_TAKES:
+            value = attached
+            if value is None:
+                k += 1
+                value = args[k] if k < len(args) else None
+            if name in ("-X", "--method"):
+                method = value
+            elif name == "--input":
+                input_path = value
+            if name in GH_API_FIELDS or name == "--input":
+                post = True
+            if name in GH_API_FIELDS and value is not None:
+                fields.append(value)
+            k += 1
+            continue
+        if word.startswith("-"):
+            k += 1
+            continue
+        if endpoint is None:
+            endpoint = word
+        k += 1
+    if endpoint is not None:
+        if endpoint.startswith("/"):
+            endpoint = endpoint[1:]
+        if "?" in endpoint:
+            endpoint = endpoint.split("?", 1)[0]
+    if method is None:
+        method = "POST" if post else "GET"
+    return method.upper(), endpoint, fields, input_path
+
+
+def gh_api_read(program, args, cwd, env):
+    """`:gh-api-read`: a GET of a `gh api` endpoint that is not graphql."""
+    if program != "gh" or not args or args[0] != "api":
+        return False
+    method, endpoint, _fields, _input = gh_api(args, cwd, env)
+    return method == "GET" and bool(endpoint) and endpoint != "graphql"
+
+
+def gh_api_post(program, args, pattern, cwd, env):
+    """`:gh-api-post <glob>`: a POST of a matching endpoint, a review only as a comment."""
+    if program != "gh" or not args or args[0] != "api":
+        return False
+    method, endpoint, fields, input_path = gh_api(args, cwd, env)
+    if method != "POST" or not endpoint or not literal_matches(pattern, endpoint):
+        return False
+    if not endpoint.endswith("/reviews"):
+        return True
+    if input_path is not None:
+        if input_path == "-":
+            return False
+        path = resolve(input_path, cwd, env)
+        if path is None:
+            return False
+        try:
+            with open(path, encoding="utf-8") as handle:
+                body = json.load(handle)
+        except (OSError, ValueError):
+            return False
+        return isinstance(body, dict) and body.get("event") == "COMMENT"
+    events = [field.split("=", 1) for field in fields if field.split("=", 1)[0] == "event"]
+    return len(events) == 1 and len(events[0]) == 2 and events[0][1] == "COMMENT"
+
+
+RM_FLAGS = ("-r", "-f", "-rf", "-fr", "-R", "-v", "--recursive", "--force")
+
+
+def scratch_rm(program, args, cwd, env):
+    """`:scratch-rm`: `rm` of paths that all resolve into the `pr-review` scratch."""
+    if program != "rm":
+        return False
+    paths = []
+    for argument in args:
+        if argument.startswith("-"):
+            if argument not in RM_FLAGS:
+                return False
+        else:
+            paths.append(argument)
+    if not paths:
+        return False
+    for path in paths:
+        if any(c in path for c in "*?["):
+            return False
+        if not in_scratch(resolve(path, cwd, env)):
+            return False
+    return True
+
+
+def scratch_program(program, cwd, env):
+    """`:scratch-program`: a program named by a path that resolves into the scratch."""
+    if "/" not in program:
+        return False
+    return in_scratch(resolve(program, cwd, env))
+
+
+GIT_SCRATCH_SUBCOMMANDS = ("checkout", "switch", "fetch", "apply", "pull")
+
+
+def scratch_git(program, args, git_dirs, cwd, env):
+    """`:scratch-git`: a git command that changes git state only inside the scratch."""
+    if program != "git" or not args:
+        return False
+    subcommand = args[0]
+    if subcommand in GIT_SCRATCH_SUBCOMMANDS:
+        directory = cwd
+        if git_dirs:
+            directory = resolve(git_dirs[-1], cwd, env)
+        return in_scratch(directory)
+    if subcommand == "worktree" and len(args) > 1 and args[1] in ("add", "remove"):
+        for argument in args[2:]:
+            if argument.startswith("-"):
+                continue
+            return in_scratch(resolve(argument, cwd, env))
+        return False
+    return False
+
+
+def rule_matches(rule, program, args, git_dirs, cwd, env):
+    """Whether one rule matches a normalized command."""
+    predicate = rule["predicate"]
+    if predicate == "gh-api-read":
+        return gh_api_read(program, args, cwd, env)
+    if predicate == "gh-api-post":
+        return gh_api_post(program, args, rule["arguments"][0], cwd, env)
+    if predicate == "scratch-rm":
+        return scratch_rm(program, args, cwd, env)
+    if predicate == "scratch-program":
+        return scratch_program(program, cwd, env)
+    if predicate == "scratch-git":
+        return scratch_git(program, args, git_dirs, cwd, env)
+    if not program_matches(rule["program"], program, env):
+        return False
+    if len(rule["literals"]) > len(args):
+        return False
+    for literal, argument in zip(rule["literals"], args):
+        if not literal_matches(literal, argument):
+            return False
+    for option in rule["options"]:
+        if not option_present(option, args):
+            return False
+    return True
+
+
+def judge(table, role, command, cwd, env=os.environ):
+    """None when `command` is allowed for `role`, or the detail clause of a refusal."""
+    entry = table.get(role)
+    if entry is None:
+        return None
+    try:
+        commands = split_commands(command)
+    except Unjudged as error:
+        return str(error)
+    rules, wrappers = entry["rules"], entry["wrappers"]
+    for words in commands:
+        if words[:1] == ["cd"]:
+            if len(words) == 2:
+                cwd = resolve(words[1], cwd, env)
+            elif len(words) == 1 or words[1] == "-":
+                cwd = None
+        normalized = normalize(words, wrappers)
+        if normalized is None:
+            continue
+        program, args, git_dirs = normalized
+        shown = " ".join([program] + args)
+        if len(shown) > 120:
+            shown = shown[:120] + "\u2026"
+        for rule in rules:
+            if not rule_matches(rule, program, args, git_dirs, cwd, env):
+                continue
+            if rule["verb"] == "deny":
+                return f"`{shown}` is refused by `{rule['text']}`"
+            break
+        else:
+            return f"`{shown}` matches no rule"
+    return None
+
+
+def message(role, detail):
+    """The refusal text the rule hook prints for `role` and a judge detail."""
+    return (f"refuse-rule-breaks [role-command]: the {role} role's shell runs only the commands "
+            "script/role_commands.json lists for it, and " + detail + ". Why: each role's shell "
+            "is limited to the commands its job names, so a mistake outside them stops before it "
+            "runs (nifeos/agent_workflow#245). Instead: do not work around it; report the command "
+            "you needed, and why, to whoever launched you; `script/role_commands show <role>` in "
+            "nifeos/agent_workflow prints the list.")
+
+
+def show(table, role=None):
+    """Print each role's rules, or one role's; return 0, or 2 for an unknown role."""
+    if role is not None and role not in table:
+        print(f"role_commands: no role {role!r} in the table", file=sys.stderr)
+        return 2
+    for name in ([role] if role is not None else list(table)):
+        entry = table[name]
+        print(f"{name}:")
+        if entry["wrappers"]:
+            print(f"  wrappers: {', '.join(entry['wrappers'])}")
+        for rule in entry["rules"]:
+            print(f"  {rule['text']}")
+    return 0
+
+
+def usage():
+    """Print the usage lines and return 2."""
+    print("usage: script/role_commands show [<role>]\n"
+          "       script/role_commands check\n"
+          "       script/role_commands judge <role> [--cwd DIR] -- <command>\n"
+          "       script/role_commands --selftest", file=sys.stderr)
+    return 2
+
+
+def judge_cli(arguments):
+    """The `judge` command line: a role, an optional --cwd, then `--` and the command."""
+    if not arguments or arguments[0].startswith("-"):
+        return usage()
+    role = arguments[0]
+    rest = arguments[1:]
+    cwd = os.getcwd()
+    while rest and rest[0] != "--":
+        if rest[0] == "--cwd" and len(rest) > 1:
+            cwd = rest[1]
+            rest = rest[2:]
+            continue
+        return usage()
+    if not rest or len(rest) < 2:
+        return usage()
+    command = " ".join(rest[1:])
+    try:
+        table = load()
+    except TableError as error:
+        print(f"role_commands: {error}", file=sys.stderr)
+        return 1
+    detail = judge(table, role, command, cwd)
+    if detail is None:
+        print("allow")
+        return 0
+    print(message(role, detail))
+    return 1
+
+
+# The selftest.
+
+
+W = "/home/u/work"
+S = "/tmp/pr-review/o-r-1"
+
+LEXER_CASES = [
+    ("a simple command", "git log --oneline -1",
+     [["git", "log", "--oneline", "-1"]]),
+    ("separators", "cd /x && git status; echo ok | wc -l",
+     [["cd", "/x"], ["git", "status"], ["echo", "ok"], ["wc", "-l"]]),
+    ("a quoted ampersand",
+     'gh api "repos/o/r/commits?author=a&sha=b" --jq \'.[0]\'',
+     [["gh", "api", "repos/o/r/commits?author=a&sha=b", "--jq", ".[0]"]]),
+    ("an assignment holding a substitution", 'X=$(git rev-parse HEAD) echo "$X"',
+     [["git", "rev-parse", "HEAD"], ["X=$(\u2026)", "echo", "$X"]]),
+    ("a substitution in double quotes", 'echo "$(git push)"',
+     [["git", "push"], ["echo", "$(\u2026)"]]),
+    ("a substitution as an argument", 'kill "$(cat /tmp/pr-review/x/pid)"',
+     [["cat", "/tmp/pr-review/x/pid"], ["kill", "$(\u2026)"]]),
+    ("a backtick substitution", "echo `date`",
+     [["date"], ["echo", "`\u2026`"]]),
+    ("a quoted heredoc whose body holds a substitution and a backtick",
+     "cat <<'EOF' > f.md\nhas $(x) and a ` here\nEOF\ngit status",
+     [["cat"], ["git", "status"]]),
+    ("an unquoted heredoc whose body holds a substitution",
+     "cat <<EOF\n$(git push)\nEOF", Unjudged),
+    ("a heredoc then a separator", "cat <<EOF | git push --force origin main\nbody\nEOF",
+     [["cat"], ["git", "push", "--force", "origin", "main"]]),
+    ("a heredoc inside a substitution",
+     "git commit -m \"$(cat <<'EOF'\nsubject (with a paren\nit's\nEOF\n)\"",
+     [["cat"], ["git", "commit", "-m", "$(\u2026)"]]),
+    ("a descriptor and a process substitution",
+     "ls 2>&1 >/dev/null && diff <(sort a) b",
+     [["ls"], ["sort", "a"], ["diff", "<(\u2026)", "b"]]),
+    ("a loop, and a process substitution in a redirection",
+     'while read l; do echo "$l"; done < <(git push)',
+     [["while", "read", "l"], ["do", "echo", "$l"], ["git", "push"], ["done"]]),
+    ("a herestring holding a substitution", 'cat <<< "$(git push)"',
+     [["git", "push"], ["cat"]]),
+    ("a comment", "echo a # git push", [["echo", "a"]]),
+    ("a subshell", "( cd x; make )", [["cd", "x"], ["make"]]),
+    ("a continued line", "echo a\\\nb", [["echo", "ab"]]),
+    ("arithmetic", "echo $((1+2))", [["echo", "$((1+2))"]]),
+    ("arithmetic holding a substitution", "echo $(( $(git push) ))", Unjudged),
+    ("a background command and wait", "sleep 1 & wait", [["sleep", "1"], ["wait"]]),
+    ("joined quoted parts", "echo a\"b\"'c'", [["echo", "abc"]]),
+    ("an unterminated single quote", "echo 'abc", Unjudged),
+    ("an unterminated double quote", 'echo "abc', Unjudged),
+    ("an unterminated substitution", "echo $(git log", Unjudged),
+    ("a heredoc with no terminator", "cat <<EOF\nno end", Unjudged),
+]
+
+
+def test_table_cases(root):
+    """The shipped table loads, and each broken table makes load() raise TableError."""
+    good = {
+        "_readme": "",
+        "groups": {"shell": ["allow cd"], "read": ["allow cat"]},
+        "roles": {
+            "repo-owner": {"rules": ["@shell", "allow agents/repo-owner/scripts/lease.py"]},
+            "pull-request-reviewer": {"rules": ["@read"], "wrappers": ["timeout"]},
+        },
+    }
+
+    def changed(change):
+        table = json.loads(json.dumps(good))
+        change(table)
+        return table
+
+    def add(text):
+        return changed(lambda t: t["roles"]["repo-owner"]["rules"].append(text))
+
+    broken = [
+        ("an unknown group", add("@nope")),
+        ("a verb permit", add("permit cd")),
+        ("a literal after an option", add("allow tar -x foo")),
+        ("an unknown predicate", add("allow :nope")),
+        ("a path that does not exist", changed(
+            lambda t: t["roles"]["repo-owner"]["rules"].__setitem__(
+                -1, "allow agents/repo-owner/scripts/leases.py"))),
+        ("invalid JSON", "{not json"),
+    ]
+    failures = 0
+    cases = 1
+    try:
+        load()
+    except TableError as error:
+        print(f"role_commands selftest: table: the shipped table: {error}", file=sys.stderr)
+        failures += 1
+    path = os.path.join(root, "role_commands.json")
+    for label, table in broken:
+        cases += 1
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(table if isinstance(table, str) else json.dumps(table))
+        try:
+            load(path, root=root)
+        except TableError:
+            continue
+        print(f"role_commands selftest: table: {label}: loaded", file=sys.stderr)
+        failures += 1
+    return cases, failures
+
+
+def test_lexer_cases():
+    """Each lexer case gives its expected commands, or raises Unjudged."""
+    failures = 0
+    for label, text, want in LEXER_CASES:
+        try:
+            got = split_commands(text)
+        except Unjudged:
+            got = Unjudged
+        want = want if want is Unjudged else list(want)
+        if got != want:
+            print(f"role_commands selftest: lexer: {label}: {got!r}, want {want!r}",
+                  file=sys.stderr)
+            failures += 1
+    return len(LEXER_CASES), failures
+
+
+def test_matcher_cases(root):
+    """Each matcher case is allowed or refused as the table says."""
+    table = load()
+    comment = os.path.join(root, "comment.json")
+    approve = os.path.join(root, "approve.json")
+    with open(comment, "w", encoding="utf-8") as handle:
+        json.dump({"event": "COMMENT", "body": "x"}, handle)
+    with open(approve, "w", encoding="utf-8") as handle:
+        json.dump({"event": "APPROVE", "body": "x"}, handle)
+    reviewer = [
+        ("a read of the log", "git log --oneline -1", None, "A"),
+        ("a read in scratch", "git -C /tmp/pr-review/o-r-1 diff main...HEAD", None, "A"),
+        ("a push", "git push origin HEAD", None, "R"),
+        ("a commit", "git commit -m x", None, "R"),
+        ("a branch delete", "git branch -D x", None, "R"),
+        ("a branch list", "git branch --list", None, "A"),
+        ("a fetch outside scratch", "git fetch origin", None, "R"),
+        ("a fetch in scratch", "git fetch origin", S, "A"),
+        ("a checkout in scratch", "git -C /tmp/pr-review/o-r-1 checkout --detach abc", None, "A"),
+        ("a checkout outside scratch", "git -C /home/u/work checkout abc", None, "R"),
+        ("a worktree in scratch", "git worktree add /tmp/pr-review/o-r-1/w abc", None, "A"),
+        ("a worktree outside scratch", "git worktree add /home/u/other abc", None, "R"),
+        ("a pull request view", "gh pr view 1 -R o/r --json body", None, "A"),
+        ("a merge", "gh pr merge 1", None, "R"),
+        ("a checkout of a pull request", "gh pr checkout 1", None, "R"),
+        ("a run watch", "gh run watch 5", None, "R"),
+        ("an auth status", "gh auth status", None, "A"),
+        ("an auth status with the token", "gh auth status -t", None, "R"),
+        ("an api read", "gh api repos/o/r/pulls/1 --jq .head.sha", None, "A"),
+        ("an api read with --paginate", "gh api --paginate repos/o/r/pulls", None, "A"),
+        ("an api read with a header",
+         "gh api -H 'Accept: application/vnd.github.diff' repos/o/r/compare/a...b", None, "A"),
+        ("an api read with a query",
+         'gh api "repos/o/r/commits?author=x&sha=y&per_page=1"', None, "A"),
+        ("a graphql query", "gh api graphql -f query=x", None, "R"),
+        ("a delete", "gh api -X DELETE repos/o/r/issues/comments/1", None, "R"),
+        ("a post to labels", "gh api repos/o/r/issues/1/labels -f labels[]=x", None, "R"),
+        ("a patch", "gh api -XPATCH repos/o/r/pulls/1 -f state=closed", None, "R"),
+        ("a review comment",
+         "GH_TOKEN=$(pull-request-reviewer-token) gh api repos/o/r/pulls/1/reviews "
+         "-f event=COMMENT -f body=x", None, "A"),
+        ("a review comment with a quoted token",
+         'GH_TOKEN="$(pull-request-reviewer-token)" gh api repos/o/r/pulls/1/reviews '
+         "-f event=COMMENT -f body=x", None, "A"),
+        ("an approval", "gh api repos/o/r/pulls/1/reviews -f event=APPROVE -f body=x", None, "R"),
+        ("a review with no event", "gh api repos/o/r/pulls/1/reviews -f body=x", None, "R"),
+        ("a review from a comment file",
+         f"gh api repos/o/r/pulls/1/reviews --input {comment}", None, "A"),
+        ("a review from an approval file",
+         f"gh api repos/o/r/pulls/1/reviews --input {approve}", None, "R"),
+        ("a review from stdin", "gh api repos/o/r/pulls/1/reviews --input -", None, "R"),
+        ("a comment on an issue",
+         "gh api repos/o/r/issues/1/comments -F body=@/tmp/c.md", None, "A"),
+        ("a curl read", "curl -sSfL -A agent https://crates.io/api/v1/crates/x", None, "A"),
+        ("a curl post", "curl -X POST https://example.invalid", None, "R"),
+        ("a curl form post", "curl -sd a=b https://example.invalid", None, "R"),
+        ("a curl raw data post", "curl --data-raw x https://example.invalid", None, "R"),
+        ("an extract into scratch", "tar -xzf x.crate -C /tmp/pr-review/o-r-1", None, "A"),
+        ("a create outside scratch", "tar -czf out.tgz .", None, "R"),
+        ("a lint in scratch", "cd /tmp/pr-review/o-r-1 && script/lint", None, "A"),
+        ("a lint from a scratch cwd", "script/lint", S, "A"),
+        ("a lint by an expanded path",
+         "${TMPDIR:-/tmp}/pr-review/o-r-1/script/lint", None, "A"),
+        ("a lint outside scratch", "script/lint", None, "R"),
+        ("an rm after an unknown cd", "cd $UNSET && rm -rf x", S, "R"),
+        ("an rm in scratch", "rm -rf /tmp/pr-review/o-r-1", None, "A"),
+        ("an rm of the scratch", "rm -rf /tmp/pr-review", None, "R"),
+        ("an rm through ..", "rm -rf /tmp/pr-review/../x", None, "R"),
+        ("an rm with a glob", "rm -rf /tmp/pr-review/o-r-*", None, "R"),
+        ("an rm outside scratch", "rm -rf /home/u/work", None, "R"),
+        ("a wrapped test",
+         "systemd-run --user --scope -p MemoryMax=16G cargo test --workspace", None, "A"),
+        ("a wrapped publish", "systemd-run --user --scope cargo publish", None, "R"),
+        ("a wrapped push", "timeout 60 git push", None, "R"),
+        ("a cargo read", "cargo semver-checks --baseline-rev abc", None, "A"),
+        ("a cargo publish", "cargo publish", None, "R"),
+        ("a cargo publish on nightly", "cargo +nightly publish", None, "R"),
+        ("a quiet cargo publish", "cargo -q publish", None, "R"),
+        ("python -m pytest", "python3 -m pytest -q", None, "R"),
+        ("python -m pip", "python3 -m pip install x", None, "R"),
+        ("python -c", 'python3 -c "import os"', None, "R"),
+        ("python by script path", "python3 script/role_commands --selftest", S, "A"),
+        ("a sed read", "sed -n 1,5p f", None, "A"),
+        ("a sed in place", "sed -i s/a/b/ f", None, "R"),
+        ("a find delete", "find . -name x -delete", None, "R"),
+        ("a shell", 'bash -c "git push"', None, "R"),
+        ("an eval", "eval x", None, "R"),
+        ("an env", "env GIT_DIR=x git log", None, "R"),
+        ("a printenv", "printenv", None, "R"),
+        ("a bare set", "set", None, "R"),
+        ("a set with options", "set -euo pipefail", None, "A"),
+        ("an export", "export X=1", None, "R"),
+        ("a for loop", 'for f in a b; do grep -n x "$f"; done', None, "A"),
+        ("a pid", "kill $!", None, "A"),
+        ("a pid from a file", 'kill "$(cat /tmp/pr-review/x/pid)"', None, "A"),
+        ("a push inside a substitution", 'echo "$(git push)"', None, "R"),
+        ("the owner-line answer", ": lane-owner", None, "A"),
+        ("a variable program", "$GIT log", None, "R"),
+        ("file writes", "cp a b && mv b c && touch d", None, "A"),
+        ("a block edit",
+         "cd /home/u/agent_workflow && script/block_edit check o/r#1 --block d/x.md "
+         "--record /tmp/pr-review/rec", None, "A"),
+    ]
+    owner = [
+        ("a lease", "agents/repo-owner/scripts/lease.py status nifeos/nife", "A"),
+        ("a triage by path",
+         "python3 /x/agent_workflow/agents/repo-owner/scripts/triage.py list nifeos/nife", "A"),
+        ("an installations report", "cd /x/agent_workflow && script/app_installations report",
+         "A"),
+        ("an installations check", "script/app_installations check", "R"),
+        ("a junior start",
+         "script/opencode_junior start /w /b --agent senior-engineer --parent none --detach "
+         "--pull-request o/r#1", "A"),
+        ("a junior continue", "script/opencode_junior continue /w s m", "R"),
+        ("an issue view", "gh issue view 1", "R"),
+        ("a pull request view", "gh pr view 1", "R"),
+        ("an api read", "gh api repos/o/r/issues/1", "R"),
+        ("a push", "git push origin HEAD", "R"),
+        ("an ownership table write", "script/ownership_table --write 5", "R"),
+        ("an ownership table read", "script/ownership_table", "A"),
+        ("a lease by a wrong path", "xagents/repo-owner/scripts/lease.py status", "R"),
+        ("a brief with a quoted heredoc",
+         "cat > /tmp/brief.md <<'EOF'\na line holding $(x) and a ` here\nEOF", "A"),
+    ]
+    cases = []
+    for label, command, cwd, want in reviewer:
+        cases.append((f"reviewer: {label}", "pull-request-reviewer", command,
+                      W if cwd is None else cwd, want))
+    for label, command, want in owner:
+        cases.append((f"owner: {label}", "repo-owner", command, W, want))
+    cases.append(("senior: a push", "senior-engineer", "git push origin HEAD", W, "A"))
+    failures = 0
+    for label, role, command, cwd, want in cases:
+        detail = judge(table, role, command, cwd, {})
+        got = "A" if detail is None else "R"
+        if got != want:
+            print(f"role_commands selftest: matcher: {label}: {got}, want {want}"
+                  f" ({detail!r})", file=sys.stderr)
+            failures += 1
+    return len(cases), failures
+
+
+def test_cli_cases():
+    """Each command line exits and prints as the specification says."""
+    script = os.path.realpath(__file__)
+    cases = [
+        ("check", ["check"], 0, lambda out, err: out.startswith("role_commands check:")),
+        ("a judge refusal", ["judge", "pull-request-reviewer", "--", "git push origin HEAD"], 1,
+         lambda out, err: out.startswith("refuse-rule-breaks [role-command]")),
+        ("a judge allow", ["judge", "repo-owner", "--",
+                           "agents/repo-owner/scripts/lease.py status o/r"], 0,
+         lambda out, err: out.strip() == "allow"),
+        ("show an unknown role", ["show", "no-such-role"], 2,
+         lambda out, err: True),
+    ]
+    failures = 0
+    for label, arguments, code, printed in cases:
+        run = subprocess.run([sys.executable, script] + arguments, capture_output=True,
+                             text=True,
+                             env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+        if run.returncode != code or not printed(run.stdout, run.stderr):
+            print(f"role_commands selftest: cli: {label}: exit {run.returncode}, "
+                  f"want {code}: {run.stdout!r} {run.stderr!r}", file=sys.stderr)
+            failures += 1
+    return len(cases), failures
+
+
+def selftest():
+    """Print each role's allowlist, run every case, and return 0 or 1."""
+    show(load())
+    cases = 0
+    failures = 0
+    root = tempfile.mkdtemp()
+    try:
+        os.makedirs(os.path.join(root, "agents", "repo-owner", "scripts"))
+        for role in ("repo-owner", "pull-request-reviewer"):
+            with open(os.path.join(root, "agents", role + ".md"), "w", encoding="utf-8") \
+                    as handle:
+                handle.write("")
+        with open(os.path.join(root, "agents", "repo-owner", "scripts", "lease.py"), "w",
+                  encoding="utf-8") as handle:
+            handle.write("")
+        count, bad = test_table_cases(root)
+        cases += count
+        failures += bad
+        count, bad = test_lexer_cases()
+        cases += count
+        failures += bad
+        count, bad = test_matcher_cases(root)
+        cases += count
+        failures += bad
+        count, bad = test_cli_cases()
+        cases += count
+        failures += bad
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    if failures:
+        return 1
+    print(f"role_commands --selftest: {cases} cases passed")
+    return 0
+
+
+def main(argv):
+    """The four commands; returns the exit code."""
+    if argv[1:] == ["--selftest"]:
+        return selftest()
+    if not argv[1:]:
+        return usage()
+    command = argv[1]
+    if command == "show":
+        if len(argv) > 3:
+            return usage()
+        try:
+            table = load()
+        except TableError as error:
+            print(f"role_commands: {error}", file=sys.stderr)
+            return 1
+        return show(table, argv[2] if len(argv) == 3 else None)
+    if command == "check":
+        if len(argv) != 2:
+            return usage()
+        try:
+            table = load()
+        except TableError as error:
+            print(f"role_commands: {error}", file=sys.stderr)
+            return 1
+        print(f"role_commands check: {len(table)} roles valid")
+        return 0
+    if command == "judge":
+        return judge_cli(argv[2:])
+    return usage()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
