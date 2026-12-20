@@ -98,17 +98,12 @@
   "ownership_table": {
     "script": "script/ownership_table",
     "owner": "shepherd",
-    "description": "Render and write the table of every open pull request and its mover."
+    "description": "Render the ownership table from GitHub and host-local state, and record its local annotations."
   },
   "permission_probe": {
     "script": "script/permission_probe",
     "owner": "repo-owner",
     "description": "Measure what each role's narrowed token can do on the canary repository."
-  },
-  "role_commands": {
-    "script": "script/role_commands",
-    "owner": "repo-owner",
-    "description": "Judge each shell command of a role that has a row against the commands its job names, for the rule hook."
   },
   "pin_drift": {
     "script": "script/pin_drift",

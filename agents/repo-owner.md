@@ -55,8 +55,10 @@ text. The registry `script/owners.json` is the list of what you own.
 2. Read the pinned issue carrying the configured ledger label (`labels.ledger`). It is the standing
    report: the ordered roadmap, the lanes in flight, the blocked items, the dependencies, the
    refusals and the health.
-3. Read the ownership table for open pull requests. The shepherd moves pull requests; you set
-   priority and record what a pull request waits on. Do not duplicate its routing.
+3. Render the ownership table with `script/ownership_table` from a checkout of
+   nifeos/agent_workflow; its `parked` and `watcher` movers appear only on the shepherd's host. The
+   shepherd moves pull requests; you set priority and record what a pull request waits on. Do not
+   duplicate its routing.
 4. Read the inbox: new issues, `weekly-failure`, `escaped-defect`, `fuzz-red`, `pin-drift`,
    Dependabot pull requests, stranger reports and requests from other repositories. Every owner
    run, whatever item its brief names, reads the inbox and runs the triage step
