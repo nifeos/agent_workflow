@@ -200,8 +200,8 @@ rebuild the canary and what each attempt sends.
 
 It does not measure the permissions no Actions token can hold (`workflows`, `administration`,
 `environments` and `secrets`), reads (the canary is public), opening a pull request, merge-queue
-arming, or organization rules. The App-token table below measures the first group; #206 measures
-the one-repository narrowing.
+arming, or organization rules. The App-token tables below measure the first group and the
+one-repository narrowing.
 
 Measured by https://github.com/calef/agent-workflow-permission-canary/actions/runs/50528306386.
 
@@ -285,6 +285,36 @@ Measured on 2026-12-19 (UTC) from nifeos/agent_workflow@`48901b87b56d` with run 
 | `variables-read` | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) | refused (permission) |
 
 Every grant GitHub reported held `metadata: read`.
+
+### One-repository narrowing
+
+`script/permission_probe app-reach --job <job>` measures the one-repository narrowing for the `lane`
+row (the agents App) and the `pull-request-reviewer` row (the reviewer App). The canary token is the
+one under test. It mints the canary token, then the same row's token on
+`calef/agent-workflow-permission-canary-sibling`, which reads the sibling's README as the control.
+With the canary token it then reads that README, opens an issue and writes a file on the sibling,
+each expected refused. Last it mints the row on `partsfoundry/crate-workflows-test`, which shows
+the App is installed in partsfoundry, and on `partsfoundry/org-policy`, expected refused. Before
+each mint beyond the canary it removes that row's cached token, so it never revokes a token another
+session cached there before the run; a cached canary token is still revoked, as BUGS in
+`script/permission_probe` says.
+
+Measured on 2026-12-19 (UTC) from nifeos/agent_workflow@`2c1a37b8003d` with run tag
+`reach-202612192337`.
+
+| attempt | lane | pull-request-reviewer |
+|---|---|---|
+| `sibling-installed` | allowed (-) | allowed (-) |
+| `sibling-own-contents-read` | allowed (200) | allowed (200) |
+| `sibling-contents-read` | refused (permission, 404) | refused (permission, 404) |
+| `sibling-issue-create` | refused (permission, 404) | refused (permission, 404) |
+| `sibling-branch-write` | refused (permission, 404) | refused (permission, 404) |
+| `partsfoundry-installed` | allowed (-) | allowed (-) |
+| `org-policy-mint` | refused (not-installed, -) | refused (not-installed, -) |
+
+`pull-request-reviewer` holds neither `contents` nor `issues` write, so its two write refusals
+(`sibling-issue-create` and `sibling-branch-write`) show nothing about the narrowing, as BUGS in
+`script/permission_probe` says.
 
 ## Bracketed lanes
 
