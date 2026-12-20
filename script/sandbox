@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -I
 """Run a command in a session directory that sees no home directory, no host network and no host
 environment.
 
@@ -89,8 +89,10 @@ remove one: the defaults and the files under the passwd home always apply. A `~`
 `key_file` means the passwd home here, whatever `HOME` is. A private list that exists but
 cannot be read or parsed is a refusal, not an empty list. The boundary guards the host from the
 command. The process that starts `script/sandbox` is trusted to run it with the system
-interpreter; no environment variable it sets moves the anchor, the session root or bubblewrap, and
-one can only add private paths. bubblewrap must be at `/usr/bin/bwrap`.
+`script/sandbox` runs as `/usr/bin/python3 -I`, so `PYTHONPATH`, `PYTHONHOME`'s modules and the
+user site directory do not reach it; the process that starts it is trusted not to run it under
+another interpreter; no environment variable it sets moves the anchor, the session root or
+bubblewrap, and one can only add private paths. bubblewrap must be at `/usr/bin/bwrap`.
 
 Name: provisional, minted 2026-12-20 (UTC) by lane/158-host-sandbox (#242).
 """
@@ -144,6 +146,12 @@ PRIVATE_DEFAULTS = (
     ("docker", ".docker"),
     ("kube", ".kube"),
     ("password-store", ".password-store"),
+    ("cargo-credentials", ".cargo/credentials.toml"),
+    ("cargo-credentials-legacy", ".cargo/credentials"),
+    ("git-credentials-config", ".config/git/credentials"),
+    ("keyrings", ".local/share/keyrings"),
+    ("npmrc", ".npmrc"),
+    ("pypirc", ".pypirc"),
 )
 SESSION_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 ENVIRONMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -446,6 +454,14 @@ def bwrap_argv(plan, *, home):
     return argv
 
 
+def _bwrap_environment(environ):
+    """The environment bubblewrap itself starts with: a fixed PATH, plus the probe's canary."""
+    built = {"PATH": "/usr/bin:/bin"}
+    if "SANDBOX_PROBE_CANARY" in environ:
+        built["SANDBOX_PROBE_CANARY"] = environ["SANDBOX_PROBE_CANARY"]
+    return built
+
+
 def start(plan, environ, *, home, stdin=None, stdout=None):
     """Start the plan under bubblewrap and return the command's exit code, or 3 if it did not run."""
     if not sys.platform.startswith("linux"):
@@ -484,7 +500,8 @@ def start(plan, environ, *, home, stdin=None, stdout=None):
             pass
     try:
         try:
-            process = subprocess.Popen(argv, env=dict(environ), pass_fds=(write_fd,),
+            process = subprocess.Popen(argv, env=_bwrap_environment(environ),
+                                       pass_fds=(write_fd,),
                                        stdin=stdin, stdout=stdout)
         except OSError as error:
             os.close(read_fd)
@@ -515,11 +532,16 @@ def start(plan, environ, *, home, stdin=None, stdout=None):
     return codes[-1] if codes else code
 
 
-def run(args, environ):
+def run(args, environ, *, locations=None):
     """`run`: parse the plan, then start it; a refusal exits 2."""
     try:
-        home = _passwd_home()
-        plan = parse_run(args, environ, home, root=sandbox_root(home), bwrap=BWRAP)
+        if locations is None:
+            home = _passwd_home()
+            root = sandbox_root(home)
+            bwrap = BWRAP
+        else:
+            home, root, bwrap = locations
+        plan = parse_run(args, environ, home, root=root, bwrap=bwrap)
     except Refusal as refusal:
         print(f"sandbox: {refusal}", file=sys.stderr)
         if "usage" in str(refusal):
@@ -580,13 +602,18 @@ def _parse_probe(args):
     return paths
 
 
-def probe(args, environ):
+def probe(args, environ, *, locations=None):
     """`probe`: measure the boundary on this host and print one line per attempt."""
-    try:
-        home = _passwd_home()
-    except Refusal as refusal:
-        print(f"sandbox: {refusal}", file=sys.stderr)
-        return 2
+    if locations is None:
+        try:
+            home = _passwd_home()
+        except Refusal as refusal:
+            print(f"sandbox: {refusal}", file=sys.stderr)
+            return 2
+        root = sandbox_root(home)
+        bwrap = BWRAP
+    else:
+        home, root, bwrap = locations
     try:
         private_arguments = _parse_probe(args)
     except Refusal as refusal:
@@ -605,7 +632,6 @@ def probe(args, environ):
     private += [(f"private-arg-{index}", os.path.abspath(path))
                 for index, path in enumerate(private_arguments, 1)]
     repository = os.path.realpath(os.path.dirname(HERE))
-    root = sandbox_root(home)
     host_exists = {label: os.path.lexists(path) for label, path in private}
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.bind(("127.0.0.1", 0))
@@ -649,7 +675,7 @@ def probe(args, environ):
         run_plan = parse_run(["--session", name, "--read-only", repository,
                               "--pass-environment", "SANDBOX_PROBE_PASSED", "--",
                               "python3", "-I", os.path.join(repository, "script", "sandbox"),
-                              "probe-inside"], probe_environ, home, root=root, bwrap=BWRAP)
+                              "probe-inside"], probe_environ, home, root=root, bwrap=bwrap)
     except Refusal as refusal:
         if inside(os.path.realpath(session_dir), os.path.realpath(root)):
             shutil.rmtree(session_dir, ignore_errors=True)
@@ -1064,6 +1090,13 @@ def _case_environment_arguments(temporary):
     expected = sorted(environment.items())
     if found != expected:
         return f"--setenv entries are {found}, want {expected}"
+    got = _bwrap_environment({"LD_PRELOAD": "/x.so", "PATH": "/tmp",
+                              "LD_LIBRARY_PATH": "/tmp", "SANDBOX_PROBE_CANARY": "c"})
+    if got != {"PATH": "/usr/bin:/bin", "SANDBOX_PROBE_CANARY": "c"}:
+        return f"_bwrap_environment gives {got}"
+    got = _bwrap_environment({})
+    if got != {"PATH": "/usr/bin:/bin"}:
+        return f"_bwrap_environment gives {got}"
     return None
 
 
@@ -1171,11 +1204,48 @@ def _case_refusals(temporary):
             os.environ.pop("HOME", None)
         else:
             os.environ["HOME"] = saved
-    with contextlib.redirect_stderr(io.StringIO()):
+    fake_home = os.path.join(temporary, "fixed-home")
+    fake_root = os.path.join(temporary, "fixed-root")
+    os.makedirs(fake_home, exist_ok=True)
+    os.makedirs(fake_root, exist_ok=True)
+    fake_bwrap = os.path.join(temporary, "fixed-bwrap")
+    with open(fake_bwrap, "w") as handle:
+        handle.write("#!/bin/sh\nexit 0\n")
+    os.chmod(fake_bwrap, 0o755)
+    env_root = os.path.join(temporary, "env-root")
+    os.makedirs(env_root, exist_ok=True)
+    hostile = {"HOME": temporary, "SANDBOX_ROOT": env_root, "SANDBOX_BWRAP": "/bin/false",
+               "PATH": temporary, "LD_PRELOAD": "/nonexistent.so"}
+    errors = io.StringIO()
+    with contextlib.redirect_stderr(errors):
+        code = run(["--session", "selftest-fixed", "--", "true"], hostile,
+                   locations=(fake_home, fake_root, fake_bwrap))
+    if os.getuid() != 0:
+        if code != 3:
+            return f"run returned {code} with an injected fake bubblewrap"
+        if "bubblewrap is not owned by root" not in errors.getvalue():
+            return "run checked the environment's bubblewrap, not the injected one"
+    if not os.path.isdir(os.path.join(fake_root, "selftest-fixed")):
+        return "run did not make the session under the injected root"
+    if os.listdir(env_root):
+        return "run wrote under the environment's SANDBOX_ROOT"
+    errors = io.StringIO()
+    with contextlib.redirect_stderr(errors):
         code = run(["--session", "selftest-anchor", "--read-only", other, "--", "true"],
-                   {"HOME": temporary})
+                   {"HOME": temporary}, locations=(fake_home, fake_root, fake_bwrap))
     if code != 2:
         return f"run took its home from HOME (exit {code})"
+    message = errors.getvalue()
+    if "--read-only" not in message and "home directory" not in message:
+        return "run refused a path outside the home for another reason"
+    output = io.StringIO()
+    errors = io.StringIO()
+    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+        code = probe([], hostile, locations=(fake_home, fake_root, fake_bwrap))
+    if code == 0:
+        return "probe accepted an injected fake bubblewrap"
+    if os.listdir(env_root):
+        return "probe wrote under the environment's SANDBOX_ROOT"
     return None
 
 
@@ -1294,6 +1364,19 @@ def _case_private_paths(temporary):
         return "app-key-agents is not the anchor's keys/agents.pem"
     if paths["private-1"] != os.path.join(home, "my-notes"):
         return f"private-1 is {paths['private-1']}"
+    defaults = dict(private_paths({}, home))
+    if defaults.get("cargo-credentials") != os.path.join(home, ".cargo",
+                                                         "credentials.toml"):
+        return "cargo-credentials is not under the anchor"
+    os.makedirs(os.path.join(home, ".cargo"), exist_ok=True)
+    private = private_paths({}, home)
+    try:
+        check_read_only(os.path.join(home, ".cargo"), home=home,
+                        root=os.path.join(temporary, "root-private"), private=private)
+    except Refusal:
+        pass
+    else:
+        return "a directory holding a private path was accepted"
     for label, _relative in PRIVATE_DEFAULTS:
         path = paths[label]
         if not inside(path, home) or inside(path, other):
