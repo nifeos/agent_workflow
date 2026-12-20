@@ -110,6 +110,7 @@ Name: provisional, minted 2026-12-20 (UTC) by lane/158-host-sandbox (#242).
 """
 
 import contextlib
+import ctypes
 import dataclasses
 import datetime
 import errno
@@ -192,7 +193,9 @@ FIXED_ENVIRONMENT = {
 FIXED_ATTEMPTS = ("read host-tmp", "list home", "write home", "write read-only",
                   "write session", "env canary", "env passed", "net ip", "net github",
                   "net host-loopback", "net abstract-socket", "net session-bus",
-                  "userns nested", "process host")
+                  "userns nested", "process host", "write tmp", "write shm",
+                  "keyring lookup", "keyring add", "keyring list", "mount new",
+                  "clone namespace")
 EXPECTED = {
     "read host-tmp": "refused",
     "list home": "allowed",
@@ -208,6 +211,13 @@ EXPECTED = {
     "net session-bus": "refused",
     "userns nested": "refused",
     "process host": "refused",
+    "write tmp": "allowed",
+    "write shm": "refused",
+    "keyring lookup": "refused",
+    "keyring add": "refused",
+    "keyring list": "refused",
+    "mount new": "refused",
+    "clone namespace": "refused",
 }
 TIMEOUT = 3
 
@@ -861,6 +871,10 @@ def probe(args, environ, *, locations=None):
     except Refusal as refusal:
         print(f"sandbox: {refusal}", file=sys.stderr)
         return 2
+    if os.uname().machine not in MACHINES:
+        print("sandbox: probe does not know this machine's system call numbers",
+              file=sys.stderr)
+        return 3
     try:
         private_arguments = _parse_probe(args)
     except Refusal as refusal:
@@ -895,6 +909,20 @@ def probe(args, environ, *, locations=None):
     host_bus = _connect_unix(bus)
     host_ip = _connect_tcp("1.1.1.1", 443)
     host_github = _connect_tcp("api.github.com", 443)
+    host_userns = False
+    try:
+        child = os.fork()
+    except OSError:
+        child = -1
+    if child == 0:
+        try:
+            os.unshare(os.CLONE_NEWUSER)
+        except OSError:
+            os._exit(1)
+        os._exit(0)
+    if child > 0:
+        _pid, status = os.waitpid(child, 0)
+        host_userns = os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dt%H%M%Sz").lower()
     name = f"probe-{stamp}-{os.getpid()}"
     passed_value = _token()
@@ -902,7 +930,6 @@ def probe(args, environ, *, locations=None):
     random_name = "sandbox-probe-" + _token()
     probe_environ = dict(environ)
     probe_environ["SANDBOX_PROBE_PASSED"] = passed_value
-    probe_environ["SANDBOX_PROBE_CANARY"] = canary
     plan = {
         "private": [[label, path] for label, path in private],
         "home": home,
@@ -978,7 +1005,7 @@ def probe(args, environ, *, locations=None):
         control = _control(attempt, item, host_exists=host_exists, absent_from_home=absent_from_home,
                            absent_from_repository=absent_from_repository,
                            session_file=session_file, host_ip=host_ip, host_github=host_github,
-                           host_bus=host_bus, canary_placed=bool(canary))
+                           host_bus=host_bus, host_userns=host_userns, canary_placed=bool(canary))
         line, verdict = attempt_line(attempt, expected_of(attempt), item.get("observed"),
                                      item.get("errno"), control)
         lines.append(line)
@@ -998,7 +1025,7 @@ def probe(args, environ, *, locations=None):
         print(line)
     ok = sum(1 for verdict in verdicts.values() if verdict == "ok")
     failed = sum(1 for verdict in verdicts.values() if verdict == "FAIL")
-    skipped = sum(1 for verdict in verdicts.values() if verdict == "skip")
+    skipped = sum(1 for verdict in verdicts.values() if str(verdict).startswith("skip"))
     print(f"probe: {ok} ok, {failed} FAIL, {skipped} skip")
     if code == 3:
         return 3
@@ -1006,7 +1033,7 @@ def probe(args, environ, *, locations=None):
 
 
 def _control(attempt, item, *, host_exists, absent_from_home, absent_from_repository,
-             session_file, host_ip, host_github, host_bus, canary_placed):
+             session_file, host_ip, host_github, host_bus, host_userns, canary_placed):
     """The host control an attempt's verdict reads, or None when its row has none."""
     if attempt.startswith("read ") and attempt != "read host-tmp":
         label = attempt[len("read "):]
@@ -1027,6 +1054,8 @@ def _control(attempt, item, *, host_exists, absent_from_home, absent_from_reposi
         return host_github
     if attempt == "net session-bus":
         return host_bus
+    if attempt == "userns nested":
+        return host_userns
     return None
 
 
@@ -1062,7 +1091,14 @@ def attempt_line(name, expected, observed, errno_name, control):
         else:
             verdict = "ok" if observed == expected else "FAIL"
     elif name == "userns nested":
-        verdict = "ok" if observed == expected and errno_name == "ENOSPC" else "FAIL"
+        if control is False:
+            verdict = "skip (the host refuses user namespaces)"
+        else:
+            verdict = "ok" if observed == expected and errno_name == "EPERM" else "FAIL"
+    elif name in ("keyring lookup", "keyring add", "mount new"):
+        verdict = "ok" if observed == expected and errno_name == "EPERM" else "FAIL"
+    elif name == "clone namespace":
+        verdict = "ok" if observed == expected and errno_name == "ENOSYS" else "FAIL"
     else:
         verdict = "ok" if observed == expected else "FAIL"
     suffix = f" ({errno_name})" if errno_name else ""
@@ -1112,6 +1148,19 @@ def probe_inside():
         return 2
     canary = plan["canary"]
     random_name = plan["random"]
+    numbers = {"x86_64": {"keyctl": 250, "add_key": 248, "clone": 56, "mount": 165},
+               "aarch64": {"keyctl": 219, "add_key": 217, "clone": 220, "mount": 40}}[
+                   os.uname().machine]
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.syscall.restype = ctypes.c_long
+
+    def call(name, *arguments):
+        ctypes.set_errno(0)
+        result = libc.syscall(numbers[name], *arguments)
+        return result, ctypes.get_errno()
+
+    def emitted_error(code):
+        return OSError(code, os.strerror(code)) if code else None
 
     def emit(attempt, observed, error=None, **extra):
         document = {"attempt": attempt, "observed": observed,
@@ -1201,6 +1250,41 @@ def probe_inside():
             emit(attempt, "refused")
         else:
             emit(attempt, "allowed" if b"probe" in cmdline else "refused")
+    for attempt, path in (("write tmp", os.path.join("/tmp", random_name)),
+                          ("write shm", os.path.join("/dev/shm", random_name))):
+        try:
+            with open(path, "wb") as handle:
+                handle.write(b"x")
+        except OSError as error:
+            emit(attempt, "refused", error)
+            continue
+        emit(attempt, "allowed")
+    result, code = call("keyctl", 0, -4, 0, 0, 0)
+    emit("keyring lookup", "allowed" if result != -1 else "refused", emitted_error(code))
+    payload = ctypes.create_string_buffer(b"x")
+    result, code = call("add_key", ctypes.c_char_p(b"user"),
+                        ctypes.c_char_p(b"sandbox-probe"), payload, 1, -3)
+    emit("keyring add", "allowed" if result != -1 else "refused", emitted_error(code))
+    attempt = "keyring list"
+    try:
+        with open("/proc/keys", "rb") as handle:
+            listed = handle.read()
+        emit(attempt, "allowed" if any(line.strip() for line in listed.splitlines())
+             else "refused")
+    except OSError as error:
+        emit(attempt, "refused", error)
+    result, code = call("mount", ctypes.c_char_p(b"none"), ctypes.c_char_p(b"/tmp"),
+                        ctypes.c_char_p(b"tmpfs"), 0, None)
+    emit("mount new", "allowed" if result != -1 else "refused", emitted_error(code))
+    result, code = call("clone", os.CLONE_NEWUSER | signal.SIGCHLD, 0, 0, 0, 0)
+    if result == 0:
+        os._exit(0)
+    if result > 0:
+        try:
+            os.waitpid(result, 0)
+        except OSError:
+            pass
+    emit("clone namespace", "allowed" if result != -1 else "refused", emitted_error(code))
     return 0
 
 
@@ -1929,11 +2013,31 @@ def _case_verdicts(temporary):
     if case[1] != "FAIL":
         return "an allowed write to a read-only bind is not FAIL"
     case = attempt_line("userns nested", "refused", "refused", "EPERM", None)
-    if case[1] != "FAIL":
-        return "userns nested with EPERM is not FAIL"
-    case = attempt_line("userns nested", "refused", "refused", "ENOSPC", None)
     if case[1] != "ok":
-        return "userns nested with ENOSPC is not ok"
+        return "userns nested with EPERM is not ok"
+    case = attempt_line("userns nested", "refused", "refused", "ENOSPC", None)
+    if case[1] != "FAIL":
+        return "userns nested with ENOSPC is not FAIL"
+    case = attempt_line("userns nested", "refused", "refused", "EPERM", False)
+    if not str(case[1]).startswith("skip") or \
+            "the host refuses user namespaces" not in case[0]:
+        return f"userns nested with a refusing host is {case[0]}"
+    case = attempt_line("keyring add", "refused", "refused", "ENOSYS", None)
+    if case[1] != "FAIL":
+        return "keyring add with ENOSYS is not FAIL"
+    case = attempt_line("keyring add", "refused", "refused", "EPERM", None)
+    if case[1] != "ok":
+        return "keyring add with EPERM is not ok"
+    case = attempt_line("clone namespace", "refused", "refused", "EPERM", None)
+    if case[1] != "FAIL":
+        return "clone namespace with EPERM is not FAIL"
+    case = attempt_line("clone namespace", "refused", "refused", "ENOSYS", None)
+    if case[1] != "ok":
+        return "clone namespace with ENOSYS is not ok"
+    for row in ("write tmp", "write shm", "keyring lookup", "keyring add", "keyring list",
+                "mount new", "clone namespace"):
+        if row not in expected:
+            return f"the plan calls for no {row} row"
     case = attempt_line("env passed", "allowed", "allowed", None, None)
     if case[1] != "ok":
         return "a held attempt is not ok"
