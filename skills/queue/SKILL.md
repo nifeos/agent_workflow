@@ -604,7 +604,7 @@ nifeos/agent_workflow:
 3. The lanes in flight, counted as `agents/repo-owner.md` ("The top-up") counts them, are fewer
    than the configured `[ledger] wip_limit`.
 4. At least one issue passes tests 1 to 4 of that section's launchable test; stop at the first
-   that does. Tests 5 to 7 need reading, and they are the owner's.
+   that does. Tests 5 and 6 need reading, and they are the owner's.
 
 It seats one owner at a time, and only while `script/opencode_junior status` prints
 `slots <used>/<total>` with `<used>` below `<total>`; when the slots are full, the cycle ends. It
