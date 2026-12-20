@@ -42,8 +42,9 @@ mismatch opens the issue with the `needs-architect` label and a comment, or upda
 body and the label when they differ, and adds the label alone when only that is missing; a match
 comments on the open issue and closes it. The issue names each finding's settings page and the
 repositories to add and to remove. Private repositories are counted and never named: the body says
-`Add: 1 private repository` and names only public ones, and `report` prints no repository name,
-while `check` still prints every name at the terminal. The body holds no run time and no run URL,
+`Add: 1 private repository` and names only public ones. `report`'s stdout holds no repository
+name; on a fault its stderr can name one, a private one included, and stays at the terminal,
+while `check` still prints every name. The body holds no run time and no run URL,
 so a mismatch that persists leaves the issue as it is, and a failed read touches no issue. One run
 makes about 190 JWT requests, three per owner and one per listed repository for each App, and
 about ten `gh` reads, so the repo owner runs it at most once a day. Only the architect changes an
@@ -386,10 +387,10 @@ def _checked_listing(login, output):
     pairs = []
     for line in lines:
         parts = line.rsplit(" ", 1)
-        if len(parts) != 2 or parts[1] not in ("true", "false"):
+        if len(parts) != 2 or parts[1] not in ("public", "private", "internal"):
             raise ReadError(f"{login}: the listing holds {line!r}, which is not owner/name and a "
-                            f"private flag")
-        name, flag = parts
+                            f"visibility")
+        name, visibility = parts
         if not installation_tokens.REPOSITORY.fullmatch(name):
             raise ReadError(f"{login}: the listing holds {line!r}, which is not owner/name")
         if name.split("/", 1)[0].lower() != login.lower():
@@ -397,7 +398,7 @@ def _checked_listing(login, output):
         if name.lower() in seen:
             raise ReadError(f"{login}: the listing holds {name} twice")
         seen.add(name.lower())
-        pairs.append((name, flag == "true"))
+        pairs.append((name, visibility != "public"))
     return pairs
 
 
@@ -423,10 +424,10 @@ def gh_login():
 
 
 def list_organization(login):
-    """Every repository in an organization with its private flag, archived ones included."""
+    """Every repository in an organization with its visibility, archived ones included."""
     return _checked_listing(login, gh("api", "--paginate",
                                       f"orgs/{login}/repos?type=all&per_page=100",
-                                      "--jq", '.[] | "\\(.full_name) \\(.private)"'))
+                                      "--jq", '.[] | "\\(.full_name) \\(.visibility)"'))
 
 
 def list_account(login):
@@ -436,7 +437,7 @@ def list_account(login):
         raise ReadError(f"the canary account is {login}, but the gh login is {seen or 'empty'}")
     return _checked_listing(login, gh("api", "--paginate",
                                       "user/repos?affiliation=owner&per_page=100",
-                                      "--jq", '.[] | "\\(.full_name) \\(.private)"'))
+                                      "--jq", '.[] | "\\(.full_name) \\(.visibility)"'))
 
 
 def covered(app_name, app, owner, repository):
@@ -878,10 +879,10 @@ def selftest():
                          b'"https://github.com/settings/installations/22"}')
     ORG_COVERED = b'{"id": 11, "account": {"login": "example-org"}}'
     USER_COVERED = b'{"id": 22, "account": {"login": "canary-user"}}'
-    ORG_LIST = ("example-org/a false\nexample-org/b false\nexample-org/secret false\n")
-    USER_LIST = ("canary-user/probe false\ncanary-user/probe-sibling false\n"
-                 "canary-user/other false\n")
-    LISTING_JQ = '.[] | "\\(.full_name) \\(.private)"'
+    ORG_LIST = ("example-org/a public\nexample-org/b public\nexample-org/secret public\n")
+    USER_LIST = ("canary-user/probe public\ncanary-user/probe-sibling public\n"
+                 "canary-user/other public\n")
+    LISTING_JQ = '.[] | "\\(.full_name) \\(.visibility)"'
     ORG_REPOS = ("api", "--paginate", "orgs/example-org/repos?type=all&per_page=100",
                  "--jq", LISTING_JQ)
     USER_LOGIN = ("api", "user", "--jq", ".login")
@@ -1063,7 +1064,7 @@ def selftest():
         check, finish = begin("listing foreign")
         status, out, err = run(["check", "--table", clean_table],
                                answer_fetch(fetch_answers(), []),
-                               answer_gh(gh_answers(organization="other-org/a false\n"),
+                               answer_gh(gh_answers(organization="other-org/a public\n"),
                       gh_arguments))
         check(status == 3, f"exit {status!r}, not 3")
         check(verdict_free(out), f"stdout {out!r}")
@@ -1084,7 +1085,7 @@ def selftest():
         status, out, err = run(
             ["check", "--table", clean_table],
             answer_fetch(fetch_answers(), urls),
-            answer_gh(gh_answers(organization="example-org/a false\nexample-org/b false\n"),
+            answer_gh(gh_answers(organization="example-org/a public\nexample-org/b public\n"),
                       gh_arguments))
         check(status == 3, f"exit {status!r}, not 3")
         check(verdict_free(out), f"stdout {out!r}")
@@ -1098,7 +1099,7 @@ def selftest():
         status, out, err = run(
             ["check", "--table", clean_table],
             answer_fetch(fetch_answers(), []),
-            answer_gh(gh_answers(account="canary-user/probe false\ncanary-user/other false\n"),
+            answer_gh(gh_answers(account="canary-user/probe public\ncanary-user/other public\n"),
                       gh_arguments))
         check(status == 3, f"exit {status!r}, not 3")
         check(verdict_free(out), f"stdout {out!r}")
@@ -1329,8 +1330,8 @@ def selftest():
         def failing_run(command, **arguments):
             if "orgs/example-org/repos?type=all&per_page=100" in command:
                 return subprocess.CompletedProcess(
-                    command, 1, stdout="example-org/a false\nexample-org/b false\n"
-                                       "example-org/secret false\n",
+                    command, 1, stdout="example-org/a public\nexample-org/b public\n"
+                                       "example-org/secret public\n",
                     stderr="HTTP 502\n")
             if "--include" in command:
                 return subprocess.CompletedProcess(command, 0, stdout=SCOPES, stderr="")
@@ -1356,8 +1357,9 @@ def selftest():
         status, out, err = run(
             ["check", "--table", clean_table],
             answer_fetch(fetch_answers(), []),
-            answer_gh(gh_answers(organization="example-org/a false\nexample-org/a false\n"
-                                 "example-org/b false\nexample-org/secret false\n"), gh_arguments))
+            answer_gh(gh_answers(organization="example-org/a public\nexample-org/a public\n"
+                                 "example-org/b public\nexample-org/secret public\n"),
+                      gh_arguments))
         check(status == 3, f"exit {status!r}, not 3")
         check(verdict_free(out), f"stdout {out!r}")
         finish()
@@ -1611,8 +1613,8 @@ def selftest():
 
         # 41. report private
         check, finish = begin("report private")
-        private_listing = ("example-org/a false\nexample-org/b false\n"
-                           "example-org/secret true\nexample-org/Hidden-Repo true\n")
+        private_listing = ("example-org/a public\nexample-org/b public\n"
+                           "example-org/secret private\nexample-org/Hidden-Repo private\n")
         private_fetch = {"example-org/secret": (200, ORG_COVERED),
                          "example-org/Hidden-Repo": (404, b"")}
         before_args, before_inputs = len(gh_arguments), len(gh_inputs)
@@ -1725,14 +1727,14 @@ def selftest():
             answer_fetch(fetch_answers(), []),
             answer_gh(gh_report(organization="example-org/a maybe\n"), gh_arguments))
         check(status == 3, f"check exit {status!r}, not 3")
-        check("private flag" in err, f"stderr {err!r}")
+        check("visibility" in err, f"stderr {err!r}")
         before_args = len(gh_arguments)
         status, out, err = run(
             ["report", "--table", clean_table],
             answer_fetch(fetch_answers(), []),
             answer_gh(gh_report(organization="example-org/a maybe\n"), gh_arguments))
         check(status == 3, f"report exit {status!r}, not 3")
-        check("private flag" in err, f"stderr {err!r}")
+        check("visibility" in err, f"stderr {err!r}")
         check(not any("issues" in str(argument) for call in gh_arguments[before_args:]
                       for argument in call), "an issue call was made")
         finish()
@@ -1789,6 +1791,84 @@ def selftest():
         check(status == 1, f"exit {status!r}, not 1")
         check(bool(lines) and all("/" not in line for line in lines[:-1]),
               f"stdout {out!r}")
+        finish()
+
+        # 51. issue search shape
+        check, finish = begin("issue search shape")
+        before_args = len(gh_arguments)
+        status, out, err = run(
+            ["report", "--table", clean_table],
+            answer_fetch(mismatch_fetch(), []),
+            answer_gh(gh_report('{"number": "x"}\n'), gh_arguments))
+        calls = gh_arguments[before_args:]
+        check(status == 3, f"exit {status!r}, not 3")
+        check(not any("-X" in call for call in calls), "a write was made")
+        finish()
+
+        # 52. marker not first
+        check, finish = begin("marker not first")
+        before_args = len(gh_arguments)
+        status, out, err = run(
+            ["report", "--table", clean_table],
+            answer_fetch(mismatch_fetch(), []),
+            answer_gh(gh_report(issue_line(7, body="other text\n" + MARKER + "\n",
+                                           labels=[LABEL]),
+                                {OPEN_ISSUE: '{"number": 7}',
+                                 issue_call("POST", 7, "/comments"): ""}), gh_arguments))
+        calls = gh_arguments[before_args:]
+        check(status == 1, f"exit {status!r}, not 1")
+        check(OPEN_ISSUE in calls, "no issue was opened")
+        check(not any(call[:3] == ("api", "-X", "PATCH") for call in calls), "a PATCH was made")
+        finish()
+
+        # 53. write answer not JSON
+        check, finish = begin("write answer not JSON")
+        status, out, err = run(
+            ["report", "--table", clean_table],
+            answer_fetch(mismatch_fetch(), []),
+            answer_gh(gh_report("", {OPEN_ISSUE: "not json"}), gh_arguments))
+        check(status == 3, f"exit {status!r}, not 3")
+        check(err.startswith("app_installations: write failed: "
+                             "POST repos/nifeos/agent_workflow/issues: the answer is not JSON"),
+              f"stderr {err!r}")
+        finish()
+
+        # 54. open answer without number
+        check, finish = begin("open answer without number")
+        before_args = len(gh_arguments)
+        status, out, err = run(
+            ["report", "--table", clean_table],
+            answer_fetch(mismatch_fetch(), []),
+            answer_gh(gh_report("", {OPEN_ISSUE: "{}"}), gh_arguments))
+        calls = gh_arguments[before_args:]
+        check(status == 3, f"exit {status!r}, not 3")
+        check("the answer holds no number" in err, f"stderr {err!r}")
+        check(not any("/comments" in str(argument) for call in calls
+                      for argument in call), "a comment POST was made")
+        finish()
+
+        # 55. internal is private
+        check, finish = begin("internal is private")
+        internal_listing = ("example-org/a public\nexample-org/b internal\n"
+                            "example-org/secret public\n")
+        before_args, before_inputs = len(gh_arguments), len(gh_inputs)
+        status, out, err = run(
+            ["report", "--table", clean_table],
+            answer_fetch(fetch_answers(**{"example-org/b": (404, b"")}), []),
+            answer_gh(gh_report("", {OPEN_ISSUE: '{"number": 7}',
+                                     issue_call("POST", 7, "/comments"): ""},
+                                organization=internal_listing), gh_arguments))
+        calls = gh_arguments[before_args:]
+        posts = [index for index, call in enumerate(calls) if call == OPEN_ISSUE]
+        body = ""
+        if posts:
+            body = json.loads(gh_inputs[before_inputs + posts[0]])["body"]
+        report_text = out + err + "".join(str(argument) for call in calls
+                                          for argument in call)
+        report_text += "".join(text for text in gh_inputs[before_inputs:] if text)
+        check(status == 1, f"exit {status!r}, not 1")
+        check("- Add: 1 private repository" in body, f"body {body!r}")
+        check("example-org/b" not in report_text, "the report named example-org/b")
         finish()
 
         # 50. report crlf
