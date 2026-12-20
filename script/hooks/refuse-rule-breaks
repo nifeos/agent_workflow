@@ -34,9 +34,10 @@
 # How matching works. Unlike refuse-ci-polling, which runs anchored regexes over the whole string,
 # this hook splits the command into simple commands and tokenizes each, so a flag is judged only
 # inside the command that carries it (`git push origin x && rm -f y` is not a force-push).
-#   1. strip_noise: heredoc bodies are dropped; quoted spans become `_q_`; each innermost command
-#      substitution becomes `_q_` and its text is appended as a line of its own, so it is still
-#      judged as a command.
+#   1. strip_noise: each heredoc's body and terminator line are dropped, and the rest of the line
+#      that opens it, with any line a backslash continues it onto, is kept and judged (`cat <<EOF |
+#      git push`); quoted spans become `_q_`; each innermost command substitution becomes `_q_` and
+#      its text is appended as a line of its own, so it is still judged as a command.
 #   2. Split at `;`, newline, `&&`, `||`, `|`, `(`, `)`, a backtick and a lone `&`.
 #   3. Skip assignments and keywords (`if`, `then`, `env`, `sudo`, ...); the program is the next
 #      token. For git, skip global options and read the subcommand.
@@ -130,6 +131,9 @@
 #     hook and passes;
 #   - a command substitution inside double quotes (`"$(git stash)"`) is data to this hook and
 #     passes;
+#   - a `<<TAG` that opens no heredoc (inside a quoted span, a comment or an arithmetic `$(( ))`,
+#     as in `echo "<<EOF"` or `$((1<<y))`) is read as one, so the lines up to a later line equal
+#     to its tag are dropped unjudged (nifeos/agent_workflow#279);
 #   - a git alias that expands to a refused command passes;
 #   - `git reset <sha>` and `git reset <branch>` move HEAD under the default `--mixed` mode and
 #     pass; only a revision spelled with `~`, `^` or `@{` is caught;
@@ -291,7 +295,8 @@ _COMMIT_PUSH = re.compile(r"\bgit\b[^;&|\n]*\b(?:commit|push)\b")
 _CD = re.compile(r"(?:^|[;&|(\n]\s*)cd\s+(?:'([^']*)'|\"([^\"]*)\"|([^\s;&|()]+))")
 
 _HEREDOC = re.compile(
-    r"<<-?\s*(?P<q>['\"]?)(?P<tag>[A-Za-z_][A-Za-z0-9_]*)(?P=q)[^\n]*\n"
+    r"<<-?\s*(?P<q>['\"]?)(?P<tag>[A-Za-z_][A-Za-z0-9_]*)(?P=q)"
+    r"(?P<rest>(?:[^\\\n]|\\.|\\\n)*)\n"
     r"(?:.*\n)*?"
     r"[ \t]*(?P=tag)\b[^\n]*(?:\n|$)"
 )
@@ -307,9 +312,21 @@ _GIT_NO_VALUE = {"-P", "--no-pager", "--paginate", "-p", "--bare", "--no-replace
                  "--literal-pathspecs"}
 
 
+def drop_heredocs(command):
+    """`command` with each heredoc's body and terminator line dropped. The rest of the line that
+    opens one is kept, so a command after `<<TAG` is still judged. The leftmost heredoc is
+    dropped first and the search starts over, since that rest can open the next heredoc and that
+    heredoc's body can hold a `<<` of its own."""
+    while True:
+        m = _HEREDOC.search(command)
+        if not m:
+            return command
+        command = command[:m.start()] + " " + m.group("rest") + "\n" + command[m.end():]
+
+
 def strip_noise(command):
     """The command with data (heredoc bodies, quoted spans, substitutions) taken out of it."""
-    text = _HEREDOC.sub("\n", command)
+    text = drop_heredocs(command)
     out, i, n = [], 0, len(text)
     while i < n:
         ch = text[i]
@@ -538,9 +555,10 @@ def _pid_word(m, writes=None):
 
 
 def mark_pids(command):
-    """`command` with heredoc bodies dropped and each PID form turned into a plain word; a PID
-    file read is `_pid_unsafe_` when its path is a stream or the command wrote it before."""
-    command = _HEREDOC.sub("\n", command)
+    """`command` with heredoc bodies and terminator lines dropped (`drop_heredocs`) and each PID
+    form turned into a plain word; a PID file read is `_pid_unsafe_` when its path is a stream or
+    the command wrote it before."""
+    command = drop_heredocs(command)
     writes = _writes(command)
     return _PID_MARK.sub(lambda m: _pid_word(m, writes), command)
 
@@ -1265,6 +1283,13 @@ CASES = [
     ("git push --no-force-with-lease --force", "force-push"),
     ("env FOO=1 git rebase main", "rebase"),
     ("git commit -m x --no-verify", "no-verify"),
+    # heredocs: the rest of the line that opens one is judged
+    ("cat <<EOF | git push --force origin main\nbody\nEOF\n", "force-push"),
+    ("cat <<EOF && git stash\nbody\nEOF\n", "stash"),
+    ("cat <<EOF; git rebase main\nbody\nEOF\n", "rebase"),
+    ("cat <<'EOF' | git commit -F -\nsubject\n\n" + SESSION + "\nEOF\n", "attribution"),
+    ("cat <<A; cat <<B\nx\nA\n<<C\nB\ngit push --force origin main\nC\n", "force-push"),
+    ("cat <<EOF \\\n| git push --force origin main\nbody\nEOF\n", "force-push"),
     # trailer-address: refusals
     (HEREDOC_MSG.format("Co-Authored-By: Free Models Router <noreply@anthropic.com>"),
      "trailer-address"),
@@ -1308,6 +1333,9 @@ CASES = [
     ("grep -rn git.stash agents/", None),
     ("cat <<'EOF'\nnever git stash, never git push --force\nEOF\n", None),
     ("cat <<EOF > note.md\ngit rebase main\nEOF\n", None),
+    ("cat <<A; cat <<B\nx\nA\ngit stash\nB\n", None),
+    ("cat <<'EOF' | git commit -F -\nsubject\nEOF\n", None),
+    ("cat <<EOF \\\\\nbody\nEOF\n", None),
     ("grep -rn 'Claude-Session:' .", None), ("git log --grep=Claude-Session:", None),
     ('gh pr comment 3 --body "the rule bans the \\`Claude-Session:\\` trailer"', None),
     ("git stashed", None), ("ls -la 2>&1 | head", None),
@@ -1339,6 +1367,8 @@ CASES = [
     ("pid=$!; pid=1234; kill $pid", "kill-foreign"),
     ("sleep 9 & pid=$!; pid=$(pgrep x); kill $pid", "kill-foreign"),
     ("kill $(jobs -p)", "kill-foreign"),
+    ("cat <<EOF; kill 1\nbody\nEOF\n", "kill-foreign"),
+    ('cat <<EOF > p\nx\nEOF\nkill "$(cat p)"', "kill-foreign"),
     # kill: passes
     ("kill $!", None), ('kill "$!"', None), ("kill ${!}", None), ("kill -TERM $!", None),
     ("kill -9 -- -$!", None), ('kill -- -"$!"', None), ("kill -9 -$!", None),
