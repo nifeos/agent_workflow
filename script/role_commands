@@ -32,8 +32,9 @@ are `\"`, `\\`, `\$`, `$NAME`, `${NAME}`, `${NAME:-text}`, `$!`, `$?`, and `$(..
 plain command. Outside quotes the only parameters are `$!` and `$?`. The operators are `&&`, `||`,
 `|`, `;`, `&` and the newline. The redirections are `>`, `>>`, `<`, `2>`, `2>>` and `&>` to a word
 with no `$`, and `2>&1`, `1>&2` and `>&2`. A `#` at the start of a word runs to the end of the
-line. A call may begin with one `cd <absolute path>`, with nothing after it but `&&` and `|` and a
-last `&`. Everything else is refused: globs and brace expansions outside quotes, ANSI-C quoting,
+line. A call may begin with one `cd <absolute path>` with no redirection, and the operator after it
+must be `&&`; the commands after it are joined by `&&` and `|`, and the last may end with
+`&`. Everything else is refused: globs and brace expansions outside quotes, ANSI-C quoting,
 heredocs and here-strings, subshells and parentheses, backticks, process substitution, a backslash
 outside quotes (a backslash-newline included), arithmetic, unquoted substitutions, shell keywords,
 a `cd` anywhere else, and an assignment that the row does not list.
@@ -67,9 +68,7 @@ BUGS.
   unlisted option is not seen;
 - a path rule matches by suffix at a `/`, so any file whose path ends in
   `agents/repo-owner/scripts/lease.py` passes as the owner's script;
-- a leading `cd` that fails leaves the shell where it was; the call goes on only through `&&` or
-  `|`, and after a `|` the next command runs in the directory the `cd` named or, if it failed, in
-  the hook's;
+- a leading `cd` that fails stops the call, because only `&&` may follow it;
 - a symlink is resolved when the command is judged, so one that the same call creates first is
   not seen;
 - `gh api --input` is read from the file as it is when the command is judged, so a file the same
@@ -96,7 +95,7 @@ PREDICATES = {"gh-api-read": 0, "gh-api-post": 1, "scratch-rm": 0, "scratch-prog
 WRAPPERS = ("systemd-run", "timeout", "setsid")
 MARKER = "$(\u2026)"
 
-TOP_KEYS = ("_readme", "scratch", "groups", "roles")
+TOP_KEYS = ("_readme", "scratch", "notes", "groups", "roles")
 ROLE_KEYS = ("rules", "wrappers", "assignments")
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(\+?)=")
@@ -106,7 +105,7 @@ REMOTE_NAME = re.compile(r"[A-Za-z0-9_.-]+")
 MEMORY_LIMIT = re.compile(r"(MemoryMax|MemoryHigh|MemorySwapMax)=[0-9]+[KMGT]?")
 DURATION = re.compile(r"[0-9]+(\.[0-9]+)?[smhd]?")
 SIGNAL = re.compile(r"[A-Z]+")
-RUN = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_@%+=:,./~-^!")
+RUN = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_@%+=:,./~-^!#")
 KEYWORDS = ("if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case",
             "esac", "in", "select", "function", "time", "coproc", "{", "}", "[[", "]]", "!")
 BREAKS = " \t\n;&|<>"
@@ -261,7 +260,7 @@ class Call:
         parts = []
         while self.i < len(text):
             character = text[self.i]
-            if character in BREAKS or character == "#":
+            if character in BREAKS:
                 break
             if character in "()":
                 raise outside("a subshell or a parenthesis")
@@ -282,7 +281,7 @@ class Call:
                 raise outside("a glob or a brace expansion")
             if character in "[]":
                 following = text[self.i + 1:self.i + 2]
-                if not parts and (not following or following in BREAKS or following == "#"):
+                if not parts and (not following or following in BREAKS):
                     parts.append(character)
                     self.i += 1
                     break
@@ -295,11 +294,14 @@ class Call:
         return "".join(parts)
 
     def single(self, parts):
-        """A single-quoted span, nothing inside it special."""
+        """A single-quoted span, nothing inside it special but the marker's character."""
         found = self.text.find("'", self.i + 1)
         if found < 0:
             raise outside("an unterminated `'`")
-        parts.append(self.text[self.i + 1:found])
+        span = self.text[self.i + 1:found]
+        if "\u2026" in span:
+            raise outside("the character `\u2026`")
+        parts.append(span)
         self.i = found + 1
 
     def dollar(self, parts):
@@ -323,6 +325,8 @@ class Call:
             if character == '"':
                 self.i += 1
                 return
+            if character == "\u2026":
+                raise outside("the character `\u2026`")
             if character == "\\":
                 following = self.text[self.i + 1:self.i + 2]
                 if following in ('"', "\\", "$"):
@@ -491,10 +495,17 @@ def load(path=TABLE_PATH, root=ROOT):
         if key not in TOP_KEYS:
             raise TableError(f"{path}: unknown top-level key {key!r}")
     scratch = data.get("scratch")
-    if (not isinstance(scratch, str) or not scratch.startswith("~/")
-            or any(part in (".", "..") for part in scratch.split("/"))):
-        raise TableError(f"{path}: scratch {scratch!r} must start with ~/ and hold no . or .. "
-                         "component")
+    notes = data.get("notes")
+    for name, area in (("scratch", scratch), ("notes", notes)):
+        if (not isinstance(area, str) or not area.startswith("~/")
+                or any(part in (".", "..") for part in area.split("/"))):
+            raise TableError(f"{path}: {name} {area!r} must start with ~/ and hold no . or .. "
+                             "component")
+    run_area = os.path.normpath(scratch[2:])
+    notes_area = os.path.normpath(notes[2:])
+    if (run_area == notes_area or run_area.startswith(notes_area + "/")
+            or notes_area.startswith(run_area + "/")):
+        raise TableError(f"{path}: scratch and notes must not overlap")
     groups = data.get("groups", {})
     if not isinstance(groups, dict):
         raise TableError(f"{path}: groups is not an object")
@@ -506,7 +517,7 @@ def load(path=TABLE_PATH, root=ROOT):
     roles = data.get("roles", {})
     if not isinstance(roles, dict):
         raise TableError(f"{path}: roles is not an object")
-    table = {"scratch": scratch}
+    table = {"scratch": scratch, "notes": notes}
     for role, entry in roles.items():
         if not isinstance(entry, dict):
             raise TableError(f"role {role!r}: not an object")
@@ -556,6 +567,11 @@ def scratch_anchor(table, home):
     return os.path.realpath(os.path.join(home, table["scratch"][2:]))
 
 
+def notes_anchor(table, home):
+    """The notes area: the table's `notes` under the passwd home."""
+    return os.path.realpath(os.path.join(home, table["notes"][2:]))
+
+
 def in_scratch(path, anchor):
     """Whether `path`, symlinks followed, is inside the scratch anchor."""
     if path is None:
@@ -566,6 +582,8 @@ def in_scratch(path, anchor):
 def resolve(word, cwd):
     """The path `word` names from `cwd`, or None when it cannot be known."""
     if any(character in word for character in "$~*?[\u2026"):
+        return None
+    if any(part in (".", "..") for part in word.split("/")):
         return None
     if os.path.isabs(word):
         return word
@@ -593,10 +611,19 @@ def literal_matches(pattern, word):
     return re.fullmatch(regex, word) is not None
 
 
+REMOTE_VALUED = ("--depth", "-b", "--branch", "--filter", "--origin")
+
+
 def remote_word(args, https_only=False):
     """Whether the first positional word after a subcommand is an allowed remote."""
-    for word in args[1:]:
+    index = 1
+    while index < len(args):
+        word = args[index]
+        if word in REMOTE_VALUED:
+            index += 2
+            continue
         if word.startswith("-"):
+            index += 1
             continue
         if word.startswith("https://"):
             return True
@@ -630,20 +657,16 @@ def wrapper(words, program):
     rest = words[1:]
     index = 0
     if program == "systemd-run":
-        while index < len(rest):
-            word = rest[index]
-            if word in ("--user", "--scope", "-q", "--quiet", "--collect"):
-                index += 1
-                continue
-            if word == "-p":
-                value = rest[index + 1] if index + 1 < len(rest) else ""
-                if not MEMORY_LIMIT.fullmatch(value):
-                    raise outside(f"the option `-p` of systemd-run")
-                index += 2
-                continue
-            if word.startswith("-"):
-                raise outside(f"the option `{word}` of systemd-run")
-            break
+        if rest[:2] != ["--user", "--scope"]:
+            raise outside("a systemd-run without `--user --scope`")
+        index = 2
+        if index < len(rest) and rest[index] == "-p":
+            value = rest[index + 1] if index + 1 < len(rest) else ""
+            if not MEMORY_LIMIT.fullmatch(value):
+                raise outside("the option `-p` of systemd-run")
+            index += 2
+        if index < len(rest) and rest[index].startswith("-"):
+            raise outside(f"the option `{rest[index]}` of systemd-run")
         return rest[index:]
     if program == "timeout":
         while index < len(rest) and rest[index] in ("--foreground", "--preserve-status"):
@@ -672,7 +695,18 @@ def wrapper(words, program):
     return rest
 
 
-def gh_api_read(program, args, cwd, anchor, nested):
+ENDPOINT = re.compile(r"[A-Za-z0-9_./-]+")
+
+
+def endpoint_name(word):
+    """The endpoint a `gh api` word names, or None when it holds a refused character."""
+    endpoint = word[1:] if word.startswith("/") else word
+    if "?" in endpoint:
+        endpoint = endpoint.split("?", 1)[0]
+    return endpoint if ENDPOINT.fullmatch(endpoint) else None
+
+
+def gh_api_read(program, args, cwd, anchor, notes, nested):
     """`:gh-api-read`: a `gh api` read of one endpoint that is not graphql."""
     if program != "gh" or len(args) < 2 or args[0] != "api":
         return False
@@ -696,15 +730,13 @@ def gh_api_read(program, args, cwd, anchor, nested):
         index += 1
     if len(positionals) != 1:
         return False
-    endpoint = positionals[0]
-    if endpoint.startswith("/"):
-        endpoint = endpoint[1:]
-    if "?" in endpoint:
-        endpoint = endpoint.split("?", 1)[0]
+    endpoint = endpoint_name(positionals[0])
+    if endpoint is None:
+        return False
     return endpoint != "graphql"
 
 
-def gh_api_post(program, args, pattern, cwd, anchor, nested):
+def gh_api_post(program, args, pattern, cwd, anchor, notes, nested):
     """`:gh-api-post <glob>`: a post of one matching endpoint, a review only as a comment."""
     if program != "gh" or len(args) < 2 or args[0] != "api":
         return False
@@ -734,12 +766,8 @@ def gh_api_post(program, args, pattern, cwd, anchor, nested):
         index += 1
     if len(positionals) != 1 or (not fields and input_path is None):
         return False
-    endpoint = positionals[0]
-    if endpoint.startswith("/"):
-        endpoint = endpoint[1:]
-    if "?" in endpoint:
-        endpoint = endpoint.split("?", 1)[0]
-    if not literal_matches(pattern, endpoint):
+    endpoint = endpoint_name(positionals[0])
+    if endpoint is None or not literal_matches(pattern, endpoint):
         return False
     if not endpoint.endswith("/reviews"):
         return True
@@ -757,8 +785,8 @@ def gh_api_post(program, args, pattern, cwd, anchor, nested):
     return len(events) == 1 and len(events[0]) == 2 and events[0][1] == "COMMENT"
 
 
-def scratch_rm(program, args, cwd, anchor, nested):
-    """`:scratch-rm`: `rm` of paths that all resolve into the scratch."""
+def scratch_rm(program, args, cwd, anchor, notes, nested):
+    """`:scratch-rm`: `rm` of paths that all resolve into either area."""
     if program != "rm":
         return False
     paths = []
@@ -770,18 +798,35 @@ def scratch_rm(program, args, cwd, anchor, nested):
             paths.append(argument)
     if not paths:
         return False
-    return all(in_scratch(resolve(path, cwd), anchor) for path in paths)
+    return all(in_scratch(resolve(path, cwd), anchor) or in_scratch(resolve(path, cwd), notes)
+               for path in paths)
 
 
-def scratch_program(program, args, cwd, anchor, nested):
+def scratch_program(program, args, cwd, anchor, notes, nested):
     """`:scratch-program`: a program named by a path that resolves into the scratch."""
     if "/" not in program:
         return False
     return in_scratch(resolve(program, cwd), anchor)
 
 
-def scratch_git(program, args, cwd, anchor, nested):
-    """`:scratch-git`: a git command that changes git state only inside the scratch."""
+def repo_ok(cwd, anchor):
+    """Whether the first `.git` above cwd, up to the run area's root, is a plain directory."""
+    directory = os.path.realpath(cwd)
+    root = os.path.realpath(anchor)
+    while directory.startswith(root + "/"):
+        candidate = os.path.join(directory, ".git")
+        if os.path.exists(candidate):
+            if not os.path.isdir(candidate):
+                return False
+            if not os.path.realpath(candidate).startswith(root + "/"):
+                return False
+            return not os.path.exists(os.path.join(candidate, "commondir"))
+        directory = os.path.dirname(directory)
+    return True
+
+
+def scratch_git(program, args, cwd, anchor, notes, nested):
+    """`:scratch-git`: a git command that changes git state only inside the run area."""
     lists = {
         "checkout": ("--detach", "-q", "--quiet", "-f", "--force", "--"),
         "switch": ("--detach", "-q", "--quiet", "-f", "--force", "--"),
@@ -790,6 +835,8 @@ def scratch_git(program, args, cwd, anchor, nested):
         "apply": ("--check", "--stat", "--3way", "-p1", "--"),
     }
     if program != "git" or not args or args[0] not in lists or not in_scratch(cwd, anchor):
+        return False
+    if not repo_ok(cwd, anchor):
         return False
     if args[0] == "fetch" and not remote_word(args):
         return False
@@ -806,31 +853,20 @@ def scratch_git(program, args, cwd, anchor, nested):
     return True
 
 
-OWN_PROCESS_FORMS = ("$!", "-$!", "$(\u2026)", "-$(\u2026)")
+OWN_PROCESS_FORMS = ("$!", "-$!")
 
 
-def own_process(program, args, cwd, anchor, nested):
-    """`:own-process`: `kill` of this shell's own jobs, by `$!` or a `cat <path>` substitution."""
+def own_process(program, args, cwd, anchor, notes, nested):
+    """`:own-process`: `kill` of this shell's own jobs, by `$!`."""
     if program != "kill" or not args:
         return False
     words = list(args)
     if words[0] == "--":
         words = words[1:]
-    if not words or not all(word in OWN_PROCESS_FORMS for word in words):
-        return False
-    substitutions = sum(1 for word in words if word in ("$(\u2026)", "-$(\u2026)"))
-    if len(nested) != substitutions:
-        return False
-    for inner in nested:
-        if len(inner) != 2 or inner[0] != "cat":
-            return False
-        path = inner[1]
-        if path.startswith("-") or any(character in path for character in "$\u2026*?["):
-            return False
-    return True
+    return bool(words) and all(word in OWN_PROCESS_FORMS for word in words)
 
 
-def tar_read(program, args, cwd, anchor, nested):
+def tar_read(program, args, cwd, anchor, notes, nested):
     """`:tar-read`: `tar` list or extract, into the scratch."""
     first = ("-x", "-t", "--extract", "--list", "-xf", "-xzf", "-xjf", "-xJf", "-tf", "-tzf",
              "-tjf", "-tJf")
@@ -866,8 +902,8 @@ def tar_read(program, args, cwd, anchor, nested):
     return in_scratch(resolve(directory, cwd), anchor)
 
 
-def scratch_write(program, args, cwd, anchor, nested):
-    """`:scratch-write`: a file write that stays in the scratch."""
+def scratch_write(program, args, cwd, anchor, notes, nested):
+    """`:scratch-write`: a file write that stays in the notes area."""
     options = {"cp": ("-r", "-R", "-p", "-a", "-f", "-v"),
                "mv": ("-f", "-v", "-n"),
                "tee": ("-a",),
@@ -884,26 +920,35 @@ def scratch_write(program, args, cwd, anchor, nested):
             paths.append(argument)
     if not paths:
         return False
-    return all(in_scratch(resolve(path, cwd), anchor) for path in paths)
+    return all(in_scratch(resolve(path, cwd), notes) for path in paths)
 
 
-def scratch_clone(program, args, cwd, anchor, nested):
-    """`:scratch-clone`: a clone from an https URL, into the scratch."""
-    allowed = ("--filter=", "--depth", "--depth=", "--branch", "-b", "--single-branch",
-               "--no-checkout", "-n", "-q", "--quiet", "--no-tags")
+def scratch_clone(program, args, cwd, anchor, notes, nested):
+    """`:scratch-clone`: a clone from an https URL, into the run area."""
+    allowed = ("--filter", "--filter=", "--depth", "--depth=", "--branch", "-b", "--origin",
+               "--single-branch", "--no-checkout", "-n", "-q", "--quiet", "--no-tags")
+    valued = ("--filter", "--depth", "--branch", "-b", "--origin")
     positionals = []
     if program == "git":
         if not args or args[0] != "clone":
             return False
-        for argument in args[1:]:
+        index = 1
+        while index < len(args):
+            argument = args[index]
+            if argument in valued:
+                index += 2
+                continue
             if argument.startswith("-"):
                 if argument in allowed:
+                    index += 1
                     continue
                 if any(option.endswith("=") and argument.startswith(option)
                        for option in allowed):
+                    index += 1
                     continue
                 return False
             positionals.append(argument)
+            index += 1
         if not positionals or not positionals[0].startswith("https://"):
             return False
     elif program == "gh":
@@ -934,13 +979,13 @@ PREDICATE_FUNCTIONS = {
 }
 
 
-def rule_matches(rule, program, args, cwd, anchor, nested):
+def rule_matches(rule, program, args, cwd, anchor, notes, nested):
     """Whether one rule matches a normalized command."""
     predicate = rule["predicate"]
     if predicate == "gh-api-post":
-        return gh_api_post(program, args, rule["arguments"][0], cwd, anchor, nested)
+        return gh_api_post(program, args, rule["arguments"][0], cwd, anchor, notes, nested)
     if predicate is not None:
-        return PREDICATE_FUNCTIONS[predicate](program, args, cwd, anchor, nested)
+        return PREDICATE_FUNCTIONS[predicate](program, args, cwd, anchor, notes, nested)
     if rule["verb"] == "allow-in-scratch" and not in_scratch(cwd, anchor):
         return False
     if not program_matches(rule["program"], program):
@@ -975,7 +1020,7 @@ def rule_matches(rule, program, args, cwd, anchor, nested):
     return True
 
 
-def judge_words(words, nested, entry, cwd, anchor):
+def judge_words(words, nested, entry, cwd, anchor, notes):
     """None when one command is allowed by the row, or the detail clause of a refusal."""
     if not words:
         return None
@@ -992,19 +1037,9 @@ def judge_words(words, nested, entry, cwd, anchor):
     if len(shown) > 120:
         shown = shown[:120] + "\u2026"
     for rule in entry["rules"]:
-        if rule_matches(rule, program, args, cwd, anchor, nested):
+        if rule_matches(rule, program, args, cwd, anchor, notes, nested):
             return None
     return f"the command `{shown}` matches no rule"
-
-
-def own_process_words(words):
-    """Whether a command's words are the `kill` form `:own-process` reads, by spelling."""
-    if not words or words[0] != "kill":
-        return False
-    rest = words[1:]
-    if rest and rest[0] == "--":
-        rest = rest[1:]
-    return bool(rest) and all(word in OWN_PROCESS_FORMS for word in rest)
 
 
 def spelling_exceptions(words, entry, nested):
@@ -1035,37 +1070,50 @@ def spelling_exceptions(words, entry, nested):
     if index == len(words) and index:
         return index, skipped, (f"an assignment to `{name}` is outside the grammar the matcher "
                                 "reads")
-    rest = words[index:]
-    if own_process_words(rest):
-        for offset, word in enumerate(rest):
-            if word in ("$(\u2026)", "-$(\u2026)"):
-                skipped.add(positions[index + offset])
     return index, skipped, None
 
 
 def leading_cd(commands):
     """Whether the call begins with the one `cd` form the grammar reads."""
-    words, nested, _operator, _targets = commands[0]
-    if len(words) != 2 or nested:
+    words, nested, _operator, targets = commands[0]
+    if len(words) != 2 or nested or targets:
         return False
     path = words[1]
     if not path.startswith("/") or any(character in path for character in "$~*?["):
         return False
-    for _words, _nested, operator, _targets in commands[:-1]:
+    if any(part in (".", "..") for part in path.split("/")):
+        return False
+    if len(commands) > 1 and commands[0][2] != "&&":
+        return False
+    for _words, _nested, operator, _targets in commands[1:-1]:
         if operator not in ("&&", "|"):
             return False
     return commands[-1][2] in ("", "&")
 
 
-def judge_targets(targets, entry, cwd, anchor):
-    """None when each redirection stays in the scratch, or the refusal for the first that does not."""
+def judge_targets(targets, entry, cwd, notes):
+    """None when each redirection stays in the notes area, or the refusal for the first."""
     for _operator, target in targets:
         if target == "/dev/null":
             continue
-        if entry["uses_scratch"] and in_scratch(resolve(target, cwd), anchor):
+        if entry["uses_scratch"] and in_scratch(resolve(target, cwd), notes):
             continue
         return f"the redirection to `{target}` is outside the scratch"
     return None
+
+
+def posts(rest, nested, entry, cwd, anchor, notes):
+    """Whether a command is one a `:gh-api-post` rule matches, for a `GH_TOKEN` assignment."""
+    try:
+        normalized = normalize(rest, entry["wrappers"])
+    except Unjudged:
+        return False
+    if normalized is None:
+        return False
+    program, args = normalized
+    return any(rule["predicate"] == "gh-api-post"
+               and rule_matches(rule, program, args, cwd, anchor, notes, nested)
+               for rule in entry["rules"])
 
 
 def judge(table, role, command, cwd, home=None):
@@ -1076,6 +1124,7 @@ def judge(table, role, command, cwd, home=None):
     if home is None:
         home = pwd.getpwuid(os.getuid()).pw_dir
     anchor = scratch_anchor(table, home)
+    notes = notes_anchor(table, home)
     try:
         commands = parse_call(command)
     except Unjudged as error:
@@ -1090,21 +1139,25 @@ def judge(table, role, command, cwd, home=None):
         start, skipped, detail = spelling_exceptions(words, entry, nested)
         if detail is not None:
             return detail
+        rest = words[start:]
+        if start:
+            name = ASSIGNMENT.match(words[0]).group(1)
+            if not posts(rest, nested, entry, cwd, anchor, notes):
+                return f"an assignment to `{name}` is outside the grammar the matcher reads"
         for position, inner in enumerate(nested):
             if position in skipped:
                 continue
             if inner[:1] == ["cd"]:
                 return CD_TEXT
-            detail = judge_words(inner, [], entry, cwd, anchor)
+            detail = judge_words(inner, [], entry, cwd, anchor, notes)
             if detail is not None:
                 return detail
-        detail = judge_targets(targets, entry, cwd, anchor)
+        detail = judge_targets(targets, entry, cwd, notes)
         if detail is not None:
             return detail
-        rest = words[start:]
         if rest[:1] == ["cd"]:
             return CD_TEXT
-        detail = judge_words(rest, nested, entry, cwd, anchor)
+        detail = judge_words(rest, nested, entry, cwd, anchor, notes)
         if detail is not None:
             return detail
     return None
@@ -1122,7 +1175,7 @@ def message(role, detail):
 
 def show(table, role=None):
     """Print each role's rules, or one role's; return 0, or 2 for an unknown role."""
-    roles = [name for name in table if name != "scratch"]
+    roles = [name for name in table if name not in ("scratch", "notes")]
     if role is not None and role not in roles:
         print(f"role_commands: no role {role!r} in the table", file=sys.stderr)
         return 2
@@ -1179,6 +1232,7 @@ def judge_cli(arguments):
 
 W = "/home/u/work"
 S = "/home/u/.cache/agent_workflow/pr-review/o-r-1"
+N = "/home/u/.cache/agent_workflow/pr-review-notes/o-r-1"
 
 LEXER_CASES = [
     ("a log", "git log --oneline -1", [["git", "log", "--oneline", "-1"]]),
@@ -1223,6 +1277,7 @@ def test_table_cases(root):
     good = {
         "_readme": "",
         "scratch": "~/.cache/agent_workflow/pr-review",
+        "notes": "~/.cache/agent_workflow/pr-review-notes",
         "groups": {"shell": ["allow pwd"], "read": ["allow cat"]},
         "roles": {
             "repo-owner": {"rules": ["@shell",
@@ -1352,9 +1407,12 @@ def test_matcher_cases(root):
          "git clone --filter=blob:none https://github.com/o/r "
          "/home/u/.cache/agent_workflow/pr-review/o-r-1/r", None),
         ("an ls-remote of a remote name", "git ls-remote --heads origin", None),
-        ("writes in scratch",
-         f"cd {S} && cp a b && mv b c && touch d && mkdir -p e", None),
-        ("a redirection in scratch", f"echo x > {S}/review.md", None),
+        ("writes in the notes area",
+         f"cd {N} && cp a b && mv b c && touch d && mkdir -p e", None),
+        ("a redirection in the notes area", f"echo x > {N}/review.md", None),
+        ("a cp in the notes area", f"cd {N} && cp a b", None),
+        ("a clone with a branch", f"git clone -b main https://github.com/o/r {S}/r", None),
+        ("a clone with a depth", f"git clone --depth 1 https://github.com/o/r {S}/r", None),
         ("a redirection to /dev/null", "git log > /dev/null 2>&1", None),
         ("a tar extract in scratch by cd", f"cd {S} && tar -xzf a.tar.gz", None),
         ("a tar extract into scratch by -C", f"tar -xzf a.tar.gz -C {S}", None),
@@ -1372,7 +1430,6 @@ def test_matcher_cases(root):
         ("a scratch program", "/home/u/.cache/agent_workflow/pr-review/o-r-1/r/script/check", None),
         ("a python script", "python3 -I /home/u/.cache/agent_workflow/pr-review/o-r-1/r/script/test", None),
         ("a pid", "kill $!", None),
-        ("a pid from a file", 'kill "$(cat /home/u/.cache/agent_workflow/pr-review/x/pid)"', None),
         ("a process group", "kill -- -$!", None),
         ("a sort after --", 'sort -- "$(cat n)"', None),
         ("sleep and wait", "sleep 1 & wait $!", None),
@@ -1481,6 +1538,29 @@ def test_matcher_cases(root):
         ("a redirection outside scratch", "echo x > /home/u/.bashrc", None),
         ("a descriptor outside scratch", "git log 2> /home/u/x", None),
         ("a timed build outside scratch", "timeout 600 cargo build --release", None),
+        ("a hash inside a word", "echo a#; git push origin HEAD", None),
+        ("a pipe after the cd", f"cd {S} | git checkout -f main", None),
+        ("a redirection on the cd", f"cd {S} > /home/u/work/.git/HEAD && ls", None),
+        ("a systemd-run without scope", f"cd {S} && systemd-run --user rm -rf projects", None),
+        ("a uniq outside scratch", "uniq a /home/u/x", None),
+        ("a xxd outside scratch", "xxd a /home/u/x", None),
+        ("a curl write-out", "curl -w '%output{/home/u/x}x' https://x", None),
+        ("a cd through ..", f"cd {S}/r/l/../.. && rm -rf x", None),
+        ("a redirection into the run area", f"echo x > {S}/.git/config", None),
+        ("a redirection onto a build file", f"echo x > {S}/r/build.rs", None),
+        ("a script in the notes area", f"python3 {N}/a.py", None),
+        ("a program in the notes area", f"{N}/a.sh", None),
+        ("a make in the notes area", f"cd {N} && make", None),
+        ("a cp into the run area", f"cd {S} && cp a b", None),
+        ("a hash in an endpoint", "gh api 'repos/o/r/issues/1#/comments' -f body=x", None),
+        ("a token before cat",
+         'GH_TOKEN="$(pull-request-reviewer-token)" cat /proc/self/environ', None),
+        ("a token before jq",
+         'GH_TOKEN="$(pull-request-reviewer-token)" jq -n env.GH_TOKEN', None),
+        ("a token spelled as a marker",
+         'GH_TOKEN=\'$(\u2026)\' echo "$(pull-request-reviewer-token)"', None),
+        ("a kill from a notes file", f'kill "$(cat {N}/pid)"', None),
+        ("a fetch with a depth", f"cd {S} && git fetch --depth 1 ext::sh", None),
         ("a token from a file",
          'GH_TOKEN="$(cat /home/u/token)" gh api repos/o/r/pulls/1/reviews -f event=COMMENT '
          "-f body=x", None),
@@ -1522,6 +1602,11 @@ def test_matcher_cases(root):
         ("an rm in an anchored scratch", f"rm -rf {repo}/x", "A"),
         ("a checkout through a symlink", f"cd {repo}/docs && git checkout main", "R"),
     ]
+    git_file = os.path.join(root, ".cache", "agent_workflow", "pr-review", "o-r-1", "x")
+    os.makedirs(git_file)
+    with open(os.path.join(git_file, ".git"), "w", encoding="utf-8") as handle:
+        handle.write("gitdir: /elsewhere\n")
+    symlink.append(("a .git file", f"cd {git_file} && git checkout --detach abc", "R"))
     owner = [
         ("a lease", "agents/repo-owner/scripts/lease.py status nifeos/nife", "A"),
         ("a triage by path",
@@ -1542,6 +1627,7 @@ def test_matcher_cases(root):
         ("a lease by a wrong path", "xagents/repo-owner/scripts/lease.py status", "R"),
         ("a ripgrep with --pre", "rg --pre cat x", "R"),
         ("a heredoc brief", "cat > /tmp/brief.md <<'EOF'\na line\nEOF", "R"),
+        ("a hash word then a merge", "ls a#; gh pr merge 1", "R"),
     ]
     cases = []
     for label, command, cwd in allowed:
@@ -1656,8 +1742,8 @@ def main(argv):
         except TableError as error:
             print(f"role_commands: {error}", file=sys.stderr)
             return 1
-        print(f"role_commands check: {len([name for name in table if name != 'scratch'])} "
-              "roles valid")
+        print(f"role_commands check: "
+              f"{len([name for name in table if name not in ('scratch', 'notes')])} roles valid")
         return 0
     if command == "judge":
         return judge_cli(argv[2:])

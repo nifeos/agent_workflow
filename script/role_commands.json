@@ -1,6 +1,7 @@
 {
  "_readme": "The commands each role's shell may run (script/role_commands). One row per role under roles, where the key is an agents/<role>.md; a role with no row is not limited. rules: ordered; the first rule that matches a simple command allows it, and no match refuses. A rule is 'allow <pattern>' or '@<group>', which splices that group's rules in place. A pattern is a program, then literal words that must be its first arguments, in order, then the options it may carry: every other argument that starts with '-' must be one of them exactly; an option ending in '=' allows that option with an attached value; '-NUM' allows '-' and digits; '--' allows a '--', after which nothing is checked; '-$' allows an argument that begins with a parameter or a substitution; '-*' allows any option, only for a program named by a path. Or 'allow :<predicate> [<argument>]'. assignments: the names a command may set before it, each only to one double-quoted $(...) whose command is exactly the listed words. scratch: the reviewer's scratch anchor, where ~ is the passwd home. A call outside the call grammar in script/role_commands is refused.",
  "scratch": "~/.cache/agent_workflow/pr-review",
+ "notes": "~/.cache/agent_workflow/pr-review-notes",
  "groups": {
   "shell": [
    "allow pwd",
@@ -36,7 +37,6 @@
    "allow diff -u -r -q -N -U -w -b -B --color= --",
    "allow cmp -s -l",
    "allow sort -n -r -u -k -t -h -V -f -b -s --",
-   "allow uniq -c -d -u -i",
    "allow cut -d -f -c -b",
    "allow tr -d -s -c",
    "allow jq -r -c -e -n -s -S -j -M --arg --argjson --slurp --raw-output --compact-output --tab --indent",
@@ -47,7 +47,6 @@
    "allow sha256sum -c --check",
    "allow shasum -a -c",
    "allow md5sum",
-   "allow xxd -l -s -c -g -p",
    "allow od -A -t -N -j -c -x",
    "allow column -t -s",
    "allow nl -b -n",
@@ -131,7 +130,7 @@
     "allow :gh-api-post repos/*/*/issues/*/comments",
     "allow script/block_edit check -*",
     "allow script/dependency_verdict -*",
-    "allow curl -s -S -f -L -I -A -H -r -w --silent --show-error --fail --location --head --user-agent --header --range --write-out --compressed --max-time --retry --connect-timeout",
+    "allow curl -s -S -f -L -I -A -H -r --silent --show-error --fail --location --head --user-agent --header --range --compressed --max-time --retry --connect-timeout",
     "allow :tar-read",
     "allow-in-scratch cargo build --workspace --all-features --no-default-features --features -F -p --package --release --all-targets --lib --bins --tests --examples --benches --doc --locked --frozen --offline -q --quiet -v --verbose -j --jobs --target --no-run --no-fail-fast --message-format= --",
     "allow-in-scratch cargo test --workspace --all-features --no-default-features --features -F -p --package --release --all-targets --lib --bins --tests --examples --benches --doc --locked --frozen --offline -q --quiet -v --verbose -j --jobs --target --no-run --no-fail-fast --message-format= --",
