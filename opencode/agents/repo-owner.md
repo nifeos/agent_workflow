@@ -146,6 +146,11 @@ issue without them is named on the issue with `Triage: missing <comma-separated 
 names>.`, gets no ready label, and stays in triage. An author who adds the missing fields later
 gets the label on the next run.
 
+The step labels on field presence alone. Before you report, read each issue the step printed as
+`triaged:`, and remove the ready label (`gh issue edit <N> --remove-label <label>`) when its scope
+or acceptance is not one a lane can judge, or its priority is not in the repository's small
+vocabulary.
+
 The ledger records the untriaged count in Health, and your report records the triaged count and the
 untriaged count remaining.
 

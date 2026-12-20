@@ -21,10 +21,15 @@ The configured transition ready label (default `agent-ready`) is accepted during
 and is removed when `label` runs. The claim itself belongs to the repository claim command from the
 configuration (`claim.command`); this script reads and labels, and does not claim.
 
+`ready` does not check whether an open pull request already closes the issue, because that costs one
+call per issue. The configured claim command refuses such an issue, so a stale ready line is a
+report to check.
+
 `inbox` lets every owner run triage the open issues within a bounded budget. The `[triage]` section
 supplies `budget`, at most this many untriaged issues one run acts on, oldest first, and
-`age_hours`, the age past which a repository is reported stale; the shipped values are 10 and 24,
-and both are integers at least 1. `inbox` reads the untriaged issues oldest first and stops after the
+`age_hours`, the age past which an untriaged issue is stale, reserved for the stale trigger that
+#257 adds, which no command reads yet; the shipped values remain 10 and 24, and both are
+integers at least 1. `inbox` reads the untriaged issues oldest first and stops after the
 configured budget. An issue whose author is not trusted under `[trust]` is printed as
 `#<number> untrusted intake` and is neither labelled nor commented on, and it does not count
 against the budget. An issue with the six labelled fields, Customer, Driver, Scope or What,

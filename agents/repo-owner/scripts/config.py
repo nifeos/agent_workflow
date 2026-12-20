@@ -13,19 +13,19 @@ The sections and keys are: `[lease]` (`repository`, `label`, `title`, `ttl_minut
 `holds`, `closed`, `ignore`, `ledger`, `ledger_title`, `ledger_description`, `request`,
 `request_description`, `ready_color`, `ready_description`); `[claim]` (`command`; empty when the
 organization has no claim command); `[ledger]` (`wip_limit`); `[triage]` (`budget`, the most
-untriaged issues one owner run acts on; `age_hours`, the age past which `triage.py stale` reports a
-repository); `[governance]` (`decision_maker`, a
-non-empty string, a GitHub login or an `org/team` slug); `[trust]` (`organizations`, the
-organizations whose members are trusted; `bots`, the bot logins trusted as authors;
-`accepted_label`, the label a human member applies to accept an outside issue;
+untriaged issues one owner run acts on; `age_hours`, the age past which an untriaged issue is
+stale, reserved for the stale trigger that #257 adds, which no command reads yet); `[governance]`
+(`decision_maker`, a non-empty string, a GitHub login or an `org/team` slug); `[trust]`
+(`organizations`, the organizations whose members are trusted; `bots`, the bot logins trusted as
+authors; `accepted_label`, the label a human member applies to accept an outside issue;
 `acceptance_not_before`, the UTC time after which an accepting label event can count, empty when
-none counts; `untrusted_role`, the role untrusted events are routed to; `untrusted_label`, the label
-written on an untrusted item; `label_writes_per_run`, the cap on `untrusted_label` writes in one
-run; `pull_request_reads_per_run`, the cap on outside pull request reads in one run); and `[models]`
-with `[models.routes]` mapping each role `ROLES` in `script/opencode_junior` names to a model id and
-`[models.trailers.<model>]` carrying `name`, `address` and optionally `snapshot` (a build string,
-taking precedence over the build read from the model id, or `none` for a router with no single
-build).
+none counts; `untrusted_role`, the role untrusted events are routed to; `untrusted_label`, the
+label written on an untrusted item; `label_writes_per_run`, the cap on `untrusted_label` writes in
+one run; `pull_request_reads_per_run`, the cap on outside pull request reads in one run); and
+`[models]` with `[models.routes]` mapping each role `ROLES` in `script/opencode_junior` names to a
+model id and `[models.trailers.<model>]` carrying `name`, `address` and optionally `snapshot` (a
+build string, taking precedence over the build read from the model id, or `none` for a router with
+no single build).
 
 `load(env=None)` returns the sections as nested dicts, with `decision_maker` at
 `values['governance']['decision_maker']`. `ttl_minutes`, `wip_limit`, `budget` and `age_hours` are

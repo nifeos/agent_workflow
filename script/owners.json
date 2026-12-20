@@ -8,7 +8,7 @@
   "triage": {
     "script": "agents/repo-owner/scripts/triage.py",
     "owner": "repo-owner",
-    "description": "List untriaged and claimable issues, triage the inbox within a budget, report stale repositories, and set or clear a hold."
+    "description": "List untriaged and claimable issues, triage the inbox within a budget, and set or clear a hold."
   },
   "ledger": {
     "script": "agents/repo-owner/scripts/ledger.py",
