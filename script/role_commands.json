@@ -1,5 +1,6 @@
 {
-  "_readme": "The commands each role's shell may run (script/role_commands). One row per role under roles, where the key is an agents/<role>.md; a role with no row is not limited. rules: ordered; the first rule that matches a simple command allows it, and no match refuses. A rule is 'allow <pattern>' or '@<group>', which splices that group's rules in place. A pattern is a program, then literal words that must be its first arguments, in order, then the options it may carry: every other argument that starts with '-' must be one of them exactly; an option ending in '=' allows that option with an attached value; '-NUM' allows '-' and digits; '--' allows a '--', after which nothing is checked; '-$' allows an argument that begins with a parameter or a substitution; '-*' allows any option, only for a program named by a path. Or 'allow :<predicate> [<argument>]'. assignments: the names a command may set before it, each only to one double-quoted $(...). A call outside the call grammar in script/role_commands is refused.",
+  "_readme": "The commands each role's shell may run (script/role_commands). One row per role under roles, where the key is an agents/<role>.md; a role with no row is not limited. rules: ordered; the first rule that matches a simple command allows it, and no match refuses. A rule is 'allow <pattern>' or '@<group>', which splices that group's rules in place. A pattern is a program, then literal words that must be its first arguments, in order, then the options it may carry: every other argument that starts with '-' must be one of them exactly; an option ending in '=' allows that option with an attached value; '-NUM' allows '-' and digits; '--' allows a '--', after which nothing is checked; '-$' allows an argument that begins with a parameter or a substitution; '-*' allows any option, only for a program named by a path. Or 'allow :<predicate> [<argument>]'. assignments: the names a command may set before it, each only to one double-quoted $(...) whose command is exactly the listed words. scratch: the reviewer's scratch anchor, where ~ is the passwd home. A call outside the call grammar in script/role_commands is refused.",
+  "scratch": "~/.cache/agent_workflow/pr-review",
   "groups": {
     "shell": [
       "allow pwd",
@@ -90,9 +91,11 @@
         "timeout",
         "setsid"
       ],
-      "assignments": [
-        "GH_TOKEN"
-      ],
+      "assignments": {
+        "GH_TOKEN": [
+          "pull-request-reviewer-token"
+        ]
+      },
       "rules": [
         "@shell",
         "@read",

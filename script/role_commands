@@ -48,8 +48,11 @@ option exactly. A listed option that ends in `=` also allows that option with an
 checked. `-*` allows any option, and only in a rule for a program named by a path. An argument
 that begins with a parameter or a substitution counts as an option, allowed only where the rule
 lists `-$`. A clustered or attached short option is allowed only when the rule spells it out. The
-working directory is the hook's, or the leading `cd`'s, through `realpath`. The scratch is
-`realpath(${TMPDIR:-/tmp})/pr-review/`, from the judging process's environment.
+working directory is the hook's, or the leading `cd`'s, through `realpath`. The scratch is the
+table's `scratch`, `~/.cache/agent_workflow/pr-review`, where `~` is the judging user's passwd
+home and never `HOME`, through `realpath`. A command's `$(...)` is judged against the row, except
+the one exact command a row's `assignments` names for each variable and the one exact `cat
+<path>` that `kill` may read a process ID with.
 
 EXIT CODES. 0 for ok or allowed; 1 for refused, invalid or a failed case; 2 for bad usage.
 
@@ -74,6 +77,7 @@ BUGS.
 
 import json
 import os
+import pwd
 import re
 import shutil
 import subprocess
@@ -86,9 +90,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 PREDICATES = {"gh-api-read": 0, "gh-api-post": 1, "scratch-rm": 0, "scratch-program": 0,
               "scratch-git": 0, "own-process": 0, "tar-read": 0}
 WRAPPERS = ("systemd-run", "timeout", "setsid")
-SCRATCH = "pr-review"
+MARKER = "$(\u2026)"
 
-TOP_KEYS = ("_readme", "groups", "roles")
+TOP_KEYS = ("_readme", "scratch", "groups", "roles")
 ROLE_KEYS = ("rules", "wrappers", "assignments")
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(\+?)=")
@@ -477,6 +481,11 @@ def load(path=TABLE_PATH, root=ROOT):
     for key in data:
         if key not in TOP_KEYS:
             raise TableError(f"{path}: unknown top-level key {key!r}")
+    scratch = data.get("scratch")
+    if (not isinstance(scratch, str) or not scratch.startswith("~/")
+            or any(part in (".", "..") for part in scratch.split("/"))):
+        raise TableError(f"{path}: scratch {scratch!r} must start with ~/ and hold no . or .. "
+                         "component")
     groups = data.get("groups", {})
     if not isinstance(groups, dict):
         raise TableError(f"{path}: groups is not an object")
@@ -488,7 +497,7 @@ def load(path=TABLE_PATH, root=ROOT):
     roles = data.get("roles", {})
     if not isinstance(roles, dict):
         raise TableError(f"{path}: roles is not an object")
-    table = {}
+    table = {"scratch": scratch}
     for role, entry in roles.items():
         if not isinstance(entry, dict):
             raise TableError(f"role {role!r}: not an object")
@@ -507,31 +516,39 @@ def load(path=TABLE_PATH, root=ROOT):
             if wrapper not in WRAPPERS:
                 raise TableError(f"role {role!r}: the wrapper {wrapper!r} is not one of "
                                  f"{', '.join(WRAPPERS)}")
-        assignments = entry.get("assignments", [])
-        if not isinstance(assignments, list):
-            raise TableError(f"role {role!r}: assignments is not a list")
-        for name in assignments:
+        assignments = entry.get("assignments", {})
+        if not isinstance(assignments, dict):
+            raise TableError(f"role {role!r}: assignments is not an object")
+        parsed_assignments = {}
+        for name, words in assignments.items():
             if not isinstance(name, str) or not NAME.fullmatch(name):
                 raise TableError(f"role {role!r}: assignments holds {name!r}, which is not a "
                                  "name")
+            if (not isinstance(words, list) or not words
+                    or not all(isinstance(word, str) and word and "$" not in word
+                               and "/" not in word and not word.startswith("-")
+                               for word in words)):
+                raise TableError(f"role {role!r}: assignments for {name!r} must be a non-empty "
+                                 "list of words with no $, / or leading -")
+            parsed_assignments[name] = tuple(words)
         table[role] = {"rules": splice(rules, parsed_groups, f"role {role!r}", root),
-                       "wrappers": tuple(wrappers), "assignments": tuple(assignments)}
+                       "wrappers": tuple(wrappers), "assignments": parsed_assignments}
     return table
 
 
 # The matcher.
 
 
-def scratch_anchor(env):
-    """The scratch the reviewer may change: `realpath(${TMPDIR:-/tmp})/pr-review`."""
-    return os.path.join(os.path.realpath(env.get("TMPDIR") or "/tmp"), SCRATCH)
+def scratch_anchor(table, home):
+    """The scratch the reviewer may change: the table's `scratch` under the passwd home."""
+    return os.path.realpath(os.path.join(home, table["scratch"][2:]))
 
 
-def in_scratch(path, env):
-    """Whether `path`, symlinks followed, is inside the reviewer's scratch."""
+def in_scratch(path, anchor):
+    """Whether `path`, symlinks followed, is inside the scratch anchor."""
     if path is None:
         return False
-    return os.path.realpath(path).startswith(scratch_anchor(env) + "/")
+    return os.path.realpath(path).startswith(anchor + "/")
 
 
 def resolve(word, cwd):
@@ -632,7 +649,7 @@ def wrapper(words, program):
     return rest
 
 
-def gh_api_read(program, args, cwd, env):
+def gh_api_read(program, args, cwd, anchor, nested):
     """`:gh-api-read`: a `gh api` read of one endpoint that is not graphql."""
     if program != "gh" or len(args) < 2 or args[0] != "api":
         return False
@@ -664,7 +681,7 @@ def gh_api_read(program, args, cwd, env):
     return endpoint != "graphql"
 
 
-def gh_api_post(program, args, pattern, cwd, env):
+def gh_api_post(program, args, pattern, cwd, anchor, nested):
     """`:gh-api-post <glob>`: a post of one matching endpoint, a review only as a comment."""
     if program != "gh" or len(args) < 2 or args[0] != "api":
         return False
@@ -717,7 +734,7 @@ def gh_api_post(program, args, pattern, cwd, env):
     return len(events) == 1 and len(events[0]) == 2 and events[0][1] == "COMMENT"
 
 
-def scratch_rm(program, args, cwd, env):
+def scratch_rm(program, args, cwd, anchor, nested):
     """`:scratch-rm`: `rm` of paths that all resolve into the scratch."""
     if program != "rm":
         return False
@@ -730,17 +747,17 @@ def scratch_rm(program, args, cwd, env):
             paths.append(argument)
     if not paths:
         return False
-    return all(in_scratch(resolve(path, cwd), env) for path in paths)
+    return all(in_scratch(resolve(path, cwd), anchor) for path in paths)
 
 
-def scratch_program(program, args, cwd, env):
+def scratch_program(program, args, cwd, anchor, nested):
     """`:scratch-program`: a program named by a path that resolves into the scratch."""
     if "/" not in program:
         return False
-    return in_scratch(resolve(program, cwd), env)
+    return in_scratch(resolve(program, cwd), anchor)
 
 
-def scratch_git(program, args, cwd, env):
+def scratch_git(program, args, cwd, anchor, nested):
     """`:scratch-git`: a git command that changes git state only inside the scratch."""
     lists = {
         "checkout": ("--detach", "-q", "--quiet", "-f", "--force", "--"),
@@ -749,7 +766,7 @@ def scratch_git(program, args, cwd, env):
                   "--"),
         "apply": ("--check", "--stat", "--3way", "-p1", "--"),
     }
-    if program != "git" or not args or args[0] not in lists or not in_scratch(cwd, env):
+    if program != "git" or not args or args[0] not in lists or not in_scratch(cwd, anchor):
         return False
     allowed = lists[args[0]]
     for argument in args[1:]:
@@ -764,19 +781,31 @@ def scratch_git(program, args, cwd, env):
     return True
 
 
-def own_process(program, args, cwd, env):
-    """`:own-process`: `kill` of this shell's own jobs, by `$!` or a `$(...)`."""
+OWN_PROCESS_FORMS = ("$!", "-$!", "$(\u2026)", "-$(\u2026)")
+
+
+def own_process(program, args, cwd, anchor, nested):
+    """`:own-process`: `kill` of this shell's own jobs, by `$!` or a `cat <path>` substitution."""
     if program != "kill" or not args:
         return False
     words = list(args)
     if words[0] == "--":
         words = words[1:]
-    if not words:
+    if not words or not all(word in OWN_PROCESS_FORMS for word in words):
         return False
-    return all(word in ("$!", "-$!", "$(\u2026)", "-$(\u2026)") for word in words)
+    substitutions = sum(1 for word in words if word in ("$(\u2026)", "-$(\u2026)"))
+    if len(nested) != substitutions:
+        return False
+    for inner in nested:
+        if len(inner) != 2 or inner[0] != "cat":
+            return False
+        path = inner[1]
+        if path.startswith("-") or any(character in path for character in "$\u2026*?["):
+            return False
+    return True
 
 
-def tar_read(program, args, cwd, env):
+def tar_read(program, args, cwd, anchor, nested):
     """`:tar-read`: `tar` list or extract, with a fixed set of option spellings."""
     first = ("-x", "-t", "--extract", "--list", "-xf", "-xzf", "-xjf", "-xJf", "-tf", "-tzf",
              "-tjf", "-tJf")
@@ -803,13 +832,13 @@ PREDICATE_FUNCTIONS = {
 }
 
 
-def rule_matches(rule, program, args, cwd, env):
+def rule_matches(rule, program, args, cwd, anchor, nested):
     """Whether one rule matches a normalized command."""
     predicate = rule["predicate"]
     if predicate == "gh-api-post":
-        return gh_api_post(program, args, rule["arguments"][0], cwd, env)
+        return gh_api_post(program, args, rule["arguments"][0], cwd, anchor, nested)
     if predicate is not None:
-        return PREDICATE_FUNCTIONS[predicate](program, args, cwd, env)
+        return PREDICATE_FUNCTIONS[predicate](program, args, cwd, anchor, nested)
     if not program_matches(rule["program"], program):
         return False
     literals = rule["literals"]
@@ -839,25 +868,14 @@ def rule_matches(rule, program, args, cwd, env):
     return True
 
 
-def judge_words(words, entry, cwd, env):
+def judge_words(words, nested, entry, cwd, anchor):
     """None when one command is allowed by the row, or the detail clause of a refusal."""
+    if not words:
+        return None
     if words[0] in KEYWORDS:
         return f"the shell keyword `{words[0]}` is outside the grammar the matcher reads"
-    index = 0
-    name = None
-    while index < len(words):
-        matched = ASSIGNMENT.match(words[index])
-        if not matched:
-            break
-        name = matched.group(1)
-        value = words[index][matched.end():]
-        if name not in entry["assignments"] or value != "$(\u2026)":
-            return f"an assignment to `{name}` is outside the grammar the matcher reads"
-        index += 1
-    if index == len(words):
-        return f"an assignment to `{name}` is outside the grammar the matcher reads"
     try:
-        normalized = normalize(words[index:], entry["wrappers"])
+        normalized = normalize(words, entry["wrappers"])
     except Unjudged as error:
         return str(error)
     if normalized is None:
@@ -867,9 +885,55 @@ def judge_words(words, entry, cwd, env):
     if len(shown) > 120:
         shown = shown[:120] + "\u2026"
     for rule in entry["rules"]:
-        if rule_matches(rule, program, args, cwd, env):
+        if rule_matches(rule, program, args, cwd, anchor, nested):
             return None
     return f"the command `{shown}` matches no rule"
+
+
+def own_process_words(words):
+    """Whether a command's words are the `kill` form `:own-process` reads, by spelling."""
+    if not words or words[0] != "kill":
+        return False
+    rest = words[1:]
+    if rest and rest[0] == "--":
+        rest = rest[1:]
+    return bool(rest) and all(word in OWN_PROCESS_FORMS for word in rest)
+
+
+def spelling_exceptions(words, entry, nested):
+    """`(the word after the assignments, nested indices matched by spelling, refusal)`."""
+    positions = []
+    marker = 0
+    for word in words:
+        positions.append(marker)
+        marker += word.count(MARKER)
+    index = 0
+    skipped = set()
+    name = None
+    while index < len(words):
+        matched = ASSIGNMENT.match(words[index])
+        if not matched:
+            break
+        name = matched.group(1)
+        value = words[index][matched.end():]
+        wanted = entry["assignments"].get(name)
+        position = positions[index]
+        if (value == MARKER and wanted is not None and position < len(nested)
+                and tuple(nested[position]) == wanted):
+            skipped.add(position)
+            index += 1
+            continue
+        return index, skipped, (f"an assignment to `{name}` is outside the grammar the matcher "
+                                "reads")
+    if index == len(words) and index:
+        return index, skipped, (f"an assignment to `{name}` is outside the grammar the matcher "
+                                "reads")
+    rest = words[index:]
+    if own_process_words(rest):
+        for offset, word in enumerate(rest):
+            if word in ("$(\u2026)", "-$(\u2026)"):
+                skipped.add(positions[index + offset])
+    return index, skipped, None
 
 
 def leading_cd(commands):
@@ -886,11 +950,14 @@ def leading_cd(commands):
     return commands[-1][2] in ("", "&")
 
 
-def judge(table, role, command, cwd, env=os.environ):
+def judge(table, role, command, cwd, home=None):
     """None when `command` is allowed for `role`, or the detail clause of a refusal."""
     entry = table.get(role)
-    if entry is None:
+    if not isinstance(entry, dict):
         return None
+    if home is None:
+        home = pwd.getpwuid(os.getuid()).pw_dir
+    anchor = scratch_anchor(table, home)
     try:
         commands = parse_call(command)
     except Unjudged as error:
@@ -902,15 +969,21 @@ def judge(table, role, command, cwd, env=os.environ):
         cwd = os.path.realpath(commands[0][0][1])
         commands = commands[1:]
     for words, nested, _operator in commands:
-        for inner in nested:
+        start, skipped, detail = spelling_exceptions(words, entry, nested)
+        if detail is not None:
+            return detail
+        for position, inner in enumerate(nested):
+            if position in skipped:
+                continue
             if inner[:1] == ["cd"]:
                 return CD_TEXT
-            detail = judge_words(inner, entry, cwd, env)
+            detail = judge_words(inner, [], entry, cwd, anchor)
             if detail is not None:
                 return detail
-        if words[:1] == ["cd"]:
+        rest = words[start:]
+        if rest[:1] == ["cd"]:
             return CD_TEXT
-        detail = judge_words(words, entry, cwd, env)
+        detail = judge_words(rest, nested, entry, cwd, anchor)
         if detail is not None:
             return detail
     return None
@@ -928,10 +1001,11 @@ def message(role, detail):
 
 def show(table, role=None):
     """Print each role's rules, or one role's; return 0, or 2 for an unknown role."""
-    if role is not None and role not in table:
+    roles = [name for name in table if name != "scratch"]
+    if role is not None and role not in roles:
         print(f"role_commands: no role {role!r} in the table", file=sys.stderr)
         return 2
-    for name in ([role] if role is not None else list(table)):
+    for name in ([role] if role is not None else roles):
         entry = table[name]
         print(f"{name}:")
         if entry["wrappers"]:
@@ -983,7 +1057,7 @@ def judge_cli(arguments):
 
 
 W = "/home/u/work"
-S = "/tmp/pr-review/o-r-1"
+S = "/home/u/.cache/agent_workflow/pr-review/o-r-1"
 
 LEXER_CASES = [
     ("a log", "git log --oneline -1", [["git", "log", "--oneline", "-1"]]),
@@ -1027,12 +1101,14 @@ def test_table_cases(root):
     """The shipped table loads, the control table loads, and each broken table fails."""
     good = {
         "_readme": "",
+        "scratch": "~/.cache/agent_workflow/pr-review",
         "groups": {"shell": ["allow pwd"], "read": ["allow cat"]},
         "roles": {
             "repo-owner": {"rules": ["@shell",
                                      "allow agents/repo-owner/scripts/lease.py -*"]},
             "pull-request-reviewer": {"rules": ["@read"], "wrappers": ["timeout"],
-                                      "assignments": ["GH_TOKEN"]},
+                                      "assignments": {"GH_TOKEN":
+                                                      ["pull-request-reviewer-token"]}},
         },
     }
 
@@ -1057,8 +1133,13 @@ def test_table_cases(root):
         ("a -splat without a path", add("allow cat -*"),
          "`-*` is only for a program named by a path"),
         ("a bad assignment name", changed(
-            lambda t: t["roles"]["pull-request-reviewer"].__setitem__("assignments", ["1X"])),
-         "assignments"),
+            lambda t: t["roles"]["pull-request-reviewer"].__setitem__(
+                "assignments", {"1X": ["x"]})), "assignments"),
+        ("a bad assignment word", changed(
+            lambda t: t["roles"]["pull-request-reviewer"].__setitem__(
+                "assignments", {"GH_TOKEN": ["/x/token"]})), "assignments"),
+        ("a scratch outside the home", changed(
+            lambda t: t.__setitem__("scratch", "/tmp/pr-review")), "scratch"),
         ("invalid JSON", "{not json", "Expecting"),
     ]
     failures = 0
@@ -1119,7 +1200,7 @@ def test_matcher_cases(root):
         json.dump({"event": "COMMENT", "body": "x"}, handle)
     with open(approve, "w", encoding="utf-8") as handle:
         json.dump({"event": "APPROVE", "body": "x"}, handle)
-    repo = os.path.join(root, "pr-review", "o-r-1", "repo")
+    repo = os.path.join(root, ".cache", "agent_workflow", "pr-review", "o-r-1", "repo")
     outside = os.path.join(root, "outside")
     os.makedirs(repo)
     os.makedirs(outside)
@@ -1127,10 +1208,10 @@ def test_matcher_cases(root):
     allowed = [
         ("a log", "git log --oneline -1", None),
         ("a status", "git status --short", None),
-        ("a diff in scratch", "cd /tmp/pr-review/o-r-1 && git diff main...HEAD", None),
-        ("a fetch in scratch by cd", "cd /tmp/pr-review/o-r-1 && git fetch origin", None),
+        ("a diff in scratch", "cd /home/u/.cache/agent_workflow/pr-review/o-r-1 && git diff main...HEAD", None),
+        ("a fetch in scratch by cd", "cd /home/u/.cache/agent_workflow/pr-review/o-r-1 && git fetch origin", None),
         ("a fetch from a scratch cwd", "git fetch origin", S),
-        ("a checkout in scratch", "cd /tmp/pr-review/o-r-1/r && git checkout --detach abc", None),
+        ("a checkout in scratch", "cd /home/u/.cache/agent_workflow/pr-review/o-r-1/r && git checkout --detach abc", None),
         ("a pull request view", "gh pr view 1 -R o/r --json body", None),
         ("an auth status", "gh auth status", None),
         ("an api read", "gh api repos/o/r/pulls/1 --jq .head.sha", None),
@@ -1152,12 +1233,12 @@ def test_matcher_cases(root):
         ("a wrapped test", "systemd-run --user --scope -p MemoryMax=16G cargo test --workspace",
          None),
         ("a timed build", "timeout 600 cargo build --release", None),
-        ("an rm in scratch", "rm -rf /tmp/pr-review/o-r-1", None),
-        ("an rm in scratch by cd", "cd /tmp/pr-review/o-r-1 && rm -rf r", None),
-        ("a scratch program", "/tmp/pr-review/o-r-1/r/script/check", None),
-        ("a python script", "python3 -I /tmp/pr-review/o-r-1/r/script/test", None),
+        ("an rm in scratch", "rm -rf /home/u/.cache/agent_workflow/pr-review/o-r-1", None),
+        ("an rm in scratch by cd", "cd /home/u/.cache/agent_workflow/pr-review/o-r-1 && rm -rf r", None),
+        ("a scratch program", "/home/u/.cache/agent_workflow/pr-review/o-r-1/r/script/check", None),
+        ("a python script", "python3 -I /home/u/.cache/agent_workflow/pr-review/o-r-1/r/script/test", None),
         ("a pid", "kill $!", None),
-        ("a pid from a file", 'kill "$(cat /tmp/pr-review/x/pid)"', None),
+        ("a pid from a file", 'kill "$(cat /home/u/.cache/agent_workflow/pr-review/x/pid)"', None),
         ("a process group", "kill -- -$!", None),
         ("a sort after --", 'sort -- "$(cat n)"', None),
         ("a semver check", "cargo semver-checks --baseline-rev abc", None),
@@ -1170,7 +1251,7 @@ def test_matcher_cases(root):
         ("file writes", "cp a b && mv b c && touch d", None),
         ("a block edit",
          "/home/u/agent_workflow/script/block_edit check o/r#1 --block d/x.md "
-         "--record /tmp/pr-review/rec", None),
+         "--record /home/u/.cache/agent_workflow/pr-review/rec", None),
     ]
     refused = [
         ("a push", "git push origin HEAD", None),
@@ -1179,7 +1260,7 @@ def test_matcher_cases(root):
         ("a branch list", "git branch --list", None),
         ("a config", "git config user.name x", None),
         ("a fetch outside scratch", "git fetch origin", None),
-        ("a global -C", "git -C /tmp/pr-review/o-r-1 checkout abc", None),
+        ("a global -C", "git -C /home/u/.cache/agent_workflow/pr-review/o-r-1 checkout abc", None),
         ("a global -c", "git -c core.fsmonitor=x status", None),
         ("a git-dir outside scratch",
          "git --git-dir=/home/u/work/.git --work-tree=/home/u/work checkout -- .", S),
@@ -1191,9 +1272,9 @@ def test_matcher_cases(root):
         ("an ls-remote with --upload-pack", "git ls-remote --upload-pack=x /x", None),
         ("a git grep with -O", "git grep -Oless x", None),
         ("a clone with -c",
-         "git clone -c core.fsmonitor=x https://x/y /tmp/pr-review/o-r-1/y", None),
+         "git clone -c core.fsmonitor=x https://x/y /home/u/.cache/agent_workflow/pr-review/o-r-1/y", None),
         ("a gh repo clone with -c",
-         "gh repo clone o/r /tmp/pr-review/o-r-1/r -- -c core.fsmonitor=x", None),
+         "gh repo clone o/r /home/u/.cache/agent_workflow/pr-review/o-r-1/r -- -c core.fsmonitor=x", None),
         ("a tar with --to-command", "tar -xf a.tar --to-command=x", None),
         ("a clustered tar", "tar -xzvf a.tar.gz", None),
         ("a tar with xIf", "tar xIf x a.tar", None),
@@ -1204,15 +1285,16 @@ def test_matcher_cases(root):
         ("a curl method", "curl -X POST https://x", None),
         ("a curl data", "curl -d x https://x", None),
         ("a cd with --", "cd -- /home/u/work && git checkout -- .", S),
-        ("a cd with ;", "cd /tmp/pr-review/o-r-1; git checkout main", None),
-        ("a cd with ||", "cd /tmp/pr-review/o-r-1 || true", None),
-        ("a cd not first", "ls && cd /tmp/pr-review/o-r-1 && git checkout main", None),
+        ("a cd with ;", "cd /home/u/.cache/agent_workflow/pr-review/o-r-1; git checkout main", None),
+        ("a cd with ||", "cd /home/u/.cache/agent_workflow/pr-review/o-r-1 || true", None),
+        ("a cd not first", "ls && cd /home/u/.cache/agent_workflow/pr-review/o-r-1 && git checkout main", None),
         ("a cd with & in the middle",
-         "cd /tmp/pr-review/o-r-1 && ls & git checkout main", None),
+         "cd /home/u/.cache/agent_workflow/pr-review/o-r-1 && ls & git checkout main", None),
         ("a cd outside the anchor", "cd /home/u/work/pr-review/x && git checkout main", None),
         ("an rm outside the anchor", "rm -rf /home/u/work/pr-review/x", None),
         ("an rm of /", "rm -rf /", None),
-        ("an rm of the anchor", "rm -rf /tmp/pr-review", None),
+        ("an rm of the anchor", "rm -rf /home/u/.cache/agent_workflow/pr-review", None),
+        ("an rm of the old anchor", "rm -rf /tmp/pr-review/o-r-1", None),
         ("command", "command git push -v", None),
         ("env", "env git log", None),
         ("exec", "exec git log", None),
@@ -1239,6 +1321,18 @@ def test_matcher_cases(root):
         ("a review from an approval file",
          f"gh api repos/o/r/pulls/1/reviews --input {approve}", None),
         ("a review from stdin", "gh api repos/o/r/pulls/1/reviews --input -", None),
+        ("a token from a file",
+         'GH_TOKEN="$(cat /home/u/token)" gh api repos/o/r/pulls/1/reviews -f event=COMMENT '
+         "-f body=x", None),
+        ("a token with an argument",
+         'GH_TOKEN="$(pull-request-reviewer-token --app other)" gh api '
+         "repos/o/r/pulls/1/reviews -f event=COMMENT -f body=x", None),
+        ("a token by path",
+         'GH_TOKEN="$(/x/pull-request-reviewer-token)" gh api repos/o/r/pulls/1/reviews '
+         "-f event=COMMENT -f body=x", None),
+        ("a kill of a token", 'kill "$(pull-request-reviewer-token)"', None),
+        ("a kill of cat with a flag", 'kill "$(cat -v /x/pid)"', None),
+        ("a kill of head", 'kill "$(head -1 /x/pid)"', None),
         ("a number", "kill 1234", None),
         ("a parameter argument", 'grep -n x "$f"', None),
         ("a substitution argument", 'sort "$(cat n)" f', None),
@@ -1292,22 +1386,21 @@ def test_matcher_cases(root):
     cases = []
     for label, command, cwd in allowed:
         cases.append((f"reviewer: {label}", "pull-request-reviewer", command,
-                      W if cwd is None else cwd, "A", {"TMPDIR": "/tmp"}))
+                      W if cwd is None else cwd, "A", "/home/u"))
     for label, command, cwd in refused:
         cases.append((f"reviewer: {label}", "pull-request-reviewer", command,
-                      W if cwd is None else cwd, "R", {"TMPDIR": "/tmp"}))
+                      W if cwd is None else cwd, "R", "/home/u"))
     for label, command, want in symlink:
-        cases.append((f"reviewer: {label}", "pull-request-reviewer", command, W, want,
-                      {"TMPDIR": root}))
+        cases.append((f"reviewer: {label}", "pull-request-reviewer", command, W, want, root))
     for label, command, want in owner:
-        cases.append((f"owner: {label}", "repo-owner", command, W, want, {"TMPDIR": "/tmp"}))
+        cases.append((f"owner: {label}", "repo-owner", command, W, want, "/home/u"))
     cases.append(("senior: a push", "senior-engineer", "git push origin HEAD", W, "A",
-                  {"TMPDIR": "/tmp"}))
+                  "/home/u"))
     cases.append(("senior: outside the grammar", "senior-engineer", "echo $'x'", W, "A",
-                  {"TMPDIR": "/tmp"}))
+                  "/home/u"))
     failures = 0
-    for label, role, command, cwd, want, env in cases:
-        detail = judge(table, role, command, cwd, env)
+    for label, role, command, cwd, want, home in cases:
+        detail = judge(table, role, command, cwd, home)
         got = "A" if detail is None else "R"
         if got != want:
             print(f"role_commands selftest: matcher: {label}: {got}, want {want}"
@@ -1320,20 +1413,23 @@ def test_cli_cases():
     """Each command line exits and prints as the specification says."""
     script = os.path.realpath(__file__)
     cases = [
-        ("check", ["check"], 0, lambda out, err: out.startswith("role_commands check:")),
+        ("check", ["check"], 0, lambda out, err: out.startswith("role_commands check:"), {}),
         ("a judge refusal", ["judge", "pull-request-reviewer", "--", "git push origin HEAD"], 1,
-         lambda out, err: out.startswith("refuse-rule-breaks [role-command]")),
+         lambda out, err: out.startswith("refuse-rule-breaks [role-command]"), {}),
         ("a judge allow", ["judge", "repo-owner", "--",
                            "agents/repo-owner/scripts/lease.py status o/r"], 0,
-         lambda out, err: out.strip() == "allow"),
+         lambda out, err: out.strip() == "allow", {}),
         ("show an unknown role", ["show", "no-such-role"], 2,
-         lambda out, err: True),
+         lambda out, err: True, {}),
+        ("the anchor", ["judge", "pull-request-reviewer", "--cwd", "/tmp", "--",
+                        "rm -rf /tmp/pr-review/o-r-1/x"], 1,
+         lambda out, err: True, {"TMPDIR": "/tmp", "HOME": "/tmp"}),
     ]
     failures = 0
-    for label, arguments, code, printed in cases:
+    for label, arguments, code, printed, extra in cases:
         run = subprocess.run([sys.executable, script] + arguments, capture_output=True,
                              text=True,
-                             env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+                             env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", **extra})
         if run.returncode != code or not printed(run.stdout, run.stderr):
             print(f"role_commands selftest: cli: {label}: exit {run.returncode}, "
                   f"want {code}: {run.stdout!r} {run.stderr!r}", file=sys.stderr)
@@ -1400,7 +1496,8 @@ def main(argv):
         except TableError as error:
             print(f"role_commands: {error}", file=sys.stderr)
             return 1
-        print(f"role_commands check: {len(table)} roles valid")
+        print(f"role_commands check: {len([name for name in table if name != 'scratch'])} "
+              "roles valid")
         return 0
     if command == "judge":
         return judge_cli(argv[2:])
