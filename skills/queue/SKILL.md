@@ -215,7 +215,7 @@ sweep (per_owner cap)` when the `policy` line's `per_owner` is under 2 or the `r
 leave fewer than 2 free admissions, in the local state with `script/ownership_table set parked
 <owner>/<repo>#<N> sweep "<reason>"`; report it to the maintainer, and when `per_owner` is under 2
 say that the policy needs `per_owner` at least 2 so one watch run leaves the launcher an admission
-for the next sweep and for every Flash senior it starts. Otherwise write a file outside every
+for the next sweep or a Flash senior it starts. Otherwise write a file outside every
 repository whose only line is `watch <owner>/<repo>#<N>`, and run, with `<uuid>` your own agent
 UUID from your Agent line, or `none` when you have none:
 
@@ -246,7 +246,7 @@ maintainer item.
 
 A watch run holds one launcher slot and one of its requester's `per_owner` admissions until it
 ends; the launcher starts one only with `per_owner` at least 2 and two of its owner's admissions
-free, so one stays for the next sweep and every Flash senior it starts. On a route that gives the
+free, so one stays for the next sweep or a Flash senior it starts. On a route that gives the
 pull request another mover, it clears the watcher annotation and applies the route, as the watcher
 bullet and the routing table say, and ends; on a route that leaves the row
 `parked: sweep`, it records the row that route gives and ends; when its watcher exits `timeout`,
@@ -465,7 +465,9 @@ both questions, and the cadence keeps no state of its own:
 
   ```
   python3 -c 'import json,os,sys
-  for line in reversed(open(sys.argv[1]).read().splitlines()):
+  try: lines = open(sys.argv[1]).read().splitlines()
+  except OSError: lines = []
+  for line in reversed(lines):
       try: row = json.loads(line)
       except ValueError: continue
       if not (isinstance(row, dict) and row.get("row") == "launch"
@@ -482,7 +484,7 @@ both questions, and the cadence keeps no state of its own:
           break' <ledger path> <sessions directory>
   ```
 
-  With no such row, no sweep has run.
+  With no such row, or a missing ledger file, no sweep has run.
 - That sweep is still running while `script/opencode_junior status` prints a `row <session>` line
   for its session whose `pid=` is alive (`ps -p <pid>` exits 0). The launcher holds that row for the
   whole run and releases it when the run ends, so no row, or a row whose pid is gone, means the
@@ -490,9 +492,12 @@ both questions, and the cadence keeps no state of its own:
 
 A sweep start that prints `orchestrator: queued <position> (<reason>)` has not started: it writes
 no shepherd ledger row, so the previous sweep stays the one these records name. The orchestrator
-reports the printed line to the maintainer and checks again the next time it acts; the queued
-request stays in the launcher's queue for `script/opencode_junior drain`, and when drain starts
-it, its ledger row begins that sweep.
+reports the printed line to the maintainer. While `script/opencode_junior status` prints a `queued`
+line whose `owner=` is the orchestrator's own owner string (`<harness>@<host>/<uuid>`, or `none`
+when it has no UUID), the orchestrator starts no new sweep: at each act it runs
+`script/opencode_junior drain` instead and reports the queued line to the maintainer. The queued
+request stays in the launcher's queue until drain starts it, and then its ledger row begins that
+sweep.
 
 Each sweep runs these steps:
 
