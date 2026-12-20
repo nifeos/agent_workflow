@@ -37,7 +37,8 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
-`script/installation_token --selftest`, `script/ownership_table --selftest`,
+`script/installation_token --selftest`, `script/app_installations --selftest`,
+`script/ownership_table --selftest`,
 `script/visible_text --selftest`, `script/owners --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
@@ -315,6 +316,20 @@ Measured on 2026-12-19 (UTC) from nifeos/agent_workflow@`2c1a37b8003d` with run 
 `pull-request-reviewer` holds neither `contents` nor `issues` write, so its two write refusals
 (`sibling-issue-create` and `sibling-branch-write`) show nothing about the narrowing, as BUGS in
 `script/permission_probe` says.
+
+### App installations
+
+`script/app_installations check` compares each App's installations with the table in
+`script/app_installations.toml`, which the architect changes in a pull request. A repository in a
+covered organization matches when the App covers it and it is not excluded, and otherwise when it
+is excluded and not covered; on the canary account it matches when it is a listed canary
+repository and covered, and otherwise when it is unlisted and not covered. Anything else is
+missing or excess, and the check names each one.
+
+It reads coverage with the Apps' JWTs and mints no token. It exits 0 on a match, 1 on a mismatch,
+2 on a table or usage fault and 3 on a failed read, which is never a match. It never changes an
+installation, and it depends on the maintainer's login for the listing (#232). #235 adds `report`
+and the repo owner's step.
 
 ## Bracketed lanes
 
