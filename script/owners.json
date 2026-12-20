@@ -30,6 +30,11 @@
     "owner": "repo-owner",
     "description": "Draft, post and audit third-party correspondence with the configured approver's approval."
   },
+  "ruling": {
+    "script": "agents/repo-owner/scripts/ruling.py",
+    "owner": "repo-owner",
+    "description": "Find trusted Ruling: lines on items labelled needs-architect, remove the label, and print the ruling to record."
+  },
   "trust": {
     "script": "agents/repo-owner/scripts/trust.py",
     "owner": "repo-owner",
