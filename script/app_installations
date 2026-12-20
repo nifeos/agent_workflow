@@ -1,0 +1,1064 @@
+#!/usr/bin/env python3
+"""Check that each App's installations cover exactly the repositories the table allows.
+
+    script/app_installations check [--table FILE]
+    script/app_installations --selftest
+
+THE TABLE. `script/app_installations.toml` beside this script, unless `--table` names another
+file. `report_repository` is the repository #235 reports in. `apps` names the Apps to check, each
+an App in `script/role_permissions.toml`; `organizations` the GitHub organizations whose
+repositories each App must cover; `excluded` the repositories it must not cover under those
+organizations; and `[canary]` the account whose own repositories must be exactly `repositories`,
+with the account in `account`. Every key is required, an unknown key is refused, every name is
+compared case-insensitively, and a name that is not a repository or a login is refused. The
+architect changes the table in a pull request.
+
+THE VERDICTS. For each App and each owner, every repository the listing holds gets one verdict:
+
+    a covered organization, not excluded: covered is match, not covered is missing
+    a covered organization, excluded:     covered is excess, not covered is match
+    the canary account, a canary repository: covered is match, not covered is missing
+    the canary account, any other repository: covered is excess, not covered is match
+
+Every repository counts, archived or not, public or private. A read that fails is an error and
+never a match, and so is an excluded or canary repository that the listing does not hold, because
+the login may not see it. A lookup is made only for a repository a listing holds.
+
+THE READS. For each App, `gh api --paginate orgs/<login>/repos?type=all&per_page=100` lists each
+organization's repositories, and `gh api --paginate user/repos?affiliation=owner&per_page=100`
+lists the canary account's, after `gh api user --jq .login` shows that the `gh` login is that
+account. `GET /app` gives the App's page. `GET /orgs/<login>/installation` and
+`GET /users/<login>/installation` give the owner's installation, or 404 when there is none.
+`GET /repos/<owner>/<name>/installation` gives the App's installation on one repository, or 404
+when it does not cover it. Each request carries a fresh JWT signed for the App; no installation
+token is minted, no key is printed, and the check never changes an installation. Every request
+and listing runs before anything is printed.
+
+EXIT STATUS. 0 when every App matches the table; 1 on a mismatch, which prints the findings; 2 on
+a table, configuration or usage fault; 3 on a failed read, which prints no verdict. An error is
+one line on stderr, `app_installations: <message>` or `app_installations: read failed: <message>`,
+and an unexpected fault exits 3 too and never 1.
+
+BUGS. The listing needs the maintainer's login, which sees private repositories (#232). The
+canary account's repositories are listed with `user/repos`, so the `gh` login must be that
+account. A repository created between the listing and the lookups is seen on the next run. A
+deleted or renamed excluded repository fails every run until a pull request fixes the table. A
+ConfigError message can name the configuration's path or the key file's path; it is printed on
+stderr for the person at the terminal, and it never belongs in public text.
+
+The names are provisional (nifeos/record:design/naming.md).
+"""
+
+import argparse
+import contextlib
+import http.client
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import installation_tokens
+import role_permissions
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TABLE = os.path.join(HERE, "app_installations.toml")
+BODY_LIMIT = 1048576
+TIMEOUT = 30
+USER_AGENT = "agent-workflow-app-installations"
+TABLE_KEYS = ("report_repository", "apps", "organizations", "excluded", "canary")
+CANARY_KEYS = ("account", "repositories")
+
+
+class TableError(Exception):
+    """A fault in the table: the caller exits 2."""
+
+
+class ReadError(Exception):
+    """A failed read: the caller exits 3 and prints no verdict."""
+
+
+@dataclass(frozen=True)
+class Table:
+    """The shipped table: the Apps, the owners they must cover, and the canary account."""
+
+    report_repository: str
+    apps: tuple
+    organizations: tuple
+    excluded: tuple
+    canary_account: str
+    canary_repositories: tuple
+
+
+@dataclass(frozen=True)
+class Owner:
+    """One owner, and the App's installation on it when there is one."""
+
+    app: str
+    login: str
+    kind: str
+    installation_id: object
+    selection: object
+    settings_url: str
+
+
+@dataclass(frozen=True)
+class Finding:
+    """One App's verdicts on one owner."""
+
+    owner: Owner
+    covered: int
+    missing: tuple
+    excess: tuple
+
+
+def _table_name(path):
+    """The table as an error names it: the shipped name, else the path given on the command line."""
+    return "script/app_installations.toml" if path == TABLE else path
+
+
+def _is_login(name):
+    """Whether `name` is a GitHub login: the owner part of the shape `REPOSITORY` takes."""
+    return (isinstance(name, str)
+            and installation_tokens.REPOSITORY.fullmatch(name + "/x") is not None)
+
+
+def _strings(name, key, value):
+    """A table array as a tuple of strings, or a `TableError` naming the key."""
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise TableError(f"{name}: {key}: not an array of strings")
+    return tuple(value)
+
+
+def _json(raw):
+    """The body as JSON, or None when it is not one."""
+    try:
+        return json.loads(raw.decode("utf-8")) if raw else None
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+
+
+def load_table(path):
+    """Load and check the table; raise `TableError` naming the key at fault."""
+    name = _table_name(path)
+    try:
+        with open(path, "rb") as handle:
+            document = tomllib.load(handle)
+    except FileNotFoundError:
+        raise TableError(f"{name}: no table")
+    except OSError as error:
+        raise TableError(f"{name}: cannot read it: {error.strerror or error}")
+    except tomllib.TOMLDecodeError as error:
+        raise TableError(f"{name}: {error}")
+    if not isinstance(document, dict):
+        raise TableError(f"{name}: not a table")
+    for key in document:
+        if key not in TABLE_KEYS:
+            raise TableError(f"{name}: {key}: an unknown key; the table holds "
+                             f"{', '.join(TABLE_KEYS)}")
+    for key in TABLE_KEYS:
+        if key not in document:
+            raise TableError(f"{name}: {key}: missing")
+    report_repository = document["report_repository"]
+    if not isinstance(report_repository, str):
+        raise TableError(f"{name}: report_repository: not a string")
+    apps = _strings(name, "apps", document["apps"])
+    organizations = _strings(name, "organizations", document["organizations"])
+    excluded = _strings(name, "excluded", document["excluded"])
+    canary = document["canary"]
+    if not isinstance(canary, dict):
+        raise TableError(f"{name}: canary: not a table")
+    for key in canary:
+        if key not in CANARY_KEYS:
+            raise TableError(f"{name}: canary.{key}: an unknown key; the table holds "
+                             f"{', '.join(CANARY_KEYS)}")
+    for key in CANARY_KEYS:
+        if key not in canary:
+            raise TableError(f"{name}: canary.{key}: missing")
+    account = canary["account"]
+    if not isinstance(account, str):
+        raise TableError(f"{name}: canary.account: not a string")
+    canary_repositories = _strings(name, "canary.repositories", canary["repositories"])
+    for key, values in (("apps", apps), ("organizations", organizations),
+                        ("excluded", excluded),
+                        ("canary.repositories", canary_repositories)):
+        if not values and key != "excluded":
+            raise TableError(f"{name}: {key}: empty")
+        seen = set()
+        for value in values:
+            if value.lower() in seen:
+                raise TableError(f"{name}: {key}: {value}: named twice")
+            seen.add(value.lower())
+    if not installation_tokens.REPOSITORY.fullmatch(report_repository):
+        raise TableError(f"{name}: report_repository: {report_repository!r} is not owner/name")
+    for value in excluded:
+        if not installation_tokens.REPOSITORY.fullmatch(value):
+            raise TableError(f"{name}: excluded: {value!r} is not owner/name")
+    for value in canary_repositories:
+        if not installation_tokens.REPOSITORY.fullmatch(value):
+            raise TableError(f"{name}: canary.repositories: {value!r} is not owner/name")
+    for app_name in apps:
+        if app_name not in role_permissions.APPS:
+            raise TableError(f"{name}: apps: {app_name}: not an App; the Apps are "
+                             f"{', '.join(role_permissions.APPS)}")
+    for login in organizations:
+        if not _is_login(login):
+            raise TableError(f"{name}: organizations: {login!r} is not a GitHub login")
+    lowered = {login.lower() for login in organizations}
+    for repository in excluded:
+        if repository.split("/", 1)[0].lower() not in lowered:
+            raise TableError(f"{name}: excluded: {repository}: its owner is not in organizations")
+    if account.lower() in lowered:
+        raise TableError(f"{name}: canary.account: {account}: it is in organizations")
+    for repository in canary_repositories:
+        if repository.split("/", 1)[0].lower() != account.lower():
+            raise TableError(f"{name}: canary.repositories: {repository}: its owner is not "
+                             f"canary.account")
+    return Table(report_repository=report_repository, apps=apps, organizations=organizations,
+                 excluded=excluded, canary_account=account,
+                 canary_repositories=canary_repositories)
+
+
+def load_apps(table):
+    """The Apps from the configuration; `ConfigError` when one is missing or shares an ID."""
+    config = installation_tokens.load_config()
+    apps = {}
+    for name in table.apps:
+        if name not in config.apps:
+            raise installation_tokens.ConfigError(f"{name}: the configuration has no "
+                                                  f"[apps.{name}] table")
+        apps[name] = config.apps[name]
+    shared = {}
+    for name, app in apps.items():
+        if app.app_id in shared:
+            raise installation_tokens.ConfigError(f"{shared[app.app_id]} and {name} share app_id "
+                                                  f"{app.app_id}; each App needs its own")
+        shared[app.app_id] = name
+    return apps
+
+
+def sign_jwt(app, now):
+    """A fresh JWT for the App, signed from its key file; the descriptor is closed again."""
+    key_fd = installation_tokens.open_key_file(app.key_file)
+    try:
+        return installation_tokens.app_jwt(app.app_id, key_fd, now)
+    finally:
+        os.close(key_fd)
+
+
+class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """Refuse every redirect: it would resend the Authorization header wherever it points."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ReadError(f"GitHub answered {code} with a redirect, which is refused")
+
+
+def _build_opener():
+    """The opener every request uses: no proxy from the environment, no redirect followed."""
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _RefuseRedirects())
+
+
+def fetch(url, jwt):
+    """One GET, returning its status and body. A 3xx or a network fault is a `ReadError`."""
+    if not url.startswith(installation_tokens.API + "/"):
+        raise ReadError("the address is not the GitHub API")
+    message = urllib.request.Request(url)
+    message.add_header("Accept", "application/vnd.github+json")
+    message.add_header("X-GitHub-Api-Version", "2022-11-28")
+    message.add_header("User-Agent", USER_AGENT)
+    message.add_header("Authorization", "Bearer " + jwt)
+    opener = _build_opener()
+    try:
+        with opener.open(message, timeout=TIMEOUT) as response:
+            return response.status, response.read(BODY_LIMIT)
+    except urllib.error.HTTPError as error:
+        status = error.code
+        if 300 <= status < 400:
+            raise ReadError(f"GitHub answered {status} with a redirect, which is refused")
+        return status, error.read(BODY_LIMIT)
+    except (http.client.HTTPException, OSError) as error:
+        raise ReadError(type(error).__name__)
+
+
+def gh(*args):
+    """`gh` with exactly these arguments, returning its stdout; a non-zero exit is a `ReadError`."""
+    result = subprocess.run(["gh", *args], capture_output=True, text=True)
+    if result.returncode != 0:
+        lines = result.stderr.splitlines()
+        raise ReadError(lines[0] if lines else f"gh exited {result.returncode}")
+    return result.stdout
+
+
+def app_page(app, jwt):
+    """The App's own page: `GET /app`, checked for the `html_url` it answers."""
+    status, body = fetch(installation_tokens.API + "/app", jwt)
+    if status != 200:
+        raise ReadError(f"{app}: GET /app answered HTTP {status}")
+    page = _json(body)
+    url = page.get("html_url") if isinstance(page, dict) else None
+    if not isinstance(url, str) or not url.startswith("https://github.com/apps/"):
+        raise ReadError(f"{app}: GET /app: html_url is not an Apps page")
+    return url
+
+
+def owner_installation(app_name, app, login, kind):
+    """The App's installation on one owner: `GET /orgs` or `/users/<login>/installation`."""
+    if kind == "organization":
+        path = f"/orgs/{login}/installation"
+    elif kind == "account":
+        path = f"/users/{login}/installation"
+    else:
+        raise ReadError(f"{login}: an owner is an organization or an account, not {kind!r}")
+    status, body = fetch(installation_tokens.API + path, sign_jwt(app, time.time()))
+    if status == 404:
+        page = app_page(app_name, sign_jwt(app, time.time()))
+        return Owner(app=app_name, login=login, kind=kind, installation_id=None, selection=None,
+                     settings_url=page + "/installations/new")
+    if status != 200:
+        raise ReadError(f"{login}: GET {path} answered HTTP {status}")
+    page = _json(body)
+    if not isinstance(page, dict):
+        raise ReadError(f"{login}: GET {path}: the body is not JSON")
+    installation_id = page.get("id")
+    selection = page.get("repository_selection")
+    settings_url = page.get("html_url")
+    if (not isinstance(installation_id, int) or isinstance(installation_id, bool)
+            or installation_id <= 0):
+        raise ReadError(f"{login}: GET {path}: id is not an installation ID")
+    if selection not in ("all", "selected"):
+        raise ReadError(f"{login}: GET {path}: repository_selection is not all or selected")
+    if not isinstance(settings_url, str) or not settings_url.startswith("https://github.com/"):
+        raise ReadError(f"{login}: GET {path}: html_url is not a GitHub address")
+    return Owner(app=app_name, login=login, kind=kind, installation_id=installation_id,
+                 selection=selection, settings_url=settings_url)
+
+
+def _checked_listing(login, output):
+    """The lines of a listing, checked; a fault is a `ReadError`."""
+    lines = output.splitlines()
+    if not lines:
+        raise ReadError(f"{login}: the listing is empty")
+    seen = set()
+    for line in lines:
+        if not installation_tokens.REPOSITORY.fullmatch(line):
+            raise ReadError(f"{login}: the listing holds {line!r}, which is not owner/name")
+        if line.split("/", 1)[0].lower() != login.lower():
+            raise ReadError(f"{login}: the listing holds {line}, whose owner is not {login}")
+        if line.lower() in seen:
+            raise ReadError(f"{login}: the listing holds {line} twice")
+        seen.add(line.lower())
+    return lines
+
+
+def list_organization(login):
+    """Every repository in an organization, archived ones included."""
+    return _checked_listing(login, gh("api", "--paginate",
+                                      f"orgs/{login}/repos?type=all&per_page=100",
+                                      "--jq", ".[].full_name"))
+
+
+def list_account(login):
+    """Every repository the canary account owns, after checking that `gh` is logged in as it."""
+    seen = gh("api", "user", "--jq", ".login").strip()
+    if seen.lower() != login.lower():
+        raise ReadError(f"the canary account is {login}, but the gh login is {seen or 'empty'}")
+    return _checked_listing(login, gh("api", "--paginate",
+                                      "user/repos?affiliation=owner&per_page=100",
+                                      "--jq", ".[].full_name"))
+
+
+def covered(app_name, app, owner, repository):
+    """Whether the App's installation on `repository` is the one `owner` names."""
+    path = f"/repos/{repository}/installation"
+    status, body = fetch(installation_tokens.API + path, sign_jwt(app, time.time()))
+    if status == 404:
+        return False
+    if status != 200:
+        raise ReadError(f"{app_name} {repository}: GET {path} answered HTTP {status}")
+    page = _json(body)
+    if not isinstance(page, dict):
+        raise ReadError(f"{app_name} {repository}: GET {path}: the body is not JSON")
+    installation_id = page.get("id")
+    account = page.get("account")
+    login = account.get("login") if isinstance(account, dict) else None
+    if owner.installation_id is None:
+        raise ReadError(f"{app_name} {repository}: the App is not installed on {owner.login}, "
+                        f"but the repository answered as if it were")
+    if (not isinstance(installation_id, int) or isinstance(installation_id, bool)
+            or installation_id != owner.installation_id):
+        raise ReadError(f"{app_name} {repository}: GET {path}: the installation is not "
+                        f"{owner.login}'s")
+    if not isinstance(login, str) or login.lower() != owner.login.lower():
+        raise ReadError(f"{app_name} {repository}: GET {path}: the account is not {owner.login}")
+    return True
+
+
+def examine(table, apps):
+    """Every finding, after every listing and lookup; a failed read is a `ReadError`."""
+    owners = [(login, "organization") for login in table.organizations]
+    owners.append((table.canary_account, "account"))
+    excluded = {repository.lower() for repository in table.excluded}
+    canary = {repository.lower() for repository in table.canary_repositories}
+    findings = []
+    for app_name in table.apps:
+        app = apps[app_name]
+        listings = {}
+        for login, kind in owners:
+            if kind == "organization":
+                listed = list_organization(login)
+            else:
+                listed = list_account(login)
+            listings[login.lower()] = {line.lower(): line for line in listed}
+        for repository in table.excluded:
+            if repository.lower() not in listings[repository.split("/", 1)[0].lower()]:
+                raise ReadError(f"the listing does not hold {repository}; the login cannot see "
+                                f"it, or the table needs a pull request")
+        for repository in table.canary_repositories:
+            if repository.lower() not in listings[table.canary_account.lower()]:
+                raise ReadError(f"the listing does not hold {repository}; the login cannot see "
+                                f"it, or the table needs a pull request")
+        for login, kind in owners:
+            owner = owner_installation(app_name, app, login, kind)
+            covered_count = 0
+            missing, excess = [], []
+            for repository in listings[login.lower()].values():
+                if kind == "organization":
+                    allowed = repository.lower() not in excluded
+                else:
+                    allowed = repository.lower() in canary
+                if covered(app_name, app, owner, repository):
+                    if allowed:
+                        covered_count += 1
+                    else:
+                        excess.append(repository)
+                elif allowed:
+                    missing.append(repository)
+            findings.append(Finding(owner=owner, covered=covered_count,
+                                    missing=tuple(sorted(missing)),
+                                    excess=tuple(sorted(excess))))
+    return findings
+
+
+def verdict_lines(findings):
+    """The lines `check` prints: a summary per finding, then each finding, then the verdict."""
+    lines = []
+    count = 0
+    for finding in findings:
+        owner = finding.owner
+        if owner.installation_id is None:
+            state, installation = "not installed", "none"
+        else:
+            state, installation = owner.selection, str(owner.installation_id)
+        lines.append(f"{owner.app} {owner.login}: {finding.covered} covered, "
+                     f"{len(finding.missing)} missing, {len(finding.excess)} excess "
+                     f"({state}, installation {installation})")
+    for finding in findings:
+        owner = finding.owner
+        for repository in finding.missing:
+            lines.append(f"{owner.app} {owner.login}: missing {repository}")
+            count += 1
+        for repository in finding.excess:
+            lines.append(f"{owner.app} {owner.login}: excess {repository}")
+            count += 1
+    lines.append("match" if count == 0 else f"mismatch: {count} findings")
+    return lines
+
+
+class _Parser(argparse.ArgumentParser):
+    """The argument parser: a usage fault is a `ConfigError`, so it exits 2 with one line."""
+
+    def error(self, message):
+        raise installation_tokens.ConfigError(message)
+
+
+def _parse(arguments):
+    """The arguments: `check` with `--table`, or `--selftest` alone."""
+    parser = _Parser(prog="script/app_installations",
+                     description="Check that each App's installations cover exactly the "
+                                 "repositories the table allows. The name is provisional.")
+    parser.add_argument("--selftest", action="store_true", help="run the fixture cases")
+    subcommands = parser.add_subparsers(dest="command")
+    check = subcommands.add_parser("check", help="compare every installation with the table")
+    check.add_argument("--table", default=TABLE, metavar="FILE",
+                       help="the table to check against")
+    return parser.parse_args(arguments)
+
+
+def main(argv):
+    """The command line: 0 a match, 1 a mismatch, 2 a table or usage fault, 3 a failed read."""
+    try:
+        arguments = _parse(argv[1:])
+        if arguments.selftest:
+            if arguments.command is not None:
+                raise installation_tokens.ConfigError("--selftest takes no subcommand")
+            return selftest()
+        if arguments.command != "check":
+            raise installation_tokens.ConfigError("a subcommand is needed: check, or --selftest")
+        table = load_table(arguments.table)
+        findings = examine(table, load_apps(table))
+        lines = verdict_lines(findings)
+        for line in lines:
+            print(line)
+        return 0 if lines[-1] == "match" else 1
+    except (TableError, installation_tokens.ConfigError) as error:
+        print(f"app_installations: {error}", file=sys.stderr)
+        return 2
+    except (ReadError, installation_tokens.MintError) as error:
+        print(f"app_installations: read failed: {error}", file=sys.stderr)
+        return 3
+    except Exception as error:  # noqa: BLE001 - an unexpected fault must not exit 1
+        print(f"app_installations: read failed: {type(error).__name__}", file=sys.stderr)
+        return 3
+
+
+def selftest():
+    """Every fixture case, with no network, no `gh` and no key: 0 when all pass, else 1."""
+    real = {name: globals()[name]
+            for name in ("load_apps", "sign_jwt", "fetch", "gh", "_build_opener")}
+    real_load_config = installation_tokens.load_config
+    temporary = tempfile.TemporaryDirectory(prefix="app-installations-selftest-")
+    directory = temporary.name
+    sentinel = "JWT-SENTINEL-0123"
+    failures = []
+    shown = []
+    gh_arguments = []
+    cases = 0
+    api = installation_tokens.API
+
+    def begin(label):
+        nonlocal cases
+        cases += 1
+        problems = []
+
+        def check(condition, message):
+            if not condition:
+                problems.append(message)
+
+        def finish():
+            if problems:
+                failures.append(f"FAIL {label}: " + "; ".join(problems))
+
+        return check, finish
+
+    def run(arguments, answer_fetch, answer_gh, opener=None):
+        """Run `main` with captured streams; a fault that escapes it gives a status of None."""
+        globals()["fetch"] = answer_fetch
+        globals()["gh"] = answer_gh
+        if opener is not None:
+            globals()["_build_opener"] = opener
+        out, err = io.StringIO(), io.StringIO()
+        status, escaped = None, None
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                status = main(["app_installations", *arguments])
+        except BaseException as error:  # noqa: BLE001 - the case reads what escaped
+            escaped = error
+        finally:
+            for name in ("fetch", "gh", "_build_opener"):
+                globals()[name] = real[name]
+        shown.append(out.getvalue())
+        shown.append(err.getvalue())
+        if escaped is not None:
+            shown.append(f"escaped {type(escaped).__name__}: {escaped}")
+            return None, out.getvalue(), err.getvalue()
+        return status, out.getvalue(), err.getvalue()
+
+    def answer_fetch(answers, urls):
+        def answer(url, jwt):
+            urls.append(url)
+            value = answers[url]
+            if isinstance(value, list):
+                value = value.pop(0)
+            if isinstance(value, BaseException):
+                raise value
+            return value
+
+        return answer
+
+    def answer_gh(answers, arguments):
+        def answer(*args):
+            arguments.append(args)
+            value = answers[args]
+            if isinstance(value, BaseException):
+                raise value
+            return value
+
+        return answer
+
+    def verdict_free(out):
+        return "match" not in out and "mismatch" not in out
+
+    def write_table(label, text):
+        path = os.path.join(directory, label + ".toml")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        return path
+
+    class FakeApp:
+        """An App for the fixture: only the fields `load_apps` and the reads touch."""
+
+        def __init__(self, app_id):
+            self.app_id = app_id
+            self.key_file = "/nonexistent/key"
+
+    fixture_apps = {"agents": FakeApp(1), "reviewer": FakeApp(2)}
+
+    def fake_load_apps(table):
+        return {name: fixture_apps[name] for name in table.apps}
+
+    def missing_app(table):
+        raise installation_tokens.ConfigError("reviewer: the configuration has no "
+                                              "[apps.reviewer] table")
+
+    def fake_sign_jwt(app, now):
+        return sentinel
+
+    APP_PAGE = b'{"html_url": "https://github.com/apps/agents"}'
+    ORG_INSTALLATION = (200, b'{"id": 11, "repository_selection": "selected", "html_url": '
+                        b'"https://github.com/organizations/example-org/settings/'
+                        b'installations/11"}')
+    USER_INSTALLATION = (200, b'{"id": 22, "repository_selection": "selected", "html_url": '
+                         b'"https://github.com/settings/installations/22"}')
+    ORG_COVERED = b'{"id": 11, "account": {"login": "example-org"}}'
+    USER_COVERED = b'{"id": 22, "account": {"login": "canary-user"}}'
+    ORG_LIST = "example-org/a\nexample-org/b\nexample-org/secret\n"
+    USER_LIST = "canary-user/probe\ncanary-user/probe-sibling\ncanary-user/other\n"
+    ORG_REPOS = ("api", "--paginate", "orgs/example-org/repos?type=all&per_page=100",
+                 "--jq", ".[].full_name")
+    USER_LOGIN = ("api", "user", "--jq", ".login")
+    USER_REPOS = ("api", "--paginate", "user/repos?affiliation=owner&per_page=100",
+                  "--jq", ".[].full_name")
+
+    def fetch_answers(organization=ORG_INSTALLATION, account=USER_INSTALLATION, **changes):
+        answers = {
+            api + "/app": (200, APP_PAGE),
+            api + "/orgs/example-org/installation": organization,
+            api + "/users/canary-user/installation": account,
+            api + "/repos/example-org/a/installation": (200, ORG_COVERED),
+            api + "/repos/example-org/b/installation": (200, ORG_COVERED),
+            api + "/repos/example-org/secret/installation": (404, b""),
+            api + "/repos/canary-user/probe/installation": (200, USER_COVERED),
+            api + "/repos/canary-user/probe-sibling/installation": (200, USER_COVERED),
+            api + "/repos/canary-user/other/installation": (404, b""),
+        }
+        for repository, value in changes.items():
+            answers[api + "/repos/" + repository + "/installation"] = value
+        return answers
+
+    def gh_answers(organization=ORG_LIST, account=USER_LIST, login="canary-user\n"):
+        return {ORG_REPOS: organization, USER_LOGIN: login, USER_REPOS: account}
+
+    REPORT = 'report_repository = "nifeos/agent_workflow"\n'
+    APPS = 'apps = ["agents", "reviewer"]\n'
+    ORGANIZATIONS = 'organizations = ["example-org"]\n'
+    EXCLUDED = 'excluded = ["example-org/secret"]\n'
+    CANARY = ('[canary]\naccount = "canary-user"\n'
+              'repositories = ["canary-user/probe", "canary-user/probe-sibling"]\n')
+    clean_table = write_table("clean", REPORT + APPS + ORGANIZATIONS + EXCLUDED + "\n" + CANARY)
+
+    class StubResponse:
+        """A response for the stub opener: a body, or a `read` that raises."""
+
+        def __init__(self, body=b"{}", error=None, status=200):
+            self.body = body
+            self.error = error
+            self.status = status
+
+        def read(self, limit=None):
+            if self.error is not None:
+                raise self.error
+            return self.body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *arguments):
+            return False
+
+    class StubOpener:
+        """An opener whose every `open` raises `error` or returns `response`."""
+
+        def __init__(self, error=None, response=None):
+            self.error = error
+            self.response = response
+
+        def open(self, request, timeout=None):
+            if self.error is not None:
+                raise self.error
+            return self.response
+
+    try:
+        globals()["load_apps"] = fake_load_apps
+        globals()["sign_jwt"] = fake_sign_jwt
+
+        # 1. clean
+        check, finish = begin("clean")
+        urls = []
+        status, out, err = run(["check", "--table", clean_table],
+                               answer_fetch(fetch_answers(), urls),
+                               answer_gh(gh_answers(), gh_arguments))
+        check(status == 0, f"exit {status!r}, not 0")
+        check(out.splitlines()[-1:] == ["match"], f"last line {out.splitlines()[-1:]!r}")
+        check(err == "", f"stderr {err!r}")
+        check(api + "/repos/example-org/a/installation" in urls, "a was not looked up")
+        check(api + "/repos/example-org/secret/installation" in urls, "secret was not looked up")
+        finish()
+
+        # 2. organization missing: for agents, b answers 404.
+        check, finish = begin("organization missing")
+        urls = []
+        status, out, err = run(
+            ["check", "--table", clean_table],
+            answer_fetch(fetch_answers(**{"example-org/b": [(404, b""), (200, ORG_COVERED)]}),
+                         urls),
+            answer_gh(gh_answers(), gh_arguments))
+        check(status == 1, f"exit {status!r}, not 1")
+        check("agents example-org: missing example-org/b" in out, f"stdout {out!r}")
+        check(out.splitlines()[-1:] == ["mismatch: 1 findings"],
+              f"last line {out.splitlines()[-1:]!r}")
+        finish()
+
+        # 3. organization excess: the excluded secret answers 200.
+        check, finish = begin("organization excess")
+        status, out, err = run(
+            ["check", "--table", clean_table],
+            answer_fetch(fetch_answers(**{"example-org/secret": (200, ORG_COVERED)}), []),
+            answer_gh(gh_answers(), gh_arguments))
+        check(status == 1, f"exit {status!r}, not 1")
+        check("excess example-org/secret" in out, f"stdout {out!r}")
+        finish()
+
+        # 4. canary excess
+        check, finish = begin("canary excess")
+        status, out, err = run(
+            ["check", "--table", clean_table],
+            answer_fetch(fetch_answers(**{"canary-user/other": (200, USER_COVERED)}), []),
+            answer_gh(gh_answers(), gh_arguments))
+        check(status == 1, f"exit {status!r}, not 1")
+        check("excess canary-user/other" in out, f"stdout {out!r}")
+        finish()
+
+        # 5. canary missing
+        check, finish = begin("canary missing")
+        status, out, err = run(
+            ["check", "--table", clean_table],
+            answer_fetch(fetch_answers(**{"canary-user/probe-sibling": (404, b"")}), []),
+            answer_gh(gh_answers(), gh_arguments))
+        check(status == 1, f"exit {status!r}, not 1")
+        check("missing canary-user/probe-sibling" in out, f"stdout {out!r}")
+        finish()
+
+        # 6. listing fails: gh for the organization's repositories exits non-zero.
+        check, finish = begin("listing fails")
+        answers = gh_answers()
+        answers[ORG_REPOS] = ReadError("gh: could not read the repository list (exit 1)")
+        status, out, err = run(["check", "--table", clean_table],
+                               answer_fetch(fetch_answers(), []),
+                               answer_gh(answers, gh_arguments))
+        check(status == 3, f"exit {status!r}, not 3")
+        check(verdict_free(out), f"stdout {out!r}")
+        check("could not read the repository list" in err, f"stderr {err!r}")
+        finish()
+
+        # 7. listing empty
+        check, finish = begin("listing empty")
+        status, out, err = run(["check", "--table", clean_table],
+                               answer_fetch(fetch_answers(), []),
+                               answer_gh(gh_answers(organization=""), gh_arguments))
+        check(status == 3, f"exit {status!r}, not 3")
+        check(verdict_free(out), f"stdout {out!r}")
+        check("is empty" in err, f"stderr {err!r}")
+        finish()
+
+        # 8. listing foreign
+        check, finish = begin("listing foreign")
+        status, out, err = run(["check", "--table", clean_table],
+                               answer_fetch(fetch_answers(), []),
+                               answer_gh(gh_answers(organization="other-org/a\n"), gh_arguments))
+        check(status == 3, f"exit {status!r}, not 3")
+        check(verdict_free(out), f"stdout {out!r}")
+        finish()
+
+        # 9. wrong login
+        check, finish = begin("wrong login")
+        status, out, err = run(["check", "--table", clean_table],
+                               answer_fetch(fetch_answers(), []),
+                               answer_gh(gh_answers(login="someone-else\n"), gh_arguments))
+        check(status == 3, f"exit {status!r}, not 3")
+        check("canary-user" in err and "someone-else" in err, f"stderr {err!r}")
+        finish()
+
+        # 10. excluded not listed
+        check, finish = begin("excluded not listed")
+        urls = []
+        status, out, err = run(
+            ["check", "--table", clean_table],
+            answer_fetch(fetch_answers(), urls),
+            answer_gh(gh_answers(organization="example-org/a\nexample-org/b\n"), gh_arguments))
+        check(status == 3, f"exit {status!r}, not 3")
+        check(verdict_free(out), f"stdout {out!r}")
+        check("example-org/secret" in err, f"stderr {err!r}")
+        check(api + "/repos/example-org/secret/installation" not in urls,
+              "secret was looked up")
+        finish()
+
+        # 11. canary not listed
+        check, finish = begin("canary not listed")
+        status, out, err = run(
+            ["check", "--table", clean_table],
+            answer_fetch(fetch_answers(), []),
+            answer_gh(gh_answers(account="canary-user/probe\ncanary-user/other\n"), gh_arguments))
+        check(status == 3, f"exit {status!r}, not 3")
+        check(verdict_free(out), f"stdout {out!r}")
+        check("canary-user/probe-sibling" in err, f"stderr {err!r}")
+        finish()
+
+        # 12. lookup faults, each exit 3 with neither verdict printed.
+        for label, value in (("lookup 403", (403, b"{}")), ("lookup 500", (500, b"{}"))):
+            check, finish = begin(label)
+            status, out, err = run(
+                ["check", "--table", clean_table],
+                answer_fetch(fetch_answers(**{"example-org/a": value}), []),
+                answer_gh(gh_answers(), gh_arguments))
+            check(status == 3, f"exit {status!r}, not 3")
+            check(verdict_free(out), f"stdout {out!r}")
+            finish()
+
+        faults = (
+            ("lookup HTTPException", StubOpener(error=http.client.BadStatusLine("bad")),
+             True),
+            ("lookup IncompleteRead",
+             StubOpener(response=StubResponse(
+                 error=http.client.IncompleteRead(b"", 10))), True),
+            ("lookup OSError", StubOpener(error=ConnectionResetError()), True),
+            ("lookup 3xx",
+             StubOpener(error=urllib.error.HTTPError(api + "/app", 301, "Moved", {}, None)),
+             False),
+        )
+        for label, stub, raises_read_error in faults:
+            check, finish = begin(label)
+            url = api + "/repos/example-org/a/installation"
+            opener = (lambda stub=stub: stub)
+            status, out, err = run(["check", "--table", clean_table], real["fetch"],
+                                   answer_gh(gh_answers(), gh_arguments), opener=opener)
+            check(status == 3, f"exit {status!r}, not 3")
+            check(verdict_free(out), f"stdout {out!r}")
+            check(err.startswith("app_installations: read failed: "), f"stderr {err!r}")
+            if raises_read_error:
+                raised = False
+                globals()["_build_opener"] = opener
+                try:
+                    real["fetch"](url, sentinel)
+                except ReadError:
+                    raised = True
+                except BaseException:  # noqa: BLE001 - the case reads what was raised
+                    raised = False
+                finally:
+                    globals()["_build_opener"] = real["_build_opener"]
+                check(raised, "fetch did not raise ReadError")
+            finish()
+
+        # 13. opener refuses redirects
+        check, finish = begin("opener refuses redirects")
+        recorded = {}
+        real_build_opener = urllib.request.build_opener
+
+        def recording_build_opener(*handlers):
+            recorded["handlers"] = handlers
+            return real_build_opener(*handlers)
+
+        urllib.request.build_opener = recording_build_opener
+        try:
+            opener = real["_build_opener"]()
+        finally:
+            urllib.request.build_opener = real_build_opener
+        redirects = [handler for handler in opener.handlers
+                     if isinstance(handler, urllib.request.HTTPRedirectHandler)]
+        proxies = [handler for handler in recorded.get("handlers", ())
+                   if isinstance(handler, urllib.request.ProxyHandler)]
+        check(bool(redirects), "no HTTPRedirectHandler")
+        check(all(isinstance(handler, _RefuseRedirects) for handler in redirects),
+              "an HTTPRedirectHandler is not a _RefuseRedirects")
+        check(bool(proxies) and proxies[0].proxies == {},
+              "the ProxyHandler does not ignore proxies")
+        refused = False
+        if redirects:
+            try:
+                redirects[0].redirect_request(None, None, 302, "", {}, "https://example.com/")
+            except ReadError:
+                refused = True
+            except BaseException:  # noqa: BLE001 - the case reads what was raised
+                refused = False
+        check(refused, "redirect_request did not raise ReadError")
+        finish()
+
+        # 14. lookup other installation
+        check, finish = begin("lookup other installation")
+        status, out, err = run(
+            ["check", "--table", clean_table],
+            answer_fetch(fetch_answers(
+                **{"example-org/a": (200, b'{"id": 99, "account": {"login": "example-org"}}')}),
+                []),
+            answer_gh(gh_answers(), gh_arguments))
+        check(status == 3, f"exit {status!r}, not 3")
+        check(verdict_free(out), f"stdout {out!r}")
+        finish()
+
+        # 15. lookup other account
+        check, finish = begin("lookup other account")
+        status, out, err = run(
+            ["check", "--table", clean_table],
+            answer_fetch(fetch_answers(
+                **{"example-org/a": (200, b'{"id": 11, "account": {"login": "someone-else"}}')}),
+                []),
+            answer_gh(gh_answers(), gh_arguments))
+        check(status == 3, f"exit {status!r}, not 3")
+        check(verdict_free(out), f"stdout {out!r}")
+        finish()
+
+        # 16. not installed
+        check, finish = begin("not installed")
+        status, out, err = run(
+            ["check", "--table", clean_table],
+            answer_fetch(fetch_answers(organization=(404, b""), **{
+                "example-org/a": (404, b""),
+                "example-org/b": (404, b""),
+                "example-org/secret": (404, b""),
+            }), []),
+            answer_gh(gh_answers(), gh_arguments))
+        check(status == 1, f"exit {status!r}, not 1")
+        check("not installed, installation none" in out, f"stdout {out!r}")
+        check("missing example-org/a" in out and "missing example-org/b" in out,
+              f"stdout {out!r}")
+        finish()
+
+        # 17. selection all
+        check, finish = begin("selection all")
+        all_installation = (200, b'{"id": 11, "repository_selection": "all", "html_url": '
+                            b'"https://github.com/organizations/example-org/settings/'
+                            b'installations/11"}')
+        status, out, err = run(
+            ["check", "--table", clean_table],
+            answer_fetch(fetch_answers(organization=all_installation, **{
+                "example-org/secret": (200, ORG_COVERED),
+            }), []),
+            answer_gh(gh_answers(), gh_arguments))
+        check(status == 1, f"exit {status!r}, not 1")
+        check("excess example-org/secret" in out, f"stdout {out!r}")
+        check("(all, installation 11)" in out, f"stdout {out!r}")
+        finish()
+
+        # 18. unexpected exception
+        check, finish = begin("unexpected exception")
+
+        def key_error(url, jwt):
+            raise KeyError(url)
+
+        status, out, err = run(["check", "--table", clean_table], key_error,
+                               answer_gh(gh_answers(), gh_arguments))
+        check(status == 3, f"exit {status!r}, not 3")
+        check(err.splitlines() == ["app_installations: read failed: KeyError"],
+              f"stderr {err!r}")
+        check("Traceback" not in err, f"stderr {err!r}")
+        finish()
+
+        # 19. table faults, each exit 2 naming the table and the key.
+        variants = (
+            ("table unknown key", REPORT + APPS + ORGANIZATIONS + EXCLUDED + 'extra = "x"\n'
+             + "\n" + CANARY, "extra"),
+            ("table missing key", REPORT + APPS + ORGANIZATIONS + "\n" + CANARY, "excluded"),
+            ("table string for array",
+             REPORT + APPS + 'organizations = "example-org"\n' + EXCLUDED + "\n" + CANARY,
+             "organizations"),
+            ("table duplicate", REPORT + APPS + ORGANIZATIONS + EXCLUDED + "\n"
+             + '[canary]\naccount = "canary-user"\n'
+             + 'repositories = ["canary-user/probe", "canary-user/probe"]\n',
+             "canary.repositories"),
+            ("table unknown app",
+             REPORT + 'apps = ["agents", "reviewer", "somebot"]\n' + ORGANIZATIONS + EXCLUDED
+             + "\n" + CANARY, "apps"),
+            ("table exclusion outside",
+             REPORT + APPS + ORGANIZATIONS + 'excluded = ["other-org/secret"]\n' + "\n" + CANARY,
+             "excluded"),
+            ("table canary is an organization",
+             REPORT + APPS + ORGANIZATIONS + EXCLUDED + "\n"
+             + '[canary]\naccount = "example-org"\n'
+             + 'repositories = ["example-org/probe"]\n', "canary.account"),
+            ("table canary foreign repository",
+             REPORT + APPS + ORGANIZATIONS + EXCLUDED + "\n"
+             + '[canary]\naccount = "canary-user"\n'
+             + 'repositories = ["other-user/probe"]\n', "canary.repositories"),
+        )
+        for label, text, key in variants:
+            check, finish = begin(label)
+            path = write_table(label.replace(" ", "-"), text)
+            status, out, err = run(["check", "--table", path],
+                                   answer_fetch(fetch_answers(), []),
+                                   answer_gh(gh_answers(), gh_arguments))
+            check(status == 2, f"exit {status!r}, not 2")
+            check(err.startswith("app_installations: "), f"stderr {err!r}")
+            check(path in err, f"stderr does not name the table: {err!r}")
+            check(key in err, f"stderr does not name {key}: {err!r}")
+            finish()
+
+        # 20. config lacks app
+        check, finish = begin("config lacks app")
+        globals()["load_apps"] = missing_app
+        status, out, err = run(["check", "--table", clean_table],
+                               answer_fetch(fetch_answers(), []),
+                               answer_gh(gh_answers(), gh_arguments))
+        globals()["load_apps"] = fake_load_apps
+        check(status == 2, f"exit {status!r}, not 2")
+        check("reviewer" in err, f"stderr {err!r}")
+        finish()
+
+        # 21. config shared app id, with the real load_apps.
+        check, finish = begin("config shared app id")
+        shared = write_table("shared", (
+            '[apps.agents]\napp_id = 1\nkey_file = "/nonexistent/agents.pem"\n'
+            '[apps.reviewer]\napp_id = 1\nkey_file = "/nonexistent/reviewer.pem"\n'))
+        shared_config = real_load_config(shared)
+        installation_tokens.load_config = lambda *args, **kwargs: shared_config
+        globals()["load_apps"] = real["load_apps"]
+        status, out, err = run(["check", "--table", clean_table],
+                               answer_fetch(fetch_answers(), []),
+                               answer_gh(gh_answers(), gh_arguments))
+        globals()["load_apps"] = fake_load_apps
+        installation_tokens.load_config = real_load_config
+        check(status == 2, f"exit {status!r}, not 2")
+        check("agents" in err and "reviewer" in err, f"stderr {err!r}")
+        finish()
+
+        # 22. no secret printed
+        check, finish = begin("no secret printed")
+        leaking = [text for text in shown if sentinel in text]
+        check(not leaking, f"{len(leaking)} runs printed the JWT")
+        leaked = [arguments for arguments in gh_arguments
+                  if any(sentinel in str(argument) for argument in arguments)]
+        check(not leaked, f"{len(leaked)} gh calls carried the JWT")
+        finish()
+
+        if failures:
+            for line in failures:
+                print(line, file=sys.stderr)
+            print("app_installations selftest: FAILED", file=sys.stderr)
+            return 1
+        print(f"app_installations selftest: {cases} cases pass")
+        return 0
+    finally:
+        globals().update(real)
+        installation_tokens.load_config = real_load_config
+        temporary.cleanup()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

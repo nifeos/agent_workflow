@@ -1,0 +1,15 @@
+# The App installations check's table (part of #212): the Apps to check, the organizations whose
+# repositories they must cover, the repositories they must not cover, and the canary account and
+# its repositories. `script/app_installations` reads it and never changes it; the architect
+# changes it in a pull request.
+report_repository = "nifeos/agent_workflow"
+apps = ["agents", "reviewer"]
+organizations = ["nifeos", "partsfoundry"]
+excluded = ["nifeos/lab", "nifeos/operations", "partsfoundry/org-policy"]
+
+[canary]
+account = "calef"
+repositories = [
+  "calef/agent-workflow-permission-canary",
+  "calef/agent-workflow-permission-canary-sibling",
+]
