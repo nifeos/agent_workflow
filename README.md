@@ -353,8 +353,10 @@ the names passed. It is layer 2 of #158, tracked in #242, and the network allowl
 Everything a sandbox writes is tainted: a process outside a sandbox never runs git, opencode, an
 editor or anything else that reads repository configuration or hooks in a session directory,
 because it may read what the sandbox wrote. Session directories therefore live under one root of
-their own, `$XDG_STATE_HOME/agent_workflow-sandbox/`, never inside a checkout a person or launcher
-uses. `--read-only` accepts only paths inside the home directory, since everything outside it is
+their own, the passwd home's `.local/state/agent_workflow-sandbox/`, never inside a checkout a
+person or launcher uses. No environment variable moves the home directory the boundary is
+measured against, the session root or bubblewrap; one can only add private paths.
+`--read-only` accepts only paths inside the home directory, since everything outside it is
 where the host's sockets and processes live, and a bound socket crosses every namespace.
 
 Check it on your machine with `script/sandbox probe`, adding `--private <path>` for each private
@@ -363,7 +365,7 @@ and each `--private` path was both present on the host and refused inside. The `
 reads `observed` `allowed` because the write lands only in the empty tmpfs, and its `verdict`
 `ok` because it is judged on the host, where no file appeared.
 
-Measured on 2026-12-20 (UTC) from nifeos/agent_workflow@`0203c152e474` on a Linux host.
+Measured on 2026-12-20 (UTC) from nifeos/agent_workflow@`13b85329458d` on a Linux host.
 
 | attempt | expected | observed | verdict |
 |---|---|---|---|
