@@ -37,14 +37,12 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
-`script/role_commands --selftest`,
 `script/installation_token --selftest`, `script/app_installations --selftest`,
 `script/sandbox --selftest`, `script/ownership_table --selftest`,
 `script/visible_text --selftest`, `script/owners --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
-`script/lint` runs `script/owners check` and `script/role_commands check` too, so an action script
-with no registered owner, a duplicate action, a missing owner definition or an invalid role
-command table is a red run.
+`script/lint` runs `script/owners check` too, so an action script with no registered owner, a
+duplicate action or a missing owner definition is a red run.
 CI also runs `script/opencode_junior --selftest`, `script/trial_log --selftest` and
 `script/owner_state --selftest` on macOS, where a detached junior's double fork, `setsid` and lock
 must behave as on Linux, `fcntl.flock` must behave as it does there, and so must the `ps` output
