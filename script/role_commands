@@ -581,6 +581,14 @@ def in_scratch(path, anchor):
     return os.path.realpath(path).startswith(anchor + "/")
 
 
+def in_area(path, area):
+    """Whether `path`, symlinks followed, is the area `area` or inside it."""
+    if path is None:
+        return False
+    resolved = os.path.realpath(path)
+    return resolved == area or resolved.startswith(area + "/")
+
+
 def resolve(word, cwd):
     """The path `word` names from `cwd`, or None when it cannot be known."""
     if any(character in word for character in "$~*?[\u2026"):
@@ -1035,7 +1043,7 @@ def judge_words(words, nested, entry, cwd, anchor, notes):
     if normalized is None:
         return None
     program, args = normalized
-    if program in ("git", "gh") and in_scratch(cwd, notes):
+    if program in ("git", "gh") and in_area(cwd, notes):
         return "git and gh do not run in the notes area"
     shown = " ".join([program] + args)
     if len(shown) > 120:
@@ -1237,6 +1245,7 @@ def judge_cli(arguments):
 W = "/home/u/work"
 S = "/home/u/.cache/agent_workflow/pr-review/o-r-1"
 N = "/home/u/.cache/agent_workflow/pr-review-notes/o-r-1"
+NOTES_ROOT = "/home/u/.cache/agent_workflow/pr-review-notes"
 
 LEXER_CASES = [
     ("a log", "git log --oneline -1", [["git", "log", "--oneline", "-1"]]),
@@ -1415,6 +1424,7 @@ def test_matcher_cases(root):
          f"cd {N} && cp a b && mv b c && touch d && mkdir -p e", None),
         ("a redirection in the notes area", f"echo x > {N}/review.md", None),
         ("a cp in the notes area", f"cd {N} && cp a b", None),
+        ("a cp at the notes root", f"cd {NOTES_ROOT} && cp a b", None),
         ("a git status in the run area", f"cd {S}/r && git status", None),
         ("a clone with a branch", f"git clone -b main https://github.com/o/r {S}/r", None),
         ("a clone with a depth", f"git clone --depth 1 https://github.com/o/r {S}/r", None),
@@ -1560,6 +1570,8 @@ def test_matcher_cases(root):
         ("a git diff under the notes area", f"cd {N}/x && git diff", None),
         ("a git log in the notes area", f"cd {N} && git log", None),
         ("a gh command in the notes area", f"cd {N} && gh pr view 1", None),
+        ("a git status at the notes root", f"cd {NOTES_ROOT} && git status", None),
+        ("a gh command at the notes root", f"cd {NOTES_ROOT} && gh pr view 1", None),
         ("a cp into the run area", f"cd {S} && cp a b", None),
         ("a hash in an endpoint", "gh api 'repos/o/r/issues/1#/comments' -f body=x", None),
         ("a token before cat",
