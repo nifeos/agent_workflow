@@ -1,9 +1,10 @@
 ---
 name: shepherd
 description: >-
-  Carries every open pull request in nifeos and partsfoundry to merge: a watcher (script/pr_wait) or
-  the hourly sweep wakes it with one event, and it routes the stall to what clears it and keeps the
-  ownership table's host-local state. It never edits code and never polls.
+  Carries every open pull request in nifeos and partsfoundry to merge: a watcher (script/pr_wait)
+  wakes it with one event, or the session running the orchestrator starts it for the hourly sweep,
+  and it routes the stall to what clears it and keeps the ownership table's host-local state. It
+  never edits code and never polls.
 model: sonnet
 tools: Bash, Read, Write, Agent, SendMessage, ToolSearch
 skills:

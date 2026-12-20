@@ -428,6 +428,35 @@ owner line, running checks and the merge queue, over a far shorter idle time.
 
 ## The hourly sweep
 
+The session that runs the orchestrator starts the sweeps, from its own session, for as long as it
+runs; no timer, service or scheduled job starts them. Each sweep is one shepherd session, started
+from a checkout of nifeos/agent_workflow with `script/opencode_junior start <checkout> <brief>
+--agent shepherd --parent <uuid|none>`, whose brief says `sweep the board`. Anything else the
+orchestrator has for the shepherd (an arm, a route, a `watch`) goes into that brief, so every
+shepherd session the orchestrator starts is a sweep.
+
+A sweep is due one hour after the previous sweep began. The orchestrator checks at that time, or,
+when it is not acting then, the next time it acts. When the previous sweep has ended, it starts the
+next sweep. When the previous sweep is still running, that slot is skipped, no second sweep starts,
+and the next check falls one hour later. Two records the orchestrator's host already keeps answer
+both questions, and the cadence keeps no state of its own:
+
+- The previous sweep began at the `start` of the newest opencode `shepherd` launch row in the
+  host's agent ledger (README, "Agent IDs"; the path is in `script/agent_id`'s docstring). The
+  ledger appends rows in launch order, so it is the last such row, and its `handle` is the sweep's
+  session:
+
+  ```
+  grep '"agent_type":"shepherd"' <ledger path> | grep '"harness":"opencode"' | tail -1
+  ```
+
+- That sweep is still running while `script/opencode_junior status` prints a `row <session>` line
+  for its session whose `pid=` is alive (`ps -p <pid>` exits 0). The launcher holds that row for the
+  whole run and releases it when the run ends, so no row, or a row whose pid is gone, means the
+  sweep has ended.
+
+Each sweep runs these steps:
+
 1. List every open pull request: `gh search prs --owner nifeos --owner partsfoundry --state open
    --limit 200`.
 2. Run `script/stale_lanes` from a checkout of nifeos/agent_workflow. Each pull request it lists
