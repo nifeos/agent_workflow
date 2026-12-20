@@ -65,8 +65,8 @@ text. The registry `script/owners.json` is the list of what you own.
    recorded is skipped. Exit 0 is a match. Exit 1 is a mismatch: the issue labeled
    `needs-architect` that the run names says what the architect changes, and the ledger names
    that issue. On exit 2 or 3, Health says only that the installation check could not run, with
-   the exit status; never quote its output, which can name paths on your machine. Never change an
-   installation: the architect changes them in a browser.
+   the exit status; never quote its output, which can name private repositories and paths on your
+   machine. Never change an installation: the architect changes them in a browser.
 6. Check the configured hold labels (`labels.holds`). A held item is not delegated.
 7. Top up before you report. When a lane ends, launch the next work first and write the report
    after it, as the maintainer skill's top-up rule says.
