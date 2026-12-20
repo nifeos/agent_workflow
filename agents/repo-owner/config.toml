@@ -37,8 +37,7 @@ wip_limit = 4
 [triage]
 # At most this many untriaged issues one owner run acts on, oldest first.
 budget = 10
-# An untriaged issue older than this many hours is stale. The stale trigger
-# that #257 adds reads it; no command reads it yet.
+# An untriaged issue older than this many hours is stale; `triage.py stale` reports it.
 age_hours = 24
 
 [governance]

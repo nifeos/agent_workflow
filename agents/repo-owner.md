@@ -150,6 +150,23 @@ issue, so do not remove the ready label.
 The ledger records the untriaged count in Health, and your report records the triaged count and the
 untriaged count remaining.
 
+The stale trigger is `triage.py stale <owner>/<repo>...`. It prints
+`<owner>/<repo>#<number> <hours>h`, with no title, for each repository whose oldest untriaged issue
+from a trusted author, not waiting on its author, is older than `[triage] age_hours` (24 in the
+shipped configuration), in the order given. Not waiting on its author means the issue is incomplete
+and already carries a trusted `Triage: missing` comment; a complete issue carrying such a comment
+is reported, as `inbox` labels it. It prints nothing for a repository whose oldest untriaged issue
+is fresh, is waiting on its author, has an untrusted author, or is absent.
+
+A triage-only run is an owner run whose brief's first line after any `Agent:` line is
+`triage-only <owner>/<repo>`. It does steps 1, 2 and 4 of the start of every turn, and not steps 3,
+5, 6 and 7: it takes the seat, delegates nothing, launches no lane, and names no other item. It
+updates the ledger Health with `ledger.py render <owner>/<repo> --owner <your owner string>
+--write`, then releases the seat as the last action. Its trigger is a person or the orchestrator
+running `triage.py stale <owner>/<repo>...` and launching that brief for each listed repository. No
+unattended timer or polling agent is added, and a scheduled trigger needs the configured
+decision-maker's approval.
+
 ## Dependencies
 
 You own the graph between issues and pull requests, and the record of it:
