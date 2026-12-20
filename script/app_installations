@@ -24,27 +24,30 @@ Every repository counts, archived or not, public or private. A read that fails i
 never a match, and so is an excluded or canary repository that the listing does not hold, because
 the login may not see it. A lookup is made only for a repository a listing holds.
 
-THE READS. For each App, `gh api --paginate orgs/<login>/repos?type=all&per_page=100` lists each
-organization's repositories, and `gh api --paginate user/repos?affiliation=owner&per_page=100`
-lists the canary account's, after `gh api user --jq .login` shows that the `gh` login is that
-account. `GET /app` gives the App's page. `GET /orgs/<login>/installation` and
-`GET /users/<login>/installation` give the owner's installation, or 404 when there is none.
-`GET /repos/<owner>/<name>/installation` gives the App's installation on one repository, or 404
-when it does not cover it. Each request carries a fresh JWT signed for the App; no installation
-token is minted, no key is printed, and the check never changes an installation. Every request
-and listing runs before anything is printed.
+THE READS. For each App, `gh api --include user` shows that the `gh` login's token holds the
+`repo` scope, which reads private repositories. `gh api --paginate
+orgs/<login>/repos?type=all&per_page=100` lists each organization's repositories, and `gh api
+--paginate user/repos?affiliation=owner&per_page=100` lists the canary account's, after `gh api
+user --jq .login` shows that the `gh` login is that account. `GET /app` gives the App's page.
+`GET /orgs/<login>/installation` and `GET /users/<login>/installation` give the owner's
+installation, or 404 when there is none. `GET /repos/<owner>/<name>/installation` gives the App's
+installation on one repository, or 404 when it does not cover it. Each request carries a fresh JWT
+signed for the App; no installation token is minted, no key is printed, and the check never
+changes an installation. Every request and listing runs before anything is printed.
 
 EXIT STATUS. 0 when every App matches the table; 1 on a mismatch, which prints the findings; 2 on
-a table, configuration or usage fault; 3 on a failed read, which prints no verdict. An error is
-one line on stderr, `app_installations: <message>` or `app_installations: read failed: <message>`,
-and an unexpected fault exits 3 too and never 1.
+a table, configuration or usage fault, the help included; 3 on a failed read, which prints no
+verdict. An error is one line on stderr, `app_installations: <message>` or `app_installations:
+read failed: <message>`, and an unexpected fault exits 3 too and never 1.
 
-BUGS. The listing needs the maintainer's login, which sees private repositories (#232). The
-canary account's repositories are listed with `user/repos`, so the `gh` login must be that
-account. A repository created between the listing and the lookups is seen on the next run. A
-deleted or renamed excluded repository fails every run until a pull request fixes the table. A
-ConfigError message can name the configuration's path or the key file's path; it is printed on
-stderr for the person at the terminal, and it never belongs in public text.
+BUGS. The listing needs the maintainer's login, which sees private repositories (#232). A token
+that holds `repo` but whose login cannot see some private repository in an organization still
+yields an incomplete listing (#232). The canary account's repositories are listed with
+`user/repos`, so the `gh` login must be that account. A repository created between the listing and
+the lookups is seen on the next run. A deleted or renamed excluded repository fails every run
+until a pull request fixes the table. A ConfigError message can name the configuration's path or
+the key file's path; it is printed on stderr for the person at the terminal, and it never belongs
+in public text.
 
 The names are provisional (nifeos/record:design/naming.md).
 """
@@ -359,6 +362,22 @@ def _checked_listing(login, output):
     return lines
 
 
+def require_private_listing():
+    """Refuse a token that cannot list every private repository: it needs the `repo` scope."""
+    output = gh("api", "--include", "user")
+    scopes = None
+    for line in output.splitlines():
+        if not line:
+            break
+        name, separator, value = line.partition(":")
+        if separator and name.strip().lower() == "x-oauth-scopes":
+            scopes = [scope.strip() for scope in value.split(",")]
+            break
+    if scopes is None or "repo" not in scopes:
+        raise ReadError("the gh login's token does not hold the repo scope, so it cannot list "
+                        "every private repository")
+
+
 def list_organization(login):
     """Every repository in an organization, archived ones included."""
     return _checked_listing(login, gh("api", "--paginate",
@@ -404,6 +423,7 @@ def covered(app_name, app, owner, repository):
 
 def examine(table, apps):
     """Every finding, after every listing and lookup; a failed read is a `ReadError`."""
+    require_private_listing()
     owners = [(login, "organization") for login in table.organizations]
     owners.append((table.canary_account, "account"))
     excluded = {repository.lower() for repository in table.excluded}
@@ -474,10 +494,13 @@ def verdict_lines(findings):
 
 
 class _Parser(argparse.ArgumentParser):
-    """The argument parser: a usage fault is a `ConfigError`, so it exits 2 with one line."""
+    """The argument parser: a usage fault, the help included, exits 2 with one line."""
 
     def error(self, message):
         raise installation_tokens.ConfigError(message)
+
+    def exit(self, status=0, message=None):
+        raise installation_tokens.ConfigError(message.strip() if message else "help requested")
 
 
 def _parse(arguments):
@@ -637,6 +660,8 @@ def selftest():
     USER_LOGIN = ("api", "user", "--jq", ".login")
     USER_REPOS = ("api", "--paginate", "user/repos?affiliation=owner&per_page=100",
                   "--jq", ".[].full_name")
+    INCLUDE_USER = ("api", "--include", "user")
+    SCOPES = "HTTP/2.0 200 OK\r\nX-OAuth-Scopes: gist, repo, read:org\r\n\r\n"
 
     def fetch_answers(organization=ORG_INSTALLATION, account=USER_INSTALLATION, **changes):
         answers = {
@@ -654,8 +679,10 @@ def selftest():
             answers[api + "/repos/" + repository + "/installation"] = value
         return answers
 
-    def gh_answers(organization=ORG_LIST, account=USER_LIST, login="canary-user\n"):
-        return {ORG_REPOS: organization, USER_LOGIN: login, USER_REPOS: account}
+    def gh_answers(organization=ORG_LIST, account=USER_LIST, login="canary-user\n",
+                   scopes=SCOPES):
+        return {ORG_REPOS: organization, USER_LOGIN: login, USER_REPOS: account,
+                INCLUDE_USER: scopes}
 
     REPORT = 'report_repository = "nifeos/agent_workflow"\n'
     APPS = 'apps = ["agents", "reviewer"]\n'
@@ -835,16 +862,16 @@ def selftest():
 
         faults = (
             ("lookup HTTPException", StubOpener(error=http.client.BadStatusLine("bad")),
-             True),
+             True, ""),
             ("lookup IncompleteRead",
              StubOpener(response=StubResponse(
-                 error=http.client.IncompleteRead(b"", 10))), True),
-            ("lookup OSError", StubOpener(error=ConnectionResetError()), True),
+                 error=http.client.IncompleteRead(b"", 10))), True, ""),
+            ("lookup OSError", StubOpener(error=ConnectionResetError()), True, ""),
             ("lookup 3xx",
              StubOpener(error=urllib.error.HTTPError(api + "/app", 301, "Moved", {}, None)),
-             False),
+             False, "with a redirect, which is refused"),
         )
-        for label, stub, raises_read_error in faults:
+        for label, stub, raises_read_error, text in faults:
             check, finish = begin(label)
             url = api + "/repos/example-org/a/installation"
             opener = (lambda stub=stub: stub)
@@ -853,6 +880,7 @@ def selftest():
             check(status == 3, f"exit {status!r}, not 3")
             check(verdict_free(out), f"stdout {out!r}")
             check(err.startswith("app_installations: read failed: "), f"stderr {err!r}")
+            check(not text or text in err, f"stderr {err!r}")
             if raises_read_error:
                 raised = False
                 globals()["_build_opener"] = opener
@@ -1045,6 +1073,91 @@ def selftest():
         leaked = [arguments for arguments in gh_arguments
                   if any(sentinel in str(argument) for argument in arguments)]
         check(not leaked, f"{len(leaked)} gh calls carried the JWT")
+        finish()
+
+        # 23. gh exit status: the real gh, with subprocess.run swapped for the listing.
+        check, finish = begin("gh exit status")
+        real_run = subprocess.run
+
+        def failing_run(command, **arguments):
+            if "orgs/example-org/repos?type=all&per_page=100" in command:
+                return subprocess.CompletedProcess(
+                    command, 1, stdout="example-org/a\nexample-org/b\nexample-org/secret\n",
+                    stderr="HTTP 502\n")
+            if "--include" in command:
+                return subprocess.CompletedProcess(command, 0, stdout=SCOPES, stderr="")
+            raise AssertionError(f"unexpected gh call {command!r}")
+
+        subprocess.run = failing_run
+        try:
+            status, out, err = run(["check", "--table", clean_table],
+                                   answer_fetch(fetch_answers(), []), real["gh"])
+        finally:
+            subprocess.run = real_run
+        check(status == 3, f"exit {status!r}, not 3")
+        check(verdict_free(out), f"stdout {out!r}")
+        check("HTTP 502" in err, f"stderr {err!r}")
+        finish()
+
+        # 24. listing duplicate
+        check, finish = begin("listing duplicate")
+        status, out, err = run(
+            ["check", "--table", clean_table],
+            answer_fetch(fetch_answers(), []),
+            answer_gh(gh_answers(organization="example-org/a\nexample-org/a\n"
+                                 "example-org/b\nexample-org/secret\n"), gh_arguments))
+        check(status == 3, f"exit {status!r}, not 3")
+        check(verdict_free(out), f"stdout {out!r}")
+        finish()
+
+        # 25. table shipped name
+        check, finish = begin("table shipped name")
+        shipped = write_table("shipped", REPORT + 'extra = "x"\n')
+        saved_table = TABLE
+        globals()["TABLE"] = shipped
+        try:
+            status, out, err = run(["check"], answer_fetch(fetch_answers(), []),
+                                   answer_gh(gh_answers(), gh_arguments))
+        finally:
+            globals()["TABLE"] = saved_table
+        check(status == 2, f"exit {status!r}, not 2")
+        check(err.startswith("app_installations: script/app_installations.toml: "),
+              f"stderr {err!r}")
+        check(directory not in err, f"stderr names the temporary directory: {err!r}")
+        finish()
+
+        # 27. help exits 2
+        check, finish = begin("help exits 2")
+        status, out, err = run(["--help"], answer_fetch(fetch_answers(), []),
+                               answer_gh(gh_answers(), gh_arguments))
+        check(status == 2, f"--help exit {status!r}, not 2")
+        status, out, err = run(["check", "--help"], answer_fetch(fetch_answers(), []),
+                               answer_gh(gh_answers(), gh_arguments))
+        check(status == 2, f"check --help exit {status!r}, not 2")
+        finish()
+
+        # 28. scope lacks repo
+        check, finish = begin("scope lacks repo")
+        asked = []
+        status, out, err = run(
+            ["check", "--table", clean_table],
+            answer_fetch(fetch_answers(), []),
+            answer_gh(gh_answers(scopes="HTTP/2.0 200 OK\r\n"
+                                 "X-OAuth-Scopes: read:org, gist\r\n\r\n"), asked))
+        check(status == 3, f"exit {status!r}, not 3")
+        check(verdict_free(out), f"stdout {out!r}")
+        check(ORG_REPOS not in asked, "a listing was asked for")
+        check("repo scope" in err, f"stderr {err!r}")
+        finish()
+
+        # 29. no scope header
+        check, finish = begin("no scope header")
+        status, out, err = run(
+            ["check", "--table", clean_table],
+            answer_fetch(fetch_answers(), []),
+            answer_gh(gh_answers(scopes="HTTP/2.0 200 OK\r\n\r\n{}"), gh_arguments))
+        check(status == 3, f"exit {status!r}, not 3")
+        check(verdict_free(out), f"stdout {out!r}")
         finish()
 
         if failures:
