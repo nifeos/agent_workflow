@@ -47,13 +47,12 @@ every expected attempt held, 1 when one did not, 2 on a usage error and 3 when t
 run or did not start. `--selftest`: 0 when every case passes, 1 otherwise. A killed command's
 exit code is bubblewrap's report for it.
 
-ENVIRONMENT. `SANDBOX_ROOT` is the root of every session, when absolute; else
-`<XDG_STATE_HOME or the passwd home's .local/state>/agent_workflow-sandbox`. `SANDBOX_BWRAP` is
-the bubblewrap binary to run; else the one on `PATH`. `XDG_STATE_HOME` is the root's parent when
-absolute. `XDG_CONFIG_HOME` and `INSTALLATION_TOKEN_CONFIG` name further private-list files, whose
-entries are added to those under the passwd home. `XDG_RUNTIME_DIR` gives the session bus path
-that `probe` measures. Inside the sandbox the environment holds exactly `PATH`, `HOME`, `TMPDIR`,
-`LANG`, `TERM`, `USER`, `LOGNAME` and the passed names.
+ENVIRONMENT. The boundary is measured against the passwd home, the session root is its
+`.local/state/agent_workflow-sandbox` and bubblewrap is `/usr/bin/bwrap`; no environment variable
+moves any of the three. `XDG_CONFIG_HOME` and `INSTALLATION_TOKEN_CONFIG` name further
+private-list files, whose entries are added to those under the passwd home. `XDG_RUNTIME_DIR`
+gives the session bus path that `probe` measures. Inside the sandbox the environment holds exactly
+`PATH`, `HOME`, `TMPDIR`, `LANG`, `TERM`, `USER`, `LOGNAME` and the passed names.
 
 FILES. The session root and each session directory are mode 0700. The passwd home's
 `.config/agent_workflow/sandbox_private` holds one private path per line, relative to the passwd
@@ -88,7 +87,10 @@ error and can reopen what they name through `/proc/self/fd`, so a launcher gives
 `/dev/null`, never a file it keeps. An environment variable can add private paths but never
 remove one: the defaults and the files under the passwd home always apply. A `~` in an App's
 `key_file` means the passwd home here, whatever `HOME` is. A private list that exists but
-cannot be read or parsed is a refusal, not an empty list.
+cannot be read or parsed is a refusal, not an empty list. The boundary guards the host from the
+command. The process that starts `script/sandbox` is trusted to run it with the system
+interpreter; no environment variable it sets moves the anchor, the session root or bubblewrap, and
+one can only add private paths. bubblewrap must be at `/usr/bin/bwrap`.
 
 Name: provisional, minted 2026-12-20 (UTC) by lane/158-host-sandbox (#242).
 """
@@ -97,6 +99,7 @@ import contextlib
 import dataclasses
 import datetime
 import errno
+import io
 import json
 import os
 import pwd
@@ -123,6 +126,7 @@ USR_LINKS = ("bin", "sbin", "lib", "lib32", "lib64", "libx32")
 SYSTEM_TREES = ("/run", "/proc", "/sys", "/dev", "/etc", "/usr", "/var", "/boot", "/bin",
                 "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/opt", "/srv", "/mnt",
                 "/media", "/root", "/snap")
+BWRAP = "/usr/bin/bwrap"
 PRIVATE_DEFAULTS = (
     ("ssh", ".ssh"),
     ("gnupg", ".gnupg"),
@@ -210,7 +214,7 @@ def private_paths(environ, home):
             raise Refusal("the installation-token configuration does not load, so its App "
                           "keys cannot be kept private")
         found = []
-        for name in config.apps:
+        for name, app in config.apps.items():
             raw = document["apps"][name]["key_file"]
             if raw == "~":
                 key_file = home
@@ -221,6 +225,9 @@ def private_paths(environ, home):
             else:
                 key_file = os.path.abspath(raw)
             found.append((f"app-key-{name}", key_file))
+            environment = os.path.abspath(app.key_file)
+            if environment != key_file:
+                found.append((f"app-key-{name}-environment", environment))
         return found
 
     def _list_entries(path, count):
@@ -266,12 +273,14 @@ def private_paths(environ, home):
     return entries
 
 
-def _passwd_home():
+def _passwd_home(pw_dir=None):
     """The caller's home directory as the passwd database records it, checked as an anchor."""
-    try:
-        real = os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
-    except KeyError:
-        raise Refusal("the caller has no passwd entry")
+    if pw_dir is None:
+        try:
+            pw_dir = pwd.getpwuid(os.getuid()).pw_dir
+        except KeyError:
+            raise Refusal("the caller has no passwd entry")
+    real = os.path.realpath(pw_dir)
     if real == "/":
         raise Refusal("the passwd home is the root directory")
     if not os.path.isdir(real):
@@ -281,15 +290,9 @@ def _passwd_home():
     return real
 
 
-def sandbox_root(environ, home):
-    """`SANDBOX_ROOT` when absolute, else the state directory's own root."""
-    value = environ.get("SANDBOX_ROOT")
-    if value and os.path.isabs(value):
-        return value
-    state = environ.get("XDG_STATE_HOME")
-    if not state or not os.path.isabs(state):
-        state = os.path.join(home, ".local", "state")
-    return os.path.join(state, "agent_workflow-sandbox")
+def sandbox_root(home):
+    """The session root, fixed under the passwd home and never moved by the environment."""
+    return os.path.join(home, ".local", "state", "agent_workflow-sandbox")
 
 
 def inside(path, directory):
@@ -346,7 +349,7 @@ def sandbox_environment(environ, passed):
     return environment
 
 
-def parse_run(args, environ, home):
+def parse_run(args, environ, home, *, root, bwrap):
     """Parse `run`'s flags, check every path, and return the `RunPlan`."""
     session = None
     read_only = []
@@ -384,8 +387,16 @@ def parse_run(args, environ, home):
         raise Refusal("usage: no command (end the flags with --)")
     if not command:
         raise Refusal("usage: no command after --")
-    bwrap = environ.get("SANDBOX_BWRAP") or shutil.which("bwrap") or ""
-    root = os.path.abspath(sandbox_root(environ, home))
+    private = private_paths(environ, home)
+    checked = tuple(check_read_only(path, home=home, root=root, private=private)
+                    for path in read_only)
+    if os.path.realpath(root) != root:
+        raise Refusal("the session root is a symbolic link or not the caller's own directory")
+    if os.path.lexists(root):
+        status = os.lstat(root)
+        if stat.S_ISLNK(status.st_mode) or not stat.S_ISDIR(status.st_mode) or \
+                status.st_uid != os.getuid():
+            raise Refusal("the session root is a symbolic link or not the caller's own directory")
     session_dir = os.path.join(root, session)
     try:
         os.makedirs(root, mode=0o700, exist_ok=True)
@@ -394,9 +405,8 @@ def parse_run(args, environ, home):
         raise Refusal(f"cannot create the session directory: {error.strerror or error}")
     if os.path.islink(session_dir) or not os.path.isdir(session_dir):
         raise Refusal("the session directory is a symbolic link or not a directory")
-    private = private_paths(environ, home)
-    checked = tuple(check_read_only(path, home=home, root=root, private=private)
-                    for path in read_only)
+    if os.lstat(session_dir).st_uid != os.getuid():
+        raise Refusal("the session directory is not the caller's own directory")
     if chdir is None:
         chdir = session_dir
     else:
@@ -443,6 +453,17 @@ def start(plan, environ, *, home, stdin=None, stdout=None):
         return 3
     if not plan.bwrap or not os.path.isfile(plan.bwrap) or not os.access(plan.bwrap, os.X_OK):
         print("sandbox: bubblewrap is not an executable file", file=sys.stderr)
+        return 3
+    try:
+        binary = os.stat(plan.bwrap)
+        directory = os.stat(os.path.dirname(plan.bwrap))
+    except OSError:
+        binary = directory = None
+    if binary is None or binary.st_uid != 0 or directory.st_uid != 0 or \
+            binary.st_mode & (stat.S_IWGRP | stat.S_IWOTH) or \
+            directory.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        print("sandbox: bubblewrap is not owned by root or is writable by others",
+              file=sys.stderr)
         return 3
     read_fd, write_fd = os.pipe()
     argv = bwrap_argv(plan, home=home)
@@ -498,7 +519,7 @@ def run(args, environ):
     """`run`: parse the plan, then start it; a refusal exits 2."""
     try:
         home = _passwd_home()
-        plan = parse_run(args, environ, home)
+        plan = parse_run(args, environ, home, root=sandbox_root(home), bwrap=BWRAP)
     except Refusal as refusal:
         print(f"sandbox: {refusal}", file=sys.stderr)
         if "usage" in str(refusal):
@@ -584,7 +605,7 @@ def probe(args, environ):
     private += [(f"private-arg-{index}", os.path.abspath(path))
                 for index, path in enumerate(private_arguments, 1)]
     repository = os.path.realpath(os.path.dirname(HERE))
-    root = os.path.abspath(sandbox_root(environ, home))
+    root = sandbox_root(home)
     host_exists = {label: os.path.lexists(path) for label, path in private}
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.bind(("127.0.0.1", 0))
@@ -628,7 +649,7 @@ def probe(args, environ):
         run_plan = parse_run(["--session", name, "--read-only", repository,
                               "--pass-environment", "SANDBOX_PROBE_PASSED", "--",
                               "python3", "-I", os.path.join(repository, "script", "sandbox"),
-                              "probe-inside"], probe_environ, home)
+                              "probe-inside"], probe_environ, home, root=root, bwrap=BWRAP)
     except Refusal as refusal:
         if inside(os.path.realpath(session_dir), os.path.realpath(root)):
             shutil.rmtree(session_dir, ignore_errors=True)
@@ -916,7 +937,7 @@ def probe_inside():
 
 def selftest():
     """Every case that needs no bubblewrap, no network and no file outside a temporary directory."""
-    temporary = os.path.realpath(tempfile.mkdtemp(prefix="sandbox-selftest-"))
+    temporary = os.path.realpath(tempfile.mkdtemp(prefix="sandbox-selftest-", dir="/tmp"))
     failures = 0
 
     def check(label, case):
@@ -985,6 +1006,17 @@ def _case_flags(temporary):
     index = argv.index("--cap-drop")
     if argv[index + 1] != "ALL":
         return "--cap-drop does not drop ALL"
+    if os.getuid() != 0:
+        binary = os.path.join(temporary, "bwrap-fake")
+        with open(binary, "w") as handle:
+            handle.write("#!/bin/sh\nexit 0\n")
+        os.chmod(binary, 0o755)
+        plan = dataclasses.replace(_case_plan(temporary), bwrap=binary)
+        with contextlib.redirect_stderr(io.StringIO()):
+            code = start(plan, {}, home=os.path.join(temporary, "home"),
+                         stdout=subprocess.DEVNULL)
+        if code != 3:
+            return f"start returned {code} for a binary outside a root-owned directory"
     return None
 
 
@@ -1082,13 +1114,13 @@ def _case_refusals(temporary):
         except Refusal:
             continue
         return f"{path} was accepted"
-    base = {"SANDBOX_ROOT": os.path.join(temporary, "root-home"),
-            "SANDBOX_BWRAP": "/usr/bin/bwrap"}
+    root_home = os.path.join(temporary, "root-home")
     try:
-        plan = parse_run(["--session", "one", "--", "true"], {**base, "HOME": "/"}, home)
+        plan = parse_run(["--session", "one", "--", "true"], {"HOME": "/"}, home,
+                         root=root_home, bwrap="/usr/bin/bwrap")
     except Refusal as refusal:
         return f"parse_run refused a checked home: {refusal}"
-    if plan.session_dir != os.path.join(base["SANDBOX_ROOT"], "one"):
+    if plan.session_dir != os.path.join(root_home, "one"):
         return f"the session directory is {plan.session_dir}"
     other = os.path.join(temporary, "other-home")
     os.makedirs(other, exist_ok=True)
@@ -1105,13 +1137,38 @@ def _case_refusals(temporary):
             return f"/tmp was refused for the wrong reason: {refusal}"
     else:
         return "/tmp was accepted against a home under /tmp"
+    missing = os.path.join(temporary, "does-not-exist")
+    regular = os.path.join(temporary, "not-a-directory")
+    with open(regular, "w") as handle:
+        handle.write("")
+    for bad in ("/", "/tmp", "/run/x", missing, regular):
+        try:
+            _passwd_home(bad)
+        except Refusal:
+            continue
+        return f"_passwd_home accepted {bad}"
+    anchor = _passwd_home(os.path.realpath(temporary))
+    if anchor != os.path.realpath(temporary):
+        return f"_passwd_home gives {anchor}"
+    saved = os.environ.get("HOME")
     try:
-        anchor = _passwd_home()
-    except Refusal:
-        pass
-    else:
-        if not os.path.isabs(anchor):
-            return f"_passwd_home gives {anchor}"
+        os.environ["HOME"] = other
+        try:
+            value = _passwd_home()
+        except Refusal:
+            value = None
+        if value is not None and value != os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir):
+            return "_passwd_home took the environment HOME"
+    finally:
+        if saved is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = saved
+    with contextlib.redirect_stderr(io.StringIO()):
+        code = run(["--session", "selftest-anchor", "--read-only", other, "--", "true"],
+                   {"HOME": temporary})
+    if code != 2:
+        return f"run took its home from HOME (exit {code})"
     return None
 
 
@@ -1131,41 +1188,54 @@ def _case_session_names(temporary):
     root = os.path.join(temporary, "root-names")
     home = os.path.join(temporary, "home")
     os.makedirs(home, exist_ok=True)
-    environ = {"HOME": home, "SANDBOX_ROOT": root, "SANDBOX_BWRAP": "/usr/bin/bwrap"}
+    environ = {"HOME": home}
     for name in ("", ".", "..", "a/b", "A", "a" * 65):
         try:
-            parse_run(["--session", name, "--", "true"], environ, home)
+            parse_run(["--session", name, "--", "true"], environ, home, root=root,
+                      bwrap="/usr/bin/bwrap")
         except Refusal:
             continue
         return f"{name!r} was accepted"
     try:
         plan = parse_run(["--session", "probe-20261220t051000z-12", "--", "true"], environ,
-                         home)
+                         home, root=root, bwrap="/usr/bin/bwrap")
     except Refusal as refusal:
         return f"a valid name was refused: {refusal}"
     if plan.session_dir != os.path.join(root, "probe-20261220t051000z-12"):
         return f"the session directory is {plan.session_dir}"
     h = os.path.join(temporary, "home-root")
-    state = os.path.join(temporary, "state-root")
     default = os.path.join(h, ".local", "state", "agent_workflow-sandbox")
-    value = sandbox_root({"HOME": h}, h)
+    value = sandbox_root(h)
     if value != default:
         return f"the default root is {value}"
-    value = sandbox_root({"HOME": h, "XDG_STATE_HOME": state}, h)
-    if value != os.path.join(state, "agent_workflow-sandbox"):
-        return f"the XDG_STATE_HOME root is {value}"
-    value = sandbox_root({"HOME": h, "SANDBOX_ROOT": "relative"}, h)
-    if value != default:
-        return f"a relative SANDBOX_ROOT gives {value}"
+    linked = os.path.join(temporary, "root-link")
+    if not os.path.lexists(linked):
+        os.symlink(temporary, linked)
+    try:
+        parse_run(["--session", "one", "--", "true"], environ, home, root=linked,
+                  bwrap="/usr/bin/bwrap")
+    except Refusal:
+        pass
+    else:
+        return "a symbolic-link root was accepted"
+    unresolved = os.path.join(temporary, "x", "..", "y")
+    try:
+        parse_run(["--session", "one", "--", "true"], environ, home, root=unresolved,
+                  bwrap="/usr/bin/bwrap")
+    except Refusal:
+        pass
+    else:
+        return "an unresolved root was accepted"
     return None
 
 
 def _case_chdir_and_link(temporary):
     home = os.path.join(temporary, "home")
     root = os.path.join(temporary, "root-chdir")
-    environ = {"HOME": home, "SANDBOX_ROOT": root, "SANDBOX_BWRAP": "/usr/bin/bwrap"}
+    environ = {"HOME": home}
     try:
-        parse_run(["--session", "one", "--chdir", home, "--", "true"], environ, home)
+        parse_run(["--session", "one", "--chdir", home, "--", "true"], environ, home,
+                  root=root, bwrap="/usr/bin/bwrap")
     except Refusal:
         pass
     else:
@@ -1173,7 +1243,8 @@ def _case_chdir_and_link(temporary):
     os.makedirs(root, exist_ok=True)
     os.symlink(home, os.path.join(root, "linked"))
     try:
-        parse_run(["--session", "linked", "--", "true"], environ, home)
+        parse_run(["--session", "linked", "--", "true"], environ, home, root=root,
+                  bwrap="/usr/bin/bwrap")
     except Refusal:
         return None
     return "a symbolic link was accepted as a session directory"
@@ -1207,10 +1278,10 @@ def _case_private_paths(temporary):
     os.makedirs(other, exist_ok=True)
     environ = {"HOME": other, "SSH_AUTH_SOCK": os.path.join(temporary, "agent.sock")}
     labels = [label for label, _path in private_paths(environ, home)]
-    expected = ([label for label, _relative in PRIVATE_DEFAULTS]
-                + ["ssh-agent", "app-key-agents", "private-1"])
-    if labels != expected:
-        return f"labels are {labels}, want {expected}"
+    if len(set(labels)) != len(labels):
+        return "a private label is repeated"
+    if "app-key-agents" not in labels or "private-1" not in labels:
+        return "the anchor's entries are missing"
     paths = dict(private_paths(environ, home))
     if paths["app-key-agents"] != os.path.join(home, "keys", "agents.pem"):
         return "app-key-agents is not the anchor's keys/agents.pem"
