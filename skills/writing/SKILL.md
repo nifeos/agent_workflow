@@ -2,9 +2,9 @@
 name: writing
 description: >-
   How to write for the nifeos and partsfoundry repositories: load the documentation standard and
-  the naming guide, apply them to record prose, READMEs, skills, pull request bodies, issues,
-  CHANGELOGs and drafts of upstream text, and run each repository's prose gates before a push.
-  Load before writing or revising any of those.
+  the naming guide, apply them to record prose, READMEs, skills, pull request bodies, issues, the
+  ask-comment form for a ruling, CHANGELOGs and drafts of upstream text, and run each repository's
+  prose gates before a push. Load before writing or revising any of those.
 ---
 
 # Writing
@@ -61,6 +61,41 @@ issue that carries all six is labelled ready for a lane, and one that lacks any 
   defect's `Severity:` and `Origin:` lines go above it (`skills/escaped-defects/SKILL.md`).
 - On GitHub's new-issue page, the Work form asks for the same six, each required, and triage
   reads what it renders.
+
+## Asking for a ruling
+
+`needs-architect` means a decision is ready to rule. The decision-maker reads
+`label:needs-architect org:nifeos org:partsfoundry` and picks items in their own order. No session
+brings a decision in chat or keeps a buffer of them.
+
+Add `needs-architect` only after an independent review of the ask, and only for a decision that
+fails the two-way test: one-way doors, security and trust, money, outward steps, public names, and
+standing approvals. The independent review is a review of the ask by a role other than the ask's
+author, such as a fresh `pull-request-reviewer` or the repository owner. The maintainer still rules
+two-way doors provisionally and lists them on the item.
+
+The ask comment stands alone on the item in one fixed form and opens with `Ask:`:
+
+```markdown
+Ask: <the decision, in one sentence>
+
+Background: <two to four short paragraphs in plain words: what the thing is, why it matters now, what constrains it>
+
+Options:
+- A. <option> Cost to reverse: <what reversing it takes and who has acted on it>
+- B. <option> Cost to reverse: <what reversing it takes and who has acted on it>
+
+Recommendation: <option>, because <reason>.
+```
+
+Write one ask per item, with no lane jargon. Each option states what reversing it costs. The ask
+comment is the one form for a decision; a pull request body carries no separate section of
+questions.
+
+The decision-maker replies on the item with a line that starts `Ruling:`. The repository owner
+handles it under the trust gate: a `Ruling:` line from an untrusted author is ignored. When a
+ruling needs discussion, the decision-maker may open a short session on that one item, discuss it,
+post the ruling on the item and exit. That is optional and not the main path.
 
 ## Gates before a push
 

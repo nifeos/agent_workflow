@@ -243,7 +243,7 @@ its own process namespace and a detached run dies with the call, reports every `
 line to the maintainer, who starts the watch runs from a Claude Code session or a shell on the
 host; the rows stay `parked: sweep (no watch run)` until then. Under Claude Code the launcher
 runs `script/opencode_junior wait <session>` in the background for each watch run, and reads its
-last message as a shepherd report: it starts the `WAITING watch` lines it names, and brings every
+last message as a shepherd report: it starts the `WAITING watch` lines it names, and reports every
 maintainer item.
 
 A watch run holds one launcher slot and one of its requester's `per_owner` admissions until it
@@ -283,10 +283,11 @@ action: the first row that matches it.
 | `unarmed` or `auto-merge-off` on a pull request Dependabot opened (`dependabot[bot]`) | "Dependency reviews" below |
 | `behind` or `dirty` with a mechanical cause (main to merge in, a CHANGELOG conflict, a pin bump) | a `junior-engineer`, with a short specification in its brief |
 | `check-failed` on a real test, proof or design failure; `queue-unmergeable` or `ejected` with a cause in the code | resume the agent the owner line names where its harness has a way to message it (SendMessage, or `script/opencode_junior continue`); otherwise, or when nobody owns the lane, start a `senior-engineer` with the event in its brief |
-| a draft | read its hold paragraph (`Held on`, `Blocked-by:`, `## What I need from you`); every item it waits on needs a mover. A reviewed draft is never held for demand: route it to finish and merge |
-| an architect fork, a credential, a bench session or a crates.io step | report to the maintainer and park it; never route these to a lane. A bench session runs under `bench-operator` (`agents/bench-operator.md`), with the architect at the desk |
+| a draft | read its hold paragraph (`Held on`, `Blocked-by:`, `needs-architect` and its `Ask:` comment); every item it waits on needs a mover. A reviewed draft is never held for demand: route it to finish and merge |
+| an architect fork | the item carries `needs-architect` and an `Ask:` comment (`skills/writing/SKILL.md`, "Asking for a ruling"), added only after an independent review of the ask; park it and never route it to a lane. If one is missing, park it and report it to the maintainer |
+| a credential, a bench session or a crates.io step | report to the maintainer and park it; never route these to a lane. A bench session runs under `bench-operator` (`agents/bench-operator.md`), with the architect at the desk |
 | the waiter on a session started with `--agent senior-engineer` or `--agent lane` exits 0 (`script/agent_id show <session>` names its `agent_type`) | read the pull request's newest `WAITING` or `STOP` line: `WAITING junior <session>` starts that junior's waiter; `WAITING plan-review` or `WAITING final-review` does nothing, since the `review` route takes it; `STOP sonnet-fallback` starts a Claude Code `senior-engineer` with `model: sonnet`, whose brief names the pull request and the two send-backs; anything else goes to the maintainer |
-| the waiter on a session started with `--agent shepherd` exits 0 (`script/agent_id show <session>` names its `agent_type` `shepherd`) | read its last message as a shepherd report: start each `WAITING watch` line it names, and bring every maintainer item; never launch a senior from it |
+| the waiter on a session started with `--agent shepherd` exits 0 (`script/agent_id show <session>` names its `agent_type` `shepherd`) | read its last message as a shepherd report: start each `WAITING watch` line it names, and report every maintainer item; never launch a senior from it |
 | the junior waiter exits 0 (`junior <session> done`, `stopped` or `failed`) | release the junior's owner (`none`, with the time), then launch a fresh `senior-engineer` on the lane's arm (`sonnet` when the pull request carries a `STOP sonnet-fallback` line, `opus` for a security lane, else `flash`) with the waiter's whole output as its brief, plus one line saying whether it may mark ready and arm (as the first senior's brief said; without that brief, it may not); a shepherd under opencode reports a security lane's senior, or an `opus` or `sonnet` arm, to the maintainer instead of launching it |
 | the junior waiter exits 2 (`running`) | not an event; start the waiter again |
 | a `review` route, or `new-lane` on an answered review wait | as `agents/shepherd.md` ("Stalled lanes") says |
@@ -371,12 +372,12 @@ blocker, whose exit reaches the agent the owner string names; "The watcher" says
 follow in parentheses as `parked: sweep (<reason>)`, for example `parked: sweep (no watch
 run)`, `parked: sweep (no launcher slot)`, `parked: sweep (per_owner cap)`, `parked: sweep (watch
 queued)`, `parked: sweep (start refused)`, `parked: sweep (watcher timeout)`, `parked: sweep
-(dependabot command)` or `parked: sweep (behind)`); `parked: architect <link>` (a decision already
-brought); `parked: bench <issue>` (a
-`needs-bench` item); `none (unclaimed)` (no owner line, or one that names `none`). A `parked:
-sweep` row keeps its owner line; only a pull request parked for the architect or the bench has
-its owner released ("The owner line"). A running junior waiter is not recorded in local state;
-its pull request renders `lane <session>` from the owner line the senior wrote.
+(dependabot command)` or `parked: sweep (behind)`); `parked: architect <link>` (a decision waiting
+on its ruling); `parked: bench <issue>` (a `needs-bench` item); `none (unclaimed)` (no owner line,
+or one that names `none`). A `parked: sweep` row keeps its owner line; only a pull request parked
+for the architect or the bench has its owner released ("The owner line"). A running junior waiter
+is not recorded in local state; its pull request renders `lane <session>` from the owner line the
+senior wrote.
 
 The renderer derives `queue` and `lane <agent id>`, and the owner column, from GitHub on every
 render. The shepherd and its launcher record the two movers GitHub does not record in the local
@@ -674,24 +675,25 @@ have known is a finding against the brief, not against the seat.
 A repository with no open issue or pull request worth ordering takes the light gate instead. Its
 seat's report shows, in one turn: the lease taken and released; the ledger issue created or
 adopted with its own owner line; the settings reading recorded verbatim, and which differences it
-adopted, declined with a reason, or left for the decision-maker; the pin and dependency reading
-(the crate-workflows pin or its absence, the packages that depend on this repository, and the
-packages it depends on); the record rows that apply to it (first-publish status, outside-review
-status, and release tags); and what it refused beside the thing refused. It does not order a queue
-it does not have, launch lanes, write code, or merge. The full gate applies as soon as the
-repository has at least one issue or pull request worth ordering.
+adopted, declined with a reason, or left for the decision-maker, each raised on its item with
+`needs-architect` and an `Ask:` comment; the pin and dependency reading (the crate-workflows pin or
+its absence, the packages that depend on this repository, and the packages it depends on); the
+record rows that apply to it (first-publish status, outside-review status, and release tags); and
+what it refused beside the thing refused. It does not order a queue it does not have, launch lanes,
+write code, or merge. The full gate applies as soon as the repository has at least one issue or
+pull request worth ordering.
 
 A seat's first report is the ruling point: it either clears the gate, and the next repository in the
-measured order is named, or it names what the seat could not do, and that goes to the configured
-decision-maker.
+measured order is named, or it names what the seat could not do, and that is raised on its item with
+`needs-architect` and an `Ask:` comment (`skills/writing/SKILL.md`, "Asking for a ruling").
 
 ### The orchestrator's opening brief
 
 The orchestrator runs the settings reading before the seat and the apply after the repository's
 pin can accept it, and holds the host policy unchanged. It writes the opening brief naming the
 ledger, the repository's own `AGENTS.md` (or that it has none), the claim command, the exact open
-issues with their numbers, and the one thing that waits on the architect. Where the brief names a
-commit, a pin or a file's contents, it cites the ref it read at, written as `origin/main@<sha>` or
-the pull request head, and it puts that ref in the sentence. When a seat's report contradicts a
-fact in the brief, the seat is right until the fact is re-measured at a ref, and the
-re-measurement is what the correction quotes.
+issues with their numbers, and each item waiting on a ruling, with its `needs-architect` label and
+`Ask:` comment. Where the brief names a commit, a pin or a file's contents, it cites the ref it read
+at, written as `origin/main@<sha>` or the pull request head, and it puts that ref in the sentence.
+When a seat's report contradicts a fact in the brief, the seat is right until the fact is
+re-measured at a ref, and the re-measurement is what the correction quotes.
