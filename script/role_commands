@@ -26,7 +26,7 @@ asks this module whether the call's commands are the ones that role's job names:
 6. The check runs after `refusal()`, so a hard-limit message still wins, and before
    `lane_owner_answer`.
 
-THE CALL GRAMMAR. Words are made of unquoted runs of `A-Z a-z 0-9 _ @ % + = : , . / ~ - ^ !`,
+THE CALL GRAMMAR. Words are made of unquoted runs of `A-Z a-z 0-9 _ @ % + = : , . / - ^ !`,
 `'...'`, and `"..."`; `[` and `]` may also stand alone as words. Inside double quotes the forms
 are `\"`, `\\`, `\$`, `$NAME`, `${NAME}`, `${NAME:-text}`, `$!`, `$?`, and `$(...)` holding one
 plain command. Outside quotes the only parameters are `$!` and `$?`. The operators are `&&`, `||`,
@@ -419,6 +419,8 @@ def parse_rule(words, text):
             literals.append(word)
     if "-*" in options and "/" not in program:
         raise TableError(f"rule {text!r}: `-*` is only for a program named by a path")
+    if no_more and ("--" in options or "-$" in options):
+        raise TableError(f"rule {text!r}: `$` cannot stand with `--` or `-$`")
     return {"text": text, "program": program, "literals": literals, "options": options,
             "no_more": no_more}
 
@@ -857,6 +859,8 @@ def test_table_cases(root):
             lambda t: t["roles"]["repo-owner"].__setitem__("assignments", {})), None),
         ("a predicate rule", add("allow :gh-api-read"), None),
         ("a $ that is not last", add("allow x $ y"), None),
+        ("a $ with --", add("allow x -- $"), None),
+        ("a $ with -$", add("allow x -$ $"), None),
         ("invalid JSON", "{not json", None),
     ]
     failures = 0
@@ -974,11 +978,11 @@ def test_matcher_cases(root):
          f"cd {checkout} && ls & agents/repo-owner/scripts/lease.py x", "/", "R"),
         ("a keyword", "! ls", W, "R"),
         ("a tilde expansion", "~+/../agents/repo-owner/scripts/lease.py x", checkout, "R"),
-        ("a tilde expansion by python", "python3 ~+/../agents/repo-owner/scripts/lease.py x", W,
-         "R"),
+        ("a tilde expansion by python", "python3 ~+/../agents/repo-owner/scripts/lease.py x",
+         checkout, "R"),
         ("a tilde in a word", "cat ~/x", W, "R"),
         ("a tilde expansion in a substitution",
-         'echo "$(~+/../agents/repo-owner/scripts/lease.py x)"', W, "R"),
+         'echo "$(~+/../agents/repo-owner/scripts/lease.py x)"', checkout, "R"),
         ("a quoted tilde", 'echo "~"', W, "A"),
         ("a single-quoted tilde", "grep -c '~' /dev/null", W, "A"),
         ("an ownership table subcommand", "script/ownership_table clear nifeos/nife#1", checkout,
