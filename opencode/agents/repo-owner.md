@@ -301,10 +301,14 @@ the top-up's launch replaces the detached start that "Delegation" gives.
   background command it waits on, so the lane runs on the model `script/senior_model` gives it
   and takes its trailer from the launcher. It launches a security lane with the Agent tool, and
   that brief names the trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` and the
-  `NIFE_CLAIM_MODEL` value `Claude Opus 5.5 <noreply@anthropic.com>`.
+  `NIFE_CLAIM_MODEL` value `Claude Opus 5.5 <noreply@anthropic.com>`. It runs `start` only while
+  `script/opencode_junior status` prints `slots <used>/<total>` with `<used>` below `<total>`.
+  When `start` prints `orchestrator: queued <position> (<reason>)` instead, no lane has run: do
+  not hold the issue, launch nothing more, and name the issue with the queued line in the ledger's
+  Not doing and in the report.
 
-When a senior launched this way stops at its own junior's start, its draft is open and its lane is
-in flight; the report names it.
+When a senior launched this way ends at a `WAITING` or `STOP` line, its draft is open and its lane
+is in flight; the report names it.
 
 When a lane returns without an open pull request that closes its issue, hold the issue so that no
 later run launches it again: `triage.py hold <owner>/<repo> <N> --label blocked`, then
