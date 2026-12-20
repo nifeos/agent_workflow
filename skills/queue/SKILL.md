@@ -168,7 +168,7 @@ action: the first row that matches it.
 | event | action |
 |---|---|
 | `check-failed`, and the log shows a flake or an infrastructure failure (a lost runner, a network timeout, a rate limit, or an `actions/checkout` that could not reach github.com) | re-run the failed jobs once (`gh run rerun <run> --failed`); a second failure on the same check routes as a real one, unless its log still shows the infrastructure signature. A job that failed in checkout did not read the change, so its name is not evidence about it |
-| `behind`, `dirty`, `check-failed`, `queue-unmergeable` or `ejected`, on a pull request Dependabot opened | `behind` or `dirty`: comment `@dependabot rebase` on it, and its new head waits for a new review; any other: report it to the maintainer. Never push to it, and never brief an agent to push to it or arm it |
+| `behind`, `dirty`, `check-failed`, `queue-unmergeable` or `ejected`, on a pull request Dependabot opened | `behind` or `dirty`: comment `@dependabot rebase` on it, and its new head waits for a new review; a command that gets no answer is a stall ("Dependency reviews", last paragraph). Any other: report it to the maintainer. Never push to it, and never brief an agent to push to it or arm it |
 | `unarmed` or `auto-merge-off`, and the pull request is ready and green, and Dependabot did not open it | arm it, by the table above |
 | `unarmed` or `auto-merge-off` on a pull request Dependabot opened (`dependabot[bot]`) | "Dependency reviews" below |
 | `behind` or `dirty` with a mechanical cause (main to merge in, a CHANGELOG conflict, a pin bump) | a `junior-engineer`, with a short specification in its brief |
@@ -206,7 +206,7 @@ no other mover that reads the code. From a checkout of nifeos/agent_workflow, ru
 |---|---|
 | `none`, with `no-review` or `older-head` | launch a `pull-request-reviewer` with the brief `dependency <pull request URL>`; the mover is `lane <its agent id>`; when it ends, run `read` again. One review per head: when a reviewer you launched for this head has ended and `read` still gives `none`, report the pull request to the maintainer and launch no other |
 | `none`, with `malformed` | report the review's URL to the maintainer; launch no second review |
-| `nothing-flagged` | when the repository calls the arm workflow (`gh api repos/<owner>/<repo>/contents/.github/workflows/arm.yml` succeeds), arm at the commit it names: `gh pr merge <N> -R <owner>/<repo> --auto --<method> --match-head-commit <sha>`, with `--merge` or `--squash` as the table under "Arming, per repository" gives; then start `script/pr_wait`, and the mover is `queue`. Otherwise, or in a repository whose row there is not a `gh pr merge` command, report it to the maintainer instead: without the arm workflow nothing disarms the pull request when Dependabot pushes a newer version to it |
+| `nothing-flagged` | when the repository calls the arm workflow (`gh api repos/<owner>/<repo>/contents/.github/workflows/arm.yml` succeeds), arm at the commit it names: `gh pr merge <N> -R <owner>/<repo> --auto --<method> --match-head-commit <sha>`, with `--merge` or `--squash` as the table under "Arming, per repository" gives; then start `script/pr_wait` where its exit reaches you ("The watcher"), and the mover is `queue`. Otherwise, or in a repository whose row there is not a `gh pr merge` command, report it to the maintainer instead: without the arm workflow nothing disarms the pull request when Dependabot pushes a newer version to it |
 | `flagged` | report the review's URL to the maintainer and park it, `parked: architect <review URL>`; never arm it |
 | `refused` | report it to the maintainer: Dependabot did not open it; never arm it by this table |
 | `closed` | drop the row |
@@ -216,6 +216,28 @@ Leave the label on: a push disarms the pull request and needs a new review, whic
 as `older-head`. Arm a pull request with the label on only by this table. In
 partsfoundry/crate-workflows, `arm.yml` is the reusable workflow itself and
 `arm-this-repository.yml` calls it, so the same test holds there.
+
+A `@dependabot rebase` or `@dependabot recreate` comment is answered when Dependabot reacts to it
+or pushes a new head. One with neither after one sweep is a stall, not a wait. Read the newest
+such comment, its reactions and the head:
+
+```
+gh api repos/<owner>/<repo>/issues/<N>/comments --paginate --jq '.[] | select(.body | startswith("@dependabot ")) | "\(.id) \(.created_at) \(.body | split("\n")[0])"' | tail -1
+gh api repos/<owner>/<repo>/issues/comments/<id>/reactions --jq '[.[] | select(.user.login == "dependabot[bot]")] | length'
+gh pr view <N> -R <owner>/<repo> --json commits --jq '.commits[-1].committedDate'
+```
+
+It is a stall when the comment is at least 60 minutes old, Dependabot's reactions number 0, and
+the head's `committedDate` is older than the comment's `created_at`. A stalled `@dependabot
+rebase` gets one comment `@dependabot recreate`, and the row stays `parked: sweep`. For a stalled
+`@dependabot recreate`, comment `Dependabot stall: recreate at <created_at> got no reaction and no
+new head`, report the pull request to the maintainer, and park it, `parked: architect <that
+comment's URL>`; post no third command.
+
+Run this test before `script/dependency_verdict read`. While the newest command is newer than the
+head and not yet a stall, the pull request waits for Dependabot: the row reads `parked: sweep` and
+no review launches. A stall routes as above. Only a pull request with no such pending command goes
+on to the table above.
 
 ## The ownership table
 
@@ -309,9 +331,10 @@ owner line, running checks and the merge queue, over a far shorter idle time.
    ended junior routes by the routing table. An owner on another host is that host's to check.
 5. For each draft, read its hold paragraph and check every item it waits on.
 6. List the open pull requests Dependabot opened (`gh search prs --owner nifeos --owner partsfoundry
-   --state open --author app/dependabot`). Route each that is not armed by "Dependency reviews".
-   Check each that is armed as follows; when a `gh` call or the script fails (exit 1 or 2), report
-   the error line to the maintainer and change nothing.
+   --state open --author app/dependabot`). Route each that is not armed by "Dependency reviews",
+   including a command that stalled (its last paragraph). Check each that is armed as follows; when
+   a `gh` call or the script fails (exit 1 or 2), report the error line to the maintainer and change
+   nothing.
    - Labelled `dependency-review`, or in a repository that does not call the arm workflow (the
      test under "Dependency reviews"): run `script/dependency_verdict read`. Unless it prints
      `nothing-flagged`, disarm it (`gh pr merge <N> -R <owner>/<repo> --disable-auto`) and route
