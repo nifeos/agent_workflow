@@ -20,8 +20,10 @@ loopback interface, so no host, the host's own loopback and the host's abstract 
 included, is reachable; no nested user namespace, because the kernel refuses one; and an
 environment built from nothing, with `PATH`, `HOME`, `TMPDIR`, `LANG`, `TERM`, `USER` and `LOGNAME`
 set as this script sets them and each `--pass-environment NAME` copied from the host when it is set
-there, so a token in the host's environment does not reach the command. `run` exits with the
-command's own exit code.
+there, so a token in the host's environment does not reach the command. `HOME` must be an
+absolute path that is not `/`, not `/tmp` and not inside a system tree, and `run` refuses
+otherwise, because the home directory is what `--read-only` is measured against. `run` exits
+with the command's own exit code.
 
 `probe` measures that boundary on this host and prints one line per attempt, then a summary line.
 It runs `probe-inside` in a session of its own, with this repository read-only, and reads back the
@@ -62,7 +64,7 @@ line, relative to `HOME` or absolute, and a line beginning with `#` is a comment
 EXAMPLES.
 
     script/sandbox run --session lane --read-only ~/projects/nife -- true
-    script/sandbox run --session lane --pass-environment GH_TOKEN -- chmod 600 ~/token
+    script/sandbox run --session lane --pass-environment GH_TOKEN -- sh -c 'test -n "$GH_TOKEN"'
     script/sandbox probe --private ~/notes
 
 BUGS. Linux only. There is no seccomp filter, so the system calls are not limited the way
@@ -78,7 +80,12 @@ except the session directory and the `--read-only` paths, and a `--read-only` pa
 private file not on the private list shows it, so a private directory of your own goes in
 `sandbox_private`. A symbolic link deep inside a read-only tree is checked only at its top, and
 inside the sandbox it resolves against the sandbox's own view, where a private target is absent. A
-hard link inside a read-only tree to a private file shows that file.
+hard link inside a read-only tree to a private file shows that file. A Unix socket inside a
+`--read-only` tree can be connected to, since a read-only mount does not stop `connect`, so a
+tree that holds a live socket is never passed. The command inherits standard input, output and
+error and can reopen what they name through `/proc/self/fd`, so a launcher gives it pipes or
+`/dev/null`, never a file it keeps. `HOME` is trusted to be the caller's own home directory. A
+private list that exists but cannot be read or parsed is a refusal, not an empty list.
 
 Name: provisional, minted 2026-12-20 (UTC) by lane/158-host-sandbox (#242).
 """
@@ -108,6 +115,9 @@ ETC_ENTRIES = ("passwd", "group", "hosts", "nsswitch.conf", "localtime", "ssl",
                "ca-certificates", "ca-certificates.conf", "alternatives", "ld.so.cache",
                "ld.so.conf", "ld.so.conf.d", "gitconfig", "mime.types", "resolv.conf")
 USR_LINKS = ("bin", "sbin", "lib", "lib32", "lib64", "libx32")
+SYSTEM_TREES = ("/run", "/proc", "/sys", "/dev", "/etc", "/usr", "/var", "/boot", "/bin",
+                "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/opt", "/srv", "/mnt",
+                "/media", "/root", "/snap")
 PRIVATE_DEFAULTS = (
     ("ssh", ".ssh"),
     ("gnupg", ".gnupg"),
@@ -188,20 +198,23 @@ def private_paths(environ):
     config_path = environ.get("INSTALLATION_TOKEN_CONFIG") or os.path.join(
         config_dir, "agent_workflow", "installation_token.toml")
     config = None
-    try:
-        config = installation_tokens.load_config(config_path)
-    except installation_tokens.ConfigError:
-        config = None
+    if os.path.lexists(config_path):
+        try:
+            config = installation_tokens.load_config(config_path)
+        except installation_tokens.ConfigError:
+            raise Refusal("the installation-token configuration does not load, so its App "
+                          "keys cannot be kept private")
     if config is not None:
         for name, app in config.apps.items():
             entries.append((f"app-key-{name}", os.path.abspath(app.key_file)))
     private_file = os.path.join(config_dir, "agent_workflow", "sandbox_private")
     lines = []
-    try:
-        with open(private_file, encoding="utf-8") as handle:
-            lines = handle.read().splitlines()
-    except (OSError, UnicodeDecodeError):
-        lines = []
+    if os.path.lexists(private_file):
+        try:
+            with open(private_file, encoding="utf-8") as handle:
+                lines = handle.read().splitlines()
+        except (OSError, UnicodeDecodeError):
+            raise Refusal("the sandbox_private list cannot be read")
     count = 0
     for line in lines:
         line = line.strip()
@@ -210,6 +223,19 @@ def private_paths(environ):
         count += 1
         entries.append((f"private-{count}", _under(line, home)))
     return entries
+
+
+def _home(environ):
+    """The caller's home directory, refused unless it is an absolute path that is a home."""
+    value = environ.get("HOME")
+    if not value or not os.path.isabs(value):
+        raise Refusal("HOME is unset, relative or the root directory")
+    real = os.path.realpath(value)
+    if real == "/":
+        raise Refusal("HOME is unset, relative or the root directory")
+    if real == "/tmp" or any(inside(real, tree) for tree in SYSTEM_TREES):
+        raise Refusal("HOME is /tmp or inside a system tree")
+    return real
 
 
 def sandbox_root(environ):
@@ -242,6 +268,9 @@ def check_read_only(path, *, home, root, private):
     if not os.path.exists(given):
         refuse("the path does not exist")
     real = os.path.realpath(given)
+    if real == "/tmp" or (inside(real, "/tmp") and not inside(real, home_real)) or \
+            any(inside(real, tree) for tree in SYSTEM_TREES):
+        refuse("the path is /tmp or inside a system tree")
     if not (inside(real, home_real) and real != home_real):
         refuse("the path is not strictly inside the home directory")
     if inside(home_real, real):
@@ -311,8 +340,8 @@ def parse_run(args, environ):
         raise Refusal("usage: no command (end the flags with --)")
     if not command:
         raise Refusal("usage: no command after --")
+    home = _home(environ)
     bwrap = environ.get("SANDBOX_BWRAP") or shutil.which("bwrap") or ""
-    home = os.path.abspath(environ.get("HOME") or "/")
     root = os.path.abspath(sandbox_root(environ))
     session_dir = os.path.join(root, session)
     try:
@@ -498,10 +527,18 @@ def probe(args, environ):
         if not os.path.exists(path):
             print("sandbox: --private: the path does not exist", file=sys.stderr)
             return 2
-    private = private_paths(environ)
+    try:
+        home = _home(environ)
+    except Refusal as refusal:
+        print(f"sandbox: {refusal}", file=sys.stderr)
+        return 2
+    try:
+        private = private_paths(environ)
+    except Refusal as refusal:
+        print(f"sandbox: {refusal}", file=sys.stderr)
+        return 2
     private += [(f"private-arg-{index}", os.path.abspath(path))
                 for index, path in enumerate(private_arguments, 1)]
-    home = os.path.realpath(environ.get("HOME") or "/")
     repository = os.path.realpath(os.path.dirname(HERE))
     root = os.path.abspath(sandbox_root(environ))
     host_exists = {label: os.path.lexists(path) for label, path in private}
@@ -1001,6 +1038,25 @@ def _case_refusals(temporary):
         except Refusal:
             continue
         return f"{path} was accepted"
+    base = {"SANDBOX_ROOT": os.path.join(temporary, "root-home"),
+            "SANDBOX_BWRAP": "/usr/bin/bwrap"}
+    for extra in ({}, {"HOME": ""}, {"HOME": "relative"}, {"HOME": "/"}, {"HOME": "/run"},
+                  {"HOME": "/tmp"}, {"HOME": "/proc/self"}):
+        try:
+            parse_run(["--session", "one", "--", "true"], {**base, **extra})
+        except Refusal:
+            continue
+        return f"a HOME of {extra.get('HOME')!r} was accepted"
+    value = _home({"HOME": home})
+    if value != os.path.realpath(home):
+        return f"_home gives {value}"
+    try:
+        check_read_only("/tmp", home=os.path.realpath(temporary), root=root, private=private)
+    except Refusal as refusal:
+        if "system tree" not in str(refusal):
+            return f"/tmp was refused for the wrong reason: {refusal}"
+    else:
+        return "/tmp was accepted against a home under /tmp"
     return None
 
 
@@ -1109,6 +1165,23 @@ def _case_private_paths(temporary):
                              "INSTALLATION_TOKEN_CONFIG": os.path.join(temporary, "missing.toml")})
     if any(label.startswith("app-key-") for label, _path in missing):
         return "a missing configuration gave a key entry"
+    stray = os.path.join(config_dir, "agent_workflow", "stray.toml")
+    with open(stray, "w") as handle:
+        handle.write("stray = 1\n")
+    try:
+        private_paths({**environ, "INSTALLATION_TOKEN_CONFIG": stray})
+    except Refusal:
+        pass
+    else:
+        return "a configuration that does not load gave entries"
+    config_dir2 = os.path.join(temporary, "config-private-dir")
+    os.makedirs(os.path.join(config_dir2, "agent_workflow", "sandbox_private"))
+    try:
+        private_paths({"HOME": home, "XDG_CONFIG_HOME": config_dir2})
+    except Refusal:
+        pass
+    else:
+        return "a sandbox_private that is a directory gave entries"
     return None
 
 
