@@ -140,9 +140,12 @@ names>.`, gets no ready label, and stays in triage. An author who adds the missi
 gets the label on the next run.
 
 The step labels on field presence alone. Before you report, read each issue the step printed as
-`triaged:`, and remove the ready label (`gh issue edit <N> --remove-label <label>`) when its scope
-or acceptance is not one a lane can judge, or its priority is not in the repository's small
-vocabulary.
+`triaged:`, and when its scope or acceptance is not one a lane can judge, or its priority is not in
+the repository's small vocabulary, keep the ready label, add a configured hold label with
+`triage.py hold <owner>/<repo> <N> --label <label>` (`blocked` in the shipped configuration), and
+comment on the issue what is wrong (`gh issue comment <N> -R <owner>/<repo> --body <text>`). The
+ready label and the hold keep the issue out of `ready`, and `inbox` does not revisit a labelled
+issue, so do not remove the ready label.
 
 The ledger records the untriaged count in Health, and your report records the triaged count and the
 untriaged count remaining.
