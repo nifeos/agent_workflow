@@ -36,22 +36,19 @@ stops after the configured budget. An issue whose author is not trusted under `[
 as `#<number> untrusted intake` and is neither labelled nor commented on, and it does not count
 against the budget. An issue with the six labelled fields, Customer, Driver, Scope or What,
 Acceptance, Dependencies or Needs or a non-empty `Blocked-by:` or `Blocked by:` line, and Priority,
-bold or plain and case-insensitive, each with non-empty text after the colon or written as an
-issue form renders it (a `### <name>` heading whose section, up to the next heading, holds text
-other than `_No response_`), gets the configured primary ready label (`labels.primary_ready`).
-An issue without them gets one comment, `Triage: missing <names>.`, with the missing names in
-field order joined by a comma and a space, and no ready label.
-An incomplete issue already carrying a `Triage: missing` comment from a
-trusted author is skipped; once its fields are added, by its author or its owner, a later run
-labels it, comment or not.
-`inbox` prints one line for each acted or untrusted issue and a final line
-`inbox: triaged <n>, missing <n>, untriaged remaining <n>`.
+bold or plain and case-insensitive, each with non-empty text after the colon or written as an issue
+form renders it (a `### <name>` heading whose section, up to the next heading, holds text other than
+`_No response_`), gets the configured primary ready label (`labels.primary_ready`). An issue without
+them gets one comment, `Triage: missing <names>.`, with the missing names in field order joined by a
+comma and a space, and no ready label. An incomplete issue already carrying a `Triage: missing`
+comment from a trusted author is skipped; once its fields are added, by its author or its owner, a
+later run labels it, comment or not. `inbox` prints one line for each acted or untrusted issue and a
+final line `inbox: triaged <n>, missing <n>, untriaged remaining <n>`.
 
-`missing` reads as `inbox` does and changes nothing. It prints
-`#<number> missing: <names>` for each untriaged issue from a trusted author that lacks a field
-and carries no trusted `Triage: missing` comment, oldest first, at most the configured budget.
-The owner fills those issues' fields from what they already say before `inbox` runs
-(`agents/repo-owner.md`, "Triage").
+`missing` reads as `inbox` does and changes nothing. It prints `#<number> missing: <names>` for each
+untriaged issue from a trusted author that lacks a field and carries no trusted `Triage: missing`
+comment, oldest first, at most the configured budget. The owner fills those issues' fields from what
+they already say before `inbox` runs (`agents/repo-owner.md`, "Triage").
 
 `inbox` acts on trusted authors only and loads trust with `trust.load_trust(settings, run=gh)`. A
 `Triage: missing` comment counts only when its author is trusted, and comment authors are checked
@@ -358,7 +355,7 @@ def inbox(repo, settings):
 
 
 def missing(repo, settings):
-    """Print the incomplete issues `inbox` would comment on, oldest first, and change nothing."""
+    """Print the incomplete trusted issues not yet commented on, oldest first, and change nothing."""
     labels = settings['labels']
     budget = settings['triage']['budget']
     trusted = trust.load_trust(settings, run=gh)
