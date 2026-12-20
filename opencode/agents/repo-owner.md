@@ -257,12 +257,14 @@ identified work, give it a home before the merge checklist can pass.
 
 **A red check is a reading only if the job read something.** When a job fails in
 `actions/checkout` (exit 128, often `fatal: unable to access ... Failed to connect to github.com`), the
-workspace is empty and nothing the check exists to measure has run. Re-run the failed jobs once before
-you act on them. A second failure at the same head is the reading only when its log no longer shows the
-infrastructure signature; a connection timeout that repeats is still not a reading. Measured 2026-12-18 (UTC):
-a connectivity outage between 19:56Z and 20:03Z failed fourteen checks on one pull request, one of them
-reporting a vendored helper as missing because the clone never landed, and every one passed on a re-run
-at the same commit.
+workspace is empty and nothing the check exists to measure has run. Your token holds `actions: read`
+and cannot re-run it: route the pull request to the `shepherd`, which re-runs the failed jobs once as
+the `check-failed` row of `skills/queue/SKILL.md` ("Routing") says, and treat the check as unread until
+that re-run reports. A second failure at the same head is the reading only when its log no longer shows
+the infrastructure signature; a connection timeout that repeats is still not a reading. Measured
+2026-12-18 (UTC): a connectivity outage between 19:56Z and 20:03Z failed fourteen checks on one pull
+request, one of them reporting a vendored helper as missing because the clone never landed, and every
+one passed on a re-run at the same commit.
 
 Every lane you launch is your child in the agent ledger. Put its Agent line at the top of the
 brief, or let the hook or the launcher write it.
