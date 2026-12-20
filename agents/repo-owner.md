@@ -281,15 +281,23 @@ An issue is launchable when all six tests hold. The action scripts are in
 
 Take the issues in the ledger's Next order, which is authoritative; a launchable issue that Next
 does not list yet comes after every issue it lists, oldest first. Write the brief from the issue
-as "Delegation" says. No launcher note supplies attribution to a lane launched this way, so the
-brief names the lane's whole `Co-Authored-By` trailer and its `NIFE_CLAIM_MODEL` value, both for
-the model the lane runs on, as `agents/shepherd.md` says: `DeepSeek V4.1 Flash 1214
-<noreply@deepseek.com>` for an opencode senior, `Claude Opus 5.5 <noreply@anthropic.com>` for a
-Claude Code senior. Launch the lane in the foreground, so that it ends before the run does: under
-opencode with the `subagent` action, under Claude Code with the Agent tool. A seat never runs
-`script/opencode_junior start`, which the launcher refuses inside a session it started. When a
-senior launched this way stops at its own junior's start, its draft is open and its lane is in
-flight; the report names it.
+as "Delegation" says, and launch the lane in the foreground, so that it ends before the run does;
+the top-up's launch replaces the detached start that "Delegation" gives.
+
+- A seat that `script/opencode_junior` started launches the lane with opencode's `subagent`
+  action, since the launcher refuses `start` inside a session it started. No launcher note
+  supplies attribution to a lane launched this way, so the brief names the lane's whole trailer,
+  `Co-Authored-By: DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>`, and its `NIFE_CLAIM_MODEL`
+  value, `DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>`, as `agents/shepherd.md` says.
+- An owner session under Claude Code launches a standard lane with `script/opencode_junior start
+  <worktree> <brief> --agent senior-engineer --parent <uuid>`, without `--detach`, as a
+  background command it waits on, so the lane runs on the model `script/senior_model` gives it
+  and takes its trailer from the launcher. It launches a security lane with the Agent tool, and
+  that brief names the trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` and the
+  `NIFE_CLAIM_MODEL` value `Claude Opus 5.5 <noreply@anthropic.com>`.
+
+When a senior launched this way stops at its own junior's start, its draft is open and its lane is
+in flight; the report names it.
 
 When a lane returns without an open pull request that closes its issue, hold the issue so that no
 later run launches it again: `triage.py hold <owner>/<repo> <N> --label blocked`, then
