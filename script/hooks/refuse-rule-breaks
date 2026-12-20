@@ -36,8 +36,9 @@
 # inside the command that carries it (`git push origin x && rm -f y` is not a force-push).
 #   1. strip_noise: each heredoc's body and terminator line are dropped, and the rest of the line
 #      that opens it, with any line a backslash continues it onto, is kept and judged (`cat <<EOF |
-#      git push`); quoted spans become `_q_`; each innermost command substitution becomes `_q_` and
-#      its text is appended as a line of its own, so it is still judged as a command.
+#      git push`); a here-string (`<<<word`) opens none; quoted spans become `_q_`; each innermost
+#      command substitution becomes `_q_` and its text is appended as a line of its own, so it is
+#      still judged as a command.
 #   2. Split at `;`, newline, `&&`, `||`, `|`, `(`, `)`, a backtick and a lone `&`.
 #   3. Skip assignments and keywords (`if`, `then`, `env`, `sudo`, ...); the program is the next
 #      token. For git, skip global options and read the subcommand.
@@ -295,7 +296,7 @@ _COMMIT_PUSH = re.compile(r"\bgit\b[^;&|\n]*\b(?:commit|push)\b")
 _CD = re.compile(r"(?:^|[;&|(\n]\s*)cd\s+(?:'([^']*)'|\"([^\"]*)\"|([^\s;&|()]+))")
 
 _HEREDOC = re.compile(
-    r"<<-?\s*(?P<q>['\"]?)(?P<tag>[A-Za-z_][A-Za-z0-9_]*)(?P=q)"
+    r"(?<!<)<<-?\s*(?P<q>['\"]?)(?P<tag>[A-Za-z_][A-Za-z0-9_]*)(?P=q)"
     r"(?P<rest>(?:[^\\\n]|\\.|\\\n)*)\n"
     r"(?:.*\n)*?"
     r"[ \t]*(?P=tag)\b[^\n]*(?:\n|$)"
@@ -1290,6 +1291,7 @@ CASES = [
     ("cat <<'EOF' | git commit -F -\nsubject\n\n" + SESSION + "\nEOF\n", "attribution"),
     ("cat <<A; cat <<B\nx\nA\n<<C\nB\ngit push --force origin main\nC\n", "force-push"),
     ("cat <<EOF \\\n| git push --force origin main\nbody\nEOF\n", "force-push"),
+    ("cat <<<EOF\ngit push --force origin main\nEOF\n", "force-push"),
     # trailer-address: refusals
     (HEREDOC_MSG.format("Co-Authored-By: Free Models Router <noreply@anthropic.com>"),
      "trailer-address"),
