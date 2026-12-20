@@ -86,8 +86,9 @@ hard link inside a read-only tree to a private file shows that file. A Unix sock
 tree that holds a live socket is never passed. The command inherits standard input, output and
 error and can reopen what they name through `/proc/self/fd`, so a launcher gives it pipes or
 `/dev/null`, never a file it keeps. An environment variable can add private paths but never
-remove one: the defaults and the files under the passwd home always apply. A private list that
-exists but cannot be read or parsed is a refusal, not an empty list.
+remove one: the defaults and the files under the passwd home always apply. A `~` in an App's
+`key_file` means the passwd home here, whatever `HOME` is. A private list that exists but
+cannot be read or parsed is a refusal, not an empty list.
 
 Name: provisional, minted 2026-12-20 (UTC) by lane/158-host-sandbox (#242).
 """
@@ -107,6 +108,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import tomllib
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -202,11 +204,24 @@ def private_paths(environ, home):
             return []
         try:
             config = installation_tokens.load_config(path)
-        except installation_tokens.ConfigError:
+            with open(path, "rb") as handle:
+                document = tomllib.load(handle)
+        except (installation_tokens.ConfigError, tomllib.TOMLDecodeError, OSError):
             raise Refusal("the installation-token configuration does not load, so its App "
                           "keys cannot be kept private")
-        return [(f"app-key-{name}", os.path.abspath(app.key_file))
-                for name, app in config.apps.items()]
+        found = []
+        for name in config.apps:
+            raw = document["apps"][name]["key_file"]
+            if raw == "~":
+                key_file = home
+            elif raw.startswith("~/"):
+                key_file = os.path.join(home, raw[2:])
+            elif raw.startswith("~"):
+                raise Refusal("an App key_file names another user's home")
+            else:
+                key_file = os.path.abspath(raw)
+            found.append((f"app-key-{name}", key_file))
+        return found
 
     def _list_entries(path, count):
         if not os.path.lexists(path):
@@ -1185,8 +1200,7 @@ def _case_private_paths(temporary):
     anchor_dir = os.path.join(home, ".config", "agent_workflow")
     os.makedirs(anchor_dir, exist_ok=True)
     with open(os.path.join(anchor_dir, "installation_token.toml"), "w") as handle:
-        handle.write("[apps.agents]\napp_id = 1\n"
-                     f'key_file = "{os.path.join(temporary, "keys", "agents.pem")}"\n')
+        handle.write('[apps.agents]\napp_id = 1\nkey_file = "~/keys/agents.pem"\n')
     with open(os.path.join(anchor_dir, "sandbox_private"), "w") as handle:
         handle.write("# a comment\nmy-notes\n\n")
     other = os.path.join(temporary, "home-other")
@@ -1198,6 +1212,8 @@ def _case_private_paths(temporary):
     if labels != expected:
         return f"labels are {labels}, want {expected}"
     paths = dict(private_paths(environ, home))
+    if paths["app-key-agents"] != os.path.join(home, "keys", "agents.pem"):
+        return "app-key-agents is not the anchor's keys/agents.pem"
     if paths["private-1"] != os.path.join(home, "my-notes"):
         return f"private-1 is {paths['private-1']}"
     for label, _relative in PRIVATE_DEFAULTS:
@@ -1237,6 +1253,15 @@ def _case_private_paths(temporary):
         pass
     else:
         return "a configuration that does not load gave entries"
+    user_key = os.path.join(anchor_dir, "user-key.toml")
+    with open(user_key, "w") as handle:
+        handle.write('[apps.agents]\napp_id = 1\nkey_file = "~root/keys/x.pem"\n')
+    try:
+        private_paths({**environ, "INSTALLATION_TOKEN_CONFIG": user_key}, home)
+    except Refusal:
+        pass
+    else:
+        return "an App key_file naming another user's home was accepted"
     directory_list = os.path.join(temporary, "config-dir-list")
     os.makedirs(os.path.join(directory_list, "agent_workflow", "sandbox_private"))
     try:
