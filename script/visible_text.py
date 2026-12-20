@@ -401,7 +401,9 @@ class _Parser(html.parser.HTMLParser):
     def _link(self, attrs, inner):
         if not inner.strip():
             return ''
-        href = attrs.get('href') or ''
+        href, counts = strip_invisible(attrs.get('href') or '')
+        self.removed.update(counts)
+        href = ' '.join(href.split())
         if (not href or href.startswith('#') or href == inner.strip()
                 or inner.strip() == '[image]'):
             return inner
@@ -521,6 +523,7 @@ HTML_CASES = [
     ('highlight language invalid', '<div class="highlight-source-bad_name"><pre><code>x</code></pre></div>', ['```\nx\n```'], ['bad_name'], {}),
     ('line separator counted', '<p>a\u2028b</p>', ['a b'], [], {'line-separator': 1}),
     ('invisible in code fence', '<pre><code>``\u200b`</code></pre>', ['````\n```\n````'], ['\u200b'], {'invisible-format': 1}),
+    ('link address line separator', '<blockquote><p><a href="https://e.example/a\u2028b">x</a> q</p></blockquote>', ['> [x](https://e.example/a b) q'], [], {'line-separator': 1}),
 ]
 
 DOCUMENTS = [
