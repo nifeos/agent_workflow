@@ -1009,7 +1009,14 @@ def _case_flags(temporary):
     if os.getuid() != 0:
         binary = os.path.join(temporary, "bwrap-fake")
         with open(binary, "w") as handle:
-            handle.write("#!/bin/sh\nexit 0\n")
+            handle.write("#!/bin/sh\n"
+                         'fd=\n'
+                         'while [ $# -gt 0 ]; do\n'
+                         '  if [ "$1" = "--json-status-fd" ]; then fd="$2"; fi\n'
+                         '  shift\n'
+                         'done\n'
+                         'printf \'{"child-pid": 1}\n{"exit-code": 0}\n\' >&$fd\n'
+                         "exit 0\n")
         os.chmod(binary, 0o755)
         plan = dataclasses.replace(_case_plan(temporary), bwrap=binary)
         with contextlib.redirect_stderr(io.StringIO()):
