@@ -135,6 +135,14 @@
 #   - a `<<TAG` that opens no heredoc (inside a quoted span, a comment or an arithmetic `$(( ))`,
 #     as in `echo "<<EOF"` or `$((1<<y))`) is read as one, so the lines up to a later line equal
 #     to its tag are dropped unjudged (nifeos/agent_workflow#279);
+#   - an opening line that goes on past a newline inside a quoted span or an open `$(` is cut at
+#     that newline, so the command after it is dropped with the heredoc's body
+#     (nifeos/agent_workflow#279);
+#   - a heredoc ends at the first line that begins with its tag (`EOF.x`, or `  EOF` after a plain
+#     `<<`), where bash wants the tag alone, so a `<<TAG` after that line can hide the lines after
+#     the real terminator (nifeos/agent_workflow#282);
+#   - each `<<TAG` that finds no terminator scans the rest of the command, so thousands of them
+#     make the hook slow: about 15 s for 12,000 on one line (nifeos/agent_workflow#283);
 #   - a git alias that expands to a refused command passes;
 #   - `git reset <sha>` and `git reset <branch>` move HEAD under the default `--mixed` mode and
 #     pass; only a revision spelled with `~`, `^` or `@{` is caught;
