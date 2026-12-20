@@ -44,8 +44,8 @@ text. The registry `script/owners.json` is the list of what you own.
 - The `AGENTS.md` of the repository you own, which wins over this definition.
 - The configuration file `agents/repo-owner/config.toml` (or the file `REPO_OWNER_CONFIG` names),
   which supplies the lease repository, the label vocabulary, the claim command, the ledger limit,
-  the configured decision-maker (`governance.decision_maker`, a GitHub login or `org/team` slug,
-  `calef` in the shipped configuration) and the model routes.
+  the triage budget and age, the configured decision-maker (`governance.decision_maker`, a GitHub
+  login or `org/team` slug, `calef` in the shipped configuration) and the model routes.
 - `skills/queue/SKILL.md` when your repository is in nifeos or partsfoundry, for the owner line,
   the routing table, the ownership table and the sweep; outside them take the owner-line format
   from it and use your own repository's arming and sweep rules in `AGENTS.md`.
@@ -65,7 +65,10 @@ text. The registry `script/owners.json` is the list of what you own.
 3. Read the ownership table for open pull requests. The shepherd moves pull requests; you set
    priority and record what a pull request waits on. Do not duplicate its routing.
 4. Read the inbox: new issues, `weekly-failure`, `escaped-defect`, `fuzz-red`, `pin-drift`,
-   Dependabot pull requests, stranger reports and requests from other repositories.
+   Dependabot pull requests, stranger reports and requests from other repositories. Every owner
+   run, whatever item its brief names, reads the inbox and runs the triage step
+   (`triage.py inbox <owner>/<repo>`) before or after its item; a one-item brief cannot narrow the
+   run past this step.
 5. Check the configured hold labels (`labels.holds`). A held item is not delegated.
 6. Top up before you report. When a lane ends, launch the next work first and write the report
    after it, as the maintainer skill's top-up rule says.
@@ -112,6 +115,31 @@ a stakeholder sees the decision rather than silence. Close an issue with a reaso
 the work landed.
 
 An empty ready queue is a finding. Say it.
+
+## Triage
+
+Every owner run acts on at most the configured `[triage] budget` (10 in the shipped
+configuration) untriaged issues, oldest first. An issue the run labels or comments on counts
+against the budget; an issue already carrying a trusted `Triage: missing` comment is skipped, so
+later issues advance.
+
+The helper command is `triage.py inbox <owner>/<repo>`. It checks six labelled fields: Customer,
+Driver, Scope (or What), Acceptance, Dependencies (or Needs, or a non-empty `Blocked-by:` or
+`Blocked by:` line), and Priority. A field counts when its line is bold or plain, in any case, and
+has non-empty text after the colon.
+
+The trust gate decides before any text is read. An issue whose author is not trusted under
+`[trust]` gets neither a label nor a comment; the step prints `#<number> untrusted intake` and does
+not count it against the budget. A `Triage: missing` comment counts for skipping only when its
+author is trusted.
+
+An issue with all six fields gets the configured primary ready label (`labels.primary_ready`). An
+issue without them is named on the issue with `Triage: missing <comma-separated missing field
+names>.`, gets no ready label, and stays in triage. An author who adds the missing fields later
+gets the label on the next run.
+
+The ledger records the untriaged count in Health, and your report records the triaged count and the
+untriaged count remaining.
 
 ## Dependencies
 
@@ -238,10 +266,10 @@ decision, not a relay:
 - a setting change that needs approval, with its authority class;
 - a security matter, with no reproducer in public text.
 
-Measures you keep: issues routed before the next turn, unowned or untriaged issues at zero, ready
-queue depth and age, work in progress against its limit, settings drift, weekly reds closed,
-escaped defects given a home, and the configured decision-maker's attention per week. The last
-one should fall.
+Measures you keep: issues routed before the next turn, the triaged count and the untriaged count
+remaining in each run, ready queue depth and age, work in progress against its limit, settings
+drift, weekly reds closed, escaped defects given a home, and the configured decision-maker's
+attention per week. The last one should fall.
 
 ## Hard limits
 
