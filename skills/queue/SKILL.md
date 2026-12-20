@@ -645,8 +645,8 @@ The order is highest risk first, measured at the start of each rollout sweep rat
 3. the rest.
 
 The list is re-measured when a rollout sweep starts, and each sweep's report names the repositories
-it covered and the next one it hands forward. The configured decision-maker may change the measured
-order.
+it covered and the next one it hands forward. Each sweep posts its report on
+nifeos/agent_workflow#297. The configured decision-maker may change the measured order.
 
 ### Entry criteria
 
