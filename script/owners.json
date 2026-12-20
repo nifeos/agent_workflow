@@ -98,7 +98,7 @@
   "ownership_table": {
     "script": "script/ownership_table",
     "owner": "shepherd",
-    "description": "Render and write the table of every open pull request and its mover."
+    "description": "Render the ownership table from GitHub and host-local state, and record its local annotations."
   },
   "permission_probe": {
     "script": "script/permission_probe",
