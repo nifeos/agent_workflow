@@ -1802,6 +1802,7 @@ def selftest():
             answer_gh(gh_report('{"number": "x"}\n'), gh_arguments))
         calls = gh_arguments[before_args:]
         check(status == 3, f"exit {status!r}, not 3")
+        check("which is not an issue" in err, f"stderr {err!r}")
         check(not any("-X" in call for call in calls), "a write was made")
         finish()
 
