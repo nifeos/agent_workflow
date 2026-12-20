@@ -290,11 +290,12 @@ Every grant GitHub reported held `metadata: read`.
 
 `script/permission_probe app-reach --job <job>` measures the one-repository narrowing for the `lane`
 row (the agents App) and the `pull-request-reviewer` row (the reviewer App). The canary token is the
-one under test, and the sibling's own token is the control. It mints the canary token, then the
-same row on `calef/agent-workflow-permission-canary-sibling` and on
-`partsfoundry/crate-workflows-test` (the control, named by its `partsfoundry-installed` row) and
-`partsfoundry/org-policy`, and with the canary token it reads the sibling's README, opens an issue
-and writes a file there, each expected refused.
+one under test. It mints the canary token, then the same row's token on
+`calef/agent-workflow-permission-canary-sibling`, which reads the sibling's README as the control.
+With the canary token it then reads that README, opens an issue and writes a file on the sibling,
+each expected refused. Last it mints the row on `partsfoundry/crate-workflows-test`, which shows
+the App is installed in partsfoundry, and on `partsfoundry/org-policy`, expected refused. Each
+mint beyond the canary starts from an empty cache entry, so the run revokes only its own tokens.
 
 Measured on 2026-12-19 (UTC) from nifeos/agent_workflow@`2c1a37b8003d` with run tag
 `reach-202612192337`.
