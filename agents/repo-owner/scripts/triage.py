@@ -6,6 +6,7 @@
     triage.py label <owner>/<repo> <N>         add the triaged label
     triage.py hold <owner>/<repo> <N> --label L
     triage.py release <owner>/<repo> <N> --label L
+    triage.py inbox <owner>/<repo>             triage the inbox within the configured budget
     triage.py --selftest
 
 The configured ready label (default `triaged`) means the repo owner has assessed the issue, placed
@@ -24,7 +25,37 @@ configuration (`claim.command`); this script reads and labels, and does not clai
 call per issue. The configured claim command refuses such an issue, so a stale ready line is a
 report to check.
 
+`inbox` lets every owner run triage the open issues within a bounded budget. The `[triage]` section
+supplies `budget`, at most this many untriaged issues one run acts on, oldest first, and
+`age_hours`, the age past which an untriaged issue is stale, reserved for the stale trigger that
+#257 adds, which no command reads yet; the shipped values remain 10 and 24, and both are
+integers at least 1. `inbox` reads the untriaged issues oldest first and stops after the
+configured budget. An issue whose author is not trusted under `[trust]` is printed as
+`#<number> untrusted intake` and is neither labelled nor commented on, and it does not count
+against the budget. An issue with the six labelled fields, Customer, Driver, Scope or What,
+Acceptance, Dependencies or Needs or a non-empty `Blocked-by:` or `Blocked by:` line, and Priority,
+bold or plain and case-insensitive, each with non-empty text after the colon, gets the configured
+primary ready label (`labels.primary_ready`). An issue without them gets one comment,
+`Triage: missing <names>.`, with the missing names in field order joined by a comma and a space,
+and no ready label. An issue already carrying a `Triage: missing` comment from a trusted author is
+skipped, and an issue whose author adds the missing fields later gets the label on a later run.
+`inbox` prints one line for each acted or untrusted issue and a final line
+`inbox: triaged <n>, missing <n>, untriaged remaining <n>`.
+
+`inbox` acts on trusted authors only and loads trust with `trust.load_trust(settings, run=gh)`. A
+`Triage: missing` comment counts only when its author is trusted, and comment authors are checked
+as given, never rewritten as a bot. It stays inside #162's restrictive rule: an outside issue is
+not labelled or commented on, and only a trusted author's `Triage: missing` comment counts;
+widening that rule to accepted outside issues is #162's to set.
+
+The stale trigger and the triage-only run are the follow-up for #237.
+
 Exit 0 on success, 1 when GitHub fails, 2 on bad usage.
+
+BUGS.
+
+1. `inbox` reads an issue's first 100 comments; a `Triage: missing` comment past them is not seen,
+   and the issue is commented again.
 """
 
 import argparse
@@ -32,14 +63,27 @@ import contextlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import config  # noqa: E402
+import trust  # noqa: E402
 
 Failure = config.Failure
+
+FIELDS = (
+    ('Customer', ('customer',)),
+    ('Driver', ('driver',)),
+    ('Scope', ('scope', 'what')),
+    ('Acceptance', ('acceptance',)),
+    ('Dependencies', ('dependencies', 'needs')),
+    ('Priority', ('priority',)),
+)
+BLOCKED_NAMES = ('blocked-by', 'blocked by')
+TRIAGE_MISSING_PREFIX = 'Triage: missing'
 
 
 def gh(*args, input_text=None):
@@ -51,7 +95,8 @@ def gh(*args, input_text=None):
 
 def issues(repo):
     out = gh('issue', 'list', '-R', repo, '--state', 'open',
-             '--json', 'number,title,labels,assignees', '--limit', '200')
+             '--json', 'number,title,labels,assignees,createdAt,body,comments,author',
+             '--limit', '200')
     return json.loads(out or '[]')
 
 
@@ -85,6 +130,47 @@ def ready(items, labels):
             and not classify(i, labels)['closed'] and not classify(i, labels)['claimed']]
 
 
+def field_text(body, names):
+    """The text after the first matching field line with non-empty text, else None."""
+    for line in (body or '').splitlines():
+        for name in names:
+            found = re.match(r'\s*(?:\*\*)?' + re.escape(name) + r'(?:\*\*)?:\s*'
+                             r'(?:\*\*)?(.*)$', line, re.IGNORECASE)
+            if found and found.group(1).strip():
+                return found.group(1).strip()
+    return None
+
+
+def missing_fields(body):
+    """The canonical field names, in FIELDS order, that the body does not carry."""
+    absent = []
+    for name, names_ in FIELDS:
+        if field_text(body, names_):
+            continue
+        if name == 'Dependencies' and field_text(body, BLOCKED_NAMES):
+            continue
+        absent.append(name)
+    return absent
+
+
+def issue_author_trusted(issue, trusted):
+    author = issue.get('author') or {}
+    login = author.get('login')
+    if author.get('is_bot') and isinstance(login, str) and login.startswith('app/'):
+        return trust.author_trusted(login[4:] + '[bot]', trusted)
+    return trust.author_trusted(login, trusted)
+
+
+def has_triage_comment(issue, trusted):
+    for comment in issue.get('comments', []):
+        body = comment.get('body')
+        if isinstance(body, str) and body.startswith(TRIAGE_MISSING_PREFIX):
+            login = (comment.get('author') or {}).get('login')
+            if trust.author_trusted(login, trusted):
+                return True
+    return False
+
+
 def ensure_label(repo, name, color, description):
     try:
         gh('label', 'create', name, '-R', repo, '--color', color, '--description', description)
@@ -92,21 +178,78 @@ def ensure_label(repo, name, color, description):
         pass
 
 
+def apply_ready_label(repo, number, labels):
+    """Add the primary ready label and drop the other ready labels; return the primary."""
+    primary = labels['primary_ready']
+    ensure_label(repo, primary, labels['ready_color'], labels['ready_description'])
+    current = json.loads(gh('issue', 'view', str(number), '-R', repo,
+                            '--json', 'labels') or '{}')
+    gh('issue', 'edit', str(number), '-R', repo, '--add-label', primary)
+    for other in labels['ready']:
+        if other != primary and other in names(current):
+            gh('issue', 'edit', str(number), '-R', repo, '--remove-label', other)
+    return primary
+
+
+def inbox(repo, settings):
+    labels = settings['labels']
+    budget = settings['triage']['budget']
+    trusted = trust.load_trust(settings, run=gh)
+    pending = sorted(untriaged(issues(repo), labels),
+                     key=lambda i: (i.get('createdAt') or '', i['number']))
+    acted = 0
+    triaged = 0
+    missing = 0
+    for issue in pending:
+        if acted >= budget:
+            break
+        number = issue['number']
+        if not issue_author_trusted(issue, trusted):
+            print(f'#{number} untrusted intake')
+            continue
+        absent = missing_fields(issue.get('body'))
+        if not absent:
+            primary = apply_ready_label(repo, number, labels)
+            print(f'#{number} triaged: {primary}')
+            triaged += 1
+            acted += 1
+            continue
+        if has_triage_comment(issue, trusted):
+            continue
+        text = ', '.join(absent)
+        gh('issue', 'comment', str(number), '-R', repo, '--body',
+           f'{TRIAGE_MISSING_PREFIX} {text}.')
+        print(f'#{number} missing: {text}')
+        missing += 1
+        acted += 1
+    print(f'inbox: triaged {triaged}, missing {missing}, '
+          f'untriaged remaining {len(pending) - triaged}')
+    return 0
+
+
 def main(argv):
     if '--selftest' in argv:
         return selftest()
+    usage = __doc__.split('\n\n')[1]
     parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument('command', choices=('list', 'ready', 'label', 'hold', 'release'))
+    parser.add_argument('command',
+                        choices=('list', 'ready', 'label', 'hold', 'release', 'inbox'))
     parser.add_argument('repo')
     parser.add_argument('number', nargs='?', type=int)
     parser.add_argument('--label')
     try:
         args = parser.parse_args(argv)
     except SystemExit:
-        print(__doc__.split('\n\n')[1], file=sys.stderr)
+        print(usage, file=sys.stderr)
+        return 2
+    if args.command == 'inbox' and (args.number is not None or args.label is not None):
+        print(usage, file=sys.stderr)
         return 2
     try:
-        labels = config.load()['labels']
+        settings = config.load()
+        labels = settings['labels']
+        if args.command == 'inbox':
+            return inbox(args.repo, settings)
         if args.command == 'list':
             for issue in untriaged(issues(args.repo), labels):
                 state = classify(issue, labels)
@@ -121,16 +264,7 @@ def main(argv):
             print(f'{args.command} needs an issue number', file=sys.stderr)
             return 2
         if args.command == 'label':
-            primary = labels['primary_ready']
-            ensure_label(args.repo, primary, labels['ready_color'],
-                         labels['ready_description'])
-            current = json.loads(gh('issue', 'view', str(args.number), '-R', args.repo,
-                                    '--json', 'labels') or '{}')
-            gh('issue', 'edit', str(args.number), '-R', args.repo, '--add-label', primary)
-            for other in labels['ready']:
-                if other != primary and other in names(current):
-                    gh('issue', 'edit', str(args.number), '-R', args.repo,
-                       '--remove-label', other)
+            primary = apply_ready_label(args.repo, args.number, labels)
             print(f'#{args.number}: {primary}')
             return 0
         if not args.label:
@@ -246,7 +380,33 @@ def selftest():
             ('override ready labels', override['ready'], ('go',)),
             ('override primary ready', override['primary_ready'], 'go'),
             ('override ready color', override['ready_color'], '00ff00'),
+            ('default triage budget', settings['triage']['budget'], 10),
+            ('default triage age hours', settings['triage']['age_hours'], 24),
         ]
+        triage_override_path = os.path.join(tmp, 'triage-override.toml')
+        with open(triage_override_path, 'w', encoding='utf-8') as f:
+            f.write('[triage]\nbudget = 3\nage_hours = 6\n')
+        triage_override = config.load(
+            env={'REPO_OWNER_CONFIG': triage_override_path})['triage']
+        cases += [
+            ('override triage budget', triage_override['budget'], 3),
+            ('override triage age hours', triage_override['age_hours'], 6),
+        ]
+        refusal_files = (
+            ('budget refusal', 'budget = 0', 'budget', ()),
+            ('budget type refusal', 'budget = "10"', 'budget', ('integer',)),
+            ('age hours refusal', 'age_hours = 0', 'age_hours', ()),
+            ('age hours type refusal', 'age_hours = "24"', 'age_hours', ('integer',)),
+        )
+        for name, line, key, extra in refusal_files:
+            path = os.path.join(tmp, name.replace(' ', '-') + '.toml')
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write('[triage]\n' + line + '\n')
+            error = error_of(lambda path=path: config.load(
+                env={'REPO_OWNER_CONFIG': path})) or ''
+            cases.append((name, (path in error, key in error)
+                          + tuple(word in error for word in extra),
+                          (True, True) + (True,) * len(extra)))
         missing = os.path.join(tmp, 'missing.toml')
         cases.append(('missing config refused',
                       missing in (error_of(lambda: config.load(
@@ -288,6 +448,189 @@ def selftest():
             ('custom ignored issues are not ready',
              [i['number'] for i in ready(custom_items, custom_labels)], []),
         ]
+
+        def write(name, text):
+            path = os.path.join(tmp, name)
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(text)
+            return path
+
+        def issue(number, created, body, title=None, author=None, comments=(),
+                  label_names=(), assignees=()):
+            return {'number': number, 'title': title or f'issue {number}',
+                    'labels': [{'name': name} for name in label_names],
+                    'assignees': [{'login': login} for login in assignees],
+                    'createdAt': created, 'body': body, 'comments': list(comments),
+                    'author': author or {'login': 'member'}}
+
+        def comment(body, login='member'):
+            return {'author': {'login': login}, 'body': body}
+
+        def called(calls, *args):
+            return any(call == args for call in calls)
+
+        def run_main(argv, fake, path=None):
+            globals()['gh'] = fake
+            previous = os.environ.pop(config.ENV, None)
+            if path is not None:
+                os.environ[config.ENV] = path
+            out, err = io.StringIO(), io.StringIO()
+            try:
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    rc = main(list(argv))
+            finally:
+                os.environ.pop(config.ENV, None)
+                if previous is not None:
+                    os.environ[config.ENV] = previous
+            return rc, out.getvalue(), err.getvalue()
+
+        def fake_inbox(fixture):
+            recorded = []
+
+            def fake(*args, input_text=None):
+                recorded.append(args)
+                if args[:2] == ('api', '--paginate'):
+                    return 'member\n'
+                if args[:2] == ('issue', 'list'):
+                    return json.dumps(fixture)
+                if args[:2] == ('issue', 'view'):
+                    found = [i for i in fixture if str(i['number']) == args[2]]
+                    return json.dumps(
+                        {'labels': found[0].get('labels', []) if found else []})
+                return ''
+            return fake, recorded
+
+        all_fields = ('**Customer:** a user\n**Driver:** the scheduler\n**Scope:** triage\n'
+                      '**Acceptance:** the label\n**Dependencies:** none\n**Priority:** high\n')
+        half_fields = ('**Customer:** a user\n**Driver:** the scheduler\n**Scope:** triage\n'
+                       '**Dependencies:** none\n')
+        saved_gh = globals()['gh']
+        saved_config = os.environ.pop(config.ENV, None)
+        try:
+            fixture_a = [
+                issue(30, '2026-12-18T00:00:00Z', all_fields),
+                issue(31, '2026-12-19T00:00:00Z', half_fields),
+            ]
+            fake, recorded = fake_inbox(fixture_a)
+            rc, out, _ = run_main(['inbox', 'o/r'], fake)
+            cases += [
+                ('inbox complete issue is labelled',
+                 (rc, called(recorded, 'issue', 'edit', '30', '-R', 'o/r',
+                             '--add-label', 'triaged'),
+                  [call for call in recorded if call[:3] == ('issue', 'comment', '30')]),
+                 (0, True, [])),
+                ('inbox incomplete issue is commented',
+                 (called(recorded, 'issue', 'comment', '31', '-R', 'o/r', '--body',
+                         'Triage: missing Acceptance, Priority.'),
+                  [call for call in recorded if call[:3] == ('issue', 'edit', '31')]),
+                 (True, [])),
+                ('inbox output lines', out.splitlines(),
+                 ['#30 triaged: triaged', '#31 missing: Acceptance, Priority',
+                  'inbox: triaged 1, missing 1, untriaged remaining 1']),
+            ]
+
+            budget_one = write('budget-one.toml', '[triage]\nbudget = 1\n')
+            fixture_b = [
+                issue(35, '2026-12-18T00:00:00Z', all_fields),
+                issue(36, '2026-12-19T00:00:00Z', all_fields),
+            ]
+            fake, recorded = fake_inbox(fixture_b)
+            rc, out, _ = run_main(['inbox', 'o/r'], fake, budget_one)
+            cases.append(
+                ('inbox budget stops at configured number',
+                 (called(recorded, 'issue', 'edit', '35', '-R', 'o/r',
+                         '--add-label', 'triaged'),
+                  [call for call in recorded if call[2:3] == ('36',)
+                   and call[:2] in (('issue', 'edit'), ('issue', 'comment'))],
+                  out.splitlines()),
+                 (True, [], ['#35 triaged: triaged',
+                             'inbox: triaged 1, missing 0, untriaged remaining 1'])))
+
+            fixture_c = [
+                issue(50, '2026-12-18T00:00:00Z', half_fields,
+                      comments=[comment('Triage: missing Priority.')]),
+                issue(51, '2026-12-19T00:00:00Z', all_fields),
+            ]
+            fake, recorded = fake_inbox(fixture_c)
+            rc, out, _ = run_main(['inbox', 'o/r'], fake, budget_one)
+            cases.append(
+                ('inbox commented issue is skipped',
+                 ([call for call in recorded if call[:3] == ('issue', 'comment', '50')],
+                  called(recorded, 'issue', 'edit', '51', '-R', 'o/r',
+                         '--add-label', 'triaged'),
+                  out.splitlines()),
+                 ([], True, ['#51 triaged: triaged',
+                             'inbox: triaged 1, missing 0, untriaged remaining 1'])))
+
+            budget_two = write('budget-two.toml', '[triage]\nbudget = 2\n')
+            fixture_d = [
+                issue(45, '2026-12-16T00:00:00Z', all_fields,
+                      author={'login': 'outsider'}),
+                issue(46, '2026-12-17T00:00:00Z', all_fields),
+                issue(47, '2026-12-18T00:00:00Z', half_fields,
+                      comments=[comment('Triage: missing Acceptance, Priority.',
+                                        login='outsider')]),
+            ]
+            fake, recorded = fake_inbox(fixture_d)
+            rc, out, _ = run_main(['inbox', 'o/r'], fake, budget_two)
+            cases += [
+                ('inbox untrusted author is not labelled',
+                 ([call for call in recorded if call[2:3] == ('45',)
+                   and call[:2] in (('issue', 'edit'), ('issue', 'comment'))],
+                  '#45 untrusted intake' in out.splitlines()),
+                 ([], True)),
+                ('inbox untrusted author does not use budget',
+                 (called(recorded, 'issue', 'edit', '46', '-R', 'o/r',
+                         '--add-label', 'triaged'),
+                  called(recorded, 'issue', 'comment', '47', '-R', 'o/r', '--body',
+                         'Triage: missing Acceptance, Priority.'),
+                  out.splitlines()),
+                 (True, True, ['#45 untrusted intake', '#46 triaged: triaged',
+                               '#47 missing: Acceptance, Priority',
+                               'inbox: triaged 1, missing 1, untriaged remaining 2'])),
+                ('inbox untrusted triage comment is ignored',
+                 called(recorded, 'issue', 'comment', '47', '-R', 'o/r', '--body',
+                        'Triage: missing Acceptance, Priority.'),
+                 True),
+            ]
+
+            fixture_e = [
+                issue(52, '2026-12-19T00:00:00Z', all_fields,
+                      comments=[comment('Triage: missing Priority.')]),
+            ]
+            fake, recorded = fake_inbox(fixture_e)
+            rc, out, _ = run_main(['inbox', 'o/r'], fake)
+            cases.append(
+                ('inbox commented complete issue is labelled',
+                 (called(recorded, 'issue', 'edit', '52', '-R', 'o/r',
+                         '--add-label', 'triaged'),
+                  [call for call in recorded if call[:3] == ('issue', 'comment', '52')],
+                  out.splitlines()),
+                 (True, [], ['#52 triaged: triaged',
+                             'inbox: triaged 1, missing 0, untriaged remaining 0'])))
+
+            fixture_f = [
+                issue(53, '2026-12-19T00:00:00Z', all_fields,
+                      author={'login': 'app/github-actions', 'is_bot': True}),
+                issue(54, '2026-12-19T01:00:00Z',
+                      all_fields.replace('**Priority:** high\n', ''),
+                      comments=[comment('Triage: missing Priority.',
+                                        login='github-actions')]),
+            ]
+            fake, recorded = fake_inbox(fixture_f)
+            rc, out, _ = run_main(['inbox', 'o/r'], fake)
+            cases += [
+                ('inbox trusted bot author is labelled',
+                 called(recorded, 'issue', 'edit', '53', '-R', 'o/r',
+                        '--add-label', 'triaged'), True),
+                ('inbox bare comment author is not a bot',
+                 called(recorded, 'issue', 'comment', '54', '-R', 'o/r', '--body',
+                        'Triage: missing Priority.'), True),
+            ]
+        finally:
+            globals()['gh'] = saved_gh
+            if saved_config is not None:
+                os.environ[config.ENV] = saved_config
     bad = 0
     for label, got, want in cases:
         if got != want:

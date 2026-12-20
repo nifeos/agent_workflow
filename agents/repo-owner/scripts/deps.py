@@ -190,6 +190,7 @@ def selftest():
         'ledger': {
             'wip_limit': 4,
         },
+        'triage': {'budget': 10, 'age_hours': 24},
         'governance': {
             'decision_maker': 'calef',
         },
