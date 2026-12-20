@@ -123,13 +123,13 @@ the harness:
 
 - Under **Claude Code**, start it as a background command and end the turn: the harness wakes the
   session that started it when it exits.
-- Under **opencode**, a background command dies with the run, and its exit reaches nobody. A
-  shepherd runs a watcher only in the foreground of its turn, as one shell call whose tool timeout
-  is 600 seconds longer than the watcher's (`script/pr_wait <owner>/<repo>#<N> --timeout 3000`,
-  with a tool timeout of 3600000 milliseconds), and only on the one pull request its brief names
-  with `watch <owner>/<repo>#<N>`. The event line returns to the same turn. Every other pull
-  request it leaves waiting gets the row `parked: sweep` ("The ownership table"), and so does the
-  watched one when its watcher exits `timeout`.
+- Under **opencode**, a background command's exit reaches nobody once the run ends (on Linux the
+  launcher also kills it). A shepherd runs a watcher only in the foreground of its turn, as one
+  shell call whose tool timeout is 600 seconds longer than the watcher's (`script/pr_wait
+  <owner>/<repo>#<N> --timeout 3000`, with a tool timeout of 3600000 milliseconds), and only on
+  the one pull request its brief names with `watch <owner>/<repo>#<N>`. The event line returns to
+  the same turn. Every other pull request it leaves waiting gets the row `parked: sweep` ("The
+  ownership table"), and so does the watched one when its watcher exits `timeout`.
 
 A row whose mover is a watcher names it with its evidence, `watcher on <owner>/<repo>#<M> by
 <owner string>`. `<M>` is the pull request the watcher runs on, the row's own or a blocker, and the
@@ -168,7 +168,7 @@ action: the first row that matches it.
 | event | action |
 |---|---|
 | `check-failed`, and the log shows a flake or an infrastructure failure (a lost runner, a network timeout, a rate limit, or an `actions/checkout` that could not reach github.com) | re-run the failed jobs once (`gh run rerun <run> --failed`); a second failure on the same check routes as a real one, unless its log still shows the infrastructure signature. A job that failed in checkout did not read the change, so its name is not evidence about it |
-| `behind`, `dirty`, `check-failed`, `queue-unmergeable` or `ejected`, on a pull request Dependabot opened | `behind` or `dirty`: comment `@dependabot rebase` on it, and its new head waits for a new review; a command that gets no answer is a stall ("Dependency reviews", last paragraph). Any other: report it to the maintainer. Never push to it, and never brief an agent to push to it or arm it |
+| `behind`, `dirty`, `check-failed`, `queue-unmergeable` or `ejected`, on a pull request Dependabot opened | `behind` or `dirty`: first run the command test under "Dependency reviews"; when it finds nothing pending, comment `@dependabot rebase` on it, and its new head waits for a new review. Any other: report it to the maintainer. Never push to it, and never brief an agent to push to it or arm it |
 | `unarmed` or `auto-merge-off`, and the pull request is ready and green, and Dependabot did not open it | arm it, by the table above |
 | `unarmed` or `auto-merge-off` on a pull request Dependabot opened (`dependabot[bot]`) | "Dependency reviews" below |
 | `behind` or `dirty` with a mechanical cause (main to merge in, a CHANGELOG conflict, a pin bump) | a `junior-engineer`, with a short specification in its brief |
@@ -217,27 +217,28 @@ as `older-head`. Arm a pull request with the label on only by this table. In
 partsfoundry/crate-workflows, `arm.yml` is the reusable workflow itself and
 `arm-this-repository.yml` calls it, so the same test holds there.
 
-A `@dependabot rebase` or `@dependabot recreate` comment is answered when Dependabot reacts to it
-or pushes a new head. One with neither after one sweep is a stall, not a wait. Read the newest
-such comment, its reactions and the head:
+A `@dependabot rebase` or `@dependabot recreate` comment is answered when Dependabot pushes a new
+head. One without a new head after one sweep is a stall, not a wait, whether or not Dependabot
+reacted to it. Read the newest such comment or stall note, and the head:
 
 ```
-gh api repos/<owner>/<repo>/issues/<N>/comments --paginate --jq '.[] | select(.body | startswith("@dependabot ")) | "\(.id) \(.created_at) \(.body | split("\n")[0])"' | tail -1
-gh api repos/<owner>/<repo>/issues/comments/<id>/reactions --jq '[.[] | select(.user.login == "dependabot[bot]")] | length'
+gh api repos/<owner>/<repo>/issues/<N>/comments --paginate --jq '.[] | select(.body | test("^(@dependabot (rebase|recreate)|Dependabot stall:)")) | "\(.id) \(.created_at) \(.body | split("\n")[0])"' | tail -1
 gh pr view <N> -R <owner>/<repo> --json commits --jq '.commits[-1].committedDate'
 ```
 
-It is a stall when the comment is at least 60 minutes old, Dependabot's reactions number 0, and
-the head's `committedDate` is older than the comment's `created_at`. A stalled `@dependabot
-rebase` gets one comment `@dependabot recreate`, and the row stays `parked: sweep`. For a stalled
-`@dependabot recreate`, comment `Dependabot stall: recreate at <created_at> got no reaction and no
-new head`, report the pull request to the maintainer, and park it, `parked: architect <that
-comment's URL>`; post no third command.
+Run this test before `script/dependency_verdict read`, and before any new command:
 
-Run this test before `script/dependency_verdict read`. While the newest command is newer than the
-head and not yet a stall, the pull request waits for Dependabot: the row reads `parked: sweep` and
-no review launches. A stall routes as above. Only a pull request with no such pending command goes
-on to the table above.
+- The newest is a `Dependabot stall:` note, and the head is older than it: the stall is already
+  reported and the row stays `parked: architect <that note's URL>`. Change nothing.
+- The newest is a command, the head's `committedDate` is older than its `created_at`, and it is
+  under 60 minutes old: the pull request waits for Dependabot. The row reads `parked: sweep`; post
+  nothing and launch no review.
+- The same, at least 60 minutes old: it is a stall. A stalled `@dependabot rebase` gets one comment
+  `@dependabot recreate`, and the row stays `parked: sweep`. For a stalled `@dependabot recreate`,
+  comment `Dependabot stall: recreate at <created_at> got no new head`, report the pull request to
+  the maintainer, and park it, `parked: architect <that comment's URL>`; post no third command.
+- Otherwise (no such comment, or a head newer than it) nothing is pending: go on to the table
+  above, or post the command the routing table gives.
 
 ## The ownership table
 
@@ -332,9 +333,8 @@ owner line, running checks and the merge queue, over a far shorter idle time.
 5. For each draft, read its hold paragraph and check every item it waits on.
 6. List the open pull requests Dependabot opened (`gh search prs --owner nifeos --owner partsfoundry
    --state open --author app/dependabot`). Route each that is not armed by "Dependency reviews",
-   including a command that stalled (its last paragraph). Check each that is armed as follows; when
-   a `gh` call or the script fails (exit 1 or 2), report the error line to the maintainer and change
-   nothing.
+   the command test there first. Check each that is armed as follows; when a `gh` call or the
+   script fails (exit 1 or 2), report the error line to the maintainer and change nothing.
    - Labelled `dependency-review`, or in a repository that does not call the arm workflow (the
      test under "Dependency reviews"): run `script/dependency_verdict read`. Unless it prints
      `nothing-flagged`, disarm it (`gh pr merge <N> -R <owner>/<repo> --disable-auto`) and route

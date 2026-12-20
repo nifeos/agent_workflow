@@ -28,8 +28,8 @@ watcher. It holds four promises, and an agent may rely on each:
 3. It changes nothing: no re-run, no arm, no enqueue, no label. Acting is the agent's job.
 4. It exits on the first event, so the agent waiting on it is woken with one line that names the
    event: under Claude Code the session that started it in the background, and under opencode the
-   turn that runs it in the foreground, since a background command dies with an opencode run
-   (skills/queue/SKILL.md, "The watcher"). Start it again to keep watching.
+   turn that runs it in the foreground, since a background command's exit reaches nobody once an
+   opencode run ends (skills/queue/SKILL.md, "The watcher"). Start it again to keep watching.
 
 # THE EVENTS
 
