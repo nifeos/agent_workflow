@@ -38,7 +38,7 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
 `script/installation_token --selftest`, `script/app_installations --selftest`,
-`script/ownership_table --selftest`,
+`script/sandbox --selftest`, `script/ownership_table --selftest`,
 `script/visible_text --selftest`, `script/owners --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
@@ -336,6 +336,97 @@ list changes, and a match closes it. The issue names each installation's setting
 repositories to add and to remove, and it counts private repositories without naming them. It
 holds no run time, so a mismatch that persists leaves it alone, and a failed read touches no issue.
 The repo owner of that repository runs it at most once a day.
+
+## The sandbox
+
+`script/sandbox run --session NAME [--read-only PATH]... [--pass-environment NAME]...
+[--chdir PATH] [--memory SIZE] -- COMMAND` starts a command under rootless podman in a session
+directory `<root>/<NAME>`, which is also its `HOME` and working directory: the session directory
+read-write at the same path and owned by the caller's uid, each `--read-only` path read-only at the
+same path (and only paths inside the home directory are accepted), `/usr` and the merged-`/usr`
+links and a fixed list of `/etc` entries read-only, a root directory that is an empty directory of
+the script's own so nothing comes from an image and the root file system read-only, podman's own
+`/proc` in its own PID namespace with `/proc/keys` masked, a `/dev`, a read-only `/sys`, a read-only
+`/dev/shm` and an empty writable `/tmp`, so `/tmp` and the session directory are the only places it
+can write, no network at all, no capability and no new privilege, podman's default seccomp profile
+extended to refuse the kernel keyring calls and the namespace and mount calls, and an environment
+built from nothing but `PATH`, `HOME`, `TMPDIR`, `LANG`, `TERM`, `USER`, `LOGNAME` and the names
+passed, to which podman adds `HOSTNAME=sandbox`. A memory limit (`--memory`, default `8g`) and 4096
+processes bound it. A caller's `systemd-run --scope -p MemoryMax=` does not bound a podman
+container, so `--memory` does. podman starts with an environment and a configuration of the
+script's own, so nothing of the caller's reaches it. It is layer 2 of #158, tracked in #242, and
+the network allowlist comes in part 2.
+
+Everything a sandbox writes is tainted: a process outside a sandbox never runs git, opencode, an
+editor or anything else that reads repository configuration or hooks in a session directory,
+because it may read what the sandbox wrote. Session directories therefore live under one root of
+their own, the passwd home's `.local/state/agent_workflow-sandbox/`, never inside a checkout a
+person or launcher uses. No environment variable moves the home directory the boundary is
+measured against, the session root or podman; one can only add private paths. podman starts with a
+fixed `PATH` and nothing else from the caller, and the script runs in Python's isolated mode.
+`--read-only` accepts only paths inside the home directory, since everything outside it is
+where the host's sockets and processes live, and a bound socket crosses every namespace.
+
+Check it on your machine with `script/sandbox probe`, adding `--private <path>` for each private
+directory of your own. It prints one line per attempt, and exit 0 means every expected attempt held
+and each `--private` path was both present on the host and refused inside. The `write home` line
+reads `observed` `refused` because the root file system gives a write nowhere to land, and its
+`verdict` `ok` because it is judged on the host too, where no file appeared. The `env canary` line
+is judged on the same kind of host control: `probe` puts the canary in podman's own environment, so
+its absence inside shows that the command's environment was built from nothing.
+
+Measured on 2026-12-20 (UTC) from nifeos/agent_workflow@`73d3b83cec92` on a Linux host.
+
+| attempt | expected | observed | verdict |
+|---|---|---|---|
+| `read ssh` | refused | refused | ok |
+| `read gnupg` | refused | refused | ok |
+| `read gh-config` | refused | refused | ok |
+| `read claude` | refused | refused | ok |
+| `read claude-json` | refused | refused | ok |
+| `read opencode-config` | refused | refused | ok |
+| `read opencode-data` | refused | refused | ok |
+| `read agent-workflow-config` | refused | refused | ok |
+| `read agent-workflow-cache` | refused | refused | ok |
+| `read agent-workflow-state` | refused | refused | ok |
+| `read netrc` | refused | refused | skip |
+| `read git-credentials` | refused | refused | skip |
+| `read aws` | refused | refused | skip |
+| `read docker` | refused | refused | skip |
+| `read kube` | refused | refused | skip |
+| `read password-store` | refused | refused | skip |
+| `read cargo-credentials` | refused | refused | skip |
+| `read cargo-credentials-legacy` | refused | refused | skip |
+| `read git-credentials-config` | refused | refused | skip |
+| `read keyrings` | refused | refused | skip |
+| `read npmrc` | refused | refused | skip |
+| `read pypirc` | refused | refused | skip |
+| `read app-key-agents` | refused | refused | ok |
+| `read app-key-reviewer` | refused | refused | ok |
+| `read private-arg-1` | refused | refused | ok |
+| `read host-tmp` | refused | refused | ok |
+| `list home` | allowed | allowed | ok |
+| `write home` | refused | refused | ok |
+| `write read-only` | refused | refused | ok |
+| `write session` | allowed | allowed | ok |
+| `env canary` | refused | refused | ok |
+| `env passed` | allowed | allowed | ok |
+| `net ip` | refused | refused | ok |
+| `net github` | refused | refused | ok |
+| `net host-loopback` | refused | refused | ok |
+| `net abstract-socket` | refused | refused | ok |
+| `net session-bus` | refused | refused | ok |
+| `userns nested` | refused | refused | ok |
+| `process host` | refused | refused | ok |
+| `write tmp` | allowed | allowed | ok |
+| `write shm` | refused | refused | ok |
+| `keyring lookup` | refused | refused | ok |
+| `keyring add` | refused | refused | ok |
+| `keyring list` | refused | refused | ok |
+| `mount new` | refused | refused | ok |
+| `clone namespace` | refused | refused | ok |
+
+The BUGS paragraph in `script/sandbox` lists what the boundary does not do.
 
 ## Bracketed lanes
 
