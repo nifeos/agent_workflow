@@ -10,7 +10,7 @@
 
 **Priority:** <the priority the requester suggests>
 
-**Dependency:** <Blocked-by lines, or none>
+**Dependencies:** <Blocked-by lines, or none>
 
 **Links:** <the requesting issue, the roadmap item, prior art>
 

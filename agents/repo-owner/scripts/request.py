@@ -2,8 +2,8 @@
 """Open a cross-repository request issue in another repository of the project.
 
     request.py open <owner>/<repo> --from <owner>/<repo>#<N> --customer TEXT --driver TEXT \
-        --what TEXT --acceptance TEXT [--priority TEXT] [--blocked-by TEXT] [--links TEXT] \
-        [--title TEXT] [--dry-run]
+        --what TEXT --acceptance TEXT [--priority high|medium|low] [--blocked-by TEXT] \
+        [--links TEXT] [--title TEXT] [--dry-run]
 
     request.py --selftest
 
@@ -29,6 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402
+import triage  # noqa: E402
 
 TEMPLATE = Path(__file__).resolve().parent.parent / 'templates' / 'request.md'
 
@@ -51,7 +52,7 @@ def body(fields):
         '<what calls it, or what it saves>': fields['driver'],
         '<the work>': fields['what'],
         '<how the target owner judges it done>': fields['acceptance'],
-        '<the priority the requester suggests>': fields.get('priority') or 'none',
+        '<the priority the requester suggests>': fields.get('priority') or '',
         '<Blocked-by lines, or none>': fields.get('blocked_by') or 'none',
         '<the requesting issue, the roadmap item, prior art>': fields.get('links') or 'none',
     }
@@ -93,7 +94,7 @@ def main(argv):
     parser.add_argument('--driver', required=True)
     parser.add_argument('--what', required=True)
     parser.add_argument('--acceptance', required=True)
-    parser.add_argument('--priority')
+    parser.add_argument('--priority', choices=('high', 'medium', 'low'))
     parser.add_argument('--blocked-by')
     parser.add_argument('--links')
     parser.add_argument('--title')
@@ -127,13 +128,17 @@ def main(argv):
 def selftest():
     labels = config.load(env={})['labels']
     fields = {'from': 'nifeos/nife#42', 'customer': 'nife', 'driver': 'the updater',
-              'what': 'a slot writer', 'acceptance': 'the updater reads it', 'priority': 'next',
+              'what': 'a slot writer', 'acceptance': 'the updater reads it', 'priority': 'high',
               'blocked_by': '#7', 'links': 'record:0996', 'title': ''}
     text = body(fields)
     cases = [
         ('heading', '# Request from nifeos/nife#42' in text, True),
         ('customer', '**Customer:** nife' in text, True),
-        ('blocked by', '**Dependency:** #7' in text, True),
+        ('blocked by', '**Dependencies:** #7' in text, True),
+        ('filled template triages', triage.missing_fields(text), []),
+        ('bare template names priority',
+         triage.missing_fields(body(dict(fields, priority=None, blocked_by=None,
+                                         links=None))), ['Priority']),
         ('no placeholder', '<who needs this>' in text, False),
         ('title from what', title(fields), 'Request from nifeos/nife#42: a slot writer'),
         ('long title cut', title(dict(fields, what='x' * 100)).endswith('...'), True),
