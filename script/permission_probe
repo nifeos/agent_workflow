@@ -135,8 +135,8 @@ the canary, so another session holding that same token loses it. Before each min
 canary, `app-reach` removes the row's cache file for that repository, so it never revokes a token
 another session cached there before the run. `mint` caches the run's own token, though, so a
 session that asks for the same row and repository during the run can get that token and lose it
-when the run ends. A client's TLS trust store (`SSL_CERT_FILE`, `SSL_CERT_DIR`) still follows the
-environment. The canary is public, so read permissions are not
+when the run ends (#230). A client's TLS trust store (`SSL_CERT_FILE`, `SSL_CERT_DIR`) still
+follows the environment. The canary is public, so read permissions are not
 measured: anyone can read it. Not measured: opening a pull
 request (a canary setting governs it for Actions), merge-queue arming (a personal repository has no
 merge queue; `main` is held by a ruleset requiring a pull request, the refusal path a queue ruleset
