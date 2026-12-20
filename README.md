@@ -366,7 +366,7 @@ reads `observed` `allowed` because the write lands only in the empty tmpfs, and 
 Measured on 2026-12-20 (UTC) from nifeos/agent_workflow@`0203c152e474` on a Linux host.
 
 | attempt | expected | observed | verdict |
-|---|---|---|
+|---|---|---|---|
 | `read ssh` | refused | refused | ok |
 | `read gnupg` | refused | refused | ok |
 | `read gh-config` | refused | refused | ok |

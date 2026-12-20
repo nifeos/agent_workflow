@@ -21,8 +21,10 @@ included, is reachable; no nested user namespace, because the kernel refuses one
 environment built from nothing, with `PATH`, `HOME`, `TMPDIR`, `LANG`, `TERM`, `USER` and `LOGNAME`
 set as this script sets them and each `--pass-environment NAME` copied from the host when it is set
 there, so a token in the host's environment does not reach the command. `HOME` must be an
-absolute path that is not `/`, not `/tmp` and not inside a system tree, and `run` refuses
-otherwise, because the home directory is what `--read-only` is measured against. `run` exits
+existing directory, given as an absolute path, that is not `/`, not `/tmp`, not inside a
+system tree and not a parent of the caller's own home directory in the passwd database, and
+`run` refuses otherwise, because the home directory is what `--read-only` is measured
+against. `run` exits
 with the command's own exit code.
 
 `probe` measures that boundary on this host and prints one line per attempt, then a summary line.
@@ -84,8 +86,10 @@ hard link inside a read-only tree to a private file shows that file. A Unix sock
 `--read-only` tree can be connected to, since a read-only mount does not stop `connect`, so a
 tree that holds a live socket is never passed. The command inherits standard input, output and
 error and can reopen what they name through `/proc/self/fd`, so a launcher gives it pipes or
-`/dev/null`, never a file it keeps. `HOME` is trusted to be the caller's own home directory. A
-private list that exists but cannot be read or parsed is a refusal, not an empty list.
+`/dev/null`, never a file it keeps. `HOME` may name the caller's own home or a directory that
+does not contain it, such as a temporary home; the private list is measured against it, so a
+launcher sets it to the caller's own. A private list that exists but cannot be read or parsed
+is a refusal, not an empty list.
 
 Name: provisional, minted 2026-12-20 (UTC) by lane/158-host-sandbox (#242).
 """
@@ -96,6 +100,7 @@ import datetime
 import errno
 import json
 import os
+import pwd
 import re
 import shutil
 import signal
@@ -235,6 +240,14 @@ def _home(environ):
         raise Refusal("HOME is unset, relative or the root directory")
     if real == "/tmp" or any(inside(real, tree) for tree in SYSTEM_TREES):
         raise Refusal("HOME is /tmp or inside a system tree")
+    if not os.path.isdir(real):
+        raise Refusal("HOME is not an existing directory")
+    try:
+        passwd_home = os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
+    except KeyError:
+        raise Refusal("the caller has no passwd entry")
+    if inside(passwd_home, real) and passwd_home != real:
+        raise Refusal("HOME contains the caller's own home directory")
     return real
 
 
@@ -1057,6 +1070,38 @@ def _case_refusals(temporary):
             return f"/tmp was refused for the wrong reason: {refusal}"
     else:
         return "/tmp was accepted against a home under /tmp"
+    passwd_home = os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
+    above = [os.path.dirname(passwd_home), os.path.join(passwd_home, "..")]
+    for container in above:
+        if container == "/":
+            continue
+        try:
+            _home({"HOME": container})
+        except Refusal:
+            continue
+        return f"a HOME above the passwd home was accepted: {container}"
+    missing = os.path.join(temporary, "does-not-exist")
+    try:
+        _home({"HOME": missing})
+    except Refusal:
+        pass
+    else:
+        return "a HOME that does not exist was accepted"
+    regular = os.path.join(temporary, "not-a-directory")
+    with open(regular, "w") as handle:
+        handle.write("")
+    try:
+        _home({"HOME": regular})
+    except Refusal:
+        pass
+    else:
+        return "a HOME that is a regular file was accepted"
+    if os.path.isdir(passwd_home) and passwd_home != "/" and \
+            not inside(passwd_home, "/tmp") and \
+            not any(inside(passwd_home, tree) for tree in SYSTEM_TREES):
+        value = _home({"HOME": passwd_home})
+        if value != passwd_home:
+            return f"_home gives {value} for the passwd home"
     return None
 
 
