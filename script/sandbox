@@ -1,0 +1,687 @@
+#!/usr/bin/env python3
+"""Run a command in a session directory that sees no home directory, no host network and no host
+environment.
+
+    script/sandbox run --session NAME [--read-only PATH]... [--pass-environment NAME]...
+                       [--chdir PATH] -- COMMAND [ARG]...
+    script/sandbox --selftest
+
+`run` starts COMMAND under bubblewrap. Inside, COMMAND sees its session directory `<root>/<NAME>`
+read-write at the same path, and that directory is `HOME` and the working directory unless
+`--chdir` names a directory inside it; each `--read-only` path read-only at the same path, and
+only paths inside the home directory are accepted; `/usr`, the merged-`/usr` links and a fixed
+list of `/etc` entries read-only; a fresh `/proc` with its own PID namespace, a minimal `/dev` and
+an empty `/tmp`; an empty `/home` (and an empty tmpfs at `HOME` when `HOME` is not under `/home`),
+so nothing of any home directory is present beyond the paths above, and no `/run`, `/sys`, `/var`,
+`/opt`, `/srv`, `/mnt`, `/media`, `/root` or `/snap`, so the host's session bus and user manager
+are absent; no network at all, since the sandbox has its own network namespace with only a
+loopback interface, so no host, the host's own loopback and the host's abstract Unix sockets
+included, is reachable; no nested user namespace, because the kernel refuses one; and an
+environment built from nothing, with `PATH`, `HOME`, `TMPDIR`, `LANG`, `TERM`, `USER` and `LOGNAME`
+set as this script sets them and each `--pass-environment NAME` copied from the host when it is set
+there, so a token in the host's environment does not reach the command. `run` exits with the
+command's own exit code.
+
+`--selftest` checks the parts that need no bubblewrap, no network and no file outside a temporary
+directory: the argument list, the read-only rule, the parser and the environment.
+
+EXITS. `run`: the command's own exit code when the sandbox started, 2 on a refusal (a usage error
+printed with the synopsis), and 3 when the sandbox cannot run or did not start. `--selftest`: 0
+when every case passes, 1 otherwise. A killed command's exit code is bubblewrap's report for it.
+
+ENVIRONMENT. `SANDBOX_ROOT` is the root of every session, when absolute; else
+`<XDG_STATE_HOME or HOME/.local/state>/agent_workflow-sandbox`. `SANDBOX_BWRAP` is the bubblewrap
+binary to run; else the one on `PATH`. `HOME` is the directory `--read-only` paths and the private
+list are measured against. `XDG_CONFIG_HOME` holds the configuration files named under FILES, and
+`XDG_STATE_HOME` the root. `INSTALLATION_TOKEN_CONFIG` names the installation-token
+configuration whose App keys are private. Inside the sandbox the environment holds exactly `PATH`, `HOME`, `TMPDIR`, `LANG`, `TERM`, `USER`,
+`LOGNAME` and the passed names.
+
+FILES. The session root and each session directory are mode 0700.
+`~/.config/agent_workflow/sandbox_private` (or under `XDG_CONFIG_HOME`) holds one private path per
+line, relative to `HOME` or absolute, and a line beginning with `#` is a comment.
+`~/.config/agent_workflow/installation_token.toml` (or under `XDG_CONFIG_HOME`, or the path in
+`INSTALLATION_TOKEN_CONFIG`) holds the Apps' key files, which are private too.
+
+EXAMPLES.
+
+    script/sandbox run --session lane --read-only ~/projects/nife -- true
+    script/sandbox run --session lane --pass-environment GH_TOKEN -- chmod 600 ~/token
+
+BUGS. Linux only. There is no seccomp filter, so the system calls are not limited the way
+`pledge` limits them, and no Landlock layer inside. There is no network allowlist until part 2 of
+nifeos/agent_workflow#242: the sandbox reaches nothing at all. There is no process, memory or time
+limit; the caller wraps `run` in `systemd-run --user --scope -p MemoryMax=...` and its own
+timeout. `/usr` and the listed `/etc` entries are visible whole. Everything a sandbox writes is
+tainted: a process outside a sandbox never runs git, opencode, an editor or anything else that
+reads repository configuration or hooks in a session directory; session directories live under
+one root of their own, never inside a checkout a person or launcher uses. A command that needs a
+path outside the list fails rather than being granted it. The whole home directory is absent
+except the session directory and the `--read-only` paths, and a `--read-only` path that holds a
+private file not on the private list shows it, so a private directory of your own goes in
+`sandbox_private`. A symbolic link deep inside a read-only tree is checked only at its top, and
+inside the sandbox it resolves against the sandbox's own view, where a private target is absent. A
+hard link inside a read-only tree to a private file shows that file.
+
+Name: provisional, minted 2026-12-20 (UTC) by lane/158-host-sandbox (#242).
+"""
+
+import contextlib
+import dataclasses
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import installation_tokens
+
+ETC_ENTRIES = ("passwd", "group", "hosts", "nsswitch.conf", "localtime", "ssl",
+               "ca-certificates", "ca-certificates.conf", "alternatives", "ld.so.cache",
+               "ld.so.conf", "ld.so.conf.d", "gitconfig", "mime.types", "resolv.conf")
+USR_LINKS = ("bin", "sbin", "lib", "lib32", "lib64", "libx32")
+PRIVATE_DEFAULTS = (
+    ("ssh", ".ssh"),
+    ("gnupg", ".gnupg"),
+    ("gh-config", ".config/gh"),
+    ("claude", ".claude"),
+    ("claude-json", ".claude.json"),
+    ("opencode-config", ".config/opencode"),
+    ("opencode-data", ".local/share/opencode"),
+    ("agent-workflow-config", ".config/agent_workflow"),
+    ("agent-workflow-cache", ".cache/agent_workflow"),
+    ("agent-workflow-state", ".local/state/agent_workflow"),
+    ("netrc", ".netrc"),
+    ("git-credentials", ".git-credentials"),
+    ("aws", ".aws"),
+    ("docker", ".docker"),
+    ("kube", ".kube"),
+    ("password-store", ".password-store"),
+)
+SESSION_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+ENVIRONMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+FIXED_ENVIRONMENT = {
+    "PATH": "/usr/local/bin:/usr/bin:/bin",
+    "TMPDIR": "/tmp",
+    "LANG": "C.UTF-8",
+    "TERM": "dumb",
+}
+
+
+class Refusal(Exception):
+    """A refusal: its message is printed as `sandbox: <message>` and the caller exits 2."""
+
+
+@dataclasses.dataclass(frozen=True)
+class RunPlan:
+    """Everything `start` needs: the binary, the session, the binds, the environment, the command."""
+
+    bwrap: str
+    session_dir: str
+    read_only: tuple
+    environment: dict
+    chdir: str
+    command: tuple
+
+
+def _under(path, home):
+    """`path` made absolute against `home`, never resolved through symbolic links."""
+    return os.path.abspath(path if os.path.isabs(path) else os.path.join(home, path))
+
+
+def private_paths(environ):
+    """The labelled private paths, in order: defaults, agent, App keys, then the private list."""
+    home = environ.get("HOME") or "/"
+    entries = [(label, _under(relative, home)) for label, relative in PRIVATE_DEFAULTS]
+    if environ.get("SSH_AUTH_SOCK"):
+        entries.append(("ssh-agent", _under(environ["SSH_AUTH_SOCK"], home)))
+    config_dir = environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
+    config_path = environ.get("INSTALLATION_TOKEN_CONFIG") or os.path.join(
+        config_dir, "agent_workflow", "installation_token.toml")
+    config = None
+    try:
+        config = installation_tokens.load_config(config_path)
+    except installation_tokens.ConfigError:
+        config = None
+    if config is not None:
+        for name, app in config.apps.items():
+            entries.append((f"app-key-{name}", os.path.abspath(app.key_file)))
+    private_file = os.path.join(config_dir, "agent_workflow", "sandbox_private")
+    lines = []
+    try:
+        with open(private_file, encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+    except (OSError, UnicodeDecodeError):
+        lines = []
+    count = 0
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        count += 1
+        entries.append((f"private-{count}", _under(line, home)))
+    return entries
+
+
+
+
+
+def sandbox_root(environ):
+    """`SANDBOX_ROOT` when absolute, else the state directory's own root."""
+    value = environ.get("SANDBOX_ROOT")
+    if value and os.path.isabs(value):
+        return value
+    home = environ.get("HOME") or "/"
+    state = environ.get("XDG_STATE_HOME") or os.path.join(home, ".local", "state")
+    return os.path.join(state, "agent-workflow-sandbox")
+
+
+def inside(path, directory):
+    """True when `path` equals `directory` or is below it, by path components, not a prefix."""
+    try:
+        return os.path.commonpath([path, directory]) == directory
+    except ValueError:
+        return False
+
+
+def check_read_only(path, *, home, root, private):
+    """The realpath of a `--read-only` path, or `Refusal` naming the reason and never a private path."""
+    given = os.path.abspath(path)
+    home_real = os.path.realpath(home)
+    root_real = os.path.realpath(root)
+
+    def refuse(reason):
+        raise Refusal(f"--read-only: {reason}")
+
+    if not os.path.exists(given):
+        refuse("the path does not exist")
+    real = os.path.realpath(given)
+    if not (inside(real, home_real) and real != home_real):
+        refuse("the path is not strictly inside the home directory")
+    if inside(home_real, real):
+        refuse("the path contains the home directory")
+    if inside(real, root_real) or inside(root_real, real):
+        refuse("the path is inside or contains the sandbox root")
+    targets = []
+    for _label, value in private:
+        targets.append(os.path.abspath(value))
+        targets.append(os.path.realpath(value))
+    for candidate in (given, real):
+        for target in targets:
+            if inside(candidate, target) or inside(target, candidate):
+                refuse("the path is private")
+    return real
+
+
+def sandbox_environment(environ, passed):
+    """The sandbox's own environment: the fixed entries, the host's identity and the passed names."""
+    environment = dict(FIXED_ENVIRONMENT)
+    for name in ("USER", "LOGNAME"):
+        if name in environ:
+            environment[name] = environ[name]
+    for name in passed:
+        if not ENVIRONMENT_NAME.fullmatch(name):
+            raise Refusal(f"--pass-environment: {name!r} is not a valid variable name")
+        if name in environ:
+            environment[name] = environ[name]
+    return environment
+
+
+def parse_run(args, environ):
+    """Parse `run`'s flags, check every path, and return the `RunPlan`."""
+    session = None
+    read_only = []
+    passed = []
+    chdir = None
+    command = None
+    index = 0
+    while index < len(args):
+        argument = args[index]
+        if argument == "--":
+            command = list(args[index + 1:])
+            break
+        if argument in ("--session", "--read-only", "--pass-environment", "--chdir"):
+            if index + 1 >= len(args):
+                raise Refusal(f"usage: {argument} needs a value")
+            value = args[index + 1]
+            if argument == "--session":
+                session = value
+            elif argument == "--read-only":
+                read_only.append(value)
+            elif argument == "--pass-environment":
+                passed.append(value)
+            else:
+                chdir = value
+            index += 2
+            continue
+        if argument.startswith("-"):
+            raise Refusal(f"usage: unknown flag {argument}")
+        raise Refusal(f"usage: unexpected argument {argument}")
+    if session is None:
+        raise Refusal("usage: --session is required")
+    if not SESSION_NAME.fullmatch(session):
+        raise Refusal(f"usage: {session!r} is not a valid session name")
+    if command is None:
+        raise Refusal("usage: no command (end the flags with --)")
+    if not command:
+        raise Refusal("usage: no command after --")
+    bwrap = environ.get("SANDBOX_BWRAP") or shutil.which("bwrap") or ""
+    home = os.path.abspath(environ.get("HOME") or "/")
+    root = os.path.abspath(sandbox_root(environ))
+    session_dir = os.path.join(root, session)
+    try:
+        os.makedirs(root, mode=0o700, exist_ok=True)
+        os.makedirs(session_dir, mode=0o700, exist_ok=True)
+    except OSError as error:
+        raise Refusal(f"cannot create the session directory: {error.strerror or error}")
+    if os.path.islink(session_dir) or not os.path.isdir(session_dir):
+        raise Refusal("the session directory is a symbolic link or not a directory")
+    private = private_paths(environ)
+    checked = tuple(check_read_only(path, home=home, root=root, private=private)
+                    for path in read_only)
+    if chdir is None:
+        chdir = session_dir
+    else:
+        if not inside(os.path.realpath(chdir), os.path.realpath(session_dir)):
+            raise Refusal("usage: --chdir is not inside the session directory")
+        chdir = os.path.abspath(chdir)
+    environment = sandbox_environment(environ, passed)
+    environment["HOME"] = session_dir
+    return RunPlan(bwrap=bwrap, session_dir=session_dir, read_only=checked,
+                   environment=environment, chdir=chdir, command=tuple(command))
+
+
+def bwrap_argv(plan, *, home):
+    """The whole bubblewrap command line, in the order the argument list fixes."""
+    argv = [plan.bwrap, "--unshare-all", "--unshare-user", "--disable-userns",
+            "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--hostname", "sandbox",
+            "--clearenv"]
+    argv += ["--ro-bind", "/usr", "/usr"]
+    for name in USR_LINKS:
+        target = "/" + name
+        if os.path.islink(target):
+            argv += ["--symlink", os.readlink(target), target]
+        elif os.path.isdir(target):
+            argv += ["--ro-bind", target, target]
+    for entry in ETC_ENTRIES:
+        argv += ["--ro-bind-try", "/etc/" + entry, "/etc/" + entry]
+    argv += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/home"]
+    if not inside(home, "/home"):
+        argv += ["--tmpfs", home]
+    argv += ["--bind", plan.session_dir, plan.session_dir]
+    for path in plan.read_only:
+        argv += ["--ro-bind", path, path]
+    for name in sorted(plan.environment):
+        argv += ["--setenv", name, plan.environment[name]]
+    argv += ["--chdir", plan.chdir, "--"]
+    argv += list(plan.command)
+    return argv
+
+
+def start(plan, environ, *, stdin=None, stdout=None):
+    """Start the plan under bubblewrap and return the command's exit code, or 3 if it did not run."""
+    if not sys.platform.startswith("linux"):
+        print("sandbox: the sandbox runs on Linux only", file=sys.stderr)
+        return 3
+    if not plan.bwrap or not os.path.isfile(plan.bwrap) or not os.access(plan.bwrap, os.X_OK):
+        print("sandbox: bubblewrap is not an executable file", file=sys.stderr)
+        return 3
+    read_fd, write_fd = os.pipe()
+    argv = bwrap_argv(plan, home=environ.get("HOME") or "/")
+    argv = [argv[0], "--json-status-fd", str(write_fd)] + argv[1:]
+    holder = {"process": None}
+
+    def forward(signum, _frame):
+        process = holder["process"]
+        if process is not None and process.poll() is None:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(process.pid, signum)
+
+    saved = {}
+    for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        try:
+            saved[signum] = signal.signal(signum, forward)
+        except (ValueError, OSError):
+            pass
+    try:
+        try:
+            process = subprocess.Popen(argv, env=dict(environ), pass_fds=(write_fd,),
+                                       stdin=stdin, stdout=stdout)
+        except OSError as error:
+            os.close(read_fd)
+            print(f"sandbox: did not start ({error.strerror or error})", file=sys.stderr)
+            return 3
+        finally:
+            os.close(write_fd)
+        holder["process"] = process
+        with os.fdopen(read_fd, "rb") as handle:
+            raw = handle.read()
+        code = process.wait()
+    finally:
+        for signum, handler in saved.items():
+            signal.signal(signum, handler)
+    documents = []
+    for line in raw.decode(errors="replace").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            documents.append(json.loads(line))
+        except ValueError:
+            continue
+    if not any(document.get("child-pid") for document in documents):
+        print(f"sandbox: did not start (bwrap exit {code})", file=sys.stderr)
+        return 3
+    codes = [document["exit-code"] for document in documents if "exit-code" in document]
+    return codes[-1] if codes else code
+
+
+def run(args, environ):
+    """`run`: parse the plan, then start it; a refusal exits 2."""
+    try:
+        plan = parse_run(args, environ)
+    except Refusal as refusal:
+        print(f"sandbox: {refusal}", file=sys.stderr)
+        if "usage" in str(refusal):
+            print(_usage(), file=sys.stderr)
+        return 2
+    return start(plan, environ)
+
+
+def _usage():
+    """The synopsis, for a refusal that is a usage error."""
+    return ("    script/sandbox run --session NAME [--read-only PATH]..."
+            "[--pass-environment NAME]...\n"
+            "                       [--chdir PATH] -- COMMAND [ARG]...\n"
+            "    script/sandbox --selftest")
+
+
+def selftest():
+    """Every case that needs no bubblewrap, no network and no file outside a temporary directory."""
+    temporary = os.path.realpath(tempfile.mkdtemp(prefix="sandbox-selftest-"))
+    failures = 0
+
+    def check(label, case):
+        nonlocal failures
+        try:
+            detail = case(temporary)
+        except Exception as error:  # noqa: BLE001 - a selftest reports any failure
+            detail = f"{type(error).__name__}: {error}"
+        if detail:
+            print(f"sandbox selftest: FAIL {label}: {detail}", file=sys.stderr)
+            failures += 1
+
+    try:
+        check("case 1", _case_flags)
+        check("case 2", _case_binds)
+        check("case 3", _case_tmpfs)
+        check("case 4", _case_environment_arguments)
+        check("case 5", _case_read_only_set)
+        check("case 6", _case_refusals)
+        check("case 7", _case_sibling)
+        check("case 8", _case_session_names)
+        check("case 9", _case_chdir_and_link)
+        check("case 10", _case_environment)
+        check("case 11", _case_private_paths)
+    finally:
+        shutil.rmtree(temporary, ignore_errors=True)
+    if failures:
+        return 1
+    print("sandbox selftest: 11 cases pass")
+    return 0
+
+
+def _case_plan(temporary, home=None):
+    """A plan for the selftest, with no file system behind it but the temporary directory."""
+    home = home or os.path.join(temporary, "home")
+    return RunPlan(bwrap="/usr/bin/bwrap", session_dir=os.path.join(home, "session"),
+                   read_only=(os.path.join(home, "readonly"),),
+                   environment={"PATH": "/usr/bin", "HOME": os.path.join(home, "session")},
+                   chdir=os.path.join(home, "session"), command=("true",))
+
+
+def _pairs(argv):
+    """Every option that takes a source and a destination, as (flag, source, destination)."""
+    pairs = []
+    index = 0
+    while index < len(argv) - 1:
+        if argv[index] in ("--ro-bind", "--ro-bind-try", "--bind", "--bind-try", "--dev-bind"):
+            if index + 2 < len(argv):
+                pairs.append((argv[index], argv[index + 1], argv[index + 2]))
+                index += 3
+                continue
+        index += 1
+    return pairs
+
+
+def _case_flags(temporary):
+    argv = bwrap_argv(_case_plan(temporary), home=os.path.join(temporary, "home"))
+    missing = [flag for flag in ("--unshare-all", "--unshare-user", "--disable-userns",
+                                 "--die-with-parent", "--new-session", "--clearenv")
+               if flag not in argv]
+    if missing:
+        return f"missing {missing}"
+    if "--share-net" in argv:
+        return "--share-net is present"
+    index = argv.index("--cap-drop")
+    if argv[index + 1] != "ALL":
+        return "--cap-drop does not drop ALL"
+    return None
+
+
+def _case_binds(temporary):
+    plan = _case_plan(temporary)
+    argv = bwrap_argv(plan, home=os.path.join(temporary, "home"))
+    for flag, source, destination in _pairs(argv):
+        if flag in ("--bind", "--bind-try", "--dev-bind"):
+            if source != plan.session_dir or destination != plan.session_dir:
+                return f"{flag} {source} {destination} is not the session directory"
+    return None
+
+
+def _case_tmpfs(temporary):
+    def mountpoints(argv):
+        return [(argv[i], argv[i + 1]) for i in range(len(argv) - 1)]
+
+    inside_home = "/home/selftest-user"
+    argv = bwrap_argv(_case_plan(temporary, inside_home), home=inside_home)
+    if ("--tmpfs", "/home") not in mountpoints(argv):
+        return "no tmpfs at /home"
+    if ("--tmpfs", inside_home) in mountpoints(argv):
+        return "a tmpfs at a home inside /home"
+    outside_home = "/srv/sandbox-selftest-home"
+    argv = bwrap_argv(_case_plan(temporary, outside_home), home=outside_home)
+    if ("--tmpfs", outside_home) not in mountpoints(argv):
+        return "no tmpfs at a home outside /home"
+    return None
+
+
+def _case_environment_arguments(temporary):
+    plan = _case_plan(temporary)
+    environment = {"B": "2", "A": "1", "PATH": "/usr/bin"}
+    plan = dataclasses.replace(plan, environment=environment)
+    argv = bwrap_argv(plan, home=os.path.join(temporary, "home"))
+    found = [(argv[i + 1], argv[i + 2]) for i in range(len(argv) - 2)
+             if argv[i] == "--setenv"]
+    expected = sorted(environment.items())
+    if found != expected:
+        return f"--setenv entries are {found}, want {expected}"
+    return None
+
+
+def _case_read_only_set(temporary):
+    plan = _case_plan(temporary)
+    argv = bwrap_argv(plan, home=os.path.join(temporary, "home"))
+    expected = {"/usr"}
+    for name in USR_LINKS:
+        target = "/" + name
+        if os.path.isdir(target) and not os.path.islink(target):
+            expected.add(target)
+    expected |= {"/etc/" + entry for entry in ETC_ENTRIES}
+    expected |= set(plan.read_only)
+    found = set()
+    for flag, source, _destination in _pairs(argv):
+        if flag in ("--ro-bind", "--ro-bind-try"):
+            found.add(source)
+        elif source != plan.session_dir:
+            return f"{flag} {source} is not the session directory"
+    if found != expected:
+        return f"read-only binds are {sorted(found)}, want {sorted(expected)}"
+    return None
+
+
+def _make_home(temporary):
+    """The directories, files and links the refusal cases use, under the temporary directory."""
+    home = os.path.join(temporary, "home")
+    root = os.path.join(temporary, "root")
+    os.makedirs(os.path.join(home, ".ssh"), exist_ok=True)
+    with open(os.path.join(home, ".ssh", "id_rsa"), "w") as handle:
+        handle.write("")
+    with open(os.path.join(home, ".sshx"), "w") as handle:
+        handle.write("")
+    os.makedirs(os.path.join(home, "elsewhere"), exist_ok=True)
+    os.makedirs(os.path.join(temporary, "outside"), exist_ok=True)
+    os.makedirs(root, exist_ok=True)
+    os.makedirs(os.path.join(root, "inside"), exist_ok=True)
+    if not os.path.lexists(os.path.join(home, "link")):
+        os.symlink(".ssh", os.path.join(home, "link"))
+    return home, root, [("ssh", os.path.join(home, ".ssh"))]
+
+
+def _case_refusals(temporary):
+    home, root, private = _make_home(temporary)
+    refused = [
+        "/", "/home", "/tmp", "/run", "/proc", home, temporary,
+        os.path.join(temporary, "outside"),
+        os.path.join(root, "inside"), root,
+        os.path.join(home, ".ssh"), os.path.join(home, ".ssh", "id_rsa"),
+        os.path.join(home, "link"),
+    ]
+    for path in refused:
+        try:
+            check_read_only(path, home=home, root=root, private=private)
+        except Refusal:
+            continue
+        return f"{path} was accepted"
+    return None
+
+
+def _case_sibling(temporary):
+    home, root, private = _make_home(temporary)
+    path = os.path.join(home, ".sshx")
+    try:
+        real = check_read_only(path, home=home, root=root, private=private)
+    except Refusal as refusal:
+        return f"the sibling was refused: {refusal}"
+    if real != os.path.realpath(path):
+        return f"the sibling returned {real}"
+    return None
+
+
+def _case_session_names(temporary):
+    root = os.path.join(temporary, "root-names")
+    environ = {"HOME": os.path.join(temporary, "home"), "SANDBOX_ROOT": root,
+               "SANDBOX_BWRAP": "/usr/bin/bwrap"}
+    for name in ("", ".", "..", "a/b", "A", "a" * 65):
+        try:
+            parse_run(["--session", name, "--", "true"], environ)
+        except Refusal:
+            continue
+        return f"{name!r} was accepted"
+    try:
+        plan = parse_run(["--session", "probe-20261220t051000z-12", "--", "true"], environ)
+    except Refusal as refusal:
+        return f"a valid name was refused: {refusal}"
+    if plan.session_dir != os.path.join(root, "probe-20261220t051000z-12"):
+        return f"the session directory is {plan.session_dir}"
+    return None
+
+
+def _case_chdir_and_link(temporary):
+    home = os.path.join(temporary, "home")
+    root = os.path.join(temporary, "root-chdir")
+    environ = {"HOME": home, "SANDBOX_ROOT": root, "SANDBOX_BWRAP": "/usr/bin/bwrap"}
+    try:
+        parse_run(["--session", "one", "--chdir", home, "--", "true"], environ)
+    except Refusal:
+        pass
+    else:
+        return "a --chdir outside the session directory was accepted"
+    os.makedirs(root, exist_ok=True)
+    os.symlink(home, os.path.join(root, "linked"))
+    try:
+        parse_run(["--session", "linked", "--", "true"], environ)
+    except Refusal:
+        return None
+    return "a symbolic link was accepted as a session directory"
+
+
+def _case_environment(temporary):
+    environ = {"HOME": os.path.join(temporary, "home"), "GH_TOKEN": "a",
+               "OPENROUTER_API_KEY": "b", "SSH_AUTH_SOCK": "/run/agent.sock", "KEEP": "v"}
+    environment = sandbox_environment(environ, ["KEEP"])
+    for name in ("GH_TOKEN", "OPENROUTER_API_KEY", "SSH_AUTH_SOCK"):
+        if name in environment:
+            return f"{name} reached the environment"
+    if environment.get("KEEP") != "v":
+        return "the passed name did not reach the environment"
+    try:
+        sandbox_environment(environ, ["A-B"])
+    except Refusal:
+        return None
+    return "a name that is not a variable name was accepted"
+
+
+def _case_private_paths(temporary):
+    home = os.path.join(temporary, "home-private")
+    config_dir = os.path.join(temporary, "config-private")
+    os.makedirs(os.path.join(config_dir, "agent_workflow"), exist_ok=True)
+    config = os.path.join(config_dir, "agent_workflow", "installation_token.toml")
+    with open(config, "w") as handle:
+        handle.write("[apps.agents]\napp_id = 1\n"
+                     f'key_file = "{os.path.join(temporary, "keys", "agents.pem")}"\n'
+                     "[apps.reviewer]\napp_id = 2\n"
+                     f'key_file = "{os.path.join(temporary, "keys", "reviewer.pem")}"\n')
+    with open(os.path.join(config_dir, "agent_workflow", "sandbox_private"), "w") as handle:
+        handle.write("# a comment\nmy-notes\n\n")
+    environ = {"HOME": home, "XDG_CONFIG_HOME": config_dir,
+               "INSTALLATION_TOKEN_CONFIG": config,
+               "SSH_AUTH_SOCK": os.path.join(temporary, "agent.sock")}
+    labels = [label for label, _path in private_paths(environ)]
+    expected = ([label for label, _relative in PRIVATE_DEFAULTS]
+                + ["ssh-agent", "app-key-agents", "app-key-reviewer", "private-1"])
+    if labels != expected:
+        return f"labels are {labels}, want {expected}"
+    paths = dict(private_paths(environ))
+    if paths["private-1"] != os.path.join(home, "my-notes"):
+        return f"private-1 is {paths['private-1']}"
+    missing = private_paths({"HOME": home,
+                             "INSTALLATION_TOKEN_CONFIG": os.path.join(temporary, "missing.toml")})
+    if any(label.startswith("app-key-") for label, _path in missing):
+        return "a missing configuration gave a key entry"
+    return None
+
+
+def main(argv):
+    if argv[1:] == ["--selftest"]:
+        return selftest()
+    if not argv[1:]:
+        print(_usage(), file=sys.stderr)
+        return 2
+    command, args = argv[1], argv[2:]
+    if command == "run":
+        return run(args, os.environ)
+    print(f"sandbox: unknown command {command}", file=sys.stderr)
+    print(_usage(), file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
