@@ -128,13 +128,18 @@ the harness:
   shell call whose tool timeout is 600 seconds longer than the watcher's (`script/pr_wait
   <owner>/<repo>#<N> --timeout 3000`, with a tool timeout of 3600000 milliseconds), and only on
   the one pull request its brief names with `watch <owner>/<repo>#<N>`. The event line returns to
-  the same turn. Every other pull request it leaves waiting gets the row `parked: sweep` ("The
-  ownership table"), and so does the watched one when its watcher exits `timeout`.
+  the same turn. Every other pull request it leaves waiting gets the mover `parked: sweep` ("The
+  ownership table"), and so does the watched one when its watcher exits `timeout`: the shepherd
+  records it in the local state with `script/ownership_table set parked <owner>/<repo>#<N> sweep`.
 
 A row whose mover is a watcher names it with its evidence, `watcher on <owner>/<repo>#<M> by
 <owner string>`. `<M>` is the pull request the watcher runs on, the row's own or a blocker, and the
 owner string is the agent that receives its exit, written as on an owner line ("The owner line").
-Write the row only for a watcher you started, once it has started. It holds while both are true:
+The row is the local state annotation recorded with `script/ownership_table set watcher
+<owner>/<repo>#<N> --target <owner>/<repo>#<M> --by <owner string> --pid <pid> --host <host>
+--start <time>`, for a watcher you started, once it has started: it names `<M>`, the owner string
+that receives the exit, and its pid, host and start. `--host` is the host part of the owner string,
+the text between `@` and the first `/`. It holds while both are true:
 
 1. `script/owner_state show <owner string>` prints `running`, or `idle` for a `claude-code` owner;
 2. on the owner's host, `pgrep -f '[p]r_wait <owner>/<repo>#<M>( |$)'` exits 0 (the bracket keeps
@@ -143,11 +148,29 @@ Write the row only for a watcher you started, once it has started. It holds whil
 `unknown` from the first test does not hold.
 
 An owner on another host is that host's to check. A row that fails either test names a watcher
-nobody runs, and the sweep routes it (step 4). While `pgrep` still finds a watcher on `<M>` that
-fails the first test, start no second watcher on `<M>`: the row reads `parked: sweep`.
+nobody runs: the sweep records the replacement or `clear`s the local annotation, routes the pull
+request (step 4), and records `parked: sweep` when `pgrep` still finds a watcher on `<M>` failing
+the first test, so no second watcher starts on `<M>`.
 
 Start a watcher with its target first and any option after it
-(`script/pr_wait <owner>/<repo>#<N> --timeout 3000`), so the second test finds it.
+(`script/pr_wait <owner>/<repo>#<N> --timeout 3000`), so the second test finds it. Record it by
+the recipe for the harness, and only once it has started:
+
+- Under **opencode**, start and record the watcher in the one foreground shell call (the 3600000
+  millisecond tool timeout): `script/pr_wait <owner>/<repo>#<M> --timeout 3000 & w=$!`, then
+  `script/ownership_table set watcher <owner>/<repo>#<N> --target <owner>/<repo>#<M> --by <own
+  owner string> --pid "$w" --host <host part of the owner string> --start "$(date -u
+  +%Y-%m-%dT%H:%MZ)"`, then `wait "$w"`, all in that one shell call. The call stays in the
+  foreground until `wait` returns the event line, so the shell call does not return while the
+  watcher runs.
+- Under **Claude Code**, start the watcher as a background command with its target first
+  (`script/pr_wait <owner>/<repo>#<M> --timeout 3000`), then in the same turn before ending it take
+  its pid from `pgrep -f '[p]r_wait <owner>/<repo>#<M>( |$)'` once it prints one (retry for at
+  most a few seconds; if it prints no pid or more than one, record no watcher row and report it to
+  the maintainer), and run `script/ownership_table set watcher <owner>/<repo>#<N> --target
+  <owner>/<repo>#<M> --by <own owner string> --pid <pid> --host <host part of the owner string>
+  --start "$(date -u +%Y-%m-%dT%H:%MZ)"`. Then end the turn, so the harness wakes the session when
+  the watcher exits.
 
 ## The junior waiter
 
@@ -242,33 +265,44 @@ Run this test before `script/dependency_verdict read`, and before any new comman
 
 ## The ownership table
 
-One open issue in nifeos/agent_workflow, labeled `ownership-table`, holds one row per open pull
-request in both organizations, so that nothing depends on a session's memory:
+Every open pull request in the two organizations has one row, so that nothing depends on a
+session's memory:
 
 | pull request | owner | mover | since (UTC) |
 |---|---|---|---|
 
-The owner column copies the pull request's owner line (above, "The owner line"), `none` included.
-The mover is exactly one of: `lane <agent id>`; `queue` (armed: the merge queue or auto-merge moves
-it, whether or not a watcher runs); `junior <session>` (a junior waiter running on it);
-`watcher on <owner>/<repo>#<M> by <owner string>` (a watcher on `<M>`, the row's own pull request
-or a blocker, whose exit reaches the agent the owner string names; "The watcher" says when it
-holds); `parked: sweep` (nothing runs on it: the next sweep reads it and routes it);
-`parked: architect <link>` (a decision already brought); `parked: bench <issue>` (a `needs-bench`
-item); `none (unclaimed)` (no owner line, or one that names `none`). A `parked: sweep` row keeps its
-owner line; only a pull request parked for the architect or the bench has its owner released
-("The owner line").
+The table lives in host-local state, never committed, at
+`$XDG_STATE_HOME/agent_workflow/ownership-table.json` (default
+`~/.local/state/agent_workflow/ownership-table.json`), and `script/ownership_table` in
+nifeos/agent_workflow renders it. The owner column copies the pull request's owner line (above,
+"The owner line"), `none` included. The mover is exactly one of: `lane <agent id>`; `queue`
+(armed: the merge queue or auto-merge moves it, whether or not a watcher runs); `watcher on
+<owner>/<repo>#<M> by <owner string>` (a watcher on `<M>`, the row's own pull request or a
+blocker, whose exit reaches the agent the owner string names; "The watcher" says when it holds);
+`parked: sweep` (nothing runs on it: the next sweep reads it and routes it); `parked: architect
+<link>` (a decision already brought); `parked: bench <issue>` (a `needs-bench` item); `none
+(unclaimed)` (no owner line, or one that names `none`). A `parked: sweep` row keeps its owner line;
+only a pull request parked for the architect or the bench has its owner released ("The owner
+line"). A running junior waiter is not recorded in local state; its pull request renders
+`lane <session>` from the owner line the senior wrote.
 
-`script/ownership_table` in nifeos/agent_workflow generates the table from GitHub: one row per open
-pull request in both organizations, sorted by repository and number, with the owner line's time in
-the last column. It gives an armed pull request `queue`, an owned one `lane <agent id>` (the part of
-the owner string after its last `/`), and one no lane claims `none (unclaimed)`, so no pull request
-leaves the table for want of an owner. A repository it could not read is printed as
-`unreachable <owner>/<repo> (<reason>)` and the run exits 1; `--write` then refuses rather than
-emptying that repository's rows. It writes the open issue labeled `ownership-table`, or the issue it
-numbers. The movers GitHub does not record, `watcher on ... by ...` and `parked: ...`, are the
-shepherd's: add them to the issue body after a run, and add them again while the watcher, the
-blocker or the parking holds, since the next run replaces them with what it can prove.
+The renderer derives `queue` and `lane <agent id>`, and the owner column, from GitHub on every
+render. The shepherd records the two movers GitHub does not record in the local state file with
+`script/ownership_table set parked <pr> (sweep | architect <link> | bench <issue>)` and
+`script/ownership_table set watcher <pr> --target <pr> --by <owner string> --pid <int> --host
+<host> --start <YYYY-MM-DDTHH:MMZ>`, and removes an annotation with
+`script/ownership_table clear <pr>`. The precedence is: an armed pull request renders `queue`;
+otherwise `parked` renders its string; otherwise `watcher` renders `watcher on <target> by <by>`;
+otherwise the GitHub-derived mover renders. An entry whose pull request is no longer open is
+ignored.
+
+The file is written atomically, 0600 in a directory created 0700, with no GitHub call. A missing
+state file is empty state, and a malformed state file is a named error, with a non-zero exit and no
+table. A repository that cannot be read is printed `unreachable <owner>/<repo> (<reason>)` and the
+run exits 1, and no table is printed when nothing could be read (exit 2).
+
+`script/ownership_table` is print-only and has no `--write`. Issue #86 is closed and is no longer
+the table.
 
 ## The records a merge leaves
 
@@ -319,15 +353,18 @@ owner line, running checks and the merge queue, over a far shorter idle time.
    only a `new-lane` route does, in the turn that starts the next agent. A pull request labelled
    `stalled` ("The stalled label") is read the same way;
    `gh search prs --owner nifeos --owner partsfoundry --state open --label stalled` lists them.
-3. Add a row for each pull request step 1 found that the table lacks.
-4. For each row, check that its mover still holds: the lane is alive, the queue entry exists with
-   checks running or green, the blocker has its own mover, the parked item still waits on what it
-   names. A `watcher on` row holds only by the two tests under "The watcher"; one that fails them,
-   or that names no owner string after `by`, names a watcher nobody runs: read the pull request and
-   give it a mover by the routing table, as step 9 does. A `parked: sweep` row never holds by
-   itself: read the pull request and route it the same way. Check too that its owner is live
-   (`script/owner_state show <owner>`); release an owner only on a `new-lane` route (step 2). For
-   an owner `opencode@<host>/<session>` on this host, run
+3. Render the table with `script/ownership_table`, from a checkout of nifeos/agent_workflow.
+   Every open pull request step 1 found has a row, annotated from the local state file. Clear
+   local annotations whose pull request is no longer open with `script/ownership_table clear
+   <owner>/<repo>#<N>` (the renderer ignores them meanwhile).
+4. For each row, check that its mover still holds as now: the lane is alive, the queue entry exists
+   with checks running or green, the blocker has its own mover, the parked item still waits on what
+   it names. A `watcher on` row holds only by the two tests under "The watcher"; a row that fails
+   them, or that names no owner string after `by`, is routed as step 9 says and its local
+   annotation is replaced or cleared with `script/ownership_table set ...` or `clear ...`. A
+   `parked: sweep` row is routed the same way and its local annotation updated. Check too that its
+   owner is live (`script/owner_state show <owner>`); release an owner only on a `new-lane` route
+   (step 2). For an owner `opencode@<host>/<session>` on this host, run
    `script/opencode_junior wait <session> --timeout 0`: `running` keeps the owner live, and an
    ended junior routes by the routing table. An owner on another host is that host's to check.
 5. For each draft, read its hold paragraph and check every item it waits on.
@@ -355,5 +392,10 @@ owner line, running checks and the merge queue, over a far shorter idle time.
    are behind the newest crate-workflows tag is read from the open `pin-drift` issue in
    nifeos/agent_workflow, not remembered: the weekly pin drift workflow maintains it.
 9. Any row without a mover gets one in the same turn, by the routing table. A pull request
-   `script/stale_lanes` listed is such a row. Nothing waits for the next sweep.
-10. Write the table back and report one line: open, armed, with a lane, parked, and what moved.
+   `script/stale_lanes` listed is such a row. When the routing table gives a mover GitHub does not
+   record (`parked: ...` or `watcher on ...`), record it in the local state with
+   `script/ownership_table set ...`; when the mover is one GitHub records, clear any stale local
+   annotation with `script/ownership_table clear <pr>`. Nothing waits for the next sweep.
+10. Update the local state for every annotation the sweep changed, run `script/ownership_table` to
+    render the table (the table is not written to any issue), and report one line: open, armed,
+    with a lane, parked, and what moved.
