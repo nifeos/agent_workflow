@@ -116,12 +116,11 @@ The ledger has these sections, in this order:
 
 The order in `Next` is authoritative. An open issue labelled `escaped-defect` whose `Severity:`
 line is `high` comes before every other issue in `Next` when you order it, and the top-up launches
-it first whatever order `Next` shows. When several do, they keep the order they have among
-themselves, and medium and low severity escaped defects keep the roadmap order they have without
-this rule. Keep the work in progress within the limit the queue can absorb, not the number of
-lanes that could run. `Not doing` carries a reason for every refusal, so
-a stakeholder sees the decision rather than silence. Close an issue with a reason, and say where
-the work landed.
+it first, once it is launchable, whatever order `Next` shows. When several do, they keep the order
+they have among themselves, and medium and low severity escaped defects keep the roadmap order they
+have without this rule. Keep the work in progress within the limit the queue can absorb, not the
+number of lanes that could run. `Not doing` carries a reason for every refusal, so a stakeholder
+sees the decision rather than silence. Close an issue with a reason, and say where the work landed.
 
 An empty ready queue is a finding. Say it.
 
@@ -318,13 +317,13 @@ An issue is launchable when all six tests hold. The action scripts are in
    configured decision-maker.
 
 Take the issues in the ledger's Next order, which is authoritative; a launchable issue that Next
-does not list yet comes after every issue it lists, oldest first. An open high-severity escaped
-defect (an issue labelled `escaped-defect` whose `Severity:` line is `high`) launches before every
-other issue in its repository, whether or not `Next` lists it yet; when several do, they keep the
-order they have among themselves, and medium and low keep the order they have without this rule.
-Write the brief from the issue as "Delegation" says, and launch the lane in the foreground, so
-that it ends before the run does;
-the top-up's launch replaces the detached start that "Delegation" gives.
+does not list yet comes after every issue it lists, oldest first. A launchable high-severity
+escaped defect (an issue labelled `escaped-defect` whose `Severity:` line is `high`) launches
+before every other launchable issue in its repository, whether or not `Next` lists it yet; when
+several do, they keep the order they have among themselves, and medium and low keep the order they
+have without this rule. Write the brief from the issue as "Delegation" says, and launch the lane in
+the foreground, so that it ends before the run does; the top-up's launch replaces the detached
+start that "Delegation" gives.
 
 - A seat that `script/opencode_junior` started launches the lane with opencode's `subagent`
   action, since the launcher refuses `start` inside a session it started. No launcher note

@@ -46,8 +46,8 @@ later run labels it, comment or not. An issue labelled `escaped-defect` with no 
 from its `Severity:` line (`high`, `medium` or `low`), and a stated Priority may be higher but not
 lower. `inbox` raises a lower stated Priority to the Severity, edits the Priority field in the body,
 and comments that it raised it. `inbox --dry-run` prints the same lines and changes nothing.
-`inbox` prints one line for each acted or untrusted issue and a
-final line `inbox: triaged <n>, missing <n>, untriaged remaining <n>`.
+`inbox` prints one line for each acted or untrusted issue and a final line `inbox: triaged <n>,
+missing <n>, untriaged remaining <n>`.
 
 `missing` reads as `inbox` does and changes nothing. It prints `#<number> missing: <names>` for each
 untriaged issue from a trusted author that lacks a field and carries no trusted `Triage: missing`
@@ -805,21 +805,12 @@ def selftest():
             return fake, recorded
 
         def fake_piped_inbox(fixture):
-            recorded = []
+            inner, recorded = fake_inbox(fixture)
             piped = []
 
             def fake(*args, input_text=None):
-                recorded.append(args)
                 piped.append((args, input_text))
-                if args[:2] == ('api', '--paginate'):
-                    return 'member\n'
-                if args[:2] == ('issue', 'list'):
-                    return json.dumps(fixture)
-                if args[:2] == ('issue', 'view'):
-                    found = [i for i in fixture if str(i['number']) == args[2]]
-                    return json.dumps(
-                        {'labels': found[0].get('labels', []) if found else []})
-                return ''
+                return inner(*args, input_text=input_text)
             return fake, recorded, piped
 
         all_fields = ('**Customer:** a user\n**Driver:** the scheduler\n**Scope:** triage\n'
@@ -962,6 +953,14 @@ def selftest():
                  (None, True)),
                 ('non-defect higher Priority is kept', priority_for(plain_low), 'low'),
             ]
+            cases += [
+                ('replace_priority keeps a heading form',
+                 replace_priority('### Severity\n\nhigh\n\n### Priority\n\nmedium.\n', 'high'),
+                 '### Severity\n\nhigh\n\n### Priority\n\nhigh.\n'),
+                ('replace_priority keeps a trailing reason',
+                 replace_priority('**Priority:** low; why\n', 'high'),
+                 '**Priority:** high; why\n'),
+            ]
 
             fixture_p = [
                 issue(80, '2026-12-19T00:00:00Z', no_priority,
@@ -989,9 +988,7 @@ def selftest():
                                       '--body-file', '-')]
             cases.append(
                 ('inbox raises a lower Priority and comments',
-                 (len(body_edits) == 1
-                  and '**Priority:** high' in body_edits[0]
-                  and '**Priority:** low' not in body_edits[0],
+                 (body_edits == [lower.replace('**Priority:** low', '**Priority:** high')],
                   called(recorded, 'issue', 'comment', '81', '-R', 'o/r', '--body',
                          "Priority raised from low to high: an escaped defect's Priority is "
                          'at least its Severity.'),
