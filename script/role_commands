@@ -38,9 +38,9 @@ a literal matches any run of characters except `/`.
 EXIT CODES. 0 for ok or allowed; 1 for refused, invalid or a failed case; 2 for bad usage.
 
 BUGS.
-- a quoted script run by `bash -c`, `sh -c`, `eval`, `xargs`, `awk`'s `system()`, `find -exec` or
-  an interpreter is not read; the rows allow none of `bash`, `sh`, `eval` or `xargs`, and deny
-  `find -exec`;
+- a quoted script run by `bash -c`, `sh -c`, `eval`, `xargs`, `awk`'s `system()`, `sed`'s `e`
+  command, `find -exec` or an interpreter is not read; the rows allow none of `bash`, `sh`,
+  `eval` or `xargs`, and deny `find -exec`;
 - a program a row allows runs whatever it runs: `cargo` and `make` run build scripts, and
   `:scratch-program` runs a cloned repository's script;
 - an argument that is a variable or a substitution is compared as written, so `tar $flags` with
@@ -50,9 +50,19 @@ BUGS.
   an abbreviated long option (`sed --in-pl`) is not recognized and passes;
 - a path rule matches by suffix at a `/`, so any file whose path ends in
   `agents/repo-owner/scripts/lease.py` passes as the owner's script;
-- `cd` inside a subshell is followed as if it were not;
-- `$'...'` is read without its escapes;
-- `[[ a && b ]]` is split at `&&`, and each `case` pattern after the first is judged as a command;
+- a `cd` inside a subshell or a substitution makes the directory unknown for the rest of the call,
+  so `(cd DIR && git checkout x)` is refused: write `git -C DIR checkout x`;
+- a `cd` that fails leaves the shell where it was, while the judge follows it: join a `cd` to what
+  it guards with `&&`;
+- an assignment is refused by its name (`GIT_*`, `*_COMMAND`, `PATH`, and the loader's, pager's,
+  editor's and browser's variables), so another variable that a program reads still passes;
+- a symlink is resolved when the command is judged, so one that the same call creates first is
+  not seen;
+- `kill` takes any process ID, `-1` included; the reviewer's definition uses it only on jobs it
+  started;
+- `$'...'` keeps its escapes as written, though its closing quote is found as bash finds it;
+- `[[ a && b ]]` is split at `&&`, each `case` pattern after the first is judged as a command, and
+  a `case` inside a substitution is refused;
 - `gh api --input` is read from the file as it is when the command is judged, so a file the same
   command writes first is read as it was;
 - redirections and file writes are not judged; the host sandbox limits them.
@@ -78,6 +88,10 @@ TOP_KEYS = ("_readme", "groups", "roles")
 ROLE_KEYS = ("rules", "wrappers")
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
+REFUSED_ASSIGNMENTS = ("PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES",
+                       "DYLD_LIBRARY_PATH", "BASH_ENV", "ENV", "PAGER", "GH_PAGER", "EDITOR",
+                       "VISUAL", "GH_EDITOR", "BROWSER", "GH_BROWSER", "PYTHONPATH",
+                       "PYTHONSTARTUP", "RUSTC_WRAPPER")
 ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 DOLLAR_BRACE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 
@@ -93,20 +107,34 @@ class Unjudged(Exception):
 # The lexer of one call.
 
 
-def split_commands(text):
-    """The simple commands in `text`, each a list of words, or raise Unjudged."""
+def split_judged(text):
+    """Every simple command in `text`, each with whether it runs in a subshell."""
     return Lexer(text).parse()
 
 
+def split_commands(text):
+    """The simple commands in `text`, each a list of words, or raise Unjudged."""
+    return [words for words, _nested in split_judged(text)]
+
+
 def read_ticks(text, start):
-    """The text and the end index of the backtick span opening at `start`."""
+    """The text and the end index of the backtick span opening at `start`, unescaped."""
     j = start + 1
+    inner = []
     while j < len(text):
-        if text[j] == "\\":
-            j += 2
+        c = text[j]
+        if c == "\\":
+            nxt = text[j + 1:j + 2]
+            if nxt in ("`", "\\", "$"):
+                inner.append(nxt)
+                j += 2
+                continue
+            inner.append(c)
+            j += 1
             continue
-        if text[j] == "`":
-            return text[start + 1:j], j + 1
+        if c == "`":
+            return "".join(inner), j + 1
+        inner.append(c)
         j += 1
     raise Unjudged("an unterminated `")
 
@@ -154,11 +182,18 @@ def heredoc_tag(text, start):
         tag = text[j + 1:found]
         if not NAME.fullmatch(tag):
             raise Unjudged(f"an unterminated {opening}")
-        return tag, strip, True, found + 1
-    match = NAME.match(text, j)
-    if not match:
-        raise Unjudged(f"an unterminated {opening}")
-    return match.group(0), strip, False, match.end()
+        end = found + 1
+        quoted = True
+    else:
+        match = NAME.match(text, j)
+        if not match:
+            raise Unjudged(f"an unterminated {opening}")
+        tag = match.group(0)
+        end = match.end()
+        quoted = False
+    if end < len(text) and text[end] not in " \t\n;&|()<>":
+        raise Unjudged("a heredoc tag joined to more text or partly quoted cannot be judged")
+    return tag, strip, quoted, end
 
 
 def skip_body(text, start, tag, strip, quoted, opening):
@@ -206,6 +241,9 @@ def close_paren(text, start, opener):
         if c == "`":
             _inner, j = read_ticks(text, j)
             continue
+        if (text.startswith("case", j) and (j == 0 or text[j - 1] in " \t\n;&|(")
+                and (j + 4 == len(text) or text[j + 4] in " \t\n")):
+            raise Unjudged("a case statement inside a substitution cannot be judged")
         if text.startswith("<<", j) and not text.startswith("<<<", j):
             tag, strip, quoted, end = heredoc_tag(text, j)
             newline = text.find("\n", end)
@@ -230,6 +268,7 @@ class Lexer:
         """Hold the text and the state the reader carries across it."""
         self.text = text
         self.i = 0
+        self.depth = 0
         self.commands = []
         self.words = []
         self.nested = []
@@ -271,11 +310,15 @@ class Lexer:
         return self.commands
 
     def special(self, c):
-        """Read a separator, or an `&>` or `&>>` redirection."""
+        """Read a separator, or an `&>` or `&>>` redirection, and track a subshell's depth."""
         if c == "&" and self.text.startswith("&>", self.i):
             self.redirection(self.i)
             return
         self.end_command()
+        if c == "(":
+            self.depth += 1
+        elif c == ")":
+            self.depth = max(0, self.depth - 1)
         self.gap = True
         self.i += 1
 
@@ -283,10 +326,14 @@ class Lexer:
         """Close the command in progress: its nested commands, then itself."""
         self.commands.extend(self.nested)
         if self.words:
-            self.commands.append(self.words)
+            self.commands.append((self.words, self.depth > 0))
         self.words = []
         self.nested = []
         self.gap = True
+
+    def commands_inside(self, text):
+        """Add the commands read from a substitution body, each recorded as nested."""
+        self.nested.extend((words, True) for words in split_commands(text))
 
     def read_word(self):
         """One word from the current position, its quoted parts joined and substitutions kept."""
@@ -320,7 +367,7 @@ class Lexer:
                 continue
             if c == "`":
                 inner, self.i = read_ticks(text, self.i)
-                self.nested.extend(split_commands(inner))
+                self.commands_inside(inner)
                 parts.append("`\u2026`")
                 continue
             if c == "$":
@@ -358,7 +405,7 @@ class Lexer:
                 continue
             if c == "`":
                 inner, j = read_ticks(text, j)
-                self.nested.extend(split_commands(inner))
+                self.commands_inside(inner)
                 parts.append("`\u2026`")
                 continue
             if text.startswith("$((", j):
@@ -368,7 +415,7 @@ class Lexer:
                 continue
             if text.startswith("$(", j):
                 end = close_paren(text, j + 2, "$(")
-                self.nested.extend(split_commands(text[j + 2:end]))
+                self.commands_inside(text[j + 2:end])
                 parts.append("$(\u2026)")
                 j = end + 1
                 continue
@@ -381,11 +428,18 @@ class Lexer:
         text = self.text
         i = self.i
         if text.startswith("$'", i):
-            found = text.find("'", i + 2)
-            if found < 0:
+            j = i + 2
+            while j < len(text):
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == "'":
+                    break
+                j += 1
+            else:
                 raise Unjudged("an unterminated $'")
-            parts.append(text[i + 2:found])
-            self.i = found + 1
+            parts.append(text[i + 2:j])
+            self.i = j + 1
             return
         if text.startswith("$((", i):
             start, end = arithmetic_span(text, i)
@@ -394,7 +448,7 @@ class Lexer:
             return
         if text.startswith("$(", i):
             end = close_paren(text, i + 2, "$(")
-            self.nested.extend(split_commands(text[i + 2:end]))
+            self.commands_inside(text[i + 2:end])
             parts.append("$(\u2026)")
             self.i = end + 1
             return
@@ -414,7 +468,7 @@ class Lexer:
         text = self.text
         start = self.i + len(opener)
         end = close_paren(text, start, opener)
-        self.nested.extend(split_commands(text[start:end]))
+        self.commands_inside(text[start:end])
         parts.append(marker)
         self.i = end + 1
 
@@ -588,19 +642,46 @@ def load(path=TABLE_PATH, root=ROOT):
 # The matcher.
 
 
+def refused_name(name):
+    """Whether an environment variable name changes what the command runs or where."""
+    return (name in REFUSED_ASSIGNMENTS or name.startswith("GIT_")
+            or name.endswith("_COMMAND"))
+
+
+def refused_assignment(word):
+    """The name an assignment word sets, when the matcher refuses it, or None."""
+    matched = ASSIGNMENT.match(word)
+    if not matched:
+        return None
+    name = matched.group(0)[:-1]
+    if name.endswith("+"):
+        name = name[:-1]
+    return name if refused_name(name) else None
+
+
+def check_setenv(value):
+    """Refuse a systemd-run `-E` value that sets a name the matcher refuses."""
+    name = value.split("=", 1)[0]
+    if name and refused_name(name):
+        raise Unjudged(f"an assignment to `{name}` changes what the command runs or where it "
+                       "runs")
+
+
 def skip_prefixes(words):
-    """The words after leading keywords and assignments."""
+    """The words after leading keywords and assignments, and the assignments it dropped."""
     i = 0
+    dropped = []
     while i < len(words):
         word = words[i]
         if word in ("!", "{", "}", "if", "then", "else", "elif", "do", "while", "until", "time"):
             i += 1
             continue
         if ASSIGNMENT.match(word):
+            dropped.append(word)
             i += 1
             continue
         break
-    return words[i:]
+    return words[i:], dropped
 
 
 SYSTEMD_RUN_TAKES = ("-p", "--property", "-u", "--unit", "-E", "--setenv", "--slice", "-M",
@@ -609,10 +690,10 @@ SYSTEMD_RUN_TAKES = ("-p", "--property", "-u", "--unit", "-E", "--setenv", "--sl
 TIMEOUT_TAKES = ("-s", "-k")
 SETSID_FLAGS = ("-c", "-f", "-w", "--ctty", "--fork", "--wait")
 PYTHON_OPTIONS = ("-I", "-B", "-u", "-E", "-s", "-S", "-O", "-OO", "-q")
-GIT_TAKES = ("-C", "-c")
+GIT_TAKES = ("-C",)
 GIT_FLAGS = ("-P", "--no-pager", "--paginate", "-p", "--bare", "--no-replace-objects",
              "--literal-pathspecs", "--no-optional-locks")
-GIT_PREFIXES = ("--git-dir=", "--work-tree=", "--namespace=")
+GIT_PREFIXES = ("--namespace=",)
 CARGO_TAKES = ("--color", "-Z", "--config", "-C")
 CARGO_FLAGS = ("-q", "-v", "-vv", "--quiet", "--verbose", "--offline", "--locked", "--frozen")
 
@@ -630,10 +711,17 @@ def unwrap(words, program):
             if not word.startswith("-"):
                 break
             name = word.split("=", 1)[0]
-            if name in SYSTEMD_RUN_TAKES and "=" not in word:
-                k += 2
-            else:
+            if name not in SYSTEMD_RUN_TAKES:
                 k += 1
+                continue
+            if "=" in word:
+                value = word.split("=", 1)[1]
+                k += 1
+            else:
+                value = rest[k + 1] if k + 1 < len(rest) else ""
+                k += 2
+            if name in ("-E", "--setenv"):
+                check_setenv(value)
         return rest[k:]
     if program == "timeout":
         while k < len(rest):
@@ -660,10 +748,25 @@ def normalize(words, wrappers):
     words = list(words)
     git_dirs = []
     while True:
-        words = skip_prefixes(words)
+        words, dropped = skip_prefixes(words)
+        for word in dropped:
+            name = refused_assignment(word)
+            if name is not None:
+                raise Unjudged(f"an assignment to `{name}` changes what the command runs or "
+                               "where it runs")
         if not words:
             return None
         program = words[0]
+        if program == "command":
+            rest = words[1:]
+            while rest and rest[0] == "-p":
+                rest = rest[1:]
+            if not rest:
+                return "command", [], git_dirs
+            if rest[0] in ("-v", "-V"):
+                return "command", words[1:], git_dirs
+            words = rest
+            continue
         if program not in wrappers:
             break
         inner = unwrap(words, program)
@@ -684,13 +787,16 @@ def normalize(words, wrappers):
         while k < len(rest):
             word = rest[k]
             if word in GIT_TAKES:
-                if word == "-C" and k + 1 < len(rest):
+                if k + 1 < len(rest):
                     git_dirs.append(rest[k + 1])
                 k += 2
                 continue
             if any(word.startswith(prefix) for prefix in GIT_PREFIXES) or word in GIT_FLAGS:
                 k += 1
                 continue
+            if word.startswith("-"):
+                raise Unjudged(f"`{word}` before git's subcommand is an option the matcher "
+                               "does not read")
             break
         return "git", rest[k:], git_dirs
     if program == "cargo":
@@ -708,6 +814,9 @@ def normalize(words, wrappers):
             if word in CARGO_FLAGS:
                 k += 1
                 continue
+            if word.startswith("-"):
+                raise Unjudged(f"`{word}` before cargo's subcommand is an option the matcher "
+                               "does not read")
             break
         return "cargo", rest[k:], git_dirs
     return program, words[1:], git_dirs
@@ -771,13 +880,13 @@ def resolve(word, cwd, env):
     return os.path.normpath(value)
 
 
-def in_scratch(path):
-    """Whether `path` is inside the reviewer's `pr-review` scratch directory."""
+def in_scratch(path, env):
+    """Whether `path`, symlinks followed, is inside the reviewer's `pr-review` scratch."""
     if path is None:
         return False
-    parts = path.split("/")
-    return any(part == SCRATCH and index < len(parts) - 1
-               for index, part in enumerate(parts))
+    anchor = os.path.realpath(os.path.join(env.get("TMPDIR") or "/tmp", SCRATCH))
+    resolved = os.path.realpath(path)
+    return resolved.startswith(anchor + os.sep)
 
 
 def program_matches(rule_program, word, env):
@@ -842,8 +951,12 @@ def gh_api(args, cwd, env):
             if "=" in word:
                 name, attached = word.split("=", 1)
         elif word.startswith("-") and len(word) > 2:
-            if word[:2] in GH_API_TAKES:
-                name, attached = word[:2], word[2:]
+            for index in range(1, len(word)):
+                candidate = "-" + word[index]
+                if candidate in GH_API_TAKES:
+                    name = candidate
+                    attached = word[index + 1:] or None
+                    break
         if word.startswith("-") and name in GH_API_TAKES:
             value = attached
             if value is None:
@@ -927,7 +1040,7 @@ def scratch_rm(program, args, cwd, env):
     for path in paths:
         if any(c in path for c in "*?["):
             return False
-        if not in_scratch(resolve(path, cwd, env)):
+        if not in_scratch(resolve(path, cwd, env), env):
             return False
     return True
 
@@ -936,7 +1049,7 @@ def scratch_program(program, cwd, env):
     """`:scratch-program`: a program named by a path that resolves into the scratch."""
     if "/" not in program:
         return False
-    return in_scratch(resolve(program, cwd, env))
+    return in_scratch(resolve(program, cwd, env), env)
 
 
 GIT_SCRATCH_SUBCOMMANDS = ("checkout", "switch", "fetch", "apply", "pull")
@@ -946,17 +1059,19 @@ def scratch_git(program, args, git_dirs, cwd, env):
     """`:scratch-git`: a git command that changes git state only inside the scratch."""
     if program != "git" or not args:
         return False
+    if any(argument.startswith("--upload-pack") for argument in args):
+        return False
     subcommand = args[0]
     if subcommand in GIT_SCRATCH_SUBCOMMANDS:
         directory = cwd
-        if git_dirs:
-            directory = resolve(git_dirs[-1], cwd, env)
-        return in_scratch(directory)
+        for entry in git_dirs:
+            directory = resolve(entry, directory, env)
+        return in_scratch(directory, env)
     if subcommand == "worktree" and len(args) > 1 and args[1] in ("add", "remove"):
         for argument in args[2:]:
             if argument.startswith("-"):
                 continue
-            return in_scratch(resolve(argument, cwd, env))
+            return in_scratch(resolve(argument, cwd, env), env)
         return False
     return False
 
@@ -993,17 +1108,25 @@ def judge(table, role, command, cwd, env=os.environ):
     if entry is None:
         return None
     try:
-        commands = split_commands(command)
+        commands = split_judged(command)
     except Unjudged as error:
         return str(error)
     rules, wrappers = entry["rules"], entry["wrappers"]
-    for words in commands:
+    for words, nested in commands:
         if words[:1] == ["cd"]:
-            if len(words) == 2:
-                cwd = resolve(words[1], cwd, env)
-            elif len(words) == 1 or words[1] == "-":
+            arguments = words[1:]
+            while arguments and arguments[0] in ("-L", "-P", "-e", "-@"):
+                arguments = arguments[1:]
+            if arguments and arguments[0] == "--":
+                arguments = arguments[1:]
+            if nested or len(arguments) != 1:
                 cwd = None
-        normalized = normalize(words, wrappers)
+            else:
+                cwd = resolve(arguments[0], cwd, env)
+        try:
+            normalized = normalize(words, wrappers)
+        except Unjudged as error:
+            return str(error)
         if normalized is None:
             continue
         program, args, git_dirs = normalized
@@ -1131,6 +1254,13 @@ LEXER_CASES = [
     ("arithmetic holding a substitution", "echo $(( $(git push) ))", Unjudged),
     ("a background command and wait", "sleep 1 & wait", [["sleep", "1"], ["wait"]]),
     ("joined quoted parts", "echo a\"b\"'c'", [["echo", "abc"]]),
+    ("an escaped quote in $'...'", "echo $'it\\'s'; git status",
+     [["echo", "it\\'s"], ["git", "status"]]),
+    ("a heredoc tag joined to quoted text", "cat <<E'OF'\nEOF\ngit push\nE", Unjudged),
+    ("a quoted heredoc tag joined to text", 'cat <<"E"OF\nEOF\ngit push\nE', Unjudged),
+    ("a case inside a substitution", "echo $(case x in x) git push;; esac)", Unjudged),
+    ("nested escaped backticks", "echo `echo \\`git push\\``",
+     [["git", "push"], ["echo", "`\u2026`"], ["echo", "`\u2026`"]]),
     ("an unterminated single quote", "echo 'abc", Unjudged),
     ("an unterminated double quote", 'echo "abc', Unjudged),
     ("an unterminated substitution", "echo $(git log", Unjudged),
@@ -1158,14 +1288,15 @@ def test_table_cases(root):
         return changed(lambda t: t["roles"]["repo-owner"]["rules"].append(text))
 
     broken = [
-        ("an unknown group", add("@nope")),
-        ("a verb permit", add("permit cd")),
-        ("a literal after an option", add("allow tar -x foo")),
-        ("an unknown predicate", add("allow :nope")),
+        ("an unknown group", add("@nope"), "unknown group @nope"),
+        ("a verb permit", add("permit cd"), "neither allow nor deny"),
+        ("a literal after an option", add("allow tar -x foo"), "comes after an option"),
+        ("an unknown predicate", add("allow :nope"), "unknown predicate"),
         ("a path that does not exist", changed(
             lambda t: t["roles"]["repo-owner"]["rules"].__setitem__(
-                -1, "allow agents/repo-owner/scripts/leases.py"))),
-        ("invalid JSON", "{not json"),
+                -1, "allow agents/repo-owner/scripts/leases.py")),
+         "leases.py is not a file"),
+        ("invalid JSON", "{not json", "Expecting"),
     ]
     failures = 0
     cases = 1
@@ -1175,13 +1306,25 @@ def test_table_cases(root):
         print(f"role_commands selftest: table: the shipped table: {error}", file=sys.stderr)
         failures += 1
     path = os.path.join(root, "role_commands.json")
-    for label, table in broken:
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(good, handle)
+    cases += 1
+    try:
+        load(path, root=root)
+    except TableError as error:
+        print(f"role_commands selftest: table: the good table: {error}", file=sys.stderr)
+        failures += 1
+    for label, table, wanted in broken:
         cases += 1
         with open(path, "w", encoding="utf-8") as handle:
             handle.write(table if isinstance(table, str) else json.dumps(table))
         try:
             load(path, root=root)
-        except TableError:
+        except TableError as error:
+            if wanted not in str(error):
+                print(f"role_commands selftest: table: {label}: {error}, want {wanted}",
+                      file=sys.stderr)
+                failures += 1
             continue
         print(f"role_commands selftest: table: {label}: loaded", file=sys.stderr)
         failures += 1
@@ -1213,6 +1356,11 @@ def test_matcher_cases(root):
         json.dump({"event": "COMMENT", "body": "x"}, handle)
     with open(approve, "w", encoding="utf-8") as handle:
         json.dump({"event": "APPROVE", "body": "x"}, handle)
+    repo = os.path.join(root, "pr-review", "o-r-1", "repo")
+    outside = os.path.join(root, "outside")
+    os.makedirs(repo)
+    os.makedirs(outside)
+    os.symlink(outside, os.path.join(repo, "docs"))
     reviewer = [
         ("a read of the log", "git log --oneline -1", None, "A"),
         ("a read in scratch", "git -C /tmp/pr-review/o-r-1 diff main...HEAD", None, "A"),
@@ -1306,6 +1454,57 @@ def test_matcher_cases(root):
         ("a block edit",
          "cd /home/u/agent_workflow && script/block_edit check o/r#1 --block d/x.md "
          "--record /tmp/pr-review/rec", None, "A"),
+        ("a push after an escaped quote in $'...'", "echo $'it\\'s'\ngit push\necho '", None,
+         "R"),
+        ("a partly quoted heredoc tag", "cat <<E'OF'\nEOF\ngit push\nE", None, "R"),
+        ("a case inside a substitution", "echo $(case x in x) git push;; esac)", None, "R"),
+        ("nested escaped backticks", "echo `echo \\`git push\\``", None, "R"),
+        ("command git push -v", "command git push -v", None, "R"),
+        ("command -v git", "command -v git", None, "A"),
+        ("command git log", "command git log", None, "A"),
+        ("a gh api cluster with a method", "gh api repos/o/r/pulls/1/merge -iX PUT", None, "R"),
+        ("a gh api cluster with a field", "gh api -if labels[]=x repos/o/r/issues/1/labels",
+         None, "R"),
+        ("a gh api cluster with a header",
+         "gh api -iH 'Accept: application/json' repos/o/r/pulls/1", None, "A"),
+        ("cargo -vvv", "cargo -vvv publish", None, "R"),
+        ("cargo -Z attached", "cargo -Zunstable-options publish", None, "R"),
+        ("a quiet cargo build", "cargo -q build", None, "A"),
+        ("a git global -c", "git -c core.fsmonitor=x status", None, "R"),
+        ("a git pager flag", "git --no-pager log", None, "A"),
+        ("a git --git-dir outside scratch",
+         "git --git-dir=/home/u/work/.git --work-tree=/home/u/work checkout -- .", S, "R"),
+        ("a cd -- outside scratch", "cd -- /home/u/work && git checkout -- .", S, "R"),
+        ("a cd -P outside scratch", "cd -P /home/u/work && git checkout -- .", S, "R"),
+        ("a cd -- into scratch", "cd -- /tmp/pr-review/o-r-1 && git checkout x", None, "A"),
+        ("a cd in a subshell", "( cd /tmp/pr-review/o-r-1 ); git checkout main", None, "R"),
+        ("a cd in a substitution", "echo $(cd /tmp/pr-review/o-r-1) && git checkout main", None,
+         "R"),
+        ("a subshell cd and checkout", "(cd /tmp/pr-review/o-r-1 && git checkout main)", None,
+         "R"),
+        ("a git assignment",
+         "GIT_DIR=/home/u/work/.git GIT_WORK_TREE=/home/u/work git checkout -f main", S, "R"),
+        ("a GIT_SSH_COMMAND assignment", "GIT_SSH_COMMAND=x git ls-remote ssh://x/y", None, "R"),
+        ("a PATH assignment", "PATH=/tmp/x:$PATH ls", None, "R"),
+        ("an assignment alone", "GIT_DIR=/x", None, "R"),
+        ("a systemd-run -E assignment",
+         "systemd-run --user --scope -p MemoryMax=16G -E GIT_DIR=/x git log", None, "R"),
+        ("a second -C outside scratch", "git -C /home/u/work -C sub fetch", S, "R"),
+        ("a second -C inside scratch", "git -C /tmp/pr-review/o-r-1 -C w fetch", None, "A"),
+        ("a fetch with --upload-pack", "git fetch --upload-pack=x origin", S, "R"),
+        ("a ripgrep with --pre", "rg --pre cat x", None, "R"),
+        ("a sort with a compress program", "sort --compress-program=x f", None, "R"),
+        ("a git ls-remote with --upload-pack", "git ls-remote --upload-pack=x /x", None, "R"),
+        ("a git grep with -O", "git grep -Oless x", None, "R"),
+        ("a git clone with -c",
+         "git clone -c core.fsmonitor=x https://x/y /tmp/pr-review/o-r-1/y", None, "R"),
+        ("a gh repo clone with -c",
+         "gh repo clone o/r /tmp/pr-review/o-r-1/r -- -c core.fsmonitor=x", None, "R"),
+        ("a tar with --to-command", "tar -xf a.tar --to-command=x", None, "R"),
+        ("a tar extract", "tar -xzf a.tar.gz", None, "A"),
+        ("a curl with -K", "curl -K cfg https://x", None, "R"),
+        ("an rm outside the anchor", "rm -rf /home/u/work/pr-review/x", None, "R"),
+        ("an rm of a relative scratch", "rm -rf pr-review/x", None, "R"),
     ]
     owner = [
         ("a lease", "agents/repo-owner/scripts/lease.py status nifeos/nife", "A"),
@@ -1325,19 +1524,28 @@ def test_matcher_cases(root):
         ("an ownership table write", "script/ownership_table --write 5", "R"),
         ("an ownership table read", "script/ownership_table", "A"),
         ("a lease by a wrong path", "xagents/repo-owner/scripts/lease.py status", "R"),
+        ("a ripgrep with --pre", "rg --pre cat x", "R"),
         ("a brief with a quoted heredoc",
          "cat > /tmp/brief.md <<'EOF'\na line holding $(x) and a ` here\nEOF", "A"),
+    ]
+    anchored = [
+        ("an rm through a symlink", f"rm -rf {repo}/docs/sub", "R"),
+        ("an rm in an anchored scratch", f"rm -rf {repo}/x", "A"),
+        ("a checkout through a symlink", f"git -C {repo}/docs checkout main", "R"),
     ]
     cases = []
     for label, command, cwd, want in reviewer:
         cases.append((f"reviewer: {label}", "pull-request-reviewer", command,
-                      W if cwd is None else cwd, want))
+                      W if cwd is None else cwd, want, {}))
     for label, command, want in owner:
-        cases.append((f"owner: {label}", "repo-owner", command, W, want))
-    cases.append(("senior: a push", "senior-engineer", "git push origin HEAD", W, "A"))
+        cases.append((f"owner: {label}", "repo-owner", command, W, want, {}))
+    for label, command, want in anchored:
+        cases.append((f"reviewer: {label}", "pull-request-reviewer", command, W, want,
+                      {"TMPDIR": root}))
+    cases.append(("senior: a push", "senior-engineer", "git push origin HEAD", W, "A", {}))
     failures = 0
-    for label, role, command, cwd, want in cases:
-        detail = judge(table, role, command, cwd, {})
+    for label, role, command, cwd, want, env in cases:
+        detail = judge(table, role, command, cwd, env)
         got = "A" if detail is None else "R"
         if got != want:
             print(f"role_commands selftest: matcher: {label}: {got}, want {want}"
