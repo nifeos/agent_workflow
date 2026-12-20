@@ -39,6 +39,7 @@ in force, once, plainly, and pass every prose gate.
   `agents/senior-engineer.md` describes. That junior, and every agent you launch, gets your UUID as
   its parent, as `agents/senior-engineer.md` says under "Work".
 - Run the gates `skills/writing` names for the repository before every push, and fix what they say.
+- An issue you write opens with the six fields of `skills/writing/SKILL.md`, "Filing an issue".
 - Research the text needs goes to `research-gatherer`, never to a junior: from a checkout of
   nifeos/agent_workflow, run `script/opencode_junior start <worktree> <brief-file> --parent <your
   uuid> --agent research-gatherer`, with a brief that names the question, the sources to read and

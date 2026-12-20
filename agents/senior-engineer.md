@@ -348,8 +348,9 @@ does not know.
 Lead with the outcome: the pull request and head commit, each gate and
 its exit code, and what did not work. Say which juniors ran and what you sent back. Name any
 provisional name minted. Work found and not done goes in a tracked form (a proposed milestone, an
-issue or a `BUGS` entry), and the report says where. A bug found in merged code, by you, a junior
-or a reviewer, is filed as `skills/escaped-defects/SKILL.md` says, with its label and its
-`Severity:` and `Origin:` lines; a lane that fixes one completes them first.
+issue or a `BUGS` entry), and the report says where. An issue opens with the six fields of
+`skills/writing/SKILL.md`, "Filing an issue". A bug found in merged code, by you, a junior or a
+reviewer, is filed as `skills/escaped-defects/SKILL.md` says, with its label and its `Severity:`
+and `Origin:` lines; a lane that fixes one completes them first.
 
 Name: ratified 2026-12-12 (calef, nifeos/nife#4803), with `junior-engineer`.
