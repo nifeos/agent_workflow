@@ -623,20 +623,6 @@ def judge_targets(targets):
     return None
 
 
-def posts(rest, nested, entry, cwd, anchor, notes):
-    """Whether a command is one a `:gh-api-post` rule matches, for a `GH_TOKEN` assignment."""
-    try:
-        normalized = normalize(rest, entry["wrappers"])
-    except Unjudged:
-        return False
-    if normalized is None:
-        return False
-    program, args = normalized
-    return any(rule["predicate"] == "gh-api-post"
-               and rule_matches(rule, program, args, cwd, anchor, notes, nested)
-               for rule in entry["rules"])
-
-
 def judge(table, role, command, cwd):
     """None when `command` is allowed for `role`, or the detail clause of a refusal."""
     entry = table.get(role)
