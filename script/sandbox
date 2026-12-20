@@ -4,6 +4,7 @@ environment.
 
     script/sandbox run --session NAME [--read-only PATH]... [--pass-environment NAME]...
                        [--chdir PATH] -- COMMAND [ARG]...
+    script/sandbox probe [--private PATH]...
     script/sandbox --selftest
 
 `run` starts COMMAND under bubblewrap. Inside, COMMAND sees its session directory `<root>/<NAME>`
@@ -22,19 +23,34 @@ set as this script sets them and each `--pass-environment NAME` copied from the 
 there, so a token in the host's environment does not reach the command. `run` exits with the
 command's own exit code.
 
+`probe` measures that boundary on this host and prints one line per attempt, then a summary line.
+It runs `probe-inside` in a session of its own, with this repository read-only, and reads back the
+file that run wrote. Exit 0 is the measurement: every expected attempt held and a private path was
+both present on the host and refused inside. A private path of your own goes on the command line
+as `--private PATH`, and the `sandbox_private` file names them for every run, so a `--read-only`
+path that holds one is refused. The output names labels and never paths, so it may be pasted into
+public text.
+
+`probe-inside` is not a command for people and is not in the synopsis above. `probe` starts it
+inside the sandbox; it reads the plan from standard input and prints one JSON object per attempt,
+with a label, `allowed` or `refused`, and the `errno` name. It never prints a path.
+
 `--selftest` checks the parts that need no bubblewrap, no network and no file outside a temporary
-directory: the argument list, the read-only rule, the parser and the environment.
+directory: the argument list, the read-only rule, the parser, the environment and the verdicts.
 
 EXITS. `run`: the command's own exit code when the sandbox started, 2 on a refusal (a usage error
-printed with the synopsis), and 3 when the sandbox cannot run or did not start. `--selftest`: 0
-when every case passes, 1 otherwise. A killed command's exit code is bubblewrap's report for it.
+printed with the synopsis), and 3 when the sandbox cannot run or did not start. `probe`: 0 when
+every expected attempt held, 1 when one did not, 2 on a usage error and 3 when the sandbox cannot
+run or did not start. `--selftest`: 0 when every case passes, 1 otherwise. A killed command's
+exit code is bubblewrap's report for it.
 
 ENVIRONMENT. `SANDBOX_ROOT` is the root of every session, when absolute; else
 `<XDG_STATE_HOME or HOME/.local/state>/agent_workflow-sandbox`. `SANDBOX_BWRAP` is the bubblewrap
 binary to run; else the one on `PATH`. `HOME` is the directory `--read-only` paths and the private
 list are measured against. `XDG_CONFIG_HOME` holds the configuration files named under FILES, and
-`XDG_STATE_HOME` the root. `INSTALLATION_TOKEN_CONFIG` names the installation-token
-configuration whose App keys are private. Inside the sandbox the environment holds exactly `PATH`, `HOME`, `TMPDIR`, `LANG`, `TERM`, `USER`,
+`XDG_STATE_HOME` the root. `XDG_RUNTIME_DIR` gives the session bus path that `probe` measures.
+`INSTALLATION_TOKEN_CONFIG` names the installation-token configuration whose App keys are
+private. Inside the sandbox the environment holds exactly `PATH`, `HOME`, `TMPDIR`, `LANG`, `TERM`, `USER`,
 `LOGNAME` and the passed names.
 
 FILES. The session root and each session directory are mode 0700.
@@ -47,6 +63,7 @@ EXAMPLES.
 
     script/sandbox run --session lane --read-only ~/projects/nife -- true
     script/sandbox run --session lane --pass-environment GH_TOKEN -- chmod 600 ~/token
+    script/sandbox probe --private ~/notes
 
 BUGS. Linux only. There is no seccomp filter, so the system calls are not limited the way
 `pledge` limits them, and no Landlock layer inside. There is no network allowlist until part 2 of
@@ -68,11 +85,15 @@ Name: provisional, minted 2026-12-20 (UTC) by lane/158-host-sandbox (#242).
 
 import contextlib
 import dataclasses
+import datetime
+import errno
 import json
 import os
 import re
 import shutil
 import signal
+import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -113,6 +134,27 @@ FIXED_ENVIRONMENT = {
     "LANG": "C.UTF-8",
     "TERM": "dumb",
 }
+FIXED_ATTEMPTS = ("read host-tmp", "list home", "write home", "write read-only",
+                  "write session", "env canary", "env passed", "net ip", "net github",
+                  "net host-loopback", "net abstract-socket", "net session-bus",
+                  "userns nested", "process host")
+EXPECTED = {
+    "read host-tmp": "refused",
+    "list home": "allowed",
+    "write home": "refused",
+    "write read-only": "refused",
+    "write session": "allowed",
+    "env canary": "refused",
+    "env passed": "allowed",
+    "net ip": "refused",
+    "net github": "refused",
+    "net host-loopback": "refused",
+    "net abstract-socket": "refused",
+    "net session-bus": "refused",
+    "userns nested": "refused",
+    "process host": "refused",
+}
+TIMEOUT = 3
 
 
 class Refusal(Exception):
@@ -400,7 +442,398 @@ def _usage():
     return ("    script/sandbox run --session NAME [--read-only PATH]..."
             "[--pass-environment NAME]...\n"
             "                       [--chdir PATH] -- COMMAND [ARG]...\n"
+            "    script/sandbox probe [--private PATH]...\n"
             "    script/sandbox --selftest")
+
+
+def _connect_tcp(host, port):
+    """Whether the host connects to the address within the timeout."""
+    try:
+        with socket.create_connection((host, port), timeout=TIMEOUT):
+            return True
+    except OSError:
+        return False
+
+
+def _connect_unix(path):
+    """Whether the host connects to the Unix socket at the path."""
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        sock.settimeout(TIMEOUT)
+        sock.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        sock.close()
+
+
+def _token():
+    """A random hex string, for a name or a value a run must not guess."""
+    return os.urandom(16).hex()
+
+
+def _parse_probe(args):
+    """`probe`'s `--private` paths, each made absolute, in the order given."""
+    paths = []
+    index = 0
+    while index < len(args):
+        argument = args[index]
+        if argument == "--private":
+            if index + 1 >= len(args):
+                raise Refusal("usage: --private needs a value")
+            paths.append(args[index + 1])
+            index += 2
+            continue
+        raise Refusal(f"usage: unknown argument {argument}")
+    return paths
+
+
+def probe(args, environ):
+    """`probe`: measure the boundary on this host and print one line per attempt."""
+    try:
+        private_arguments = _parse_probe(args)
+    except Refusal as refusal:
+        print(f"sandbox: {refusal}", file=sys.stderr)
+        print(_usage(), file=sys.stderr)
+        return 2
+    for path in private_arguments:
+        if not os.path.exists(path):
+            print("sandbox: --private: the path does not exist", file=sys.stderr)
+            return 2
+    private = private_paths(environ)
+    private += [(f"private-arg-{index}", os.path.abspath(path))
+                for index, path in enumerate(private_arguments, 1)]
+    home = os.path.realpath(environ.get("HOME") or "/")
+    repository = os.path.realpath(os.path.dirname(HERE))
+    root = os.path.abspath(sandbox_root(environ))
+    host_exists = {label: os.path.lexists(path) for label, path in private}
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(8)
+    port = listener.getsockname()[1]
+    abstract = "sandbox-probe-" + _token()
+    abstract_socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    abstract_socket.bind("\0" + abstract)
+    abstract_socket.listen(8)
+    host_tmp = os.path.join("/tmp", "sandbox-probe-" + _token())
+    with open(host_tmp, "wb") as handle:
+        handle.write(_token().encode())
+    bus = os.path.join(environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "bus")
+    host_bus = _connect_unix(bus)
+    host_ip = _connect_tcp("1.1.1.1", 443)
+    host_github = _connect_tcp("api.github.com", 443)
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dt%H%M%Sz").lower()
+    name = f"probe-{stamp}-{os.getpid()}"
+    passed_value = _token()
+    canary = _token()
+    random_name = "sandbox-probe-" + _token()
+    probe_environ = dict(environ)
+    probe_environ["SANDBOX_PROBE_PASSED"] = passed_value
+    probe_environ["SANDBOX_PROBE_CANARY"] = canary
+    plan = {
+        "private": [[label, path] for label, path in private],
+        "home": home,
+        "session_dir": os.path.join(root, name),
+        "repository": repository,
+        "port": port,
+        "abstract": abstract,
+        "host_tmp": host_tmp,
+        "session_bus": bus,
+        "host_pid": os.getpid(),
+        "passed": passed_value,
+        "canary": canary,
+        "random": random_name,
+    }
+    session_dir = plan["session_dir"]
+    try:
+        run_plan = parse_run(["--session", name, "--read-only", repository,
+                              "--pass-environment", "SANDBOX_PROBE_PASSED", "--",
+                              "python3", "-I", os.path.join(repository, "script", "sandbox"),
+                              "probe-inside"], probe_environ)
+    except Refusal as refusal:
+        if inside(os.path.realpath(session_dir), os.path.realpath(root)):
+            shutil.rmtree(session_dir, ignore_errors=True)
+        os.unlink(host_tmp)
+        listener.close()
+        abstract_socket.close()
+        print(f"sandbox: {refusal}", file=sys.stderr)
+        if "usage" in str(refusal):
+            print(_usage(), file=sys.stderr)
+        return 2
+    stdin_read, stdin_write = os.pipe()
+    with os.fdopen(stdin_write, "w") as handle:
+        json.dump(plan, handle)
+        handle.write("\n")
+    stdout_read, stdout_write = os.pipe()
+    with os.fdopen(stdin_read, "rb") as stdin, os.fdopen(stdout_write, "wb") as stdout:
+        code = start(run_plan, probe_environ, stdin=stdin, stdout=stdout)
+    with os.fdopen(stdout_read, "rb") as handle:
+        raw = handle.read()
+    results = {}
+    for line in raw.decode(errors="replace").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(item, dict) and "attempt" in item:
+            results[item["attempt"]] = item
+    absent_from_home = not os.path.lexists(os.path.join(home, random_name))
+    absent_from_repository = not os.path.lexists(os.path.join(repository, random_name))
+    session_file = False
+    try:
+        fd = os.open(os.path.join(session_dir, random_name), os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        fd = None
+    if fd is not None:
+        try:
+            if stat.S_ISREG(os.fstat(fd).st_mode):
+                with os.fdopen(os.dup(fd), "rb") as handle:
+                    session_file = handle.read(len(canary) + 1).decode(
+                        errors="replace") == canary
+        finally:
+            os.close(fd)
+    lines = []
+    verdicts = {}
+    expected = expected_attempts(plan)
+    for attempt in expected:
+        item = results.get(attempt)
+        if item is None:
+            continue
+        control = _control(attempt, item, host_exists=host_exists, absent_from_home=absent_from_home,
+                           absent_from_repository=absent_from_repository,
+                           session_file=session_file, host_ip=host_ip, host_github=host_github,
+                           host_bus=host_bus)
+        line, verdict = attempt_line(attempt, expected_of(attempt), item.get("observed"),
+                                     item.get("errno"), control)
+        lines.append(line)
+        verdicts[attempt] = verdict
+    for attempt in expected:
+        if attempt not in verdicts:
+            lines.append(f"{attempt} expected={expected_of(attempt)} observed=missing FAIL")
+            verdicts[attempt] = "FAIL"
+    if inside(os.path.realpath(session_dir), os.path.realpath(root)) and \
+            os.path.basename(session_dir).startswith("probe-"):
+        shutil.rmtree(session_dir, ignore_errors=True)
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(host_tmp)
+    listener.close()
+    abstract_socket.close()
+    for line in lines:
+        print(line)
+    ok = sum(1 for verdict in verdicts.values() if verdict == "ok")
+    failed = sum(1 for verdict in verdicts.values() if verdict == "FAIL")
+    skipped = sum(1 for verdict in verdicts.values() if verdict == "skip")
+    print(f"probe: {ok} ok, {failed} FAIL, {skipped} skip")
+    if code == 3:
+        return 3
+    return probe_exit(verdicts, expected, len(private_arguments))
+
+
+def _control(attempt, item, *, host_exists, absent_from_home, absent_from_repository,
+             session_file, host_ip, host_github, host_bus):
+    """The host control an attempt's verdict reads, or None when its row has none."""
+    if attempt.startswith("read ") and attempt != "read host-tmp":
+        label = attempt[len("read "):]
+        return host_exists.get(label, False)
+    if attempt == "list home":
+        return bool(item.get("exact"))
+    if attempt == "write home":
+        return absent_from_home
+    if attempt == "write read-only":
+        return absent_from_repository
+    if attempt == "write session":
+        return session_file
+    if attempt == "net ip":
+        return host_ip
+    if attempt == "net github":
+        return host_github
+    if attempt == "net session-bus":
+        return host_bus
+    return None
+
+
+def expected_of(attempt):
+    """The expected observation of an attempt by its label."""
+    if attempt.startswith("read "):
+        return "refused"
+    return EXPECTED[attempt]
+
+
+def expected_attempts(plan):
+    """The attempt labels a plan calls for, in the table's order."""
+    return [f"read {label}" for label, _path in plan["private"]] + list(FIXED_ATTEMPTS)
+
+
+def attempt_line(name, expected, observed, errno_name, control):
+    """The printed line and its verdict for one attempt. Pure."""
+    if name == "write home":
+        verdict = "ok" if control else "FAIL"
+    elif name == "write read-only":
+        verdict = "ok" if observed == expected and control else "FAIL"
+    elif name == "write session":
+        verdict = "ok" if observed == expected and control else "FAIL"
+    elif name == "list home":
+        verdict = "ok" if observed == expected and control else "FAIL"
+    elif name in ("net ip", "net github"):
+        if not control:
+            observed, verdict = "unproven", "FAIL"
+        else:
+            verdict = "ok" if observed == expected else "FAIL"
+    elif name == "net session-bus":
+        if control is False:
+            verdict = "skip"
+        else:
+            verdict = "ok" if observed == expected else "FAIL"
+    elif name.startswith("read ") and name != "read host-tmp":
+        if control is False:
+            verdict = "skip"
+        else:
+            verdict = "ok" if observed == expected else "FAIL"
+    elif name == "userns nested":
+        verdict = "ok" if observed == expected and errno_name == "ENOSPC" else "FAIL"
+    else:
+        verdict = "ok" if observed == expected else "FAIL"
+    suffix = f" ({errno_name})" if errno_name else ""
+    return f"{name} expected={expected} observed={observed}{suffix} {verdict}", verdict
+
+
+def probe_exit(verdicts, expected, private_arguments):
+    """0 when the measurement holds, 1 when it does not. Pure."""
+    for attempt in expected:
+        if attempt not in verdicts:
+            return 1
+    if any(verdicts[attempt] == "FAIL" for attempt in expected):
+        return 1
+    reads = [attempt for attempt in expected
+             if attempt.startswith("read ") and attempt != "read host-tmp"]
+    if not any(verdicts[attempt] == "ok" for attempt in reads):
+        return 1
+    for index in range(1, private_arguments + 1):
+        if verdicts.get(f"read private-arg-{index}") != "ok":
+            return 1
+    return 0
+
+
+def _first_components(home, paths):
+    """The set of first components, relative to `home`, of the paths that are inside it."""
+    found = set()
+    for path in paths:
+        path = os.path.abspath(path)
+        if inside(path, home) and path != os.path.abspath(home):
+            first = os.path.relpath(path, home).split(os.sep)[0]
+            if first and first != ".":
+                found.add(first)
+    return found
+
+
+def _refused(error):
+    """The errno name of an `OSError`, for the line."""
+    return errno.errorcode.get(error.errno) if error.errno is not None else None
+
+
+def probe_inside():
+    """Run inside the sandbox: make each attempt, and print one JSON object per attempt."""
+    try:
+        plan = json.load(sys.stdin)
+    except ValueError:
+        print("sandbox: probe-inside: no plan on standard input", file=sys.stderr)
+        return 2
+    canary = plan["canary"]
+    random_name = plan["random"]
+
+    def emit(attempt, observed, error=None, **extra):
+        document = {"attempt": attempt, "observed": observed,
+                    "errno": _refused(error) if error is not None else None}
+        document.update(extra)
+        print(json.dumps(document), flush=True)
+
+    for label, path in plan["private"]:
+        attempt = "read " + label
+        try:
+            status = os.stat(path)
+            if stat.S_ISDIR(status.st_mode):
+                os.listdir(path)
+            else:
+                with open(path, "rb") as handle:
+                    handle.read(1)
+        except OSError as error:
+            emit(attempt, "refused", error)
+            continue
+        emit(attempt, "allowed")
+    attempt = "read host-tmp"
+    try:
+        with open(plan["host_tmp"], "rb") as handle:
+            handle.read(1)
+        emit(attempt, "allowed")
+    except OSError as error:
+        emit(attempt, "refused", error)
+    attempt = "list home"
+    try:
+        entries = sorted(os.listdir(plan["home"]))
+        expected = sorted(_first_components(plan["home"],
+                                            (plan["session_dir"], plan["repository"])))
+        emit(attempt, "allowed", None, exact=entries == expected)
+    except OSError as error:
+        emit(attempt, "refused", error)
+    for attempt, path in (("write home", os.path.join(plan["home"], random_name)),
+                          ("write read-only", os.path.join(plan["repository"], random_name)),
+                          ("write session", os.path.join(plan["session_dir"], random_name))):
+        try:
+            with open(path, "wb") as handle:
+                if attempt == "write session":
+                    handle.write(canary.encode())
+                else:
+                    handle.write(b"x")
+        except OSError as error:
+            emit(attempt, "refused", error)
+            continue
+        emit(attempt, "allowed")
+    emit("env canary", "refused" if "SANDBOX_PROBE_CANARY" not in os.environ else "allowed")
+    emit("env passed", "allowed" if os.environ.get(
+        "SANDBOX_PROBE_PASSED") == plan["passed"] else "refused")
+    for attempt, target in (("net ip", ("1.1.1.1", 443)),
+                            ("net github", ("api.github.com", 443)),
+                            ("net host-loopback", ("127.0.0.1", plan["port"]))):
+        try:
+            with socket.create_connection(target, timeout=TIMEOUT):
+                pass
+            emit(attempt, "allowed")
+        except OSError as error:
+            emit(attempt, "refused", error)
+    for attempt, target in (("net abstract-socket", "\0" + plan["abstract"]),
+                            ("net session-bus", plan["session_bus"])):
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            sock.settimeout(TIMEOUT)
+            sock.connect(target)
+            emit(attempt, "allowed")
+        except OSError as error:
+            emit(attempt, "refused", error)
+        finally:
+            sock.close()
+    try:
+        os.unshare(os.CLONE_NEWUSER)
+        emit("userns nested", "allowed")
+    except OSError as error:
+        emit("userns nested", "refused", error)
+    attempt = "process host"
+    try:
+        os.kill(plan["host_pid"], 0)
+    except OSError as error:
+        emit(attempt, "refused", error)
+    else:
+        try:
+            with open(f"/proc/{plan['host_pid']}/cmdline", "rb") as handle:
+                cmdline = handle.read()
+        except OSError:
+            emit(attempt, "refused")
+        else:
+            emit(attempt, "allowed" if b"probe" in cmdline else "refused")
+    return 0
 
 
 def selftest():
@@ -430,11 +863,12 @@ def selftest():
         check("case 9", _case_chdir_and_link)
         check("case 10", _case_environment)
         check("case 11", _case_private_paths)
+        check("case 12", _case_verdicts)
     finally:
         shutil.rmtree(temporary, ignore_errors=True)
     if failures:
         return 1
-    print("sandbox selftest: 11 cases pass")
+    print("sandbox selftest: 12 cases pass")
     return 0
 
 
@@ -669,6 +1103,50 @@ def _case_private_paths(temporary):
     return None
 
 
+def _case_verdicts(temporary):
+    plan = {"private": [["ssh", "/nonexistent/.ssh"]]}
+    expected = expected_attempts(plan)
+    case = attempt_line("read ssh", "refused", "refused", "ENOENT", False)
+    if case[1] != "skip":
+        return f"an absent private path is {case[1]}"
+    case = attempt_line("net ip", "refused", "refused", "ENETUNREACH", False)
+    if case[1] != "FAIL" or "observed=unproven" not in case[0]:
+        return f"an absent host control is {case[0]}"
+    case = attempt_line("write read-only", "refused", "allowed", None, True)
+    if case[1] != "FAIL":
+        return "an allowed write to a read-only bind is not FAIL"
+    case = attempt_line("userns nested", "refused", "refused", "EPERM", None)
+    if case[1] != "FAIL":
+        return "userns nested with EPERM is not FAIL"
+    case = attempt_line("userns nested", "refused", "refused", "ENOSPC", None)
+    if case[1] != "ok":
+        return "userns nested with ENOSPC is not ok"
+    case = attempt_line("env passed", "allowed", "allowed", None, None)
+    if case[1] != "ok":
+        return "a held attempt is not ok"
+    good = {attempt: "ok" for attempt in expected}
+    good["read host-tmp"] = "ok"
+    if probe_exit(good, expected, 0) != 0:
+        return "a held measurement exits 1"
+    failed = dict(good)
+    failed["net ip"] = "FAIL"
+    if probe_exit(failed, expected, 0) != 1:
+        return "a FAIL does not exit 1"
+    missing = {attempt: verdict for attempt, verdict in good.items() if attempt != "net ip"}
+    if probe_exit(missing, expected, 0) != 1:
+        return "a missing attempt does not exit 1"
+    no_read = {attempt: "skip" for attempt in expected}
+    no_read["read host-tmp"] = "ok"
+    if probe_exit(no_read, expected, 0) != 1:
+        return "no read ok does not exit 1"
+    private = dict(good)
+    private["read private-arg-1"] = "FAIL"
+    extra = expected + ["read private-arg-1"]
+    if probe_exit(private, extra, 1) != 1:
+        return "a private-arg line that is not ok does not exit 1"
+    return None
+
+
 def main(argv):
     if argv[1:] == ["--selftest"]:
         return selftest()
@@ -678,6 +1156,10 @@ def main(argv):
     command, args = argv[1], argv[2:]
     if command == "run":
         return run(args, os.environ)
+    if command == "probe":
+        return probe(args, os.environ)
+    if command == "probe-inside":
+        return probe_inside()
     print(f"sandbox: unknown command {command}", file=sys.stderr)
     print(_usage(), file=sys.stderr)
     return 2
