@@ -6,7 +6,7 @@
     triage.py label <owner>/<repo> <N>         add the triaged label
     triage.py hold <owner>/<repo> <N> --label L
     triage.py release <owner>/<repo> <N> --label L
-    triage.py inbox <owner>/<repo>             triage the inbox within the configured budget
+    triage.py inbox <owner>/<repo> [--dry-run] triage the inbox within the configured budget
     triage.py missing <owner>/<repo>           incomplete trusted issues not yet commented on
     triage.py stale <owner>/<repo> [<owner>/<repo>...]
                                                print repositories with a stale untriaged issue
@@ -42,7 +42,11 @@ form renders it (a `### <name>` heading whose section, up to the next heading, h
 them gets one comment, `Triage: missing <names>.`, with the missing names in field order joined by a
 comma and a space, and no ready label. An incomplete issue already carrying a `Triage: missing`
 comment from a trusted author is skipped; once its fields are added, by its author or its owner, a
-later run labels it, comment or not. `inbox` prints one line for each acted or untrusted issue and a
+later run labels it, comment or not. An issue labelled `escaped-defect` with no Priority takes it
+from its `Severity:` line (`high`, `medium` or `low`), and a stated Priority may be higher but not
+lower. `inbox` raises a lower stated Priority to the Severity, edits the Priority field in the body,
+and comments that it raised it. `inbox --dry-run` prints the same lines and changes nothing.
+`inbox` prints one line for each acted or untrusted issue and a
 final line `inbox: triaged <n>, missing <n>, untriaged remaining <n>`.
 
 `missing` reads as `inbox` does and changes nothing. It prints `#<number> missing: <names>` for each
@@ -119,6 +123,12 @@ TRIAGE_MISSING_PREFIX = 'Triage: missing'
 FORM_HEADING = re.compile(r'###\s+(.*?)\s*$')
 ANY_HEADING = re.compile(r'#{1,6}\s')
 NO_RESPONSE = '_No response_'
+PRIORITIES = ('low', 'medium', 'high')
+ESCAPED_DEFECT_LABEL = 'escaped-defect'
+PRIORITY_RAISED_COMMENT = ("Priority raised from {stated} to {severity}: an escaped defect's "
+                           'Priority is at least its Severity.')
+PRIORITY_FIELD = re.compile(r'(\s*(?:\*\*)?priority(?:\*\*)?:\s*(?:\*\*)?\s*)([A-Za-z]+)',
+                            re.IGNORECASE)
 WORK_FORM = os.path.normpath(os.path.join(
     os.path.dirname(os.path.abspath(__file__)), '..', '..', '..',
     '.github', 'ISSUE_TEMPLATE', 'work.yml'))
@@ -204,13 +214,88 @@ def field_text(body, names):
     return None
 
 
-def missing_fields(body):
-    """The canonical field names, in FIELDS order, that the body does not carry."""
+def priority_word(text):
+    """The priority word a field's text leads with, lowercased, or None."""
+    found = re.match(r'[A-Za-z]+', (text or '').strip())
+    word = found.group(0).lower() if found else None
+    return word if word in PRIORITIES else None
+
+
+def severity_word(body):
+    """The severity vocabulary word an escaped defect's `Severity:` line leads with, or None."""
+    return priority_word(field_text(body, ('severity',)))
+
+
+def priority_for(issue):
+    """The Priority in force for an issue: an escaped defect's is at least its Severity."""
+    body = issue.get('body') or ''
+    text = field_text(body, ('priority',))
+    stated = priority_word(text) if text is not None else None
+    if ESCAPED_DEFECT_LABEL in names(issue):
+        severity = severity_word(body)
+        if severity is not None:
+            if text is None:
+                return severity
+            if stated is not None and PRIORITIES.index(stated) < PRIORITIES.index(severity):
+                return severity
+    return stated
+
+
+def priority_raise(issue):
+    """`(stated, severity)` when an escaped defect's stated Priority is lower, else None."""
+    if ESCAPED_DEFECT_LABEL not in names(issue):
+        return None
+    body = issue.get('body') or ''
+    text = field_text(body, ('priority',))
+    stated = priority_word(text) if text is not None else None
+    severity = severity_word(body)
+    if stated is None or severity is None:
+        return None
+    if PRIORITIES.index(severity) > PRIORITIES.index(stated):
+        return (stated, severity)
+    return None
+
+
+def replace_priority(body, severity):
+    """The body with the leading word of its first Priority field replaced by severity.
+
+    Everything else in the body is kept byte for byte."""
+    lines = (body or '').split('\n')
+    for index, line in enumerate(lines):
+        found = PRIORITY_FIELD.match(line)
+        if found:
+            lines[index] = found.group(1) + severity + line[found.end():]
+            return '\n'.join(lines)
+        heading = FORM_HEADING.match(line)
+        if not heading or heading.group(1).lower() != 'priority':
+            continue
+        for offset in range(index + 1, len(lines)):
+            below = lines[offset]
+            if ANY_HEADING.match(below):
+                break
+            if not below.strip():
+                continue
+            if below.strip() == NO_RESPONSE:
+                break
+            found = re.match(r'(\s*)([A-Za-z]+)', below)
+            if found:
+                lines[offset] = found.group(1) + severity + below[found.end():]
+            return '\n'.join(lines)
+    return '\n'.join(lines)
+
+
+def missing_fields(body, labels=()):
+    """The canonical field names, in FIELDS order, that the body does not carry.
+
+    An escaped defect's Priority is not missing when its `Severity:` line supplies one."""
     absent = []
     for name, names_ in FIELDS:
         if field_text(body, names_):
             continue
         if name == 'Dependencies' and field_text(body, BLOCKED_NAMES):
+            continue
+        if (name == 'Priority' and ESCAPED_DEFECT_LABEL in labels
+                and severity_word(body) is not None):
             continue
         absent.append(name)
     return absent
@@ -278,7 +363,8 @@ def created_at(issue):
 def oldest_untriaged(items, labels, trusted):
     kept = [issue for issue in untriaged(items, labels)
             if issue_author_trusted(issue, trusted)
-            and (not missing_fields(issue.get('body')) or not has_triage_comment(issue, trusted))]
+            and (not missing_fields(issue.get('body'), names(issue))
+                 or not has_triage_comment(issue, trusted))]
     if not kept:
         return None
     return min(kept, key=lambda issue: (created_at(issue), issue['number']))
@@ -318,7 +404,7 @@ def apply_ready_label(repo, number, labels):
     return primary
 
 
-def inbox(repo, settings):
+def inbox(repo, settings, dry_run=False):
     labels = settings['labels']
     budget = settings['triage']['budget']
     trusted = trust.load_trust(settings, run=gh)
@@ -334,9 +420,19 @@ def inbox(repo, settings):
         if not issue_author_trusted(issue, trusted):
             print(f'#{number} untrusted intake')
             continue
-        absent = missing_fields(issue.get('body'))
+        absent = missing_fields(issue.get('body'), names(issue))
         if not absent:
-            primary = apply_ready_label(repo, number, labels)
+            if dry_run:
+                primary = labels['primary_ready']
+            else:
+                raised = priority_raise(issue)
+                if raised is not None:
+                    stated, severity = raised
+                    gh('issue', 'edit', str(number), '-R', repo, '--body-file', '-',
+                       input_text=replace_priority(issue.get('body') or '', severity))
+                    gh('issue', 'comment', str(number), '-R', repo, '--body',
+                       PRIORITY_RAISED_COMMENT.format(stated=stated, severity=severity))
+                primary = apply_ready_label(repo, number, labels)
             print(f'#{number} triaged: {primary}')
             triaged += 1
             acted += 1
@@ -344,8 +440,9 @@ def inbox(repo, settings):
         if has_triage_comment(issue, trusted):
             continue
         text = ', '.join(absent)
-        gh('issue', 'comment', str(number), '-R', repo, '--body',
-           f'{TRIAGE_MISSING_PREFIX} {text}.')
+        if not dry_run:
+            gh('issue', 'comment', str(number), '-R', repo, '--body',
+               f'{TRIAGE_MISSING_PREFIX} {text}.')
         print(f'#{number} missing: {text}')
         missing += 1
         acted += 1
@@ -367,7 +464,7 @@ def missing(repo, settings):
             break
         if not issue_author_trusted(issue, trusted):
             continue
-        absent = missing_fields(issue.get('body'))
+        absent = missing_fields(issue.get('body'), names(issue))
         if not absent or has_triage_comment(issue, trusted):
             continue
         print(f"#{issue['number']} missing: {', '.join(absent)}")
@@ -409,6 +506,7 @@ def main(argv):
     parser.add_argument('repo')
     parser.add_argument('number', nargs='?', type=int)
     parser.add_argument('--label')
+    parser.add_argument('--dry-run', action='store_true')
     try:
         args = parser.parse_args(argv)
     except SystemExit:
@@ -418,11 +516,14 @@ def main(argv):
                                                  or args.label is not None):
         print(usage, file=sys.stderr)
         return 2
+    if args.dry_run and args.command != 'inbox':
+        print(usage, file=sys.stderr)
+        return 2
     try:
         settings = config.load()
         labels = settings['labels']
         if args.command == 'inbox':
-            return inbox(args.repo, settings)
+            return inbox(args.repo, settings, dry_run=args.dry_run)
         if args.command == 'missing':
             return missing(args.repo, settings)
         if args.command == 'list':
@@ -703,6 +804,24 @@ def selftest():
                 return ''
             return fake, recorded
 
+        def fake_piped_inbox(fixture):
+            recorded = []
+            piped = []
+
+            def fake(*args, input_text=None):
+                recorded.append(args)
+                piped.append((args, input_text))
+                if args[:2] == ('api', '--paginate'):
+                    return 'member\n'
+                if args[:2] == ('issue', 'list'):
+                    return json.dumps(fixture)
+                if args[:2] == ('issue', 'view'):
+                    found = [i for i in fixture if str(i['number']) == args[2]]
+                    return json.dumps(
+                        {'labels': found[0].get('labels', []) if found else []})
+                return ''
+            return fake, recorded, piped
+
         all_fields = ('**Customer:** a user\n**Driver:** the scheduler\n**Scope:** triage\n'
                       '**Acceptance:** the label\n**Dependencies:** none\n**Priority:** high\n')
         half_fields = ('**Customer:** a user\n**Driver:** the scheduler\n**Scope:** triage\n'
@@ -811,6 +930,97 @@ def selftest():
                   out.splitlines()),
                  (True, [], ['#52 triaged: triaged',
                              'inbox: triaged 1, missing 0, untriaged remaining 0'])))
+
+            escaped_prefix = ('Severity: {severity}\n**Customer:** a user\n'
+                              '**Driver:** the scheduler\n**Scope:** triage\n'
+                              '**Acceptance:** the label\n**Dependencies:** none\n')
+            for severity in ('high', 'medium', 'low'):
+                body = escaped_prefix.format(severity=severity)
+                item = issue(70, '2026-12-19T00:00:00Z', body,
+                             label_names=('escaped-defect',))
+                cases.append(
+                    (f'escaped defect missing Priority takes {severity} severity',
+                     (priority_for(item), missing_fields(body, names(item))), (severity, [])))
+            lower = escaped_prefix.format(severity='high') + '**Priority:** low\n'
+            lower_issue = issue(71, '2026-12-19T00:00:00Z', lower,
+                                label_names=('escaped-defect',))
+            higher = escaped_prefix.format(severity='low') + '**Priority:** high\n'
+            higher_issue = issue(72, '2026-12-19T00:00:00Z', higher,
+                                 label_names=('escaped-defect',))
+            no_priority = escaped_prefix.format(severity='high')
+            plain_issue = issue(73, '2026-12-19T00:00:00Z', no_priority)
+            plain_low = issue(74, '2026-12-19T00:00:00Z',
+                              escaped_prefix.format(severity='high') + '**Priority:** low\n')
+            cases += [
+                ('escaped defect lower Priority is raised to Severity',
+                 (priority_for(lower_issue), priority_raise(lower_issue)),
+                 ('high', ('low', 'high'))),
+                ('escaped defect higher Priority is kept',
+                 (priority_for(higher_issue), priority_raise(higher_issue)), ('high', None)),
+                ('non-defect issue is left as it is',
+                 (priority_for(plain_issue), 'Priority' in missing_fields(no_priority, ())),
+                 (None, True)),
+                ('non-defect higher Priority is kept', priority_for(plain_low), 'low'),
+            ]
+
+            fixture_p = [
+                issue(80, '2026-12-19T00:00:00Z', no_priority,
+                      label_names=('escaped-defect',)),
+            ]
+            fake, recorded = fake_inbox(fixture_p)
+            rc, out, _ = run_main(['inbox', 'o/r'], fake)
+            cases.append(
+                ('inbox labels an escaped defect with no Priority',
+                 (called(recorded, 'issue', 'edit', '80', '-R', 'o/r',
+                         '--add-label', 'triaged'),
+                  [call for call in recorded if call[:3] == ('issue', 'comment', '80')],
+                  out.splitlines()),
+                 (True, [], ['#80 triaged: triaged',
+                             'inbox: triaged 1, missing 0, untriaged remaining 0'])))
+
+            fixture_q = [
+                issue(81, '2026-12-19T00:00:00Z', lower,
+                      label_names=('escaped-defect',)),
+            ]
+            fake, recorded, piped = fake_piped_inbox(fixture_q)
+            rc, out, _ = run_main(['inbox', 'o/r'], fake)
+            body_edits = [input_text for args, input_text in piped
+                          if args == ('issue', 'edit', '81', '-R', 'o/r',
+                                      '--body-file', '-')]
+            cases.append(
+                ('inbox raises a lower Priority and comments',
+                 (len(body_edits) == 1
+                  and '**Priority:** high' in body_edits[0]
+                  and '**Priority:** low' not in body_edits[0],
+                  called(recorded, 'issue', 'comment', '81', '-R', 'o/r', '--body',
+                         "Priority raised from low to high: an escaped defect's Priority is "
+                         'at least its Severity.'),
+                  called(recorded, 'issue', 'edit', '81', '-R', 'o/r',
+                         '--add-label', 'triaged'),
+                  out.splitlines()),
+                 (True, True, True, ['#81 triaged: triaged',
+                                     'inbox: triaged 1, missing 0, untriaged remaining 0'])))
+
+            fixture_r = [
+                issue(82, '2026-12-18T00:00:00Z', all_fields),
+                issue(83, '2026-12-18T01:00:00Z', half_fields),
+                issue(84, '2026-12-18T02:00:00Z', no_priority,
+                      label_names=('escaped-defect',)),
+                issue(85, '2026-12-18T03:00:00Z', lower,
+                      label_names=('escaped-defect',)),
+            ]
+            fake, recorded = fake_inbox(fixture_r)
+            rc, out, _ = run_main(['inbox', 'o/r', '--dry-run'], fake)
+            cases.append(
+                ('inbox dry run changes nothing',
+                 (rc,
+                  [call for call in recorded
+                   if call[:2] in (('issue', 'edit'), ('issue', 'comment'),
+                                   ('issue', 'view'), ('label', 'create'))],
+                  out.splitlines()),
+                 (0, [], ['#82 triaged: triaged', '#83 missing: Acceptance, Priority',
+                          '#84 triaged: triaged', '#85 triaged: triaged',
+                          'inbox: triaged 3, missing 1, untriaged remaining 1'])))
 
             fixture_m = [
                 issue(60, '2026-12-15T00:00:00Z', half_fields, author={'login': 'outsider'}),
