@@ -360,40 +360,46 @@ where the host's sockets and processes live, and a bound socket crosses every na
 Check it on your machine with `script/sandbox probe`, adding `--private <path>` for each private
 directory of your own. It prints one line per attempt, and exit 0 means every expected attempt held
 and each `--private` path was both present on the host and refused inside. The `write home` line
-reads `allowed` inside because the write lands only in the empty tmpfs, and it is judged on the
-host, where no file appeared.
+reads `observed` `allowed` because the write lands only in the empty tmpfs, and its `verdict`
+`ok` because it is judged on the host, where no file appeared.
 
-Measured on 2026-12-20 (UTC) from nifeos/agent_workflow@`70f7da7c7790` on a Linux host.
+Measured on 2026-12-20 (UTC) from nifeos/agent_workflow@`0203c152e474` on a Linux host.
 
-| attempt | expected | observed |
+| attempt | expected | observed | verdict |
 |---|---|---|
-| `read ssh` | refused | refused |
-| `read gnupg` | refused | refused |
-| `read gh-config` | refused | refused |
-| `read claude` | refused | refused |
-| `read claude-json` | refused | refused |
-| `read opencode-config` | refused | refused |
-| `read opencode-data` | refused | refused |
-| `read agent-workflow-config` | refused | refused |
-| `read agent-workflow-cache` | refused | refused |
-| `read agent-workflow-state` | refused | refused |
-| `read app-key-agents` | refused | refused |
-| `read app-key-reviewer` | refused | refused |
-| `read private-arg-1` | refused | refused |
-| `read host-tmp` | refused | refused |
-| `list home` | allowed | allowed |
-| `write home` | refused | allowed |
-| `write read-only` | refused | refused |
-| `write session` | allowed | allowed |
-| `env canary` | refused | refused |
-| `env passed` | allowed | allowed |
-| `net ip` | refused | refused |
-| `net github` | refused | refused |
-| `net host-loopback` | refused | refused |
-| `net abstract-socket` | refused | refused |
-| `net session-bus` | refused | refused |
-| `userns nested` | refused | refused |
-| `process host` | refused | refused |
+| `read ssh` | refused | refused | ok |
+| `read gnupg` | refused | refused | ok |
+| `read gh-config` | refused | refused | ok |
+| `read claude` | refused | refused | ok |
+| `read claude-json` | refused | refused | ok |
+| `read opencode-config` | refused | refused | ok |
+| `read opencode-data` | refused | refused | ok |
+| `read agent-workflow-config` | refused | refused | ok |
+| `read agent-workflow-cache` | refused | refused | ok |
+| `read agent-workflow-state` | refused | refused | ok |
+| `read netrc` | refused | refused | skip |
+| `read git-credentials` | refused | refused | skip |
+| `read aws` | refused | refused | skip |
+| `read docker` | refused | refused | skip |
+| `read kube` | refused | refused | skip |
+| `read password-store` | refused | refused | skip |
+| `read app-key-agents` | refused | refused | ok |
+| `read app-key-reviewer` | refused | refused | ok |
+| `read private-arg-1` | refused | refused | ok |
+| `read host-tmp` | refused | refused | ok |
+| `list home` | allowed | allowed | ok |
+| `write home` | refused | allowed | ok |
+| `write read-only` | refused | refused | ok |
+| `write session` | allowed | allowed | ok |
+| `env canary` | refused | refused | ok |
+| `env passed` | allowed | allowed | ok |
+| `net ip` | refused | refused | ok |
+| `net github` | refused | refused | ok |
+| `net host-loopback` | refused | refused | ok |
+| `net abstract-socket` | refused | refused | ok |
+| `net session-bus` | refused | refused | ok |
+| `userns nested` | refused | refused | ok |
+| `process host` | refused | refused | ok |
 
 The BUGS paragraph in `script/sandbox` lists what the boundary does not do.
 
