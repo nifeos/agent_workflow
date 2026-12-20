@@ -233,6 +233,8 @@ class _Parser(html.parser.HTMLParser):
     def handle_data(self, data):
         if self.suppressed:
             return
+        data, counts = strip_invisible(data)
+        self.removed.update(counts)
         if any(frame.tag == 'pre' for frame in self.frames):
             self.buffers[-1] += data
             return
@@ -517,7 +519,8 @@ HTML_CASES = [
     ('math and diagram', '<p>a<math-renderer class="js-inline-math">$MATHCANARY$</math-renderer>b</p><section class="js-render-needs-enrichment" data-type="mermaid"><p>DIAGRAMCANARY</p></section>', ['a[math]b', '[diagram: mermaid]'], ['CANARY'], {'rendered-client-side': 2}),
     ('pre lang not printed', '<pre lang="CANARY" data-meta="CANARY2"><code>hello</code></pre>', ['```\nhello\n```'], ['CANARY', 'CANARY2'], {}),
     ('highlight language invalid', '<div class="highlight-source-bad_name"><pre><code>x</code></pre></div>', ['```\nx\n```'], ['bad_name'], {}),
-    ('line separator counted', '<p>a\u2028b</p>', ['a\nb'], [], {'line-separator': 1}),
+    ('line separator counted', '<p>a\u2028b</p>', ['a b'], [], {'line-separator': 1}),
+    ('invisible in code fence', '<pre><code>``\u200b`</code></pre>', ['````\n```\n````'], ['\u200b'], {'invisible-format': 1}),
 ]
 
 DOCUMENTS = [
