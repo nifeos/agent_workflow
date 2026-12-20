@@ -259,8 +259,6 @@ class Call:
                 raise outside("a backslash outside quotes")
             if character == "`":
                 raise outside("a backtick")
-            if character == "~":
-                raise outside("a tilde expansion")
             if character == "$":
                 self.dollar(parts)
                 continue
@@ -283,6 +281,8 @@ class Call:
                 parts.append(character)
                 self.i += 1
                 continue
+            if character == "~":
+                raise outside("a tilde expansion")
             raise outside(f"the character `{character}`")
         return "".join(parts)
 
