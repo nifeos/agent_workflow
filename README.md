@@ -342,34 +342,42 @@ The repo owner of that repository runs it at most once a day.
 ## The sandbox
 
 `script/sandbox run --session NAME [--read-only PATH]... [--pass-environment NAME]...
-[--chdir PATH] -- COMMAND` starts a command under bubblewrap in a session directory
-`<root>/<NAME>`, which is also its `HOME` and working directory: the session directory read-write
-at the same path, each `--read-only` path read-only at the same path (and only paths inside the
-home directory are accepted), `/usr` and the merged-`/usr` links and a fixed list of `/etc` entries
-read-only, a fresh `/proc` in its own PID namespace, a minimal `/dev`, an empty `/tmp` and `/home`,
-no `/run`, `/sys`, `/var` or other system tree, no network at all, no nested user namespace, and an
-environment built from nothing but `PATH`, `HOME`, `TMPDIR`, `LANG`, `TERM`, `USER`, `LOGNAME` and
-the names passed. It is layer 2 of #158, tracked in #242, and the network allowlist comes in part
-2.
+[--chdir PATH] [--memory SIZE] -- COMMAND` starts a command under rootless podman in a session
+directory `<root>/<NAME>`, which is also its `HOME` and working directory: the session directory
+read-write at the same path and owned by the caller's uid, each `--read-only` path read-only at the
+same path (and only paths inside the home directory are accepted), `/usr` and the merged-`/usr`
+links and a fixed list of `/etc` entries read-only, a root directory that is an empty directory of
+the script's own so nothing comes from an image and the root file system read-only, podman's own
+`/proc` in its own PID namespace with `/proc/keys` masked, a `/dev`, a read-only `/sys`, a read-only
+`/dev/shm` and an empty writable `/tmp`, so `/tmp` and the session directory are the only places it
+can write, no network at all, no capability and no new privilege, podman's default seccomp profile
+extended to refuse the kernel keyring calls and the namespace and mount calls, and an environment
+built from nothing but `PATH`, `HOME`, `TMPDIR`, `LANG`, `TERM`, `USER`, `LOGNAME` and the names
+passed, to which podman adds `HOSTNAME=sandbox`. A memory limit (`--memory`, default `8g`) and 4096
+processes bound it. A caller's `systemd-run --scope -p MemoryMax=` does not bound a podman
+container, so `--memory` does. podman starts with an environment and a configuration of the
+script's own, so nothing of the caller's reaches it. It is layer 2 of #158, tracked in #242, and
+the network allowlist comes in part 2.
 
 Everything a sandbox writes is tainted: a process outside a sandbox never runs git, opencode, an
 editor or anything else that reads repository configuration or hooks in a session directory,
 because it may read what the sandbox wrote. Session directories therefore live under one root of
 their own, the passwd home's `.local/state/agent_workflow-sandbox/`, never inside a checkout a
 person or launcher uses. No environment variable moves the home directory the boundary is
-measured against, the session root or bubblewrap; one can only add private paths. bubblewrap
-starts with a fixed `PATH` and nothing else from the caller, and the script runs in Python's
-isolated mode.
+measured against, the session root or podman; one can only add private paths. podman starts with a
+fixed `PATH` and nothing else from the caller, and the script runs in Python's isolated mode.
 `--read-only` accepts only paths inside the home directory, since everything outside it is
 where the host's sockets and processes live, and a bound socket crosses every namespace.
 
 Check it on your machine with `script/sandbox probe`, adding `--private <path>` for each private
 directory of your own. It prints one line per attempt, and exit 0 means every expected attempt held
 and each `--private` path was both present on the host and refused inside. The `write home` line
-reads `observed` `allowed` because the write lands only in the empty tmpfs, and its `verdict`
-`ok` because it is judged on the host, where no file appeared.
+reads `observed` `refused` because the root file system gives a write nowhere to land, and its
+`verdict` `ok` because it is judged on the host too, where no file appeared. The `env canary` line
+is judged on the same kind of host control: `probe` puts the canary in podman's own environment, so
+its absence inside shows that the command's environment was built from nothing.
 
-Measured on 2026-12-20 (UTC) from nifeos/agent_workflow@`37c9f7f2b352` on a Linux host.
+Measured on 2026-12-20 (UTC) from nifeos/agent_workflow@`73d3b83cec92` on a Linux host.
 
 | attempt | expected | observed | verdict |
 |---|---|---|---|
@@ -400,7 +408,7 @@ Measured on 2026-12-20 (UTC) from nifeos/agent_workflow@`37c9f7f2b352` on a Linu
 | `read private-arg-1` | refused | refused | ok |
 | `read host-tmp` | refused | refused | ok |
 | `list home` | allowed | allowed | ok |
-| `write home` | refused | allowed | ok |
+| `write home` | refused | refused | ok |
 | `write read-only` | refused | refused | ok |
 | `write session` | allowed | allowed | ok |
 | `env canary` | refused | refused | ok |
@@ -412,6 +420,13 @@ Measured on 2026-12-20 (UTC) from nifeos/agent_workflow@`37c9f7f2b352` on a Linu
 | `net session-bus` | refused | refused | ok |
 | `userns nested` | refused | refused | ok |
 | `process host` | refused | refused | ok |
+| `write tmp` | allowed | allowed | ok |
+| `write shm` | refused | refused | ok |
+| `keyring lookup` | refused | refused | ok |
+| `keyring add` | refused | refused | ok |
+| `keyring list` | refused | refused | ok |
+| `mount new` | refused | refused | ok |
+| `clone namespace` | refused | refused | ok |
 
 The BUGS paragraph in `script/sandbox` lists what the boundary does not do.
 
