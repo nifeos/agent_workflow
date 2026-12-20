@@ -503,9 +503,9 @@ repositories, and prints the rows sorted by repository and number. It is print-o
 The state file is one JSON object with a `rows` object keyed `<owner>/<repo>#<N>`, the row's pull
 request. A row holds `updated`, a UTC time written `2026-12-20T06:30Z`, and exactly one annotation:
 `parked`, a string that is `parked: sweep`, `parked: sweep (<reason>)`, `parked: architect <link>`
-or `parked: bench <issue>`, where `<reason>` is one argument with no parentheses or newline and
-not empty; or `watcher`, an object with exactly `target` (the pull request the watcher polls,
-`<owner>/<repo>#<M>`), `by` (the owner string that receives the watcher's exit,
+or `parked: bench <issue>`, where `<reason>` is lower-case words, each of `a-z`, `0-9`, `_` or
+`-`, separated by single spaces; or `watcher`, an object with exactly `target` (the pull request
+the watcher polls, `<owner>/<repo>#<M>`), `by` (the owner string that receives the watcher's exit,
 `<harness>@<host>/<agent>`), `pid` (a positive integer), `host` (the host part of `by`) and
 `start` (a UTC time). A missing state file is empty state; a file that does not parse or breaks the
 schema is a named error, exit 2, with no table.
@@ -517,12 +517,12 @@ and there is no `junior <session>` mover. The two movers GitHub does not record 
 and its launcher's, recorded with `script/ownership_table set parked <pr> (sweep [<reason>] |
 architect <link> | bench <issue>)`, `script/ownership_table set watcher <pr> --target <pr> --by
 <owner string> --pid <int> --host <host> --start <YYYY-MM-DDTHH:MMZ>` and removed with
-`script/ownership_table clear <pr>`. `<reason>` is one argument, quoted in the shell, with no
-parentheses or newline and not empty, stored as `parked: sweep (<reason>)`. The precedence is: an
-armed pull request renders `queue`; otherwise `parked` renders its string; otherwise `watcher`
-renders `watcher on <target> by <by>`; otherwise the GitHub-derived mover renders. An entry whose
-pull request is no longer open is ignored, and one no lane claims keeps its row with `none
-(unclaimed)`.
+`script/ownership_table clear <pr>`. `<reason>` is one shell argument of lower-case words
+separated by single spaces, each word of `a-z`, `0-9`, `_` or `-`, stored as
+`parked: sweep (<reason>)`. The precedence is: an armed pull request renders `queue`; otherwise
+`parked` renders its string; otherwise `watcher` renders `watcher on <target> by <by>`; otherwise
+the GitHub-derived mover renders. An entry whose pull request is no longer open is ignored, and
+one no lane claims keeps its row with `none (unclaimed)`.
 
 Each state-update command takes a blocking exclusive `flock` on `<state path>.lock` before it loads
 the state and holds it through the write, and makes no GitHub call. The write is atomic: the state

@@ -23,7 +23,8 @@ row's pull request. A row holds `updated`, a UTC time written `2026-12-20T06:30Z
 annotation:
 
 - `parked`: one of `parked: sweep`, `parked: sweep (<reason>)`, `parked: architect <link>`
-  and `parked: bench <issue>`, where `<reason>` is one argument with no parentheses or newline;
+  and `parked: bench <issue>`, where `<reason>` is lower-case words, each of `a-z`, `0-9`, `_`
+  or `-`, separated by single spaces;
 - `watcher`: an object with exactly `target` (the pull request the watcher polls, written
   `<owner>/<repo>#<M>`, the row's own or a blocker), `by` (the owner string whose agent receives
   the watcher's exit, `<harness>@<host>/<agent>`), `pid` (a positive integer, never a boolean),
@@ -77,8 +78,8 @@ none of them makes a GitHub call:
 - `set parked <ref> sweep`, `set parked <ref> sweep <reason>`, `set parked <ref> architect
   <link>` and `set parked <ref> bench <issue>` store `parked: sweep`, `parked: sweep (<reason>)`,
   `parked: architect <link>` and `parked: bench <issue>`, with `updated` as the current UTC time,
-  replacing a watcher on that row. `<reason>` is one argument with no parentheses, newline or
-  empty text;
+  replacing a watcher on that row. `<reason>` is one shell argument of lower-case words separated
+  by single spaces, each word of `a-z`, `0-9`, `_` or `-`;
 - `set watcher <ref> --target <pr> --by <owner string> --pid <int> --host <host> --start <time>`
   stores the five-field watcher and `updated`, replacing a parked annotation or watcher there;
 - `clear <ref>` removes the row, and is idempotent when the row is absent.
@@ -154,7 +155,8 @@ SINCE = re.compile(r'\bsince\s+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z)\b')
 OWNER_FORM = re.compile(r'[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+/\S+')
 REF = re.compile(r'[a-z0-9_.-]+/[a-z0-9_.-]+#[1-9][0-9]*')
 WHEN = re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z')
-PARKED = re.compile(r'parked: (sweep(?: \([^()\n]+\))?|architect \S+|bench \S+)')
+PARKED = re.compile(r'parked: (sweep(?: \([a-z0-9_-]+(?: [a-z0-9_-]+)*\))?|'
+                    r'architect \S+|bench \S+)')
 HOST = re.compile(r'[A-Za-z0-9_.-]+')
 FIELDS = ('number isDraft body mergeQueueEntry{state} '
           'autoMergeRequest{enabledAt}')
@@ -860,6 +862,21 @@ def selftest():
         malformed('a sweep reason ending in a newline',
                   json.dumps({'rows': {'nifeos/a#1': {'parked': 'parked: sweep (x)\n',
                                                       'updated': stamp}}}))
+        malformed('a whitespace sweep reason',
+                  json.dumps({'rows': {'nifeos/a#1': {'parked': 'parked: sweep ( )',
+                                                      'updated': stamp}}}))
+        malformed('a sweep reason with a carriage return',
+                  json.dumps({'rows': {'nifeos/a#1': {'parked': 'parked: sweep (a\rb)',
+                                                      'updated': stamp}}}))
+        malformed('a sweep reason with a tab',
+                  json.dumps({'rows': {'nifeos/a#1': {'parked': 'parked: sweep (a\tb)',
+                                                      'updated': stamp}}}))
+        malformed('a sweep reason with a leading space',
+                  json.dumps({'rows': {'nifeos/a#1': {'parked': 'parked: sweep ( lead)',
+                                                      'updated': stamp}}}))
+        malformed('a sweep reason with a trailing space',
+                  json.dumps({'rows': {'nifeos/a#1': {'parked': 'parked: sweep (trail )',
+                                                      'updated': stamp}}}))
         malformed('a bad watcher target', watcher_text(target='nifeos/a'))
         malformed('a mixed-case row key',
                   json.dumps({'rows': {'nifeos/A#1': parked_row}}))
@@ -906,6 +923,8 @@ def selftest():
         # 3. Parked annotations.
         for reason in ('parked: sweep',
                        'parked: sweep (no watch run)',
+                       'parked: sweep (per_owner cap)',
+                       'parked: sweep (dependabot command)',
                        'parked: sweep (behind)',
                        'parked: architect https://github.com/nifeos/agent_workflow/issues/9',
                        'parked: bench nifeos/nife#9'):
@@ -1068,6 +1087,16 @@ def selftest():
                 ['set', 'parked', 'nifeos/a#7', 'sweep', 'no (watch run)'],
             'a sweep reason ending in a newline':
                 ['set', 'parked', 'nifeos/a#7', 'sweep', 'no watch run\n'],
+            'a whitespace sweep reason':
+                ['set', 'parked', 'nifeos/a#7', 'sweep', ' '],
+            'a sweep reason with a carriage return':
+                ['set', 'parked', 'nifeos/a#7', 'sweep', 'a\rb'],
+            'a sweep reason with a tab':
+                ['set', 'parked', 'nifeos/a#7', 'sweep', 'a\tb'],
+            'a sweep reason with a leading space':
+                ['set', 'parked', 'nifeos/a#7', 'sweep', ' lead'],
+            'a sweep reason with a trailing space':
+                ['set', 'parked', 'nifeos/a#7', 'sweep', 'trail '],
             'an unquoted sweep reason':
                 ['set', 'parked', 'nifeos/a#7', 'sweep', 'no', 'watch run'],
             'a parked architect with no link': ['set', 'parked', 'nifeos/a#7', 'architect'],

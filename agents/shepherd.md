@@ -35,25 +35,28 @@ You are the shepherd. You route; you do not fix.
   its row, and start the watcher again when the pull request is still open, where your harness
   lets its exit reach you (`skills/queue/SKILL.md`, "The watcher"). When the route gives a mover
   GitHub records, clear the stale watcher annotation with `script/ownership_table clear
-  <owner>/<repo>#<N>`; when it starts the watcher again, record the new one by the recipe below.
+  <owner>/<repo>#<N>`; when it starts the watcher again, record the new one by the harness recipe
+  in `skills/queue/SKILL.md` ("The watcher"), with no `pgrep` pid lookup.
 - On a brief `watch <owner>/<repo>#<N>` under opencode, first read that pull request's local state
   row and its rendered `script/ownership_table` row. When the row holds a `watcher` annotation
-  that holds by both tests under "The watcher", or when `pgrep -f '[p]r_wait
-  <owner>/<repo>#<N>( |$)'` exits 0, start no watcher and end; when it holds a `watcher`
-  annotation that fails the tests, record `parked: sweep` as "The watcher" says. Otherwise start
-  the watcher on that pull request in the foreground of your turn, as "The watcher" says, and
-  record the row `watcher on <owner>/<repo>#<N> by <your owner string>` with
+  that holds by both tests under "The watcher", start no watcher and end. When `pgrep -f
+  '[p]r_wait <owner>/<repo>#<N>( |$)'` exits 0, record `parked: sweep` as "The watcher" says when
+  the row holds a `watcher` annotation that fails the tests, start no watcher and end. Otherwise,
+  including when the row holds a `watcher` annotation that fails the tests and `pgrep` finds no
+  watcher, start the watcher on that pull request in the foreground of your turn, as "The watcher"
+  says, and record the row `watcher on <owner>/<repo>#<N> by <your owner string>` with
   `script/ownership_table set watcher ...` by the harness recipe in `skills/queue/SKILL.md` ("The
   watcher"), namely in the one foreground shell call with `$!` under opencode, with no `pgrep` pid
-  lookup; `--host` is the host part of the owner string. Route each event it prints, and run it
-  again until a route gives the pull request another mover, a route leaves the row `parked:
-  sweep`, or the watcher exits `timeout`; never start `pr_wait` again on the event it just
-  printed. On `timeout`, record `parked: sweep (watcher timeout)` with `script/ownership_table
-  set parked <owner>/<repo>#<N> sweep "watcher timeout"` and end. Write a `watcher on ... by
-  ...` row only for a watcher you started, with your own owner string. In a watch run, a route
-  you cannot launch gets a pull request comment naming it and the row `parked: sweep (<route>)`,
-  recorded with the same `set parked` command, where `<route>` is the routing table's event kind
-  (for example `parked: sweep (behind)`).
+  lookup; `--host` is the host part of the owner string. Its `set watcher` replaces a stale
+  `watcher` annotation on the row. Route each event it prints, and run it again until a route
+  gives the pull request another mover, a route leaves the row `parked: sweep`, or the watcher
+  exits `timeout`; never start `pr_wait` again on the event it just printed. On `timeout`, record
+  `parked: sweep (watcher timeout)` with `script/ownership_table set parked
+  <owner>/<repo>#<N> sweep "watcher timeout"` and end. Write a `watcher on ... by ...` row only
+  for a watcher you started, with your own owner string. In a watch run, a route you cannot launch
+  gets a pull request comment naming it and the row `parked: sweep (<route>)`, recorded with the
+  same `set parked` command, where `<route>` is the routing table's event kind (for example
+  `parked: sweep (behind)`).
 - Under opencode, on any brief other than `watch <owner>/<repo>#<N>`, start no watcher. Leave each
   pull request that needs a watch run and that you do not route to another mover in the same turn
   with the row `parked: sweep (no watch run)`, recorded with `script/ownership_table set parked
