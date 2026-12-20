@@ -81,8 +81,10 @@ def find_ruling(comments, trusted, since):
     """The newest trusted ruling as `(comment id, text)`, or None.
 
     A comment counts only when its author is a trusted human member and its `created_at` is
-    strictly after `since`, or always when `since` is None. Its first `Ruling:` line is the ruling.
-    A comment whose body starts with `Ask:` never rules, and an untrusted comment is never read."""
+    strictly after `since`, or always when `since` is None. Its first `Ruling:` line with text
+    after the colon is the ruling, stripped, so a line of whitespace or a carriage return is not
+    one. A comment whose body starts with `Ask:` never rules, and an untrusted comment is never
+    read."""
     found = None
     for comment in comments:
         if not isinstance(comment, dict):
@@ -95,9 +97,11 @@ def find_ruling(comments, trusted, since):
         created = comment.get('created_at')
         if since is not None and not (isinstance(created, str) and created > since):
             continue
-        match = RULING.search(body)
-        if match is not None:
-            found = (comment.get('id'), match.group(1))
+        for match in RULING.finditer(body):
+            text = match.group(1).strip()
+            if text:
+                found = (comment.get('id'), text)
+                break
     return found
 
 
@@ -237,6 +241,10 @@ def selftest():
     }
     carried = {7: [LABEL], 31: [LABEL], 9: [LABEL], 10: [LABEL], 8: []}
     listed = [31, 10, 7, 9]
+    quoted = [comment(201, '2027-01-06T00:00:00Z', 'Ruling:  \nUse option E.'),
+              comment(202, '2027-01-06T00:00:00Z',
+                      'Ruling: \nRuling: Use option E.'),
+              comment(203, '2027-01-06T00:00:00Z', 'Ruling: Use option E.\r\n')]
     calls = []
     writes = []
 
@@ -310,6 +318,12 @@ def selftest():
             ('pages are flattened',
              [found['id'] for found in pages('repos/o/r/issues/7/comments?per_page=100')],
              [101, 102, 105]),
+            ('a Ruling line of whitespace is not a ruling',
+             find_ruling([quoted[0]], trusted, None), None),
+            ('a later Ruling line with text is the ruling',
+             find_ruling([quoted[1]], trusted, None), (202, 'Use option E.')),
+            ('a carriage return is stripped from the ruling',
+             find_ruling([quoted[2]], trusted, None), (203, 'Use option E.')),
         ]
 
         rc, out, err, made_calls, made_writes = run_main(['apply', 'o/r#7', '--dry-run'])

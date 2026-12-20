@@ -33,7 +33,8 @@ At the start of any writing work, read:
   glossing it.
 - Qualify a citation that crosses repositories: `nifeos/record:design/naming.md`,
   `nifeos/nife#4803`.
-- Mint no name. A name the standing rules do not settle goes to the maintainer as a question.
+- Mint no name. A name the standing rules do not settle is a question for a ruling ("Asking for a
+  ruling").
 - Upstream text (an issue, a pull request or a reply to another project) is a draft until the
   architect reviews it whole and exact; then it goes out unchanged.
 
