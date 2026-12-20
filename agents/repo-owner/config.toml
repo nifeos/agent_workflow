@@ -34,6 +34,13 @@ command = "script/claim"
 [ledger]
 wip_limit = 4
 
+[triage]
+# At most this many untriaged issues one owner run acts on, oldest first.
+budget = 10
+# An untriaged issue older than this many hours is stale. The stale trigger
+# that #257 adds reads it; no command reads it yet.
+age_hours = 24
+
 [governance]
 # The GitHub login (calef) or org/team slug (nifeos/crate-maintainers) that findings, naming
 # questions and settings changes wait on.

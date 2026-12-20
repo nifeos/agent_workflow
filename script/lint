@@ -30,11 +30,11 @@ When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass it
 `script/lane_measures`, `script/lane_tokens`, `script/starting_context`, `script/opencode_junior`,
 `script/agent_id`, `script/senior_model`, `script/stale_lanes`, `script/trial_log`,
 `script/owner_state`, `script/dependency_verdict`, `script/merge_records`, `script/block_edit`,
-`script/trial_cost`, `script/pin_drift`, `script/permission_probe`, `script/ownership_table`,
-`script/installation_token`, `script/app_installations`, `script/sandbox` or `script/visible_text`
-exists, it must
-be executable and `--selftest` must exit 0, and likewise for `script/opencode_junior`'s `check`
-and `script/owners`'s `check`.
+`script/trial_cost`, `script/pin_drift`, `script/permission_probe`, `script/role_commands`,
+`script/ownership_table`, `script/installation_token`, `script/app_installations`, `script/sandbox`
+or `script/visible_text` exists, it must be executable and `--selftest` must exit 0, and likewise
+for `script/opencode_junior`'s `check`, `script/owners`'s `check` and `script/role_commands`'s
+`check`.
 It runs `--selftest` of every executable regular file directly under `agents/<role>/scripts/`, so a
 role script's selftest cannot go unrun. Every executable regular file directly under `script/`,
 `script/hooks/` or `agents/<role>/scripts/` must start with `#!`. Without one, a shell runs a Python
@@ -210,8 +210,8 @@ def scan(root):
     for name in ("lane_measures", "lane_tokens", "starting_context", "agent_id", "senior_model",
                  "stale_lanes", "trial_log", "owner_state", "dependency_verdict",
                  "merge_records", "block_edit", "trial_cost", "pin_drift", "permission_probe",
-                 "ownership_table", "installation_token", "app_installations", "sandbox",
-                 "visible_text", "owners"):
+                 "role_commands", "ownership_table", "installation_token", "app_installations",
+                 "sandbox", "visible_text", "owners"):
         script = os.path.join(root, "script", name)
         if os.path.isfile(script):
             if not os.access(script, os.X_OK):
@@ -246,6 +246,14 @@ def scan(root):
         run = subprocess.run([sys.executable, owners, "check"], capture_output=True, text=True)
         if run.returncode != 0:
             problems.append(f"script/owners check failed (exit {run.returncode})")
+            problems += [f"  {line}" for line in run.stdout.split("\n") if line.strip()]
+            problems += [f"  {line}" for line in run.stderr.split("\n") if line.strip()]
+    role_commands = os.path.join(root, "script", "role_commands")
+    if os.path.isfile(role_commands):
+        run = subprocess.run([sys.executable, role_commands, "check"], capture_output=True,
+                             text=True)
+        if run.returncode != 0:
+            problems.append(f"script/role_commands check failed (exit {run.returncode})")
             problems += [f"  {line}" for line in run.stdout.split("\n") if line.strip()]
             problems += [f"  {line}" for line in run.stderr.split("\n") if line.strip()]
     junior = os.path.join(root, "script", "opencode_junior")

@@ -2,12 +2,36 @@
 """Render the ownership table: every open pull request and the thing moving it.
 
     script/ownership_table                    print the table
-    script/ownership_table --write [<issue>]  replace the table in the issue body
     script/ownership_table --selftest         check the renderer with no network call
+    script/ownership_table set parked <owner>/<repo>#<N> sweep
+    script/ownership_table set parked <owner>/<repo>#<N> architect <link>
+    script/ownership_table set parked <owner>/<repo>#<N> bench <issue>
+    script/ownership_table set watcher <owner>/<repo>#<N> --target <owner>/<repo>#<M>
+                                  --by <owner string> --pid <int> --host <host>
+                                  --start <YYYY-MM-DDTHH:MMZ>
+    script/ownership_table clear <owner>/<repo>#<N>
 
 `skills/queue/SKILL.md` ("The ownership table") keeps one row per open pull request in nifeos and
-partsfoundry in one open issue labeled `ownership-table`. This script generates that table from
-GitHub instead of a shepherd writing it, so a row cannot outlive the pull request it names.
+partsfoundry. The table is host-local state, never committed, so it is not an issue any more (#255
+retires #86). The renderer derives what GitHub records on every run and reads the two movers GitHub
+does not record, `parked: ...` and `watcher on ... by ...`, from the local state file.
+
+THE STATE FILE. `$XDG_STATE_HOME/agent_workflow/ownership-table.json`, and
+`~/.local/state/agent_workflow/ownership-table.json` when `XDG_STATE_HOME` is unset or empty. One
+JSON object with a `rows` object and no other top-level key, keyed by `<owner>/<repo>#<N>`, the
+row's pull request. A row holds `updated`, a UTC time written `2026-12-20T06:30Z`, and exactly one
+annotation:
+
+- `parked`: one of `parked: sweep`, `parked: architect <link>` and `parked: bench <issue>`;
+- `watcher`: an object with exactly `target` (the pull request the watcher polls, written
+  `<owner>/<repo>#<M>`, the row's own or a blocker), `by` (the owner string whose agent receives
+  the watcher's exit, `<harness>@<host>/<agent>`), `pid` (a positive integer, never a boolean),
+  `host` (the host part of `by`, the host `pgrep` runs on) and `start` (a UTC time).
+
+A missing file is empty state. A file that does not parse or breaks the schema is a named error,
+`malformed state <path>: <reason>` or `cannot read state <path>: <reason>`, with exit 2 and no
+table; the state is loaded before any GitHub read, so a bad state file costs no network call. The
+file is created mode 0600, in a directory the script creates mode 0700.
 
 THE TABLE. Four columns, exactly as the skill gives them:
 
@@ -18,17 +42,22 @@ of its body, `none` included. A body with no owner line reads `(no owner line)`.
 is the owner line's time, written `2026-12-14T05:50Z`, or `-` when the line gives none. A draft is
 marked ` (draft)` after `<owner>/<repo>#<N>`.
 
-THE MOVER. GitHub records movement in two forms only, and the table never guesses past them:
+THE MOVER. GitHub records movement in two forms, and the local state adds two:
 
-- `queue` when the pull request is armed: a merge-queue entry, or auto-merge set ("Armed" in
-  `skills/queue/SKILL.md`). The queue moves it whatever its owner line says.
-- `lane <agent id>` otherwise, when the owner line names an owner string of the form
-  `<harness>@<host>/<agent>`; `<agent id>` is the part after its last `/`.
-- `none (unclaimed)` otherwise: no owner line, an owner of `none`, or an owner string that is not
-  of that form. Such a row is printed, never dropped, so the sweep can see that no lane claims it.
+1. `queue` when the pull request is armed: a merge-queue entry, or auto-merge set ("Armed" in
+   `skills/queue/SKILL.md`). The queue moves it whatever its owner line says, and an armed pull
+   request renders `queue` even when the local state holds a `parked` or `watcher` annotation;
+2. otherwise a `parked` annotation renders its stored string exactly, `parked: sweep`,
+   `parked: architect <link>` or `parked: bench <issue>`;
+3. otherwise a `watcher` annotation renders `watcher on <target> by <by>`;
+4. otherwise `lane <agent id>` when the owner line names an owner string of the form
+   `<harness>@<host>/<agent>`, `<agent id>` being the part after its last `/`;
+5. otherwise `none (unclaimed)`: no owner line, an owner of `none`, or an owner string that is not
+   of that form. Such a row is printed, never dropped, so the sweep can see that no lane claims it.
 
-A `watcher on ...` or `parked: ...` row is not generated: GitHub does not record a blocker or a
-parking decision, and this script does not read prose to invent one. BUGS says what that costs.
+A running junior waiter is not recorded locally: its pull request renders `lane <session>` from the
+owner line the senior wrote. An entry whose pull request is not in the open rows read from GitHub is
+ignored, never printed and never an error.
 
 HONESTY. A repository that is listed and then not answered is a hole, not an empty repository. One
 GraphQL call asks for ten repositories; a repository whose alias comes back null, with an error, or
@@ -36,22 +65,36 @@ missing from an answer that parsed is printed as `unreachable <owner>/<repo> (<r
 1. A repository with more than 100 open pull requests keeps its first 100 rows and prints
 `incomplete <owner>/<repo> (<reason>)`, and exits 1 too. A failed organization listing is
 `unreachable org <org> (<reason>)`. The table is printed only when at least one pull request was
-read; when nothing could be read, the reasons are printed and no table, exit 2. `--write` refuses
-when anything was unread, so a run that cannot see a repository never empties its rows.
+read; when nothing could be read, the reasons are printed and no table, exit 2. The line after the
+table counts each row by its rendered mover:
 
-WRITE. Without an argument, `--write` takes the one open issue in nifeos/agent_workflow labeled
-`ownership-table` (a count other than one is an error, exit 2). With a number it takes that issue,
-open or closed. It replaces the first table whose header is the four columns above, keeping every
-line before and after it, so the issue's prose survives; when the body holds no such table the
-table is appended. A body that already holds the table byte for byte is left alone. The payload is
-written to a file outside the repository and passed to `gh issue edit --body-file`.
+    ownership_table: open <open>, lane <lane>, queue <queue>, watcher <watcher>, parked <parked>, unclaimed <unclaimed>, unread <unread>
+
+STATE UPDATES. `set parked`, `set watcher` and `clear` are the only forms that write the file, and
+none of them makes a GitHub call:
+
+- `set parked <ref> sweep`, `set parked <ref> architect <link>` and `set parked <ref> bench
+  <issue>` store `parked: <reason>` and `updated` as the current UTC time, replacing a watcher on
+  that row;
+- `set watcher <ref> --target <pr> --by <owner string> --pid <int> --host <host> --start <time>`
+  stores the five-field watcher and `updated`, replacing a parked annotation or watcher there;
+- `clear <ref>` removes the row, and is idempotent when the row is absent.
+
+Every other row is preserved: the commands make no GitHub call and cannot tell that an entry's pull
+request has closed. Each command takes an exclusive `flock` on `<state path>.lock` before it loads
+the state and holds it through the write, so a second writer waits. The write is atomic: the state
+is validated, written to a temporary file mode 0600 in the same directory, and moved over the target
+with `os.replace`, so a failure leaves the previous file as it was. The directory is created mode
+0700. On success one line names what changed and the exit is 0; a malformed existing state is the
+named error above, exit 2, with nothing written.
 
 ORDER. Rows sort by `<owner>/<repo>` and then by number, so two runs that read the same state print
-the same table and an issue edit holds only the rows that changed.
+the same table.
 
-EXITS. 0 when every repository was read, 1 when the table was printed but something was unread (or
-`--write` refused for that reason), 2 on bad usage, when no pull request and no repository could be
-read, or when the issue to write cannot be chosen.
+EXITS. 0 when every repository was read, 1 when the table was printed but something was unread, 2
+on bad usage, when no pull request and no repository could be read, or when the state file cannot be
+read or does not hold the schema. `--write` and every other argument are retired: they return 2 with
+the usage on stderr.
 
 THE API CONTRACT. It shares one API budget with every agent and script on the account:
 
@@ -60,48 +103,252 @@ THE API CONTRACT. It shares one API budget with every agent and script on the ac
    ten repositories, `pullRequests(states:OPEN, first:100)`, asking only for `number`, `isDraft`,
    `body`, `mergeQueueEntry{state}` and `autoMergeRequest{enabledAt}`.
 2. It does not poll and does not loop on a timer: it runs once and exits.
-3. It changes nothing unless `--write` is given.
+3. A render changes nothing; only a state-update command writes the local state file, and none of
+   them makes a GitHub call.
 
-BUGS. A repository the token cannot see at all is absent from `gh repo list` and is not named; both
-organizations are public, and a private one would be invisible. A page beyond the first 100 open
-pull requests is reported `incomplete` but not paged. An owner line anywhere but the body's first
+BUGS. The table is host-local and no longer an issue, so a row exists only on the machine that
+recorded it and no other agent sees it; #86 is retired. An entry whose pull request closed stays in
+the file until `clear` removes it, and the renderer only ignores it. A missing state file is silent:
+every pull request GitHub does not name a mover for reads `lane <agent id>` or `none (unclaimed)`,
+and only the shepherd knows which of those is parked. An owner line anywhere but the body's first
 line is not read, and an owner string is not checked against this machine's agent ledger: the table
-says what the line says. A blocked or parked pull request whose owner line still names an agent
-reads `lane <agent>`, and one whose owner was released reads `none (unclaimed)`; only the shepherd
-knows which is parked, and the next `--write` replaces a hand-edited row. The table does not say
-whether checks are red, so `lane <agent>` does not promise the lane is alive.
+says what the line says. The table does not say whether checks are red, so `lane <agent>` does not
+promise the lane is alive. Today no shepherd runs sandboxed (#243 is a draft and
+`script/opencode_junior` starts no agent through it); a later part of #242 that runs the shepherd
+under `script/sandbox` hides `~/.local/state/agent_workflow` and sets `HOME` to the session
+directory, so that part must add a read-write exception for this state file or expose another path
+for it, since this change adds none. A repository the token cannot see at all is absent from `gh
+repo list` and is not named. A page beyond the first 100 open pull requests is reported `incomplete`
+but not paged.
 
-Name: provisional, minted 2026-12-16 (UTC) by lane/86-ownership-table (#86).
+Name: provisional, minted 2026-12-16 (UTC) by lane/86-ownership-table (#86). The state file's rows
+and the state-update subcommands `set` and `clear` with their option names are provisional, minted
+2026-12-20 (UTC) by lane/255-ownership-table-local-state.
 """
 
 import contextlib
+import datetime
+import fcntl
 import io
 import json
 import os
 import re
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import threading
 
 ORGS = ('nifeos', 'partsfoundry')
-ISSUE_REPO = 'nifeos/agent_workflow'
-LABEL = 'ownership-table'
 PAGE = 100
 CHUNK = 10
 HEADER = '| pull request | owner | mover | since (UTC) |'
 RULE = '|---|---|---|---|'
-HEADER_CELLS = ('pull request', 'owner', 'mover', 'since (utc)')
 OWNER = re.compile(r'\*\*Owner:\*\*\s*`([^`]*)`')
 SINCE = re.compile(r'\bsince\s+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z)\b')
-OWNER_FORM = re.compile(r'^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+/\S+$')
+OWNER_FORM = re.compile(r'[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+/\S+')
+REF = re.compile(r'[a-z0-9_.-]+/[a-z0-9_.-]+#[1-9][0-9]*')
+WHEN = re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z')
+PARKED = re.compile(r'parked: (sweep|architect \S+|bench \S+)')
+HOST = re.compile(r'[A-Za-z0-9_.-]+')
 FIELDS = ('number isDraft body mergeQueueEntry{state} '
           'autoMergeRequest{enabledAt}')
+WATCHER_FIELDS = ('target', 'by', 'pid', 'host', 'start')
+WATCHER_OPTIONS = tuple('--' + name for name in WATCHER_FIELDS)
+USAGE = """usage: script/ownership_table | script/ownership_table --selftest
+       script/ownership_table set parked <owner>/<repo>#<N> sweep
+       script/ownership_table set parked <owner>/<repo>#<N> architect <link>
+       script/ownership_table set parked <owner>/<repo>#<N> bench <issue>
+       script/ownership_table set watcher <owner>/<repo>#<N> --target <owner>/<repo>#<M> --by <owner string> --pid <int> --host <host> --start <YYYY-MM-DDTHH:MMZ>
+       script/ownership_table clear <owner>/<repo>#<N>"""
+
+
+class StateError(Exception):
+    """The local state file cannot be read, locked, written or does not hold the schema."""
 
 
 def one_line(text, limit=200):
     """`text` as one trimmed line, cut to `limit` characters with `...` when longer."""
     line = ' '.join(str(text).split())
     return line if len(line) <= limit else line[:limit] + '...'
+
+
+def state_path(env=None):
+    """The host-local ownership state file: XDG_STATE_HOME/agent_workflow/ownership-table.json."""
+    env = os.environ if env is None else env
+    base = env.get('XDG_STATE_HOME')
+    if not base:
+        base = os.path.join(env.get('HOME') or os.path.expanduser('~'), '.local', 'state')
+    return os.path.join(base, 'agent_workflow', 'ownership-table.json')
+
+
+def utc_now():
+    """The current UTC time as `YYYY-MM-DDTHH:MMZ`."""
+    return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%MZ')
+
+
+def host_part(owner):
+    """The host part of an owner string: the text between `@` and the first `/`."""
+    return owner.split('@', 1)[1].split('/', 1)[0]
+
+
+def check_ref(value, where):
+    """Raise StateError unless `value` is a `<owner>/<repo>#<N>` reference."""
+    if not isinstance(value, str) or not REF.fullmatch(value):
+        raise StateError('{} is not a <owner>/<repo>#<N> reference: {!r}'.format(where, value))
+
+
+def check_owner(value, where):
+    """Raise StateError unless `value` is an `<harness>@<host>/<agent>` owner string."""
+    if not isinstance(value, str) or not OWNER_FORM.fullmatch(value):
+        raise StateError('{} is not an <harness>@<host>/<agent> owner string: {!r}'
+                         .format(where, value))
+
+
+def check_time(value, where):
+    """Raise StateError unless `value` is a real `YYYY-MM-DDTHH:MMZ` time."""
+    if not isinstance(value, str) or not WHEN.fullmatch(value):
+        raise StateError('{} is not a YYYY-MM-DDTHH:MMZ time: {!r}'.format(where, value))
+    try:
+        datetime.datetime.strptime(value, '%Y-%m-%dT%H:%MZ')
+    except ValueError:
+        raise StateError('{} is not a real time: {!r}'.format(where, value))
+
+
+def validate_watcher(key, watcher):
+    """Raise StateError unless `watcher` holds exactly the five watcher fields, validated."""
+    if not isinstance(watcher, dict):
+        raise StateError('row {} watcher is not an object'.format(key))
+    extra = sorted(set(watcher) - set(WATCHER_FIELDS))
+    if extra:
+        raise StateError('row {} watcher has an unexpected key {!r}'.format(key, extra[0]))
+    for name in WATCHER_FIELDS:
+        if name not in watcher:
+            raise StateError('row {} watcher has no {}'.format(key, name))
+    check_ref(watcher['target'], 'row {} watcher target'.format(key))
+    check_owner(watcher['by'], 'row {} watcher by'.format(key))
+    pid = watcher['pid']
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid < 1:
+        raise StateError('row {} watcher pid is not a positive integer: {!r}'.format(key, pid))
+    host = watcher['host']
+    if not isinstance(host, str) or not HOST.fullmatch(host):
+        raise StateError('row {} watcher host is not a host name: {!r}'.format(key, host))
+    if host != host_part(watcher['by']):
+        raise StateError('row {} watcher host is not the host part of by: {!r}'
+                         .format(key, host))
+    check_time(watcher['start'], 'row {} watcher start'.format(key))
+
+
+def validate_row(key, row):
+    """Raise StateError unless `row`, under `key`, holds `updated` and one annotation."""
+    if not isinstance(key, str) or not REF.fullmatch(key):
+        raise StateError('row {!r} is not a <owner>/<repo>#<N> key'.format(key))
+    if not isinstance(row, dict):
+        raise StateError('row {} is not an object'.format(key))
+    extra = sorted(set(row) - {'parked', 'watcher', 'updated'})
+    if extra:
+        raise StateError('row {} has an unexpected key {!r}'.format(key, extra[0]))
+    if 'updated' not in row:
+        raise StateError('row {} has no updated time'.format(key))
+    check_time(row['updated'], 'row {} updated'.format(key))
+    if 'parked' in row and 'watcher' in row:
+        raise StateError('row {} holds both parked and watcher'.format(key))
+    if 'parked' in row:
+        value = row['parked']
+        if not isinstance(value, str) or not PARKED.fullmatch(value):
+            raise StateError('row {} parked is not a parked reason: {!r}'.format(key, value))
+    elif 'watcher' in row:
+        validate_watcher(key, row['watcher'])
+    else:
+        raise StateError('row {} holds neither parked nor watcher'.format(key))
+
+
+def validate_state(state):
+    """Raise StateError unless `state` is `{'rows': {...}}` with each row valid."""
+    if not isinstance(state, dict):
+        raise StateError('top level is not an object: {!r}'.format(state))
+    extra = sorted(set(state) - {'rows'})
+    if extra:
+        raise StateError('unexpected top-level key {!r}'.format(extra[0]))
+    rows = state.get('rows')
+    if not isinstance(rows, dict):
+        raise StateError('rows is not an object: {!r}'.format(rows))
+    for key, row in rows.items():
+        validate_row(key, row)
+
+
+def load_state(path):
+    """The state file at `path`, or `{'rows': {}}` when it is missing; StateError otherwise."""
+    try:
+        with open(path, encoding='utf-8') as source:
+            text = source.read()
+    except FileNotFoundError:
+        return {'rows': {}}
+    except OSError as error:
+        raise StateError('cannot read state {}: {}'.format(path, one_line(error)))
+    try:
+        state = json.loads(text)
+    except ValueError as error:
+        raise StateError('malformed state {}: {}'.format(path, one_line(error)))
+    try:
+        validate_state(state)
+    except StateError as error:
+        raise StateError('malformed state {}: {}'.format(path, one_line(error)))
+    return state
+
+
+def save_state(path, state):
+    """Validate `state` and write it to `path` atomically, private, through a temporary file."""
+    validate_state(state)
+    directory = os.path.dirname(path) or '.'
+    temporary = None
+    try:
+        if not os.path.isdir(directory):
+            os.makedirs(directory, mode=0o700)
+            os.chmod(directory, 0o700)
+        handle, temporary = tempfile.mkstemp(dir=directory, prefix='.ownership-table.',
+                                             suffix='.tmp')
+        os.chmod(temporary, 0o600)
+        with os.fdopen(handle, 'w', encoding='utf-8') as sink:
+            json.dump(state, sink, sort_keys=True, indent=2)
+            sink.write('\n')
+        os.replace(temporary, path)
+        temporary = None
+    except Exception as error:
+        raise StateError('cannot write state {}: {}'.format(path, one_line(error)))
+    finally:
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+
+
+@contextlib.contextmanager
+def locked(path):
+    """Hold an exclusive flock on `<path>.lock` for the body; StateError when it cannot."""
+    lock = path + '.lock'
+    directory = os.path.dirname(lock) or '.'
+    try:
+        if not os.path.isdir(directory):
+            os.makedirs(directory, mode=0o700)
+            os.chmod(directory, 0o700)
+        descriptor = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as error:
+        raise StateError('cannot lock state {}: {}'.format(path, one_line(error)))
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+        except OSError as error:
+            raise StateError('cannot lock state {}: {}'.format(path, one_line(error)))
+        yield
+    finally:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        os.close(descriptor)
 
 
 def parse_owner(body):
@@ -121,13 +368,20 @@ def parse_owner(body):
 
 def is_owner_string(owner):
     """Whether `owner` has the owner line's `<harness>@<host>/<agent>` form."""
-    return bool(owner and OWNER_FORM.match(owner))
+    return bool(owner and OWNER_FORM.fullmatch(owner))
 
 
-def mover(node, owner):
-    """The mover of `node`, by "THE MOVER": `queue`, `lane <agent id>` or `none (unclaimed)`."""
+def mover(node, owner, annotation=None):
+    """The mover of `node`: armed `queue`, then the local annotation, then the GitHub mover."""
     if node.get('mergeQueueEntry') or node.get('autoMergeRequest'):
         return 'queue'
+    if isinstance(annotation, dict):
+        parked = annotation.get('parked')
+        watcher = annotation.get('watcher')
+        if isinstance(parked, str):
+            return parked
+        if isinstance(watcher, dict):
+            return 'watcher on {} by {}'.format(watcher.get('target'), watcher.get('by'))
     if not is_owner_string(owner):
         return 'none (unclaimed)'
     return 'lane ' + owner.rsplit('/', 1)[1]
@@ -138,12 +392,13 @@ def cell(value):
     return str(value).replace('|', '\\|')
 
 
-def row(repo, node):
+def row(repo, node, annotation=None):
     """`(repo, number, draft, owner, mover, since)` for one pull request node."""
     owner, since = parse_owner(node.get('body') or '')
     if not isinstance(node.get('number'), int):
         raise ValueError('a pull request node names no number')
-    return (repo, node['number'], bool(node.get('isDraft')), owner, mover(node, owner), since)
+    return (repo, node['number'], bool(node.get('isDraft')), owner,
+            mover(node, owner, annotation), since)
 
 
 def render(rows):
@@ -159,28 +414,14 @@ def render(rows):
 
 def summarize(rows, unread):
     """The one-line count the caller prints after the table."""
-    lanes = sum(1 for r in rows if r[4].startswith('lane '))
-    queued = sum(1 for r in rows if r[4] == 'queue')
-    unclaimed = sum(1 for r in rows if r[4] == 'none (unclaimed)')
-    return ('open {}, lane {}, queue {}, unclaimed {}, unread {}'
-            .format(len(rows), lanes, queued, unclaimed, unread))
-
-
-def replace_table(body, table):
-    """`body` with its ownership table replaced by `table`, or `table` appended.
-
-    The table is the first line whose cells are exactly HEADER_CELLS and the run of `|` lines
-    under it. Every other line is kept as it was.
-    """
-    lines = body.split('\n')
-    for index, line in enumerate(lines):
-        cells = tuple(part.strip().lower() for part in line.strip().strip('|').split('|'))
-        if cells == HEADER_CELLS:
-            end = index + 1
-            while end < len(lines) and lines[end].lstrip().startswith('|'):
-                end += 1
-            return '\n'.join(lines[:index] + table.split('\n') + lines[end:])
-    return body.rstrip('\n') + '\n\n' + table + '\n'
+    movers = [r[4] for r in rows]
+    lanes = sum(1 for m in movers if m.startswith('lane '))
+    queued = sum(1 for m in movers if m == 'queue')
+    watchers = sum(1 for m in movers if m.startswith('watcher on '))
+    parked = sum(1 for m in movers if m.startswith('parked: '))
+    unclaimed = sum(1 for m in movers if m == 'none (unclaimed)')
+    return ('open {}, lane {}, queue {}, watcher {}, parked {}, unclaimed {}, unread {}'
+            .format(len(rows), lanes, queued, watchers, parked, unclaimed, unread))
 
 
 def query_for(count):
@@ -264,8 +505,13 @@ def fetch_chunk(repos):
     return prs, problems
 
 
-def gather(repos, fetch):
-    """`(rows, problems)` over `repos`, one chunk at a time through `fetch`."""
+def gather(repos, fetch, annotations=None):
+    """`(rows, problems)` over `repos`, one chunk at a time through `fetch`.
+
+    `annotations` maps `<owner>/<repo>#<N>` to the local row for that pull request; an annotation
+    for a pull request that is not in the open rows is never looked up.
+    """
+    annotations = annotations or {}
     rows, problems = [], []
     for start in range(0, len(repos), CHUNK):
         wanted = repos[start:start + CHUNK]
@@ -280,7 +526,8 @@ def gather(repos, fetch):
                     repo, one_line(cut.get(repo) or 'no answer')))
                 continue
             try:
-                found = [row(repo, node) for node in nodes]
+                found = [row(repo, node, annotations.get('{}#{}'.format(repo, node['number'])))
+                         for node in nodes]
             except (KeyError, TypeError, ValueError) as error:
                 problems.append('unreachable {} (malformed answer: {})'.format(
                     repo, one_line(error)))
@@ -291,63 +538,7 @@ def gather(repos, fetch):
     return rows, problems
 
 
-def list_issues():
-    """The open issues in ISSUE_REPO labeled LABEL, as `[{number, body}]`."""
-    code, out, err = gh(['issue', 'list', '-R', ISSUE_REPO, '--label', LABEL, '--state', 'open',
-                         '--limit', '20', '--json', 'number,body'])
-    if code != 0:
-        raise LookupError(one_line(err) or 'gh issue list exited {}'.format(code))
-    try:
-        found = json.loads(out)
-    except ValueError:
-        raise LookupError('unparseable answer from gh issue list')
-    if not isinstance(found, list):
-        raise LookupError('unparseable answer from gh issue list')
-    return found
-
-
-def view_issue(number):
-    """The issue `number` in ISSUE_REPO, as `{number, body}`."""
-    code, out, err = gh(['issue', 'view', str(number), '-R', ISSUE_REPO, '--json', 'number,body'])
-    if code != 0:
-        raise LookupError(one_line(err) or 'gh issue view exited {}'.format(code))
-    try:
-        return json.loads(out)
-    except ValueError:
-        raise LookupError('unparseable answer from gh issue view')
-
-
-def edit_issue(number, body):
-    """Replace the body of issue `number` in ISSUE_REPO, through a file outside the tree."""
-    handle = tempfile.NamedTemporaryFile('w', delete=False, suffix='.md', encoding='utf-8')
-    try:
-        with handle:
-            handle.write(body)
-        code, out, err = gh(['issue', 'edit', str(number), '-R', ISSUE_REPO,
-                             '--body-file', handle.name])
-    finally:
-        try:
-            os.unlink(handle.name)
-        except OSError:
-            pass
-    if code != 0:
-        raise LookupError(one_line(err) or 'gh issue edit exited {}'.format(code))
-
-
-def choose_issue(number):
-    """`(number, body)` of the issue to write, by "WRITE"."""
-    if number is not None:
-        found = view_issue(number)
-        return int(found['number']), found.get('body') or ''
-    found = list_issues()
-    if len(found) != 1:
-        raise LookupError(
-            'expected one open issue labeled {}, found {}; name one with --write <issue>'
-            .format(LABEL, len(found)))
-    return int(found[0]['number']), found[0].get('body') or ''
-
-
-def read_table():
+def read_table(state):
     """`(table, rows, problems)`: the table, its rows, and everything not read."""
     repos, problems = [], []
     for org in ORGS:
@@ -361,34 +552,69 @@ def read_table():
             continue
         repos.extend(names)
     repos = sorted(set(repos))
-    rows, unread = gather(repos, fetch_chunk)
+    rows, unread = gather(repos, fetch_chunk, state['rows'])
     return render(rows), rows, problems + unread
 
 
 def usage():
-    print('usage: script/ownership_table [--write [<issue>]] | --selftest', file=sys.stderr)
+    print(USAGE, file=sys.stderr)
     return 2
 
 
-def main(argv):
-    args = argv[1:]
-    if args == ['--selftest']:
-        return selftest()
-    write, number = False, None
+def parked_reason(args):
+    """`parked: <reason>` from the words after `set parked <ref>`, or None when malformed."""
+    if len(args) == 1 and args[0] == 'sweep':
+        reason = 'parked: sweep'
+    elif len(args) == 2 and args[0] in ('architect', 'bench'):
+        reason = 'parked: {} {}'.format(args[0], args[1])
+    else:
+        return None
+    return reason if PARKED.fullmatch(reason) else None
+
+
+def parse_options(args, names):
+    """`{flag: value}` from `args`, each flag of `names` exactly once with a value; else None."""
+    found = {}
     index = 0
     while index < len(args):
-        if args[index] == '--write':
-            write = True
-            if index + 1 < len(args) and not args[index + 1].startswith('-'):
-                if not args[index + 1].isdigit():
-                    return usage()
-                number = int(args[index + 1])
-                index += 1
-        else:
-            return usage()
-        index += 1
+        flag = args[index]
+        if flag not in names or flag in found or index + 1 >= len(args):
+            return None
+        found[flag] = args[index + 1]
+        index += 2
+    if set(found) != set(names):
+        return None
+    return found
+
+
+def watcher_from(options):
+    """The validated watcher object `parse_options` gave for `--target` and the rest, or None."""
+    target, by = options['--target'], options['--by']
+    pid_text, host, start = options['--pid'], options['--host'], options['--start']
+    if not REF.fullmatch(target) or not OWNER_FORM.fullmatch(by):
+        return None
+    if not re.fullmatch(r'[1-9][0-9]*', pid_text):
+        return None
+    if not HOST.fullmatch(host) or host != host_part(by):
+        return None
+    if not WHEN.fullmatch(start):
+        return None
     try:
-        table, rows, problems = read_table()
+        datetime.datetime.strptime(start, '%Y-%m-%dT%H:%MZ')
+    except ValueError:
+        return None
+    return {'target': target, 'by': by, 'pid': int(pid_text), 'host': host, 'start': start}
+
+
+def command_render():
+    """`script/ownership_table`: print the table from GitHub plus the local state; 0, 1 or 2."""
+    try:
+        state = load_state(state_path())
+    except StateError as error:
+        print('ownership_table: {}'.format(one_line(error)), file=sys.stderr)
+        return 2
+    try:
+        table, rows, problems = read_table(state)
     except LookupError as error:
         print('ownership_table: {}'.format(one_line(error)), file=sys.stderr)
         return 2
@@ -398,153 +624,613 @@ def main(argv):
             print(problem)
         print('ownership_table: no pull request could be read, so no table', file=sys.stderr)
         return 2
-    if not write:
-        print(table)
-        if problems:
-            print()
-            for problem in problems:
-                print(problem)
-        print()
-        print('ownership_table: ' + summary)
-        return 1 if problems else 0
+    print(table)
     if problems:
-        print('ownership_table: refusing to write, {} unread:'.format(len(problems)),
-              file=sys.stderr)
+        print()
         for problem in problems:
-            print('  ' + problem, file=sys.stderr)
-        return 1
+            print(problem)
+    print()
+    print('ownership_table: ' + summary)
+    return 1 if problems else 0
+
+
+def command_set(args):
+    """`set parked` or `set watcher`: record one annotation in the local state; 0 or 2."""
+    if len(args) < 3 or not REF.fullmatch(args[1]):
+        return usage()
+    kind, ref, rest = args[0], args[1], args[2:]
+    if kind == 'parked':
+        reason = parked_reason(rest)
+        if reason is None:
+            return usage()
+        annotation = {'parked': reason}
+        printed = '{} {}'.format(ref, reason)
+    elif kind == 'watcher':
+        options = parse_options(rest, WATCHER_OPTIONS)
+        if options is None:
+            return usage()
+        watcher = watcher_from(options)
+        if watcher is None:
+            return usage()
+        annotation = {'watcher': watcher}
+        printed = '{} watcher on {} by {}'.format(ref, watcher['target'], watcher['by'])
+    else:
+        return usage()
+    path = state_path()
     try:
-        target, body = choose_issue(number)
-        new_body = replace_table(body, table)
-        if new_body != body:
-            edit_issue(target, new_body)
-        else:
-            print('ownership_table: {}{} is current ({} rows, {})'.format(
-                ISSUE_REPO, '#' + str(target), len(rows), summary))
-            return 0
-    except LookupError as error:
+        with locked(path):
+            state = load_state(path)
+            state['rows'][ref] = dict(annotation, updated=utc_now())
+            save_state(path, state)
+    except StateError as error:
         print('ownership_table: {}'.format(one_line(error)), file=sys.stderr)
         return 2
-    print('ownership_table: wrote {} rows to {}{} ({})'.format(
-        len(rows), ISSUE_REPO, '#' + str(target), summary))
+    print('ownership_table: ' + printed)
     return 0
 
 
+def command_clear(args):
+    """`clear <ref>`: remove one row from the local state, idempotently; 0 or 2."""
+    if len(args) != 1 or not REF.fullmatch(args[0]):
+        return usage()
+    ref = args[0]
+    path = state_path()
+    try:
+        with locked(path):
+            state = load_state(path)
+            state['rows'].pop(ref, None)
+            save_state(path, state)
+    except StateError as error:
+        print('ownership_table: {}'.format(one_line(error)), file=sys.stderr)
+        return 2
+    print('ownership_table: cleared {}'.format(ref))
+    return 0
+
+
+def main(argv):
+    args = argv[1:]
+    if args == ['--selftest']:
+        return selftest()
+    if not args:
+        return command_render()
+    if args[0] == 'set':
+        return command_set(args[1:])
+    if args[0] == 'clear':
+        return command_clear(args[1:])
+    return usage()
+
+
 def selftest():
-    """Check the parser, the mover rules, honest degradation, render, write and exits; 0 or 1.
+    """Check the state file, the render and the state updates; 0 or 1.
 
     Every case runs even when an earlier one fails, and a failure names its case and label. No
-    case makes a network call: the functions that run `gh` are replaced for the run and restored.
+    case makes a network call: `gh` and every function that calls it is replaced for the run and
+    restored, and the run holds a temporary `XDG_STATE_HOME` so no case reads or writes the real
+    user state directory.
     """
-    global list_org_repos, fetch_chunk, list_issues, view_issue, edit_issue
+    global gh, utc_now, list_org_repos, fetch_chunk
 
     checks = []
 
     def check(case, label, got, want):
         checks.append((case, label, got, want))
 
+    net = []
+
+    def recorded_gh(argv):
+        net.append(('gh',) + tuple(argv))
+        return 1, '', 'the selftest makes no network call'
+
+    def recorded_list(org):
+        net.append(('repo list', org))
+        raise LookupError('the selftest makes no network call')
+
+    def recorded_fetch(wanted):
+        net.append(('graphql',) + tuple(wanted))
+        return {}, {repo: 'the selftest makes no network call' for repo in wanted}
+
+    had_xdg = 'XDG_STATE_HOME' in os.environ
+    saved_xdg = os.environ.get('XDG_STATE_HOME')
+    saved = (gh, utc_now, list_org_repos, fetch_chunk, os.replace)
+    scratch = tempfile.mkdtemp(prefix='ownership-table-selftest.')
+    os.environ['XDG_STATE_HOME'] = scratch
+    gh, utc_now, list_org_repos, fetch_chunk = (
+        recorded_gh, utc_now, recorded_list, recorded_fetch)
+
+    frozen = '2026-12-20T07:30Z'
+    stamp = '2026-12-20T06:30Z'
+    by = 'opencode@anvil/01a2923b'
+    parked_row = {'parked': 'parked: sweep', 'updated': stamp}
+    watcher_row = {'watcher': {'target': 'nifeos/a#7', 'by': by, 'pid': 12345,
+                               'host': 'anvil', 'start': stamp},
+                   'updated': stamp}
+    blocker_row = {'watcher': {'target': 'nifeos/b#3', 'by': by, 'pid': 12346,
+                               'host': 'anvil', 'start': stamp},
+                   'updated': stamp}
+
     def pr(number, draft=False, owner='claude-code@anvil/a1',
-           since='2026-12-14T05:50Z', queue=None, auto=None):
-        line = ('**Lane:** `lane/x` · **Owner:** `{}` since {}\n'.format(owner, since)
+           since='2026-12-14T05:50Z', queue=False, auto=False):
+        line = ('**Lane:** `lane/x` \u00b7 **Owner:** `{}` since {}\n'.format(owner, since)
                 if owner is not None else 'Closes #1\n')
         return {'number': number, 'isDraft': draft, 'body': line,
                 'mergeQueueEntry': {'state': 'QUEUED'} if queue else None,
                 'autoMergeRequest': {'enabledAt': '2026-12-15T22:38:20Z'} if auto else None}
 
-    check(1, 'an owner line', parse_owner(
-        '**Lane:** `x` · **Owner:** `claude-code@anvil/a1` since 2026-12-14T05:50Z\n'),
-        ('claude-code@anvil/a1', '2026-12-14T05:50Z'))
-    check(1, 'owner none keeps its time', parse_owner(
-        '**Lane:** `x` · **Owner:** `none` since 2026-12-14T01:00Z\n'),
-        ('none', '2026-12-14T01:00Z'))
-    check(1, 'no owner line', parse_owner(
-        'Closes #1\n\n**Owner:** `x` since 2026-12-14T01:00Z\n'), (None, None))
-    check(1, 'a line without since', parse_owner('**Owner:** `opencode@anvil/ses_1`\n'),
-          ('opencode@anvil/ses_1', None))
-    check(1, 'an empty owner', parse_owner('**Owner:** `` since 2026-12-14T01:00Z\n'),
-          (None, '2026-12-14T01:00Z'))
+    def run_main(argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(argv)
+        return code, out.getvalue(), err.getvalue()
 
-    check(2, 'a merge-queue entry moves it', mover(pr(1, queue=True), 'none'), 'queue')
-    check(2, 'auto-merge moves it', mover(pr(1, auto=True), 'claude-code@anvil/a1'), 'queue')
-    check(2, 'a lane is the owner string after its last slash',
-          mover(pr(1), 'claude-code@anvil/01a2722a-ef83'), 'lane 01a2722a-ef83')
-    check(2, 'owner none is unclaimed', mover(pr(1), 'none'), 'none (unclaimed)')
-    check(2, 'a missing owner is unclaimed', mover(pr(1), None), 'none (unclaimed)')
-    check(2, 'an owner string with no slash is unclaimed',
-          mover(pr(1), 'hermes@anvil'), 'none (unclaimed)')
-    check(2, 'auto-merge wins over an unclaimed owner',
-          mover(pr(1, auto=True), 'none'), 'queue')
+    def use_state(rows):
+        path = state_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as sink:
+            json.dump({'rows': rows}, sink)
 
-    a = pr(12, owner='claude-code@anvil/a2')
-    b = pr(3, draft=True, owner='none', since='2026-12-14T01:00Z')
-    c = pr(9, owner=None)
-    table = render([row('nifeos/b', b), row('nifeos/a', a), row('nifeos/a', c)])
-    check(3, 'rows sort by repository and number, drafts marked, no owner named', table,
-          '| pull request | owner | mover | since (UTC) |\n'
-          '|---|---|---|---|\n'
-          '| nifeos/a#9 | (no owner line) | none (unclaimed) | - |\n'
-          '| nifeos/a#12 | claude-code@anvil/a2 | lane a2 | 2026-12-14T05:50Z |\n'
-          '| nifeos/b#3 (draft) | none | none (unclaimed) | 2026-12-14T01:00Z |')
-    check(3, 'counts', summarize(
-        [row('nifeos/a', a), row('nifeos/a', b), row('nifeos/a', c)], 2),
-        'open 3, lane 1, queue 0, unclaimed 2, unread 2')
+    def drop_state():
+        for path in (state_path(), state_path() + '.lock'):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
 
-    def fake_fetch(wanted):
-        return ({'nifeos/a': [], 'nifeos/b': [pr(1), pr(2, owner='none')],
-                 'nifeos/d': [pr(3)]},
-                {'nifeos/d': 'more than 100 open pull requests; the rest are not read'})
-    rows, problems = gather(['nifeos/a', 'nifeos/b', 'nifeos/c', 'nifeos/d'], fake_fetch)
-    check(4, 'a repository missing from the answer is unreachable, never zero rows; an '
-             'unclaimed row is kept',
-          (len(rows), [r[4] for r in rows], problems),
-          (3, ['lane a1', 'none (unclaimed)', 'lane a1'],
-           ['unreachable nifeos/c (no answer)',
-            'incomplete nifeos/d (more than 100 open pull requests; '
-            'the rest are not read)']))
-    check(4, 'an excepting fetcher is a hole', gather(
-        ['nifeos/a'], lambda wanted: (_ for _ in ()).throw(RuntimeError('boom')))[1],
-        ['unreachable nifeos/a (boom)'])
-
-    body = ('# Table\n\nIntro.\n\n| pull request | owner | mover | since (UTC) |\n'
-            '|---|---|---|---|\n| old#1 | old | old | old |\n\nAfter.\n')
-    replaced = replace_table(body, table)
-    check(5, 'a write keeps the prose around the table',
-          (replaced.startswith('# Table\n\nIntro.\n\n| pull request'),
-           replaced.endswith('\n\nAfter.\n'), 'old#1' in replaced), (True, True, False))
-    check(5, 'a body with no table gets one at the end',
-          replace_table('# Table\n\nIntro.\n', 'TABLE'), '# Table\n\nIntro.\n\nTABLE\n')
-
-    complete = {'nifeos/a': [pr(1, owner='claude-code@anvil/a1'),
-                             pr(2, queue=True, owner='none')]}
-
-    def complete_fetch(wanted):
-        return {repo: complete.get(repo, []) for repo in wanted}, {}
-
-    saved = (list_org_repos, fetch_chunk, list_issues, view_issue, edit_issue)
     try:
+        # 1. The state path and loading.
+        check(1, 'state_path under XDG_STATE_HOME',
+              state_path({'XDG_STATE_HOME': '/state', 'HOME': '/home'}),
+              '/state/agent_workflow/ownership-table.json')
+        check(1, 'state_path with XDG_STATE_HOME empty',
+              state_path({'XDG_STATE_HOME': '', 'HOME': '/home'}),
+              '/home/.local/state/agent_workflow/ownership-table.json')
+        check(1, 'state_path with XDG_STATE_HOME unset',
+              state_path({'HOME': '/home'}),
+              '/home/.local/state/agent_workflow/ownership-table.json')
+        check(1, 'state_path from the environment', state_path(),
+              os.path.join(scratch, 'agent_workflow', 'ownership-table.json'))
+        check(1, 'a missing state file is empty state',
+              load_state(os.path.join(scratch, 'absent.json')), {'rows': {}})
+        valid = {'rows': {'nifeos/agent_workflow#255': parked_row}}
+        valid_path = os.path.join(scratch, 'valid.json')
+        with open(valid_path, 'w', encoding='utf-8') as sink:
+            json.dump(valid, sink)
+        check(1, 'a valid state file loads its rows', load_state(valid_path), valid)
+
+        # 2. Malformed state.
+        bad_dir = os.path.join(scratch, 'bad')
+        os.makedirs(bad_dir, exist_ok=True)
+
+        def malformed(label, text):
+            path = os.path.join(bad_dir, 'state.json')
+            with open(path, 'w', encoding='utf-8') as sink:
+                sink.write(text)
+            try:
+                load_state(path)
+            except StateError as error:
+                message = str(error)
+            else:
+                message = 'no StateError'
+            prefix = 'malformed state {}: '.format(path)
+            check(2, label, (message.startswith(prefix), '\n' in message), (True, False))
+
+        def rows_text(row):
+            return json.dumps({'rows': {'nifeos/a#1': row}})
+
+        def watcher_text(**changes):
+            watcher = dict(watcher_row['watcher'])
+            watcher.update(changes)
+            return rows_text({'watcher': watcher, 'updated': stamp})
+
+        malformed('invalid JSON', '{')
+        malformed('a top level without rows', '{}')
+        malformed('a top level that is not an object', '[]')
+        malformed('a row that is not an object', '{"rows": {"nifeos/a#1": "x"}}')
+        malformed('a row with both parked and watcher', rows_text(
+            {'parked': 'parked: sweep', 'watcher': watcher_row['watcher'],
+             'updated': stamp}))
+        malformed('a row with neither parked nor watcher',
+                  json.dumps({'rows': {'nifeos/a#1': {'updated': stamp}}}))
+        malformed('a row without updated',
+                  json.dumps({'rows': {'nifeos/a#1': {'parked': 'parked: sweep'}}}))
+        malformed('a bad parked string',
+                  json.dumps({'rows': {'nifeos/a#1': {'parked': 'parked: later',
+                                                      'updated': stamp}}}))
+        malformed('a bad watcher target', watcher_text(target='nifeos/a'))
+        malformed('a mixed-case row key',
+                  json.dumps({'rows': {'nifeos/A#1': parked_row}}))
+        malformed('a mixed-case watcher target', watcher_text(target='nifeos/A#1'))
+        malformed('a bad watcher by', watcher_text(**{'by': 'nobody'}))
+        malformed('a watcher pid that is a boolean', watcher_text(pid=True))
+        malformed('a watcher pid of zero', watcher_text(pid=0))
+        malformed('a watcher pid that is a string', watcher_text(pid='12345'))
+        malformed('a bad watcher host', watcher_text(host='anvil!'))
+        malformed('a watcher host that is not the host part of by',
+                  watcher_text(**{'by': 'opencode@argon/01a2'}))
+        malformed('a bad watcher start', watcher_text(start='2026-12-20 06:30Z'))
+        malformed('a watcher start that is not a real time',
+                  watcher_text(start='2026-02-30T06:30Z'))
+        malformed('a bad updated time',
+                  json.dumps({'rows': {'nifeos/a#1': {'parked': 'parked: sweep',
+                                                      'updated': 'yesterday'}}}))
+        malformed('a row key ending in a newline',
+                  json.dumps({'rows': {'nifeos/a#1\n': parked_row}}))
+        malformed('a watcher target ending in a newline', watcher_text(target='nifeos/a#1\n'))
+        malformed('a watcher by ending in a newline', watcher_text(**{'by': by + '\n'}))
+        malformed('a watcher host ending in a newline', watcher_text(host='anvil\n'))
+        malformed('a parked string ending in a newline',
+                  json.dumps({'rows': {'nifeos/a#1': {'parked': 'parked: sweep\n',
+                                                      'updated': stamp}}}))
+        malformed('an updated time ending in a newline',
+                  json.dumps({'rows': {'nifeos/a#1': {'parked': 'parked: sweep',
+                                                      'updated': stamp + '\n'}}}))
+        malformed('an extra top-level key',
+                  json.dumps({'rows': {}, 'note': 'x'}))
+        malformed('an extra row key',
+                  json.dumps({'rows': {'nifeos/a#1': dict(parked_row, note='x')}}))
+
+        bad_state = os.path.join(scratch, 'agent_workflow', 'ownership-table.json')
+        os.makedirs(os.path.dirname(bad_state), exist_ok=True)
+        with open(bad_state, 'w', encoding='utf-8') as sink:
+            sink.write('{not json')
+        net.clear()
+        code, out, err = run_main(['ownership_table'])
+        check(2, 'a malformed state through main exits 2 with no table and no GitHub call',
+              (code, HEADER in out, 'malformed state' in err, net), (2, False, True, []))
+        drop_state()
+
+        # 3. Parked annotations.
+        for reason in ('parked: sweep',
+                       'parked: architect https://github.com/nifeos/agent_workflow/issues/9',
+                       'parked: bench nifeos/nife#9'):
+            annotation = {'parked': reason, 'updated': stamp}
+            built = row('nifeos/a', pr(7), annotation)
+            check(3, '{} renders its exact string'.format(reason), built[4], reason)
+            check(3, '{} keeps the owner and since columns'.format(reason),
+                  (built[3], built[5]), ('claude-code@anvil/a1', '2026-12-14T05:50Z'))
+
+        # 4. Watcher annotations.
+        check(4, 'a watcher on its own pull request',
+              row('nifeos/a', pr(7), watcher_row)[4],
+              'watcher on nifeos/a#7 by opencode@anvil/01a2923b')
+        check(4, 'a watcher on a blocker pull request',
+              row('nifeos/a', pr(7), blocker_row)[4],
+              'watcher on nifeos/b#3 by opencode@anvil/01a2923b')
+
+        # 5. Precedence and armed pull requests.
+        check(5, 'a parked annotation renders over the GitHub lane mover',
+              (mover(pr(7), 'claude-code@anvil/a1'),
+               mover(pr(7), 'claude-code@anvil/a1', parked_row)),
+              ('lane a1', 'parked: sweep'))
+        check(5, 'a watcher annotation renders over the GitHub lane mover',
+              mover(pr(7), 'claude-code@anvil/a1', watcher_row),
+              'watcher on nifeos/a#7 by opencode@anvil/01a2923b')
+        check(5, 'an armed pull request with a parked annotation renders queue',
+              mover(pr(7, queue=True), 'claude-code@anvil/a1', parked_row), 'queue')
+        check(5, 'an armed pull request with a watcher annotation renders queue',
+              mover(pr(7, auto=True), 'claude-code@anvil/a1', watcher_row), 'queue')
+        check(5, 'a parked annotation renders over an unclaimed owner',
+              mover(pr(7, owner='none'), 'none', parked_row), 'parked: sweep')
+
+        def complete_fetch(wanted):
+            return {repo: complete.get(repo, []) for repo in wanted}, {}
+
+        complete = {'nifeos/a': [pr(1, owner='claude-code@anvil/a1'),
+                                 pr(2, queue=True, owner='none')],
+                    'partsfoundry/z': []}
+
+        # 6. Stale entries.
+        use_state({'nifeos/a#1': parked_row, 'nifeos/a#99': parked_row})
         list_org_repos = lambda org: (['nifeos/a'] if org == 'nifeos'
                                       else ['partsfoundry/z'])
         fetch_chunk = complete_fetch
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            code = main(['ownership_table'])
-        lines = out.getvalue().splitlines()
-        check(6, 'a complete read prints the table and exits 0',
-              (code, lines[0], lines[-1]),
+        code, out, err = run_main(['ownership_table'])
+        check(6, 'an entry whose pull request is not in the open rows is ignored',
+              (code, 'nifeos/a#99' in out, 'nifeos/a#1' in out), (0, False, True))
+        check(6, 'an ignored entry is not counted in the summary',
+              ('ownership_table: open 2, lane 0, queue 1, watcher 0, parked 1, unclaimed 0, '
+               'unread 0') in out, True)
+        use_state({'nifeos/b#1': parked_row})
+        list_org_repos = lambda org: (['nifeos/a', 'nifeos/b'] if org == 'nifeos'
+                                      else ['partsfoundry/z'])
+        fetch_chunk = lambda wanted: ({'nifeos/a': [pr(1)], 'partsfoundry/z': []}, {})
+        code, out, err = run_main(['ownership_table'])
+        check(6, 'an entry in an unreachable repository is not printed and exit 1 is kept',
+              (code, 'nifeos/b#1' in out, 'nifeos/b (no answer)' in out), (1, False, True))
+        drop_state()
+
+        # 7. The summary counts every mover in the exact format.
+        summary_rows = [row('nifeos/a', pr(1)),
+                        row('nifeos/a', pr(2, queue=True)),
+                        row('nifeos/a', pr(3), parked_row),
+                        row('nifeos/a', pr(4), watcher_row),
+                        row('nifeos/a', pr(5, owner='none'))]
+        check(7, 'the summary counts every mover in order', summarize(summary_rows, 2),
+              'open 5, lane 1, queue 1, watcher 1, parked 1, unclaimed 1, unread 2')
+
+        # 8. set and clear.
+        utc_now = lambda: frozen
+        drop_state()
+        path = state_path()
+        code, out, err = run_main(['ownership_table', 'set', 'parked', 'nifeos/a#7', 'sweep'])
+        check(8, 'set parked sweep creates the file with the mover and the frozen time',
+              (code, os.path.isfile(path), load_state(path)['rows'],
+               out.strip()),
+              (0, True, {'nifeos/a#7': {'parked': 'parked: sweep', 'updated': frozen}},
+               'ownership_table: nifeos/a#7 parked: sweep'))
+        drop_state()
+        code, out, err = run_main(['ownership_table', 'set', 'parked', 'nifeos/a#8',
+                                   'architect',
+                                   'https://github.com/nifeos/agent_workflow/issues/9'])
+        check(8, 'set parked architect creates the file with the link form',
+              (code, os.path.isfile(path), load_state(path)['rows']),
+              (0, True, {'nifeos/a#8': {'parked': 'parked: architect '
+                                                  'https://github.com/nifeos/agent_workflow/'
+                                                  'issues/9',
+                                        'updated': frozen}}))
+        drop_state()
+        code, out, err = run_main(['ownership_table', 'set', 'parked', 'nifeos/a#9',
+                                   'bench', 'nifeos/nife#9'])
+        check(8, 'set parked bench creates the file with the issue form',
+              (code, os.path.isfile(path), load_state(path)['rows']),
+              (0, True, {'nifeos/a#9': {'parked': 'parked: bench nifeos/nife#9',
+                                        'updated': frozen}}))
+        for ref, words in (('nifeos/a#7', ['sweep']),
+                           ('nifeos/a#8', ['architect',
+                                           'https://github.com/nifeos/agent_workflow/issues/9']),
+                           ('nifeos/a#9', ['bench', 'nifeos/nife#9'])):
+            run_main(['ownership_table', 'set', 'parked', ref] + words)
+        code, out, err = run_main(['ownership_table', 'set', 'watcher', 'nifeos/a#7',
+                                   '--target', 'nifeos/a#7', '--by', by,
+                                   '--pid', '12345', '--host', 'anvil',
+                                   '--start', stamp])
+        check(8, 'set watcher replaces a parked row with the five fields',
+              (code, load_state(path)['rows']['nifeos/a#7'], out.strip()),
+              (0, {'watcher': {'target': 'nifeos/a#7', 'by': by, 'pid': 12345,
+                               'host': 'anvil', 'start': stamp}, 'updated': frozen},
+               'ownership_table: nifeos/a#7 watcher on nifeos/a#7 by opencode@anvil/01a2923b'))
+        code, out, err = run_main(['ownership_table', 'set', 'watcher', 'nifeos/a#7',
+                                   '--target', 'nifeos/a#7', '--by', 'opencode@my_host/x',
+                                   '--pid', '12345', '--host', 'my_host',
+                                   '--start', stamp])
+        check(8, 'a watcher whose by host has an underscore is accepted and stored',
+              (code, load_state(path)['rows']['nifeos/a#7']),
+              (0, {'watcher': {'target': 'nifeos/a#7', 'by': 'opencode@my_host/x',
+                               'pid': 12345, 'host': 'my_host', 'start': stamp},
+                   'updated': frozen}))
+        run_main(['ownership_table', 'set', 'parked', 'nifeos/a#7', 'sweep'])
+        stored = load_state(path)['rows']
+        check(8, 'a second set replaces the annotation and preserves other rows',
+              (stored['nifeos/a#7']['parked'], 'nifeos/a#8' in stored, 'nifeos/a#9' in stored),
+              ('parked: sweep', True, True))
+        code, out, err = run_main(['ownership_table', 'clear', 'nifeos/a#8'])
+        stored = load_state(path)['rows']
+        check(8, 'clear removes the row and leaves the others',
+              (code, 'nifeos/a#8' in stored, 'nifeos/a#7' in stored, out.strip()),
+              (0, False, True, 'ownership_table: cleared nifeos/a#8'))
+        code, out, err = run_main(['ownership_table', 'clear', 'nifeos/a#8'])
+        check(8, 'clear is idempotent when the row is absent', code, 0)
+
+        before = open(path, 'rb').read()
+
+        def swap(argv, flag, value):
+            swapped = list(argv)
+            swapped[swapped.index(flag) + 1] = value
+            return swapped
+
+        watcher_args = ['set', 'watcher', 'nifeos/a#7', '--target', 'nifeos/a#7',
+                        '--by', by, '--pid', '12345', '--host', 'anvil',
+                        '--start', stamp]
+        bad_cases = {
+            'a bad ref': ['set', 'parked', 'nifeos/a', 'sweep'],
+            'a mixed-case ref': ['set', 'parked', 'nifeos/A#7', 'sweep'],
+            'an unknown subcommand': ['frobnicate'],
+            'an unknown set subcommand': ['set', 'elsewhere', 'nifeos/a#7', 'sweep'],
+            'a bad parked reason': ['set', 'parked', 'nifeos/a#7', 'elsewhere'],
+            'a parked reason ending in a newline':
+                ['set', 'parked', 'nifeos/a#7', 'sweep\n'],
+            'a parked architect with no link': ['set', 'parked', 'nifeos/a#7', 'architect'],
+            'a missing watcher option': watcher_args[:-2],
+            'a duplicate watcher option': watcher_args + ['--pid', '12345'],
+            'an unknown watcher option': watcher_args + ['--bogus', 'x'],
+            'a bad target': swap(watcher_args, '--target', 'nifeos/a'),
+            'a bad pid': swap(watcher_args, '--pid', '0'),
+            'a pid that is not a number': swap(watcher_args, '--pid', 'x'),
+            'a by that is not an owner string': swap(watcher_args, '--by', 'nobody'),
+            'a by ending in a newline': swap(watcher_args, '--by', by + '\n'),
+            'a host that is not the host part of by': swap(watcher_args, '--host', 'argon'),
+            'a bad start': swap(watcher_args, '--start', '2026-12-20 06:30Z'),
+            'a clear with a bad ref': ['clear', 'nifeos/a'],
+            'a clear with no ref': ['clear'],
+        }
+        for label, argv in bad_cases.items():
+            code, out, err = run_main(['ownership_table'] + argv)
+            check(8, label + ' exits 2 with the usage and writes nothing',
+                  (code, out, 'usage:' in err, open(path, 'rb').read() == before),
+                  (2, '', True, True))
+        with open(path, 'w', encoding='utf-8') as sink:
+            sink.write('{not json')
+        before = open(path, 'rb').read()
+        code, out, err = run_main(['ownership_table', 'set', 'parked', 'nifeos/a#7', 'sweep'])
+        check(8, 'set against a malformed state exits 2 and leaves it unchanged',
+              (code, 'malformed state' in err, open(path, 'rb').read() == before),
+              (2, True, True))
+        code, out, err = run_main(['ownership_table', 'clear', 'nifeos/a#7'])
+        check(8, 'clear against a malformed state exits 2 and leaves it unchanged',
+              (code, 'malformed state' in err, open(path, 'rb').read() == before),
+              (2, True, True))
+        check(8, 'set and clear made no GitHub call', net, [])
+        drop_state()
+
+        # 9. Atomic and private write.
+        target = os.path.join(scratch, 'fresh', 'agent_workflow', 'ownership-table.json')
+        directory = os.path.dirname(target)
+        write_me = {'rows': {'nifeos/a#1': dict(parked_row)}}
+        save_state(target, write_me)
+        check(9, 'save_state creates the directory 0700 and the file 0600',
+              (os.path.isdir(directory),
+               stat.S_IMODE(os.stat(directory).st_mode),
+               stat.S_IMODE(os.stat(target).st_mode)),
+              (True, 0o700, 0o600))
+        check(9, 'save_state leaves no temporary file and the JSON parses to the state',
+              (sorted(os.listdir(directory)), load_state(target)),
+              (['ownership-table.json'], write_me))
+        before = open(target, 'rb').read()
+        real_replace = os.replace
+
+        def broken_replace(source, destination):
+            raise OSError('replace failed')
+
+        os.replace = broken_replace
+        try:
+            try:
+                save_state(target, {'rows': {}})
+            except StateError as error:
+                raised = 'cannot write state' in str(error)
+            else:
+                raised = False
+        finally:
+            os.replace = real_replace
+        check(9, 'a failed replace leaves the old bytes and no temporary file',
+              (raised, open(target, 'rb').read() == before,
+               sorted(os.listdir(directory))),
+              (True, True, ['ownership-table.json']))
+
+        # 10. Locking.
+        drop_state()
+        path, lock = state_path(), state_path() + '.lock'
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        descriptor = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+        result = {}
+
+        def writer():
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                result['code'] = main(['ownership_table', 'set', 'parked', 'nifeos/c#5',
+                                       'sweep'])
+
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            thread = threading.Thread(target=writer)
+            thread.start()
+            thread.join(0.2)
+            blocked = thread.is_alive()
+            unchanged = not os.path.exists(path)
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+            thread.join(10)
+            wrote = load_state(path)['rows'].get('nifeos/c#5', {}).get('parked')
+            check(10, 'a second writer waits for the lock and then writes',
+                  (blocked, unchanged, result.get('code'), wrote),
+                  (True, True, 0, 'parked: sweep'))
+        finally:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            os.close(descriptor)
+        drop_state()
+        list_org_repos = lambda org: (['nifeos/a'] if org == 'nifeos'
+                                      else ['partsfoundry/z'])
+        fetch_chunk = lambda wanted: ({repo: [] for repo in wanted}, {})
+        code, out, err = run_main(['ownership_table'])
+        check(10, 'a render takes no lock and creates no lock file',
+              (code, os.path.exists(lock), os.path.exists(path)), (0, False, False))
+        drop_state()
+
+        # 11. The retired interface.
+        for argv in (['ownership_table', '--write'],
+                     ['ownership_table', '--write', '86'],
+                     ['ownership_table', '--write', 'x'],
+                     ['ownership_table', '--bogus']):
+            code, out, err = run_main(argv)
+            check(11, ' '.join(argv[1:]) + ' is refused',
+                  (code, out, 'usage:' in err), (2, '', True))
+        retired = ('ISSUE_REPO', 'LABEL', 'replace_table', 'list_issues', 'view_issue',
+                   'edit_issue', 'choose_issue')
+        check(11, 'the retired issue interface is gone',
+              [name for name in retired if name in globals()], [])
+
+        # 12. The owner-line parse the renderer has always used.
+        check(12, 'an owner line', parse_owner(
+            '**Lane:** `x` \u00b7 **Owner:** `claude-code@anvil/a1` '
+            'since 2026-12-14T05:50Z\n'),
+            ('claude-code@anvil/a1', '2026-12-14T05:50Z'))
+        check(12, 'owner none keeps its time', parse_owner(
+            '**Lane:** `x` \u00b7 **Owner:** `none` since 2026-12-14T01:00Z\n'),
+            ('none', '2026-12-14T01:00Z'))
+        check(12, 'no owner line', parse_owner(
+            'Closes #1\n\n**Owner:** `x` since 2026-12-14T01:00Z\n'), (None, None))
+        check(12, 'a line without since', parse_owner('**Owner:** `opencode@anvil/ses_1`\n'),
+              ('opencode@anvil/ses_1', None))
+        check(12, 'an empty owner', parse_owner('**Owner:** `` since 2026-12-14T01:00Z\n'),
+              (None, '2026-12-14T01:00Z'))
+
+        # 13. The GitHub-derived mover, with no annotation.
+        check(13, 'a merge-queue entry moves it', mover(pr(1, queue=True), 'none'), 'queue')
+        check(13, 'auto-merge moves it', mover(pr(1, auto=True), 'claude-code@anvil/a1'), 'queue')
+        check(13, 'a lane is the owner string after its last slash',
+              mover(pr(1), 'claude-code@anvil/01a2722a-ef83'), 'lane 01a2722a-ef83')
+        check(13, 'owner none is unclaimed', mover(pr(1), 'none'), 'none (unclaimed)')
+        check(13, 'a missing owner is unclaimed', mover(pr(1), None), 'none (unclaimed)')
+        check(13, 'an owner string with no slash is unclaimed',
+              mover(pr(1), 'hermes@anvil'), 'none (unclaimed)')
+        check(13, 'auto-merge wins over an unclaimed owner',
+              mover(pr(1, auto=True), 'none'), 'queue')
+
+        # 14. render and summarize.
+        base_a = pr(12, owner='claude-code@anvil/a2')
+        base_b = pr(3, draft=True, owner='none', since='2026-12-14T01:00Z')
+        base_c = pr(9, owner=None)
+        base_rows = [row('nifeos/b', base_b), row('nifeos/a', base_a), row('nifeos/a', base_c)]
+        check(14, 'rows sort by repository and number, drafts marked, no owner named',
+              render(base_rows),
+              '| pull request | owner | mover | since (UTC) |\n'
+              '|---|---|---|---|\n'
+              '| nifeos/a#9 | (no owner line) | none (unclaimed) | - |\n'
+              '| nifeos/a#12 | claude-code@anvil/a2 | lane a2 | 2026-12-14T05:50Z |\n'
+              '| nifeos/b#3 (draft) | none | none (unclaimed) | 2026-12-14T01:00Z |')
+        check(14, 'the summary counts those three rows in the new format',
+              summarize(base_rows, 2),
+              'open 3, lane 1, queue 0, watcher 0, parked 0, unclaimed 2, unread 2')
+
+        # 15. gather honesty.
+        def fake_fetch(wanted):
+            return ({'nifeos/a': [], 'nifeos/b': [pr(1), pr(2, owner='none')],
+                     'nifeos/d': [pr(3)]},
+                    {'nifeos/d': 'more than 100 open pull requests; the rest are not read'})
+        honest_rows, honest_problems = gather(
+            ['nifeos/a', 'nifeos/b', 'nifeos/c', 'nifeos/d'], fake_fetch)
+        check(15, 'a repository missing from the answer is unreachable, never zero rows; an '
+                  'unclaimed row is kept',
+              (len(honest_rows), [r[4] for r in honest_rows], honest_problems),
+              (3, ['lane a1', 'none (unclaimed)', 'lane a1'],
+               ['unreachable nifeos/c (no answer)',
+                'incomplete nifeos/d (more than 100 open pull requests; '
+                'the rest are not read)']))
+        check(15, 'an excepting fetcher is a hole', gather(
+            ['nifeos/a'], lambda wanted: (_ for _ in ()).throw(RuntimeError('boom')))[1],
+            ['unreachable nifeos/a (boom)'])
+
+        # 16. The render cases kept from before host-local state.
+        drop_state()
+        list_org_repos = lambda org: (['nifeos/a'] if org == 'nifeos'
+                                      else ['partsfoundry/z'])
+        fetch_chunk = complete_fetch
+        code, out, err = run_main(['ownership_table'])
+        lines = out.splitlines()
+        check(16, 'a complete read prints the table and exits 0',
+              (code, lines[0] if lines else None, lines[-1] if lines else None),
               (0, HEADER,
-               'ownership_table: open 2, lane 1, queue 1, unclaimed 0, unread 0'))
+               'ownership_table: open 2, lane 1, queue 1, watcher 0, parked 0, unclaimed 0, '
+               'unread 0'))
 
         def broken_org(org):
             if org == 'partsfoundry':
                 raise LookupError('403')
             return ['nifeos/a']
         list_org_repos = broken_org
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            code = main(['ownership_table'])
-        check(6, 'an organization that cannot be listed is named, not empty',
-              (code, 'unreachable org partsfoundry (403)' in out.getvalue()),
-              (1, True))
+        code, out, err = run_main(['ownership_table'])
+        check(16, 'an organization that cannot be listed is named, not empty',
+              (code, 'unreachable org partsfoundry (403)' in out), (1, True))
 
         list_org_repos = lambda org: (['nifeos/a', 'nifeos/b'] if org == 'nifeos'
                                       else ['partsfoundry/z'])
@@ -552,71 +1238,28 @@ def selftest():
         def partial_fetch(wanted):
             return {'nifeos/a': [pr(1)], 'partsfoundry/z': []}, {}
         fetch_chunk = partial_fetch
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            code = main(['ownership_table'])
-        check(7, 'an unread repository prints a line and exits 1',
-              (code, 'unreachable nifeos/b (no answer)' in out.getvalue(),
-               'ownership_table: open 1, lane 1, queue 0, unclaimed 0, unread 1'
-               in out.getvalue()),
+        code, out, err = run_main(['ownership_table'])
+        check(16, 'an unread repository prints a line and exits 1',
+              (code, 'unreachable nifeos/b (no answer)' in out,
+               'ownership_table: open 1, lane 1, queue 0, watcher 0, parked 0, unclaimed 0, '
+               'unread 1' in out),
               (1, True, True))
 
         fetch_chunk = lambda wanted: ({}, {})
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = main(['ownership_table'])
-        check(8, 'nothing readable prints no table and exits 2',
-              (code, '| pull request |' in out.getvalue(),
-               'unreachable nifeos/a (no answer)' in out.getvalue(),
-               'no pull request could be read' in err.getvalue()), (2, False, True, True))
+        code, out, err = run_main(['ownership_table'])
+        check(16, 'nothing readable prints no table and exits 2',
+              (code, '| pull request |' in out, 'unreachable nifeos/a (no answer)' in out,
+               'no pull request could be read' in err), (2, False, True, True))
+        drop_state()
 
-        edited = []
-
-        def fake_edit(number, text):
-            edited.append((number, text))
-        edit_issue = fake_edit
-        list_issues = lambda: [{'number': 86, 'body': body}]
-        fetch_chunk = complete_fetch
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            code = main(['ownership_table', '--write'])
-        check(9, 'a complete write replaces the table and keeps the prose',
-              (code, len(edited), edited[0][0] if edited else None,
-               'old#1' in edited[0][1] if edited else True,
-               edited[0][1].startswith('# Table') if edited else False), (0, 1, 86, False, True))
-
-        edited.clear()
-
-        def fake_view(number):
-            return {'number': number, 'body': body}
-        view_issue = fake_view
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            code = main(['ownership_table', '--write', '7'])
-        check(10, '--write <issue> takes that issue',
-              (code, edited[0][0] if edited else None), (0, 7))
-
-        edited.clear()
-        fetch_chunk = partial_fetch
-        err = io.StringIO()
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
-            code = main(['ownership_table', '--write'])
-        check(11, 'a write with an unread repository refuses and changes nothing',
-              (code, edited == [], 'refusing to write' in err.getvalue()), (1, True, True))
-
-        fetch_chunk = complete_fetch
-        list_issues = lambda: [{'number': 1, 'body': body}, {'number': 2, 'body': body}]
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            code = main(['ownership_table', '--write'])
-        check(12, 'two ownership-table issues refuse the choice', (code, edited), (2, []))
-
-        for argv in (['ownership_table', '--bogus'], ['ownership_table', '--write', 'x']):
-            with contextlib.redirect_stdout(io.StringIO()), \
-                    contextlib.redirect_stderr(io.StringIO()):
-                code = main(argv)
-            check(13, ' '.join(argv[1:]), code, 2)
+        check(11, 'no case made a GitHub call', net, [])
     finally:
-        (list_org_repos, fetch_chunk, list_issues, view_issue, edit_issue) = saved
+        gh, utc_now, list_org_repos, fetch_chunk, os.replace = saved
+        if had_xdg:
+            os.environ['XDG_STATE_HOME'] = saved_xdg
+        else:
+            os.environ.pop('XDG_STATE_HOME', None)
+        shutil.rmtree(scratch, ignore_errors=True)
 
     bad = 0
     for case, label, got, want in checks:

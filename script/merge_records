@@ -25,8 +25,8 @@ accumulate without a consumer.
 
 `sweep` lists the open issues in nifeos and partsfoundry whose body names a pull request that
 merged after the issue was last updated: one search per repository, then one GraphQL query per 50
-cited pull requests. It skips issues labelled `ownership-table` or `repo-ledger`: each is a
-standing report whose body names open pull requests, not records of a merge. It prints `issue
+cited pull requests. It skips issues labelled `repo-ledger`: each is a standing report whose body
+names open pull requests, not records of a merge. It prints `issue
 <owner>/<repo>#<M> names merged <owner>/<repo>#<N>`, one per pair, and exits 1 when it lists any, 0
 when none. A handled issue (closed, commented or edited) moves its update time past the merge and
 leaves the next sweep. It sleeps `--pause` seconds (default 2) between repository searches, since
@@ -274,12 +274,11 @@ def default_repos():
 def issue_rows(repo, items):
     """The `(repo, number, body, updated_at)` tuples of an issue search answer.
 
-    Issues labelled `ownership-table` or `repo-ledger` are skipped. The ownership table lists
-    every open pull request, and a repository's ledger cites open pull requests in its Now, Next
-    and Dependencies sections: both are standing reports whose bodies name open work, not merged
-    work, so their own rows are not records of a merge.
+    Issues labelled `repo-ledger` are skipped. A repository's ledger cites open pull requests in
+    its Now, Next and Dependencies sections: it is a standing report whose body names open work,
+    not merged work, so its own rows are not records of a merge.
     """
-    skipped = {'ownership-table', 'repo-ledger'}
+    skipped = {'repo-ledger'}
     return [(repo, item['number'], item.get('body') or '', item.get('updatedAt'))
             for item in items
             if not skipped & {label.get('name') for label in item.get('labels') or []}]
@@ -288,8 +287,8 @@ def issue_rows(repo, items):
 def open_issues(repo, limit):
     """The open issues of `repo` that are not standing reports, as 4-tuples.
 
-    The ownership table and each repository's `repo-ledger` issue are standing reports whose
-    bodies name open pull requests, not merged work, so their own rows are not records of a merge.
+    Each repository's `repo-ledger` issue is a standing report whose body names open pull
+    requests, not merged work, so its own rows are not records of a merge.
     """
     answer = json.loads(run(['gh', 'search', 'issues', '--repo', repo, '--state', 'open',
                              '--limit', str(limit), '--json', 'number,body,labels,updatedAt']))
@@ -456,8 +455,6 @@ def selftest():
     report_issues = issue_rows('nifeos/nife', [
         {'number': 30, 'body': 'cites #12 after the last update',
          'updatedAt': '2026-12-14T00:00:00Z', 'labels': [{'name': 'repo-ledger'}]},
-        {'number': 31, 'body': 'cites #12 after the last update',
-         'updatedAt': '2026-12-14T00:00:00Z', 'labels': [{'name': 'ownership-table'}]},
         {'number': 32, 'body': 'cites #12 after the last update',
          'updatedAt': '2026-12-14T00:00:00Z', 'labels': []},
     ])
@@ -514,8 +511,6 @@ def selftest():
                      lambda repo, number: None), [])
     check('sweep skips an issue labelled repo-ledger',
           [row for row in report_rows if row[0] == 'nifeos/nife#30'], [])
-    check('sweep skips an issue labelled ownership-table',
-          [row for row in report_rows if row[0] == 'nifeos/nife#31'], [])
     check('sweep still lists an unlabelled issue citing a merge',
           [row for row in report_rows if row[0] == 'nifeos/nife#32'],
           [('nifeos/nife#32', 'nifeos/nife#12')])
