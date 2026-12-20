@@ -69,8 +69,16 @@ text. The registry `script/owners.json` is the list of what you own.
    run, whatever item its brief names, reads the inbox and runs the triage step
    (`triage.py inbox <owner>/<repo>`) before or after its item; a one-item brief cannot narrow the
    run past this step.
-5. Check the configured hold labels (`labels.holds`). A held item is not delegated.
-6. Top up before you report. When a lane ends, launch the next work first and write the report
+5. If your repository is the `report_repository` that `script/app_installations.toml` names in
+   nifeos/agent_workflow, run `script/app_installations report` there at most once a day (UTC);
+   the ledger's Health records the day of the last run and its exit status, and a day already
+   recorded is skipped. Exit 0 is a match. Exit 1 is a mismatch: the issue labeled
+   `needs-architect` that the run names says what the architect changes, and the ledger names
+   that issue. On exit 2 or 3, Health says only that the installation check could not run, with
+   the exit status; never quote its output, which can name private repositories and paths on your
+   machine. Never change an installation: the architect changes them in a browser.
+6. Check the configured hold labels (`labels.holds`). A held item is not delegated.
+7. Top up before you report. When a lane ends, launch the next work first and write the report
    after it, as the maintainer skill's top-up rule says.
 
 ## The roadmap

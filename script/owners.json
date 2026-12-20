@@ -40,6 +40,11 @@
     "owner": "senior-engineer",
     "description": "Mint an agent's UUIDv7 and keep the machine-local ledger of who launched whom."
   },
+  "app_installations": {
+    "script": "script/app_installations",
+    "owner": "repo-owner",
+    "description": "Check that each App's installations cover exactly the repositories the table allows."
+  },
   "block_edit": {
     "script": "script/block_edit",
     "owner": "pull-request-reviewer",

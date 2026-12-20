@@ -37,7 +37,8 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
-`script/installation_token --selftest`, `script/ownership_table --selftest`,
+`script/installation_token --selftest`, `script/app_installations --selftest`,
+`script/ownership_table --selftest`,
 `script/visible_text --selftest`, `script/owners --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
@@ -316,6 +317,26 @@ Measured on 2026-12-19 (UTC) from nifeos/agent_workflow@`2c1a37b8003d` with run 
 (`sibling-issue-create` and `sibling-branch-write`) show nothing about the narrowing, as BUGS in
 `script/permission_probe` says.
 
+### App installations
+
+`script/app_installations check` compares each App's installations with the table in
+`script/app_installations.toml`, which the architect changes in a pull request. A repository in a
+covered organization matches when the App covers it and it is not excluded, and otherwise when it
+is excluded and not covered; on the canary account it matches when it is a listed canary
+repository and covered, and otherwise when it is unlisted and not covered. Anything else is
+missing or excess, and the check names each one.
+
+It reads coverage with the Apps' JWTs and mints no token. It exits 0 on a match, 1 on a mismatch,
+2 on a table or usage fault and 3 on a failed read, which is never a match. It never changes an
+installation, and it depends on the maintainer's login for the listing (#232).
+
+`script/app_installations report` runs the same check and keeps one issue labeled
+`needs-architect` in the table's `report_repository`: a mismatch opens it, or updates it when the
+list changes, and a match closes it. The issue names each installation's settings page and the
+repositories to add and to remove, and it counts private repositories without naming them. It
+holds no run time, so a mismatch that persists leaves it alone, and a failed read touches no issue.
+The repo owner of that repository runs it at most once a day.
+
 ## Bracketed lanes
 
 A senior lane is split in time, so that no senior agent supervises a long implementation loop (#42).
@@ -350,9 +371,11 @@ Some work stays on Claude:
 - The routing of the shepherd and the maintainer. A Claude Code shepherd launches and resumes
   Claude Code agents with the Agent tool and SendMessage, and is woken by its own background
   commands; opencode can do none of that for a Claude Code agent. An opencode shepherd starts its
-  roles as opencode subagents and runs `script/opencode_junior wait` in the foreground of a turn,
-  since opencode has no background command that wakes it. Either way its mechanical actions go to
-  DeepSeek V4.1 Flash 1017 juniors through `script/opencode_junior`.
+  roles as opencode subagents and runs `script/opencode_junior wait` and `script/pr_wait` in the
+  foreground of a turn, since opencode has no background command that wakes it; a pull request it
+  leaves waiting reads `parked: sweep` until the next sweep (`skills/queue/SKILL.md`, "The
+  watcher"). Either way its mechanical actions go to DeepSeek V4.1 Flash 1017 juniors through
+  `script/opencode_junior`.
 - The Claude Opus plan and final reviews of a Flash lane, and the senior and reviews of a
   security lane. The other design work of a standard lane runs on DeepSeek V4.1 Flash 1214 under
   opencode.

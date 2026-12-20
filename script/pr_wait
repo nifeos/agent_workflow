@@ -26,8 +26,10 @@ watcher. It holds four promises, and an agent may rely on each:
 2. It reads through GraphQL only, and reads merge-queue state as `mergeQueueEntry { state }`. It
    never runs `gh run watch` or `gh pr checks --watch`.
 3. It changes nothing: no re-run, no arm, no enqueue, no label. Acting is the agent's job.
-4. It exits on the first event, so whoever started it in the background is woken with one line
-   that names the event. Start it again to keep watching.
+4. It exits on the first event, so the agent waiting on it is woken with one line that names the
+   event: under Claude Code the session that started it in the background, and under opencode the
+   turn that runs it in the foreground, since a background command's exit reaches nobody once an
+   opencode run ends (skills/queue/SKILL.md, "The watcher"). Start it again to keep watching.
 
 # THE EVENTS
 
