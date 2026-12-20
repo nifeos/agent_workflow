@@ -68,17 +68,20 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    too. An opencode `pull-request-reviewer` on Flash 1214 is not a plan or final review.
    - The plan review reads the specification before the first handoff, and for a Flash lane (or a
      Sonnet senior that took one over) it is always due; otherwise it is due only when the work
-     touches the kernel, a wire format or a published crate's interface. Launch the reviewer with
-     `plan` and the pull request's URL, and answer by editing the specification in place. Work
-     the plan review flags as over about 400 changed lines is split into pull requests that each
-     land on main on their own, in order: this one carries the first part, and each later part is
-     an issue whose lane branches from main, never from another lane's branch, once the parts it
-     needs have merged. Otherwise record in the specification why it cannot be split. A kernel
-     change stays in one pull request with its tests and proofs.
+     touches the kernel, a wire format, a published crate's interface or a trust, permission or
+     acceptance boundary, such as `trust.py`, `role_permissions`, `installation_token`,
+     `script/senior_model`'s security test or a hook that refuses rule breaks. Launch the
+     reviewer with `plan` and the pull request's URL, and answer by editing the specification in
+     place. Work the plan review flags as over about 400 changed lines is split into pull requests
+     that each land on main on their own, in order: this one carries the first part, and each later
+     part is an issue whose lane branches from main, never from another lane's branch, once the
+     parts it needs have merged. Otherwise record in the specification why it cannot be split. A
+     kernel change stays in one pull request with its tests and proofs.
    - The code review reads the final head before the pull request is marked ready (step 8), when
-     the work touches the kernel, a wire format or a published crate's interface, or spans more
-     than about five files. Launch the reviewer with the pull request's URL, and answer with a
-     junior's commit. Run it again only when an answer changed code the first review covered.
+     the work touches the kernel, a wire format, a published crate's interface or a trust,
+     permission or acceptance boundary, or spans more than about five files. Launch the reviewer
+     with the pull request's URL, and answer with a junior's commit. Run it again only when an
+     answer changed code the first review covered.
 
    A Flash senior cannot start a Claude Code agent under opencode: it posts a comment whose last
    line is `WAITING plan-review on <owner>/<repo>#<N>` or `WAITING final-review on
