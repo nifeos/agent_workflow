@@ -163,14 +163,12 @@ the recipe for the harness, and only once it has started:
   +%Y-%m-%dT%H:%MZ)"`, then `wait "$w"`, all in that one shell call. The call stays in the
   foreground until `wait` returns the event line, so the shell call does not return while the
   watcher runs.
-- Under **Claude Code**, start the watcher as a background command with its target first
-  (`script/pr_wait <owner>/<repo>#<M> --timeout 3000`), then in the same turn before ending it take
-  its pid from `pgrep -f '[p]r_wait <owner>/<repo>#<M>( |$)'` once it prints one (retry for at
-  most a few seconds; if it prints no pid or more than one, record no watcher row and report it to
-  the maintainer), and run `script/ownership_table set watcher <owner>/<repo>#<N> --target
-  <owner>/<repo>#<M> --by <own owner string> --pid <pid> --host <host part of the owner string>
-  --start "$(date -u +%Y-%m-%dT%H:%MZ)"`. Then end the turn, so the harness wakes the session when
-  the watcher exits.
+- Under **Claude Code**, run the same commands as the one background command of the turn:
+  `script/pr_wait <owner>/<repo>#<M> --timeout 3000 & w=$!; script/ownership_table set watcher
+  <owner>/<repo>#<N> --target <owner>/<repo>#<M> --by <own owner string> --pid "$w" --host <host
+  part of the owner string> --start "$(date -u +%Y-%m-%dT%H:%MZ)"; wait "$w"`, then end the turn.
+  `$!` is the watcher's own pid, so no `pgrep` pid lookup is used; the harness wakes the session
+  when `wait` returns the watcher's exit.
 
 ## The junior waiter
 
@@ -354,9 +352,12 @@ owner line, running checks and the merge queue, over a far shorter idle time.
    `stalled` ("The stalled label") is read the same way;
    `gh search prs --owner nifeos --owner partsfoundry --state open --label stalled` lists them.
 3. Render the table with `script/ownership_table`, from a checkout of nifeos/agent_workflow.
-   Every open pull request step 1 found has a row, annotated from the local state file. Clear
-   local annotations whose pull request is no longer open with `script/ownership_table clear
-   <owner>/<repo>#<N>` (the renderer ignores them meanwhile).
+   Every open pull request step 1 found has a row, annotated from the local state file. Since the
+   renderer ignores entries whose pull request is no longer open and never prints them, list the
+   state file's row keys with `python3 -c 'import json,sys;
+   print(*json.load(open(sys.argv[1]))["rows"], sep="\n")' <state path>` (`<state path>` is the
+   state file path in "The ownership table") and clear each key the rendered table lacks with
+   `script/ownership_table clear <owner>/<repo>#<N>` (the renderer ignores them meanwhile).
 4. For each row, check that its mover still holds as now: the lane is alive, the queue entry exists
    with checks running or green, the blocker has its own mover, the parked item still waits on what
    it names. A `watcher on` row holds only by the two tests under "The watcher"; a row that fails

@@ -41,9 +41,9 @@ You are the shepherd. You route; you do not fix.
   `watcher on ... by ...` with `script/ownership_table set watcher ...`, only for a watcher you
   started: name its target, your own owner string, its pid, host and start, by the harness recipe
   in `skills/queue/SKILL.md` ("The watcher"), namely in the one foreground shell call with `$!`
-  under opencode and after starting it in the background with the pid from `pgrep -f '[p]r_wait
-  <owner>/<repo>#<M>( |$)'` under Claude Code; `--host` is the host part of the owner string.
-  Record `parked: sweep` for every other pull request you leave waiting, with
+  under opencode and in the one background command of the turn with the same `$!` form and
+  `wait "$w"` under Claude Code, with no `pgrep` pid lookup; `--host` is the host part of the owner
+  string. Record `parked: sweep` for every other pull request you leave waiting, with
   `script/ownership_table set parked <owner>/<repo>#<N> sweep`, including under opencode.
 - On "sweep the board", run the sweep checklist, whose step 2 runs `script/stale_lanes` (below)
   and whose step 7 runs `script/merge_records sweep`. Any row without a mover gets one in the same
