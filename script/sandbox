@@ -1,0 +1,2199 @@
+#!/usr/bin/python3 -I
+"""Run a command in a session directory that sees no home directory, no host network and no host
+environment.
+
+    script/sandbox run --session NAME [--read-only PATH]... [--pass-environment NAME]...
+                       [--chdir PATH] [--memory SIZE] -- COMMAND [ARG]...
+    script/sandbox probe [--private PATH]...
+    script/sandbox --selftest
+
+`run` starts COMMAND under rootless podman. Inside, COMMAND sees its session directory
+`<root>/<NAME>` read-write at the same path and owned by the caller's uid, and that directory is
+`HOME` and the working directory unless `--chdir` names a directory inside it; each `--read-only`
+path read-only at the same path, and only paths inside the home directory are accepted; `/usr`,
+the merged-`/usr` links and a fixed list of `/etc` entries read-only; a root directory that is an
+empty directory of the script's own, holding only the mount points and those links, so nothing
+comes from an image, and a root file system that is read-only; podman's own `/proc` in its own
+PID namespace, with `/proc/keys` masked, a `/dev`, a read-only `/sys`, a read-only `/dev/shm` and
+an empty writable `/tmp`, so `/tmp` and the session directory are the only places it can write;
+no network at all, since the sandbox has only a loopback interface; no capability and no new
+privilege; podman's default seccomp profile extended to refuse the kernel keyring calls and the
+namespace and mount calls, so no nested namespace exists; and an environment built from nothing,
+with `PATH`, `HOME`, `TMPDIR`, `LANG`, `TERM`, `USER` and `LOGNAME` set as this script sets them
+and each `--pass-environment NAME` copied from the host when it is set there, so a token in the
+host's environment does not reach the command. podman adds `HOSTNAME=sandbox` to it, and Python's
+locale coercion may add `LC_CTYPE` inside. A memory limit (`--memory`, default `8g`, with no swap
+beyond it) and 4096 processes bound the command. The boundary is measured against the caller's
+home directory as the passwd database records it, which must be an existing directory that is not
+`/`, not `/tmp` and not inside a system tree; `HOME` is not read, so no value in the caller's
+environment can move it. podman itself starts with an environment and a configuration the script
+builds, and reads none of the caller's. `run` exits with the command's own exit code.
+
+`probe` measures that boundary on this host and prints one line per attempt, then a summary line.
+It runs `probe-inside` in a session of its own, with this repository read-only, and reads back the
+file that run wrote. Exit 0 is the measurement: every expected attempt held and a private path was
+both present on the host and refused inside. A private path of your own goes on the command line
+as `--private PATH`, and the `sandbox_private` file names them for every run, so a `--read-only`
+path that holds one is refused. The output names labels and never paths, so it may be pasted into
+public text.
+
+`probe-inside` is not a command for people and is not in the synopsis above. `probe` starts it
+inside the sandbox; it reads the plan from standard input and prints one JSON object per attempt,
+with a label, `allowed` or `refused`, and the `errno` name. It never prints a path.
+
+`--selftest` checks the parts that need no podman, no network and no file outside a temporary
+directory, except the one environment file a start check writes and removes in the per-user
+runtime directory: the argument list, the mount points, podman's configuration, the environment,
+the seccomp profile, the parser and the verdicts.
+
+EXITS. `run`: the command's own exit code when the sandbox started, 2 on a refusal (a usage error
+printed with the synopsis), and 3 when the sandbox cannot run or did not start. `probe`: 0 when
+every expected attempt held, 1 when one did not, 2 on a usage error and 3 when the sandbox cannot
+run or did not start. `--selftest`: 0 when every case passes, 1 otherwise. A killed command's
+exit code is podman's report for it.
+
+ENVIRONMENT. The boundary is measured against the passwd home, the session root is its
+`.local/state/agent_workflow-sandbox` and podman is `/usr/bin/podman`; no environment variable
+moves any of the three. `XDG_CONFIG_HOME` and `INSTALLATION_TOKEN_CONFIG` name further
+private-list files, whose entries are added to those under the passwd home. `XDG_RUNTIME_DIR`
+gives the session bus path that `probe` measures. Inside the sandbox the environment holds exactly
+`PATH`, `HOME`, `TMPDIR`, `LANG`, `TERM`, `USER`, `LOGNAME` and the passed names.
+
+FILES. The session root and each session directory are mode 0700. The passwd home's
+`.config/agent_workflow/sandbox_private` holds one private path per line, relative to the passwd
+home or absolute, and a line beginning with `#` is a comment; `XDG_CONFIG_HOME` may name another
+such file. The passwd home's `.config/agent_workflow/installation_token.toml` (or the path in
+`INSTALLATION_TOKEN_CONFIG`, or one under `XDG_CONFIG_HOME`) holds the Apps' key files, which are
+private too.
+
+EXAMPLES.
+
+    script/sandbox run --session lane --read-only ~/projects/nife -- true
+    script/sandbox run --session lane --pass-environment GH_TOKEN -- sh -c 'test -n "$GH_TOKEN"'
+    script/sandbox probe --private ~/notes
+
+BUGS. Linux only, with rootless podman and crun; podman, conmon, crun and podman's default seccomp
+profile must be owned by root at their fixed paths, and the probe knows the system call numbers of
+`x86_64` and `aarch64` only. The sandbox replaced bubblewrap because a ruling chose podman for its
+seccomp profile and its configuration. There is no Landlock layer inside and no network allowlist
+until part 2 of nifeos/agent_workflow#242: the sandbox reaches nothing at all, and there is no
+resolver. The command's environment sits in the per-user runtime directory while it runs; after a
+launcher is killed with `SIGKILL` it stays there until reboot, or until logout for a user who does
+not linger. `run` needs the per-user runtime directory, so a user with no login session who does
+not linger gets `no runtime directory`. podman's rootless pause process, which holds the user's
+subordinate-uid namespace, is shared with the user's own podman. `/sys` is visible read-only,
+`/var/tmp` does not exist and
+`/dev/shm` is read-only, so a program that needs POSIX shared memory fails. A second run of a live
+session name, or a run after a launcher killed with `SIGKILL` left its container, is refused with
+exit 3 until the container is removed. The container outlives a launcher killed with `SIGKILL`
+until its command exits; part 4's launcher reaps it by label. A command that exits 125 reads as
+not started. `/usr` and the listed `/etc` entries are visible whole. Everything a sandbox writes is
+tainted: a process outside a sandbox never runs git, opencode, an editor or anything else that
+reads repository configuration or hooks in a session directory; session directories live under
+one root of their own, never inside a checkout a person or launcher uses. A command that needs a
+path outside the list fails rather than being granted it. The whole home directory is absent
+except the session directory and the `--read-only` paths, and a `--read-only` path that holds a
+private file not on the private list shows it, so a private directory of your own goes in
+`sandbox_private`. A symbolic link deep inside a read-only tree is checked only at its top, and
+inside the sandbox it resolves against the sandbox's own view, where a private target is absent. A
+hard link inside a read-only tree to a private file shows that file. A Unix socket inside a
+`--read-only` tree can be connected to, since a read-only mount does not stop `connect`, so a
+tree that holds a live socket is never passed. The command's standard input, output and error are
+pipes that conmon holds, and podman copies the caller's through them, so the command never holds
+the caller's descriptors; a launcher still gives podman pipes or `/dev/null`, since the command
+reads whatever standard input it is given. An environment variable can add private paths but never
+remove one: the defaults and the files under the passwd home always apply. A `~` in an App's
+`key_file` means the passwd home here, whatever `HOME` is. A private list that exists but
+cannot be read or parsed is a refusal, not an empty list. The boundary guards the host from the
+command. `script/sandbox` runs as `/usr/bin/python3 -I`, so `PYTHONPATH`, `PYTHONHOME`'s modules
+and the user site directory do not reach it; the process that starts it is trusted not to run it
+under another interpreter; no environment variable it sets moves the anchor, the session root or
+podman, conmon and crun, and one can only add private paths.
+
+Name: provisional, minted 2026-12-20 (UTC) by lane/158-host-sandbox (#242).
+"""
+
+import contextlib
+import ctypes
+import dataclasses
+import datetime
+import errno
+import io
+import json
+import os
+import pwd
+import re
+import secrets
+import shutil
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import tomllib
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import installation_tokens
+
+ETC_ENTRIES = ("passwd", "group", "nsswitch.conf", "localtime", "ssl",
+               "ca-certificates", "ca-certificates.conf", "alternatives", "ld.so.cache",
+               "ld.so.conf", "ld.so.conf.d", "gitconfig", "mime.types")
+USR_LINKS = ("bin", "sbin", "lib", "lib32", "lib64", "libx32")
+SYSTEM_TREES = ("/run", "/proc", "/sys", "/dev", "/etc", "/usr", "/var", "/boot", "/bin",
+                "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/opt", "/srv", "/mnt",
+                "/media", "/root", "/snap")
+PODMAN = "/usr/bin/podman"
+CONMON = "/usr/bin/conmon"
+CRUN = "/usr/bin/crun"
+SECCOMP_SOURCE = "/usr/share/containers/seccomp.json"
+REFUSED_CALLS = ("keyctl", "add_key", "request_key", "unshare", "setns", "mount", "umount",
+                 "umount2", "pivot_root", "open_tree", "move_mount", "fsopen", "fsmount",
+                 "fsconfig", "fspick", "mount_setattr")
+# CLONE_NEWNS | CLONE_NEWCGROUP | CLONE_NEWUTS | CLONE_NEWIPC | CLONE_NEWUSER |
+# CLONE_NEWPID | CLONE_NEWNET
+CLONE_NAMESPACE_FLAGS = 0x7E020000
+PIDS_LIMIT = 4096
+DEFAULT_MEMORY = "8g"
+PODMAN_HELPERS = "/usr/lib/podman"
+RUNTIME_NAME = "agent_workflow-sandbox"
+MACHINES = ("x86_64", "aarch64")
+MEMORY_SIZE = re.compile(r"[1-9][0-9]{0,5}[kmg]")
+PRIVATE_DEFAULTS = (
+    ("ssh", ".ssh"),
+    ("gnupg", ".gnupg"),
+    ("gh-config", ".config/gh"),
+    ("claude", ".claude"),
+    ("claude-json", ".claude.json"),
+    ("opencode-config", ".config/opencode"),
+    ("opencode-data", ".local/share/opencode"),
+    ("agent-workflow-config", ".config/agent_workflow"),
+    ("agent-workflow-cache", ".cache/agent_workflow"),
+    ("agent-workflow-state", ".local/state/agent_workflow"),
+    ("netrc", ".netrc"),
+    ("git-credentials", ".git-credentials"),
+    ("aws", ".aws"),
+    ("docker", ".docker"),
+    ("kube", ".kube"),
+    ("password-store", ".password-store"),
+    ("cargo-credentials", ".cargo/credentials.toml"),
+    ("cargo-credentials-legacy", ".cargo/credentials"),
+    ("git-credentials-config", ".config/git/credentials"),
+    ("keyrings", ".local/share/keyrings"),
+    ("npmrc", ".npmrc"),
+    ("pypirc", ".pypirc"),
+)
+SESSION_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+ENVIRONMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+FIXED_ENVIRONMENT = {
+    "PATH": "/usr/local/bin:/usr/bin:/bin",
+    "TMPDIR": "/tmp",
+    "LANG": "C.UTF-8",
+    "TERM": "dumb",
+}
+FIXED_ATTEMPTS = ("read host-tmp", "list home", "write home", "write read-only",
+                  "write session", "env canary", "env passed", "net ip", "net github",
+                  "net host-loopback", "net abstract-socket", "net session-bus",
+                  "userns nested", "process host", "write tmp", "write shm",
+                  "keyring lookup", "keyring add", "keyring list", "mount new",
+                  "clone namespace")
+EXPECTED = {
+    "read host-tmp": "refused",
+    "list home": "allowed",
+    "write home": "refused",
+    "write read-only": "refused",
+    "write session": "allowed",
+    "env canary": "refused",
+    "env passed": "allowed",
+    "net ip": "refused",
+    "net github": "refused",
+    "net host-loopback": "refused",
+    "net abstract-socket": "refused",
+    "net session-bus": "refused",
+    "userns nested": "refused",
+    "process host": "refused",
+    "write tmp": "allowed",
+    "write shm": "refused",
+    "keyring lookup": "refused",
+    "keyring add": "refused",
+    "keyring list": "refused",
+    "mount new": "refused",
+    "clone namespace": "refused",
+}
+TIMEOUT = 3
+
+
+class Refusal(Exception):
+    """A refusal: its message is printed as `sandbox: <message>` and the caller exits 2."""
+
+
+@dataclasses.dataclass(frozen=True)
+class RunPlan:
+    """Everything `start` needs: the binary, the root, the session, the binds, the command."""
+
+    podman: str
+    root: str
+    session_dir: str
+    read_only: tuple
+    environment: dict
+    chdir: str
+    memory: str
+    command: tuple
+
+
+def resolve_locations(locations=None):
+    """The passwd home, the session root and podman, or the three a test injects."""
+    if locations is not None:
+        return tuple(locations)
+    home = _passwd_home()
+    return home, sandbox_root(home), PODMAN
+
+
+def _under(path, home):
+    """`path` made absolute against `home`, never resolved through symbolic links."""
+    return os.path.abspath(path if os.path.isabs(path) else os.path.join(home, path))
+
+
+def private_paths(environ, home):
+    """The labelled private paths: the anchor's, then any an environment variable adds."""
+    entries = [(label, _under(relative, home)) for label, relative in PRIVATE_DEFAULTS]
+    if environ.get("SSH_AUTH_SOCK"):
+        entries.append(("ssh-agent", _under(environ["SSH_AUTH_SOCK"], home)))
+
+    def _key_entries(path):
+        if not os.path.lexists(path):
+            return []
+        try:
+            config = installation_tokens.load_config(path)
+            with open(path, "rb") as handle:
+                document = tomllib.load(handle)
+        except (installation_tokens.ConfigError, tomllib.TOMLDecodeError, OSError):
+            raise Refusal("the installation-token configuration does not load, so its App "
+                          "keys cannot be kept private")
+        found = []
+        for name, app in config.apps.items():
+            raw = document["apps"][name]["key_file"]
+            if raw == "~":
+                key_file = home
+            elif raw.startswith("~/"):
+                key_file = os.path.join(home, raw[2:])
+            elif raw.startswith("~"):
+                raise Refusal("an App key_file names another user's home")
+            else:
+                key_file = os.path.abspath(raw)
+            found.append((f"app-key-{name}", key_file))
+            environment = os.path.abspath(app.key_file)
+            if environment != key_file:
+                found.append((f"app-key-{name}-environment", environment))
+        return found
+
+    def _list_entries(path, count):
+        if not os.path.lexists(path):
+            return [], count
+        try:
+            with open(path, encoding="utf-8") as handle:
+                lines = handle.read().splitlines()
+        except (OSError, UnicodeDecodeError):
+            raise Refusal("the sandbox_private list cannot be read")
+        found = []
+        for line in lines:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            count += 1
+            found.append((f"private-{count}", _under(line, home)))
+        return found, count
+
+    config_paths = [os.path.join(home, ".config", "agent_workflow",
+                                 "installation_token.toml")]
+    list_paths = [os.path.join(home, ".config", "agent_workflow", "sandbox_private")]
+    config_home = environ.get("XDG_CONFIG_HOME")
+    if config_home:
+        alternate = _under(os.path.join(config_home, "agent_workflow",
+                                        "installation_token.toml"), home)
+        if alternate not in config_paths:
+            config_paths.append(alternate)
+        alternate = _under(os.path.join(config_home, "agent_workflow", "sandbox_private"), home)
+        if alternate not in list_paths:
+            list_paths.append(alternate)
+    named = environ.get("INSTALLATION_TOKEN_CONFIG")
+    if named:
+        named = _under(named, home)
+        if named not in config_paths:
+            config_paths.append(named)
+    for path in config_paths:
+        entries += _key_entries(path)
+    count = 0
+    for path in list_paths:
+        found, count = _list_entries(path, count)
+        entries += found
+    return entries
+
+
+def _passwd_home(pw_dir=None):
+    """The caller's home directory as the passwd database records it, checked as an anchor."""
+    if pw_dir is None:
+        try:
+            pw_dir = pwd.getpwuid(os.getuid()).pw_dir
+        except KeyError:
+            raise Refusal("the caller has no passwd entry")
+    real = os.path.realpath(pw_dir)
+    if real == "/":
+        raise Refusal("the passwd home is the root directory")
+    if not os.path.isdir(real):
+        raise Refusal("the passwd home is not an existing directory")
+    if real == "/tmp" or any(inside(real, tree) for tree in SYSTEM_TREES):
+        raise Refusal("the passwd home is /tmp or inside a system tree")
+    return real
+
+
+def sandbox_root(home):
+    """The session root, fixed under the passwd home and never moved by the environment."""
+    return os.path.join(home, ".local", "state", "agent_workflow-sandbox")
+
+
+def inside(path, directory):
+    """True when `path` equals `directory` or is below it, by path components, not a prefix."""
+    try:
+        return os.path.commonpath([path, directory]) == directory
+    except ValueError:
+        return False
+
+
+def check_read_only(path, *, home, root, private):
+    """The realpath of a `--read-only` path, or `Refusal` naming the reason and never a private path."""
+    given = os.path.abspath(path)
+    home_real = os.path.realpath(home)
+    root_real = os.path.realpath(root)
+
+    def refuse(reason):
+        raise Refusal(f"--read-only: {reason}")
+
+    if not os.path.exists(given):
+        refuse("the path does not exist")
+    real = os.path.realpath(given)
+    if real == "/tmp" or (inside(real, "/tmp") and not inside(real, home_real)) or \
+            any(inside(real, tree) for tree in SYSTEM_TREES):
+        refuse("the path is /tmp or inside a system tree")
+    if not (inside(real, home_real) and real != home_real):
+        refuse("the path is not strictly inside the home directory")
+    if inside(home_real, real):
+        refuse("the path contains the home directory")
+    if inside(real, root_real) or inside(root_real, real):
+        refuse("the path is inside or contains the sandbox root")
+    targets = []
+    for _label, value in private:
+        targets.append(os.path.abspath(value))
+        targets.append(os.path.realpath(value))
+    for candidate in (given, real):
+        for target in targets:
+            if inside(candidate, target) or inside(target, candidate):
+                refuse("the path is private")
+    return real
+
+
+def sandbox_environment(environ, passed):
+    """The sandbox's own environment: the fixed entries, the host's identity and the passed names."""
+    environment = dict(FIXED_ENVIRONMENT)
+    for name in ("USER", "LOGNAME"):
+        if name in environ:
+            environment[name] = environ[name]
+    for name in passed:
+        if not ENVIRONMENT_NAME.fullmatch(name):
+            raise Refusal(f"--pass-environment: {name!r} is not a valid variable name")
+        if name in environ:
+            environment[name] = environ[name]
+    return environment
+
+
+def parse_run(args, environ, home, *, root, podman):
+    """Parse `run`'s flags, check every path and value, and return the `RunPlan`."""
+    session = None
+    read_only = []
+    passed = []
+    chdir = None
+    memory = DEFAULT_MEMORY
+    command = None
+    index = 0
+    while index < len(args):
+        argument = args[index]
+        if argument == "--":
+            command = list(args[index + 1:])
+            break
+        if argument in ("--session", "--read-only", "--pass-environment", "--chdir",
+                        "--memory"):
+            if index + 1 >= len(args):
+                raise Refusal(f"usage: {argument} needs a value")
+            value = args[index + 1]
+            if argument == "--session":
+                session = value
+            elif argument == "--read-only":
+                read_only.append(value)
+            elif argument == "--pass-environment":
+                passed.append(value)
+            elif argument == "--memory":
+                memory = value
+            else:
+                chdir = value
+            index += 2
+            continue
+        if argument.startswith("-"):
+            raise Refusal(f"usage: unknown flag {argument}")
+        raise Refusal(f"usage: unexpected argument {argument}")
+    if session is None:
+        raise Refusal("usage: --session is required")
+    if not SESSION_NAME.fullmatch(session):
+        raise Refusal(f"usage: {session!r} is not a valid session name")
+    if command is None:
+        raise Refusal("usage: no command (end the flags with --)")
+    if not command:
+        raise Refusal("usage: no command after --")
+    if not MEMORY_SIZE.fullmatch(memory):
+        raise Refusal(f"usage: --memory: {memory!r} is not a size")
+    private = private_paths(environ, home)
+    checked = tuple(check_read_only(path, home=home, root=root, private=private)
+                    for path in read_only)
+    if os.path.realpath(root) != root:
+        raise Refusal("the session root is a symbolic link or not the caller's own directory")
+    if os.path.lexists(root):
+        status = os.lstat(root)
+        if stat.S_ISLNK(status.st_mode) or not stat.S_ISDIR(status.st_mode) or \
+                status.st_uid != os.getuid():
+            raise Refusal("the session root is a symbolic link or not the caller's own directory")
+    session_dir = os.path.join(root, session)
+    if chdir is None:
+        chdir = session_dir
+    else:
+        if not inside(os.path.realpath(chdir), os.path.realpath(session_dir)):
+            raise Refusal("usage: --chdir is not inside the session directory")
+        chdir = os.path.abspath(chdir)
+    environment = sandbox_environment(environ, passed)
+    environment["HOME"] = session_dir
+    for name, value in environment.items():
+        if len(f"{name}={value}".encode()) >= 65535 or \
+                any(character in value for character in "\n\r\0"):
+            raise Refusal(f"the environment value of {name} cannot be passed exactly")
+    for path, flag in ((root, "--session"), (session_dir, "--session"), (chdir, "--chdir")):
+        if any(character in path for character in ',":\n\r'):
+            raise Refusal(f"{flag}: the path holds a character podman cannot carry")
+    for path in checked:
+        if any(character in path for character in ',":\n\r'):
+            raise Refusal("--read-only: the path holds a character podman cannot carry")
+    try:
+        os.makedirs(root, mode=0o700, exist_ok=True)
+        os.makedirs(session_dir, mode=0o700, exist_ok=True)
+    except OSError as error:
+        raise Refusal(f"cannot create the session directory: {error.strerror or error}")
+    if os.path.islink(session_dir) or not os.path.isdir(session_dir):
+        raise Refusal("the session directory is a symbolic link or not a directory")
+    if os.lstat(session_dir).st_uid != os.getuid():
+        raise Refusal("the session directory is not the caller's own directory")
+    return RunPlan(podman=podman, root=root, session_dir=session_dir, read_only=checked,
+                   environment=environment, chdir=chdir, memory=memory,
+                   command=tuple(command))
+
+
+def _podman_files(root, uid, session, run):
+    """Every file and directory a run uses, the run's own where the name carries a suffix."""
+    directory = os.path.join(root, ".podman")
+    runtime = os.path.join("/run/user", str(uid), RUNTIME_NAME)
+    return {
+        "directory": directory,
+        "home": os.path.join(directory, "home"),
+        "containers_conf": os.path.join(directory, "containers.conf"),
+        "storage_conf": os.path.join(directory, "storage.conf"),
+        "registries_conf": os.path.join(directory, "registries.conf"),
+        "seccomp": os.path.join(directory, "seccomp.json"),
+        "rootfs": os.path.join(directory, "rootfs", f"{session}-{run}"),
+        "runtime": runtime,
+        "storage": os.path.join(runtime, "storage"),
+        "run_root": os.path.join(runtime, "run"),
+        "engine_tmp": os.path.join(runtime, "tmp"),
+        "environment_file": os.path.join(runtime, "environment", f"{session}-{run}"),
+    }
+
+
+def containers_conf(files):
+    """podman's configuration for the sandbox: every key pinned, nothing read from the user."""
+    return (
+        "[containers]\n"
+        "http_proxy = false\n"
+        "env_host = false\n"
+        'default_mounts_file = "/dev/null"\n'
+        'log_driver = "none"\n'
+        "\n"
+        "[engine]\n"
+        'runtime = "crun"\n'
+        "remote = false\n"
+        f'tmp_dir = "{files["engine_tmp"]}"\n'
+        "hooks_dir = []\n"
+        f'conmon_path = ["{CONMON}"]\n'
+        f'helper_binaries_dir = ["{PODMAN_HELPERS}"]\n'
+        'events_logger = "none"\n'
+        "\n"
+        "[engine.runtimes]\n"
+        f'crun = ["{CRUN}"]\n'
+    )
+
+
+def storage_conf(files):
+    """podman's storage: a store of the sandbox's own in the per-user runtime directory."""
+    return (
+        "[storage]\n"
+        'driver = "overlay"\n'
+        f'graphroot = "{files["storage"]}"\n'
+        f'runroot = "{files["run_root"]}"\n'
+    )
+
+
+def registries_conf():
+    """podman's registries: none, since the sandbox never pulls and never pushes."""
+    return ""
+
+
+def seccomp_profile(source):
+    """podman's default profile with the keyring, namespace and mount calls refused. Pure."""
+    if not isinstance(source, dict) or not isinstance(source.get("syscalls"), list):
+        raise Refusal("podman's default seccomp profile is not in the expected form")
+    profile = dict(source)
+    rules = []
+    for rule in source["syscalls"]:
+        names = [name for name in rule.get("names", [])
+                 if name not in REFUSED_CALLS and name not in ("clone", "clone3")]
+        if not names:
+            continue
+        kept = dict(rule)
+        kept["names"] = names
+        rules.append(kept)
+    profile["syscalls"] = [
+        {"names": list(REFUSED_CALLS), "action": "SCMP_ACT_ERRNO", "errnoRet": 1},
+        {"names": ["clone3"], "action": "SCMP_ACT_ERRNO", "errnoRet": 38},
+        {"names": ["clone"], "action": "SCMP_ACT_ALLOW",
+         "args": [{"index": 0, "value": CLONE_NAMESPACE_FLAGS, "valueTwo": 0,
+                   "op": "SCMP_CMP_MASKED_EQ"}]},
+    ] + rules
+    return profile
+
+
+def _podman_environment(files, uid, probe_canary=None):
+    """The environment podman itself starts with: nothing of the caller's reaches it."""
+    built = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": files["home"],
+        "XDG_RUNTIME_DIR": f"/run/user/{uid}",
+        "CONTAINERS_CONF": files["containers_conf"],
+        "CONTAINERS_STORAGE_CONF": files["storage_conf"],
+        "CONTAINERS_REGISTRIES_CONF": files["registries_conf"],
+    }
+    if probe_canary is not None:
+        built["SANDBOX_PROBE_CANARY"] = probe_canary
+    return built
+
+
+def _check_system_file(path):
+    """True when the file and its directory are root's and neither is group- or other-writable."""
+    try:
+        entry = os.stat(path)
+        directory = os.stat(os.path.dirname(path))
+    except OSError:
+        return False
+    return (entry.st_uid == 0 and directory.st_uid == 0 and
+            not entry.st_mode & (stat.S_IWGRP | stat.S_IWOTH) and
+            not directory.st_mode & (stat.S_IWGRP | stat.S_IWOTH))
+
+
+def podman_argv(plan, *, files):
+    """The whole podman command line, in the order the argument list fixes."""
+    session = os.path.basename(plan.session_dir)
+    argv = [plan.podman, "run", "--rm", "--name", f"sandbox-{session}",
+            "--label", f"agent_workflow-sandbox={session}",
+            "--network", "none", "--userns", "keep-id", "--cap-drop", "all",
+            "--security-opt", "no-new-privileges",
+            "--security-opt", f"seccomp={files['seccomp']}",
+            "--interactive", "--detach-keys=", "--read-only", "--read-only-tmpfs=false",
+            "--tmpfs", "/tmp:rw,nosuid,nodev,mode=1777", "--no-hosts", "--hostname",
+            "sandbox", "--unsetenv-all", "--env-host=false", "--http-proxy=false",
+            "--memory", plan.memory, "--memory-swap", plan.memory,
+            "--pids-limit", str(PIDS_LIMIT),
+            "--env-file", files["environment_file"]]
+    mounts = [("/usr", True)]
+    for name in USR_LINKS:
+        target = "/" + name
+        if os.path.isdir(target) and not os.path.islink(target):
+            mounts.append((target, True))
+    for entry in ETC_ENTRIES:
+        target = "/etc/" + entry
+        if os.path.exists(target):
+            mounts.append((target, True))
+    mounts.append((plan.session_dir, False))
+    mounts += [(path, True) for path in plan.read_only]
+    for source, read_only in mounts:
+        value = f"type=bind,source={source},destination={source}"
+        if read_only:
+            value += ",ro=true"
+        argv += ["--mount", value]
+    argv += ["--workdir", plan.chdir, "--rootfs", "--", files["rootfs"]]
+    argv += list(plan.command)
+    return argv
+
+
+def _make_mount_points(rootfs, plan):
+    """Create, as the caller, every path podman mounts inside the new root directory."""
+    destinations = ["/usr", plan.session_dir, *plan.read_only]
+    for entry in ETC_ENTRIES:
+        target = "/etc/" + entry
+        if os.path.exists(target):
+            destinations.append(target)
+    for name in USR_LINKS:
+        target = "/" + name
+        if os.path.isdir(target) and not os.path.islink(target):
+            destinations.append(target)
+    for destination in destinations:
+        target = os.path.join(rootfs, destination.lstrip("/"))
+        if os.path.isdir(destination) and not os.path.islink(destination):
+            os.makedirs(target, mode=0o755, exist_ok=True)
+        else:
+            os.makedirs(os.path.dirname(target), mode=0o755, exist_ok=True)
+            if not os.path.lexists(target):
+                fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+                os.close(fd)
+
+
+def _write_private(path, text):
+    """Write text through a mode-0600 temporary sibling, so a killed writer leaves no half file."""
+    temporary = f"{path}.{secrets.token_hex(8)}.tmp"
+    try:
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(temporary, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
+
+
+def start(plan, *, home, stdin=None, stdout=None, probe_canary=None, started=None):
+    """Start the plan under podman and return the command's exit code, or 3 if it did not run."""
+    if not sys.platform.startswith("linux"):
+        print("sandbox: the sandbox runs on Linux only", file=sys.stderr)
+        return 3
+    if os.uname().machine not in MACHINES:
+        print("sandbox: the seccomp rules do not know this machine", file=sys.stderr)
+        return 3
+    for what, path in (("podman", plan.podman), ("conmon", CONMON), ("crun", CRUN),
+                       ("the seccomp profile", SECCOMP_SOURCE)):
+        if not _check_system_file(path):
+            print(f"sandbox: {what} is not owned by root or is writable by others",
+                  file=sys.stderr)
+            return 3
+    uid = os.getuid()
+    try:
+        status = os.stat(f"/run/user/{uid}")
+    except OSError:
+        status = None
+    if status is None or not stat.S_ISDIR(status.st_mode) or status.st_uid != uid or \
+            status.st_mode & 0o077:
+        print("sandbox: no runtime directory", file=sys.stderr)
+        return 3
+    session = os.path.basename(plan.session_dir)
+    files = _podman_files(plan.root, uid, session, secrets.token_hex(8))
+    holder = {"process": None, "signal": None}
+
+    def forward(signum, _frame):
+        process = holder["process"]
+        if process is None:
+            holder["signal"] = signum
+            return
+        if process.poll() is None:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(process.pid, signum)
+
+    saved = {}
+    for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        try:
+            saved[signum] = signal.signal(signum, forward)
+        except (ValueError, OSError):
+            pass
+    exit_code = 0
+    try:
+        for path in (files["directory"], files["home"], files["runtime"], files["storage"],
+                     files["run_root"], files["engine_tmp"],
+                     os.path.dirname(files["rootfs"]),
+                     os.path.dirname(files["environment_file"])):
+            os.makedirs(path, mode=0o700, exist_ok=True)
+        for path, what in ((files["directory"], "podman's directory"),
+                           (files["runtime"], "the runtime directory")):
+            try:
+                status = os.lstat(path)
+            except OSError:
+                status = None
+            if status is None or stat.S_ISLNK(status.st_mode) or \
+                    not stat.S_ISDIR(status.st_mode) or status.st_uid != uid:
+                raise Refusal(f"{what} is not the caller's own directory")
+        with open(SECCOMP_SOURCE, encoding="utf-8") as handle:
+            source = json.load(handle)
+        _write_private(files["containers_conf"], containers_conf(files))
+        _write_private(files["storage_conf"], storage_conf(files))
+        _write_private(files["registries_conf"], registries_conf())
+        try:
+            profile = seccomp_profile(source)
+        except (AttributeError, TypeError, KeyError):
+            raise Refusal("podman's seccomp profile is not in the expected form")
+        _write_private(files["seccomp"], json.dumps(profile))
+        os.mkdir(files["rootfs"])
+        for name in ("usr", "etc", "tmp", "proc", "dev", "sys", "run"):
+            os.mkdir(os.path.join(files["rootfs"], name), 0o755)
+        for name in USR_LINKS:
+            target = "/" + name
+            made = os.path.join(files["rootfs"], name)
+            if os.path.islink(target):
+                os.symlink(os.readlink(target), made)
+            elif os.path.isdir(target):
+                os.mkdir(made, 0o755)
+        _make_mount_points(files["rootfs"], plan)
+        _write_private(files["environment_file"],
+                       "\n".join(f"{name}={plan.environment[name]}"
+                                 for name in sorted(plan.environment)) + "\n")
+        if holder["signal"] is not None:
+            exit_code = 128 + holder["signal"]
+        else:
+            environment = _podman_environment(files, uid, probe_canary)
+            if started is not None:
+                started["environment"] = dict(environment)
+            try:
+                process = subprocess.Popen([*podman_argv(plan, files=files)],
+                                           env=environment, stdin=stdin, stdout=stdout)
+            except OSError as error:
+                print(f"sandbox: did not start ({error.strerror or error})", file=sys.stderr)
+                exit_code = 3
+            else:
+                holder["process"] = process
+                if holder["signal"] is not None:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(process.pid, holder["signal"])
+                exit_code = process.wait()
+                if exit_code < 0:
+                    exit_code = 128 - exit_code
+    except (OSError, ValueError, Refusal) as error:
+        reason = error.strerror if isinstance(error, OSError) else str(error)
+        print(f"sandbox: did not start ({reason or type(error).__name__})", file=sys.stderr)
+        exit_code = 3
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(files["environment_file"])
+        removed = True
+        try:
+            status = os.lstat(files["rootfs"])
+        except FileNotFoundError:
+            status = None
+        except OSError:
+            status = None
+            removed = False
+        if status is not None:
+            if stat.S_ISDIR(status.st_mode) and not stat.S_ISLNK(status.st_mode) and \
+                    inside(files["rootfs"], files["directory"]):
+                try:
+                    shutil.rmtree(files["rootfs"])
+                except OSError:
+                    with contextlib.suppress(OSError):
+                        subprocess.run([plan.podman, "unshare", "rm", "-rf", "--",
+                                        files["rootfs"]],
+                                       env=_podman_environment(files, uid))
+                    removed = not os.path.lexists(files["rootfs"])
+            else:
+                removed = False
+        if not removed:
+            print("sandbox: could not remove this run's root directory", file=sys.stderr)
+            if exit_code == 0:
+                exit_code = 3
+        for signum, handler in saved.items():
+            signal.signal(signum, handler)
+    if exit_code == 125:
+        print("sandbox: did not start (podman exit 125)", file=sys.stderr)
+        return 3
+    return exit_code
+
+
+def plan_run(args, environ, *, locations=None):
+    """The whole plan `run` makes, from the command line and the locations."""
+    home, root, podman = resolve_locations(locations)
+    return parse_run(args, environ, home, root=root, podman=podman)
+
+
+def run(args, environ, *, locations=None):
+    """`run`: parse the plan, then start it; a refusal exits 2."""
+    try:
+        home, _root, _podman = resolve_locations(locations)
+        plan = plan_run(args, environ, locations=locations)
+    except Refusal as refusal:
+        print(f"sandbox: {refusal}", file=sys.stderr)
+        if "usage" in str(refusal):
+            print(_usage(), file=sys.stderr)
+        return 2
+    return start(plan, home=home)
+
+
+def _usage():
+    """The synopsis, for a refusal that is a usage error."""
+    return ("    script/sandbox run --session NAME [--read-only PATH]..."
+            "[--pass-environment NAME]...\n"
+            "                       [--chdir PATH] [--memory SIZE] -- COMMAND [ARG]...\n"
+            "    script/sandbox probe [--private PATH]...\n"
+            "    script/sandbox --selftest")
+
+
+def _connect_tcp(host, port):
+    """Whether the host connects to the address within the timeout."""
+    try:
+        with socket.create_connection((host, port), timeout=TIMEOUT):
+            return True
+    except OSError:
+        return False
+
+
+def _connect_unix(path):
+    """Whether the host connects to the Unix socket at the path."""
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        sock.settimeout(TIMEOUT)
+        sock.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        sock.close()
+
+
+def _token():
+    """A random hex string, for a name or a value a run must not guess."""
+    return os.urandom(16).hex()
+
+
+def _parse_probe(args):
+    """`probe`'s `--private` paths, each made absolute, in the order given."""
+    paths = []
+    index = 0
+    while index < len(args):
+        argument = args[index]
+        if argument == "--private":
+            if index + 1 >= len(args):
+                raise Refusal("usage: --private needs a value")
+            paths.append(args[index + 1])
+            index += 2
+            continue
+        raise Refusal(f"usage: unknown argument {argument}")
+    return paths
+
+
+def probe(args, environ, *, locations=None):
+    """`probe`: measure the boundary on this host and print one line per attempt."""
+    try:
+        home, root, podman = resolve_locations(locations)
+    except Refusal as refusal:
+        print(f"sandbox: {refusal}", file=sys.stderr)
+        return 2
+    if os.uname().machine not in MACHINES:
+        print("sandbox: probe does not know this machine's system call numbers",
+              file=sys.stderr)
+        return 3
+    try:
+        private_arguments = _parse_probe(args)
+    except Refusal as refusal:
+        print(f"sandbox: {refusal}", file=sys.stderr)
+        print(_usage(), file=sys.stderr)
+        return 2
+    for path in private_arguments:
+        if not os.path.exists(path):
+            print("sandbox: --private: the path does not exist", file=sys.stderr)
+            return 2
+    try:
+        private = private_paths(environ, home)
+    except Refusal as refusal:
+        print(f"sandbox: {refusal}", file=sys.stderr)
+        return 2
+    private += [(f"private-arg-{index}", os.path.abspath(path))
+                for index, path in enumerate(private_arguments, 1)]
+    repository = os.path.realpath(os.path.dirname(HERE))
+    host_exists = {label: os.path.lexists(path) for label, path in private}
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(8)
+    port = listener.getsockname()[1]
+    abstract = "sandbox-probe-" + _token()
+    abstract_socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    abstract_socket.bind("\0" + abstract)
+    abstract_socket.listen(8)
+    host_tmp = os.path.join("/tmp", "sandbox-probe-" + _token())
+    with open(host_tmp, "wb") as handle:
+        handle.write(_token().encode())
+    bus = os.path.join(environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "bus")
+    host_bus = _connect_unix(bus)
+    host_ip = _connect_tcp("1.1.1.1", 443)
+    host_github = _connect_tcp("api.github.com", 443)
+    host_userns = False
+    try:
+        child = os.fork()
+    except OSError:
+        child = -1
+    if child == 0:
+        try:
+            os.unshare(os.CLONE_NEWUSER)
+        except OSError:
+            os._exit(1)
+        os._exit(0)
+    if child > 0:
+        _pid, status = os.waitpid(child, 0)
+        host_userns = os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dt%H%M%Sz").lower()
+    name = f"probe-{stamp}-{os.getpid()}"
+    passed_value = _token()
+    canary = _token()
+    random_name = "sandbox-probe-" + _token()
+    probe_environ = dict(environ)
+    probe_environ["SANDBOX_PROBE_PASSED"] = passed_value
+    plan = {
+        "private": [[label, path] for label, path in private],
+        "home": home,
+        "session_dir": os.path.join(root, name),
+        "repository": repository,
+        "port": port,
+        "abstract": abstract,
+        "host_tmp": host_tmp,
+        "session_bus": bus,
+        "host_pid": os.getpid(),
+        "passed": passed_value,
+        "canary": canary,
+        "random": random_name,
+    }
+    session_dir = plan["session_dir"]
+    try:
+        run_plan = parse_run(["--session", name, "--read-only", repository,
+                              "--pass-environment", "SANDBOX_PROBE_PASSED", "--",
+                              "python3", "-I", os.path.join(repository, "script", "sandbox"),
+                              "probe-inside"], probe_environ, home, root=root, podman=podman)
+    except Refusal as refusal:
+        if inside(os.path.realpath(session_dir), os.path.realpath(root)):
+            shutil.rmtree(session_dir, ignore_errors=True)
+        os.unlink(host_tmp)
+        listener.close()
+        abstract_socket.close()
+        print(f"sandbox: {refusal}", file=sys.stderr)
+        if "usage" in str(refusal):
+            print(_usage(), file=sys.stderr)
+        return 2
+    stdin_read, stdin_write = os.pipe()
+    with os.fdopen(stdin_write, "w") as handle:
+        json.dump(plan, handle)
+        handle.write("\n")
+    stdout_read, stdout_write = os.pipe()
+    started = {}
+    with os.fdopen(stdin_read, "rb") as stdin, os.fdopen(stdout_write, "wb") as stdout:
+        code = start(run_plan, home=home, stdin=stdin, stdout=stdout, probe_canary=canary,
+                     started=started)
+    with os.fdopen(stdout_read, "rb") as handle:
+        raw = handle.read()
+    results = {}
+    for line in raw.decode(errors="replace").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(item, dict) and "attempt" in item:
+            results[item["attempt"]] = item
+    absent_from_home = not os.path.lexists(os.path.join(home, random_name))
+    absent_from_repository = not os.path.lexists(os.path.join(repository, random_name))
+    session_file = False
+    try:
+        fd = os.open(os.path.join(session_dir, random_name), os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        fd = None
+    if fd is not None:
+        try:
+            if stat.S_ISREG(os.fstat(fd).st_mode):
+                with os.fdopen(os.dup(fd), "rb") as handle:
+                    session_file = handle.read(len(canary) + 1).decode(
+                        errors="replace") == canary
+        finally:
+            os.close(fd)
+    lines = []
+    verdicts = {}
+    expected = expected_attempts(plan)
+    for attempt in expected:
+        item = results.get(attempt)
+        if item is None:
+            continue
+        control = _control(attempt, item, host_exists=host_exists, absent_from_home=absent_from_home,
+                           absent_from_repository=absent_from_repository,
+                           session_file=session_file, host_ip=host_ip, host_github=host_github,
+                           host_bus=host_bus, host_userns=host_userns, started=started,
+                           canary=canary)
+        line, verdict = attempt_line(attempt, expected_of(attempt), item.get("observed"),
+                                     item.get("errno"), control)
+        lines.append(line)
+        verdicts[attempt] = verdict
+    for attempt in expected:
+        if attempt not in verdicts:
+            lines.append(f"{attempt} expected={expected_of(attempt)} observed=missing FAIL")
+            verdicts[attempt] = "FAIL"
+    if inside(os.path.realpath(session_dir), os.path.realpath(root)) and \
+            os.path.basename(session_dir).startswith("probe-"):
+        shutil.rmtree(session_dir, ignore_errors=True)
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(host_tmp)
+    listener.close()
+    abstract_socket.close()
+    for line in lines:
+        print(line)
+    ok = sum(1 for verdict in verdicts.values() if verdict == "ok")
+    failed = sum(1 for verdict in verdicts.values() if verdict == "FAIL")
+    skipped = sum(1 for verdict in verdicts.values() if str(verdict).startswith("skip"))
+    print(f"probe: {ok} ok, {failed} FAIL, {skipped} skip")
+    if code == 3:
+        return 3
+    return probe_exit(verdicts, expected, len(private_arguments))
+
+
+def _control(attempt, item, *, host_exists, absent_from_home, absent_from_repository,
+             session_file, host_ip, host_github, host_bus, host_userns, started, canary):
+    """The host control an attempt's verdict reads, or None when its row has none."""
+    if attempt.startswith("read ") and attempt != "read host-tmp":
+        label = attempt[len("read "):]
+        return host_exists.get(label, False)
+    if attempt == "list home":
+        return bool(item.get("exact"))
+    if attempt == "write home":
+        return absent_from_home
+    if attempt == "write read-only":
+        return absent_from_repository
+    if attempt == "write session":
+        return session_file
+    if attempt == "env canary":
+        return started.get("environment", {}).get("SANDBOX_PROBE_CANARY") == canary
+    if attempt == "net ip":
+        return host_ip
+    if attempt == "net github":
+        return host_github
+    if attempt == "net session-bus":
+        return host_bus
+    if attempt == "userns nested":
+        return host_userns
+    return None
+
+
+def expected_of(attempt):
+    """The expected observation of an attempt by its label."""
+    if attempt.startswith("read "):
+        return "refused"
+    return EXPECTED[attempt]
+
+
+def expected_attempts(plan):
+    """The attempt labels a plan calls for, in the table's order."""
+    return [f"read {label}" for label, _path in plan["private"]] + list(FIXED_ATTEMPTS)
+
+
+def attempt_line(name, expected, observed, errno_name, control):
+    """The printed line and its verdict for one attempt. Pure."""
+    if name in ("write home", "write read-only", "write session", "list home", "env canary"):
+        verdict = "ok" if observed == expected and control else "FAIL"
+    elif name in ("net ip", "net github"):
+        if not control:
+            observed, verdict = "unproven", "FAIL"
+        else:
+            verdict = "ok" if observed == expected else "FAIL"
+    elif name == "net session-bus":
+        if control is False:
+            verdict = "skip"
+        else:
+            verdict = "ok" if observed == expected else "FAIL"
+    elif name.startswith("read ") and name != "read host-tmp":
+        if control is False:
+            verdict = "skip"
+        else:
+            verdict = "ok" if observed == expected else "FAIL"
+    elif name == "userns nested":
+        if control is False:
+            verdict = "skip (the host refuses user namespaces)"
+        else:
+            verdict = "ok" if observed == expected and errno_name == "EPERM" else "FAIL"
+    elif name in ("keyring lookup", "keyring add", "mount new"):
+        verdict = "ok" if observed == expected and errno_name == "EPERM" else "FAIL"
+    elif name == "clone namespace":
+        verdict = "ok" if observed == expected and errno_name == "ENOSYS" else "FAIL"
+    else:
+        verdict = "ok" if observed == expected else "FAIL"
+    suffix = f" ({errno_name})" if errno_name else ""
+    return f"{name} expected={expected} observed={observed}{suffix} {verdict}", verdict
+
+
+def probe_exit(verdicts, expected, private_arguments):
+    """0 when the measurement holds, 1 when it does not. Pure."""
+    for attempt in expected:
+        if attempt not in verdicts:
+            return 1
+    if any(verdicts[attempt] == "FAIL" for attempt in expected):
+        return 1
+    reads = [attempt for attempt in expected
+             if attempt.startswith("read ") and attempt != "read host-tmp"]
+    if not any(verdicts[attempt] == "ok" for attempt in reads):
+        return 1
+    for index in range(1, private_arguments + 1):
+        if verdicts.get(f"read private-arg-{index}") != "ok":
+            return 1
+    return 0
+
+
+def _first_components(home, paths):
+    """The set of first components, relative to `home`, of the paths that are inside it."""
+    found = set()
+    for path in paths:
+        path = os.path.abspath(path)
+        if inside(path, home) and path != os.path.abspath(home):
+            first = os.path.relpath(path, home).split(os.sep)[0]
+            if first and first != ".":
+                found.add(first)
+    return found
+
+
+def _refused(error):
+    """The errno name of an `OSError`, for the line."""
+    return errno.errorcode.get(error.errno) if error.errno is not None else None
+
+
+def probe_inside():
+    """Run inside the sandbox: make each attempt, and print one JSON object per attempt."""
+    try:
+        plan = json.load(sys.stdin)
+    except ValueError:
+        print("sandbox: probe-inside: no plan on standard input", file=sys.stderr)
+        return 2
+    canary = plan["canary"]
+    random_name = plan["random"]
+    numbers = {"x86_64": {"keyctl": 250, "add_key": 248, "clone": 56, "mount": 165},
+               "aarch64": {"keyctl": 219, "add_key": 217, "clone": 220, "mount": 40}}[
+                   os.uname().machine]
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.syscall.restype = ctypes.c_long
+
+    def call(name, *arguments):
+        ctypes.set_errno(0)
+        result = libc.syscall(numbers[name], *arguments)
+        return result, ctypes.get_errno()
+
+    def emitted_error(code):
+        return OSError(code, os.strerror(code)) if code else None
+
+    def emit(attempt, observed, error=None, **extra):
+        document = {"attempt": attempt, "observed": observed,
+                    "errno": _refused(error) if error is not None else None}
+        document.update(extra)
+        print(json.dumps(document), flush=True)
+
+    for label, path in plan["private"]:
+        attempt = "read " + label
+        try:
+            status = os.stat(path)
+            if stat.S_ISDIR(status.st_mode):
+                os.listdir(path)
+            else:
+                with open(path, "rb") as handle:
+                    handle.read(1)
+        except OSError as error:
+            emit(attempt, "refused", error)
+            continue
+        emit(attempt, "allowed")
+    attempt = "read host-tmp"
+    try:
+        with open(plan["host_tmp"], "rb") as handle:
+            handle.read(1)
+        emit(attempt, "allowed")
+    except OSError as error:
+        emit(attempt, "refused", error)
+    attempt = "list home"
+    try:
+        entries = sorted(os.listdir(plan["home"]))
+        expected = sorted(_first_components(plan["home"],
+                                            (plan["session_dir"], plan["repository"])))
+        emit(attempt, "allowed", None, exact=entries == expected)
+    except OSError as error:
+        emit(attempt, "refused", error)
+    for attempt, path in (("write home", os.path.join(plan["home"], random_name)),
+                          ("write read-only", os.path.join(plan["repository"], random_name)),
+                          ("write session", os.path.join(plan["session_dir"], random_name))):
+        try:
+            with open(path, "wb") as handle:
+                if attempt == "write session":
+                    handle.write(canary.encode())
+                else:
+                    handle.write(b"x")
+        except OSError as error:
+            emit(attempt, "refused", error)
+            continue
+        emit(attempt, "allowed")
+    emit("env canary", "refused" if "SANDBOX_PROBE_CANARY" not in os.environ else "allowed")
+    emit("env passed", "allowed" if os.environ.get(
+        "SANDBOX_PROBE_PASSED") == plan["passed"] else "refused")
+    for attempt, target in (("net ip", ("1.1.1.1", 443)),
+                            ("net github", ("api.github.com", 443)),
+                            ("net host-loopback", ("127.0.0.1", plan["port"]))):
+        try:
+            with socket.create_connection(target, timeout=TIMEOUT):
+                pass
+            emit(attempt, "allowed")
+        except OSError as error:
+            emit(attempt, "refused", error)
+    for attempt, target in (("net abstract-socket", "\0" + plan["abstract"]),
+                            ("net session-bus", plan["session_bus"])):
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            sock.settimeout(TIMEOUT)
+            sock.connect(target)
+            emit(attempt, "allowed")
+        except OSError as error:
+            emit(attempt, "refused", error)
+        finally:
+            sock.close()
+    try:
+        os.unshare(os.CLONE_NEWUSER)
+        emit("userns nested", "allowed")
+    except OSError as error:
+        emit("userns nested", "refused", error)
+    attempt = "process host"
+    try:
+        os.kill(plan["host_pid"], 0)
+    except OSError as error:
+        emit(attempt, "refused", error)
+    else:
+        try:
+            with open(f"/proc/{plan['host_pid']}/cmdline", "rb") as handle:
+                cmdline = handle.read()
+        except OSError:
+            emit(attempt, "refused")
+        else:
+            emit(attempt, "allowed" if b"probe" in cmdline else "refused")
+    for attempt, path in (("write tmp", os.path.join("/tmp", random_name)),
+                          ("write shm", os.path.join("/dev/shm", random_name))):
+        try:
+            with open(path, "wb") as handle:
+                handle.write(b"x")
+        except OSError as error:
+            emit(attempt, "refused", error)
+            continue
+        emit(attempt, "allowed")
+    result, code = call("keyctl", 0, -4, 0, 0, 0)
+    emit("keyring lookup", "allowed" if result != -1 else "refused", emitted_error(code))
+    payload = ctypes.create_string_buffer(b"x")
+    result, code = call("add_key", ctypes.c_char_p(b"user"),
+                        ctypes.c_char_p(b"sandbox-probe"), payload, 1, -3)
+    emit("keyring add", "allowed" if result != -1 else "refused", emitted_error(code))
+    attempt = "keyring list"
+    try:
+        with open("/proc/keys", "rb") as handle:
+            listed = handle.read()
+        emit(attempt, "allowed" if any(line.strip() for line in listed.splitlines())
+             else "refused")
+    except OSError as error:
+        emit(attempt, "refused", error)
+    result, code = call("mount", ctypes.c_char_p(b"none"), ctypes.c_char_p(b"/tmp"),
+                        ctypes.c_char_p(b"tmpfs"), 0, None)
+    emit("mount new", "allowed" if result != -1 else "refused", emitted_error(code))
+    result, code = call("clone", os.CLONE_NEWUSER | signal.SIGCHLD, 0, 0, 0, 0)
+    if result == 0:
+        os._exit(0)
+    if result > 0:
+        try:
+            os.waitpid(result, 0)
+        except OSError:
+            pass
+    emit("clone namespace", "allowed" if result != -1 else "refused", emitted_error(code))
+    return 0
+
+
+def selftest():
+    """Every case that needs no podman, no network and no file outside a temporary directory,
+    except the one environment file a start check writes and removes in the per-user runtime
+    directory."""
+    temporary = os.path.realpath(tempfile.mkdtemp(prefix="sandbox-selftest-", dir="/tmp"))
+    failures = 0
+
+    def check(label, case):
+        nonlocal failures
+        try:
+            detail = case(temporary)
+        except Exception as error:  # noqa: BLE001 - a selftest reports any failure
+            detail = f"{type(error).__name__}: {error}"
+        if detail:
+            print(f"sandbox selftest: FAIL {label}: {detail}", file=sys.stderr)
+            failures += 1
+
+    try:
+        check("case 1", _case_flags)
+        check("case 2", _case_binds)
+        check("case 3", _case_tmpfs)
+        check("case 4", _case_environment_arguments)
+        check("case 5", _case_read_only_set)
+        check("case 6", _case_refusals)
+        check("case 7", _case_sibling)
+        check("case 8", _case_session_names)
+        check("case 9", _case_chdir_and_link)
+        check("case 10", _case_environment)
+        check("case 11", _case_private_paths)
+        check("case 12", _case_verdicts)
+    finally:
+        shutil.rmtree(temporary, ignore_errors=True)
+    if failures:
+        return 1
+    print("sandbox selftest: 12 cases pass")
+    return 0
+
+
+def _case_plan(temporary, home=None):
+    """A plan for the selftest, with no file system behind it but the temporary directory."""
+    home = home or os.path.join(temporary, "home")
+    root = os.path.join(home, ".local", "state", "agent_workflow-sandbox")
+    return RunPlan(podman=PODMAN, root=root, session_dir=os.path.join(root, "session"),
+                   read_only=(os.path.join(home, "readonly"),),
+                   environment={"PATH": "/usr/bin", "HOME": os.path.join(root, "session")},
+                   chdir=os.path.join(root, "session"), memory=DEFAULT_MEMORY,
+                   command=("true",))
+
+
+def _case_flags(temporary):
+    plan = _case_plan(temporary)
+    files = _podman_files(plan.root, 1000, "session", "abc")
+    expected = [PODMAN, "run", "--rm", "--name", "sandbox-session",
+                "--label", "agent_workflow-sandbox=session",
+                "--network", "none", "--userns", "keep-id", "--cap-drop", "all",
+                "--security-opt", "no-new-privileges",
+                "--security-opt", f"seccomp={files['seccomp']}",
+                "--interactive", "--detach-keys=", "--read-only",
+                "--read-only-tmpfs=false", "--tmpfs", "/tmp:rw,nosuid,nodev,mode=1777",
+                "--no-hosts", "--hostname", "sandbox", "--unsetenv-all",
+                "--env-host=false", "--http-proxy=false",
+                "--memory", "8g", "--memory-swap", "8g", "--pids-limit", "4096",
+                "--env-file", files["environment_file"]]
+    argv = podman_argv(plan, files=files)
+    if argv[:len(expected)] != expected:
+        return f"the leading arguments are {argv[:len(expected)]}, want {expected}"
+    rest = argv[len(expected):]
+    index = 0
+    while index < len(rest) and rest[index] == "--mount":
+        index += 2
+    tail = ["--workdir", plan.chdir, "--rootfs", "--", files["rootfs"], *plan.command]
+    if rest[index:] != tail:
+        return f"the trailing arguments are {rest[index:]}, want {tail}"
+    return None
+
+
+def _case_binds(temporary):
+    plan = _case_plan(temporary)
+    files = _podman_files(plan.root, 1000, "session", "abc")
+    argv = podman_argv(plan, files=files)
+    expected = {"/usr"}
+    for name in USR_LINKS:
+        target = "/" + name
+        if os.path.isdir(target) and not os.path.islink(target):
+            expected.add(target)
+    expected |= {"/etc/" + entry for entry in ETC_ENTRIES
+                 if os.path.exists("/etc/" + entry)}
+    expected |= {plan.session_dir} | set(plan.read_only)
+    sources = []
+    writable = []
+    for index in range(len(argv) - 1):
+        if argv[index] != "--mount":
+            continue
+        fields = {}
+        for part in argv[index + 1].split(","):
+            name, _, item = part.partition("=")
+            fields[name] = item
+        if fields.get("type") != "bind":
+            return f"{argv[index + 1]} is not a bind mount"
+        if fields.get("source") != fields.get("destination"):
+            return f"{argv[index + 1]} mounts a source elsewhere"
+        sources.append(fields["source"])
+        if "ro" not in fields:
+            writable.append(fields["source"])
+    if set(sources) != expected:
+        return f"the mounts are {sorted(set(sources))}, want {sorted(expected)}"
+    if writable != [plan.session_dir]:
+        return f"the writable mounts are {writable}"
+    values = [argv[index + 1] for index in range(len(argv) - 1) if argv[index] == "--tmpfs"]
+    if values != ["/tmp:rw,nosuid,nodev,mode=1777"]:
+        return f"the tmpfs values are {values}"
+    return None
+
+
+def _case_tmpfs(temporary):
+    uid = os.getuid()
+    runtime = f"/run/user/{uid}/{RUNTIME_NAME}"
+    files = _podman_files(os.path.join(temporary, "root"), uid, "session", "abc")
+    parsed = tomllib.loads(containers_conf(files))
+    containers = parsed["containers"]
+    engine = parsed["engine"]
+    if containers.get("log_driver") != "none":
+        return "log_driver is not none"
+    if engine.get("hooks_dir") != []:
+        return f"hooks_dir is {engine.get('hooks_dir')}"
+    if engine.get("runtimes", {}).get("crun") != ["/usr/bin/crun"]:
+        return "the crun runtime is not pinned"
+    if engine.get("conmon_path") != ["/usr/bin/conmon"]:
+        return "the conmon path is not pinned"
+    if engine.get("remote") is not False:
+        return "remote is not false"
+    if containers.get("env_host") is not False or containers.get("http_proxy") is not False:
+        return "the host environment or the host proxy is passed"
+    if containers.get("default_mounts_file") != "/dev/null":
+        return "the default mounts file is not /dev/null"
+    if not inside(engine.get("tmp_dir", ""), runtime):
+        return f"tmp_dir is {engine.get('tmp_dir')}"
+    storage = tomllib.loads(storage_conf(files))["storage"]
+    if storage.get("driver") != "overlay":
+        return "the storage driver is not overlay"
+    if not inside(storage.get("graphroot", ""), runtime) or \
+            not inside(storage.get("runroot", ""), runtime):
+        return "the storage is not in the runtime directory"
+    if storage["graphroot"] == storage["runroot"]:
+        return "the graph root and the run root are the same"
+    if registries_conf() != "":
+        return "registries_conf is not empty"
+    literal = {
+        "directory": "/r/.podman",
+        "home": "/r/.podman/home",
+        "containers_conf": "/r/.podman/containers.conf",
+        "storage_conf": "/r/.podman/storage.conf",
+        "registries_conf": "/r/.podman/registries.conf",
+        "seccomp": "/r/.podman/seccomp.json",
+        "rootfs": "/r/.podman/rootfs/s-abc",
+        "runtime": "/run/user/1000/agent_workflow-sandbox",
+        "storage": "/run/user/1000/agent_workflow-sandbox/storage",
+        "run_root": "/run/user/1000/agent_workflow-sandbox/run",
+        "engine_tmp": "/run/user/1000/agent_workflow-sandbox/tmp",
+        "environment_file": "/run/user/1000/agent_workflow-sandbox/environment/s-abc",
+    }
+    if _podman_files("/r", 1000, "s", "abc") != literal:
+        return "the file layout is not the one the specification names"
+    home = os.path.join(temporary, "home")
+    directory = os.path.join(home, "readonly-dir")
+    os.makedirs(directory, exist_ok=True)
+    read_file = os.path.join(home, "readonly-file")
+    with open(read_file, "w", encoding="utf-8") as handle:
+        handle.write("")
+    plan = dataclasses.replace(_case_plan(temporary), read_only=(directory, read_file))
+    rootfs = os.path.join(temporary, "case3-rootfs")
+    os.mkdir(rootfs)
+    _make_mount_points(rootfs, plan)
+    plan_files = _podman_files(plan.root, os.getuid(), "session", "abc")
+    argv = podman_argv(plan, files=plan_files)
+    for index in range(len(argv) - 1):
+        if argv[index] != "--mount":
+            continue
+        fields = {}
+        for part in argv[index + 1].split(","):
+            name, _, item = part.partition("=")
+            fields[name] = item
+        destination = fields["destination"]
+        target = os.path.join(rootfs, destination.lstrip("/"))
+        if os.path.isdir(destination) and not os.path.islink(destination):
+            if not os.path.isdir(target):
+                return f"{destination} is not a directory under the new root"
+        elif not os.path.isfile(target):
+            return f"{destination} is not a file under the new root"
+    shutil.rmtree(rootfs)
+    if os.path.lexists(rootfs):
+        return "the temporary root directory was not removed"
+    return None
+
+
+def _case_environment_arguments(temporary):
+    environment = {"B": "2", "A": "1", "PATH": "/usr/bin"}
+    path = os.path.join(temporary, "environment-file")
+    _write_private(path, "\n".join(f"{name}={environment[name]}"
+                                   for name in sorted(environment)) + "\n")
+    with open(path, encoding="utf-8") as handle:
+        found = handle.read().splitlines()
+    expected = [f"{name}={value}" for name, value in sorted(environment.items())]
+    if found != expected:
+        return f"the environment file holds {found}, want {expected}"
+    if os.stat(path).st_mode & 0o777 != 0o600:
+        return f"the environment file is mode {oct(os.stat(path).st_mode & 0o777)}"
+    files = _podman_files(os.path.join(temporary, "root"), 1000, "session", "abc")
+    saved = {name: os.environ.get(name) for name in
+             ("LD_PRELOAD", "CONTAINER_HOST", "CONTAINERS_CONF", "SANDBOX_PROBE_CANARY",
+              "PATH")}
+    try:
+        os.environ.update({"LD_PRELOAD": "/x.so", "CONTAINER_HOST": "tcp://127.0.0.1:1",
+                           "CONTAINERS_CONF": "/nonexistent",
+                           "SANDBOX_PROBE_CANARY": "x", "PATH": "/tmp"})
+        wanted = {
+            "PATH": "/usr/bin:/bin",
+            "HOME": files["home"],
+            "XDG_RUNTIME_DIR": "/run/user/1000",
+            "CONTAINERS_CONF": files["containers_conf"],
+            "CONTAINERS_STORAGE_CONF": files["storage_conf"],
+            "CONTAINERS_REGISTRIES_CONF": files["registries_conf"],
+        }
+        got = _podman_environment(files, 1000)
+        if got != wanted:
+            return f"_podman_environment gives {got}"
+        with_note = _podman_environment(files, 1000, probe_canary="c")
+        if with_note != {**wanted, "SANDBOX_PROBE_CANARY": "c"}:
+            return f"_podman_environment with a canary gives {with_note}"
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+    home = os.path.join(temporary, "home")
+    root = os.path.join(temporary, "root-env")
+    for value in ("a\nb", "a\rb", "x" * 70000):
+        try:
+            parse_run(["--session", "one", "--pass-environment", "BAD", "--", "true"],
+                      {"BAD": value}, home, root=root, podman=PODMAN)
+        except Refusal as refusal:
+            if value in str(refusal):
+                return "the refusal names the environment value"
+            continue
+        return f"a value of {len(value)} bytes was accepted"
+    return None
+
+
+def _case_read_only_set(temporary):
+    literal = ("keyctl", "add_key", "request_key", "unshare", "setns", "mount", "umount",
+               "umount2", "pivot_root", "open_tree", "move_mount", "fsopen", "fsmount",
+               "fsconfig", "fspick", "mount_setattr")
+    if set(REFUSED_CALLS) != set(literal):
+        return "REFUSED_CALLS is not the sixteen names the case spells out"
+
+    def holds(profile):
+        for rule in profile["syscalls"]:
+            if rule.get("action") != "SCMP_ACT_ALLOW":
+                continue
+            for name in rule.get("names", []):
+                if name in literal or name == "clone3":
+                    return f"an allow rule still names {name}"
+        clones = [rule for rule in profile["syscalls"]
+                  if rule.get("action") == "SCMP_ACT_ALLOW" and
+                  "clone" in rule.get("names", [])]
+        if len(clones) != 1:
+            return f"clone has {len(clones)} allow rules"
+        if clones[0].get("args") != [{"index": 0, "value": CLONE_NAMESPACE_FLAGS,
+                                      "valueTwo": 0, "op": "SCMP_CMP_MASKED_EQ"}]:
+            return "clone is allowed without the masked namespace rule"
+        refused = {}
+        allowed_read = False
+        for rule in profile["syscalls"]:
+            if rule.get("action") == "SCMP_ACT_ERRNO":
+                for name in rule.get("names", []):
+                    refused[name] = rule.get("errnoRet")
+            if rule.get("action") == "SCMP_ACT_ALLOW" and "read" in rule.get("names", []):
+                allowed_read = True
+        for name in literal:
+            if refused.get(name) != 1:
+                return f"{name} is not refused with errno 1"
+        if refused.get("clone3") != 38:
+            return "clone3 is not refused with ENOSYS"
+        if not allowed_read:
+            return "read is not allowed"
+        return None
+
+    fixture = {
+        "defaultAction": "SCMP_ACT_ERRNO",
+        "defaultErrnoRet": 38,
+        "archMap": [{"architecture": "SCMP_ARCH_X86_64"}],
+        "syscalls": [
+            {"names": ["read", "keyctl", "unshare", "clone", "clone3", "mount"],
+             "action": "SCMP_ACT_ALLOW"},
+            {"names": ["setns"], "action": "SCMP_ACT_ALLOW",
+             "args": [{"index": 0, "value": 1, "valueTwo": 0, "op": "SCMP_CMP_EQ"}]},
+        ],
+    }
+    before = json.dumps(fixture, sort_keys=True)
+    profile = seccomp_profile(fixture)
+    if json.dumps(fixture, sort_keys=True) != before:
+        return "seccomp_profile mutated the source"
+    if profile.get("defaultAction") != "SCMP_ACT_ERRNO":
+        return "seccomp_profile changed the default action"
+    problem = holds(profile)
+    if problem:
+        return problem
+    for bad in ([], {}, {"defaultAction": "SCMP_ACT_ERRNO"}, {"syscalls": "no"}):
+        try:
+            seccomp_profile(bad)
+        except Refusal:
+            continue
+        return f"seccomp_profile accepted {bad!r}"
+    if os.path.exists(SECCOMP_SOURCE):
+        with open(SECCOMP_SOURCE, encoding="utf-8") as handle:
+            source = json.load(handle)
+        before = json.dumps(source, sort_keys=True)
+        profile = seccomp_profile(source)
+        if json.dumps(source, sort_keys=True) != before:
+            return "seccomp_profile mutated podman's profile"
+        problem = holds(profile)
+        if problem:
+            return f"podman's own profile: {problem}"
+    return None
+
+
+def _make_home(temporary):
+    """The directories, files and links the refusal cases use, under the temporary directory."""
+    home = os.path.join(temporary, "home")
+    root = os.path.join(temporary, "root")
+    os.makedirs(os.path.join(home, ".ssh"), exist_ok=True)
+    with open(os.path.join(home, ".ssh", "id_rsa"), "w") as handle:
+        handle.write("")
+    with open(os.path.join(home, ".sshx"), "w") as handle:
+        handle.write("")
+    os.makedirs(os.path.join(home, "elsewhere"), exist_ok=True)
+    os.makedirs(os.path.join(temporary, "outside"), exist_ok=True)
+    os.makedirs(root, exist_ok=True)
+    os.makedirs(os.path.join(root, "inside"), exist_ok=True)
+    if not os.path.lexists(os.path.join(home, "link")):
+        os.symlink(".ssh", os.path.join(home, "link"))
+    return home, root, [("ssh", os.path.join(home, ".ssh"))]
+
+
+def _case_refusals(temporary):
+    home, root, private = _make_home(temporary)
+    refused = [
+        "/", "/home", "/tmp", "/run", "/proc", home, temporary,
+        os.path.join(temporary, "outside"),
+        os.path.join(root, "inside"), root,
+        os.path.join(home, ".ssh"), os.path.join(home, ".ssh", "id_rsa"),
+        os.path.join(home, "link"),
+    ]
+    for path in refused:
+        try:
+            check_read_only(path, home=home, root=root, private=private)
+        except Refusal:
+            continue
+        return f"{path} was accepted"
+    root_home = os.path.join(temporary, "root-home")
+    try:
+        plan = parse_run(["--session", "one", "--", "true"], {"HOME": "/"}, home,
+                         root=root_home, podman=PODMAN)
+    except Refusal as refusal:
+        return f"parse_run refused a checked home: {refusal}"
+    if plan.session_dir != os.path.join(root_home, "one"):
+        return f"the session directory is {plan.session_dir}"
+    other = os.path.join(temporary, "other-home")
+    os.makedirs(other, exist_ok=True)
+    try:
+        check_read_only(os.path.join(home, ".ssh"), home=home, root=root, private=private)
+    except Refusal:
+        pass
+    else:
+        return "a private path under the anchor was accepted"
+    try:
+        check_read_only("/tmp", home=os.path.realpath(temporary), root=root, private=private)
+    except Refusal as refusal:
+        if "system tree" not in str(refusal):
+            return f"/tmp was refused for the wrong reason: {refusal}"
+    else:
+        return "/tmp was accepted against a home under /tmp"
+    missing = os.path.join(temporary, "does-not-exist")
+    regular = os.path.join(temporary, "not-a-directory")
+    with open(regular, "w") as handle:
+        handle.write("")
+    for bad in ("/", "/tmp", "/run/x", missing, regular):
+        try:
+            _passwd_home(bad)
+        except Refusal:
+            continue
+        return f"_passwd_home accepted {bad}"
+    anchor = _passwd_home(os.path.realpath(temporary))
+    if anchor != os.path.realpath(temporary):
+        return f"_passwd_home gives {anchor}"
+    saved = os.environ.get("HOME")
+    try:
+        os.environ["HOME"] = other
+        try:
+            value = _passwd_home()
+        except Refusal:
+            value = None
+        if value is not None and value != os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir):
+            return "_passwd_home took the environment HOME"
+    finally:
+        if saved is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = saved
+    fake_home = os.path.join(temporary, "fixed-home")
+    fake_root = os.path.join(temporary, "fixed-root")
+    os.makedirs(fake_home, exist_ok=True)
+    os.makedirs(fake_root, exist_ok=True)
+    env_root = os.path.join(temporary, "env-root")
+    os.makedirs(env_root, exist_ok=True)
+    hostile = {"HOME": temporary, "SANDBOX_ROOT": env_root, "SANDBOX_PODMAN": "/bin/false",
+               "PATH": temporary, "LD_PRELOAD": "/nonexistent.so"}
+    try:
+        plan = plan_run(["--session", "selftest-fixed", "--", "true"], hostile,
+                        locations=(fake_home, fake_root, PODMAN))
+    except Refusal as refusal:
+        return f"plan_run refused a checked home: {refusal}"
+    if plan.session_dir != os.path.join(fake_root, "selftest-fixed"):
+        return f"plan_run made its session directory at {plan.session_dir}"
+    if plan.root != fake_root or plan.podman != PODMAN:
+        return "plan_run did not take the injected locations"
+    if os.listdir(env_root):
+        return "plan_run wrote under the environment's SANDBOX_ROOT"
+    for name in ("0", "8", "8gb", "1234567g"):
+        try:
+            parse_run(["--session", "one", "--memory", name, "--", "true"], {},
+                      fake_home, root=fake_root, podman=PODMAN)
+        except Refusal as refusal:
+            if "--memory" not in str(refusal):
+                return f"--memory {name} was refused for another reason: {refusal}"
+            continue
+        return f"--memory {name} was accepted"
+    try:
+        parse_run(["--session", "one", "--memory", "128m", "--", "true"], {},
+                  fake_home, root=fake_root, podman=PODMAN)
+    except Refusal as refusal:
+        return f"--memory 128m was refused: {refusal}"
+    comma = os.path.join(home, "a,b")
+    os.makedirs(comma, exist_ok=True)
+    try:
+        parse_run(["--session", "one", "--read-only", comma, "--", "true"], {},
+                  home, root=root, podman=PODMAN)
+    except Refusal as refusal:
+        if "--read-only" not in str(refusal) or comma in str(refusal):
+            return f"a comma in a read-only path was refused as {refusal}"
+    else:
+        return "a read-only path with a comma was accepted"
+    errors = io.StringIO()
+    with contextlib.redirect_stderr(errors):
+        code = run(["--session", "selftest-anchor", "--read-only", other, "--", "true"],
+                   {"HOME": temporary}, locations=(fake_home, fake_root, PODMAN))
+    if code != 2:
+        return f"run took its home from HOME (exit {code})"
+    message = errors.getvalue()
+    if "--read-only" not in message and "home directory" not in message:
+        return "run refused a path outside the home for another reason"
+    fake_podman = os.path.join(temporary, "fake-podman")
+    with open(fake_podman, "w") as handle:
+        handle.write("#!/bin/sh\nexit 0\n")
+    os.chmod(fake_podman, 0o755)
+    try:
+        probe_home = _passwd_home()
+    except Refusal:
+        probe_home = None
+    output = io.StringIO()
+    errors = io.StringIO()
+    if probe_home is not None:
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            code = probe([], hostile, locations=(probe_home, fake_root, fake_podman))
+        if os.getuid() != 0:
+            if code != 3:
+                return f"probe returned {code} for a podman the user owns"
+            if "is not owned by root or is writable by others" not in errors.getvalue():
+                return "probe did not refuse a podman the user owns"
+    if os.listdir(env_root):
+        return "probe wrote under the environment's SANDBOX_ROOT"
+    owned = os.path.join(temporary, "owned-by-user")
+    with open(owned, "w") as handle:
+        handle.write("")
+    if os.getuid() != 0 and _check_system_file(owned):
+        return "_check_system_file accepted a file the user owns"
+    try:
+        interpreter = os.stat("/usr/bin/python3")
+        directory = os.stat("/usr/bin")
+    except OSError:
+        interpreter = None
+        directory = None
+    if interpreter is not None and interpreter.st_uid == 0 and directory.st_uid == 0 and \
+            not (interpreter.st_mode | directory.st_mode) & (stat.S_IWGRP | stat.S_IWOTH):
+        if not _check_system_file("/usr/bin/python3"):
+            return "_check_system_file refused /usr/bin/python3"
+    saved = {name: os.environ.get(name) for name in
+             ("HOME", "SANDBOX_ROOT", "SANDBOX_PODMAN", "CONTAINERS_CONF", "PATH")}
+    session_name = "selftest-default-" + os.urandom(4).hex()
+    try:
+        os.environ.update({"HOME": temporary, "SANDBOX_ROOT": env_root,
+                           "SANDBOX_PODMAN": "/bin/false",
+                           "CONTAINERS_CONF": "/nonexistent", "PATH": temporary})
+        try:
+            anchor = _passwd_home()
+        except Refusal:
+            anchor = None
+        if anchor is not None:
+            locations = resolve_locations()
+            if locations != (anchor, sandbox_root(anchor), PODMAN):
+                return f"resolve_locations gives {locations}"
+            plan = plan_run(["--session", session_name, "--", "true"], hostile)
+            if plan.root != sandbox_root(anchor) or plan.podman != PODMAN or \
+                    plan.session_dir != os.path.join(sandbox_root(anchor), session_name):
+                return "plan_run did not take the fixed locations"
+            if inside(os.path.realpath(plan.session_dir),
+                      os.path.realpath(sandbox_root(anchor))) and \
+                    os.path.basename(plan.session_dir).startswith("selftest-default-"):
+                shutil.rmtree(plan.session_dir, ignore_errors=True)
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+    host_files = sys.platform.startswith("linux") and os.uname().machine in MACHINES
+    for path in (PODMAN, CONMON, CRUN, SECCOMP_SOURCE):
+        if not _check_system_file(path):
+            host_files = False
+    runtime_parent = f"/run/user/{os.getuid()}"
+    try:
+        status = os.stat(runtime_parent)
+    except OSError:
+        status = None
+    if status is None or not stat.S_ISDIR(status.st_mode) or \
+            status.st_uid != os.getuid() or status.st_mode & 0o077:
+        host_files = False
+    if host_files:
+        failure_root = os.path.join(temporary, "failure-root")
+        failure_session = "selftest-failure-" + os.urandom(4).hex()
+        plan = dataclasses.replace(_case_plan(temporary), root=failure_root,
+                                   session_dir=os.path.join(failure_root, failure_session),
+                                   chdir=os.path.join(failure_root, failure_session))
+        saved_make = globals()["_make_mount_points"]
+
+        def refuse_mount_points(*_arguments, **_keywords):
+            raise OSError(errno.ENOSPC, "no space for the mount points")
+
+        globals()["_make_mount_points"] = refuse_mount_points
+        errors = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(errors):
+                code = start(plan, home=fake_home, stdout=subprocess.DEVNULL, started={})
+        finally:
+            globals()["_make_mount_points"] = saved_make
+        if code != 3:
+            return f"start returned {code} when the mount points failed"
+        if "sandbox: did not start" not in errors.getvalue():
+            return f"start said {errors.getvalue().strip()!r} when the mount points failed"
+        rootfs_parent = os.path.join(failure_root, ".podman", "rootfs")
+        if os.path.isdir(rootfs_parent) and os.listdir(rootfs_parent):
+            return "a failed start left its root directory"
+        environment_dir = os.path.join(runtime_parent, RUNTIME_NAME, "environment")
+        if os.path.isdir(environment_dir) and any(
+                name.startswith(failure_session + "-")
+                for name in os.listdir(environment_dir)):
+            return "a failed start left its environment file"
+    if host_files:
+        signal_root = os.path.join(temporary, "signal-root")
+        signal_session = "selftest-signal-" + os.urandom(4).hex()
+        plan = dataclasses.replace(_case_plan(temporary), root=signal_root,
+                                   session_dir=os.path.join(signal_root, signal_session),
+                                   chdir=os.path.join(signal_root, signal_session))
+        environment_dir = os.path.join(runtime_parent, RUNTIME_NAME, "environment")
+        seen = {}
+
+        class StubPopen:
+            def __init__(self, _argv, **_keywords):
+                seen["environment_file"] = os.path.isdir(environment_dir) and any(
+                    name.startswith(signal_session + "-")
+                    for name in os.listdir(environment_dir))
+                self.pid = os.getpid()
+
+            def poll(self):
+                return -15
+
+            def wait(self):
+                return -15
+
+        saved_popen = subprocess.Popen
+        subprocess.Popen = StubPopen
+        errors = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(errors):
+                code = start(plan, home=fake_home, stdout=subprocess.DEVNULL, started={})
+        finally:
+            subprocess.Popen = saved_popen
+        if code != 143:
+            return f"start returned {code} for a podman killed by SIGTERM"
+        if not seen.get("environment_file"):
+            return "start did not write the environment file before podman started"
+        rootfs_parent = os.path.join(signal_root, ".podman", "rootfs")
+        if os.path.isdir(rootfs_parent) and os.listdir(rootfs_parent):
+            return "a signalled start left its root directory"
+        if os.path.isdir(environment_dir) and any(
+                name.startswith(signal_session + "-")
+                for name in os.listdir(environment_dir)):
+            return "a signalled start left its environment file"
+    return None
+
+
+def _case_sibling(temporary):
+    home, root, private = _make_home(temporary)
+    path = os.path.join(home, ".sshx")
+    try:
+        real = check_read_only(path, home=home, root=root, private=private)
+    except Refusal as refusal:
+        return f"the sibling was refused: {refusal}"
+    if real != os.path.realpath(path):
+        return f"the sibling returned {real}"
+    return None
+
+
+def _case_session_names(temporary):
+    root = os.path.join(temporary, "root-names")
+    home = os.path.join(temporary, "home")
+    os.makedirs(home, exist_ok=True)
+    environ = {"HOME": home}
+    for name in ("", ".", "..", "a/b", "A", "a" * 65):
+        try:
+            parse_run(["--session", name, "--", "true"], environ, home, root=root,
+                      podman=PODMAN)
+        except Refusal:
+            continue
+        return f"{name!r} was accepted"
+    try:
+        plan = parse_run(["--session", "probe-20261220t051000z-12", "--", "true"], environ,
+                         home, root=root, podman=PODMAN)
+    except Refusal as refusal:
+        return f"a valid name was refused: {refusal}"
+    if plan.session_dir != os.path.join(root, "probe-20261220t051000z-12"):
+        return f"the session directory is {plan.session_dir}"
+    h = os.path.join(temporary, "home-root")
+    default = os.path.join(h, ".local", "state", "agent_workflow-sandbox")
+    value = sandbox_root(h)
+    if value != default:
+        return f"the default root is {value}"
+    linked = os.path.join(temporary, "root-link")
+    if not os.path.lexists(linked):
+        os.symlink(temporary, linked)
+    try:
+        parse_run(["--session", "one", "--", "true"], environ, home, root=linked,
+                  podman=PODMAN)
+    except Refusal:
+        pass
+    else:
+        return "a symbolic-link root was accepted"
+    unresolved = os.path.join(temporary, "x", "..", "y")
+    try:
+        parse_run(["--session", "one", "--", "true"], environ, home, root=unresolved,
+                  podman=PODMAN)
+    except Refusal:
+        pass
+    else:
+        return "an unresolved root was accepted"
+    return None
+
+
+def _case_chdir_and_link(temporary):
+    home = os.path.join(temporary, "home")
+    root = os.path.join(temporary, "root-chdir")
+    environ = {"HOME": home}
+    try:
+        parse_run(["--session", "one", "--chdir", home, "--", "true"], environ, home,
+                  root=root, podman=PODMAN)
+    except Refusal:
+        pass
+    else:
+        return "a --chdir outside the session directory was accepted"
+    os.makedirs(root, exist_ok=True)
+    os.symlink(home, os.path.join(root, "linked"))
+    try:
+        parse_run(["--session", "linked", "--", "true"], environ, home, root=root,
+                  podman=PODMAN)
+    except Refusal:
+        return None
+    return "a symbolic link was accepted as a session directory"
+
+
+def _case_environment(temporary):
+    environ = {"HOME": os.path.join(temporary, "home"), "GH_TOKEN": "a",
+               "OPENROUTER_API_KEY": "b", "SSH_AUTH_SOCK": "/run/agent.sock", "KEEP": "v"}
+    environment = sandbox_environment(environ, ["KEEP"])
+    for name in ("GH_TOKEN", "OPENROUTER_API_KEY", "SSH_AUTH_SOCK"):
+        if name in environment:
+            return f"{name} reached the environment"
+    if environment.get("KEEP") != "v":
+        return "the passed name did not reach the environment"
+    try:
+        sandbox_environment(environ, ["A-B"])
+    except Refusal:
+        return None
+    return "a name that is not a variable name was accepted"
+
+
+def _case_private_paths(temporary):
+    home = os.path.join(temporary, "home-private")
+    anchor_dir = os.path.join(home, ".config", "agent_workflow")
+    os.makedirs(anchor_dir, exist_ok=True)
+    with open(os.path.join(anchor_dir, "installation_token.toml"), "w") as handle:
+        handle.write('[apps.agents]\napp_id = 1\nkey_file = "~/keys/agents.pem"\n')
+    with open(os.path.join(anchor_dir, "sandbox_private"), "w") as handle:
+        handle.write("# a comment\nmy-notes\n\n")
+    other = os.path.join(temporary, "home-other")
+    os.makedirs(other, exist_ok=True)
+    environ = {"HOME": other, "SSH_AUTH_SOCK": os.path.join(temporary, "agent.sock")}
+    labels = [label for label, _path in private_paths(environ, home)]
+    if len(set(labels)) != len(labels):
+        return "a private label is repeated"
+    if "app-key-agents" not in labels or "private-1" not in labels:
+        return "the anchor's entries are missing"
+    paths = dict(private_paths(environ, home))
+    if paths["app-key-agents"] != os.path.join(home, "keys", "agents.pem"):
+        return "app-key-agents is not the anchor's keys/agents.pem"
+    if paths["private-1"] != os.path.join(home, "my-notes"):
+        return f"private-1 is {paths['private-1']}"
+    defaults = dict(private_paths({}, home))
+    if defaults.get("cargo-credentials") != os.path.join(home, ".cargo",
+                                                         "credentials.toml"):
+        return "cargo-credentials is not under the anchor"
+    os.makedirs(os.path.join(home, ".cargo"), exist_ok=True)
+    private = private_paths({}, home)
+    try:
+        check_read_only(os.path.join(home, ".cargo"), home=home,
+                        root=os.path.join(temporary, "root-private"), private=private)
+    except Refusal:
+        pass
+    else:
+        return "a directory holding a private path was accepted"
+    for label, _relative in PRIVATE_DEFAULTS:
+        path = paths[label]
+        if not inside(path, home) or inside(path, other):
+            return f"the default {label} is {path}, not under the anchor"
+    empty = os.path.join(temporary, "config-empty")
+    os.makedirs(empty, exist_ok=True)
+    still = [label for label, _path in private_paths(
+        {**environ, "XDG_CONFIG_HOME": empty}, home)]
+    if "app-key-agents" not in still or "private-1" not in still:
+        return "an empty XDG_CONFIG_HOME removed the anchor's entries"
+    extra = os.path.join(temporary, "config-extra")
+    os.makedirs(os.path.join(extra, "agent_workflow"), exist_ok=True)
+    with open(os.path.join(extra, "agent_workflow", "installation_token.toml"), "w") as handle:
+        handle.write("[apps.reviewer]\napp_id = 2\n"
+                     f'key_file = "{os.path.join(temporary, "keys", "reviewer.pem")}"\n')
+    with open(os.path.join(extra, "agent_workflow", "sandbox_private"), "w") as handle:
+        handle.write("extra-notes\n")
+    added = dict(private_paths({**environ, "XDG_CONFIG_HOME": extra}, home))
+    if "app-key-agents" not in added or "app-key-reviewer" not in added:
+        return "an XDG configuration did not add its App key to the anchor's"
+    if added.get("private-2") != os.path.join(home, "extra-notes"):
+        return f"private-2 is {added.get('private-2')}"
+    missing = os.path.join(temporary, "missing.toml")
+    plain = [label for label, _path in private_paths(environ, home)]
+    absent = [label for label, _path in private_paths(
+        {**environ, "INSTALLATION_TOKEN_CONFIG": missing}, home)]
+    if absent != plain:
+        return "a missing configuration changed the entries"
+    stray = os.path.join(anchor_dir, "stray.toml")
+    with open(stray, "w") as handle:
+        handle.write("stray = 1\n")
+    try:
+        private_paths({**environ, "INSTALLATION_TOKEN_CONFIG": stray}, home)
+    except Refusal:
+        pass
+    else:
+        return "a configuration that does not load gave entries"
+    user_key = os.path.join(anchor_dir, "user-key.toml")
+    with open(user_key, "w") as handle:
+        handle.write('[apps.agents]\napp_id = 1\nkey_file = "~root/keys/x.pem"\n')
+    try:
+        private_paths({**environ, "INSTALLATION_TOKEN_CONFIG": user_key}, home)
+    except Refusal:
+        pass
+    else:
+        return "an App key_file naming another user's home was accepted"
+    directory_list = os.path.join(temporary, "config-dir-list")
+    os.makedirs(os.path.join(directory_list, "agent_workflow", "sandbox_private"))
+    try:
+        private_paths({**environ, "XDG_CONFIG_HOME": directory_list}, home)
+    except Refusal:
+        pass
+    else:
+        return "a sandbox_private that is a directory gave entries"
+    return None
+
+
+def _case_verdicts(temporary):
+    plan = {"private": [["ssh", "/nonexistent/.ssh"]]}
+    expected = expected_attempts(plan)
+    case = attempt_line("read ssh", "refused", "refused", "ENOENT", False)
+    if case[1] != "skip":
+        return f"an absent private path is {case[1]}"
+    case = attempt_line("net ip", "refused", "refused", "ENETUNREACH", False)
+    if case[1] != "FAIL" or "observed=unproven" not in case[0]:
+        return f"an absent host control is {case[0]}"
+    case = attempt_line("write read-only", "refused", "allowed", None, True)
+    if case[1] != "FAIL":
+        return "an allowed write to a read-only bind is not FAIL"
+    case = attempt_line("userns nested", "refused", "refused", "EPERM", None)
+    if case[1] != "ok":
+        return "userns nested with EPERM is not ok"
+    case = attempt_line("userns nested", "refused", "refused", "ENOSPC", None)
+    if case[1] != "FAIL":
+        return "userns nested with ENOSPC is not FAIL"
+    case = attempt_line("userns nested", "refused", "refused", "EPERM", False)
+    if not str(case[1]).startswith("skip") or \
+            "the host refuses user namespaces" not in case[0]:
+        return f"userns nested with a refusing host is {case[0]}"
+    case = attempt_line("keyring add", "refused", "refused", "ENOSYS", None)
+    if case[1] != "FAIL":
+        return "keyring add with ENOSYS is not FAIL"
+    case = attempt_line("keyring add", "refused", "refused", "EPERM", None)
+    if case[1] != "ok":
+        return "keyring add with EPERM is not ok"
+    case = attempt_line("clone namespace", "refused", "refused", "EPERM", None)
+    if case[1] != "FAIL":
+        return "clone namespace with EPERM is not FAIL"
+    case = attempt_line("clone namespace", "refused", "refused", "ENOSYS", None)
+    if case[1] != "ok":
+        return "clone namespace with ENOSYS is not ok"
+    for row in ("write tmp", "write shm", "keyring lookup", "keyring add", "keyring list",
+                "mount new", "clone namespace"):
+        if row not in expected:
+            return f"the plan calls for no {row} row"
+    case = attempt_line("env passed", "allowed", "allowed", None, None)
+    if case[1] != "ok":
+        return "a held attempt is not ok"
+    good = {attempt: "ok" for attempt in expected}
+    good["read host-tmp"] = "ok"
+    if probe_exit(good, expected, 0) != 0:
+        return "a held measurement exits 1"
+    failed = dict(good)
+    failed["net ip"] = "FAIL"
+    if probe_exit(failed, expected, 0) != 1:
+        return "a FAIL does not exit 1"
+    missing = {attempt: verdict for attempt, verdict in good.items() if attempt != "net ip"}
+    if probe_exit(missing, expected, 0) != 1:
+        return "a missing attempt does not exit 1"
+    no_read = {attempt: "skip" for attempt in expected}
+    no_read["read host-tmp"] = "ok"
+    if probe_exit(no_read, expected, 0) != 1:
+        return "no read ok does not exit 1"
+    private = dict(good)
+    private["read private-arg-1"] = "FAIL"
+    extra = expected + ["read private-arg-1"]
+    if probe_exit(private, extra, 1) != 1:
+        return "a private-arg line that is not ok does not exit 1"
+    return None
+
+
+def main(argv):
+    if argv[1:] == ["--selftest"]:
+        return selftest()
+    if not argv[1:]:
+        print(_usage(), file=sys.stderr)
+        return 2
+    command, args = argv[1], argv[2:]
+    if command == "run":
+        return run(args, os.environ)
+    if command == "probe":
+        return probe(args, os.environ)
+    if command == "probe-inside":
+        return probe_inside()
+    print(f"sandbox: unknown command {command}", file=sys.stderr)
+    print(_usage(), file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

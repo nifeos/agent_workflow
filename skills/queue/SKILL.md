@@ -128,9 +128,11 @@ the harness:
   shell call whose tool timeout is 600 seconds longer than the watcher's (`script/pr_wait
   <owner>/<repo>#<N> --timeout 3000`, with a tool timeout of 3600000 milliseconds), and only on
   the one pull request its brief names with `watch <owner>/<repo>#<N>`. The event line returns to
-  the same turn. Every other pull request it leaves waiting gets the mover `parked: sweep` ("The
-  ownership table"), and so does the watched one when its watcher exits `timeout`: the shepherd
-  records it in the local state with `script/ownership_table set parked <owner>/<repo>#<N> sweep`.
+  the same turn. Every other pull request that needs a watch run gets the row
+  `parked: sweep (no watch run)` ("The watch run"), and the watched one gets
+  `parked: sweep (watcher timeout)` when its watcher exits `timeout`: the shepherd records the
+  row in the local state with `script/ownership_table set parked <owner>/<repo>#<N> sweep
+  "<reason>"`.
 
 A row whose mover is a watcher names it with its evidence, `watcher on <owner>/<repo>#<M> by
 <owner string>`. `<M>` is the pull request the watcher runs on, the row's own or a blocker, and the
@@ -180,6 +182,81 @@ the recipe for the harness, and only once it has started:
 If `set watcher` fails, the `||` stops the watcher so it does not run unrecorded, and the shepherd
 reports `watcher not recorded` to the maintainer.
 
+## The watch run
+
+An opencode shepherd starts no watcher except on the one pull request its brief names with
+`watch <owner>/<repo>#<N>` ("The watcher"). On a sweep, and on any brief other than `watch`, it
+leaves each pull request that needs a watch run and that it does not route to another mover in the
+same turn with the row `parked: sweep (no watch run)`, recorded with `script/ownership_table set
+parked <owner>/<repo>#<N> sweep "no watch run"` ("The ownership table"), and ends its report with
+one line for each: `WAITING watch <owner>/<repo>#<N>`. A pull request needs a watch run when no
+live lane or junior owns it, no watcher annotation on its local state row holds by the two tests
+under "The watcher" (an armed pull request renders `queue` before its annotation, so read the
+state row), and either it is armed (`queue`), or it is ready with checks running and
+`script/pr_wait` would report no event on it now (not BEHIND, not DIRTY, no failed check). A
+Dependabot pull request that waits on a command's answer gets no `WAITING watch` line:
+`script/pr_wait` has no new-head event, so the next sweep's command test is its mover, and its row
+is `parked: sweep (dependabot command)`, recorded with `script/ownership_table set parked
+<owner>/<repo>#<N> sweep "dependabot command"`. The parked annotation renders in place of a
+GitHub-derived `lane <agent id>` mover; an armed pull request still renders `queue`. A pull
+request whose local state row holds a `watcher` annotation that holds by both tests keeps it and
+gets no line. A shepherd gives
+no `WAITING watch` line for a pull request whose local state row holds `parked: sweep (watch
+queued)` while `script/opencode_junior status` prints a `queued` line whose `owner=` is its
+launcher's owner string (it ends in its parent's UUID, or reads `none` when its parent is
+`none`): a queued request starts a watch run later.
+
+Whoever launched the shepherd reads its report. For each `WAITING watch <owner>/<repo>#<N>` line
+it starts one `watch` run from a checkout of nifeos/agent_workflow on its host. Before each start,
+run `script/opencode_junior status`. Start nothing, and record that pull request's row `parked:
+sweep (no launcher slot)` when the `slots` line shows every slot in use (`<n>/<n>`), or `parked:
+sweep (per_owner cap)` when the `policy` line's `per_owner` is under 2 or the `row` lines whose
+`owner=` is the launcher's owner string (`<harness>@<host>/<uuid>`, or `none` when it has no UUID)
+leave fewer than 2 free admissions, in the local state with `script/ownership_table set parked
+<owner>/<repo>#<N> sweep "<reason>"`; report it to the maintainer, and when `per_owner` is under 2
+say that the policy needs `per_owner` at least 2 so one watch run leaves the launcher an admission
+for the next sweep or a Flash senior it starts. Otherwise write a file outside every
+repository whose only line is `watch <owner>/<repo>#<N>`, and run, with `<uuid>` your own agent
+UUID from your Agent line, or `none` when you have none:
+
+```
+script/opencode_junior start <checkout> <brief-file> --agent shepherd --parent <uuid> --detach --pull-request <owner>/<repo>#<N>
+```
+
+A start that prints `session <session>` has a watch run. The watch run starts `script/pr_wait
+<owner>/<repo>#<N> --timeout 3000` in the foreground of its turn and records the row `watcher on
+<owner>/<repo>#<N> by <its owner string>` in the same shell call that starts the watcher, by the
+harness recipe in "The watcher": run `script/pr_wait <owner>/<repo>#<N> --timeout 3000 & w=$!`,
+run `script/ownership_table set watcher ... --pid "$w" ...`, then run `wait "$w"`. A start that
+prints `orchestrator: queued <position> (<reason>)` leaves a request that
+`script/opencode_junior drain` starts later, and no command removes it: record that pull request's
+row `parked: sweep (watch queued)` in the local state with `script/ownership_table set parked
+<owner>/<repo>#<N> sweep "watch queued"` and report the printed line and its reason to the
+maintainer. A start that exits non-zero or is refused records `parked: sweep (start refused)`
+with the same `set parked` command and reports it to the maintainer. A launcher that cannot start
+a watch run, because
+`script/opencode_junior start` is refused (an opencode session with this repository's
+configuration, or any session a launcher started) or because its harness gives each shell call
+its own process namespace and a detached run dies with the call, reports every `WAITING watch`
+line to the maintainer, who starts the watch runs from a Claude Code session or a shell on the
+host; the rows stay `parked: sweep (no watch run)` until then. Under Claude Code the launcher
+runs `script/opencode_junior wait <session>` in the background for each watch run, and reads its
+last message as a shepherd report: it starts the `WAITING watch` lines it names, and brings every
+maintainer item.
+
+A watch run holds one launcher slot and one of its requester's `per_owner` admissions until it
+ends; the launcher starts one only with `per_owner` at least 2 and two of its owner's admissions
+free, so one stays for the next sweep or a Flash senior it starts. On a route that gives the
+pull request another mover, it clears the watcher annotation and applies the route, as the watcher
+bullet and the routing table say, and ends; on a route that leaves the row
+`parked: sweep`, it records the row that route gives and ends; when its watcher exits `timeout`,
+it records `parked: sweep (watcher timeout)` with `script/ownership_table set parked
+<owner>/<repo>#<N> sweep "watcher timeout"` and ends, and the next sweep routes the row. In a
+watch run, a route it cannot launch from its session, as when `script/opencode_junior start` is
+refused, gets a pull request comment naming the route and the row `parked: sweep (<route>)`,
+recorded with the same `set parked` command, where `<route>` is the routing table's event kind
+(for example `parked: sweep (behind)`). No timer and no polling agent runs.
+
 ## The junior waiter
 
 A senior that ends with `WAITING junior <session> on <owner>/<repo>#<N>` has left a junior running
@@ -207,12 +284,13 @@ action: the first row that matches it.
 | a draft | read its hold paragraph (`Held on`, `Blocked-by:`, `## What I need from you`); every item it waits on needs a mover. A reviewed draft is never held for demand: route it to finish and merge |
 | an architect fork, a credential, a bench session or a crates.io step | report to the maintainer and park it; never route these to a lane. A bench session runs under `bench-operator` (`agents/bench-operator.md`), with the architect at the desk |
 | the waiter on a session started with `--agent senior-engineer` or `--agent lane` exits 0 (`script/agent_id show <session>` names its `agent_type`) | read the pull request's newest `WAITING` or `STOP` line: `WAITING junior <session>` starts that junior's waiter; `WAITING plan-review` or `WAITING final-review` does nothing, since the `review` route takes it; `STOP sonnet-fallback` starts a Claude Code `senior-engineer` with `model: sonnet`, whose brief names the pull request and the two send-backs; anything else goes to the maintainer |
+| the waiter on a session started with `--agent shepherd` exits 0 (`script/agent_id show <session>` names its `agent_type` `shepherd`) | read its last message as a shepherd report: start each `WAITING watch` line it names, and bring every maintainer item; never launch a senior from it |
 | the junior waiter exits 0 (`junior <session> done`, `stopped` or `failed`) | release the junior's owner (`none`, with the time), then launch a fresh `senior-engineer` on the lane's arm (`sonnet` when the pull request carries a `STOP sonnet-fallback` line, `opus` for a security lane, else `flash`) with the waiter's whole output as its brief, plus one line saying whether it may mark ready and arm (as the first senior's brief said; without that brief, it may not); a shepherd under opencode reports a security lane's senior, or an `opus` or `sonnet` arm, to the maintainer instead of launching it |
 | the junior waiter exits 2 (`running`) | not an event; start the waiter again |
 | a `review` route, or `new-lane` on an answered review wait | as `agents/shepherd.md` ("Stalled lanes") says |
 | `closed` | drop the row |
 | `merged` | drop the row, then run `script/merge_records list <owner>/<repo>#<N>` and give each record it names to its consumer ("The records a merge leaves"); a record it refuses has no consumer and is reported to the maintainer |
-| `timeout` | not an event; start the watcher again, except under opencode, where the row becomes `parked: sweep` ("The watcher") |
+| `timeout` | not an event; start the watcher again, except under opencode, where the row becomes `parked: sweep (watcher timeout)` ("The watch run") |
 
 When the Claude week is exhausted, no reviewer is launched: a review wait stays on the line and
 the sweep leaves it standing until the week resets. THE CLAUDE WEEK. The Claude week is exhausted
@@ -287,22 +365,28 @@ nifeos/agent_workflow renders it. The owner column copies the pull request's own
 (armed: the merge queue or auto-merge moves it, whether or not a watcher runs); `watcher on
 <owner>/<repo>#<M> by <owner string>` (a watcher on `<M>`, the row's own pull request or a
 blocker, whose exit reaches the agent the owner string names; "The watcher" says when it holds);
-`parked: sweep` (nothing runs on it: the next sweep reads it and routes it); `parked: architect
-<link>` (a decision already brought); `parked: bench <issue>` (a `needs-bench` item); `none
-(unclaimed)` (no owner line, or one that names `none`). A `parked: sweep` row keeps its owner line;
-only a pull request parked for the architect or the bench has its owner released ("The owner
-line"). A running junior waiter is not recorded in local state; its pull request renders
-`lane <session>` from the owner line the senior wrote.
+`parked: sweep` (nothing runs on it: the next sweep reads it and routes it; the reason may
+follow in parentheses as `parked: sweep (<reason>)`, for example `parked: sweep (no watch
+run)`, `parked: sweep (no launcher slot)`, `parked: sweep (per_owner cap)`, `parked: sweep (watch
+queued)`, `parked: sweep (start refused)`, `parked: sweep (watcher timeout)`, `parked: sweep
+(dependabot command)` or `parked: sweep (behind)`); `parked: architect <link>` (a decision already
+brought); `parked: bench <issue>` (a
+`needs-bench` item); `none (unclaimed)` (no owner line, or one that names `none`). A `parked:
+sweep` row keeps its owner line; only a pull request parked for the architect or the bench has
+its owner released ("The owner line"). A running junior waiter is not recorded in local state;
+its pull request renders `lane <session>` from the owner line the senior wrote.
 
 The renderer derives `queue` and `lane <agent id>`, and the owner column, from GitHub on every
-render. The shepherd records the two movers GitHub does not record in the local state file with
-`script/ownership_table set parked <pr> (sweep | architect <link> | bench <issue>)` and
-`script/ownership_table set watcher <pr> --target <pr> --by <owner string> --pid <int> --host
-<host> --start <YYYY-MM-DDTHH:MMZ>`, and removes an annotation with
-`script/ownership_table clear <pr>`. The precedence is: an armed pull request renders `queue`;
-otherwise `parked` renders its string; otherwise `watcher` renders `watcher on <target> by <by>`;
-otherwise the GitHub-derived mover renders. An entry whose pull request is no longer open is
-ignored.
+render. The shepherd and its launcher record the two movers GitHub does not record in the local
+state file with `script/ownership_table set parked <pr> (sweep [<reason>] | architect <link> |
+bench <issue>)` and `script/ownership_table set watcher <pr> --target <pr> --by <owner string>
+--pid <int> --host <host> --start <YYYY-MM-DDTHH:MMZ>`, and remove an annotation with
+`script/ownership_table clear <pr>`. `<reason>` is one shell argument of lower-case words
+separated by single spaces, each word of `a-z`, `0-9`, `_` or `-`, stored as
+`parked: sweep (<reason>)`. The precedence is: an armed pull request renders `queue`; otherwise
+`parked` renders its string; otherwise `watcher` renders `watcher on <target> by <by>`; otherwise
+the GitHub-derived mover renders. An entry whose
+pull request is no longer open is ignored.
 
 The file is written atomically, 0600 in a directory created 0700, with no GitHub call. A missing
 state file is empty state, and a malformed state file is a named error, with a non-zero exit and no
@@ -356,9 +440,11 @@ owner line, running checks and the merge queue, over a far shorter idle time.
 The session that runs the orchestrator starts the sweeps, from its own session, for as long as it
 runs; no timer, service or scheduled job starts them. Each sweep is one shepherd session, started
 from a checkout of nifeos/agent_workflow with `script/opencode_junior start <checkout> <brief>
---agent shepherd --parent <uuid|none>`, whose brief says `sweep the board`. Anything else the
-orchestrator has for the shepherd (an arm, a route, a `watch`) goes into that brief, so every
-shepherd session the orchestrator starts is a sweep.
+--agent shepherd --parent <uuid|none>`, whose brief says `sweep the board`. A `watch` run is the
+other kind of shepherd session ("The watch run"): it starts detached with
+`--pull-request <owner>/<repo>#<N>` and its brief says `watch <owner>/<repo>#<N>`, and it is not a
+sweep. Anything else the orchestrator has for a sweep (an arm, a route) goes into that brief, so
+every shepherd session the orchestrator starts without `--pull-request` is a sweep.
 
 A sweep is due one hour after the previous sweep began. The orchestrator checks at that time, or,
 when it is not acting then, the next time it acts. When the previous sweep has ended, it starts the
@@ -367,18 +453,51 @@ and the next check falls one hour later. Two records the orchestrator's host alr
 both questions, and the cadence keeps no state of its own:
 
 - The previous sweep began at the `start` of the newest opencode `shepherd` launch row in the
-  host's agent ledger (README, "Agent IDs"; the path is in `script/agent_id`'s docstring). The
-  ledger appends rows in launch order, so it is the last such row, and its `handle` is the sweep's
+  host's agent ledger whose session state names no `pull_request` (README, "Agent IDs"; the ledger
+  path is in `script/agent_id`'s docstring, and a detached session's state file is
+  `<cache>/agent_workflow/opencode/sessions/<session>.json`, from `script/opencode_junior`'s
+  docstring, where `<cache>` is `$XDG_CACHE_HOME` or `~/.cache`). A watch run is detached with
+  `--pull-request`, so its state names the pull request; a sweep runs in the foreground and writes
+  no state file, so its state has no `pull_request`. The ledger appends rows in launch order, so
+  read it from the newest row back and take the first launch row with `agent_type` `shepherd`,
+  `harness` `opencode` and no `pull_request` in its session state; its `handle` is the sweep's
   session:
 
   ```
-  grep '"agent_type":"shepherd"' <ledger path> | grep '"harness":"opencode"' | tail -1
+  python3 -c 'import json,os,sys
+  try: lines = open(sys.argv[1]).read().splitlines()
+  except OSError: lines = []
+  for line in reversed(lines):
+      try: row = json.loads(line)
+      except ValueError: continue
+      if not (isinstance(row, dict) and row.get("row") == "launch"
+              and row.get("agent_type") == "shepherd"
+              and row.get("harness") == "opencode"):
+          continue
+      try:
+          state = json.load(open(os.path.join(sys.argv[2],
+                                              str(row.get("handle")) + ".json")))
+      except (OSError, ValueError):
+          state = {}
+      if not (isinstance(state, dict) and state.get("pull_request")):
+          print(json.dumps(row))
+          break' <ledger path> <sessions directory>
   ```
 
+  With no such row, or a missing ledger file, no sweep has run.
 - That sweep is still running while `script/opencode_junior status` prints a `row <session>` line
   for its session whose `pid=` is alive (`ps -p <pid>` exits 0). The launcher holds that row for the
   whole run and releases it when the run ends, so no row, or a row whose pid is gone, means the
   sweep has ended.
+
+A sweep start that prints `orchestrator: queued <position> (<reason>)` has not started: it writes
+no shepherd ledger row, so the previous sweep stays the one these records name. The orchestrator
+reports the printed line to the maintainer. While `script/opencode_junior status` prints a `queued`
+line whose `owner=` is the orchestrator's own owner string (`<harness>@<host>/<uuid>`, or `none`
+when it has no UUID), the orchestrator starts no new sweep: at each act it runs
+`script/opencode_junior drain` instead and reports the queued line to the maintainer. The queued
+request stays in the launcher's queue until drain starts it, and then its ledger row begins that
+sweep.
 
 Each sweep runs these steps:
 
@@ -411,11 +530,12 @@ Each sweep runs these steps:
    it names. A `watcher on` row holds only by the two tests under "The watcher"; a row that fails
    them, or that names no owner string after `by`, is routed as step 9 says and its local
    annotation is replaced or cleared with `script/ownership_table set ...` or `clear ...`. A
-   `parked: sweep` row is routed the same way and its local annotation updated. Check too that its
-   owner is live (`script/owner_state show <owner>`); release an owner only on a `new-lane` route
-   (step 2). For an owner `opencode@<host>/<session>` on this host, run
-   `script/opencode_junior wait <session> --timeout 0`: `running` keeps the owner live, and an
-   ended junior routes by the routing table. An owner on another host is that host's to check.
+   `parked: sweep` row, with or without a reason after it in parentheses, is routed the same way
+   and its local annotation updated. Check too that its owner is live (`script/owner_state show
+   <owner>`); release an owner only on a `new-lane` route (step 2). For an owner
+   `opencode@<host>/<session>` on this host, run `script/opencode_junior wait <session> --timeout
+   0`: `running` keeps the owner live, and an ended junior routes by the routing table. An owner
+   on another host is that host's to check.
 5. For each draft, read its hold paragraph and check every item it waits on.
 6. List the open pull requests Dependabot opened (`gh search prs --owner nifeos --owner partsfoundry
    --state open --author app/dependabot`). Route each that is not armed by "Dependency reviews",
@@ -444,7 +564,14 @@ Each sweep runs these steps:
    `script/stale_lanes` listed is such a row. When the routing table gives a mover GitHub does not
    record (`parked: ...` or `watcher on ...`), record it in the local state with
    `script/ownership_table set ...`; when the mover is one GitHub records, clear any stale local
-   annotation with `script/ownership_table clear <pr>`. Nothing waits for the next sweep.
+   annotation with `script/ownership_table clear <pr>`. Under opencode, a pull request that needs
+   a watch run and that the sweep leaves waiting gets the row `parked: sweep (no watch run)`,
+   recorded with `script/ownership_table set parked <owner>/<repo>#<N> sweep "no watch run"`, and
+   a `WAITING watch <owner>/<repo>#<N>` line in the report, as "The watch run" says. A row whose
+   local state holds `parked: sweep (watch queued)` while `script/opencode_junior status` prints a
+   `queued` line whose `owner=` is its launcher's owner string keeps its row and gets no line.
+   Nothing waits for the next sweep.
 10. Update the local state for every annotation the sweep changed, run `script/ownership_table` to
     render the table (the table is not written to any issue), and report one line: open, armed,
-    with a lane, parked, and what moved.
+    with a lane, parked, and what moved. Under opencode, end the report with the `WAITING watch`
+    lines "The watch run" gives, one per line.
