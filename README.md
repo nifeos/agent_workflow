@@ -491,20 +491,53 @@ machine's files, and changes nothing.
 
 ## The ownership table
 
-`script/ownership_table` generates the table `skills/queue/SKILL.md` ("The ownership table") keeps:
-one row per open pull request in nifeos and partsfoundry, with its owner line's owner and time and
-the thing moving it. It lists each organization's repositories and reads their open pull requests
-through `gh`, one GraphQL call per ten repositories, and prints the rows sorted by repository and
-number. An armed pull request's mover is `queue`; an owned one's is `lane <agent id>`; one no lane
-claims, because its owner line is missing or names `none`, keeps its row with `none (unclaimed)`
-and is counted in the line after the table.
+The table `skills/queue/SKILL.md` ("The ownership table") keeps is host-local state, never
+committed, at `$XDG_STATE_HOME/agent_workflow/ownership-table.json` (default
+`~/.local/state/agent_workflow/ownership-table.json` when `XDG_STATE_HOME` is unset or empty).
+`script/ownership_table` renders it: one row per open pull request in nifeos and partsfoundry, with
+its owner line's owner and time and the thing moving it. The renderer lists each organization's
+repositories and reads their open pull requests through `gh`, one GraphQL call per ten
+repositories, and prints the rows sorted by repository and number. It is print-only and has no
+`--write`; issue #86 and its `ownership-table` label are retired.
+
+The state file is one JSON object with a `rows` object keyed `<owner>/<repo>#<N>`, the row's pull
+request. A row holds `updated`, a UTC time written `2026-12-20T06:30Z`, and exactly one annotation:
+`parked`, a string that is exactly `parked: sweep`, `parked: architect <link>` or `parked: bench
+<issue>`; or `watcher`, an object with exactly `target` (the pull request the watcher polls,
+`<owner>/<repo>#<M>`), `by` (the owner string that receives the watcher's exit,
+`<harness>@<host>/<agent>`), `pid` (a positive integer), `host` (the host part of `by`) and
+`start` (a UTC time). A missing state file is empty state; a file that does not parse or breaks the
+schema is a named error, exit 2, with no table.
+
+The renderer derives the owner column, `queue` (armed, whether from a merge-queue entry or
+auto-merge) and `lane <agent id>` from GitHub on every render. A running junior waiter is not
+recorded locally: its pull request renders `lane <session>` from the owner line the senior wrote,
+and there is no `junior <session>` mover. The two movers GitHub does not record are the shepherd's,
+recorded with `script/ownership_table set parked <pr> (sweep | architect <link> | bench <issue>)`,
+`script/ownership_table set watcher <pr> --target <pr> --by <owner string> --pid <int> --host
+<host> --start <YYYY-MM-DDTHH:MMZ>` and removed with `script/ownership_table clear <pr>`. The
+precedence is: an armed pull request renders `queue`; otherwise `parked` renders its string;
+otherwise `watcher` renders `watcher on <target> by <by>`; otherwise the GitHub-derived mover
+renders. An entry whose pull request is no longer open is ignored, and one no lane claims keeps its
+row with `none (unclaimed)`.
+
+Each state-update command takes a blocking exclusive `flock` on `<state path>.lock` before it loads
+the state and holds it through the write, and makes no GitHub call. The write is atomic: the state
+is validated, written to a temporary file mode 0600 in a directory created 0700, and moved over the
+target with `os.replace`, so a failure leaves the previous file as it was. A render takes no lock
+and changes nothing.
 
 A repository that is listed and not answered is printed as `unreachable <owner>/<repo>
 (<reason>)` and the run exits 1; one with more than 100 open pull requests is `incomplete` and
 exits 1 too. It never prints a table in place of a repository it could not read: when nothing could
-be read, it prints the reasons alone and exits 2. `--write` replaces the table in the open issue
-labeled `ownership-table`, or in the issue it numbers, and refuses to write when anything was
-unread, so a bad run never empties a repository's rows.
+be read, it prints the reasons alone and exits 2. The line after the table counts each row by its
+rendered mover: `open`, `lane`, `queue`, `watcher`, `parked`, `unclaimed` and `unread`.
+`script/ownership_table --selftest` checks all of this with no network call.
+
+Today no shepherd runs sandboxed (#243 is a draft and `script/opencode_junior` starts no agent
+through it); a later part of #242 that runs the shepherd under `script/sandbox` hides
+`~/.local/state/agent_workflow` and sets `HOME` to the session directory, so that part must expose
+this state file or except it.
 
 ## Owner state
 
