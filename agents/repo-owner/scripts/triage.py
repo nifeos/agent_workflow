@@ -7,6 +7,7 @@
     triage.py hold <owner>/<repo> <N> --label L
     triage.py release <owner>/<repo> <N> --label L
     triage.py inbox <owner>/<repo>             triage the inbox within the configured budget
+    triage.py missing <owner>/<repo>           incomplete trusted issues not yet commented on
     triage.py stale <owner>/<repo> [<owner>/<repo>...]
                                                print repositories with a stale untriaged issue
     triage.py --selftest
@@ -35,13 +36,19 @@ stops after the configured budget. An issue whose author is not trusted under `[
 as `#<number> untrusted intake` and is neither labelled nor commented on, and it does not count
 against the budget. An issue with the six labelled fields, Customer, Driver, Scope or What,
 Acceptance, Dependencies or Needs or a non-empty `Blocked-by:` or `Blocked by:` line, and Priority,
-bold or plain and case-insensitive, each with non-empty text after the colon, gets the configured
-primary ready label (`labels.primary_ready`). An issue without them gets one comment,
-`Triage: missing <names>.`, with the missing names in field order joined by a comma and a space,
-and no ready label. An issue already carrying a `Triage: missing` comment from a trusted author is
-skipped, and an issue whose author adds the missing fields later gets the label on a later run.
-`inbox` prints one line for each acted or untrusted issue and a final line
-`inbox: triaged <n>, missing <n>, untriaged remaining <n>`.
+bold or plain and case-insensitive, each with non-empty text after the colon or written as an issue
+form renders it (a `### <name>` heading whose section, up to the next heading, holds text other than
+`_No response_`), gets the configured primary ready label (`labels.primary_ready`). An issue without
+them gets one comment, `Triage: missing <names>.`, with the missing names in field order joined by a
+comma and a space, and no ready label. An incomplete issue already carrying a `Triage: missing`
+comment from a trusted author is skipped; once its fields are added, by its author or its owner, a
+later run labels it, comment or not. `inbox` prints one line for each acted or untrusted issue and a
+final line `inbox: triaged <n>, missing <n>, untriaged remaining <n>`.
+
+`missing` reads as `inbox` does and changes nothing. It prints `#<number> missing: <names>` for each
+untriaged issue from a trusted author that lacks a field and carries no trusted `Triage: missing`
+comment, oldest first, at most the configured budget. The owner fills those issues' fields from what
+they already say before `inbox` runs (`agents/repo-owner.md`, "Triage").
 
 `inbox` acts on trusted authors only and loads trust with `trust.load_trust(settings, run=gh)`. A
 `Triage: missing` comment counts only when its author is trusted, and comment authors are checked
@@ -109,6 +116,12 @@ FIELDS = (
 )
 BLOCKED_NAMES = ('blocked-by', 'blocked by')
 TRIAGE_MISSING_PREFIX = 'Triage: missing'
+FORM_HEADING = re.compile(r'###\s+(.*?)\s*$')
+ANY_HEADING = re.compile(r'#{1,6}\s')
+NO_RESPONSE = '_No response_'
+WORK_FORM = os.path.normpath(os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), '..', '..', '..',
+    '.github', 'ISSUE_TEMPLATE', 'work.yml'))
 
 
 def gh(*args, input_text=None):
@@ -155,14 +168,39 @@ def ready(items, labels):
             and not classify(i, labels)['closed'] and not classify(i, labels)['claimed']]
 
 
+def section_text(lines):
+    """The text of an issue form's section: the lines before the next heading, stripped.
+
+    None when the section is empty or holds only `_No response_`, which GitHub writes for an
+    input left blank."""
+    kept = []
+    for line in lines:
+        if ANY_HEADING.match(line):
+            break
+        kept.append(line)
+    text = '\n'.join(kept).strip()
+    if not text or text == NO_RESPONSE:
+        return None
+    return text
+
+
 def field_text(body, names):
-    """The text after the first matching field line with non-empty text, else None."""
-    for line in (body or '').splitlines():
+    """The text of the first matching field with non-empty text, else None.
+
+    A field is a line `<name>: <text>`, bold or plain and in any case, or a `### <name>`
+    heading and its section, as GitHub renders an issue form's input."""
+    lines = (body or '').splitlines()
+    for index, line in enumerate(lines):
+        heading = FORM_HEADING.match(line)
         for name in names:
             found = re.match(r'\s*(?:\*\*)?' + re.escape(name) + r'(?:\*\*)?:\s*'
                              r'(?:\*\*)?(.*)$', line, re.IGNORECASE)
             if found and found.group(1).strip():
                 return found.group(1).strip()
+            if heading and heading.group(1).lower() == name:
+                text = section_text(lines[index + 1:])
+                if text:
+                    return text
     return None
 
 
@@ -176,6 +214,38 @@ def missing_fields(body):
             continue
         absent.append(name)
     return absent
+
+
+def form_fields(path):
+    """Each input, textarea and dropdown of an issue form, in order, as a dict with `type`,
+    `label`, `required` and `options`.
+
+    It reads the layout this repository's forms are written in (two-space indentation, one key
+    per line), not YAML."""
+    elements = []
+    with open(path, encoding='utf-8') as f:
+        for line in f.read().splitlines():
+            start = re.fullmatch(r'  - type: (\S+)', line)
+            label = re.fullmatch(r'      label: (.+)', line)
+            required = re.fullmatch(r'      required: (true|false)', line)
+            option = re.fullmatch(r'        - (.+)', line)
+            if start:
+                elements.append({'type': start.group(1), 'label': None, 'required': False,
+                                 'options': []})
+            elif elements and label:
+                elements[-1]['label'] = label.group(1).strip('"')
+            elif elements and required:
+                elements[-1]['required'] = required.group(1) == 'true'
+            elif elements and option:
+                elements[-1]['options'].append(option.group(1).strip('"'))
+    return [element for element in elements if element['type'] != 'markdown']
+
+
+def form_body(elements, values):
+    """The issue body GitHub renders from a form's elements and the values typed into them."""
+    return '\n\n'.join(
+        f"### {element['label']}\n\n{values.get(element['label']) or NO_RESPONSE}"
+        for element in elements) + '\n'
 
 
 def issue_author_trusted(issue, trusted):
@@ -284,6 +354,27 @@ def inbox(repo, settings):
     return 0
 
 
+def missing(repo, settings):
+    """Print the incomplete trusted issues not yet commented on, oldest first, and change nothing."""
+    labels = settings['labels']
+    budget = settings['triage']['budget']
+    trusted = trust.load_trust(settings, run=gh)
+    pending = sorted(untriaged(issues(repo), labels),
+                     key=lambda i: (i.get('createdAt') or '', i['number']))
+    shown = 0
+    for issue in pending:
+        if shown >= budget:
+            break
+        if not issue_author_trusted(issue, trusted):
+            continue
+        absent = missing_fields(issue.get('body'))
+        if not absent or has_triage_comment(issue, trusted):
+            continue
+        print(f"#{issue['number']} missing: {', '.join(absent)}")
+        shown += 1
+    return 0
+
+
 def stale(repos, settings):
     labels = settings['labels']
     age_hours = settings['triage']['age_hours']
@@ -313,7 +404,8 @@ def main(argv):
             return 1
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument('command',
-                        choices=('list', 'ready', 'label', 'hold', 'release', 'inbox'))
+                        choices=('list', 'ready', 'label', 'hold', 'release', 'inbox',
+                                 'missing'))
     parser.add_argument('repo')
     parser.add_argument('number', nargs='?', type=int)
     parser.add_argument('--label')
@@ -322,7 +414,8 @@ def main(argv):
     except SystemExit:
         print(usage, file=sys.stderr)
         return 2
-    if args.command == 'inbox' and (args.number is not None or args.label is not None):
+    if args.command in ('inbox', 'missing') and (args.number is not None
+                                                 or args.label is not None):
         print(usage, file=sys.stderr)
         return 2
     try:
@@ -330,6 +423,8 @@ def main(argv):
         labels = settings['labels']
         if args.command == 'inbox':
             return inbox(args.repo, settings)
+        if args.command == 'missing':
+            return missing(args.repo, settings)
         if args.command == 'list':
             for issue in untriaged(issues(args.repo), labels):
                 state = classify(issue, labels)
@@ -420,6 +515,33 @@ def selftest():
         ('default ready description', labels['ready_description'],
          'Assessed, ordered and claimable unless a hold label says otherwise.'),
         ('default claim command', settings['claim']['command'], 'script/claim'),
+    ]
+    elements = form_fields(WORK_FORM)
+    form_values = {'Customer': 'a user', 'Driver': 'the scheduler', 'Scope': 'triage',
+                   'Acceptance': 'the label', 'Dependencies': 'none',
+                   'Priority': 'high'}
+    all_names = [name for name, _ in FIELDS]
+    cases += [
+        ('work form labels', [e['label'] for e in elements],
+         ['Customer', 'Driver', 'Scope', 'Acceptance', 'Dependencies', 'Priority', 'Details']),
+        ('work form labels are the field names', [e['label'] for e in elements[:6]], all_names),
+        ('work form required', [e['required'] for e in elements], [True] * 6 + [False]),
+        ('work form priority options', elements[5]['options'], ['high', 'medium', 'low']),
+        ('form body triages', missing_fields(form_body(elements, form_values)), []),
+        ('form body without priority names it',
+         missing_fields(form_body(elements, dict(form_values, Priority=None))), ['Priority']),
+        ('empty form section is missing',
+         missing_fields('### Customer\n\n### Driver\n\nthe scheduler\n'),
+         ['Customer', 'Scope', 'Acceptance', 'Dependencies', 'Priority']),
+        ('other heading level is not a field', missing_fields('## Customer\n\na user\n'),
+         all_names),
+        ('form heading in any case', field_text('### customer\n\na user\n', ('customer',)),
+         'a user'),
+        ('form section stops at a heading',
+         field_text('### Scope\n\ntriage\n\n## Notes\n\nmore\n', ('scope',)), 'triage'),
+        ('field lines still triage',
+         missing_fields('**Customer:** a user\nDriver: the scheduler\n**What:** triage\n'
+                        'Acceptance: the label\nNeeds: none\n**Priority:** high\n'), []),
     ]
     calls = []
 
@@ -688,6 +810,49 @@ def selftest():
                   [call for call in recorded if call[:3] == ('issue', 'comment', '52')],
                   out.splitlines()),
                  (True, [], ['#52 triaged: triaged',
+                             'inbox: triaged 1, missing 0, untriaged remaining 0'])))
+
+            fixture_m = [
+                issue(60, '2026-12-15T00:00:00Z', half_fields, author={'login': 'outsider'}),
+                issue(61, '2026-12-16T00:00:00Z', all_fields),
+                issue(62, '2026-12-17T00:00:00Z', half_fields,
+                      comments=[comment('Triage: missing Acceptance, Priority.')]),
+                issue(63, '2026-12-18T00:00:00Z', half_fields),
+                issue(64, '2026-12-19T00:00:00Z', 'no fields here\n'),
+            ]
+            fake, recorded = fake_inbox(fixture_m)
+            rc, out, _ = run_main(['missing', 'o/r'], fake)
+            cases.append(
+                ('missing lists trusted incomplete uncommented issues',
+                 (rc, out.splitlines()),
+                 (0, ['#63 missing: Acceptance, Priority',
+                      '#64 missing: Customer, Driver, Scope, Acceptance, Dependencies, '
+                      'Priority'])))
+            cases.append(
+                ('missing changes nothing',
+                 [call for call in recorded
+                  if call[:2] in (('issue', 'edit'), ('issue', 'comment'))], []))
+            fake, recorded = fake_inbox(fixture_m)
+            rc, out, _ = run_main(['missing', 'o/r'], fake, budget_one)
+            cases.append(('missing stops at the budget', (rc, out.splitlines()),
+                          (0, ['#63 missing: Acceptance, Priority'])))
+            fake, recorded = fake_inbox(fixture_m)
+            rc, out, err = run_main(['missing', 'o/r', '4'], fake)
+            cases.append(('missing refuses an issue number', rc, 2))
+
+            fixture_n = [
+                issue(65, '2026-12-19T00:00:00Z', form_body(elements, form_values),
+                      comments=[comment('Triage: missing Priority.')]),
+            ]
+            fake, recorded = fake_inbox(fixture_n)
+            rc, out, _ = run_main(['inbox', 'o/r'], fake)
+            cases.append(
+                ('inbox labels a form issue edited after its comment',
+                 (called(recorded, 'issue', 'edit', '65', '-R', 'o/r',
+                         '--add-label', 'triaged'),
+                  [call for call in recorded if call[:3] == ('issue', 'comment', '65')],
+                  out.splitlines()),
+                 (True, [], ['#65 triaged: triaged',
                              'inbox: triaged 1, missing 0, untriaged remaining 0'])))
 
             fixture_f = [
