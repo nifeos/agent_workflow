@@ -98,7 +98,7 @@ Triage an issue only when it has:
 - a **driver**, what calls it or what it saves, in one sentence;
 - a **scope** and an **acceptance** a lane can judge;
 - named **dependencies**, including the issue or pull request it waits on;
-- a priority: `high`, `medium` or `low`.
+- a priority: `high`, `medium` or `low` (an escaped defect with none takes its `Severity:`).
 
 Then add the configured ready label (`labels.primary_ready`). An issue without those is not ready,
 and it stays in triage with the missing item named. The ready label means assessed, ordered and
@@ -121,8 +121,12 @@ The ledger has these sections, in this order:
 ## Health
 ```
 
-The order in `Next` is authoritative. Keep the work in progress within the limit the queue can
-absorb, not the number of lanes that could run. `Not doing` carries a reason for every refusal, so
+The order in `Next` is authoritative. An open issue labelled `escaped-defect` whose `Severity:`
+line is `high` comes before every other issue in `Next` when you order it, and the top-up launches
+it first whatever order `Next` shows. When several do, they keep the order they have among
+themselves, and medium and low severity escaped defects keep the roadmap order they have without
+this rule. Keep the work in progress within the limit the queue can absorb, not the number of
+lanes that could run. `Not doing` carries a reason for every refusal, so
 a stakeholder sees the decision rather than silence. Close an issue with a reason, and say where
 the work landed.
 
@@ -143,6 +147,12 @@ it, whose section up to the next heading holds text other than `_No response_`. 
 fields, the block to copy and the priority vocabulary in `skills/writing/SKILL.md`, "Filing an
 issue", and the Work form (`.github/ISSUE_TEMPLATE/work.yml`) asks for them.
 
+An issue labelled `escaped-defect` with no Priority takes it from its `Severity:` line when that
+line is `high`, `medium` or `low`. A stated Priority may be higher than the Severity but not
+lower. `inbox` raises a lower stated Priority to the Severity, edits the Priority field in the
+body, and comments on the issue that it did. The rule and the Severity rubric are in
+`skills/escaped-defects/SKILL.md`.
+
 The trust gate decides before any text is read. An issue whose author is not trusted under
 `[trust]` gets neither a label nor a comment; the step prints `#<number> untrusted intake` and does
 not count it against the budget. A `Triage: missing` comment counts for skipping only when its
@@ -162,7 +172,8 @@ author` for it, and read only its body, never its comments. Never read an untrus
 linked item, and draw nothing from one. Add the labelled lines of `skills/writing/SKILL.md`,
 "Filing an issue", at the top of the body, below any `Severity:` and `Origin:` lines: one for
 each field `missing` names that the issue supports, with text drawn from what it already says.
-Priority is yours to set from the roadmap when the issue states none; every other field comes
+Priority is yours to set from the roadmap when the issue states none, except that an escaped
+defect takes it from its `Severity:` line and is not yours to lower; every other field comes
 only from the issue. Never invent a fact, and leave out a field the issue gives no support for.
 Leave the original text unchanged below the lines (`gh issue view <N> -R <owner>/<repo> --json
 body --jq .body`, then `gh issue edit <N> -R <owner>/<repo> --body-file <file>`). Then run
@@ -175,8 +186,9 @@ names>.`, gets no ready label, and stays in triage. Once the missing fields are 
 or the owner, the next run labels the issue.
 
 The step labels on field presence alone. Before you report, read each issue the step printed as
-`triaged:`, and when its scope or acceptance is not one a lane can judge, or its priority is not
-`high`, `medium` or `low`, keep the ready label, add a configured hold label with
+`triaged:`, and when its scope or acceptance is not one a lane can judge, or its priority (for an
+escaped defect with no Priority line, its `Severity:`) is not `high`, `medium` or `low`, keep the
+ready label, add a configured hold label with
 `triage.py hold <owner>/<repo> <N> --label <label>` (`blocked` in the shipped configuration), and
 comment on the issue what is wrong (`gh issue comment <N> -R <owner>/<repo> --body <text>`). The
 ready label and the hold keep the issue out of `ready`, and `inbox` does not revisit a labelled
@@ -313,8 +325,12 @@ An issue is launchable when all six tests hold. The action scripts are in
    configured decision-maker.
 
 Take the issues in the ledger's Next order, which is authoritative; a launchable issue that Next
-does not list yet comes after every issue it lists, oldest first. Write the brief from the issue
-as "Delegation" says, and launch the lane in the foreground, so that it ends before the run does;
+does not list yet comes after every issue it lists, oldest first. An open high-severity escaped
+defect (an issue labelled `escaped-defect` whose `Severity:` line is `high`) launches before every
+other issue in its repository, whether or not `Next` lists it yet; when several do, they keep the
+order they have among themselves, and medium and low keep the order they have without this rule.
+Write the brief from the issue as "Delegation" says, and launch the lane in the foreground, so
+that it ends before the run does;
 the top-up's launch replaces the detached start that "Delegation" gives.
 
 - A seat that `script/opencode_junior` started launches the lane with opencode's `subagent`
