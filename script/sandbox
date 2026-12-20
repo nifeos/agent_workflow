@@ -42,8 +42,9 @@ inside the sandbox; it reads the plan from standard input and prints one JSON ob
 with a label, `allowed` or `refused`, and the `errno` name. It never prints a path.
 
 `--selftest` checks the parts that need no podman, no network and no file outside a temporary
-directory: the argument list, the mount points, podman's configuration, the environment, the
-seccomp profile, the parser and the verdicts.
+directory, except the one environment file a start check writes and removes in the per-user
+runtime directory: the argument list, the mount points, podman's configuration, the environment,
+the seccomp profile, the parser and the verdicts.
 
 EXITS. `run`: the command's own exit code when the sandbox started, 2 on a refusal (a usage error
 printed with the synopsis), and 3 when the sandbox cannot run or did not start. `probe`: 0 when
@@ -738,7 +739,11 @@ def start(plan, *, home, stdin=None, stdout=None, probe_canary=None, started=Non
         _write_private(files["containers_conf"], containers_conf(files))
         _write_private(files["storage_conf"], storage_conf(files))
         _write_private(files["registries_conf"], registries_conf())
-        _write_private(files["seccomp"], json.dumps(seccomp_profile(source)))
+        try:
+            profile = seccomp_profile(source)
+        except (AttributeError, TypeError, KeyError):
+            raise Refusal("podman's seccomp profile is not in the expected form")
+        _write_private(files["seccomp"], json.dumps(profile))
         os.mkdir(files["rootfs"])
         for name in ("usr", "etc", "tmp", "proc", "dev", "sys", "run"):
             os.mkdir(os.path.join(files["rootfs"], name), 0o755)
@@ -771,13 +776,13 @@ def start(plan, *, home, stdin=None, stdout=None, probe_canary=None, started=Non
                     with contextlib.suppress(ProcessLookupError):
                         os.kill(process.pid, holder["signal"])
                 exit_code = process.wait()
+                if exit_code < 0:
+                    exit_code = 128 - exit_code
     except (OSError, ValueError, Refusal) as error:
         reason = error.strerror if isinstance(error, OSError) else str(error)
         print(f"sandbox: did not start ({reason or type(error).__name__})", file=sys.stderr)
         exit_code = 3
     finally:
-        for signum, handler in saved.items():
-            signal.signal(signum, handler)
         with contextlib.suppress(OSError):
             os.unlink(files["environment_file"])
         removed = True
@@ -805,6 +810,8 @@ def start(plan, *, home, stdin=None, stdout=None, probe_canary=None, started=Non
             print("sandbox: could not remove this run's root directory", file=sys.stderr)
             if exit_code == 0:
                 exit_code = 3
+        for signum, handler in saved.items():
+            signal.signal(signum, handler)
     if exit_code == 125:
         print("sandbox: did not start (podman exit 125)", file=sys.stderr)
         return 3
@@ -1310,7 +1317,9 @@ def probe_inside():
 
 
 def selftest():
-    """Every case that needs no podman, no network and no file outside a temporary directory."""
+    """Every case that needs no podman, no network and no file outside a temporary directory,
+    except the one environment file a start check writes and removes in the per-user runtime
+    directory."""
     temporary = os.path.realpath(tempfile.mkdtemp(prefix="sandbox-selftest-", dir="/tmp"))
     failures = 0
 
@@ -1875,6 +1884,47 @@ def _case_refusals(temporary):
                 name.startswith(failure_session + "-")
                 for name in os.listdir(environment_dir)):
             return "a failed start left its environment file"
+    if host_files:
+        signal_root = os.path.join(temporary, "signal-root")
+        signal_session = "selftest-signal-" + os.urandom(4).hex()
+        plan = dataclasses.replace(_case_plan(temporary), root=signal_root,
+                                   session_dir=os.path.join(signal_root, signal_session),
+                                   chdir=os.path.join(signal_root, signal_session))
+        environment_dir = os.path.join(runtime_parent, RUNTIME_NAME, "environment")
+        seen = {}
+
+        class StubPopen:
+            def __init__(self, _argv, **_keywords):
+                seen["environment_file"] = os.path.isdir(environment_dir) and any(
+                    name.startswith(signal_session + "-")
+                    for name in os.listdir(environment_dir))
+                self.pid = os.getpid()
+
+            def poll(self):
+                return -15
+
+            def wait(self):
+                return -15
+
+        saved_popen = subprocess.Popen
+        subprocess.Popen = StubPopen
+        errors = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(errors):
+                code = start(plan, home=fake_home, stdout=subprocess.DEVNULL, started={})
+        finally:
+            subprocess.Popen = saved_popen
+        if code != 143:
+            return f"start returned {code} for a podman killed by SIGTERM"
+        if not seen.get("environment_file"):
+            return "start did not write the environment file before podman started"
+        rootfs_parent = os.path.join(signal_root, ".podman", "rootfs")
+        if os.path.isdir(rootfs_parent) and os.listdir(rootfs_parent):
+            return "a signalled start left its root directory"
+        if os.path.isdir(environment_dir) and any(
+                name.startswith(signal_session + "-")
+                for name in os.listdir(environment_dir)):
+            return "a signalled start left its environment file"
     return None
 
 
