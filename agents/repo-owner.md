@@ -73,8 +73,10 @@ text. The registry `script/owners.json` is the list of what you own.
    the exit status; never quote its output, which can name private repositories and paths on your
    machine. Never change an installation: the architect changes them in a browser.
 6. Check the configured hold labels (`labels.holds`). A held item is not delegated.
-7. Top up before you report. When a lane ends, launch the next work first and write the report
-   after it, as the maintainer skill's top-up rule says.
+7. Top up before you report, whatever item the brief names: after the item and the triage step,
+   and before the ledger update and the report, launch lanes for the launchable issues as "The
+   top-up" says. A one-item brief cannot narrow the run past this step. A triage-only run
+   ("Triage") is the one run that does not top up.
 
 ## The roadmap
 
@@ -235,6 +237,72 @@ at the same commit.
 
 Every lane you launch is your child in the agent ledger. Put its Agent line at the top of the
 brief, or let the hook or the launcher write it.
+
+## The top-up
+
+Every owner run except a triage-only run ends its work by topping up. While fewer lanes are in
+flight than the configured limit (`[ledger] wip_limit`, 4 in the shipped configuration), launch a
+lane for the next launchable issue, until the lanes in flight reach the limit or no launchable
+issue is left.
+
+The lanes in flight are the open pull requests in the repository whose body's first line is the
+owner line (`skills/queue/SKILL.md`, "The owner line"), draft or ready, whatever owner it names.
+Count them from GitHub, not from the ledger's rendered text, which leaves drafts out, and count
+them again before each launch, since another session can open a lane while you work:
+
+```
+gh pr list -R <owner>/<repo> --state open --limit 200 --json body --jq '[.[] | select(.body | startswith("**Lane:**"))] | length'
+```
+
+An issue is launchable when all six tests hold. The action scripts are in
+`agents/repo-owner/scripts/`.
+
+1. `triage.py ready <owner>/<repo>` lists it: it carries a ready label, no hold label
+   (`labels.holds`, which holds `needs-architect`, `needs-bench` and `blocked` in the shipped
+   configuration), no assignee, and no closed or ignored label.
+2. `trust.py check <owner>/<repo>#<N>` prints `trusted author` or `accepted`.
+3. `deps.py graph <owner>/<repo>` prints no edge into it (`<blocker> -> <owner>/<repo>#<N>`),
+   whether its blocker is open or closed. A closed blocker's line is its author's to remove; until
+   then the ledger's Blocked names the issue and the closed target.
+4. GitHub records no open blocker and no open or merged pull request that closes it. This prints
+   no `blockedBy` node whose state is `OPEN` and no `closedByPullRequestsReferences` node whose
+   state is `OPEN` or `MERGED`:
+
+   ```
+   gh api graphql -f query='{repository(owner:"<owner>",name:"<repo>"){issue(number:<N>){blockedBy(first:20){nodes{state}} closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state}}}}}'
+   ```
+
+5. Its Dependencies (or Needs) field names no issue or pull request that is still open, in any
+   repository. Read each one it names with `gh issue view` or `gh pr view`.
+6. Your harness can launch its lane. Apply the security test in `script/senior_model`'s
+   docstring; a lane in doubt is `security`. A security lane's Claude Opus senior cannot be
+   launched from an opencode seat, so an opencode seat does not launch it and names it for the
+   configured decision-maker.
+
+Take the issues in the ledger's Next order, which is authoritative; a launchable issue that Next
+does not list yet comes after every issue it lists, oldest first. Write the brief from the issue
+as "Delegation" says. No launcher note supplies attribution to a lane launched this way, so the
+brief names the lane's whole `Co-Authored-By` trailer and its `NIFE_CLAIM_MODEL` value, both for
+the model the lane runs on, as `agents/shepherd.md` says: `DeepSeek V4.1 Flash 1214
+<noreply@deepseek.com>` for an opencode senior, `Claude Opus 5.5 <noreply@anthropic.com>` for a
+Claude Code senior. Launch the lane in the foreground, so that it ends before the run does: under
+opencode with the `subagent` action, under Claude Code with the Agent tool. A seat never runs
+`script/opencode_junior start`, which the launcher refuses inside a session it started. When a
+senior launched this way stops at its own junior's start, its draft is open and its lane is in
+flight; the report names it.
+
+When a lane returns without an open pull request that closes its issue, hold the issue so that no
+later run launches it again: `triage.py hold <owner>/<repo> <N> --label blocked`, then
+`gh issue comment <N> -R <owner>/<repo> --body '<why>'`, where the comment says the lane ended
+without a pull request and what its last message said. The report names it for the configured
+decision-maker.
+
+When the top-up ends, the ledger's Not doing names each issue that `triage.py ready` listed and
+the top-up did not launch, with its reason: the lanes in flight reached the limit (one line may
+name every issue left for that reason), the test it failed and what failed it (the hold label, the
+verdict, the blocker, the pull request or the open dependency), or the harness that cannot launch
+it. The report gives the lanes launched, and the lanes in flight against the limit before and after
+the top-up.
 
 ## Cross-repository requests
 
