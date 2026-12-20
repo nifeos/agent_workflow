@@ -98,6 +98,7 @@ NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(\+?)=")
 BRACE_PARAMETER = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 PYTHON_OPTIONS = ("-I", "-B", "-u", "-E", "-s", "-S", "-O", "-OO", "-q")
+REMOTE_NAME = re.compile(r"[A-Za-z0-9_.-]+")
 MEMORY_LIMIT = re.compile(r"(MemoryMax|MemoryHigh|MemorySwapMax)=[0-9]+[KMGT]?")
 DURATION = re.compile(r"[0-9]+(\.[0-9]+)?[smhd]?")
 SIGNAL = re.compile(r"[A-Z]+")
@@ -581,6 +582,17 @@ def literal_matches(pattern, word):
     return re.fullmatch(regex, word) is not None
 
 
+def remote_word(args, https_only=False):
+    """Whether the first positional word after a subcommand is an allowed remote."""
+    for word in args[1:]:
+        if word.startswith("-"):
+            continue
+        if word.startswith("https://"):
+            return True
+        return not https_only and REMOTE_NAME.fullmatch(word) is not None
+    return False
+
+
 def normalize(words, wrappers):
     """`(program, args)` for one command, or None when no words are left."""
     if not words:
@@ -768,6 +780,8 @@ def scratch_git(program, args, cwd, anchor, nested):
     }
     if program != "git" or not args or args[0] not in lists or not in_scratch(cwd, anchor):
         return False
+    if args[0] == "fetch" and not remote_word(args):
+        return False
     allowed = lists[args[0]]
     for argument in args[1:]:
         if argument == "--":
@@ -846,6 +860,11 @@ def rule_matches(rule, program, args, cwd, anchor, nested):
         return False
     for literal, argument in zip(literals, args):
         if not literal_matches(literal, argument):
+            return False
+    if rule["program"] == "git" and literals:
+        if literals[0] == "clone" and not remote_word(args, https_only=True):
+            return False
+        if literals[0] == "ls-remote" and not remote_word(args):
             return False
     options = rule["options"]
     for argument in args[len(literals):]:
@@ -1227,6 +1246,11 @@ def test_matcher_cases(root):
          f"gh api repos/o/r/pulls/1/reviews --input {comment}", None),
         ("a comment on an issue", "gh api repos/o/r/issues/1/comments -F body=@/tmp/c.md",
          None),
+        ("a clone over https",
+         "git clone --filter=blob:none https://github.com/o/r "
+         "/home/u/.cache/agent_workflow/pr-review/o-r-1/r", None),
+        ("an ls-remote of a remote name", "git ls-remote --heads origin", None),
+        ("an ls-remote over https", "git ls-remote https://github.com/o/r", None),
         ("a curl read", "curl -s -S -f -L -A agent https://crates.io/api/v1/crates/x", None),
         ("a tar extract", "tar -xzf a.tar.gz", None),
         ("a cargo test", "cargo test --workspace --locked", None),
@@ -1321,6 +1345,15 @@ def test_matcher_cases(root):
         ("a review from an approval file",
          f"gh api repos/o/r/pulls/1/reviews --input {approve}", None),
         ("a review from stdin", "gh api repos/o/r/pulls/1/reviews --input -", None),
+        ("a bare token", "pull-request-reviewer-token", None),
+        ("a token in output", 'echo "$(pull-request-reviewer-token)"', None),
+        ("a clone of an ext remote", "git clone ext::sh /tmp/x", None),
+        ("a clone of a local path", "git clone /home/u/work /tmp/x", None),
+        ("an ls-remote of an ext remote", "git ls-remote --heads ext::sh", None),
+        ("a fetch of an ext remote",
+         "cd /home/u/.cache/agent_workflow/pr-review/o-r-1 && git fetch ext::sh", None),
+        ("a fetch of a file remote",
+         "cd /home/u/.cache/agent_workflow/pr-review/o-r-1 && git fetch file:///x", None),
         ("a token from a file",
          'GH_TOKEN="$(cat /home/u/token)" gh api repos/o/r/pulls/1/reviews -f event=COMMENT '
          "-f body=x", None),
