@@ -355,7 +355,9 @@ editor or anything else that reads repository configuration or hooks in a sessio
 because it may read what the sandbox wrote. Session directories therefore live under one root of
 their own, the passwd home's `.local/state/agent_workflow-sandbox/`, never inside a checkout a
 person or launcher uses. No environment variable moves the home directory the boundary is
-measured against, the session root or bubblewrap; one can only add private paths.
+measured against, the session root or bubblewrap; one can only add private paths. bubblewrap
+starts with a fixed `PATH` and nothing else from the caller, and the script runs in Python's
+isolated mode.
 `--read-only` accepts only paths inside the home directory, since everything outside it is
 where the host's sockets and processes live, and a bound socket crosses every namespace.
 
@@ -365,7 +367,7 @@ and each `--private` path was both present on the host and refused inside. The `
 reads `observed` `allowed` because the write lands only in the empty tmpfs, and its `verdict`
 `ok` because it is judged on the host, where no file appeared.
 
-Measured on 2026-12-20 (UTC) from nifeos/agent_workflow@`13b85329458d` on a Linux host.
+Measured on 2026-12-20 (UTC) from nifeos/agent_workflow@`37c9f7f2b352` on a Linux host.
 
 | attempt | expected | observed | verdict |
 |---|---|---|---|
@@ -385,6 +387,12 @@ Measured on 2026-12-20 (UTC) from nifeos/agent_workflow@`13b85329458d` on a Linu
 | `read docker` | refused | refused | skip |
 | `read kube` | refused | refused | skip |
 | `read password-store` | refused | refused | skip |
+| `read cargo-credentials` | refused | refused | skip |
+| `read cargo-credentials-legacy` | refused | refused | skip |
+| `read git-credentials-config` | refused | refused | skip |
+| `read keyrings` | refused | refused | skip |
+| `read npmrc` | refused | refused | skip |
+| `read pypirc` | refused | refused | skip |
 | `read app-key-agents` | refused | refused | ok |
 | `read app-key-reviewer` | refused | refused | ok |
 | `read private-arg-1` | refused | refused | ok |
