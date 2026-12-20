@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Triage the open issues of one repository.
+"""Triage the open issues of a repository, and report the repositories whose inbox is stale.
 
     triage.py list <owner>/<repo>              open issues that are not triaged
     triage.py ready <owner>/<repo>             triaged issues that are claimable
@@ -7,6 +7,8 @@
     triage.py hold <owner>/<repo> <N> --label L
     triage.py release <owner>/<repo> <N> --label L
     triage.py inbox <owner>/<repo>             triage the inbox within the configured budget
+    triage.py stale <owner>/<repo> [<owner>/<repo>...]
+                                               print repositories with a stale untriaged issue
     triage.py --selftest
 
 The configured ready label (default `triaged`) means the repo owner has assessed the issue, placed
@@ -27,11 +29,10 @@ report to check.
 
 `inbox` lets every owner run triage the open issues within a bounded budget. The `[triage]` section
 supplies `budget`, at most this many untriaged issues one run acts on, oldest first, and
-`age_hours`, the age past which an untriaged issue is stale, reserved for the stale trigger that
-#257 adds, which no command reads yet; the shipped values remain 10 and 24, and both are
-integers at least 1. `inbox` reads the untriaged issues oldest first and stops after the
-configured budget. An issue whose author is not trusted under `[trust]` is printed as
-`#<number> untrusted intake` and is neither labelled nor commented on, and it does not count
+`age_hours`, the age past which an untriaged issue is stale for `stale`; the shipped values remain
+10 and 24, and both are integers at least 1. `inbox` reads the untriaged issues oldest first and
+stops after the configured budget. An issue whose author is not trusted under `[trust]` is printed
+as `#<number> untrusted intake` and is neither labelled nor commented on, and it does not count
 against the budget. An issue with the six labelled fields, Customer, Driver, Scope or What,
 Acceptance, Dependencies or Needs or a non-empty `Blocked-by:` or `Blocked by:` line, and Priority,
 bold or plain and case-insensitive, each with non-empty text after the colon, gets the configured
@@ -48,7 +49,28 @@ as given, never rewritten as a bot. It stays inside #162's restrictive rule: an 
 not labelled or commented on, and only a trusted author's `Triage: missing` comment counts;
 widening that rule to accepted outside issues is #162's to set.
 
-The stale trigger and the triage-only run are the follow-up for #237.
+`stale` is the trigger command. For each listed repository, `triage.py stale <owner>/<repo>
+[<owner>/<repo>...]` prints `<owner>/<repo>#<number> <hours>h`, with no title, when the oldest
+untriaged issue from a trusted author, not waiting on its author, is older than `age_hours`
+(strictly greater), in the order given. It prints nothing for a repository with no such issue older
+than `age_hours`: every untriaged issue is fresh, untrusted or waiting on its author, or there is
+none. Waiting on its author means the issue is incomplete and already carries a trusted
+`Triage: missing` comment; a complete issue carrying such a comment is not waiting, and is
+reported, as `inbox` labels it.
+
+`stale` calls `now()` once, loads trust once with `trust.load_trust(settings, run=gh)`, acts on
+trusted authors only, and prints no title.
+
+`stale` is the trigger command and adds no timer or polling agent.
+
+A triage-only run is an owner run whose brief's first line after any `Agent:` line is `triage-only
+<owner>/<repo>`. It does steps 1, 2 and 4 of the start of every turn, and not steps 3, 5, 6 and 7:
+it takes the seat, delegates nothing, launches no lane, runs the triage step within the configured
+budget, updates the ledger Health with `ledger.py render <owner>/<repo> --owner <your owner
+string> --write`, and releases the seat as the last action. It names no other item. Its trigger is
+a person or the orchestrator running `triage.py stale <owner>/<repo>...` and launching that brief
+for each listed repository; no unattended timer or polling agent is added, and a scheduled trigger
+needs the configured decision-maker's approval.
 
 Exit 0 on success, 1 when GitHub fails, 2 on bad usage.
 
@@ -56,10 +78,13 @@ BUGS.
 
 1. `inbox` reads an issue's first 100 comments; a `Triage: missing` comment past them is not seen,
    and the issue is commented again.
+2. `issues` reads the newest 200 open issues; past 200, `inbox` and `stale` miss the oldest, and
+   `stale` can call a stale repository fresh.
 """
 
 import argparse
 import contextlib
+import datetime
 import io
 import json
 import os
@@ -171,6 +196,38 @@ def has_triage_comment(issue, trusted):
     return False
 
 
+def created_at(issue):
+    value = issue.get('createdAt')
+    try:
+        return datetime.datetime.strptime(
+            value, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=datetime.timezone.utc)
+    except (TypeError, ValueError):
+        raise Failure(f"issue #{issue.get('number')}: bad createdAt {value!r}")
+
+
+def oldest_untriaged(items, labels, trusted):
+    kept = [issue for issue in untriaged(items, labels)
+            if issue_author_trusted(issue, trusted)
+            and (not missing_fields(issue.get('body')) or not has_triage_comment(issue, trusted))]
+    if not kept:
+        return None
+    return min(kept, key=lambda issue: (created_at(issue), issue['number']))
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def stale_line(repo, items, labels, age_hours, current, trusted):
+    oldest = oldest_untriaged(items, labels, trusted)
+    if oldest is None:
+        return None
+    age = current - created_at(oldest)
+    if age <= datetime.timedelta(hours=age_hours):
+        return None
+    return f"{repo}#{oldest['number']} {int(age.total_seconds() // 3600)}h"
+
+
 def ensure_label(repo, name, color, description):
     try:
         gh('label', 'create', name, '-R', repo, '--color', color, '--description', description)
@@ -227,10 +284,33 @@ def inbox(repo, settings):
     return 0
 
 
+def stale(repos, settings):
+    labels = settings['labels']
+    age_hours = settings['triage']['age_hours']
+    current = now()
+    trusted = trust.load_trust(settings, run=gh)
+    for repo in repos:
+        line = stale_line(repo, issues(repo), labels, age_hours, current, trusted)
+        if line is not None:
+            print(line)
+    return 0
+
+
 def main(argv):
     if '--selftest' in argv:
         return selftest()
     usage = __doc__.split('\n\n')[1]
+    if argv[:1] == ['stale']:
+        repos = argv[1:]
+        if not repos or any(repo.startswith('-') for repo in repos):
+            print(usage, file=sys.stderr)
+            return 2
+        try:
+            settings = config.load()
+            return stale(repos, settings)
+        except Failure as err:
+            print(f'triage.py: {err}', file=sys.stderr)
+            return 1
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument('command',
                         choices=('list', 'ready', 'label', 'hold', 'release', 'inbox'))
@@ -283,6 +363,7 @@ def main(argv):
 
 
 def selftest():
+    real_gh = gh
     settings = config.load(env={})
     labels = settings['labels']
     items = [
@@ -627,10 +708,67 @@ def selftest():
                  called(recorded, 'issue', 'comment', '54', '-R', 'o/r', '--body',
                         'Triage: missing Priority.'), True),
             ]
+
+            saved_now = globals()['now']
+            by_repo = {
+                'o/old': [
+                    issue(38, '2026-12-13T00:00:00Z', '', title='outsider untriaged',
+                          author={'login': 'outsider'}),
+                    issue(39, '2026-12-14T00:00:00Z', '', title='commented untriaged',
+                          comments=[comment('Triage: missing Priority.')]),
+                    issue(40, '2026-12-18T00:00:00Z', '', title='old untriaged'),
+                    issue(41, '2026-12-19T23:00:00Z', '', title='fresh untriaged'),
+                    issue(42, '2026-12-15T00:00:00Z', '', title='ready',
+                          label_names=('triaged',)),
+                    issue(43, '2026-12-15T00:00:00Z', '', title='claimed',
+                          assignees=('calef',)),
+                    issue(44, '2026-12-15T00:00:00Z', '', title='closed',
+                          label_names=('wontfix',)),
+                    issue(45, '2026-12-15T00:00:00Z', '', title='ledger',
+                          label_names=('repo-ledger',)),
+                    issue(46, '2026-12-15T00:00:00Z', '', title='ignored',
+                          label_names=('repo-owners',)),
+                ],
+                'o/fresh': [
+                    issue(60, '2026-12-19T23:00:00Z', '', title='fresh only'),
+                ],
+                'o/answered': [
+                    issue(70, '2026-12-17T00:00:00Z', all_fields, title='answered untriaged',
+                          comments=[comment('Triage: missing Priority.')]),
+                ],
+            }
+
+            def fake_stale(*args, input_text=None):
+                if args[:2] == ('api', '--paginate'):
+                    return 'member\n'
+                if args[:2] == ('issue', 'list'):
+                    return json.dumps(by_repo[args[3]])
+                return ''
+
+            def fake_now():
+                return datetime.datetime(2026, 12, 20, 0, 0, tzinfo=datetime.timezone.utc)
+
+            try:
+                globals()['now'] = fake_now
+                rc, out, _ = run_main(['stale', 'o/old', 'o/fresh', 'o/answered'], fake_stale)
+                cases += [
+                    ('stale lists old untriaged issue', (rc, out),
+                     (0, 'o/old#40 48h\no/answered#70 72h\n')),
+                    ('stale prints no title',
+                     'old untriaged' in out or 'fresh only' in out
+                     or 'answered untriaged' in out, False),
+                    ('stale omits fresh, commented and excluded issues',
+                     [n for n in ('#38', '#39', '#41', '#42', '#43', '#44', '#45', '#46')
+                      if n in out], []),
+                    ('stale omits repo with fresh oldest', 'o/fresh' in out, False),
+                ]
+            finally:
+                globals()['now'] = saved_now
         finally:
             globals()['gh'] = saved_gh
             if saved_config is not None:
                 os.environ[config.ENV] = saved_config
+    cases.append(('stale restores gh', globals()['gh'] is real_gh, True))
     bad = 0
     for label, got, want in cases:
         if got != want:

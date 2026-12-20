@@ -14,7 +14,7 @@ The sections and keys are: `[lease]` (`repository`, `label`, `title`, `ttl_minut
 `request_description`, `ready_color`, `ready_description`); `[claim]` (`command`; empty when the
 organization has no claim command); `[ledger]` (`wip_limit`); `[triage]` (`budget`, the most
 untriaged issues one owner run acts on; `age_hours`, the age past which an untriaged issue is
-stale, reserved for the stale trigger that #257 adds, which no command reads yet); `[governance]`
+stale for `triage.py stale`); `[governance]`
 (`decision_maker`, a non-empty string, a GitHub login or an `org/team` slug); `[trust]`
 (`organizations`, the organizations whose members are trusted; `bots`, the bot logins trusted as
 authors; `accepted_label`, the label a human member applies to accept an outside issue;
