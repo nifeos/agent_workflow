@@ -18,6 +18,8 @@ authoritative, so a pair needs only one side written.
 that is not open, a self edge, and every cross-repository target it does not check. Exit 1 when it
 finds a dangling edge, 0 otherwise.
 
+Both read at most 1000 open issues and 1000 open pull requests of the repository.
+
 Exit 2 on bad usage, 1 when GitHub fails or `check` finds a problem.
 
 The repo-owner configuration is loaded before any GitHub call, so a malformed explicit
@@ -83,9 +85,9 @@ def edge(item, kind, target):
 
 def items(repo):
     issues = json.loads(gh('issue', 'list', '-R', repo, '--state', 'open',
-                           '--json', 'number,title,body') or '[]')
+                           '--json', 'number,title,body', '--limit', '1000') or '[]')
     pulls = json.loads(gh('pr', 'list', '-R', repo, '--state', 'open',
-                          '--json', 'number,title,body') or '[]')
+                          '--json', 'number,title,body', '--limit', '1000') or '[]')
     out = []
     for item in issues:
         out.append((f"{repo}#{item['number']}", item.get('body') or ''))
@@ -231,6 +233,18 @@ def selftest():
     }
     without_ignore = dict(settings)
     without_ignore['labels'] = {k: v for k, v in settings['labels'].items() if k != 'ignore'}
+    item_calls = []
+
+    def fake_items_gh(*args):
+        item_calls.append(args)
+        return '[]'
+
+    real_gh = globals()['gh']
+    globals()['gh'] = fake_items_gh
+    try:
+        items('o/r')
+    finally:
+        globals()['gh'] = real_gh
     cases = [
         ('normalize hash', normalize('#4', 'o/r'), 'o/r#4'),
         ('normalize full', normalize('o/r#5', 'x/y'), 'o/r#5'),
@@ -247,6 +261,8 @@ def selftest():
         ('resolved config keeps prior values', without_ignore, prior_values),
         ('resolved config adds ignore default', settings['labels']['ignore'],
          ('repo-owners', 'outbound-pending', 'outbound-sent')),
+        ('items reads past 30', [call[call.index('--limit') + 1] if '--limit' in call else None
+                                 for call in item_calls], ['1000', '1000']),
     ]
 
     def error_of(thunk):

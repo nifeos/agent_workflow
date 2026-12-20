@@ -3,8 +3,9 @@ name: queue
 description: >-
   How a pull request in the nifeos and partsfoundry organizations reaches merge: how each
   repository arms one, what counts as armed, the watcher that waits on one (script/pr_wait), the
-  routing table from a watcher's event to the action that clears it, the ownership table, and the
-  hourly board sweep. Load before arming, re-running, routing a stall or sweeping the board.
+  routing table from a watcher's event to the action that clears it, the ownership table, the
+  hourly board sweep, and the owner seats each sweep check starts. Load before arming,
+  re-running, routing a stall or sweeping the board.
 ---
 
 # The queue
@@ -575,3 +576,53 @@ Each sweep runs these steps:
     render the table (the table is not written to any issue), and report one line: open, armed,
     with a lane, parked, and what moved. Under opencode, end the report with the `WAITING watch`
     lines "The watch run" gives, one per line.
+
+## Seating owners
+
+A repository whose ready issues wait for a free lane gets an owner run even when nobody has an
+item for it. The configured decision-maker asked for this cadence in #269, and it stands until the
+dispatcher (#156, #164) seats owners on activity. Each time the orchestrator checks for a due
+sweep ("The hourly sweep"), whether or not that check starts a sweep, it also starts a seating
+cycle, unless the previous cycle has not ended: then no cycle starts, and the next check falls one
+hour later. A cycle has not ended while `script/opencode_junior status` prints a `row` line whose
+`owner=` begins `repo-owner:` and whose process is alive (`ps -p <pid>` exits 0). The cadence
+keeps no state of its own.
+
+A cycle reads the repositories that have a ledger issue, in name order:
+
+```
+gh search issues --owner nifeos --owner partsfoundry --label repo-ledger --state open --limit 200 --json repository --jq '.[].repository.nameWithOwner' | sort -u
+```
+
+It seats an owner for a repository when all four tests hold, from a checkout of
+nifeos/agent_workflow:
+
+1. `agents/repo-owner/scripts/lease.py status <owner>/<repo>` prints `<owner>/<repo>: free`, or a
+   line that ends `, stale`.
+2. `script/opencode_junior status` prints no `row` or `queued` line with
+   `owner=repo-owner:<owner>/<repo>`.
+3. The lanes in flight, counted as `agents/repo-owner.md` ("The top-up") counts them, are fewer
+   than the configured `[ledger] wip_limit`.
+4. At least one issue passes tests 1 to 4 of that section's launchable test; stop at the first
+   that does. Tests 5 and 6 need reading, and they are the owner's.
+
+It seats one owner at a time, and only while `script/opencode_junior status` prints
+`slots <used>/<total>` with `<used>` below `<total>`; when the slots are full, the cycle ends. It
+starts the seat with `script/opencode_junior start <checkout> <brief> --agent repo-owner
+--repository <owner>/<repo> --parent <uuid|none> --detach` and runs `script/opencode_junior wait
+<session>`, in the background where the harness wakes it when the command ends. Exit 2
+(`repo-owner <session> running <owner>/<repo>`) means run `wait` again. Only when `wait` prints
+`repo-owner <session> succeeded` or `failed` does it check the next repository. The seat's brief
+names no item:
+
+```
+Take the seat for <owner>/<repo> and run one turn as agents/repo-owner.md says: the start of
+every turn, the triage step included, and step 7 ("The top-up"). There is no other item. Update
+the ledger and release the seat as the last action.
+```
+
+When the launcher queues the start instead of running it (`orchestrator: queued <position>
+(<reason>)`), the cycle ends there and the orchestrator's report names the queued seat; the
+launcher starts it when a slot frees, and test 2 keeps the next cycle from seating that repository
+twice. The orchestrator does not run `script/opencode_junior drain`, which starts every queued
+start, not only its own. Otherwise the cycle ends when it has checked every repository it read.
