@@ -212,9 +212,6 @@ def private_paths(environ):
     return entries
 
 
-
-
-
 def sandbox_root(environ):
     """`SANDBOX_ROOT` when absolute, else the state directory's own root."""
     value = environ.get("SANDBOX_ROOT")
@@ -222,7 +219,7 @@ def sandbox_root(environ):
         return value
     home = environ.get("HOME") or "/"
     state = environ.get("XDG_STATE_HOME") or os.path.join(home, ".local", "state")
-    return os.path.join(state, "agent-workflow-sandbox")
+    return os.path.join(state, "agent_workflow-sandbox")
 
 
 def inside(path, directory):
@@ -1035,6 +1032,18 @@ def _case_session_names(temporary):
         return f"a valid name was refused: {refusal}"
     if plan.session_dir != os.path.join(root, "probe-20261220t051000z-12"):
         return f"the session directory is {plan.session_dir}"
+    h = os.path.join(temporary, "home-root")
+    state = os.path.join(temporary, "state-root")
+    default = os.path.join(h, ".local", "state", "agent_workflow-sandbox")
+    value = sandbox_root({"HOME": h})
+    if value != default:
+        return f"the default root is {value}"
+    value = sandbox_root({"HOME": h, "XDG_STATE_HOME": state})
+    if value != os.path.join(state, "agent_workflow-sandbox"):
+        return f"the XDG_STATE_HOME root is {value}"
+    value = sandbox_root({"HOME": h, "SANDBOX_ROOT": "relative"})
+    if value != default:
+        return f"a relative SANDBOX_ROOT gives {value}"
     return None
 
 
