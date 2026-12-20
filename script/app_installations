@@ -47,7 +47,9 @@ yields an incomplete listing (#232). The canary account's repositories are liste
 the lookups is seen on the next run. A deleted or renamed excluded repository fails every run
 until a pull request fixes the table. A ConfigError message can name the configuration's path or
 the key file's path; it is printed on stderr for the person at the terminal, and it never belongs
-in public text.
+in public text. A failed `gh` call's first line of stderr, which the read error carries, can name
+a path on your machine, such as `gh`'s own configuration file; it too is printed for the person at
+the terminal and never belongs in public text.
 
 The names are provisional (nifeos/record:design/naming.md).
 """
@@ -1066,15 +1068,6 @@ def selftest():
         check("agents" in err and "reviewer" in err, f"stderr {err!r}")
         finish()
 
-        # 22. no secret printed
-        check, finish = begin("no secret printed")
-        leaking = [text for text in shown if sentinel in text]
-        check(not leaking, f"{len(leaking)} runs printed the JWT")
-        leaked = [arguments for arguments in gh_arguments
-                  if any(sentinel in str(argument) for argument in arguments)]
-        check(not leaked, f"{len(leaked)} gh calls carried the JWT")
-        finish()
-
         # 23. gh exit status: the real gh, with subprocess.run swapped for the listing.
         check, finish = begin("gh exit status")
         real_run = subprocess.run
@@ -1088,10 +1081,14 @@ def selftest():
                 return subprocess.CompletedProcess(command, 0, stdout=SCOPES, stderr="")
             raise AssertionError(f"unexpected gh call {command!r}")
 
+        def recording_gh(*args):
+            gh_arguments.append(args)
+            return real["gh"](*args)
+
         subprocess.run = failing_run
         try:
             status, out, err = run(["check", "--table", clean_table],
-                                   answer_fetch(fetch_answers(), []), real["gh"])
+                                   answer_fetch(fetch_answers(), []), recording_gh)
         finally:
             subprocess.run = real_run
         check(status == 3, f"exit {status!r}, not 3")
@@ -1138,15 +1135,15 @@ def selftest():
 
         # 28. scope lacks repo
         check, finish = begin("scope lacks repo")
-        asked = []
+        before = len(gh_arguments)
         status, out, err = run(
             ["check", "--table", clean_table],
             answer_fetch(fetch_answers(), []),
             answer_gh(gh_answers(scopes="HTTP/2.0 200 OK\r\n"
-                                 "X-OAuth-Scopes: read:org, gist\r\n\r\n"), asked))
+                                 "X-OAuth-Scopes: read:org, gist\r\n\r\n"), gh_arguments))
         check(status == 3, f"exit {status!r}, not 3")
         check(verdict_free(out), f"stdout {out!r}")
-        check(ORG_REPOS not in asked, "a listing was asked for")
+        check(ORG_REPOS not in gh_arguments[before:], "a listing was asked for")
         check("repo scope" in err, f"stderr {err!r}")
         finish()
 
@@ -1158,6 +1155,42 @@ def selftest():
             answer_gh(gh_answers(scopes="HTTP/2.0 200 OK\r\n\r\n{}"), gh_arguments))
         check(status == 3, f"exit {status!r}, not 3")
         check(verdict_free(out), f"stdout {out!r}")
+        finish()
+
+        # 30. scope near repo
+        check, finish = begin("scope near repo")
+        before = len(gh_arguments)
+        status, out, err = run(
+            ["check", "--table", clean_table],
+            answer_fetch(fetch_answers(), []),
+            answer_gh(gh_answers(scopes="HTTP/2.0 200 OK\r\n"
+                                 "X-OAuth-Scopes: public_repo, repo:status, read:org\r\n\r\n"),
+                      gh_arguments))
+        check(status == 3, f"exit {status!r}, not 3")
+        check(verdict_free(out), f"stdout {out!r}")
+        check(ORG_REPOS not in gh_arguments[before:], "a listing was asked for")
+        check("repo scope" in err, f"stderr {err!r}")
+        finish()
+
+        # 31. scope header spelling: the name differs in case and the lines end in "\n".
+        check, finish = begin("scope header spelling")
+        status, out, err = run(
+            ["check", "--table", clean_table],
+            answer_fetch(fetch_answers(), []),
+            answer_gh(gh_answers(scopes="HTTP/2.0 200 OK\nX-Oauth-Scopes: gist, repo, "
+                                 "read:org\n\n"), gh_arguments))
+        check(status == 0, f"exit {status!r}, not 0")
+        check(out.splitlines()[-1:] == ["match"], f"last line {out.splitlines()[-1:]!r}")
+        check(err == "", f"stderr {err!r}")
+        finish()
+
+        # 32. no secret printed, over every case above.
+        check, finish = begin("no secret printed")
+        leaking = [text for text in shown if sentinel in text]
+        check(not leaking, f"{len(leaking)} runs printed the JWT")
+        leaked = [arguments for arguments in gh_arguments
+                  if any(sentinel in str(argument) for argument in arguments)]
+        check(not leaked, f"{len(leaked)} gh calls carried the JWT")
         finish()
 
         if failures:
