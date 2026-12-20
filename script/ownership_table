@@ -148,10 +148,10 @@ RULE = '|---|---|---|---|'
 OWNER = re.compile(r'\*\*Owner:\*\*\s*`([^`]*)`')
 SINCE = re.compile(r'\bsince\s+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z)\b')
 OWNER_FORM = re.compile(r'[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+/\S+')
-REF = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*')
+REF = re.compile(r'[a-z0-9_.-]+/[a-z0-9_.-]+#[1-9][0-9]*')
 WHEN = re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z')
 PARKED = re.compile(r'parked: (sweep|architect \S+|bench \S+)')
-HOST = re.compile(r'[A-Za-z0-9][A-Za-z0-9.-]*')
+HOST = re.compile(r'[A-Za-z0-9_.-]+')
 FIELDS = ('number isDraft body mergeQueueEntry{state} '
           'autoMergeRequest{enabledAt}')
 WATCHER_FIELDS = ('target', 'by', 'pid', 'host', 'start')
@@ -836,6 +836,9 @@ def selftest():
                   json.dumps({'rows': {'nifeos/a#1': {'parked': 'parked: later',
                                                       'updated': stamp}}}))
         malformed('a bad watcher target', watcher_text(target='nifeos/a'))
+        malformed('a mixed-case row key',
+                  json.dumps({'rows': {'nifeos/A#1': parked_row}}))
+        malformed('a mixed-case watcher target', watcher_text(target='nifeos/A#1'))
         malformed('a bad watcher by', watcher_text(**{'by': 'nobody'}))
         malformed('a watcher pid that is a boolean', watcher_text(pid=True))
         malformed('a watcher pid of zero', watcher_text(pid=0))
@@ -985,6 +988,15 @@ def selftest():
               (0, {'watcher': {'target': 'nifeos/a#7', 'by': by, 'pid': 12345,
                                'host': 'anvil', 'start': stamp}, 'updated': frozen},
                'ownership_table: nifeos/a#7 watcher on nifeos/a#7 by opencode@anvil/01a2923b'))
+        code, out, err = run_main(['ownership_table', 'set', 'watcher', 'nifeos/a#7',
+                                   '--target', 'nifeos/a#7', '--by', 'opencode@my_host/x',
+                                   '--pid', '12345', '--host', 'my_host',
+                                   '--start', stamp])
+        check(8, 'a watcher whose by host has an underscore is accepted and stored',
+              (code, load_state(path)['rows']['nifeos/a#7']),
+              (0, {'watcher': {'target': 'nifeos/a#7', 'by': 'opencode@my_host/x',
+                               'pid': 12345, 'host': 'my_host', 'start': stamp},
+                   'updated': frozen}))
         run_main(['ownership_table', 'set', 'parked', 'nifeos/a#7', 'sweep'])
         stored = load_state(path)['rows']
         check(8, 'a second set replaces the annotation and preserves other rows',
@@ -1010,6 +1022,7 @@ def selftest():
                         '--start', stamp]
         bad_cases = {
             'a bad ref': ['set', 'parked', 'nifeos/a', 'sweep'],
+            'a mixed-case ref': ['set', 'parked', 'nifeos/A#7', 'sweep'],
             'an unknown subcommand': ['frobnicate'],
             'an unknown set subcommand': ['set', 'elsewhere', 'nifeos/a#7', 'sweep'],
             'a bad parked reason': ['set', 'parked', 'nifeos/a#7', 'elsewhere'],
