@@ -20,12 +20,11 @@ loopback interface, so no host, the host's own loopback and the host's abstract 
 included, is reachable; no nested user namespace, because the kernel refuses one; and an
 environment built from nothing, with `PATH`, `HOME`, `TMPDIR`, `LANG`, `TERM`, `USER` and `LOGNAME`
 set as this script sets them and each `--pass-environment NAME` copied from the host when it is set
-there, so a token in the host's environment does not reach the command. `HOME` must be an
-existing directory, given as an absolute path, that is not `/`, not `/tmp`, not inside a
-system tree and not a parent of the caller's own home directory in the passwd database, and
-`run` refuses otherwise, because the home directory is what `--read-only` is measured
-against. `run` exits
-with the command's own exit code.
+there, so a token in the host's environment does not reach the command. The boundary is
+measured against the caller's home directory as the passwd database records it, which must be an
+existing directory that is not `/`, not `/tmp` and not inside a system tree; `HOME` is not read,
+so no value in the caller's environment can move it. `run` exits with the command's own exit
+code.
 
 `probe` measures that boundary on this host and prints one line per attempt, then a summary line.
 It runs `probe-inside` in a session of its own, with this repository read-only, and reads back the
@@ -49,19 +48,19 @@ run or did not start. `--selftest`: 0 when every case passes, 1 otherwise. A kil
 exit code is bubblewrap's report for it.
 
 ENVIRONMENT. `SANDBOX_ROOT` is the root of every session, when absolute; else
-`<XDG_STATE_HOME or HOME/.local/state>/agent_workflow-sandbox`. `SANDBOX_BWRAP` is the bubblewrap
-binary to run; else the one on `PATH`. `HOME` is the directory `--read-only` paths and the private
-list are measured against. `XDG_CONFIG_HOME` holds the configuration files named under FILES, and
-`XDG_STATE_HOME` the root. `XDG_RUNTIME_DIR` gives the session bus path that `probe` measures.
-`INSTALLATION_TOKEN_CONFIG` names the installation-token configuration whose App keys are
-private. Inside the sandbox the environment holds exactly `PATH`, `HOME`, `TMPDIR`, `LANG`, `TERM`, `USER`,
-`LOGNAME` and the passed names.
+`<XDG_STATE_HOME or the passwd home's .local/state>/agent_workflow-sandbox`. `SANDBOX_BWRAP` is
+the bubblewrap binary to run; else the one on `PATH`. `XDG_STATE_HOME` is the root's parent when
+absolute. `XDG_CONFIG_HOME` and `INSTALLATION_TOKEN_CONFIG` name further private-list files, whose
+entries are added to those under the passwd home. `XDG_RUNTIME_DIR` gives the session bus path
+that `probe` measures. Inside the sandbox the environment holds exactly `PATH`, `HOME`, `TMPDIR`,
+`LANG`, `TERM`, `USER`, `LOGNAME` and the passed names.
 
-FILES. The session root and each session directory are mode 0700.
-`~/.config/agent_workflow/sandbox_private` (or under `XDG_CONFIG_HOME`) holds one private path per
-line, relative to `HOME` or absolute, and a line beginning with `#` is a comment.
-`~/.config/agent_workflow/installation_token.toml` (or under `XDG_CONFIG_HOME`, or the path in
-`INSTALLATION_TOKEN_CONFIG`) holds the Apps' key files, which are private too.
+FILES. The session root and each session directory are mode 0700. The passwd home's
+`.config/agent_workflow/sandbox_private` holds one private path per line, relative to the passwd
+home or absolute, and a line beginning with `#` is a comment; `XDG_CONFIG_HOME` may name another
+such file. The passwd home's `.config/agent_workflow/installation_token.toml` (or the path in
+`INSTALLATION_TOKEN_CONFIG`, or one under `XDG_CONFIG_HOME`) holds the Apps' key files, which are
+private too.
 
 EXAMPLES.
 
@@ -86,10 +85,9 @@ hard link inside a read-only tree to a private file shows that file. A Unix sock
 `--read-only` tree can be connected to, since a read-only mount does not stop `connect`, so a
 tree that holds a live socket is never passed. The command inherits standard input, output and
 error and can reopen what they name through `/proc/self/fd`, so a launcher gives it pipes or
-`/dev/null`, never a file it keeps. `HOME` may name the caller's own home or a directory that
-does not contain it, such as a temporary home; the private list is measured against it, so a
-launcher sets it to the caller's own. A private list that exists but cannot be read or parsed
-is a refusal, not an empty list.
+`/dev/null`, never a file it keeps. An environment variable can add private paths but never
+remove one: the defaults and the files under the passwd home always apply. A private list that
+exists but cannot be read or parsed is a refusal, not an empty list.
 
 Name: provisional, minted 2026-12-20 (UTC) by lane/158-host-sandbox (#242).
 """
@@ -193,71 +191,89 @@ def _under(path, home):
     return os.path.abspath(path if os.path.isabs(path) else os.path.join(home, path))
 
 
-def private_paths(environ):
-    """The labelled private paths, in order: defaults, agent, App keys, then the private list."""
-    home = environ.get("HOME") or "/"
+def private_paths(environ, home):
+    """The labelled private paths: the anchor's, then any an environment variable adds."""
     entries = [(label, _under(relative, home)) for label, relative in PRIVATE_DEFAULTS]
     if environ.get("SSH_AUTH_SOCK"):
         entries.append(("ssh-agent", _under(environ["SSH_AUTH_SOCK"], home)))
-    config_dir = environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
-    config_path = environ.get("INSTALLATION_TOKEN_CONFIG") or os.path.join(
-        config_dir, "agent_workflow", "installation_token.toml")
-    config = None
-    if os.path.lexists(config_path):
+
+    def _key_entries(path):
+        if not os.path.lexists(path):
+            return []
         try:
-            config = installation_tokens.load_config(config_path)
+            config = installation_tokens.load_config(path)
         except installation_tokens.ConfigError:
             raise Refusal("the installation-token configuration does not load, so its App "
                           "keys cannot be kept private")
-    if config is not None:
-        for name, app in config.apps.items():
-            entries.append((f"app-key-{name}", os.path.abspath(app.key_file)))
-    private_file = os.path.join(config_dir, "agent_workflow", "sandbox_private")
-    lines = []
-    if os.path.lexists(private_file):
+        return [(f"app-key-{name}", os.path.abspath(app.key_file))
+                for name, app in config.apps.items()]
+
+    def _list_entries(path, count):
+        if not os.path.lexists(path):
+            return [], count
         try:
-            with open(private_file, encoding="utf-8") as handle:
+            with open(path, encoding="utf-8") as handle:
                 lines = handle.read().splitlines()
         except (OSError, UnicodeDecodeError):
             raise Refusal("the sandbox_private list cannot be read")
+        found = []
+        for line in lines:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            count += 1
+            found.append((f"private-{count}", _under(line, home)))
+        return found, count
+
+    config_paths = [os.path.join(home, ".config", "agent_workflow",
+                                 "installation_token.toml")]
+    list_paths = [os.path.join(home, ".config", "agent_workflow", "sandbox_private")]
+    config_home = environ.get("XDG_CONFIG_HOME")
+    if config_home:
+        alternate = _under(os.path.join(config_home, "agent_workflow",
+                                        "installation_token.toml"), home)
+        if alternate not in config_paths:
+            config_paths.append(alternate)
+        alternate = _under(os.path.join(config_home, "agent_workflow", "sandbox_private"), home)
+        if alternate not in list_paths:
+            list_paths.append(alternate)
+    named = environ.get("INSTALLATION_TOKEN_CONFIG")
+    if named:
+        named = _under(named, home)
+        if named not in config_paths:
+            config_paths.append(named)
+    for path in config_paths:
+        entries += _key_entries(path)
     count = 0
-    for line in lines:
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        count += 1
-        entries.append((f"private-{count}", _under(line, home)))
+    for path in list_paths:
+        found, count = _list_entries(path, count)
+        entries += found
     return entries
 
 
-def _home(environ):
-    """The caller's home directory, refused unless it is an absolute path that is a home."""
-    value = environ.get("HOME")
-    if not value or not os.path.isabs(value):
-        raise Refusal("HOME is unset, relative or the root directory")
-    real = os.path.realpath(value)
-    if real == "/":
-        raise Refusal("HOME is unset, relative or the root directory")
-    if real == "/tmp" or any(inside(real, tree) for tree in SYSTEM_TREES):
-        raise Refusal("HOME is /tmp or inside a system tree")
-    if not os.path.isdir(real):
-        raise Refusal("HOME is not an existing directory")
+def _passwd_home():
+    """The caller's home directory as the passwd database records it, checked as an anchor."""
     try:
-        passwd_home = os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
+        real = os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
     except KeyError:
         raise Refusal("the caller has no passwd entry")
-    if inside(passwd_home, real) and passwd_home != real:
-        raise Refusal("HOME contains the caller's own home directory")
+    if real == "/":
+        raise Refusal("the passwd home is the root directory")
+    if not os.path.isdir(real):
+        raise Refusal("the passwd home is not an existing directory")
+    if real == "/tmp" or any(inside(real, tree) for tree in SYSTEM_TREES):
+        raise Refusal("the passwd home is /tmp or inside a system tree")
     return real
 
 
-def sandbox_root(environ):
+def sandbox_root(environ, home):
     """`SANDBOX_ROOT` when absolute, else the state directory's own root."""
     value = environ.get("SANDBOX_ROOT")
     if value and os.path.isabs(value):
         return value
-    home = environ.get("HOME") or "/"
-    state = environ.get("XDG_STATE_HOME") or os.path.join(home, ".local", "state")
+    state = environ.get("XDG_STATE_HOME")
+    if not state or not os.path.isabs(state):
+        state = os.path.join(home, ".local", "state")
     return os.path.join(state, "agent_workflow-sandbox")
 
 
@@ -315,7 +331,7 @@ def sandbox_environment(environ, passed):
     return environment
 
 
-def parse_run(args, environ):
+def parse_run(args, environ, home):
     """Parse `run`'s flags, check every path, and return the `RunPlan`."""
     session = None
     read_only = []
@@ -353,9 +369,8 @@ def parse_run(args, environ):
         raise Refusal("usage: no command (end the flags with --)")
     if not command:
         raise Refusal("usage: no command after --")
-    home = _home(environ)
     bwrap = environ.get("SANDBOX_BWRAP") or shutil.which("bwrap") or ""
-    root = os.path.abspath(sandbox_root(environ))
+    root = os.path.abspath(sandbox_root(environ, home))
     session_dir = os.path.join(root, session)
     try:
         os.makedirs(root, mode=0o700, exist_ok=True)
@@ -364,7 +379,7 @@ def parse_run(args, environ):
         raise Refusal(f"cannot create the session directory: {error.strerror or error}")
     if os.path.islink(session_dir) or not os.path.isdir(session_dir):
         raise Refusal("the session directory is a symbolic link or not a directory")
-    private = private_paths(environ)
+    private = private_paths(environ, home)
     checked = tuple(check_read_only(path, home=home, root=root, private=private)
                     for path in read_only)
     if chdir is None:
@@ -406,7 +421,7 @@ def bwrap_argv(plan, *, home):
     return argv
 
 
-def start(plan, environ, *, stdin=None, stdout=None):
+def start(plan, environ, *, home, stdin=None, stdout=None):
     """Start the plan under bubblewrap and return the command's exit code, or 3 if it did not run."""
     if not sys.platform.startswith("linux"):
         print("sandbox: the sandbox runs on Linux only", file=sys.stderr)
@@ -415,7 +430,7 @@ def start(plan, environ, *, stdin=None, stdout=None):
         print("sandbox: bubblewrap is not an executable file", file=sys.stderr)
         return 3
     read_fd, write_fd = os.pipe()
-    argv = bwrap_argv(plan, home=environ.get("HOME") or "/")
+    argv = bwrap_argv(plan, home=home)
     argv = [argv[0], "--json-status-fd", str(write_fd)] + argv[1:]
     holder = {"process": None}
 
@@ -467,13 +482,14 @@ def start(plan, environ, *, stdin=None, stdout=None):
 def run(args, environ):
     """`run`: parse the plan, then start it; a refusal exits 2."""
     try:
-        plan = parse_run(args, environ)
+        home = _passwd_home()
+        plan = parse_run(args, environ, home)
     except Refusal as refusal:
         print(f"sandbox: {refusal}", file=sys.stderr)
         if "usage" in str(refusal):
             print(_usage(), file=sys.stderr)
         return 2
-    return start(plan, environ)
+    return start(plan, environ, home=home)
 
 
 def _usage():
@@ -531,6 +547,11 @@ def _parse_probe(args):
 def probe(args, environ):
     """`probe`: measure the boundary on this host and print one line per attempt."""
     try:
+        home = _passwd_home()
+    except Refusal as refusal:
+        print(f"sandbox: {refusal}", file=sys.stderr)
+        return 2
+    try:
         private_arguments = _parse_probe(args)
     except Refusal as refusal:
         print(f"sandbox: {refusal}", file=sys.stderr)
@@ -541,19 +562,14 @@ def probe(args, environ):
             print("sandbox: --private: the path does not exist", file=sys.stderr)
             return 2
     try:
-        home = _home(environ)
-    except Refusal as refusal:
-        print(f"sandbox: {refusal}", file=sys.stderr)
-        return 2
-    try:
-        private = private_paths(environ)
+        private = private_paths(environ, home)
     except Refusal as refusal:
         print(f"sandbox: {refusal}", file=sys.stderr)
         return 2
     private += [(f"private-arg-{index}", os.path.abspath(path))
                 for index, path in enumerate(private_arguments, 1)]
     repository = os.path.realpath(os.path.dirname(HERE))
-    root = os.path.abspath(sandbox_root(environ))
+    root = os.path.abspath(sandbox_root(environ, home))
     host_exists = {label: os.path.lexists(path) for label, path in private}
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.bind(("127.0.0.1", 0))
@@ -597,7 +613,7 @@ def probe(args, environ):
         run_plan = parse_run(["--session", name, "--read-only", repository,
                               "--pass-environment", "SANDBOX_PROBE_PASSED", "--",
                               "python3", "-I", os.path.join(repository, "script", "sandbox"),
-                              "probe-inside"], probe_environ)
+                              "probe-inside"], probe_environ, home)
     except Refusal as refusal:
         if inside(os.path.realpath(session_dir), os.path.realpath(root)):
             shutil.rmtree(session_dir, ignore_errors=True)
@@ -614,7 +630,7 @@ def probe(args, environ):
         handle.write("\n")
     stdout_read, stdout_write = os.pipe()
     with os.fdopen(stdin_read, "rb") as stdin, os.fdopen(stdout_write, "wb") as stdout:
-        code = start(run_plan, probe_environ, stdin=stdin, stdout=stdout)
+        code = start(run_plan, probe_environ, home=home, stdin=stdin, stdout=stdout)
     with os.fdopen(stdout_read, "rb") as handle:
         raw = handle.read()
     results = {}
@@ -1053,16 +1069,20 @@ def _case_refusals(temporary):
         return f"{path} was accepted"
     base = {"SANDBOX_ROOT": os.path.join(temporary, "root-home"),
             "SANDBOX_BWRAP": "/usr/bin/bwrap"}
-    for extra in ({}, {"HOME": ""}, {"HOME": "relative"}, {"HOME": "/"}, {"HOME": "/run"},
-                  {"HOME": "/tmp"}, {"HOME": "/proc/self"}):
-        try:
-            parse_run(["--session", "one", "--", "true"], {**base, **extra})
-        except Refusal:
-            continue
-        return f"a HOME of {extra.get('HOME')!r} was accepted"
-    value = _home({"HOME": home})
-    if value != os.path.realpath(home):
-        return f"_home gives {value}"
+    try:
+        plan = parse_run(["--session", "one", "--", "true"], {**base, "HOME": "/"}, home)
+    except Refusal as refusal:
+        return f"parse_run refused a checked home: {refusal}"
+    if plan.session_dir != os.path.join(base["SANDBOX_ROOT"], "one"):
+        return f"the session directory is {plan.session_dir}"
+    other = os.path.join(temporary, "other-home")
+    os.makedirs(other, exist_ok=True)
+    try:
+        check_read_only(os.path.join(home, ".ssh"), home=home, root=root, private=private)
+    except Refusal:
+        pass
+    else:
+        return "a private path under the anchor was accepted"
     try:
         check_read_only("/tmp", home=os.path.realpath(temporary), root=root, private=private)
     except Refusal as refusal:
@@ -1070,38 +1090,13 @@ def _case_refusals(temporary):
             return f"/tmp was refused for the wrong reason: {refusal}"
     else:
         return "/tmp was accepted against a home under /tmp"
-    passwd_home = os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
-    above = [os.path.dirname(passwd_home), os.path.join(passwd_home, "..")]
-    for container in above:
-        if container == "/":
-            continue
-        try:
-            _home({"HOME": container})
-        except Refusal:
-            continue
-        return f"a HOME above the passwd home was accepted: {container}"
-    missing = os.path.join(temporary, "does-not-exist")
     try:
-        _home({"HOME": missing})
+        anchor = _passwd_home()
     except Refusal:
         pass
     else:
-        return "a HOME that does not exist was accepted"
-    regular = os.path.join(temporary, "not-a-directory")
-    with open(regular, "w") as handle:
-        handle.write("")
-    try:
-        _home({"HOME": regular})
-    except Refusal:
-        pass
-    else:
-        return "a HOME that is a regular file was accepted"
-    if os.path.isdir(passwd_home) and passwd_home != "/" and \
-            not inside(passwd_home, "/tmp") and \
-            not any(inside(passwd_home, tree) for tree in SYSTEM_TREES):
-        value = _home({"HOME": passwd_home})
-        if value != passwd_home:
-            return f"_home gives {value} for the passwd home"
+        if not os.path.isabs(anchor):
+            return f"_passwd_home gives {anchor}"
     return None
 
 
@@ -1119,16 +1114,18 @@ def _case_sibling(temporary):
 
 def _case_session_names(temporary):
     root = os.path.join(temporary, "root-names")
-    environ = {"HOME": os.path.join(temporary, "home"), "SANDBOX_ROOT": root,
-               "SANDBOX_BWRAP": "/usr/bin/bwrap"}
+    home = os.path.join(temporary, "home")
+    os.makedirs(home, exist_ok=True)
+    environ = {"HOME": home, "SANDBOX_ROOT": root, "SANDBOX_BWRAP": "/usr/bin/bwrap"}
     for name in ("", ".", "..", "a/b", "A", "a" * 65):
         try:
-            parse_run(["--session", name, "--", "true"], environ)
+            parse_run(["--session", name, "--", "true"], environ, home)
         except Refusal:
             continue
         return f"{name!r} was accepted"
     try:
-        plan = parse_run(["--session", "probe-20261220t051000z-12", "--", "true"], environ)
+        plan = parse_run(["--session", "probe-20261220t051000z-12", "--", "true"], environ,
+                         home)
     except Refusal as refusal:
         return f"a valid name was refused: {refusal}"
     if plan.session_dir != os.path.join(root, "probe-20261220t051000z-12"):
@@ -1136,13 +1133,13 @@ def _case_session_names(temporary):
     h = os.path.join(temporary, "home-root")
     state = os.path.join(temporary, "state-root")
     default = os.path.join(h, ".local", "state", "agent_workflow-sandbox")
-    value = sandbox_root({"HOME": h})
+    value = sandbox_root({"HOME": h}, h)
     if value != default:
         return f"the default root is {value}"
-    value = sandbox_root({"HOME": h, "XDG_STATE_HOME": state})
+    value = sandbox_root({"HOME": h, "XDG_STATE_HOME": state}, h)
     if value != os.path.join(state, "agent_workflow-sandbox"):
         return f"the XDG_STATE_HOME root is {value}"
-    value = sandbox_root({"HOME": h, "SANDBOX_ROOT": "relative"})
+    value = sandbox_root({"HOME": h, "SANDBOX_ROOT": "relative"}, h)
     if value != default:
         return f"a relative SANDBOX_ROOT gives {value}"
     return None
@@ -1153,7 +1150,7 @@ def _case_chdir_and_link(temporary):
     root = os.path.join(temporary, "root-chdir")
     environ = {"HOME": home, "SANDBOX_ROOT": root, "SANDBOX_BWRAP": "/usr/bin/bwrap"}
     try:
-        parse_run(["--session", "one", "--chdir", home, "--", "true"], environ)
+        parse_run(["--session", "one", "--chdir", home, "--", "true"], environ, home)
     except Refusal:
         pass
     else:
@@ -1161,7 +1158,7 @@ def _case_chdir_and_link(temporary):
     os.makedirs(root, exist_ok=True)
     os.symlink(home, os.path.join(root, "linked"))
     try:
-        parse_run(["--session", "linked", "--", "true"], environ)
+        parse_run(["--session", "linked", "--", "true"], environ, home)
     except Refusal:
         return None
     return "a symbolic link was accepted as a session directory"
@@ -1185,44 +1182,65 @@ def _case_environment(temporary):
 
 def _case_private_paths(temporary):
     home = os.path.join(temporary, "home-private")
-    config_dir = os.path.join(temporary, "config-private")
-    os.makedirs(os.path.join(config_dir, "agent_workflow"), exist_ok=True)
-    config = os.path.join(config_dir, "agent_workflow", "installation_token.toml")
-    with open(config, "w") as handle:
+    anchor_dir = os.path.join(home, ".config", "agent_workflow")
+    os.makedirs(anchor_dir, exist_ok=True)
+    with open(os.path.join(anchor_dir, "installation_token.toml"), "w") as handle:
         handle.write("[apps.agents]\napp_id = 1\n"
-                     f'key_file = "{os.path.join(temporary, "keys", "agents.pem")}"\n'
-                     "[apps.reviewer]\napp_id = 2\n"
-                     f'key_file = "{os.path.join(temporary, "keys", "reviewer.pem")}"\n')
-    with open(os.path.join(config_dir, "agent_workflow", "sandbox_private"), "w") as handle:
+                     f'key_file = "{os.path.join(temporary, "keys", "agents.pem")}"\n')
+    with open(os.path.join(anchor_dir, "sandbox_private"), "w") as handle:
         handle.write("# a comment\nmy-notes\n\n")
-    environ = {"HOME": home, "XDG_CONFIG_HOME": config_dir,
-               "INSTALLATION_TOKEN_CONFIG": config,
-               "SSH_AUTH_SOCK": os.path.join(temporary, "agent.sock")}
-    labels = [label for label, _path in private_paths(environ)]
+    other = os.path.join(temporary, "home-other")
+    os.makedirs(other, exist_ok=True)
+    environ = {"HOME": other, "SSH_AUTH_SOCK": os.path.join(temporary, "agent.sock")}
+    labels = [label for label, _path in private_paths(environ, home)]
     expected = ([label for label, _relative in PRIVATE_DEFAULTS]
-                + ["ssh-agent", "app-key-agents", "app-key-reviewer", "private-1"])
+                + ["ssh-agent", "app-key-agents", "private-1"])
     if labels != expected:
         return f"labels are {labels}, want {expected}"
-    paths = dict(private_paths(environ))
+    paths = dict(private_paths(environ, home))
     if paths["private-1"] != os.path.join(home, "my-notes"):
         return f"private-1 is {paths['private-1']}"
-    missing = private_paths({"HOME": home,
-                             "INSTALLATION_TOKEN_CONFIG": os.path.join(temporary, "missing.toml")})
-    if any(label.startswith("app-key-") for label, _path in missing):
-        return "a missing configuration gave a key entry"
-    stray = os.path.join(config_dir, "agent_workflow", "stray.toml")
+    for label, _relative in PRIVATE_DEFAULTS:
+        path = paths[label]
+        if not inside(path, home) or inside(path, other):
+            return f"the default {label} is {path}, not under the anchor"
+    empty = os.path.join(temporary, "config-empty")
+    os.makedirs(empty, exist_ok=True)
+    still = [label for label, _path in private_paths(
+        {**environ, "XDG_CONFIG_HOME": empty}, home)]
+    if "app-key-agents" not in still or "private-1" not in still:
+        return "an empty XDG_CONFIG_HOME removed the anchor's entries"
+    extra = os.path.join(temporary, "config-extra")
+    os.makedirs(os.path.join(extra, "agent_workflow"), exist_ok=True)
+    with open(os.path.join(extra, "agent_workflow", "installation_token.toml"), "w") as handle:
+        handle.write("[apps.reviewer]\napp_id = 2\n"
+                     f'key_file = "{os.path.join(temporary, "keys", "reviewer.pem")}"\n')
+    with open(os.path.join(extra, "agent_workflow", "sandbox_private"), "w") as handle:
+        handle.write("extra-notes\n")
+    added = dict(private_paths({**environ, "XDG_CONFIG_HOME": extra}, home))
+    if "app-key-agents" not in added or "app-key-reviewer" not in added:
+        return "an XDG configuration did not add its App key to the anchor's"
+    if added.get("private-2") != os.path.join(home, "extra-notes"):
+        return f"private-2 is {added.get('private-2')}"
+    missing = os.path.join(temporary, "missing.toml")
+    plain = [label for label, _path in private_paths(environ, home)]
+    absent = [label for label, _path in private_paths(
+        {**environ, "INSTALLATION_TOKEN_CONFIG": missing}, home)]
+    if absent != plain:
+        return "a missing configuration changed the entries"
+    stray = os.path.join(anchor_dir, "stray.toml")
     with open(stray, "w") as handle:
         handle.write("stray = 1\n")
     try:
-        private_paths({**environ, "INSTALLATION_TOKEN_CONFIG": stray})
+        private_paths({**environ, "INSTALLATION_TOKEN_CONFIG": stray}, home)
     except Refusal:
         pass
     else:
         return "a configuration that does not load gave entries"
-    config_dir2 = os.path.join(temporary, "config-private-dir")
-    os.makedirs(os.path.join(config_dir2, "agent_workflow", "sandbox_private"))
+    directory_list = os.path.join(temporary, "config-dir-list")
+    os.makedirs(os.path.join(directory_list, "agent_workflow", "sandbox_private"))
     try:
-        private_paths({"HOME": home, "XDG_CONFIG_HOME": config_dir2})
+        private_paths({**environ, "XDG_CONFIG_HOME": directory_list}, home)
     except Refusal:
         pass
     else:
