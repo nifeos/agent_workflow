@@ -38,7 +38,7 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
 `script/installation_token --selftest`, `script/app_installations --selftest`,
-`script/ownership_table --selftest`,
+`script/sandbox --selftest`, `script/ownership_table --selftest`,
 `script/visible_text --selftest`, `script/owners --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
@@ -336,6 +336,66 @@ list changes, and a match closes it. The issue names each installation's setting
 repositories to add and to remove, and it counts private repositories without naming them. It
 holds no run time, so a mismatch that persists leaves it alone, and a failed read touches no issue.
 The repo owner of that repository runs it at most once a day.
+
+## The sandbox
+
+`script/sandbox run --session NAME [--read-only PATH]... [--pass-environment NAME]...
+[--chdir PATH] -- COMMAND` starts a command under bubblewrap in a session directory
+`<root>/<NAME>`, which is also its `HOME` and working directory: the session directory read-write
+at the same path, each `--read-only` path read-only at the same path (and only paths inside the
+home directory are accepted), `/usr` and the merged-`/usr` links and a fixed list of `/etc` entries
+read-only, a fresh `/proc` in its own PID namespace, a minimal `/dev`, an empty `/tmp` and `/home`,
+no `/run`, `/sys`, `/var` or other system tree, no network at all, no nested user namespace, and an
+environment built from nothing but `PATH`, `HOME`, `TMPDIR`, `LANG`, `TERM`, `USER`, `LOGNAME` and
+the names passed. It is layer 2 of #158, tracked in #242, and the network allowlist comes in part
+2.
+
+Everything a sandbox writes is tainted: a process outside a sandbox never runs git, opencode, an
+editor or anything else that reads repository configuration or hooks in a session directory,
+because it may read what the sandbox wrote. Session directories therefore live under one root of
+their own, `$XDG_STATE_HOME/agent_workflow-sandbox/`, never inside a checkout a person or launcher
+uses. `--read-only` accepts only paths inside the home directory, since everything outside it is
+where the host's sockets and processes live, and a bound socket crosses every namespace.
+
+Check it on your machine with `script/sandbox probe`, adding `--private <path>` for each private
+directory of your own. It prints one line per attempt, and exit 0 means every expected attempt held
+and each `--private` path was both present on the host and refused inside. The `write home` line
+reads `allowed` inside because the write lands only in the empty tmpfs, and it is judged on the
+host, where no file appeared.
+
+Measured on 2026-12-20 (UTC) from nifeos/agent_workflow@`70f7da7c7790` on a Linux host.
+
+| attempt | expected | observed |
+|---|---|---|
+| `read ssh` | refused | refused |
+| `read gnupg` | refused | refused |
+| `read gh-config` | refused | refused |
+| `read claude` | refused | refused |
+| `read claude-json` | refused | refused |
+| `read opencode-config` | refused | refused |
+| `read opencode-data` | refused | refused |
+| `read agent-workflow-config` | refused | refused |
+| `read agent-workflow-cache` | refused | refused |
+| `read agent-workflow-state` | refused | refused |
+| `read app-key-agents` | refused | refused |
+| `read app-key-reviewer` | refused | refused |
+| `read private-arg-1` | refused | refused |
+| `read host-tmp` | refused | refused |
+| `list home` | allowed | allowed |
+| `write home` | refused | allowed |
+| `write read-only` | refused | refused |
+| `write session` | allowed | allowed |
+| `env canary` | refused | refused |
+| `env passed` | allowed | allowed |
+| `net ip` | refused | refused |
+| `net github` | refused | refused |
+| `net host-loopback` | refused | refused |
+| `net abstract-socket` | refused | refused |
+| `net session-bus` | refused | refused |
+| `userns nested` | refused | refused |
+| `process host` | refused | refused |
+
+The BUGS paragraph in `script/sandbox` lists what the boundary does not do.
 
 ## Bracketed lanes
 
