@@ -294,6 +294,12 @@ class _Parser(html.parser.HTMLParser):
     def _visible_start(self, tag, attrs, self_closing):
         if tag == 'li':
             self._list_item()
+            self._open(tag, attrs, False, False, False)
+            return
+        if tag == 'tr':
+            self._newline()
+            self._inline('|')
+            self._open(tag, attrs, False, False, False)
             return
         if tag in VOID:
             if tag == 'br':
@@ -634,7 +640,13 @@ def selftest():
         else:
             visible = item(document) if 'title' in document else body(document)
             failures += _check_visible(name, visible, contains, absent, removed)
-    total = len(cases) + len(notes) + len(sets) + len(HTML_CASES) + len(DOCUMENTS)
+    fixtures = _fixture_cases()
+    for case in fixtures:
+        visible = body({'body': case['source'], 'body_html': case['html']})
+        failures += _check_visible(case['name'], visible, case['contains'], case['absent'],
+                                   case['removed'])
+    total = (len(cases) + len(notes) + len(sets) + len(HTML_CASES) + len(DOCUMENTS)
+             + len(fixtures))
     if failures:
         print(f"visible_text selftest: {failures} of {total} cases fail", file=sys.stderr)
         return 1
