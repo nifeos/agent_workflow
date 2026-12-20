@@ -112,13 +112,42 @@ Rules:
 
 ## The watcher
 
-Agents never poll. `script/pr_wait <owner>/<repo>#<N>` polls for them, run in the background, and
-exits on the first event. An agent whose tools run one command at a time starts it as a background
-process and ends its turn, and the harness tells it when the process exits. Its header holds the
-contract: at least 300 seconds between polls, GraphQL only, `mergeQueueEntry { state }` for the
-queue, never `gh run watch`, and it changes nothing. Exit 0 prints `merged <target> <sha>`. Exit 2
-prints `event <target> <kind> <detail>`, and `<kind>` keys the table below. Start it again after
-acting on its event.
+Agents never poll. `script/pr_wait <owner>/<repo>#<N>` polls for them and exits on the first
+event. Its header holds the contract: at least 300 seconds between polls, GraphQL only,
+`mergeQueueEntry { state }` for the queue, never `gh run watch`, and it changes nothing. Exit 0
+prints `merged <target> <sha>`. Exit 2 prints `event <target> <kind> <detail>`, and `<kind>` keys
+the table below. Start it again after acting on its event.
+
+A watcher wakes only an agent that is still there to receive its exit, so where it runs depends on
+the harness:
+
+- Under **Claude Code**, start it as a background command and end the turn: the harness wakes the
+  session that started it when it exits.
+- Under **opencode**, a background command dies with the run, and its exit reaches nobody. A
+  shepherd runs a watcher only in the foreground of its turn, as one shell call whose tool timeout
+  is 600 seconds longer than the watcher's (`script/pr_wait <owner>/<repo>#<N> --timeout 3000`,
+  with a tool timeout of 3600000 milliseconds), and only on the one pull request its brief names
+  with `watch <owner>/<repo>#<N>`. The event line returns to the same turn. Every other pull
+  request it leaves waiting gets the row `parked: sweep` ("The ownership table"), and so does the
+  watched one when its watcher exits `timeout`.
+
+A row whose mover is a watcher names it with its evidence, `watcher on <owner>/<repo>#<M> by
+<owner string>`. `<M>` is the pull request the watcher runs on, the row's own or a blocker, and the
+owner string is the agent that receives its exit, written as on an owner line ("The owner line").
+Write the row only for a watcher you started, once it has started. It holds while both are true:
+
+1. `script/owner_state show <owner string>` prints `running`, or `idle` for a `claude-code` owner;
+2. on the owner's host, `pgrep -f '[p]r_wait <owner>/<repo>#<M>( |$)'` exits 0 (the bracket keeps
+   the pattern from matching the shell that runs it).
+
+`unknown` from the first test does not hold.
+
+An owner on another host is that host's to check. A row that fails either test names a watcher
+nobody runs, and the sweep routes it (step 4). While `pgrep` still finds a watcher on `<M>` that
+fails the first test, start no second watcher on `<M>`: the row reads `parked: sweep`.
+
+Start a watcher with its target first and any option after it
+(`script/pr_wait <owner>/<repo>#<N> --timeout 3000`), so the second test finds it.
 
 ## The junior waiter
 
@@ -152,7 +181,7 @@ action: the first row that matches it.
 | a `review` route, or `new-lane` on an answered review wait | as `agents/shepherd.md` ("Stalled lanes") says |
 | `closed` | drop the row |
 | `merged` | drop the row, then run `script/merge_records list <owner>/<repo>#<N>` and give each record it names to its consumer ("The records a merge leaves"); a record it refuses has no consumer and is reported to the maintainer |
-| `timeout` | not an event; start the watcher again |
+| `timeout` | not an event; start the watcher again, except under opencode, where the row becomes `parked: sweep` ("The watcher") |
 
 When the Claude week is exhausted, no reviewer is launched: a review wait stays on the line and
 the sweep leaves it standing until the week resets. THE CLAUDE WEEK. The Claude week is exhausted
@@ -197,11 +226,15 @@ request in both organizations, so that nothing depends on a session's memory:
 |---|---|---|---|
 
 The owner column copies the pull request's owner line (above, "The owner line"), `none` included.
-The mover is exactly one of: `lane <agent id>`; `queue` (armed, with a watcher on it);
-`junior <session>` (a junior waiter running on it); `watcher on <owner>/<repo>#<M>` (a blocker
-that has its own mover); `parked: architect <link>` (a decision already brought);
-`parked: bench <issue>` (a `needs-bench` item); `none (unclaimed)` (no owner line, or one that
-names `none`).
+The mover is exactly one of: `lane <agent id>`; `queue` (armed: the merge queue or auto-merge moves
+it, whether or not a watcher runs); `junior <session>` (a junior waiter running on it);
+`watcher on <owner>/<repo>#<M> by <owner string>` (a watcher on `<M>`, the row's own pull request
+or a blocker, whose exit reaches the agent the owner string names; "The watcher" says when it
+holds); `parked: sweep` (nothing runs on it: the next sweep reads it and routes it);
+`parked: architect <link>` (a decision already brought); `parked: bench <issue>` (a `needs-bench`
+item); `none (unclaimed)` (no owner line, or one that names `none`). A `parked: sweep` row keeps its
+owner line; only a pull request parked for the architect or the bench has its owner released
+("The owner line").
 
 `script/ownership_table` in nifeos/agent_workflow generates the table from GitHub: one row per open
 pull request in both organizations, sorted by repository and number, with the owner line's time in
@@ -210,9 +243,9 @@ the owner string after its last `/`), and one no lane claims `none (unclaimed)`,
 leaves the table for want of an owner. A repository it could not read is printed as
 `unreachable <owner>/<repo> (<reason>)` and the run exits 1; `--write` then refuses rather than
 emptying that repository's rows. It writes the open issue labeled `ownership-table`, or the issue it
-numbers. The two movers GitHub does not record, `watcher on ...` and `parked: ...`, are the
-shepherd's: add them to the issue body after a run, and add them again while the blocker or the
-parking holds, since the next run replaces them with what it can prove.
+numbers. The movers GitHub does not record, `watcher on ... by ...` and `parked: ...`, are the
+shepherd's: add them to the issue body after a run, and add them again while the watcher, the
+blocker or the parking holds, since the next run replaces them with what it can prove.
 
 ## The records a merge leaves
 
@@ -266,8 +299,12 @@ owner line, running checks and the merge queue, over a far shorter idle time.
 3. Add a row for each pull request step 1 found that the table lacks.
 4. For each row, check that its mover still holds: the lane is alive, the queue entry exists with
    checks running or green, the blocker has its own mover, the parked item still waits on what it
-   names. Check too that its owner is live (`script/owner_state show <owner>`); release an owner
-   only on a `new-lane` route (step 2). For an owner `opencode@<host>/<session>` on this host, run
+   names. A `watcher on` row holds only by the two tests under "The watcher"; one that fails them,
+   or that names no owner string after `by`, names a watcher nobody runs: read the pull request and
+   give it a mover by the routing table, as step 9 does. A `parked: sweep` row never holds by
+   itself: read the pull request and route it the same way. Check too that its owner is live
+   (`script/owner_state show <owner>`); release an owner only on a `new-lane` route (step 2). For
+   an owner `opencode@<host>/<session>` on this host, run
    `script/opencode_junior wait <session> --timeout 0`: `running` keeps the owner live, and an
    ended junior routes by the routing table. An owner on another host is that host's to check.
 5. For each draft, read its hold paragraph and check every item it waits on.

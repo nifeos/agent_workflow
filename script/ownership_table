@@ -27,8 +27,10 @@ THE MOVER. GitHub records movement in two forms only, and the table never guesse
 - `none (unclaimed)` otherwise: no owner line, an owner of `none`, or an owner string that is not
   of that form. Such a row is printed, never dropped, so the sweep can see that no lane claims it.
 
-A `watcher on ...` or `parked: ...` row is not generated: GitHub does not record a blocker or a
-parking decision, and this script does not read prose to invent one. BUGS says what that costs.
+A `watcher on ... by ...` or `parked: ...` row is not generated: GitHub does not record a watcher,
+a blocker or a parking decision, and this script does not read prose to invent one.
+`skills/queue/SKILL.md` ("The watcher", "The ownership table") lists those movers and says when a
+watcher row holds. BUGS says what that costs.
 
 HONESTY. A repository that is listed and then not answered is a hole, not an empty repository. One
 GraphQL call asks for ten repositories; a repository whose alias comes back null, with an error, or
