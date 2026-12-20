@@ -361,21 +361,22 @@ owner line, running checks and the merge queue, over a far shorter idle time.
    only a `new-lane` route does, in the turn that starts the next agent. A pull request labelled
    `stalled` ("The stalled label") is read the same way;
    `gh search prs --owner nifeos --owner partsfoundry --state open --label stalled` lists them.
-3. Render the table with `script/ownership_table`, from a checkout of nifeos/agent_workflow.
-   Every open pull request step 1 found has a row, annotated from the local state file. The render
-   exits 0 only when every repository was read: a render that exits 1 leaves out every row of a
-   repository it names `unreachable` or `incomplete`, and one that exits 2 leaves out every row.
-   So only after a render that exits 0, clear each key the rendered table lacks with
-   `script/ownership_table clear <owner>/<repo>#<N>`; after a render that exits 1 or 2, clear no
-   key (the renderer ignores stale entries meanwhile). When the state file exists, list its row
-   keys with
+3. When the state file exists, list its row keys with
 
    ```
    python3 -c 'import json,os,sys; p=sys.argv[1]; print(*json.load(open(p))["rows"] if os.path.exists(p) else [], sep="\n")' <state path>
    ```
 
    (`<state path>` is the state file path in "The ownership table"). A missing state file has no
-   keys.
+   keys. List the keys before the render, so a key recorded in between is not cleared. Then
+   render the table with `script/ownership_table`, from a checkout of nifeos/agent_workflow.
+   Every open pull request step 1 found has a row, annotated from the local state file. The render
+   exits 0 only when every repository was read: a render that exits 1 leaves out every row of a
+   repository it names `unreachable` and every row past the first 100 of one it names
+   `incomplete`, while one that exits 2 leaves out every row. So only after a render that exits 0,
+   clear each listed key the rendered table lacks with `script/ownership_table clear
+   <owner>/<repo>#<N>`; after a render that exits 1 or 2, clear no key (the renderer ignores stale
+   entries meanwhile).
 4. For each row, check that its mover still holds as now: the lane is alive, the queue entry exists
    with checks running or green, the blocker has its own mover, the parked item still waits on what
    it names. A `watcher on` row holds only by the two tests under "The watcher"; a row that fails
