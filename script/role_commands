@@ -953,6 +953,8 @@ def test_matcher_cases(root):
          f"{checkout}/other/agents/repo-owner/scripts/lease.py x", W, "R"),
         ("a lease by python elsewhere", "python3 /tmp/x/agents/repo-owner/scripts/lease.py", W,
          "R"),
+        ("a cd that is not first", f"ls && cd {checkout} && ls", W, "R"),
+        ("a pipe after the leading cd", f"cd {checkout} | ls", W, "R"),
         ("an assignment", 'GH_TOKEN="$(cat x)" ls', W, "R"),
     ]
     cases = [(f"owner: {label}", "repo-owner", command, cwd, want)
