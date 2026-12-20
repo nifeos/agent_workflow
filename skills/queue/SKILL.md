@@ -157,18 +157,28 @@ Start a watcher with its target first and any option after it
 the recipe for the harness, and only once it has started:
 
 - Under **opencode**, start and record the watcher in the one foreground shell call (the 3600000
-  millisecond tool timeout): `script/pr_wait <owner>/<repo>#<M> --timeout 3000 & w=$!`, then
-  `script/ownership_table set watcher <owner>/<repo>#<N> --target <owner>/<repo>#<M> --by <own
-  owner string> --pid "$w" --host <host part of the owner string> --start "$(date -u
-  +%Y-%m-%dT%H:%MZ)"`, then `wait "$w"`, all in that one shell call. The call stays in the
-  foreground until `wait` returns the event line, so the shell call does not return while the
-  watcher runs.
-- Under **Claude Code**, run the same commands as the one background command of the turn:
-  `script/pr_wait <owner>/<repo>#<M> --timeout 3000 & w=$!; script/ownership_table set watcher
-  <owner>/<repo>#<N> --target <owner>/<repo>#<M> --by <own owner string> --pid "$w" --host <host
-  part of the owner string> --start "$(date -u +%Y-%m-%dT%H:%MZ)"; wait "$w"`, then end the turn.
+  millisecond tool timeout):
+
+  ```sh
+  script/pr_wait <owner>/<repo>#<M> --timeout 3000 & w=$!
+  script/ownership_table set watcher <owner>/<repo>#<N> --target <owner>/<repo>#<M> --by <own owner string> --pid "$w" --host <host part of the owner string> --start "$(date -u +%Y-%m-%dT%H:%MZ)" || { kill "$w"; echo 'watcher not recorded'; }
+  wait "$w"
+  ```
+
+  The call stays in the foreground until `wait` returns the event line, so the shell call does not
+  return while the watcher runs.
+- Under **Claude Code**, run the same commands as the one background command of the turn, then
+  end the turn:
+
+  ```sh
+  script/pr_wait <owner>/<repo>#<M> --timeout 3000 & w=$!; script/ownership_table set watcher <owner>/<repo>#<N> --target <owner>/<repo>#<M> --by <own owner string> --pid "$w" --host <host part of the owner string> --start "$(date -u +%Y-%m-%dT%H:%MZ)" || { kill "$w"; echo 'watcher not recorded'; }; wait "$w"
+  ```
+
   `$!` is the watcher's own pid, so no `pgrep` pid lookup is used; the harness wakes the session
   when `wait` returns the watcher's exit.
+
+If `set watcher` fails, the `||` stops the watcher so it does not run unrecorded, and the shepherd
+reports `watcher not recorded` to the maintainer.
 
 ## The junior waiter
 
@@ -352,12 +362,20 @@ owner line, running checks and the merge queue, over a far shorter idle time.
    `stalled` ("The stalled label") is read the same way;
    `gh search prs --owner nifeos --owner partsfoundry --state open --label stalled` lists them.
 3. Render the table with `script/ownership_table`, from a checkout of nifeos/agent_workflow.
-   Every open pull request step 1 found has a row, annotated from the local state file. Since the
-   renderer ignores entries whose pull request is no longer open and never prints them, list the
-   state file's row keys with `python3 -c 'import json,sys;
-   print(*json.load(open(sys.argv[1]))["rows"], sep="\n")' <state path>` (`<state path>` is the
-   state file path in "The ownership table") and clear each key the rendered table lacks with
-   `script/ownership_table clear <owner>/<repo>#<N>` (the renderer ignores them meanwhile).
+   Every open pull request step 1 found has a row, annotated from the local state file. The render
+   exits 0 only when every repository was read: a render that exits 1 leaves out every row of a
+   repository it names `unreachable` or `incomplete`, and one that exits 2 leaves out every row.
+   So only after a render that exits 0, clear each key the rendered table lacks with
+   `script/ownership_table clear <owner>/<repo>#<N>`; after a render that exits 1 or 2, clear no
+   key (the renderer ignores stale entries meanwhile). When the state file exists, list its row
+   keys with
+
+   ```
+   python3 -c 'import json,os,sys; p=sys.argv[1]; print(*json.load(open(p))["rows"] if os.path.exists(p) else [], sep="\n")' <state path>
+   ```
+
+   (`<state path>` is the state file path in "The ownership table"). A missing state file has no
+   keys.
 4. For each row, check that its mover still holds as now: the lane is alive, the queue entry exists
    with checks running or green, the blocker has its own mover, the parked item still waits on what
    it names. A `watcher on` row holds only by the two tests under "The watcher"; a row that fails
