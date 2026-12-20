@@ -52,10 +52,11 @@ widening that rule to accepted outside issues is #162's to set.
 `stale` is the trigger command. For each listed repository, `triage.py stale <owner>/<repo>
 [<owner>/<repo>...]` prints `<owner>/<repo>#<number> <hours>h`, with no title, when the oldest
 untriaged issue from a trusted author, not waiting on its author, is older than `age_hours`
-(strictly greater), in the order given. It prints nothing for a repository whose oldest untriaged
-issue is fresh, is waiting on its author, has an untrusted author, or is absent. Not waiting on its
-author means the issue is incomplete and already carries a trusted `Triage: missing` comment, so a
-complete issue carrying such a comment is reported, as `inbox` labels it.
+(strictly greater), in the order given. It prints nothing for a repository with no such issue older
+than `age_hours`: every untriaged issue is fresh, untrusted or waiting on its author, or there is
+none. Waiting on its author means the issue is incomplete and already carries a trusted
+`Triage: missing` comment; a complete issue carrying such a comment is not waiting, and is
+reported, as `inbox` labels it.
 
 `stale` calls `now()` once, loads trust once with `trust.load_trust(settings, run=gh)`, acts on
 trusted authors only, and prints no title.
@@ -707,7 +708,6 @@ def selftest():
                         'Triage: missing Priority.'), True),
             ]
 
-            saved_gh = globals()['gh']
             saved_now = globals()['now']
             by_repo = {
                 'o/old': [
@@ -762,12 +762,12 @@ def selftest():
                     ('stale omits repo with fresh oldest', 'o/fresh' in out, False),
                 ]
             finally:
-                globals()['gh'] = saved_gh
                 globals()['now'] = saved_now
         finally:
             globals()['gh'] = saved_gh
             if saved_config is not None:
                 os.environ[config.ENV] = saved_config
+    cases.append(('stale restores gh', globals()['gh'] is saved_gh, True))
     bad = 0
     for label, got, want in cases:
         if got != want:

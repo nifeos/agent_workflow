@@ -153,10 +153,11 @@ untriaged count remaining.
 The stale trigger is `triage.py stale <owner>/<repo>...`. It prints
 `<owner>/<repo>#<number> <hours>h`, with no title, for each repository whose oldest untriaged issue
 from a trusted author, not waiting on its author, is older than `[triage] age_hours` (24 in the
-shipped configuration), in the order given. Not waiting on its author means the issue is incomplete
-and already carries a trusted `Triage: missing` comment; a complete issue carrying such a comment
-is reported, as `inbox` labels it. It prints nothing for a repository whose oldest untriaged issue
-is fresh, is waiting on its author, has an untrusted author, or is absent.
+shipped configuration), in the order given. It prints nothing for a repository with no such issue
+older than `[triage] age_hours`: every untriaged issue is fresh, untrusted or waiting on its
+author, or there is none. Waiting on its author means the issue is incomplete and already carries a
+trusted `Triage: missing` comment; a complete issue carrying such a comment is not waiting, and is
+reported, as `inbox` labels it.
 
 A triage-only run is an owner run whose brief's first line after any `Agent:` line is
 `triage-only <owner>/<repo>`. It does steps 1, 2 and 4 of the start of every turn, and not steps 3,
