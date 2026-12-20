@@ -31,13 +31,14 @@ THE CALL GRAMMAR. Words are made of unquoted runs of `A-Z a-z 0-9 _ @ % + = : , 
 are `\"`, `\\`, `\$`, `$NAME`, `${NAME}`, `${NAME:-text}`, `$!`, `$?`, and `$(...)` holding one
 plain command. Outside quotes the only parameters are `$!` and `$?`. The operators are `&&`, `||`,
 `|`, `;`, `&` and the newline. The redirections are `>`, `>>`, `<`, `2>`, `2>>` and `&>` to a word
-with no `$`, and `2>&1`, `1>&2` and `>&2`. A `#` at the start of a word runs to the end of the
-line. A call may begin with one `cd <absolute path>` with no redirection, and the operator after it
-must be `&&`; the commands after it are joined by `&&` and `|`, and the last may end with
-`&`. Everything else is refused: globs and brace expansions outside quotes, ANSI-C quoting,
-heredocs and here-strings, subshells and parentheses, backticks, process substitution, a backslash
-outside quotes (a backslash-newline included), arithmetic, unquoted substitutions, shell keywords,
-a `cd` anywhere else, and an assignment that the row does not list.
+with no `$`, and `2>&1`, `1>&2` and `>&2`. Every redirected file must be `/dev/null`, and a fixed
+redirection (`2>&1`, `1>&2`, `>&2`) must end where its word does. A `#` at the start of a word
+runs to the end of the line. A call may begin with one `cd <absolute path>` with no redirection,
+and the operator after it must be `&&`; the commands after it are joined by `&&` and `|`, and the
+last may end with `&`. Everything else is refused: globs and brace expansions outside quotes,
+ANSI-C quoting, heredocs and here-strings, subshells and parentheses, backticks, process
+substitution, a backslash outside quotes (a backslash-newline included), arithmetic, unquoted
+substitutions, shell keywords, a `cd` anywhere else, and any assignment.
 
 THE RULES. A rule is `allow <pattern>`, or `@<group>`, which splices that group's rules in place.
 A pattern is a program, then literal words that must be its first arguments, in order, then the
@@ -48,37 +49,25 @@ option exactly. A listed option that ends in `=` also allows that option with an
 `-NUM` allows a `-` followed by digits. A listed `--` allows a `--`, after which nothing is
 checked. `-*` allows any option, and only in a rule for a program named by a path. An argument
 that begins with a parameter or a substitution counts as an option, allowed only where the rule
-lists `-$`. A clustered or attached short option is allowed only when the rule spells it out. The
-working directory is the hook's, or the leading `cd`'s, through `realpath`. The scratch is two
-areas, each under the judging user's passwd home and never `HOME`, through `realpath`. The run
-area is the table's `scratch`, `~/.cache/agent_workflow/pr-review`: clones, checkouts and builds
-happen there, and no redirection or shell write reaches it. The notes area is the table's
-`notes`, `~/.cache/agent_workflow/pr-review-notes`: redirections and shell writes go there, and
-no program, script, build, `git` or `gh` command runs there. No write, in either area, may name
-a `.git` or `.cargo` directory or a file that git, cargo, make or a shell hook reads as
-configuration or code. A command's `$(...)` is judged
-against the row, except the one exact command a row's `assignments` names for each variable.
+lists `-$`. A clustered or attached short option is allowed only when the rule spells it out. A
+rule's program named by a path matches only that file in the checkout that holds this script: the
+command's word, resolved from the working directory through `realpath`, must be the rule's path
+under that checkout, through `realpath`, and `python3 <path>` is judged as `<path>`. The working
+directory is the hook's, or the leading `cd`'s, through `realpath`. A command's `$(...)` is
+judged against the row.
 
 EXIT CODES. 0 for ok or allowed; 1 for refused, invalid or a failed case; 2 for bad usage.
 
 BUGS.
-- a program a row allows runs whatever it runs: `cargo` and `make` run build scripts and
-  `:scratch-program` runs a cloned repository's script, all only with the cwd in the scratch, and
-  outside the sandbox until layer 2 part 4 lands;
-- until then, the reviewer's definition builds only pull requests whose head repository is in
-  nifeos or partsfoundry, and reviews a fork's without building (#253);
+- the container is the boundary for a role that writes files or builds: such a role (the
+  reviewer, the lanes, the juniors, the writer) has no row here and runs inside the rootless
+  podman session (#242); a row limits only a role that neither writes files nor builds;
+- a program a row allows runs whatever it runs: the owner's scripts and `script/opencode_junior
+  start` act with the owner's rights;
 - a double-quoted parameter (`"$f"`) is compared as written, so it may hold an option at run time;
   every option a rule lists is one the rule allows anyway, but a parameter that expands to an
   unlisted option is not seen;
-- a path rule matches by suffix at a `/`, so any file whose path ends in
-  `agents/repo-owner/scripts/lease.py` passes as the owner's script;
-- a leading `cd` that fails stops the call, because only `&&` may follow it;
-- a symlink is resolved when the command is judged, so one that the same call creates first is
-  not seen;
-- `gh api --input` is read from the file as it is when the command is judged, so a file the same
-  command writes first is read as it was;
-- a file one of the reviewer's builds or scripts writes is not judged; the host sandbox limits
-  it.
+- a leading `cd` that fails stops the call, because only `&&` may follow it.
 """
 
 import json
@@ -93,22 +82,12 @@ import tempfile
 TABLE_PATH = os.path.join(os.path.dirname(os.path.realpath(__file__)), "role_commands.json")
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
-PREDICATES = {"gh-api-read": 0, "gh-api-post": 1, "scratch-rm": 0, "scratch-program": 0,
-              "scratch-git": 0, "own-process": 0, "tar-read": 0, "scratch-write": 0,
-              "scratch-clone": 0}
-WRAPPERS = ("systemd-run", "timeout", "setsid")
-MARKER = "$(\u2026)"
-
-TOP_KEYS = ("_readme", "scratch", "notes", "groups", "roles")
-ROLE_KEYS = ("rules", "wrappers", "assignments")
+TOP_KEYS = ("_readme", "groups", "roles")
+ROLE_KEYS = ("rules",)
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(\+?)=")
 BRACE_PARAMETER = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 PYTHON_OPTIONS = ("-I", "-B", "-u", "-E", "-s", "-S", "-O", "-OO", "-q")
-REMOTE_NAME = re.compile(r"[A-Za-z0-9_.-]+")
-MEMORY_LIMIT = re.compile(r"(MemoryMax|MemoryHigh|MemorySwapMax)=[0-9]+[KMGT]?")
-DURATION = re.compile(r"[0-9]+(\.[0-9]+)?[smhd]?")
-SIGNAL = re.compile(r"[A-Z]+")
 RUN = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_@%+=:,./~-^!#")
 KEYWORDS = ("if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case",
             "esac", "in", "select", "function", "time", "coproc", "{", "}", "[[", "]]", "!")
@@ -218,9 +197,11 @@ class Call:
                 continue
             if character == "2" and self.text.startswith("2>&1", self.i):
                 self.i += 4
+                self.fixed_end()
                 continue
             if character == "1" and self.text.startswith("1>&2", self.i):
                 self.i += 4
+                self.fixed_end()
                 continue
             if character == "2" and (self.text.startswith("2>>", self.i)
                                      or self.text.startswith("2>", self.i)):
@@ -239,6 +220,7 @@ class Call:
             raise outside("a heredoc")
         if text.startswith(">&2", self.i):
             self.i += 3
+            self.fixed_end()
             return
         for other in (">>", ">|", ">&", "<>", "<&"):
             if text.startswith(other, self.i):
@@ -248,6 +230,11 @@ class Call:
                 raise outside(f"the redirection `{other}`")
         self.redirect(text[self.i])
 
+    def fixed_end(self):
+        """A fixed redirection must end its word where it stands."""
+        if self.i < len(self.text) and self.text[self.i] not in " \t&|;\n":
+            raise outside("a word joined to a redirection")
+
     def redirect(self, operator):
         """Read a redirection with its target word, which must hold no `$`."""
         self.i += len(operator)
@@ -255,8 +242,7 @@ class Call:
         target = self.word([])
         if not target or "$" in target:
             raise outside(f"the redirection `{operator}`")
-        if operator != "<":
-            self.targets.append((operator, target))
+        self.targets.append((operator, target))
 
     def word(self, nested):
         """One word, its parts joined, the commands of its substitutions added to `nested`."""
@@ -404,24 +390,16 @@ class Call:
 
 
 def parse_rule(words, text):
-    """One rule, parsed once: its verb and either its predicate or its pattern."""
+    """One rule, parsed once: its verb and its pattern."""
     verb = words[0]
-    if verb not in ("allow", "allow-in-scratch"):
+    if verb != "allow":
         raise TableError(f"rule {text!r}: the verb `{verb}` is not allow")
     rest = words[1:]
     if not rest:
         raise TableError(f"rule {text!r}: no pattern")
-    if rest[0].startswith(":") and len(rest[0]) > 1:
-        name = rest[0][1:]
-        if name not in PREDICATES:
-            raise TableError(f"rule {text!r}: unknown predicate {name!r}")
-        arguments = rest[1:]
-        count = PREDICATES[name]
-        if len(arguments) != count:
-            raise TableError(f"rule {text!r}: :{name} takes {count} argument(s), "
-                             f"not {len(arguments)}")
-        return {"text": text, "verb": verb, "predicate": name, "arguments": arguments}
     program = rest[0]
+    if program.startswith(":") and len(program) > 1:
+        raise TableError(f"rule {text!r}: the predicate rule form is gone")
     literals, options = [], []
     for word in rest[1:]:
         if word.startswith("-"):
@@ -432,8 +410,7 @@ def parse_rule(words, text):
             literals.append(word)
     if "-*" in options and "/" not in program:
         raise TableError(f"rule {text!r}: `-*` is only for a program named by a path")
-    return {"text": text, "verb": verb, "predicate": None, "arguments": [],
-            "program": program, "literals": literals, "options": options}
+    return {"text": text, "program": program, "literals": literals, "options": options}
 
 
 def check_program(rule, root):
@@ -487,7 +464,7 @@ def splice(rules, parsed_groups, where, root):
 
 
 def load(path=TABLE_PATH, root=ROOT):
-    """The table, role -> rules, wrappers and assignments, or TableError."""
+    """The table, its checkout and each role's rules, or TableError."""
     try:
         with open(path, encoding="utf-8") as handle:
             data = json.load(handle)
@@ -498,18 +475,6 @@ def load(path=TABLE_PATH, root=ROOT):
     for key in data:
         if key not in TOP_KEYS:
             raise TableError(f"{path}: unknown top-level key {key!r}")
-    scratch = data.get("scratch")
-    notes = data.get("notes")
-    for name, area in (("scratch", scratch), ("notes", notes)):
-        if (not isinstance(area, str) or not area.startswith("~/")
-                or any(part in (".", "..") for part in area.split("/"))):
-            raise TableError(f"{path}: {name} {area!r} must start with ~/ and hold no . or .. "
-                             "component")
-    run_area = os.path.normpath(scratch[2:])
-    notes_area = os.path.normpath(notes[2:])
-    if (run_area == notes_area or run_area.startswith(notes_area + "/")
-            or notes_area.startswith(run_area + "/")):
-        raise TableError(f"{path}: scratch and notes must not overlap")
     groups = data.get("groups", {})
     if not isinstance(groups, dict):
         raise TableError(f"{path}: groups is not an object")
@@ -521,7 +486,7 @@ def load(path=TABLE_PATH, root=ROOT):
     roles = data.get("roles", {})
     if not isinstance(roles, dict):
         raise TableError(f"{path}: roles is not an object")
-    table = {"scratch": scratch, "notes": notes}
+    table = {"root": os.path.realpath(root)}
     for role, entry in roles.items():
         if not isinstance(entry, dict):
             raise TableError(f"role {role!r}: not an object")
@@ -533,100 +498,23 @@ def load(path=TABLE_PATH, root=ROOT):
         rules = entry.get("rules")
         if not isinstance(rules, list) or not rules:
             raise TableError(f"role {role!r}: rules is empty")
-        wrappers = entry.get("wrappers", [])
-        if not isinstance(wrappers, list):
-            raise TableError(f"role {role!r}: wrappers is not a list")
-        for wrapper in wrappers:
-            if wrapper not in WRAPPERS:
-                raise TableError(f"role {role!r}: the wrapper {wrapper!r} is not one of "
-                                 f"{', '.join(WRAPPERS)}")
-        assignments = entry.get("assignments", {})
-        if not isinstance(assignments, dict):
-            raise TableError(f"role {role!r}: assignments is not an object")
-        parsed_assignments = {}
-        for name, words in assignments.items():
-            if not isinstance(name, str) or not NAME.fullmatch(name):
-                raise TableError(f"role {role!r}: assignments holds {name!r}, which is not a "
-                                 "name")
-            if (not isinstance(words, list) or not words
-                    or not all(isinstance(word, str) and word and "$" not in word
-                               and "/" not in word and not word.startswith("-")
-                               for word in words)):
-                raise TableError(f"role {role!r}: assignments for {name!r} must be a non-empty "
-                                 "list of words with no $, / or leading -")
-            parsed_assignments[name] = tuple(words)
-        spliced = splice(rules, parsed_groups, f"role {role!r}", root)
-        uses_scratch = any(rule["predicate"] is not None
-                           and rule["predicate"].startswith("scratch-") for rule in spliced)
-        table[role] = {"rules": spliced, "wrappers": tuple(wrappers),
-                       "assignments": parsed_assignments, "uses_scratch": uses_scratch}
+        table[role] = {"rules": splice(rules, parsed_groups, f"role {role!r}", root)}
     return table
 
 
 # The matcher.
 
 
-def scratch_anchor(table, home):
-    """The scratch the reviewer may change: the table's `scratch` under the passwd home."""
-    return os.path.realpath(os.path.join(home, table["scratch"][2:]))
-
-
-def notes_anchor(table, home):
-    """The notes area: the table's `notes` under the passwd home."""
-    return os.path.realpath(os.path.join(home, table["notes"][2:]))
-
-
-def in_area(path, area):
-    """Whether `path`, symlinks followed, is the area `area` or inside it."""
-    if path is None:
-        return False
-    resolved = os.path.realpath(path)
-    return resolved == area or resolved.startswith(area + "/")
-
-
-TOOL_INPUT_NAMES = (".gitconfig", ".gitattributes", ".gitmodules", "cargo.toml", "Cargo.toml",
-                    "build.rs", "Makefile", "makefile", "GNUmakefile", ".envrc")
-
-
-def is_tool_input(path):
-    """Whether a write to `path` could create a file that git, cargo, make or a shell hook reads
-    as configuration or code."""
-    if path is None:
-        return True
-    resolved = os.path.realpath(path)
-    parts = resolved.split("/")
-    for index, part in enumerate(parts):
-        if part in (".git", ".cargo"):
-            return True
-        if part.startswith(".git") and "config" in parts[index + 1:]:
-            return True
-    name = os.path.basename(resolved)
-    return name in TOOL_INPUT_NAMES or name.startswith("rust-toolchain")
-
-
-def resolve(word, cwd):
-    """The path `word` names from `cwd`, or None when it cannot be known."""
-    if any(character in word for character in "$~*?[\u2026"):
-        return None
-    if any(part in (".", "..") for part in word.split("/")):
-        return None
-    if os.path.isabs(word):
-        return word
-    if cwd is None:
-        return None
-    return os.path.join(cwd, word)
-
-
-def program_matches(rule_program, word):
+def program_matches(rule_program, word, cwd, root):
     """Whether a rule's program word matches the program of a command."""
-    if "$" in word or "\u2026" in word:
-        return False
     if "/" not in rule_program:
         return "/" not in word and word == rule_program
-    if "/" not in word:
+    if "/" not in word or "$" in word or "\u2026" in word:
         return False
-    value = os.path.normpath(word)
-    return value == rule_program or value.endswith("/" + rule_program)
+    if cwd is None:
+        return False
+    return (os.path.realpath(os.path.join(cwd, word))
+            == os.path.realpath(os.path.join(root, rule_program)))
 
 
 def literal_matches(pattern, word):
@@ -636,36 +524,11 @@ def literal_matches(pattern, word):
     return re.fullmatch(regex, word) is not None
 
 
-REMOTE_VALUED = ("--depth", "-b", "--branch", "--filter", "--origin")
-
-
-def remote_word(args, https_only=False):
-    """Whether the first positional word after a subcommand is an allowed remote."""
-    index = 1
-    while index < len(args):
-        word = args[index]
-        if word in REMOTE_VALUED:
-            index += 2
-            continue
-        if word.startswith("-"):
-            index += 1
-            continue
-        if word.startswith("https://"):
-            return True
-        return not https_only and REMOTE_NAME.fullmatch(word) is not None
-    return False
-
-
-def normalize(words, wrappers):
+def normalize(words):
     """`(program, args)` for one command, or None when no words are left."""
     if not words:
         return None
     program = words[0]
-    if program in wrappers:
-        inner = wrapper(words, program)
-        if not inner:
-            return program, words[1:]
-        return normalize(inner, wrappers)
     if program in ("python", "python3"):
         rest = words[1:]
         index = 0
@@ -677,360 +540,15 @@ def normalize(words, wrappers):
     return program, words[1:]
 
 
-def wrapper(words, program):
-    """The inner words of a wrapper command, or [] when it has no inner command."""
-    rest = words[1:]
-    index = 0
-    if program == "systemd-run":
-        if rest[:2] != ["--user", "--scope"]:
-            raise outside("a systemd-run without `--user --scope`")
-        index = 2
-        if index < len(rest) and rest[index] == "-p":
-            value = rest[index + 1] if index + 1 < len(rest) else ""
-            if not MEMORY_LIMIT.fullmatch(value):
-                raise outside("the option `-p` of systemd-run")
-            index += 2
-        if index < len(rest) and rest[index].startswith("-"):
-            raise outside(f"the option `{rest[index]}` of systemd-run")
-        return rest[index:]
-    if program == "timeout":
-        while index < len(rest) and rest[index] in ("--foreground", "--preserve-status"):
-            index += 1
-        if index < len(rest) and rest[index] == "-k":
-            value = rest[index + 1] if index + 1 < len(rest) else ""
-            if not DURATION.fullmatch(value):
-                raise outside("the option `-k` of timeout")
-            index += 2
-        if index < len(rest) and rest[index] == "-s":
-            value = rest[index + 1] if index + 1 < len(rest) else ""
-            if not SIGNAL.fullmatch(value):
-                raise outside("the option `-s` of timeout")
-            index += 2
-        if index < len(rest):
-            if not DURATION.fullmatch(rest[index]):
-                raise outside(f"the option `{rest[index]}` of timeout")
-            index += 1
-        return rest[index:]
-    if program == "setsid":
-        while index < len(rest) and rest[index] in ("-f", "-w", "--fork", "--wait"):
-            index += 1
-        if index < len(rest) and rest[index].startswith("-"):
-            raise outside(f"the option `{rest[index]}` of setsid")
-        return rest[index:]
-    return rest
-
-
-ENDPOINT = re.compile(r"[A-Za-z0-9_./-]+")
-
-
-def endpoint_name(word):
-    """The endpoint a `gh api` word names, or None when it holds a refused character."""
-    endpoint = word[1:] if word.startswith("/") else word
-    if "?" in endpoint:
-        endpoint = endpoint.split("?", 1)[0]
-    return endpoint if ENDPOINT.fullmatch(endpoint) else None
-
-
-def gh_api_read(program, args, cwd, anchor, notes, nested):
-    """`:gh-api-read`: a `gh api` read of one endpoint that is not graphql."""
-    if program != "gh" or len(args) < 2 or args[0] != "api":
-        return False
-    flags = ("--paginate", "--slurp", "-i", "--include", "--silent")
-    values = ("-H", "--header", "--jq", "-q", "--template", "-t", "--cache")
-    positionals = []
-    index = 1
-    while index < len(args):
-        word = args[index]
-        if word in flags:
-            index += 1
-            continue
-        if word in values:
-            if index + 1 >= len(args) or args[index + 1].startswith("-"):
-                return False
-            index += 2
-            continue
-        if word.startswith("-"):
-            return False
-        positionals.append(word)
-        index += 1
-    if len(positionals) != 1:
-        return False
-    endpoint = endpoint_name(positionals[0])
-    if endpoint is None:
-        return False
-    return endpoint != "graphql"
-
-
-def gh_api_post(program, args, pattern, cwd, anchor, notes, nested):
-    """`:gh-api-post <glob>`: a post of one matching endpoint, a review only as a comment."""
-    if program != "gh" or len(args) < 2 or args[0] != "api":
-        return False
-    values = ("-f", "-F", "--field", "--raw-field", "--input", "-H", "--header", "--jq", "-q")
-    fields = []
-    input_path = None
-    positionals = []
-    index = 1
-    while index < len(args):
-        word = args[index]
-        if word == "--silent":
-            index += 1
-            continue
-        if word in values:
-            if index + 1 >= len(args) or args[index + 1].startswith("-"):
-                return False
-            value = args[index + 1]
-            if word in ("-f", "-F", "--field", "--raw-field"):
-                fields.append(value)
-            elif word == "--input":
-                input_path = value
-            index += 2
-            continue
-        if word.startswith("-"):
-            return False
-        positionals.append(word)
-        index += 1
-    if len(positionals) != 1 or (not fields and input_path is None):
-        return False
-    endpoint = endpoint_name(positionals[0])
-    if endpoint is None or not literal_matches(pattern, endpoint):
-        return False
-    if not endpoint.endswith("/reviews"):
-        return True
-    if input_path is not None:
-        path = resolve(input_path, cwd)
-        if path is None:
-            return False
-        try:
-            with open(path, encoding="utf-8") as handle:
-                body = json.load(handle)
-        except (OSError, ValueError):
-            return False
-        return isinstance(body, dict) and body.get("event") == "COMMENT"
-    events = [field.split("=", 1) for field in fields if field.split("=", 1)[0] == "event"]
-    return len(events) == 1 and len(events[0]) == 2 and events[0][1] == "COMMENT"
-
-
-def scratch_rm(program, args, cwd, anchor, notes, nested):
-    """`:scratch-rm`: `rm` of paths that all resolve into either area."""
-    if program != "rm":
-        return False
-    paths = []
-    for argument in args:
-        if argument.startswith("-"):
-            if argument not in ("-r", "-f", "-rf", "-fr", "-R", "--recursive", "--force"):
-                return False
-        else:
-            paths.append(argument)
-    if not paths:
-        return False
-    for path in paths:
-        resolved = resolve(path, cwd)
-        if resolved is None:
-            return False
-        real = os.path.realpath(resolved)
-        if real == anchor or real == notes:
-            return False
-        if not (in_area(real, anchor) or in_area(real, notes)):
-            return False
-    return True
-
-
-def scratch_program(program, args, cwd, anchor, notes, nested):
-    """`:scratch-program`: a program named by a path that resolves into the scratch."""
-    if "/" not in program:
-        return False
-    return in_area(resolve(program, cwd), anchor)
-
-
-def repo_ok(cwd, anchor):
-    """Whether the first `.git` above cwd, up to the run area's root, is a plain directory."""
-    directory = os.path.realpath(cwd)
-    root = os.path.realpath(anchor)
-    while directory.startswith(root + "/"):
-        candidate = os.path.join(directory, ".git")
-        if os.path.exists(candidate):
-            if not os.path.isdir(candidate):
-                return False
-            if not os.path.realpath(candidate).startswith(root + "/"):
-                return False
-            return not os.path.exists(os.path.join(candidate, "commondir"))
-        directory = os.path.dirname(directory)
-    return True
-
-
-def scratch_git(program, args, cwd, anchor, notes, nested):
-    """`:scratch-git`: a git command that changes git state only inside the run area."""
-    lists = {
-        "checkout": ("--detach", "-q", "--quiet", "-f", "--force", "--"),
-        "switch": ("--detach", "-q", "--quiet", "-f", "--force", "--"),
-        "fetch": ("-q", "--quiet", "--no-tags", "--prune", "--depth", "--depth=", "--filter=",
-                  "--"),
-        "apply": ("--check", "--stat", "--3way", "-p1", "--"),
-    }
-    if program != "git" or not args or args[0] not in lists or not in_area(cwd, anchor):
-        return False
-    if not repo_ok(cwd, anchor):
-        return False
-    if args[0] == "fetch" and not remote_word(args):
-        return False
-    allowed = lists[args[0]]
-    for argument in args[1:]:
-        if argument == "--":
-            return True
-        if argument.startswith("-"):
-            if argument in allowed:
-                continue
-            if any(option.endswith("=") and argument.startswith(option) for option in allowed):
-                continue
-            return False
-    return True
-
-
-OWN_PROCESS_FORMS = ("$!", "-$!")
-
-
-def own_process(program, args, cwd, anchor, notes, nested):
-    """`:own-process`: `kill` of this shell's own jobs, by `$!`."""
-    if program != "kill" or not args:
-        return False
-    words = list(args)
-    if words[0] == "--":
-        words = words[1:]
-    return bool(words) and all(word in OWN_PROCESS_FORMS for word in words)
-
-
-def tar_read(program, args, cwd, anchor, notes, nested):
-    """`:tar-read`: `tar` list or extract, into the scratch."""
-    first = ("-x", "-t", "--extract", "--list", "-xf", "-xzf", "-xjf", "-xJf", "-tf", "-tzf",
-             "-tjf", "-tJf")
-    allowed = ("-f", "-z", "-j", "-J", "-v", "-C", "--file=", "--gzip", "--strip-components=",
-               "--directory=")
-    if program != "tar" or not args or args[0] not in first:
-        return False
-    directory = None
-    index = 1
-    while index < len(args):
-        argument = args[index]
-        if argument == "-C":
-            if index + 1 >= len(args):
-                return False
-            directory = args[index + 1]
-            index += 2
-            continue
-        if argument.startswith("--directory="):
-            directory = argument.split("=", 1)[1]
-            index += 1
-            continue
-        if argument.startswith("-"):
-            if argument in allowed:
-                index += 1
-                continue
-            if any(option.endswith("=") and argument.startswith(option) for option in allowed):
-                index += 1
-                continue
-            return False
-        index += 1
-    if directory is None:
-        return in_area(cwd, anchor)
-    return in_area(resolve(directory, cwd), anchor)
-
-
-def scratch_write(program, args, cwd, anchor, notes, nested):
-    """`:scratch-write`: a file write that stays in the notes area."""
-    options = {"cp": ("-r", "-R", "-p", "-a", "-f", "-v"),
-               "mv": ("-f", "-v", "-n"),
-               "tee": ("-a",),
-               "touch": (),
-               "mkdir": ("-p",)}
-    if program not in options:
-        return False
-    paths = []
-    for argument in args:
-        if argument.startswith("-"):
-            if argument not in options[program]:
-                return False
-        else:
-            paths.append(argument)
-    if not paths:
-        return False
-    return all(in_area(resolve(path, cwd), notes) for path in paths)
-
-
-def scratch_clone(program, args, cwd, anchor, notes, nested):
-    """`:scratch-clone`: a clone from an https URL, into the run area."""
-    allowed = ("--filter", "--filter=", "--depth", "--depth=", "--branch", "-b", "--origin",
-               "--single-branch", "--no-checkout", "-n", "-q", "--quiet", "--no-tags")
-    valued = ("--filter", "--depth", "--branch", "-b", "--origin")
-    positionals = []
-    if program == "git":
-        if not args or args[0] != "clone":
-            return False
-        index = 1
-        while index < len(args):
-            argument = args[index]
-            if argument in valued:
-                index += 2
-                continue
-            if argument.startswith("-"):
-                if argument in allowed:
-                    index += 1
-                    continue
-                if any(option.endswith("=") and argument.startswith(option)
-                       for option in allowed):
-                    index += 1
-                    continue
-                return False
-            positionals.append(argument)
-            index += 1
-        if not positionals or not positionals[0].startswith("https://"):
-            return False
-    elif program == "gh":
-        if args[:2] != ["repo", "clone"]:
-            return False
-        for argument in args[2:]:
-            if argument.startswith("-"):
-                return False
-            positionals.append(argument)
-        if not positionals:
-            return False
-    else:
-        return False
-    if len(positionals) > 1:
-        return in_area(resolve(positionals[1], cwd), anchor)
-    return in_area(cwd, anchor)
-
-
-PREDICATE_FUNCTIONS = {
-    "gh-api-read": gh_api_read,
-    "scratch-rm": scratch_rm,
-    "scratch-program": scratch_program,
-    "scratch-git": scratch_git,
-    "own-process": own_process,
-    "tar-read": tar_read,
-    "scratch-write": scratch_write,
-    "scratch-clone": scratch_clone,
-}
-
-
-def rule_matches(rule, program, args, cwd, anchor, notes, nested):
+def rule_matches(rule, program, args, cwd, root):
     """Whether one rule matches a normalized command."""
-    predicate = rule["predicate"]
-    if predicate == "gh-api-post":
-        return gh_api_post(program, args, rule["arguments"][0], cwd, anchor, notes, nested)
-    if predicate is not None:
-        return PREDICATE_FUNCTIONS[predicate](program, args, cwd, anchor, notes, nested)
-    if rule["verb"] == "allow-in-scratch" and not in_area(cwd, anchor):
-        return False
-    if not program_matches(rule["program"], program):
+    if not program_matches(rule["program"], program, cwd, root):
         return False
     literals = rule["literals"]
     if len(literals) > len(args):
         return False
     for literal, argument in zip(literals, args):
         if not literal_matches(literal, argument):
-            return False
-    if rule["program"] == "git" and literals and literals[0] == "ls-remote":
-        if not remote_word(args):
             return False
     options = rule["options"]
     for argument in args[len(literals):]:
@@ -1053,95 +571,27 @@ def rule_matches(rule, program, args, cwd, anchor, notes, nested):
     return True
 
 
-WRITE_PROGRAMS = ("cp", "mv", "tee", "touch", "mkdir")
-
-
-def write_detail(program, args, cwd):
-    """The refusal for a write target a tool reads as configuration or code, or None."""
-    if program in WRITE_PROGRAMS:
-        for word in args:
-            if word.startswith("-"):
-                continue
-            if is_tool_input(resolve(word, cwd)):
-                return (f"the write target `{word}` names a file a tool reads as configuration "
-                        "or code")
-        return None
-    if program != "tar":
-        return None
-    directory = None
-    word = cwd
-    index = 1
-    while index < len(args):
-        argument = args[index]
-        if argument == "-C" and index + 1 < len(args):
-            directory = word = args[index + 1]
-            index += 2
-            continue
-        if argument.startswith("--directory="):
-            directory = word = argument.split("=", 1)[1]
-        index += 1
-    target = resolve(directory, cwd) if directory is not None else cwd
-    if is_tool_input(target):
-        return (f"the write target `{word}` names a file a tool reads as configuration or code")
-    return None
-
-
-def judge_words(words, nested, entry, cwd, anchor, notes):
+def judge_words(words, entry, cwd, root):
     """None when one command is allowed by the row, or the detail clause of a refusal."""
     if not words:
         return None
+    assignment = ASSIGNMENT.match(words[0])
+    if assignment:
+        return (f"an assignment to `{assignment.group(1)}` is outside the grammar the matcher "
+                "reads")
     if words[0] in KEYWORDS:
         return f"the shell keyword `{words[0]}` is outside the grammar the matcher reads"
-    try:
-        normalized = normalize(words, entry["wrappers"])
-    except Unjudged as error:
-        return str(error)
+    normalized = normalize(words)
     if normalized is None:
         return None
     program, args = normalized
-    if program in ("git", "gh") and in_area(cwd, notes):
-        return "git and gh do not run in the notes area"
-    detail = write_detail(program, args, cwd)
-    if detail is not None:
-        return detail
     shown = " ".join([program] + args)
     if len(shown) > 120:
         shown = shown[:120] + "\u2026"
     for rule in entry["rules"]:
-        if rule_matches(rule, program, args, cwd, anchor, notes, nested):
+        if rule_matches(rule, program, args, cwd, root):
             return None
     return f"the command `{shown}` matches no rule"
-
-
-def spelling_exceptions(words, entry, nested):
-    """`(the word after the assignments, nested indices matched by spelling, refusal)`."""
-    positions = []
-    marker = 0
-    for word in words:
-        positions.append(marker)
-        marker += word.count(MARKER)
-    index = 0
-    skipped = set()
-    name = None
-    while index < len(words):
-        matched = ASSIGNMENT.match(words[index])
-        if not matched:
-            break
-        name = matched.group(1)
-        value = words[index][matched.end():]
-        wanted = entry["assignments"].get(name)
-        position = positions[index]
-        if (value == MARKER and wanted is not None and position < len(nested)
-                and tuple(nested[position]) == wanted):
-            skipped.add(position)
-            index += 1
-            continue
-        return index, skipped, (f"an assignment to `{name}` is outside the grammar the matcher "
-                                "reads")
-    if index == len(words) and index:
-        return index, skipped, (f"an assignment to `{name}` is outside the grammar the matcher "
-                                "reads")
-    return index, skipped, None
 
 
 def leading_cd(commands):
@@ -1162,18 +612,14 @@ def leading_cd(commands):
     return commands[-1][2] in ("", "&")
 
 
-def judge_targets(targets, entry, cwd, notes):
-    """None when each redirection stays in the notes area, or the refusal for the first."""
-    for _operator, target in targets:
+def judge_targets(targets):
+    """None when each redirection is `/dev/null`, or the refusal for the first that is not."""
+    for operator, target in targets:
         if target == "/dev/null":
             continue
-        resolved = resolve(target, cwd)
-        if is_tool_input(resolved):
-            return (f"the write target `{target}` names a file a tool reads as configuration or "
-                    "code")
-        if entry["uses_scratch"] and in_area(resolved, notes):
-            continue
-        return f"the redirection to `{target}` is outside the scratch"
+        if operator == "<":
+            return f"the input redirection from `{target}` is not /dev/null"
+        return f"the redirection to `{target}` is not /dev/null"
     return None
 
 
@@ -1191,15 +637,12 @@ def posts(rest, nested, entry, cwd, anchor, notes):
                for rule in entry["rules"])
 
 
-def judge(table, role, command, cwd, home=None):
+def judge(table, role, command, cwd):
     """None when `command` is allowed for `role`, or the detail clause of a refusal."""
     entry = table.get(role)
     if not isinstance(entry, dict):
         return None
-    if home is None:
-        home = pwd.getpwuid(os.getuid()).pw_dir
-    anchor = scratch_anchor(table, home)
-    notes = notes_anchor(table, home)
+    root = table["root"]
     try:
         commands = parse_call(command)
     except Unjudged as error:
@@ -1211,28 +654,18 @@ def judge(table, role, command, cwd, home=None):
         cwd = os.path.realpath(commands[0][0][1])
         commands = commands[1:]
     for words, nested, _operator, targets in commands:
-        start, skipped, detail = spelling_exceptions(words, entry, nested)
-        if detail is not None:
-            return detail
-        rest = words[start:]
-        if start:
-            name = ASSIGNMENT.match(words[0]).group(1)
-            if not posts(rest, nested, entry, cwd, anchor, notes):
-                return f"an assignment to `{name}` is outside the grammar the matcher reads"
-        for position, inner in enumerate(nested):
-            if position in skipped:
-                continue
+        for inner in nested:
             if inner[:1] == ["cd"]:
                 return CD_TEXT
-            detail = judge_words(inner, [], entry, cwd, anchor, notes)
+            detail = judge_words(inner, entry, cwd, root)
             if detail is not None:
                 return detail
-        detail = judge_targets(targets, entry, cwd, notes)
+        detail = judge_targets(targets)
         if detail is not None:
             return detail
-        if rest[:1] == ["cd"]:
+        if words[:1] == ["cd"]:
             return CD_TEXT
-        detail = judge_words(rest, nested, entry, cwd, anchor, notes)
+        detail = judge_words(words, entry, cwd, root)
         if detail is not None:
             return detail
     return None
@@ -1250,15 +683,13 @@ def message(role, detail):
 
 def show(table, role=None):
     """Print each role's rules, or one role's; return 0, or 2 for an unknown role."""
-    roles = [name for name in table if name not in ("scratch", "notes")]
+    roles = [name for name in table if name != "root"]
     if role is not None and role not in roles:
         print(f"role_commands: no role {role!r} in the table", file=sys.stderr)
         return 2
     for name in ([role] if role is not None else roles):
         entry = table[name]
         print(f"{name}:")
-        if entry["wrappers"]:
-            print(f"  wrappers: {', '.join(entry['wrappers'])}")
         for rule in entry["rules"]:
             print(f"  {rule['text']}")
     return 0
@@ -1304,11 +735,57 @@ def judge_cli(arguments):
 
 # The selftest.
 
-
 W = "/home/u/work"
-S = "/home/u/.cache/agent_workflow/pr-review/o-r-1"
-N = "/home/u/.cache/agent_workflow/pr-review-notes/o-r-1"
-NOTES_ROOT = "/home/u/.cache/agent_workflow/pr-review-notes"
+
+OWNER_GRAMMAR_CASES = [
+        'echo x > /home/u/.cache/agent_workflow/pr-review-notes/o-r-1/review.md',
+        'echo x > /home/u/.cache/agent_workflow/pr-review-notes/o-r-1/config',
+        'echo x > /home/u/.cache/agent_workflow/pr-review-notes/review.md',
+        'GIT_DIR=/home/u/work/.git git checkout -f main',
+        'GIT_SSH_COMMAND=x git ls-remote ssh://x/y',
+        'PATH=/tmp/x ls',
+        'GH_TOKEN=x gh api repos/o/r/pulls/1',
+        'GIT_DIR=/x',
+        'cd -- /home/u/work && git checkout -- .',
+        'cd /home/u/.cache/agent_workflow/pr-review/o-r-1; git checkout main',
+        'cd /home/u/.cache/agent_workflow/pr-review/o-r-1 || true',
+        'ls && cd /home/u/.cache/agent_workflow/pr-review/o-r-1 && git checkout main',
+        'cd /home/u/.cache/agent_workflow/pr-review/o-r-1 && ls & git checkout main',
+        'gh api repos/o/r/issues/1/labels -f labels[]=x',
+        'find . -name x -exec rm {} ;',
+        'echo x > /home/u/.bashrc',
+        'git log 2> /home/u/x',
+        'cd /home/u/.cache/agent_workflow/pr-review/o-r-1 | git checkout -f main',
+        'cd /home/u/.cache/agent_workflow/pr-review/o-r-1 > /home/u/work/.git/HEAD && ls',
+        'cd /home/u/.cache/agent_workflow/pr-review/o-r-1/r/l/../.. && rm -rf x',
+        'echo x > /home/u/.cache/agent_workflow/pr-review/o-r-1/.git/config',
+        'echo x > /home/u/.cache/agent_workflow/pr-review/o-r-1/r/build.rs',
+        'echo x > /home/u/.cache/agent_workflow/pr-review-notes/o-r-1/.git/HEAD',
+        'echo x > /home/u/.cache/agent_workflow/pr-review-notes/o-r-1/x/.git',
+        'echo x > /home/u/.cache/agent_workflow/pr-review-notes/o-r-1/.gitconfig',
+        'echo x > /home/u/.cache/agent_workflow/pr-review-notes/o-r-1/.gitattributes',
+        'echo x > /home/u/.cache/agent_workflow/pr-review-notes/o-r-1/.gitmodules',
+        'echo x > /home/u/.cache/agent_workflow/pr-review-notes/o-r-1/.gitx/config',
+        'echo x > /home/u/.cache/agent_workflow/pr-review-notes/o-r-1/.cargo/config.toml',
+        'echo x > /home/u/.cache/agent_workflow/pr-review-notes/o-r-1/cargo.toml',
+        'echo x > /home/u/.cache/agent_workflow/pr-review-notes/o-r-1/Cargo.toml',
+        'echo x > /home/u/.cache/agent_workflow/pr-review-notes/o-r-1/build.rs',
+        'echo x > /home/u/.cache/agent_workflow/pr-review-notes/o-r-1/Makefile',
+        'echo x > /home/u/.cache/agent_workflow/pr-review-notes/o-r-1/makefile',
+        'echo x > /home/u/.cache/agent_workflow/pr-review-notes/o-r-1/GNUmakefile',
+        'echo x > /home/u/.cache/agent_workflow/pr-review-notes/o-r-1/.envrc',
+        'echo x > /home/u/.cache/agent_workflow/pr-review-notes/o-r-1/rust-toolchain',
+        'echo x > /home/u/.cache/agent_workflow/pr-review-notes/o-r-1/rust-toolchain.toml',
+        'GH_TOKEN=\'$(…)\' echo "$(pull-request-reviewer-token)"',
+        'GH_TOKEN="$(cat /home/u/token)" gh api repos/o/r/pulls/1/reviews -f event=COMMENT -f body=x',
+        'for f in a b; do grep x "$f"; done',
+        'if true; then ls; fi',
+        '{ ls; }',
+        "echo $'it\\'s'\ngit push\necho '",
+        "cat <<E'OF'\nEOF\ngit push\nE",
+        'echo $(case x in x) git push;; esac)',
+        'echo `echo \\`git push\\``',
+]
 
 LEXER_CASES = [
     ("a log", "git log --oneline -1", [["git", "log", "--oneline", "-1"]]),
@@ -1324,7 +801,7 @@ LEXER_CASES = [
     ("a background command and a wait", "sleep 1 & wait $!", [["sleep", "1"], ["wait", "$!"]]),
     ("a comment", "ls # a note", [["ls"]]),
     ("two lines", "ls\npwd", [["ls"], ["pwd"]]),
-    ("non-ASCII in single quotes", "echo 'é'", [["echo", "é"]]),
+    ("non-ASCII in single quotes", "echo '\u00e9'", [["echo", "\u00e9"]]),
     ("ANSI-C quoting", "echo $'it\\'s'", Unjudged),
     ("a heredoc", "cat <<'EOF'\nx\nEOF", Unjudged),
     ("a subshell", "(cd /x && git log)", Unjudged),
@@ -1341,10 +818,11 @@ LEXER_CASES = [
     ("a here-string", "git log <<< x", Unjudged),
     ("a parameter substitution", 'echo "${x//a/b}"', Unjudged),
     ("a special parameter", 'echo "$$"', Unjudged),
-    ("a non-ASCII character", "echo é", Unjudged),
+    ("a non-ASCII character", "echo \u00e9", Unjudged),
     ("a dangling operator", "ls &&", Unjudged),
     ("a glob", "ls *.md", Unjudged),
     ("a brace expansion", "cp {a,b} c", Unjudged),
+    ("a word joined to a fixed redirection", "ls 2>&1#; gh pr merge 1", Unjudged),
 ]
 
 
@@ -1352,16 +830,9 @@ def test_table_cases(root):
     """The shipped table loads, the control table loads, and each broken table fails."""
     good = {
         "_readme": "",
-        "scratch": "~/.cache/agent_workflow/pr-review",
-        "notes": "~/.cache/agent_workflow/pr-review-notes",
         "groups": {"shell": ["allow pwd"], "read": ["allow cat"]},
-        "roles": {
-            "repo-owner": {"rules": ["@shell",
-                                     "allow agents/repo-owner/scripts/lease.py -*"]},
-            "pull-request-reviewer": {"rules": ["@read"], "wrappers": ["timeout"],
-                                      "assignments": {"GH_TOKEN":
-                                                      ["pull-request-reviewer-token"]}},
-        },
+        "roles": {"repo-owner": {"rules": ["@shell",
+                                           "allow agents/repo-owner/scripts/lease.py -*"]}},
     }
 
     def changed(change):
@@ -1377,22 +848,17 @@ def test_table_cases(root):
         ("a verb permit", add("permit cd"), "the verb `permit` is not allow"),
         ("a verb deny", add("deny cd"), "the verb `deny` is not allow"),
         ("a literal after an option", add("allow tar -x foo"), "comes after an option"),
-        ("an unknown predicate", add("allow :nope"), "unknown predicate"),
         ("a path that does not exist", changed(
             lambda t: t["roles"]["repo-owner"]["rules"].__setitem__(
                 -1, "allow agents/repo-owner/scripts/leases.py -*")),
          "leases.py is not a file"),
         ("a -splat without a path", add("allow cat -*"),
          "`-*` is only for a program named by a path"),
-        ("a bad assignment name", changed(
-            lambda t: t["roles"]["pull-request-reviewer"].__setitem__(
-                "assignments", {"1X": ["x"]})), "assignments"),
-        ("a bad assignment word", changed(
-            lambda t: t["roles"]["pull-request-reviewer"].__setitem__(
-                "assignments", {"GH_TOKEN": ["/x/token"]})), "assignments"),
-        ("a scratch outside the home", changed(
-            lambda t: t.__setitem__("scratch", "/tmp/pr-review")), "scratch"),
-        ("invalid JSON", "{not json", "Expecting"),
+        ("a scratch key", changed(lambda t: t.__setitem__("scratch", "~/x")), None),
+        ("a row with assignments", changed(
+            lambda t: t["roles"]["repo-owner"].__setitem__("assignments", {})), None),
+        ("a predicate rule", add("allow :gh-api-read"), None),
+        ("invalid JSON", "{not json", None),
     ]
     failures = 0
     cases = 1
@@ -1417,7 +883,7 @@ def test_table_cases(root):
         try:
             load(path, root=root)
         except TableError as error:
-            if wanted not in str(error):
+            if wanted is not None and wanted not in str(error):
                 print(f"role_commands selftest: table: {label}: {error}, want {wanted}",
                       file=sys.stderr)
                 failures += 1
@@ -1445,315 +911,73 @@ def test_lexer_cases():
 
 def test_matcher_cases(root):
     """Each matcher case is allowed or refused as the table says."""
-    table = load()
-    comment = os.path.join(root, "comment.json")
-    approve = os.path.join(root, "approve.json")
-    with open(comment, "w", encoding="utf-8") as handle:
-        json.dump({"event": "COMMENT", "body": "x"}, handle)
-    with open(approve, "w", encoding="utf-8") as handle:
-        json.dump({"event": "APPROVE", "body": "x"}, handle)
-    repo = os.path.join(root, ".cache", "agent_workflow", "pr-review", "o-r-1", "repo")
-    outside = os.path.join(root, "outside")
-    os.makedirs(repo)
-    os.makedirs(outside)
-    os.symlink(outside, os.path.join(repo, "docs"))
-    allowed = [
-        ("a log", "git log --oneline -1", None),
-        ("a status", "git status --short", None),
-        ("a diff in scratch", "cd /home/u/.cache/agent_workflow/pr-review/o-r-1 && git diff main...HEAD", None),
-        ("a fetch in scratch by cd", "cd /home/u/.cache/agent_workflow/pr-review/o-r-1 && git fetch origin", None),
-        ("a fetch from a scratch cwd", "git fetch origin", S),
-        ("a checkout in scratch", "cd /home/u/.cache/agent_workflow/pr-review/o-r-1/r && git checkout --detach abc", None),
-        ("a pull request view", "gh pr view 1 -R o/r --json body", None),
-        ("an auth status", "gh auth status", None),
-        ("an api read", "gh api repos/o/r/pulls/1 --jq .head.sha", None),
-        ("an api read with --paginate", "gh api --paginate repos/o/r/pulls", None),
-        ("an api read with a header",
-         "gh api -H 'Accept: application/vnd.github.diff' repos/o/r/compare/a...b", None),
-        ("an api read with a query",
-         'gh api "repos/o/r/commits?author=x&sha=y&per_page=1"', None),
-        ("a review comment",
-         'GH_TOKEN="$(pull-request-reviewer-token)" gh api repos/o/r/pulls/1/reviews '
-         "-f event=COMMENT -f body=x", None),
-        ("a review from a comment file",
-         f"gh api repos/o/r/pulls/1/reviews --input {comment}", None),
-        ("a comment on an issue", "gh api repos/o/r/issues/1/comments -F body=@/tmp/c.md",
-         None),
-        ("a clone over https",
-         "git clone --filter=blob:none https://github.com/o/r "
-         "/home/u/.cache/agent_workflow/pr-review/o-r-1/r", None),
-        ("an ls-remote of a remote name", "git ls-remote --heads origin", None),
-        ("writes in the notes area",
-         f"cd {N} && cp a b && mv b c && touch d && mkdir -p e", None),
-        ("a redirection in the notes area", f"echo x > {N}/review.md", None),
-        ("a cp in the notes area", f"cd {N} && cp a b", None),
-        ("a cp at the notes root", f"cd {NOTES_ROOT} && cp a b", None),
-        ("a plain config write", f"echo x > {N}/config", None),
-        ("a redirection at the notes root", f"echo x > {NOTES_ROOT}/review.md", None),
-        ("a git status in the run area", f"cd {S}/r && git status", None),
-        ("a clone with a branch", f"git clone -b main https://github.com/o/r {S}/r", None),
-        ("a clone with a depth", f"git clone --depth 1 https://github.com/o/r {S}/r", None),
-        ("a redirection to /dev/null", "git log > /dev/null 2>&1", None),
-        ("a tar extract in scratch by cd", f"cd {S} && tar -xzf a.tar.gz", None),
-        ("a tar extract into scratch by -C", f"tar -xzf a.tar.gz -C {S}", None),
-        ("a cargo test in scratch", f"cd {S}/r && cargo test --workspace --locked", None),
-        ("a wrapped cargo test in scratch",
-         f"cd {S}/r && systemd-run --user --scope -p MemoryMax=16G cargo test --workspace",
-         None),
-        ("a make in scratch", f"cd {S}/r && make -j", None),
-        ("a semver check in scratch",
-         f"cd {S}/r && cargo semver-checks --baseline-rev abc", None),
-        ("an ls-remote over https", "git ls-remote https://github.com/o/r", None),
-        ("a curl read", "curl -s -S -f -L -A agent https://crates.io/api/v1/crates/x", None),
-        ("an rm in scratch", "rm -rf /home/u/.cache/agent_workflow/pr-review/o-r-1", None),
-        ("an rm in scratch by cd", "cd /home/u/.cache/agent_workflow/pr-review/o-r-1 && rm -rf r", None),
-        ("a scratch program", "/home/u/.cache/agent_workflow/pr-review/o-r-1/r/script/check", None),
-        ("a python script", "python3 -I /home/u/.cache/agent_workflow/pr-review/o-r-1/r/script/test", None),
-        ("a pid", "kill $!", None),
-        ("a process group", "kill -- -$!", None),
-        ("a sort after --", 'sort -- "$(cat n)"', None),
-        ("sleep and wait", "sleep 1 & wait $!", None),
-        ("a log inside echo", 'echo "$(git log -1)"', None),
-        ("a recursive grep", "grep -n -r x src", None),
-        ("a head count", "head -20 f", None),
-        ("an ls", "ls -l -a", None),
-        ("the owner-line answer", ": lane-owner", None),
-        ("a block edit",
-         "/home/u/agent_workflow/script/block_edit check o/r#1 --block d/x.md "
-         "--record /home/u/.cache/agent_workflow/pr-review/rec", None),
-    ]
-    refused = [
-        ("a push", "git push origin HEAD", None),
-        ("a commit", "git commit -m x", None),
-        ("a branch delete", "git branch -D x", None),
-        ("a branch list", "git branch --list", None),
-        ("a config", "git config user.name x", None),
-        ("a fetch outside scratch", "git fetch origin", None),
-        ("a global -C", "git -C /home/u/.cache/agent_workflow/pr-review/o-r-1 checkout abc", None),
-        ("a global -c", "git -c core.fsmonitor=x status", None),
-        ("a git-dir outside scratch",
-         "git --git-dir=/home/u/work/.git --work-tree=/home/u/work checkout -- .", S),
-        ("a git assignment", "GIT_DIR=/home/u/work/.git git checkout -f main", S),
-        ("a git ssh command", "GIT_SSH_COMMAND=x git ls-remote ssh://x/y", None),
-        ("a path assignment", "PATH=/tmp/x ls", None),
-        ("a token assignment", "GH_TOKEN=x gh api repos/o/r/pulls/1", None),
-        ("an assignment alone", "GIT_DIR=/x", None),
-        ("an ls-remote with --upload-pack", "git ls-remote --upload-pack=x /x", None),
-        ("a git grep with -O", "git grep -Oless x", None),
-        ("a clone with -c",
-         "git clone -c core.fsmonitor=x https://x/y /home/u/.cache/agent_workflow/pr-review/o-r-1/y", None),
-        ("a gh repo clone with -c",
-         "gh repo clone o/r /home/u/.cache/agent_workflow/pr-review/o-r-1/r -- -c core.fsmonitor=x", None),
-        ("a tar with --to-command", "tar -xf a.tar --to-command=x", None),
-        ("a clustered tar", "tar -xzvf a.tar.gz", None),
-        ("a tar with xIf", "tar xIf x a.tar", None),
-        ("a ripgrep with --pre", "rg --pre cat x", None),
-        ("a sort with a compress program", "sort --compress-program=x f", None),
-        ("a curl with -K", "curl -K cfg https://x", None),
-        ("a clustered curl", "curl -sSfL https://x", None),
-        ("a curl method", "curl -X POST https://x", None),
-        ("a curl data", "curl -d x https://x", None),
-        ("a cd with --", "cd -- /home/u/work && git checkout -- .", S),
-        ("a cd with ;", "cd /home/u/.cache/agent_workflow/pr-review/o-r-1; git checkout main", None),
-        ("a cd with ||", "cd /home/u/.cache/agent_workflow/pr-review/o-r-1 || true", None),
-        ("a cd not first", "ls && cd /home/u/.cache/agent_workflow/pr-review/o-r-1 && git checkout main", None),
-        ("a cd with & in the middle",
-         "cd /home/u/.cache/agent_workflow/pr-review/o-r-1 && ls & git checkout main", None),
-        ("a cd outside the anchor", "cd /home/u/work/pr-review/x && git checkout main", None),
-        ("an rm outside the anchor", "rm -rf /home/u/work/pr-review/x", None),
-        ("an rm of /", "rm -rf /", None),
-        ("an rm of the anchor", "rm -rf /home/u/.cache/agent_workflow/pr-review", None),
-        ("an rm of the old anchor", "rm -rf /tmp/pr-review/o-r-1", None),
-        ("command", "command git push -v", None),
-        ("env", "env git log", None),
-        ("exec", "exec git log", None),
-        ("eval", "eval git log", None),
-        ("nohup", "nohup git log", None),
-        ("a shell", "bash -c 'git log'", None),
-        ("xargs", "xargs rm", None),
-        ("cargo publish", "cargo publish", None),
-        ("cargo -vvv", "cargo -vvv publish", None),
-        ("cargo toolchain", "cargo +nightly test", None),
-        ("cargo config", "cargo test --config x", None),
-        ("gh pr merge", "gh pr merge 1", None),
-        ("gh pr checkout", "gh pr checkout 1", None),
-        ("gh run watch", "gh run watch 5", None),
-        ("gh auth status -t", "gh auth status -t", None),
-        ("gh auth status --show-token", "gh auth status --show-token", None),
-        ("a graphql query", "gh api graphql -f query=x", None),
-        ("a gh api delete", "gh api -X DELETE repos/o/r/issues/comments/1", None),
-        ("a gh api cluster", "gh api repos/o/r/pulls/1/merge -iX PUT", None),
-        ("a gh api label", "gh api repos/o/r/issues/1/labels -f labels[]=x", None),
-        ("a gh api patch", "gh api -XPATCH repos/o/r/pulls/1 -f state=closed", None),
-        ("an approval", "gh api repos/o/r/pulls/1/reviews -f event=APPROVE -f body=x", None),
-        ("a review with no event", "gh api repos/o/r/pulls/1/reviews -f body=x", None),
-        ("a review from an approval file",
-         f"gh api repos/o/r/pulls/1/reviews --input {approve}", None),
-        ("a review from stdin", "gh api repos/o/r/pulls/1/reviews --input -", None),
-        ("a bare token", "pull-request-reviewer-token", None),
-        ("a token in output", 'echo "$(pull-request-reviewer-token)"', None),
-        ("a clone of an ext remote", "git clone ext::sh /tmp/x", None),
-        ("a clone of a local path", "git clone /home/u/work /tmp/x", None),
-        ("an ls-remote of an ext remote", "git ls-remote --heads ext::sh", None),
-        ("a fetch of an ext remote",
-         "cd /home/u/.cache/agent_workflow/pr-review/o-r-1 && git fetch ext::sh", None),
-        ("a fetch of a file remote",
-         "cd /home/u/.cache/agent_workflow/pr-review/o-r-1 && git fetch file:///x", None),
-        ("a sed read", "sed -n 1p f", None),
-        ("a sed e command", "sed -n '1e touch x' f", None),
-        ("an awk system", "awk 'BEGIN{system(\"id\")}'", None),
-        ("an awk print", "awk -F: '{print $1}' f", None),
-        ("a find exec", "find . -name x -exec rm {} ;", None),
-        ("a find fprint", "find . -fprint /tmp/y", None),
-        ("a curl to a file", "curl -o /home/u/.bashrc https://x", None),
-        ("a curl to a remote name", "curl -O https://x/y", None),
-        ("an mv outside scratch", "mv -f a /home/u/.bashrc", None),
-        ("a cp outside scratch", "cp a /home/u/x", None),
-        ("a tee outside scratch", "tee /home/u/x", None),
-        ("a tar extract into /home", "tar -xf a.tar -C /home/u", None),
-        ("a tar extract outside scratch", "tar -xzf a.tar.gz", None),
-        ("a clone outside scratch", "git clone https://github.com/o/r /home/u/x", None),
-        ("a cargo test outside scratch", "cargo test --workspace", None),
-        ("a make outside scratch", "make -j", None),
-        ("a redirection outside scratch", "echo x > /home/u/.bashrc", None),
-        ("a descriptor outside scratch", "git log 2> /home/u/x", None),
-        ("a timed build outside scratch", "timeout 600 cargo build --release", None),
-        ("a hash inside a word", "echo a#; git push origin HEAD", None),
-        ("a pipe after the cd", f"cd {S} | git checkout -f main", None),
-        ("a redirection on the cd", f"cd {S} > /home/u/work/.git/HEAD && ls", None),
-        ("a systemd-run without scope", f"cd {S} && systemd-run --user rm -rf projects", None),
-        ("a uniq outside scratch", "uniq a /home/u/x", None),
-        ("a xxd outside scratch", "xxd a /home/u/x", None),
-        ("a curl write-out", "curl -w '%output{/home/u/x}x' https://x", None),
-        ("a cd through ..", f"cd {S}/r/l/../.. && rm -rf x", None),
-        ("a redirection into the run area", f"echo x > {S}/.git/config", None),
-        ("a redirection onto a build file", f"echo x > {S}/r/build.rs", None),
-        ("a script in the notes area", f"python3 {N}/a.py", None),
-        ("a program in the notes area", f"{N}/a.sh", None),
-        ("a make in the notes area", f"cd {N} && make", None),
-        ("a git status in the notes area", f"cd {N} && git status", None),
-        ("a git diff under the notes area", f"cd {N}/x && git diff", None),
-        ("a git log in the notes area", f"cd {N} && git log", None),
-        ("a gh command in the notes area", f"cd {N} && gh pr view 1", None),
-        ("a git status at the notes root", f"cd {NOTES_ROOT} && git status", None),
-        ("a gh command at the notes root", f"cd {NOTES_ROOT} && gh pr view 1", None),
-        ("a git-config HEAD write", f"echo x > {N}/.git/HEAD", None),
-        ("a .git basename write", f"echo x > {N}/x/.git", None),
-        ("a gitconfig write", f"echo x > {N}/.gitconfig", None),
-        ("a gitattributes write", f"echo x > {N}/.gitattributes", None),
-        ("a gitmodules write", f"echo x > {N}/.gitmodules", None),
-        ("a gitx config write", f"echo x > {N}/.gitx/config", None),
-        ("a cargo config write", f"echo x > {N}/.cargo/config.toml", None),
-        ("a lower cargo toml write", f"echo x > {N}/cargo.toml", None),
-        ("a Cargo toml write", f"echo x > {N}/Cargo.toml", None),
-        ("a build.rs write", f"echo x > {N}/build.rs", None),
-        ("a Makefile write", f"echo x > {N}/Makefile", None),
-        ("a makefile write", f"echo x > {N}/makefile", None),
-        ("a GNUmakefile write", f"echo x > {N}/GNUmakefile", None),
-        ("an envrc write", f"echo x > {N}/.envrc", None),
-        ("a rust-toolchain write", f"echo x > {N}/rust-toolchain", None),
-        ("a rust-toolchain.toml write", f"echo x > {N}/rust-toolchain.toml", None),
-        ("a cp to a Makefile", f"cd {N} && cp a Makefile", None),
-        ("an mv to build.rs", f"cd {N} && mv a build.rs", None),
-        ("a tee to envrc", f"cd {N} && tee .envrc", None),
-        ("a tar extract into a .git", f"cd {S} && tar -xzf {N}/a.tgz -C {S}/r/.git", None),
-        ("an rm of the notes anchor", f"rm -rf {NOTES_ROOT}", None),
-        ("a cp into the run area", f"cd {S} && cp a b", None),
-        ("a hash in an endpoint", "gh api 'repos/o/r/issues/1#/comments' -f body=x", None),
-        ("a token before cat",
-         'GH_TOKEN="$(pull-request-reviewer-token)" cat /proc/self/environ', None),
-        ("a token before jq",
-         'GH_TOKEN="$(pull-request-reviewer-token)" jq -n env.GH_TOKEN', None),
-        ("a token spelled as a marker",
-         'GH_TOKEN=\'$(\u2026)\' echo "$(pull-request-reviewer-token)"', None),
-        ("a kill from a notes file", f'kill "$(cat {N}/pid)"', None),
-        ("a fetch with a depth", f"cd {S} && git fetch --depth 1 ext::sh", None),
-        ("a token from a file",
-         'GH_TOKEN="$(cat /home/u/token)" gh api repos/o/r/pulls/1/reviews -f event=COMMENT '
-         "-f body=x", None),
-        ("a token with an argument",
-         'GH_TOKEN="$(pull-request-reviewer-token --app other)" gh api '
-         "repos/o/r/pulls/1/reviews -f event=COMMENT -f body=x", None),
-        ("a token by path",
-         'GH_TOKEN="$(/x/pull-request-reviewer-token)" gh api repos/o/r/pulls/1/reviews '
-         "-f event=COMMENT -f body=x", None),
-        ("a kill of a token", 'kill "$(pull-request-reviewer-token)"', None),
-        ("a kill of cat with a flag", 'kill "$(cat -v /x/pid)"', None),
-        ("a kill of head", 'kill "$(head -1 /x/pid)"', None),
-        ("a number", "kill 1234", None),
-        ("a parameter argument", 'grep -n x "$f"', None),
-        ("a substitution argument", 'sort "$(cat n)" f', None),
-        ("a substitution under cat", 'cat "$(ls)"', None),
-        ("an option to kill", "kill -9 -1", None),
-        ("a literal to kill", "kill -- -1", None),
-        ("python -m", "python3 -m pytest -q", None),
-        ("python -c", "python3 -c x", None),
-        ("printenv", "printenv", None),
-        ("export", "export X=1", None),
-        ("set", "set", None),
-        ("a for loop", 'for f in a b; do grep x "$f"; done', None),
-        ("an if", "if true; then ls; fi", None),
-        ("a brace group", "{ ls; }", None),
-        ("a variable program", '"$GIT" log', None),
-        ("a systemd-run property", "systemd-run --user --scope -p ExecStartPre=x git log",
-         None),
-        ("a systemd-run setenv", "systemd-run -E GIT_DIR=x git log", None),
-        ("a timed push", "timeout -s KILL 5 git push", None),
-        ("ANSI-C quoting", "echo $'it\\'s'\ngit push\necho '", None),
-        ("a heredoc tag joined", "cat <<E'OF'\nEOF\ngit push\nE", None),
-        ("a case inside a substitution", "echo $(case x in x) git push;; esac)", None),
-        ("escaped backticks", "echo `echo \\`git push\\``", None),
-    ]
-    symlink = [
-        ("an rm through a symlink", f"rm -rf {repo}/docs/sub", "R"),
-        ("an rm in an anchored scratch", f"rm -rf {repo}/x", "A"),
-        ("a checkout through a symlink", f"cd {repo}/docs && git checkout main", "R"),
-    ]
-    git_file = os.path.join(root, ".cache", "agent_workflow", "pr-review", "o-r-1", "x")
-    os.makedirs(git_file)
-    with open(os.path.join(git_file, ".git"), "w", encoding="utf-8") as handle:
-        handle.write("gitdir: /elsewhere\n")
-    symlink.append(("a .git file", f"cd {git_file} && git checkout --detach abc", "R"))
+    checkout = os.path.join(root, "checkout")
+    os.makedirs(os.path.join(checkout, "agents", "repo-owner", "scripts"))
+    os.makedirs(os.path.join(checkout, "script"))
+    os.makedirs(os.path.join(checkout, "other", "agents", "repo-owner", "scripts"))
+    with open(os.path.join(checkout, "agents", "repo-owner.md"), "w", encoding="utf-8") as handle:
+        handle.write("")
+    for name in ("lease", "triage", "ledger", "deps", "request", "outbound", "trust"):
+        with open(os.path.join(checkout, "agents", "repo-owner", "scripts", name + ".py"), "w",
+                  encoding="utf-8") as handle:
+            handle.write("")
+    for name in ("app_installations", "opencode_junior", "senior_model", "ownership_table",
+                 "agent_id"):
+        with open(os.path.join(checkout, "script", name), "w", encoding="utf-8") as handle:
+            handle.write("")
+    with open(os.path.join(checkout, "other", "agents", "repo-owner", "scripts", "lease.py"),
+              "w", encoding="utf-8") as handle:
+        handle.write("")
+    table = load(root=checkout)
     owner = [
-        ("a lease", "agents/repo-owner/scripts/lease.py status nifeos/nife", "A"),
+        ("a lease", f"{checkout}/agents/repo-owner/scripts/lease.py status nifeos/nife", W, "A"),
         ("a triage by path",
-         "python3 /x/agent_workflow/agents/repo-owner/scripts/triage.py list nifeos/nife", "A"),
-        ("an installations report", "cd /x/agent_workflow && script/app_installations report",
-         "A"),
-        ("an installations check", "script/app_installations check", "R"),
+         f"python3 {checkout}/agents/repo-owner/scripts/triage.py list nifeos/nife", W, "A"),
+        ("an installations report", f"cd {checkout} && script/app_installations report", W, "A"),
         ("a junior start",
-         "script/opencode_junior start /w /b --agent senior-engineer --parent none --detach "
-         "--pull-request o/r#1", "A"),
-        ("a junior continue", "script/opencode_junior continue /w s m", "R"),
-        ("an issue view", "gh issue view 1", "R"),
-        ("a pull request view", "gh pr view 1", "R"),
-        ("an api read", "gh api repos/o/r/issues/1", "R"),
-        ("a push", "git push origin HEAD", "R"),
-        ("an ownership table write", "script/ownership_table --write 5", "R"),
-        ("an ownership table read", "script/ownership_table", "A"),
-        ("a lease by a wrong path", "xagents/repo-owner/scripts/lease.py status", "R"),
-        ("a ripgrep with --pre", "rg --pre cat x", "R"),
-        ("a heredoc brief", "cat > /tmp/brief.md <<'EOF'\na line\nEOF", "R"),
-        ("a hash word then a merge", "ls a#; gh pr merge 1", "R"),
+         f"{checkout}/script/opencode_junior start /w /b --agent senior-engineer --parent none "
+         "--detach --pull-request o/r#1", W, "A"),
+        ("an ownership table read", f"{checkout}/script/ownership_table", W, "A"),
+        ("an installations check", "script/app_installations check", W, "R"),
+        ("a junior continue", "script/opencode_junior continue /w s m", W, "R"),
+        ("an issue view", "gh issue view 1", W, "R"),
+        ("a pull request view", "gh pr view 1", W, "R"),
+        ("an api read", "gh api repos/o/r/issues/1", W, "R"),
+        ("a push", "git push origin HEAD", W, "R"),
+        ("an ownership table write", f"{checkout}/script/ownership_table --write 5", W, "R"),
+        ("a lease by a wrong path", "xagents/repo-owner/scripts/lease.py status", W, "R"),
+        ("a ripgrep with --pre", "rg --pre cat x", W, "R"),
+        ("a heredoc brief", "cat > /tmp/brief.md <<'EOF'\na line\nEOF", W, "R"),
+        ("a hash word then a merge", "ls a#; gh pr merge 1", W, "R"),
+        ("a fixed redirection with a hash", "ls >&2#; gh pr merge 1 -R o/r", W, "R"),
+        ("a second fixed redirection with a hash", "ls 2>&1#; gh pr merge 1 -R o/r", W, "R"),
+        ("a word joined to a fixed redirection", "echo x >&2.rs", W, "R"),
+        ("a pipe after a fixed redirection", "ls 2>&1 | head", W, "A"),
+        ("an input redirection to a device", "cat < /dev/tcp/x/80", W, "R"),
+        ("an input redirection to a file", "cat < /etc/passwd", W, "R"),
+        ("an input redirection to /dev/null", "grep -c x < /dev/null", W, "A"),
+        ("an output redirection outside", "ls > /home/u/x", W, "R"),
+        ("an output redirection to /dev/null", "ls > /dev/null 2>&1", W, "A"),
+        ("a lease by the checkout path",
+         f"{checkout}/agents/repo-owner/scripts/lease.py x", W, "A"),
+        ("a lease from the checkout", "agents/repo-owner/scripts/lease.py x", checkout, "A"),
+        ("a lease by python from the checkout",
+         f"cd {checkout} && python3 agents/repo-owner/scripts/lease.py x", W, "A"),
+        ("a lease under another path",
+         f"{checkout}/other/agents/repo-owner/scripts/lease.py x", W, "R"),
+        ("a lease by python elsewhere", "python3 /tmp/x/agents/repo-owner/scripts/lease.py", W,
+         "R"),
+        ("an assignment", 'GH_TOKEN="$(cat x)" ls', W, "R"),
     ]
-    cases = []
-    for label, command, cwd in allowed:
-        cases.append((f"reviewer: {label}", "pull-request-reviewer", command,
-                      W if cwd is None else cwd, "A", "/home/u"))
-    for label, command, cwd in refused:
-        cases.append((f"reviewer: {label}", "pull-request-reviewer", command,
-                      W if cwd is None else cwd, "R", "/home/u"))
-    for label, command, want in symlink:
-        cases.append((f"reviewer: {label}", "pull-request-reviewer", command, W, want, root))
-    for label, command, want in owner:
-        cases.append((f"owner: {label}", "repo-owner", command, W, want, "/home/u"))
-    cases.append(("senior: a push", "senior-engineer", "git push origin HEAD", W, "A",
-                  "/home/u"))
-    cases.append(("senior: outside the grammar", "senior-engineer", "echo $'x'", W, "A",
-                  "/home/u"))
+    cases = [(f"owner: {label}", "repo-owner", command, cwd, want)
+             for label, command, cwd, want in owner]
+    for command in OWNER_GRAMMAR_CASES:
+        cases.append((f"owner grammar: {command[:40]}", "repo-owner", command, W, "R"))
+    cases.append(("reviewer with no row", "pull-request-reviewer", "git push origin HEAD", W,
+                  "A"))
     failures = 0
-    for label, role, command, cwd, want, home in cases:
-        detail = judge(table, role, command, cwd, home)
+    for label, role, command, cwd, want in cases:
+        detail = judge(table, role, command, cwd)
         got = "A" if detail is None else "R"
         if got != want:
             print(f"role_commands selftest: matcher: {label}: {got}, want {want}"
@@ -1766,23 +990,20 @@ def test_cli_cases():
     """Each command line exits and prints as the specification says."""
     script = os.path.realpath(__file__)
     cases = [
-        ("check", ["check"], 0, lambda out, err: out.startswith("role_commands check:"), {}),
-        ("a judge refusal", ["judge", "pull-request-reviewer", "--", "git push origin HEAD"], 1,
-         lambda out, err: out.startswith("refuse-rule-breaks [role-command]"), {}),
-        ("a judge allow", ["judge", "repo-owner", "--",
+        ("check", ["check"], 0, lambda out, err: out.startswith("role_commands check:")),
+        ("a judge refusal", ["judge", "repo-owner", "--", "git push origin HEAD"], 1,
+         lambda out, err: out.startswith("refuse-rule-breaks [role-command]")),
+        ("a judge allow", ["judge", "repo-owner", "--cwd", ROOT, "--",
                            "agents/repo-owner/scripts/lease.py status o/r"], 0,
-         lambda out, err: out.strip() == "allow", {}),
+         lambda out, err: out.strip() == "allow"),
         ("show an unknown role", ["show", "no-such-role"], 2,
-         lambda out, err: True, {}),
-        ("the anchor", ["judge", "pull-request-reviewer", "--cwd", "/tmp", "--",
-                        "rm -rf /tmp/pr-review/o-r-1/x"], 1,
-         lambda out, err: True, {"TMPDIR": "/tmp", "HOME": "/tmp"}),
+         lambda out, err: True),
     ]
     failures = 0
-    for label, arguments, code, printed, extra in cases:
+    for label, arguments, code, printed in cases:
         run = subprocess.run([sys.executable, script] + arguments, capture_output=True,
                              text=True,
-                             env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", **extra})
+                             env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
         if run.returncode != code or not printed(run.stdout, run.stderr):
             print(f"role_commands selftest: cli: {label}: exit {run.returncode}, "
                   f"want {code}: {run.stdout!r} {run.stderr!r}", file=sys.stderr)
@@ -1798,10 +1019,8 @@ def selftest():
     root = tempfile.mkdtemp()
     try:
         os.makedirs(os.path.join(root, "agents", "repo-owner", "scripts"))
-        for role in ("repo-owner", "pull-request-reviewer"):
-            with open(os.path.join(root, "agents", role + ".md"), "w", encoding="utf-8") \
-                    as handle:
-                handle.write("")
+        with open(os.path.join(root, "agents", "repo-owner.md"), "w", encoding="utf-8") as handle:
+            handle.write("")
         with open(os.path.join(root, "agents", "repo-owner", "scripts", "lease.py"), "w",
                   encoding="utf-8") as handle:
             handle.write("")
@@ -1849,8 +1068,8 @@ def main(argv):
         except TableError as error:
             print(f"role_commands: {error}", file=sys.stderr)
             return 1
-        print(f"role_commands check: "
-              f"{len([name for name in table if name not in ('scratch', 'notes')])} roles valid")
+        print(f"role_commands check: {len([name for name in table if name != 'root'])} "
+              "roles valid")
         return 0
     if command == "judge":
         return judge_cli(argv[2:])

@@ -1,7 +1,5 @@
 {
- "_readme": "The commands each role's shell may run (script/role_commands). One row per role under roles, where the key is an agents/<role>.md; a role with no row is not limited. rules: ordered; the first rule that matches a simple command allows it, and no match refuses. A rule is 'allow <pattern>' or '@<group>', which splices that group's rules in place. A pattern is a program, then literal words that must be its first arguments, in order, then the options it may carry: every other argument that starts with '-' must be one of them exactly; an option ending in '=' allows that option with an attached value; '-NUM' allows '-' and digits; '--' allows a '--', after which nothing is checked; '-$' allows an argument that begins with a parameter or a substitution; '-*' allows any option, only for a program named by a path. Or 'allow :<predicate> [<argument>]'. assignments: the names a command may set before it, each only to one double-quoted $(...) whose command is exactly the listed words. scratch: the reviewer's scratch anchor, where ~ is the passwd home. A call outside the call grammar in script/role_commands is refused.",
- "scratch": "~/.cache/agent_workflow/pr-review",
- "notes": "~/.cache/agent_workflow/pr-review-notes",
+ "_readme": "The commands each role's shell may run (script/role_commands). One row per role under roles, where the key is an agents/<role>.md; a role with no row is not limited. A role that writes files or builds has no row: the container is its boundary. rules: ordered; the first rule that matches a simple command allows it, and no match refuses. A rule is 'allow <pattern>' or '@<group>', which splices that group's rules in place. A pattern is a program, then literal words that must be its first arguments, in order, then the options it may carry: every other argument that starts with '-' must be one of them exactly; an option ending in '=' allows that option with an attached value; '-NUM' allows '-' and digits; '--' allows a '--', after which nothing is checked; '-$' allows an argument that begins with a parameter or a substitution; '-*' allows any option, only for a program named by a path. A program named by a path matches only that file in the checkout that holds this table. A call outside the call grammar in script/role_commands is refused.",
  "groups": {
   "shell": [
    "allow pwd",
@@ -74,77 +72,6 @@
     "allow script/senior_model",
     "allow script/ownership_table",
     "allow script/agent_id show"
-   ]
-  },
-  "pull-request-reviewer": {
-   "wrappers": [
-    "systemd-run",
-    "timeout",
-    "setsid"
-   ],
-   "assignments": {
-    "GH_TOKEN": [
-     "pull-request-reviewer-token"
-    ]
-   },
-   "rules": [
-    "@shell",
-    "@read",
-    "allow :own-process",
-    "allow wait -n -$",
-    "allow git log -n -NUM --oneline --format= --pretty= --stat --name-only --name-status -p --patch --no-merges --merges --first-parent --reverse --since= --until= --author= --grep= --graph --decorate --all --",
-    "allow git show -s --no-patch --stat --name-only --name-status --format= --pretty= --oneline --",
-    "allow git diff --stat --name-only --name-status --cached --staged --check -U --unified= --no-color -w --word-diff --",
-    "allow git range-diff --no-color --stat",
-    "allow git rev-parse --abbrev-ref --short --short= --show-toplevel --verify -q --",
-    "allow git ls-remote --heads --tags --refs",
-    "allow git ls-files -m -o -s --others --cached --exclude-standard -z --",
-    "allow git ls-tree -r --name-only -l -z",
-    "allow git status --short -s --porcelain --porcelain= -b --branch --untracked-files=",
-    "allow git blame -L -w --porcelain -s --",
-    "allow git grep -n -i -l -w -E -F -e -c -h -I --",
-    "allow git cat-file -p -t -s -e",
-    "allow git merge-base --is-ancestor --all",
-    "allow git describe --tags --always --abbrev= --exact-match",
-    "allow git shortlog -s -n -e",
-    "allow git rev-list --count -n --max-count= --first-parent --all --",
-    "allow git show-ref --heads --tags --verify -s",
-    "allow git for-each-ref --format= --sort= --count=",
-    "allow :scratch-clone",
-    "allow :scratch-git",
-    "allow gh pr view -R --repo --json --jq -q --template -t --comments",
-    "allow gh pr diff -R --repo --name-only --patch --color=",
-    "allow gh pr checks -R --repo --required",
-    "allow gh pr list -R --repo -s --state -L --limit --json --jq -q --search -S --author --label -l --base -B --head -H --draft",
-    "allow gh issue view -R --repo --json --jq -q --comments",
-    "allow gh issue list -R --repo -s --state -L --limit --json --jq -q --search -S --label -l --author",
-    "allow gh search * -R --repo --owner --json --jq -q -L --limit --state --label --author --sort --order --match --language --filename --extension --draft --merged",
-    "allow gh run view -R --repo --log --log-failed --json --jq -q --job --attempt -v --verbose --exit-status",
-    "allow gh run list -R --repo -b --branch -L --limit --json --jq -q -w --workflow --commit -s --status -e --event",
-    "allow gh repo view --json --jq -q",
-    "allow gh release view -R --repo --json --jq -q",
-    "allow gh release list -R --repo -L --limit --json --jq -q",
-    "allow gh auth status -h --hostname -a --active",
-    "allow :gh-api-read",
-    "allow :gh-api-post repos/*/*/pulls/*/reviews",
-    "allow :gh-api-post repos/*/*/issues/*/comments",
-    "allow script/block_edit check -*",
-    "allow script/dependency_verdict -*",
-    "allow curl -s -S -f -L -I -A -H -r --silent --show-error --fail --location --head --user-agent --header --range --compressed --max-time --retry --connect-timeout",
-    "allow :tar-read",
-    "allow-in-scratch cargo build --workspace --all-features --no-default-features --features -F -p --package --release --all-targets --lib --bins --tests --examples --benches --doc --locked --frozen --offline -q --quiet -v --verbose -j --jobs --target --no-run --no-fail-fast --message-format= --",
-    "allow-in-scratch cargo test --workspace --all-features --no-default-features --features -F -p --package --release --all-targets --lib --bins --tests --examples --benches --doc --locked --frozen --offline -q --quiet -v --verbose -j --jobs --target --no-run --no-fail-fast --message-format= --",
-    "allow-in-scratch cargo check --workspace --all-features --no-default-features --features -F -p --package --release --all-targets --lib --bins --tests --examples --benches --doc --locked --frozen --offline -q --quiet -v --verbose -j --jobs --target --no-run --no-fail-fast --message-format= --",
-    "allow-in-scratch cargo clippy --workspace --all-features --no-default-features --features -F -p --package --release --all-targets --lib --bins --tests --examples --benches --doc --locked --frozen --offline -q --quiet -v --verbose -j --jobs --target --no-run --no-fail-fast --message-format= --",
-    "allow-in-scratch cargo doc --workspace --all-features --no-default-features --features -F -p --package --release --all-targets --lib --bins --tests --examples --benches --doc --locked --frozen --offline -q --quiet -v --verbose -j --jobs --target --no-run --no-fail-fast --message-format= --",
-    "allow-in-scratch cargo fmt --all --check -p --package --",
-    "allow-in-scratch cargo tree --workspace --all-features --no-default-features --features -F -p --package --release --all-targets --lib --bins --tests --examples --benches --doc --locked --frozen --offline -q --quiet -v --verbose -j --jobs --target --no-run --no-fail-fast --message-format= --",
-    "allow-in-scratch cargo metadata --format-version --no-deps --locked --offline",
-    "allow-in-scratch cargo semver-checks --baseline-rev --baseline-version --baseline-root -p --package --workspace --all-features --locked --",
-    "allow-in-scratch make -j -k -n -s -q",
-    "allow :scratch-program",
-    "allow :scratch-write",
-    "allow :scratch-rm"
    ]
   }
  }
