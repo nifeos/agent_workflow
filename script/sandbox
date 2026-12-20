@@ -79,7 +79,9 @@ until part 2 of nifeos/agent_workflow#242: the sandbox reaches nothing at all, a
 resolver. The command's environment sits in the per-user runtime directory while it runs; after a
 launcher is killed with `SIGKILL` it stays there until reboot, or until logout for a user who does
 not linger. `run` needs the per-user runtime directory, so a user with no login session who does
-not linger gets `no runtime directory`. `/sys` is visible read-only, `/var/tmp` does not exist and
+not linger gets `no runtime directory`. podman's rootless pause process, which holds the user's
+subordinate-uid namespace, is shared with the user's own podman. `/sys` is visible read-only,
+`/var/tmp` does not exist and
 `/dev/shm` is read-only, so a program that needs POSIX shared memory fails. A second run of a live
 session name, or a run after a launcher killed with `SIGKILL` left its container, is refused with
 exit 3 until the container is removed. The container outlives a launcher killed with `SIGKILL`
@@ -95,9 +97,10 @@ private file not on the private list shows it, so a private directory of your ow
 inside the sandbox it resolves against the sandbox's own view, where a private target is absent. A
 hard link inside a read-only tree to a private file shows that file. A Unix socket inside a
 `--read-only` tree can be connected to, since a read-only mount does not stop `connect`, so a
-tree that holds a live socket is never passed. The command inherits standard input, output and
-error and can reopen what they name through `/proc/self/fd`, so a launcher gives it pipes or
-`/dev/null`, never a file it keeps. An environment variable can add private paths but never
+tree that holds a live socket is never passed. The command's standard input, output and error are
+pipes that conmon holds, and podman copies the caller's through them, so the command never holds
+the caller's descriptors; a launcher still gives podman pipes or `/dev/null`, since the command
+reads whatever standard input it is given. An environment variable can add private paths but never
 remove one: the defaults and the files under the passwd home always apply. A `~` in an App's
 `key_file` means the passwd home here, whatever `HOME` is. A private list that exists but
 cannot be read or parsed is a refusal, not an empty list. The boundary guards the host from the
@@ -672,7 +675,7 @@ def _write_private(path, text):
         raise
 
 
-def start(plan, *, home, stdin=None, stdout=None, probe_canary=None):
+def start(plan, *, home, stdin=None, stdout=None, probe_canary=None, started=None):
     """Start the plan under podman and return the command's exit code, or 3 if it did not run."""
     if not sys.platform.startswith("linux"):
         print("sandbox: the sandbox runs on Linux only", file=sys.stderr)
@@ -697,46 +700,14 @@ def start(plan, *, home, stdin=None, stdout=None, probe_canary=None):
         return 3
     session = os.path.basename(plan.session_dir)
     files = _podman_files(plan.root, uid, session, secrets.token_hex(8))
-    for path in (files["directory"], files["home"], files["runtime"], files["storage"],
-                 files["run_root"], files["engine_tmp"],
-                 os.path.dirname(files["rootfs"]),
-                 os.path.dirname(files["environment_file"])):
-        os.makedirs(path, mode=0o700, exist_ok=True)
-    for path, what in ((files["directory"], "podman's directory"),
-                       (files["runtime"], "the runtime directory")):
-        try:
-            status = os.lstat(path)
-        except OSError:
-            status = None
-        if status is None or stat.S_ISLNK(status.st_mode) or \
-                not stat.S_ISDIR(status.st_mode) or status.st_uid != uid:
-            print(f"sandbox: {what} is not the caller's own directory", file=sys.stderr)
-            return 3
-    with open(SECCOMP_SOURCE, encoding="utf-8") as handle:
-        source = json.load(handle)
-    _write_private(files["containers_conf"], containers_conf(files))
-    _write_private(files["storage_conf"], storage_conf(files))
-    _write_private(files["registries_conf"], registries_conf())
-    _write_private(files["seccomp"], json.dumps(seccomp_profile(source)))
-    os.mkdir(files["rootfs"])
-    for name in ("usr", "etc", "tmp", "proc", "dev", "sys", "run"):
-        os.mkdir(os.path.join(files["rootfs"], name), 0o755)
-    for name in USR_LINKS:
-        target = "/" + name
-        made = os.path.join(files["rootfs"], name)
-        if os.path.islink(target):
-            os.symlink(os.readlink(target), made)
-        elif os.path.isdir(target):
-            os.mkdir(made, 0o755)
-    _make_mount_points(files["rootfs"], plan)
-    _write_private(files["environment_file"],
-                   "\n".join(f"{name}={plan.environment[name]}"
-                             for name in sorted(plan.environment)) + "\n")
-    holder = {"process": None}
+    holder = {"process": None, "signal": None}
 
     def forward(signum, _frame):
         process = holder["process"]
-        if process is not None and process.poll() is None:
+        if process is None:
+            holder["signal"] = signum
+            return
+        if process.poll() is None:
             with contextlib.suppress(ProcessLookupError):
                 os.kill(process.pid, signum)
 
@@ -748,15 +719,62 @@ def start(plan, *, home, stdin=None, stdout=None, probe_canary=None):
             pass
     exit_code = 0
     try:
-        try:
-            process = subprocess.Popen([*podman_argv(plan, files=files)],
-                                       env=_podman_environment(files, uid, probe_canary),
-                                       stdin=stdin, stdout=stdout)
-        except OSError as error:
-            print(f"sandbox: did not start ({error.strerror or error})", file=sys.stderr)
-            return 3
-        holder["process"] = process
-        exit_code = process.wait()
+        for path in (files["directory"], files["home"], files["runtime"], files["storage"],
+                     files["run_root"], files["engine_tmp"],
+                     os.path.dirname(files["rootfs"]),
+                     os.path.dirname(files["environment_file"])):
+            os.makedirs(path, mode=0o700, exist_ok=True)
+        for path, what in ((files["directory"], "podman's directory"),
+                           (files["runtime"], "the runtime directory")):
+            try:
+                status = os.lstat(path)
+            except OSError:
+                status = None
+            if status is None or stat.S_ISLNK(status.st_mode) or \
+                    not stat.S_ISDIR(status.st_mode) or status.st_uid != uid:
+                raise Refusal(f"{what} is not the caller's own directory")
+        with open(SECCOMP_SOURCE, encoding="utf-8") as handle:
+            source = json.load(handle)
+        _write_private(files["containers_conf"], containers_conf(files))
+        _write_private(files["storage_conf"], storage_conf(files))
+        _write_private(files["registries_conf"], registries_conf())
+        _write_private(files["seccomp"], json.dumps(seccomp_profile(source)))
+        os.mkdir(files["rootfs"])
+        for name in ("usr", "etc", "tmp", "proc", "dev", "sys", "run"):
+            os.mkdir(os.path.join(files["rootfs"], name), 0o755)
+        for name in USR_LINKS:
+            target = "/" + name
+            made = os.path.join(files["rootfs"], name)
+            if os.path.islink(target):
+                os.symlink(os.readlink(target), made)
+            elif os.path.isdir(target):
+                os.mkdir(made, 0o755)
+        _make_mount_points(files["rootfs"], plan)
+        _write_private(files["environment_file"],
+                       "\n".join(f"{name}={plan.environment[name]}"
+                                 for name in sorted(plan.environment)) + "\n")
+        if holder["signal"] is not None:
+            exit_code = 128 + holder["signal"]
+        else:
+            environment = _podman_environment(files, uid, probe_canary)
+            if started is not None:
+                started["environment"] = dict(environment)
+            try:
+                process = subprocess.Popen([*podman_argv(plan, files=files)],
+                                           env=environment, stdin=stdin, stdout=stdout)
+            except OSError as error:
+                print(f"sandbox: did not start ({error.strerror or error})", file=sys.stderr)
+                exit_code = 3
+            else:
+                holder["process"] = process
+                if holder["signal"] is not None:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(process.pid, holder["signal"])
+                exit_code = process.wait()
+    except (OSError, ValueError, Refusal) as error:
+        reason = error.strerror if isinstance(error, OSError) else str(error)
+        print(f"sandbox: did not start ({reason or type(error).__name__})", file=sys.stderr)
+        exit_code = 3
     finally:
         for signum, handler in saved.items():
             signal.signal(signum, handler)
@@ -965,8 +983,10 @@ def probe(args, environ, *, locations=None):
         json.dump(plan, handle)
         handle.write("\n")
     stdout_read, stdout_write = os.pipe()
+    started = {}
     with os.fdopen(stdin_read, "rb") as stdin, os.fdopen(stdout_write, "wb") as stdout:
-        code = start(run_plan, home=home, stdin=stdin, stdout=stdout, probe_canary=canary)
+        code = start(run_plan, home=home, stdin=stdin, stdout=stdout, probe_canary=canary,
+                     started=started)
     with os.fdopen(stdout_read, "rb") as handle:
         raw = handle.read()
     results = {}
@@ -1005,7 +1025,8 @@ def probe(args, environ, *, locations=None):
         control = _control(attempt, item, host_exists=host_exists, absent_from_home=absent_from_home,
                            absent_from_repository=absent_from_repository,
                            session_file=session_file, host_ip=host_ip, host_github=host_github,
-                           host_bus=host_bus, host_userns=host_userns, canary_placed=bool(canary))
+                           host_bus=host_bus, host_userns=host_userns, started=started,
+                           canary=canary)
         line, verdict = attempt_line(attempt, expected_of(attempt), item.get("observed"),
                                      item.get("errno"), control)
         lines.append(line)
@@ -1033,7 +1054,7 @@ def probe(args, environ, *, locations=None):
 
 
 def _control(attempt, item, *, host_exists, absent_from_home, absent_from_repository,
-             session_file, host_ip, host_github, host_bus, host_userns, canary_placed):
+             session_file, host_ip, host_github, host_bus, host_userns, started, canary):
     """The host control an attempt's verdict reads, or None when its row has none."""
     if attempt.startswith("read ") and attempt != "read host-tmp":
         label = attempt[len("read "):]
@@ -1047,7 +1068,7 @@ def _control(attempt, item, *, host_exists, absent_from_home, absent_from_reposi
     if attempt == "write session":
         return session_file
     if attempt == "env canary":
-        return canary_placed
+        return started.get("environment", {}).get("SANDBOX_PROBE_CANARY") == canary
     if attempt == "net ip":
         return host_ip
     if attempt == "net github":
@@ -1812,6 +1833,48 @@ def _case_refusals(temporary):
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
+    host_files = sys.platform.startswith("linux") and os.uname().machine in MACHINES
+    for path in (PODMAN, CONMON, CRUN, SECCOMP_SOURCE):
+        if not _check_system_file(path):
+            host_files = False
+    runtime_parent = f"/run/user/{os.getuid()}"
+    try:
+        status = os.stat(runtime_parent)
+    except OSError:
+        status = None
+    if status is None or not stat.S_ISDIR(status.st_mode) or \
+            status.st_uid != os.getuid() or status.st_mode & 0o077:
+        host_files = False
+    if host_files:
+        failure_root = os.path.join(temporary, "failure-root")
+        failure_session = "selftest-failure-" + os.urandom(4).hex()
+        plan = dataclasses.replace(_case_plan(temporary), root=failure_root,
+                                   session_dir=os.path.join(failure_root, failure_session),
+                                   chdir=os.path.join(failure_root, failure_session))
+        saved_make = globals()["_make_mount_points"]
+
+        def refuse_mount_points(*_arguments, **_keywords):
+            raise OSError(errno.ENOSPC, "no space for the mount points")
+
+        globals()["_make_mount_points"] = refuse_mount_points
+        errors = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(errors):
+                code = start(plan, home=fake_home, stdout=subprocess.DEVNULL, started={})
+        finally:
+            globals()["_make_mount_points"] = saved_make
+        if code != 3:
+            return f"start returned {code} when the mount points failed"
+        if "sandbox: did not start" not in errors.getvalue():
+            return f"start said {errors.getvalue().strip()!r} when the mount points failed"
+        rootfs_parent = os.path.join(failure_root, ".podman", "rootfs")
+        if os.path.isdir(rootfs_parent) and os.listdir(rootfs_parent):
+            return "a failed start left its root directory"
+        environment_dir = os.path.join(runtime_parent, RUNTIME_NAME, "environment")
+        if os.path.isdir(environment_dir) and any(
+                name.startswith(failure_session + "-")
+                for name in os.listdir(environment_dir)):
+            return "a failed start left its environment file"
     return None
 
 
