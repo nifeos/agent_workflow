@@ -132,9 +132,11 @@ refused too, with 403 rather than 404, and `classify` reports both as `permissio
 is the measurement. A process killed by a signal revokes nothing, and its token stays valid, and
 cached, for up to an hour. `app-run`, `app-setup` and `app-reach` revoke the row's cached token on
 the canary, so another session holding that same token loses it. Before each mint beyond the
-canary, `app-reach` removes the row's cache file for that repository, so it mints a token of its
-own there and never revokes one another session holds. A client's TLS trust store (`SSL_CERT_FILE`,
-`SSL_CERT_DIR`) still follows the environment. The canary is public, so read permissions are not
+canary, `app-reach` removes the row's cache file for that repository, so it never revokes a token
+another session cached there before the run. `mint` caches the run's own token, though, so a
+session that asks for the same row and repository during the run can get that token and lose it
+when the run ends. A client's TLS trust store (`SSL_CERT_FILE`, `SSL_CERT_DIR`) still follows the
+environment. The canary is public, so read permissions are not
 measured: anyone can read it. Not measured: opening a pull
 request (a canary setting governs it for Actions), merge-queue arming (a personal repository has no
 merge queue; `main` is held by a ruleset requiring a pull request, the refusal path a queue ruleset
@@ -671,8 +673,8 @@ def app_run(job_name, tag, minter, revoker, api, out, err):
 def _mint_attempt(minter, forgetter, role_name, repository):
     """Mint `role_name` on `repository` as a measured attempt.
 
-    It first removes the row's cache file for `repository`, so the token is this run's own and
-    revoking it touches no other session. It returns (token or None, observed, cause, message)."""
+    It first removes the row's cache file for `repository`, so it never revokes a token another
+    session cached there before the run. It returns (token or None, observed, cause, message)."""
     try:
         forgetter(role_name, repository)
         return minter(role_name, repository, False), "allowed", "-", ""
@@ -963,6 +965,7 @@ def selftest():
     check("app reach not installed", check_app_reach_not_installed)
     check("app reach org-policy minted", check_app_reach_org_policy_minted)
     check("app reach config fault", check_app_reach_config_fault)
+    check("app reach forget fault", check_app_reach_forget_fault)
     check("app reach revoke refused", check_app_reach_revoke_refused)
     check("app reach revoke raises", check_app_reach_revoke_raises)
     check("app refusals", check_app_refusals)
@@ -1303,6 +1306,7 @@ class _FakeApps:
         self.config_fault = set()
         self.forgotten = []
         self.cached = {}
+        self.forget_fault = set()
 
     def mint(self, role_name, repository, workflows):
         roles = role_permissions.load()
@@ -1328,6 +1332,8 @@ class _FakeApps:
 
     def forget(self, role_name, repository):
         self.forgotten.append((role_name, repository))
+        if repository in self.forget_fault:
+            raise installation_tokens.CacheError("the cache file cannot be removed")
         self.cached.pop((role_name, repository), None)
 
     def revoke(self, token):
@@ -1929,6 +1935,31 @@ def check_app_reach_config_fault():
                 "probe lane revoke status=204"]
         if lines[-3:] != last:
             return f"the last lines are {lines[-3:]!r}"
+        if any(" result " in line for line in lines):
+            return f"a result line printed: {lines!r}"
+        return None
+    finally:
+        stub.close()
+
+
+def check_app_reach_forget_fault():
+    fake = _FakeApps()
+    stub = _Stub()
+    try:
+        fake.forget_fault = {PARTSFOUNDRY_CONTROL}
+        stub.reach_token = "Bearer app-token-value-2"
+        code, out, err = _app_main(
+            ["probe", "app-reach", "--job", "lane", "--run-tag", "test-app"], fake, stub)
+        if code != 2:
+            return f"app-reach exits {code}, want 2"
+        if fake.revoked != ["app-token-value-2", "app-token-value-1"]:
+            return f"revoked {fake.revoked!r}"
+        if "mint: the cache file cannot be removed" not in err:
+            return f"stderr is {err!r}"
+        lines = out.splitlines()
+        last = ["probe lane sibling revoke status=204", "probe lane revoke status=204"]
+        if lines[-2:] != last:
+            return f"the last lines are {lines[-2:]!r}"
         if any(" result " in line for line in lines):
             return f"a result line printed: {lines!r}"
         return None
