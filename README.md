@@ -371,9 +371,11 @@ Some work stays on Claude:
 - The routing of the shepherd and the maintainer. A Claude Code shepherd launches and resumes
   Claude Code agents with the Agent tool and SendMessage, and is woken by its own background
   commands; opencode can do none of that for a Claude Code agent. An opencode shepherd starts its
-  roles as opencode subagents and runs `script/opencode_junior wait` in the foreground of a turn,
-  since opencode has no background command that wakes it. Either way its mechanical actions go to
-  DeepSeek V4.1 Flash 1017 juniors through `script/opencode_junior`.
+  roles as opencode subagents and runs `script/opencode_junior wait` and `script/pr_wait` in the
+  foreground of a turn, since opencode has no background command that wakes it; a pull request it
+  leaves waiting reads `parked: sweep` until the next sweep (`skills/queue/SKILL.md`, "The
+  watcher"). Either way its mechanical actions go to DeepSeek V4.1 Flash 1017 juniors through
+  `script/opencode_junior`.
 - The Claude Opus plan and final reviews of a Flash lane, and the senior and reviews of a
   security lane. The other design work of a standard lane runs on DeepSeek V4.1 Flash 1214 under
   opencode.

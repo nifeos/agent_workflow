@@ -112,13 +112,42 @@ Rules:
 
 ## The watcher
 
-Agents never poll. `script/pr_wait <owner>/<repo>#<N>` polls for them, run in the background, and
-exits on the first event. An agent whose tools run one command at a time starts it as a background
-process and ends its turn, and the harness tells it when the process exits. Its header holds the
-contract: at least 300 seconds between polls, GraphQL only, `mergeQueueEntry { state }` for the
-queue, never `gh run watch`, and it changes nothing. Exit 0 prints `merged <target> <sha>`. Exit 2
-prints `event <target> <kind> <detail>`, and `<kind>` keys the table below. Start it again after
-acting on its event.
+Agents never poll. `script/pr_wait <owner>/<repo>#<N>` polls for them and exits on the first
+event. Its header holds the contract: at least 300 seconds between polls, GraphQL only,
+`mergeQueueEntry { state }` for the queue, never `gh run watch`, and it changes nothing. Exit 0
+prints `merged <target> <sha>`. Exit 2 prints `event <target> <kind> <detail>`, and `<kind>` keys
+the table below. Start it again after acting on its event.
+
+A watcher wakes only an agent that is still there to receive its exit, so where it runs depends on
+the harness:
+
+- Under **Claude Code**, start it as a background command and end the turn: the harness wakes the
+  session that started it when it exits.
+- Under **opencode**, a background command's exit reaches nobody once the run ends (on Linux the
+  launcher also kills it). A shepherd runs a watcher only in the foreground of its turn, as one
+  shell call whose tool timeout is 600 seconds longer than the watcher's (`script/pr_wait
+  <owner>/<repo>#<N> --timeout 3000`, with a tool timeout of 3600000 milliseconds), and only on
+  the one pull request its brief names with `watch <owner>/<repo>#<N>`. The event line returns to
+  the same turn. Every other pull request it leaves waiting gets the row `parked: sweep` ("The
+  ownership table"), and so does the watched one when its watcher exits `timeout`.
+
+A row whose mover is a watcher names it with its evidence, `watcher on <owner>/<repo>#<M> by
+<owner string>`. `<M>` is the pull request the watcher runs on, the row's own or a blocker, and the
+owner string is the agent that receives its exit, written as on an owner line ("The owner line").
+Write the row only for a watcher you started, once it has started. It holds while both are true:
+
+1. `script/owner_state show <owner string>` prints `running`, or `idle` for a `claude-code` owner;
+2. on the owner's host, `pgrep -f '[p]r_wait <owner>/<repo>#<M>( |$)'` exits 0 (the bracket keeps
+   the pattern from matching the shell that runs it).
+
+`unknown` from the first test does not hold.
+
+An owner on another host is that host's to check. A row that fails either test names a watcher
+nobody runs, and the sweep routes it (step 4). While `pgrep` still finds a watcher on `<M>` that
+fails the first test, start no second watcher on `<M>`: the row reads `parked: sweep`.
+
+Start a watcher with its target first and any option after it
+(`script/pr_wait <owner>/<repo>#<N> --timeout 3000`), so the second test finds it.
 
 ## The junior waiter
 
@@ -139,7 +168,7 @@ action: the first row that matches it.
 | event | action |
 |---|---|
 | `check-failed`, and the log shows a flake or an infrastructure failure (a lost runner, a network timeout, a rate limit, or an `actions/checkout` that could not reach github.com) | re-run the failed jobs once (`gh run rerun <run> --failed`); a second failure on the same check routes as a real one, unless its log still shows the infrastructure signature. A job that failed in checkout did not read the change, so its name is not evidence about it |
-| `behind`, `dirty`, `check-failed`, `queue-unmergeable` or `ejected`, on a pull request Dependabot opened | `behind` or `dirty`: comment `@dependabot rebase` on it, and its new head waits for a new review; any other: report it to the maintainer. Never push to it, and never brief an agent to push to it or arm it |
+| `behind`, `dirty`, `check-failed`, `queue-unmergeable` or `ejected`, on a pull request Dependabot opened | `behind` or `dirty`: first run the command test under "Dependency reviews"; when it finds nothing pending, comment `@dependabot rebase` on it, and its new head waits for a new review. Any other: report it to the maintainer. Never push to it, and never brief an agent to push to it or arm it |
 | `unarmed` or `auto-merge-off`, and the pull request is ready and green, and Dependabot did not open it | arm it, by the table above |
 | `unarmed` or `auto-merge-off` on a pull request Dependabot opened (`dependabot[bot]`) | "Dependency reviews" below |
 | `behind` or `dirty` with a mechanical cause (main to merge in, a CHANGELOG conflict, a pin bump) | a `junior-engineer`, with a short specification in its brief |
@@ -152,7 +181,7 @@ action: the first row that matches it.
 | a `review` route, or `new-lane` on an answered review wait | as `agents/shepherd.md` ("Stalled lanes") says |
 | `closed` | drop the row |
 | `merged` | drop the row, then run `script/merge_records list <owner>/<repo>#<N>` and give each record it names to its consumer ("The records a merge leaves"); a record it refuses has no consumer and is reported to the maintainer |
-| `timeout` | not an event; start the watcher again |
+| `timeout` | not an event; start the watcher again, except under opencode, where the row becomes `parked: sweep` ("The watcher") |
 
 When the Claude week is exhausted, no reviewer is launched: a review wait stays on the line and
 the sweep leaves it standing until the week resets. THE CLAUDE WEEK. The Claude week is exhausted
@@ -177,7 +206,7 @@ no other mover that reads the code. From a checkout of nifeos/agent_workflow, ru
 |---|---|
 | `none`, with `no-review` or `older-head` | launch a `pull-request-reviewer` with the brief `dependency <pull request URL>`; the mover is `lane <its agent id>`; when it ends, run `read` again. One review per head: when a reviewer you launched for this head has ended and `read` still gives `none`, report the pull request to the maintainer and launch no other |
 | `none`, with `malformed` | report the review's URL to the maintainer; launch no second review |
-| `nothing-flagged` | when the repository calls the arm workflow (`gh api repos/<owner>/<repo>/contents/.github/workflows/arm.yml` succeeds), arm at the commit it names: `gh pr merge <N> -R <owner>/<repo> --auto --<method> --match-head-commit <sha>`, with `--merge` or `--squash` as the table under "Arming, per repository" gives; then start `script/pr_wait`, and the mover is `queue`. Otherwise, or in a repository whose row there is not a `gh pr merge` command, report it to the maintainer instead: without the arm workflow nothing disarms the pull request when Dependabot pushes a newer version to it |
+| `nothing-flagged` | when the repository calls the arm workflow (`gh api repos/<owner>/<repo>/contents/.github/workflows/arm.yml` succeeds), arm at the commit it names: `gh pr merge <N> -R <owner>/<repo> --auto --<method> --match-head-commit <sha>`, with `--merge` or `--squash` as the table under "Arming, per repository" gives; then start `script/pr_wait` where its exit reaches you ("The watcher"), and the mover is `queue`. Otherwise, or in a repository whose row there is not a `gh pr merge` command, report it to the maintainer instead: without the arm workflow nothing disarms the pull request when Dependabot pushes a newer version to it |
 | `flagged` | report the review's URL to the maintainer and park it, `parked: architect <review URL>`; never arm it |
 | `refused` | report it to the maintainer: Dependabot did not open it; never arm it by this table |
 | `closed` | drop the row |
@@ -188,6 +217,29 @@ as `older-head`. Arm a pull request with the label on only by this table. In
 partsfoundry/crate-workflows, `arm.yml` is the reusable workflow itself and
 `arm-this-repository.yml` calls it, so the same test holds there.
 
+A `@dependabot rebase` or `@dependabot recreate` comment is answered when Dependabot pushes a new
+head. One without a new head after one sweep is a stall, not a wait, whether or not Dependabot
+reacted to it. Read the newest such comment or stall note, and the head:
+
+```
+gh api repos/<owner>/<repo>/issues/<N>/comments --paginate --jq '.[] | select(.body | test("^(@dependabot (rebase|recreate)|Dependabot stall:)")) | "\(.id) \(.created_at) \(.body | split("\n")[0])"' | tail -1
+gh pr view <N> -R <owner>/<repo> --json commits --jq '.commits[-1].committedDate'
+```
+
+Run this test before `script/dependency_verdict read`, and before any new command:
+
+- The newest is a `Dependabot stall:` note, and the head is older than it: the stall is already
+  reported and the row stays `parked: architect <that note's URL>`. Change nothing.
+- The newest is a command, the head's `committedDate` is older than its `created_at`, and it is
+  under 60 minutes old: the pull request waits for Dependabot. The row reads `parked: sweep`; post
+  nothing and launch no review.
+- The same, at least 60 minutes old: it is a stall. A stalled `@dependabot rebase` gets one comment
+  `@dependabot recreate`, and the row stays `parked: sweep`. For a stalled `@dependabot recreate`,
+  comment `Dependabot stall: recreate at <created_at> got no new head`, report the pull request to
+  the maintainer, and park it, `parked: architect <that comment's URL>`; post no third command.
+- Otherwise (no such comment, or a head newer than it) nothing is pending: go on to the table
+  above, or post the command the routing table gives.
+
 ## The ownership table
 
 One open issue in nifeos/agent_workflow, labeled `ownership-table`, holds one row per open pull
@@ -197,11 +249,15 @@ request in both organizations, so that nothing depends on a session's memory:
 |---|---|---|---|
 
 The owner column copies the pull request's owner line (above, "The owner line"), `none` included.
-The mover is exactly one of: `lane <agent id>`; `queue` (armed, with a watcher on it);
-`junior <session>` (a junior waiter running on it); `watcher on <owner>/<repo>#<M>` (a blocker
-that has its own mover); `parked: architect <link>` (a decision already brought);
-`parked: bench <issue>` (a `needs-bench` item); `none (unclaimed)` (no owner line, or one that
-names `none`).
+The mover is exactly one of: `lane <agent id>`; `queue` (armed: the merge queue or auto-merge moves
+it, whether or not a watcher runs); `junior <session>` (a junior waiter running on it);
+`watcher on <owner>/<repo>#<M> by <owner string>` (a watcher on `<M>`, the row's own pull request
+or a blocker, whose exit reaches the agent the owner string names; "The watcher" says when it
+holds); `parked: sweep` (nothing runs on it: the next sweep reads it and routes it);
+`parked: architect <link>` (a decision already brought); `parked: bench <issue>` (a `needs-bench`
+item); `none (unclaimed)` (no owner line, or one that names `none`). A `parked: sweep` row keeps its
+owner line; only a pull request parked for the architect or the bench has its owner released
+("The owner line").
 
 `script/ownership_table` in nifeos/agent_workflow generates the table from GitHub: one row per open
 pull request in both organizations, sorted by repository and number, with the owner line's time in
@@ -210,9 +266,9 @@ the owner string after its last `/`), and one no lane claims `none (unclaimed)`,
 leaves the table for want of an owner. A repository it could not read is printed as
 `unreachable <owner>/<repo> (<reason>)` and the run exits 1; `--write` then refuses rather than
 emptying that repository's rows. It writes the open issue labeled `ownership-table`, or the issue it
-numbers. The two movers GitHub does not record, `watcher on ...` and `parked: ...`, are the
-shepherd's: add them to the issue body after a run, and add them again while the blocker or the
-parking holds, since the next run replaces them with what it can prove.
+numbers. The movers GitHub does not record, `watcher on ... by ...` and `parked: ...`, are the
+shepherd's: add them to the issue body after a run, and add them again while the watcher, the
+blocker or the parking holds, since the next run replaces them with what it can prove.
 
 ## The records a merge leaves
 
@@ -266,15 +322,19 @@ owner line, running checks and the merge queue, over a far shorter idle time.
 3. Add a row for each pull request step 1 found that the table lacks.
 4. For each row, check that its mover still holds: the lane is alive, the queue entry exists with
    checks running or green, the blocker has its own mover, the parked item still waits on what it
-   names. Check too that its owner is live (`script/owner_state show <owner>`); release an owner
-   only on a `new-lane` route (step 2). For an owner `opencode@<host>/<session>` on this host, run
+   names. A `watcher on` row holds only by the two tests under "The watcher"; one that fails them,
+   or that names no owner string after `by`, names a watcher nobody runs: read the pull request and
+   give it a mover by the routing table, as step 9 does. A `parked: sweep` row never holds by
+   itself: read the pull request and route it the same way. Check too that its owner is live
+   (`script/owner_state show <owner>`); release an owner only on a `new-lane` route (step 2). For
+   an owner `opencode@<host>/<session>` on this host, run
    `script/opencode_junior wait <session> --timeout 0`: `running` keeps the owner live, and an
    ended junior routes by the routing table. An owner on another host is that host's to check.
 5. For each draft, read its hold paragraph and check every item it waits on.
 6. List the open pull requests Dependabot opened (`gh search prs --owner nifeos --owner partsfoundry
-   --state open --author app/dependabot`). Route each that is not armed by "Dependency reviews".
-   Check each that is armed as follows; when a `gh` call or the script fails (exit 1 or 2), report
-   the error line to the maintainer and change nothing.
+   --state open --author app/dependabot`). Route each that is not armed by "Dependency reviews",
+   the command test there first. Check each that is armed as follows; when a `gh` call or the
+   script fails (exit 1 or 2), report the error line to the maintainer and change nothing.
    - Labelled `dependency-review`, or in a repository that does not call the arm workflow (the
      test under "Dependency reviews"): run `script/dependency_verdict read`. Unless it prints
      `nothing-flagged`, disarm it (`gh pr merge <N> -R <owner>/<repo> --disable-auto`) and route
