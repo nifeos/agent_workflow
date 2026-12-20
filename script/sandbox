@@ -88,10 +88,9 @@ error and can reopen what they name through `/proc/self/fd`, so a launcher gives
 remove one: the defaults and the files under the passwd home always apply. A `~` in an App's
 `key_file` means the passwd home here, whatever `HOME` is. A private list that exists but
 cannot be read or parsed is a refusal, not an empty list. The boundary guards the host from the
-command. The process that starts `script/sandbox` is trusted to run it with the system
-`script/sandbox` runs as `/usr/bin/python3 -I`, so `PYTHONPATH`, `PYTHONHOME`'s modules and the
-user site directory do not reach it; the process that starts it is trusted not to run it under
-another interpreter; no environment variable it sets moves the anchor, the session root or
+command. `script/sandbox` runs as `/usr/bin/python3 -I`, so `PYTHONPATH`, `PYTHONHOME`'s modules
+and the user site directory do not reach it; the process that starts it is trusted not to run it
+under another interpreter; no environment variable it sets moves the anchor, the session root or
 bubblewrap, and one can only add private paths. bubblewrap must be at `/usr/bin/bwrap`.
 
 Name: provisional, minted 2026-12-20 (UTC) by lane/158-host-sandbox (#242).
