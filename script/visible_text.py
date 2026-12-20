@@ -433,10 +433,10 @@ class _Parser(html.parser.HTMLParser):
             self.buffers.append('')
 
     def _text(self, data):
-        for part in re.split(r'(\s+)', data):
+        for part in re.split(r'([ \t\n\r\f]+)', data):
             if not part:
                 continue
-            if part.isspace():
+            if part[0] in ' \t\n\r\f':
                 buffer = self.buffers[-1]
                 if buffer and not buffer.endswith(('\n', ' ')):
                     self.buffers[-1] = buffer + ' '
@@ -517,6 +517,7 @@ HTML_CASES = [
     ('math and diagram', '<p>a<math-renderer class="js-inline-math">$MATHCANARY$</math-renderer>b</p><section class="js-render-needs-enrichment" data-type="mermaid"><p>DIAGRAMCANARY</p></section>', ['a[math]b', '[diagram: mermaid]'], ['CANARY'], {'rendered-client-side': 2}),
     ('pre lang not printed', '<pre lang="CANARY" data-meta="CANARY2"><code>hello</code></pre>', ['```\nhello\n```'], ['CANARY', 'CANARY2'], {}),
     ('highlight language invalid', '<div class="highlight-source-bad_name"><pre><code>x</code></pre></div>', ['```\nx\n```'], ['bad_name'], {}),
+    ('line separator counted', '<p>a\u2028b</p>', ['a\nb'], [], {'line-separator': 1}),
 ]
 
 DOCUMENTS = [
@@ -707,7 +708,7 @@ def main(argv):
         return 0
     if argv == ["item"]:
         try:
-            document = json.load(sys.stdin)
+            document = json.loads(sys.stdin.buffer.read().decode("utf-8"))
         except ValueError as err:
             print(f"visible_text: {err}", file=sys.stderr)
             return 1
@@ -733,6 +734,9 @@ def main(argv):
             html = _render(text)
         except OSError as err:
             print(f"visible_text: {argv[1]}: {err.strerror}", file=sys.stderr)
+            return 1
+        except UnicodeDecodeError as err:
+            print(f"visible_text: {argv[1]}: {err}", file=sys.stderr)
             return 1
         except _Failure as err:
             print(f"visible_text: {err}", file=sys.stderr)
