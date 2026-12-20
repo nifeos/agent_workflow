@@ -4,8 +4,9 @@ description: >-
   How a pull request in the nifeos and partsfoundry organizations reaches merge: how each
   repository arms one, what counts as armed, the watcher that waits on one (script/pr_wait), the
   routing table from a watcher's event to the action that clears it, the ownership table, the
-  hourly board sweep, and the owner seats each sweep check starts. Load before arming,
-  re-running, routing a stall or sweeping the board.
+  hourly board sweep, the owner seats each sweep check starts, and the repo-owner rollout's order,
+  entry criteria and gate between seats. Load before arming, re-running, routing a stall,
+  seating an owner or sweeping the board.
 ---
 
 # The queue
@@ -626,3 +627,71 @@ When the launcher queues the start instead of running it (`orchestrator: queued 
 launcher starts it when a slot frees, and test 2 keeps the next cycle from seating that repository
 twice. The orchestrator does not run `script/opencode_junior drain`, which starts every queued
 start, not only its own. Otherwise the cycle ends when it has checked every repository it read.
+
+## Rollout
+
+The repo-owner role spreads one repository at a time: one seat for one repository, one session per
+seat, and the next repository is named only after the previous seat's first report shows the gate
+below. Once a repository has a ledger, the cycle in "Seating owners" seats its owners.
+
+### The order
+
+The order is highest risk first, measured at the start of each rollout sweep rather than guessed:
+
+1. repositories others depend on: a crate whose version or pin other repositories read, then a
+   template or manifest repository;
+2. repositories with recorded drift: a settings reading with differences, a stale pin, or a tag
+   that no workflow makes;
+3. the rest.
+
+The list is re-measured when a rollout sweep starts, and each sweep's report names the repositories
+it covered and the next one it hands forward. The configured decision-maker may change the measured
+order.
+
+### Entry criteria
+
+Before a seat is named, the orchestrator checks that:
+
+- the repository has a ledger issue, or the seat's first act is to open one
+  (`agents/repo-owner.md`, "The roadmap");
+- the repository's settings reading, from `script/check-settings <owner/name>` in
+  partsfoundry/crate-workflows, is recorded. It need not match yet: a difference the repository's
+  pin cannot accept is recorded with the dependency that clears it, and the orchestrator applies
+  the settings after the repository's pin can accept them;
+- at least one open item the seat can order carries a fix or a concrete patch, or the repository
+  has no open issue or pull request worth ordering and the seat takes the light gate below;
+- the lease for the repository is free or stale
+  (`agents/repo-owner/scripts/lease.py status <owner>/<repo>`).
+
+### The gate between seats
+
+A seat's first report must show, in one turn, the full gate: the ledger is current with its own
+owner line; every open issue is ordered, held with a reason, or requested from whoever owns the
+fix; no code is written; no merge is made by hand; and every refusal is recorded beside the thing
+refused. The next repository is named only then. A report that stops on something the brief should
+have known is a finding against the brief, not against the seat.
+
+A repository with no open issue or pull request worth ordering takes the light gate instead. Its
+seat's report shows, in one turn: the lease taken and released; the ledger issue created or
+adopted with its own owner line; the settings reading recorded verbatim, and which differences it
+adopted, declined with a reason, or left for the decision-maker; the pin and dependency reading
+(the crate-workflows pin or its absence, the packages that depend on this repository, and the
+packages it depends on); the record rows that apply to it (first-publish status, outside-review
+status, and release tags); and what it refused beside the thing refused. It does not order a queue
+it does not have, launch lanes, write code, or merge. The full gate applies as soon as the
+repository has at least one issue or pull request worth ordering.
+
+A seat's first report is the ruling point: it either clears the gate, and the next repository in the
+measured order is named, or it names what the seat could not do, and that goes to the configured
+decision-maker.
+
+### The orchestrator's opening brief
+
+The orchestrator runs the settings reading before the seat and the apply after the repository's
+pin can accept it, and holds the host policy unchanged. It writes the opening brief naming the
+ledger, the repository's own `AGENTS.md` (or that it has none), the claim command, the exact open
+issues with their numbers, and the one thing that waits on the architect. Where the brief names a
+commit, a pin or a file's contents, it cites the ref it read at, written as `origin/main@<sha>` or
+the pull request head, and it puts that ref in the sentence. When a seat's report contradicts a
+fact in the brief, the seat is right until the fact is re-measured at a ref, and the
+re-measurement is what the correction quotes.
