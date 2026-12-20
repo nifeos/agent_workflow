@@ -54,7 +54,9 @@ areas, each under the judging user's passwd home and never `HOME`, through `real
 area is the table's `scratch`, `~/.cache/agent_workflow/pr-review`: clones, checkouts and builds
 happen there, and no redirection or shell write reaches it. The notes area is the table's
 `notes`, `~/.cache/agent_workflow/pr-review-notes`: redirections and shell writes go there, and
-no program, script, build, `git` or `gh` command runs there. A command's `$(...)` is judged
+no program, script, build, `git` or `gh` command runs there. No write, in either area, may name
+a `.git` or `.cargo` directory or a file that git, cargo, make or a shell hook reads as
+configuration or code. A command's `$(...)` is judged
 against the row, except the one exact command a row's `assignments` names for each variable.
 
 EXIT CODES. 0 for ok or allowed; 1 for refused, invalid or a failed case; 2 for bad usage.
@@ -574,19 +576,32 @@ def notes_anchor(table, home):
     return os.path.realpath(os.path.join(home, table["notes"][2:]))
 
 
-def in_scratch(path, anchor):
-    """Whether `path`, symlinks followed, is inside the scratch anchor."""
-    if path is None:
-        return False
-    return os.path.realpath(path).startswith(anchor + "/")
-
-
 def in_area(path, area):
     """Whether `path`, symlinks followed, is the area `area` or inside it."""
     if path is None:
         return False
     resolved = os.path.realpath(path)
     return resolved == area or resolved.startswith(area + "/")
+
+
+TOOL_INPUT_NAMES = (".gitconfig", ".gitattributes", ".gitmodules", "cargo.toml", "Cargo.toml",
+                    "build.rs", "Makefile", "makefile", "GNUmakefile", ".envrc")
+
+
+def is_tool_input(path):
+    """Whether a write to `path` could create a file that git, cargo, make or a shell hook reads
+    as configuration or code."""
+    if path is None:
+        return True
+    resolved = os.path.realpath(path)
+    parts = resolved.split("/")
+    for index, part in enumerate(parts):
+        if part in (".git", ".cargo"):
+            return True
+        if part.startswith(".git") and "config" in parts[index + 1:]:
+            return True
+    name = os.path.basename(resolved)
+    return name in TOOL_INPUT_NAMES or name.startswith("rust-toolchain")
 
 
 def resolve(word, cwd):
@@ -808,15 +823,23 @@ def scratch_rm(program, args, cwd, anchor, notes, nested):
             paths.append(argument)
     if not paths:
         return False
-    return all(in_scratch(resolve(path, cwd), anchor) or in_scratch(resolve(path, cwd), notes)
-               for path in paths)
+    for path in paths:
+        resolved = resolve(path, cwd)
+        if resolved is None:
+            return False
+        real = os.path.realpath(resolved)
+        if real == anchor or real == notes:
+            return False
+        if not (in_area(real, anchor) or in_area(real, notes)):
+            return False
+    return True
 
 
 def scratch_program(program, args, cwd, anchor, notes, nested):
     """`:scratch-program`: a program named by a path that resolves into the scratch."""
     if "/" not in program:
         return False
-    return in_scratch(resolve(program, cwd), anchor)
+    return in_area(resolve(program, cwd), anchor)
 
 
 def repo_ok(cwd, anchor):
@@ -844,7 +867,7 @@ def scratch_git(program, args, cwd, anchor, notes, nested):
                   "--"),
         "apply": ("--check", "--stat", "--3way", "-p1", "--"),
     }
-    if program != "git" or not args or args[0] not in lists or not in_scratch(cwd, anchor):
+    if program != "git" or not args or args[0] not in lists or not in_area(cwd, anchor):
         return False
     if not repo_ok(cwd, anchor):
         return False
@@ -908,8 +931,8 @@ def tar_read(program, args, cwd, anchor, notes, nested):
             return False
         index += 1
     if directory is None:
-        return in_scratch(cwd, anchor)
-    return in_scratch(resolve(directory, cwd), anchor)
+        return in_area(cwd, anchor)
+    return in_area(resolve(directory, cwd), anchor)
 
 
 def scratch_write(program, args, cwd, anchor, notes, nested):
@@ -930,7 +953,7 @@ def scratch_write(program, args, cwd, anchor, notes, nested):
             paths.append(argument)
     if not paths:
         return False
-    return all(in_scratch(resolve(path, cwd), notes) for path in paths)
+    return all(in_area(resolve(path, cwd), notes) for path in paths)
 
 
 def scratch_clone(program, args, cwd, anchor, notes, nested):
@@ -973,8 +996,8 @@ def scratch_clone(program, args, cwd, anchor, notes, nested):
     else:
         return False
     if len(positionals) > 1:
-        return in_scratch(resolve(positionals[1], cwd), anchor)
-    return in_scratch(cwd, anchor)
+        return in_area(resolve(positionals[1], cwd), anchor)
+    return in_area(cwd, anchor)
 
 
 PREDICATE_FUNCTIONS = {
@@ -996,7 +1019,7 @@ def rule_matches(rule, program, args, cwd, anchor, notes, nested):
         return gh_api_post(program, args, rule["arguments"][0], cwd, anchor, notes, nested)
     if predicate is not None:
         return PREDICATE_FUNCTIONS[predicate](program, args, cwd, anchor, notes, nested)
-    if rule["verb"] == "allow-in-scratch" and not in_scratch(cwd, anchor):
+    if rule["verb"] == "allow-in-scratch" and not in_area(cwd, anchor):
         return False
     if not program_matches(rule["program"], program):
         return False
@@ -1030,6 +1053,39 @@ def rule_matches(rule, program, args, cwd, anchor, notes, nested):
     return True
 
 
+WRITE_PROGRAMS = ("cp", "mv", "tee", "touch", "mkdir")
+
+
+def write_detail(program, args, cwd):
+    """The refusal for a write target a tool reads as configuration or code, or None."""
+    if program in WRITE_PROGRAMS:
+        for word in args:
+            if word.startswith("-"):
+                continue
+            if is_tool_input(resolve(word, cwd)):
+                return (f"the write target `{word}` names a file a tool reads as configuration "
+                        "or code")
+        return None
+    if program != "tar":
+        return None
+    directory = None
+    word = cwd
+    index = 1
+    while index < len(args):
+        argument = args[index]
+        if argument == "-C" and index + 1 < len(args):
+            directory = word = args[index + 1]
+            index += 2
+            continue
+        if argument.startswith("--directory="):
+            directory = word = argument.split("=", 1)[1]
+        index += 1
+    target = resolve(directory, cwd) if directory is not None else cwd
+    if is_tool_input(target):
+        return (f"the write target `{word}` names a file a tool reads as configuration or code")
+    return None
+
+
 def judge_words(words, nested, entry, cwd, anchor, notes):
     """None when one command is allowed by the row, or the detail clause of a refusal."""
     if not words:
@@ -1045,6 +1101,9 @@ def judge_words(words, nested, entry, cwd, anchor, notes):
     program, args = normalized
     if program in ("git", "gh") and in_area(cwd, notes):
         return "git and gh do not run in the notes area"
+    detail = write_detail(program, args, cwd)
+    if detail is not None:
+        return detail
     shown = " ".join([program] + args)
     if len(shown) > 120:
         shown = shown[:120] + "\u2026"
@@ -1108,7 +1167,11 @@ def judge_targets(targets, entry, cwd, notes):
     for _operator, target in targets:
         if target == "/dev/null":
             continue
-        if entry["uses_scratch"] and in_scratch(resolve(target, cwd), notes):
+        resolved = resolve(target, cwd)
+        if is_tool_input(resolved):
+            return (f"the write target `{target}` names a file a tool reads as configuration or "
+                    "code")
+        if entry["uses_scratch"] and in_area(resolved, notes):
             continue
         return f"the redirection to `{target}` is outside the scratch"
     return None
@@ -1425,6 +1488,8 @@ def test_matcher_cases(root):
         ("a redirection in the notes area", f"echo x > {N}/review.md", None),
         ("a cp in the notes area", f"cd {N} && cp a b", None),
         ("a cp at the notes root", f"cd {NOTES_ROOT} && cp a b", None),
+        ("a plain config write", f"echo x > {N}/config", None),
+        ("a redirection at the notes root", f"echo x > {NOTES_ROOT}/review.md", None),
         ("a git status in the run area", f"cd {S}/r && git status", None),
         ("a clone with a branch", f"git clone -b main https://github.com/o/r {S}/r", None),
         ("a clone with a depth", f"git clone --depth 1 https://github.com/o/r {S}/r", None),
@@ -1572,6 +1637,27 @@ def test_matcher_cases(root):
         ("a gh command in the notes area", f"cd {N} && gh pr view 1", None),
         ("a git status at the notes root", f"cd {NOTES_ROOT} && git status", None),
         ("a gh command at the notes root", f"cd {NOTES_ROOT} && gh pr view 1", None),
+        ("a git-config HEAD write", f"echo x > {N}/.git/HEAD", None),
+        ("a .git basename write", f"echo x > {N}/x/.git", None),
+        ("a gitconfig write", f"echo x > {N}/.gitconfig", None),
+        ("a gitattributes write", f"echo x > {N}/.gitattributes", None),
+        ("a gitmodules write", f"echo x > {N}/.gitmodules", None),
+        ("a gitx config write", f"echo x > {N}/.gitx/config", None),
+        ("a cargo config write", f"echo x > {N}/.cargo/config.toml", None),
+        ("a lower cargo toml write", f"echo x > {N}/cargo.toml", None),
+        ("a Cargo toml write", f"echo x > {N}/Cargo.toml", None),
+        ("a build.rs write", f"echo x > {N}/build.rs", None),
+        ("a Makefile write", f"echo x > {N}/Makefile", None),
+        ("a makefile write", f"echo x > {N}/makefile", None),
+        ("a GNUmakefile write", f"echo x > {N}/GNUmakefile", None),
+        ("an envrc write", f"echo x > {N}/.envrc", None),
+        ("a rust-toolchain write", f"echo x > {N}/rust-toolchain", None),
+        ("a rust-toolchain.toml write", f"echo x > {N}/rust-toolchain.toml", None),
+        ("a cp to a Makefile", f"cd {N} && cp a Makefile", None),
+        ("an mv to build.rs", f"cd {N} && mv a build.rs", None),
+        ("a tee to envrc", f"cd {N} && tee .envrc", None),
+        ("a tar extract into a .git", f"cd {S} && tar -xzf {N}/a.tgz -C {S}/r/.git", None),
+        ("an rm of the notes anchor", f"rm -rf {NOTES_ROOT}", None),
         ("a cp into the run area", f"cd {S} && cp a b", None),
         ("a hash in an endpoint", "gh api 'repos/o/r/issues/1#/comments' -f body=x", None),
         ("a token before cat",
