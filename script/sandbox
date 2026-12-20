@@ -526,12 +526,12 @@ def containers_conf(files):
         "remote = false\n"
         f'tmp_dir = "{files["engine_tmp"]}"\n'
         "hooks_dir = []\n"
-        'conmon_path = ["/usr/bin/conmon"]\n'
+        f'conmon_path = ["{CONMON}"]\n'
         f'helper_binaries_dir = ["{PODMAN_HELPERS}"]\n'
         'events_logger = "none"\n'
         "\n"
         "[engine.runtimes]\n"
-        'crun = ["/usr/bin/crun"]\n'
+        f'crun = ["{CRUN}"]\n'
     )
 
 
