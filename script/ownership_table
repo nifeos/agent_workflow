@@ -1135,6 +1135,110 @@ def selftest():
                    'edit_issue', 'choose_issue')
         check(11, 'the retired issue interface is gone',
               [name for name in retired if name in globals()], [])
+
+        # 12. The owner-line parse the renderer has always used.
+        check(12, 'an owner line', parse_owner(
+            '**Lane:** `x` \u00b7 **Owner:** `claude-code@anvil/a1` '
+            'since 2026-12-14T05:50Z\n'),
+            ('claude-code@anvil/a1', '2026-12-14T05:50Z'))
+        check(12, 'owner none keeps its time', parse_owner(
+            '**Lane:** `x` \u00b7 **Owner:** `none` since 2026-12-14T01:00Z\n'),
+            ('none', '2026-12-14T01:00Z'))
+        check(12, 'no owner line', parse_owner(
+            'Closes #1\n\n**Owner:** `x` since 2026-12-14T01:00Z\n'), (None, None))
+        check(12, 'a line without since', parse_owner('**Owner:** `opencode@anvil/ses_1`\n'),
+              ('opencode@anvil/ses_1', None))
+        check(12, 'an empty owner', parse_owner('**Owner:** `` since 2026-12-14T01:00Z\n'),
+              (None, '2026-12-14T01:00Z'))
+
+        # 13. The GitHub-derived mover, with no annotation.
+        check(13, 'a merge-queue entry moves it', mover(pr(1, queue=True), 'none'), 'queue')
+        check(13, 'auto-merge moves it', mover(pr(1, auto=True), 'claude-code@anvil/a1'), 'queue')
+        check(13, 'a lane is the owner string after its last slash',
+              mover(pr(1), 'claude-code@anvil/01a2722a-ef83'), 'lane 01a2722a-ef83')
+        check(13, 'owner none is unclaimed', mover(pr(1), 'none'), 'none (unclaimed)')
+        check(13, 'a missing owner is unclaimed', mover(pr(1), None), 'none (unclaimed)')
+        check(13, 'an owner string with no slash is unclaimed',
+              mover(pr(1), 'hermes@anvil'), 'none (unclaimed)')
+        check(13, 'auto-merge wins over an unclaimed owner',
+              mover(pr(1, auto=True), 'none'), 'queue')
+
+        # 14. render and summarize.
+        base_a = pr(12, owner='claude-code@anvil/a2')
+        base_b = pr(3, draft=True, owner='none', since='2026-12-14T01:00Z')
+        base_c = pr(9, owner=None)
+        base_rows = [row('nifeos/b', base_b), row('nifeos/a', base_a), row('nifeos/a', base_c)]
+        check(14, 'rows sort by repository and number, drafts marked, no owner named',
+              render(base_rows),
+              '| pull request | owner | mover | since (UTC) |\n'
+              '|---|---|---|---|\n'
+              '| nifeos/a#9 | (no owner line) | none (unclaimed) | - |\n'
+              '| nifeos/a#12 | claude-code@anvil/a2 | lane a2 | 2026-12-14T05:50Z |\n'
+              '| nifeos/b#3 (draft) | none | none (unclaimed) | 2026-12-14T01:00Z |')
+        check(14, 'the summary counts those three rows in the new format',
+              summarize(base_rows, 2),
+              'open 3, lane 1, queue 0, watcher 0, parked 0, unclaimed 2, unread 2')
+
+        # 15. gather honesty.
+        def fake_fetch(wanted):
+            return ({'nifeos/a': [], 'nifeos/b': [pr(1), pr(2, owner='none')],
+                     'nifeos/d': [pr(3)]},
+                    {'nifeos/d': 'more than 100 open pull requests; the rest are not read'})
+        honest_rows, honest_problems = gather(
+            ['nifeos/a', 'nifeos/b', 'nifeos/c', 'nifeos/d'], fake_fetch)
+        check(15, 'a repository missing from the answer is unreachable, never zero rows; an '
+                  'unclaimed row is kept',
+              (len(honest_rows), [r[4] for r in honest_rows], honest_problems),
+              (3, ['lane a1', 'none (unclaimed)', 'lane a1'],
+               ['unreachable nifeos/c (no answer)',
+                'incomplete nifeos/d (more than 100 open pull requests; '
+                'the rest are not read)']))
+        check(15, 'an excepting fetcher is a hole', gather(
+            ['nifeos/a'], lambda wanted: (_ for _ in ()).throw(RuntimeError('boom')))[1],
+            ['unreachable nifeos/a (boom)'])
+
+        # 16. The render cases kept from before host-local state.
+        drop_state()
+        list_org_repos = lambda org: (['nifeos/a'] if org == 'nifeos'
+                                      else ['partsfoundry/z'])
+        fetch_chunk = complete_fetch
+        code, out, err = run_main(['ownership_table'])
+        lines = out.splitlines()
+        check(16, 'a complete read prints the table and exits 0',
+              (code, lines[0] if lines else None, lines[-1] if lines else None),
+              (0, HEADER,
+               'ownership_table: open 2, lane 1, queue 1, watcher 0, parked 0, unclaimed 0, '
+               'unread 0'))
+
+        def broken_org(org):
+            if org == 'partsfoundry':
+                raise LookupError('403')
+            return ['nifeos/a']
+        list_org_repos = broken_org
+        code, out, err = run_main(['ownership_table'])
+        check(16, 'an organization that cannot be listed is named, not empty',
+              (code, 'unreachable org partsfoundry (403)' in out), (1, True))
+
+        list_org_repos = lambda org: (['nifeos/a', 'nifeos/b'] if org == 'nifeos'
+                                      else ['partsfoundry/z'])
+
+        def partial_fetch(wanted):
+            return {'nifeos/a': [pr(1)], 'partsfoundry/z': []}, {}
+        fetch_chunk = partial_fetch
+        code, out, err = run_main(['ownership_table'])
+        check(16, 'an unread repository prints a line and exits 1',
+              (code, 'unreachable nifeos/b (no answer)' in out,
+               'ownership_table: open 1, lane 1, queue 0, watcher 0, parked 0, unclaimed 0, '
+               'unread 1' in out),
+              (1, True, True))
+
+        fetch_chunk = lambda wanted: ({}, {})
+        code, out, err = run_main(['ownership_table'])
+        check(16, 'nothing readable prints no table and exits 2',
+              (code, '| pull request |' in out, 'unreachable nifeos/a (no answer)' in out,
+               'no pull request could be read' in err), (2, False, True, True))
+        drop_state()
+
         check(11, 'no case made a GitHub call', net, [])
     finally:
         gh, utc_now, list_org_repos, fetch_chunk, os.replace = saved
