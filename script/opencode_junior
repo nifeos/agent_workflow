@@ -4,13 +4,13 @@
     script/opencode_junior mint --parent <uuid|none>
     script/opencode_junior start <worktree> <brief-file> (--parent <uuid|none> | --session ID)
                                  [--agent ROLE] [--model PROVIDER/MODEL] [--title TITLE]
-                                 [--timeout SECONDS]
+                                 [--timeout SECONDS] [--line]
                                  [--detach (--pull-request OWNER/REPO#N | --repository OWNER/REPO |
                                            --issue OWNER/REPO#N)]
                                  [--rank N]
     script/opencode_junior continue <worktree> <session> <message-file> [--model PROVIDER/MODEL]
-                                 [--timeout SECONDS] [--detach]
-    script/opencode_junior wait <session> [--timeout SECONDS]
+                                 [--timeout SECONDS] [--line] [--detach]
+    script/opencode_junior wait <session> [--timeout SECONDS] [--line]
     script/opencode_junior agent
     script/opencode_junior check
     script/opencode_junior drain
@@ -178,7 +178,11 @@ order names (`next_index` in `script/orchestrator.py`) in the same way and print
 `orchestrator: queue empty` or `orchestrator: queued <position> (<reason>)` when there is nothing to
 start. Under `earliest-deadline-first` a request's deadline is the time it was queued plus its rank
 times the policy's `minutes_per_rank` (default 60). `status` prints the slots used, every row with
-its session's start directory as `dir=<path>`, the queue, the policy source and the budget, reading
+its session's start directory as `dir=<path>` (the last field), its role as `agent=<role>`
+(`unknown` when neither its state file nor the ledger names one of `ROLES`), what it works on as
+`target=<target>` (`pull_request`, else `issue`, else `repository`, else `-`), and whether its
+process lives as `alive=<yes|no>`, by the check the next admission's `reclaim_stale` applies, the
+queue, the policy source and the budget, reading
 the state under the lock without reclaiming or writing it. An admitted row records that directory
 in `dir`; a row without one reads its session's state file, else opencode's export, else
 `unknown`. `continue` takes no slot. The disk floor runs the policy's `prune_command` once before
@@ -257,6 +261,22 @@ the worktree, the branch, the junior's session, owner, model, run and exit, the 
 the senior it wakes does. At the timeout it prints `junior <session> running <owner>/<repo>#<N>`,
 or `repo-owner <session> running <owner>/<repo>` for a seat, `lane <session> running
 <owner>/<repo>#<N>` for a seat lane, and exits 2. `wait` changes nothing.
+
+`--line` on `start`, `continue` (both foreground) and `wait` prints one result line instead of the
+whole return brief or summary: `role session word target exit=<code> · <text>`. The role is the
+state file's `agent` when it names a role of `ROLES`, else `junior-engineer`; the session is the
+session; word is `running` while it runs, `succeeded` or `failed` by the exit for a state naming an
+`issue` or a `repository`, the junior's `outcome` for a junior, and `ended` or `failed` for any
+other role; the target is `pull_request`, else `issue`, else `repository`, else `-`; the exit is
+`none` when the state has none; and the text is the last message's first `Result: ` line, else its
+first line that is neither blank nor an `Outcome:` line, else the summary header's first `error `
+line, else the header's `log ` line, else `(no message)`, with every run of whitespace
+collapsed. The whole line is cut to 200 characters, `...` replacing what does not fit. After it come
+the last message's lines that begin `WAITING `, `STOP ` or `MAINTAINER ` (after leading whitespace),
+each cut the same way, in message order. `--line` is refused with `--detach`, and a start that
+`drain` starts later keeps it. Without `--line` the output is unchanged, byte for byte. A session
+that waits on many runs (the orchestrator, nifeos/agent_workflow#315) runs `wait` and a foreground
+`start` with `--line`, so the whole brief stays out of its context.
 
 `agent` writes `opencode/agents/<role>.md` for every role in `ROLES`: the source's
 `description`, opencode's frontmatter (mode, model, an ordered permissions list whose first rule
@@ -346,7 +366,12 @@ inside a seat lane, a nested `start` with a forged `ps` first on `PATH` and one
 with a `sitecustomize` on `PYTHONPATH` and one through a tree of symbolic links to the checkout,
 each refused, a continue from the wrong directory refused naming the row's directory, a continue
 with no row saying so, a
-`status` row carrying `dir=`, and the others), the orchestrator (the example policy and the defaults
+`status` row carrying `dir=`, and the others), the one-line result (`--line`: a junior's, a seat's,
+another role's, an empty one, the `Outcome:` line skipped, the cut, collapsed whitespace, a URL
+kept whole, and a failed run's error and log line), `wait --line` on an ended state and without it,
+a foreground `start --line` and a
+drained `--line` request, `parse`'s `--line` forms, and the `agent=`, `target=` and `alive=` row
+fields, the orchestrator (the example policy and the defaults
 line, an unknown key and value, a full slot table and an owner overrun and the queued `start` line,
 the disk floor with a prune and one that does not free enough, the reserve and the credit shapes
 with no network, an admit that may not queue, a reclaimed stale row, `status`, `status --line` (the
@@ -436,7 +461,9 @@ stand-in or the ledger.
 scripts it calls in-process (`triage.py`, `deps.py`, `trust.py`) run `gh` without a timeout, so a
 stalled read there holds the line until `gh` gives up. The slots count is the runs the launcher
 admitted; a lane a seated owner launches with opencode's `subagent` action is not among them
-(nifeos/agent_workflow#306).
+(nifeos/agent_workflow#306). The `tool_output` and `compaction` settings in `opencode/opencode.json`
+are global to every role run with this configuration directory, and when opencode's own model table
+gives a window not larger than the buffer, opencode falls back to its default threshold.
 """
 
 import concurrent.futures
@@ -546,6 +573,8 @@ SESSION_FORM = r'ses_[0-9a-f]{26}'
 ANY_SESSION_FORM = r'ses_[0-9A-Za-z]{26}'
 PULL_REQUEST_FORM = r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([1-9][0-9]*)'
 REPOSITORY_FORM = r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)'
+RESULT_LIMIT = 200
+PASSED_PREFIXES = ('WAITING ', 'STOP ', 'MAINTAINER ')
 SEAT_ROLE = 'repo-owner'
 SEAT_OWNER = 'repo-owner:{repository}'
 LANE_ROLES = ('senior-engineer', 'lane')
@@ -1772,6 +1801,7 @@ def run_start(args, admitted=None):
                        'session': session, 'detach': args.detach,
                        'pull_request': args.pull_request, 'parent': args.parent,
                        'agent': args.agent, 'repository': repository, 'rank': rank,
+                       'line': bool(getattr(args, 'line', False)),
                        'issue': issue}
             if issue is not None:
                 lane = issue
@@ -1807,7 +1837,13 @@ def run_start(args, admitted=None):
                                                    args.timeout, role)
             finally:
                 os.close(fd)
-            sys.stdout.write(text)
+            if getattr(args, 'line', False):
+                sys.stdout.write(line_report({
+                    'session': session, 'status': 'ended', 'exit': code, 'summary': text,
+                    'agent': role, 'pull_request': args.pull_request,
+                    'repository': repository}))
+            else:
+                sys.stdout.write(text)
             return exit_code
         finally:
             try:
@@ -1853,6 +1889,7 @@ def queued_start(entry):
     args.issue = stored.get('issue')
     args.seat_session = None
     args.rank = stored.get('rank')
+    args.line = bool(stored.get('line'))
     args.session = stored.get('session') if args.parent is None else None
     return args
 
@@ -1984,6 +2021,7 @@ def status_line(used, limit, launchable, queued):
 
 def run_status(args, count=None):
     orchestrator = load_orchestrator()
+    ids = load_agent_id()
     try:
         policy = orchestrator.load_policy()
         state = orchestrator.snapshot(orchestrator.default_state_path())
@@ -2004,10 +2042,38 @@ def run_status(args, count=None):
         remaining, measured = orchestrator.credit_state()
     except orchestrator.Error as err:
         raise Failure(str(err))
+
+    ledger_records = []
+
+    def row_agent(row):
+        record = read_state(session_path(row['session'], '.json'))
+        agent = record.get('agent') if isinstance(record, dict) else None
+        if agent in ROLES:
+            return agent
+        if not ledger_records:
+            try:
+                records = ids.agents(ids.read_rows(ids.default_ledger()))
+            except OSError:
+                records = {}
+            ledger_records.append(records)
+        entry = ids.by_handle(ledger_records[0], row['session'])
+        agent = entry.get('agent_type') if entry else None
+        return agent if agent in ROLES else 'unknown'
+
+    def row_target(row):
+        record = read_state(session_path(row['session'], '.json'))
+        record = record if isinstance(record, dict) else {}
+        return (record.get('pull_request') or record.get('issue') or record.get('repository')
+                or '-')
+
+    def row_alive(row):
+        return 'yes' if orchestrator.is_alive(row['pid']) else 'no'
+
     print(f"slots {len(state['rows'])}/{policy['slots']}")
     for row in state['rows']:
         print(f"row {row['session']} owner={row['owner']} lane={row['lane']} "
               f"started={row['started']} heartbeat={row['heartbeat']} pid={row['pid']} "
+              f"agent={row_agent(row)} target={row_target(row)} alive={row_alive(row)} "
               f"dir={status_row_directory(row)}")
     print(f"queue {len(state['queue'])}")
     for position, entry in enumerate(state['queue'], 1):
@@ -2130,7 +2196,14 @@ def run_continue(args):
                 args.timeout, role)
         finally:
             os.close(fd)
-        sys.stdout.write(text)
+        if getattr(args, 'line', False):
+            stored = read_state(session_path(args.session, '.json')) or {}
+            sys.stdout.write(line_report({
+                'session': args.session, 'status': 'ended', 'exit': code, 'summary': text,
+                'agent': role, 'pull_request': stored.get('pull_request'),
+                'issue': stored.get('issue'), 'repository': stored.get('repository')}))
+        else:
+            sys.stdout.write(text)
         return exit_code
     run_args = ['--session', args.session,
                 *model_args(model if model != role_model(role) else None), '--', message]
@@ -2257,6 +2330,70 @@ def return_brief(state, head):
     return '\n'.join(lines) + '\n'
 
 
+def result_line(state):
+    """One line for a finished run: the role, the session, the outcome, the target, the exit and
+    the first line of the last message worth showing, cut to RESULT_LIMIT characters whole."""
+    role = state.get('agent')
+    if role not in ROLES:
+        role = AGENT
+    exit_code = state['exit']
+    if state.get('status') == 'running':
+        word = 'running'
+    elif state.get('issue') or state.get('repository'):
+        word = 'succeeded' if exit_code == 0 else 'failed'
+    elif role == AGENT:
+        word = outcome(state)
+    else:
+        word = 'ended' if exit_code == 0 else 'failed'
+    target = (state.get('pull_request') or state.get('issue') or state.get('repository')
+              or '-')
+    text = None
+    for line in last_message(state).splitlines():
+        if line.startswith('Result: '):
+            text = line[len('Result: '):]
+            break
+    if text is None:
+        for line in last_message(state).splitlines():
+            if line.strip() and not line.startswith('Outcome:'):
+                text = line
+                break
+    if text is None:
+        summary = state.get('summary')
+        header = (summary.split('\n\n', 1)[0].splitlines()
+                  if isinstance(summary, str) else [])
+        for line in header:
+            if line.strip().startswith('error '):
+                text = line.strip()
+                break
+        if text is None:
+            for line in header:
+                if line.strip().startswith('log '):
+                    text = line.strip()
+                    break
+    if text is None:
+        text = '(no message)'
+    text = ' '.join(text.split())
+    line = (f'{role} {state["session"]} {word} {target} '
+            f'exit={"none" if exit_code is None else exit_code} \u00b7 {text}')
+    return line if len(line) <= RESULT_LIMIT else line[:RESULT_LIMIT - 3] + '...'
+
+
+def passed_lines(state):
+    """The last message's WAITING, STOP and MAINTAINER lines, stripped and cut, in message order."""
+    passed = []
+    for line in last_message(state).splitlines():
+        stripped = line.strip()
+        if stripped.startswith(PASSED_PREFIXES):
+            passed.append(stripped if len(stripped) <= RESULT_LIMIT
+                          else stripped[:RESULT_LIMIT - 3] + '...')
+    return passed
+
+
+def line_report(state):
+    """The one result line, then the passed lines, each on its own line."""
+    return '\n'.join([result_line(state), *passed_lines(state)]) + '\n'
+
+
 def run_wait(args):
     if not re.fullmatch(ANY_SESSION_FORM, args.session):
         raise Failure(f'bad session {args.session!r}')
@@ -2267,7 +2404,11 @@ def run_wait(args):
         if state is None:
             raise Failure(f'no detached session {args.session}')
         if state['status'] == 'ended':
-            print(return_brief(state, git_out(state['worktree'], 'rev-parse', 'HEAD')), end='')
+            if args.line:
+                print(line_report(state), end='')
+            else:
+                print(return_brief(state, git_out(state['worktree'], 'rev-parse', 'HEAD')),
+                      end='')
             return 0
         if not launcher_running(args.session):
             state = read_state(path)
@@ -2275,7 +2416,11 @@ def run_wait(args):
                 raise Failure(f'no detached session {args.session}')
             if state['status'] != 'ended':
                 state = dict(state, status='ended', exit='launcher gone', summary=None)
-            print(return_brief(state, git_out(state['worktree'], 'rev-parse', 'HEAD')), end='')
+            if args.line:
+                print(line_report(state), end='')
+            else:
+                print(return_brief(state, git_out(state['worktree'], 'rev-parse', 'HEAD')),
+                      end='')
             return 0
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -2408,8 +2553,9 @@ def parse(argv):
         raise Failure(f'unknown subcommand {command!r}')
     flags = {'start': ('--model', '--title', '--timeout', '--session', '--detach',
                        '--pull-request', '--parent', '--agent', '--repository', '--rank',
-                       '--issue'),
-             'continue': ('--model', '--timeout', '--detach'), 'wait': ('--timeout',),
+                       '--issue', '--line'),
+             'continue': ('--model', '--timeout', '--detach', '--line'),
+             'wait': ('--timeout', '--line'),
              'mint': ('--parent',), 'agent': (), 'check': (), 'drain': (),
              'status': ('--line',)}[command]
     ns = Namespace()
@@ -2449,6 +2595,8 @@ def parse(argv):
         else:
             values.append(arg)
             i += 1
+    if ns.line and ns.detach:
+        raise Failure('--line needs a foreground run')
     if ns.timeout is None:
         ns.timeout = DEFAULT_WAIT if command == 'wait' else DEFAULT_TIMEOUT
     if len(values) != len(positional[command]):
@@ -2758,6 +2906,20 @@ def selftest_detach(expect):
                 expect('detach 2', (r.returncode, lines[0], 'Branch: unknown' in lines,
                                     'Commits: unknown..unknown' in lines),
                        (0, f'junior {S} done o/r#1', True, True))
+
+                state = read_state(session_path(S, '.json'))
+                r = run('wait', S, '--timeout', '30', '--line')
+                expect('wait line', (r.returncode, r.stdout), (0, line_report(state)))
+
+                expected = line_report({
+                    'session': '<s>', 'status': 'ended', 'exit': 0,
+                    'summary': 'head\n\nOutcome: done\nAll gates pass.\n',
+                    'agent': AGENT, 'pull_request': None, 'repository': None})
+                r = run('start', tmp, brief, '--parent', 'none', '--line',
+                        FAKE_OPENCODE_SAY=say)
+                expect('start line', (r.returncode,
+                                      re.sub(r'^(\S+) \S+ ', r'\1 <s> ', r.stdout, count=1)),
+                       (0, expected))
 
                 wrong = os.path.join(tmp, 'wrong-directory')
                 os.makedirs(wrong, exist_ok=True)
@@ -4039,6 +4201,21 @@ def selftest_orchestrator(expect):
                     recorded[0][session_at + 1] if session_at >= 0 else None),
                    (None, 0, [], queued))
 
+            path = use('drain-line', slots=10, per_owner=10)
+            queued_line = 'ses_' + '6' * 26
+            orchestrator.save_state(path, {
+                'rows': [],
+                'queue': [{'requested': '2026-01-01T00:00:00Z', 'owner': 'none',
+                           'lane': 'lane',
+                           'args': dict(request(queued_line, worktree=tree, brief=brief),
+                                        line=True)}],
+                'last_prune': None})
+            code, refusal, recorded, out, err = called(lambda: run_drain(None))
+            expect('drain line',
+                   (out.startswith(f'junior-engineer {queued_line} failed - exit=0 · log '),
+                    out.count('\n'), out.rstrip().endswith('.jsonl')),
+                   (True, 1, True))
+
             path = use('drain-blocked', slots=1, per_owner=10)
             orchestrator.save_state(path, {
                 'rows': [row(os.getpid(), 'ses_seed')],
@@ -4339,6 +4516,111 @@ def selftest_orchestrator(expect):
                    return_brief(old_seat, '2222222').split('\n')[0],
                    f'junior {seat_session} done o/r#1')
 
+            s = 'ses_' + '1' * 26
+            state = {'session': s, 'agent': 'junior-engineer', 'pull_request': 'o/r#7',
+                     'status': 'ended', 'exit': 0,
+                     'summary': 'head\n\nOutcome: done\nResult: merged the fix '
+                                'https://github.com/o/r/pull/7\nWAITING junior s2 on o/r#7'}
+            expect('result line junior', line_report(state),
+                   f'junior-engineer {s} done o/r#7 exit=0 · merged the fix '
+                   'https://github.com/o/r/pull/7\nWAITING junior s2 on o/r#7\n')
+            state = {'session': s, 'agent': 'repo-owner', 'repository': 'o/r',
+                     'status': 'ended', 'exit': 1,
+                     'summary': 'head\n\nFrom: a · To: b\nA report.\n'}
+            expect('result line seat', result_line(state),
+                   f'repo-owner {s} failed o/r exit=1 · From: a · To: b')
+            state = {'session': s, 'agent': 'shepherd', 'status': 'ended', 'exit': 0,
+                     'summary': 'head\n\nFrom: a · To: b\nResult: open 12, armed 3\n'
+                                'MAINTAINER https://github.com/o/r/pull/9 a credential'}
+            expect('result line other role', line_report(state),
+                   f'shepherd {s} ended - exit=0 · open 12, armed 3\n'
+                   'MAINTAINER https://github.com/o/r/pull/9 a credential\n')
+            state = {'session': s, 'pull_request': 'o/r#7', 'status': 'ended',
+                     'exit': 'launcher gone', 'summary': None}
+            expect('result line empty', result_line(state),
+                   f'junior-engineer {s} failed o/r#7 exit=launcher gone · (no message)')
+            state = {'session': s, 'agent': 'junior-engineer', 'pull_request': 'o/r#7',
+                     'status': 'ended', 'exit': 0,
+                     'summary': 'head\n\nOutcome: done\nPushed abc123.'}
+            expect('result line skips the outcome', result_line(state),
+                   f'junior-engineer {s} done o/r#7 exit=0 · Pushed abc123.')
+            long_state = {'session': s, 'agent': 'junior-engineer',
+                          'pull_request': 'o/r#7', 'status': 'ended', 'exit': 0,
+                          'summary': 'head\n\nOutcome: done\nResult: ' + 'x' * 500}
+            line = result_line(long_state)
+            waiting = 'WAITING ' + 'y' * 292
+            passed_state = {'session': s, 'agent': 'shepherd', 'status': 'ended', 'exit': 0,
+                            'summary': 'head\n\n' + waiting}
+            passed = passed_lines(passed_state)
+            expect('result line cut',
+                   (len(line), line.endswith('...'),
+                    len(passed[0]) if passed else None,
+                    passed[0].endswith('...') if passed else None),
+                   (200, True, 200, True))
+            state = {'session': s, 'agent': 'junior-engineer', 'pull_request': 'o/r#7',
+                     'status': 'ended', 'exit': 0,
+                     'summary': 'head\n\nOutcome: done\nResult:   a\t b'}
+            expect('result line collapses whitespace',
+                   result_line(state).split(' · ', 1)[1], 'a b')
+            url = 'https://github.com/nifeos/agent_workflow/pull/321'
+            url_state = {'session': 'ses_0123456789abcdefghijklmnop',
+                         'agent': 'senior-engineer',
+                         'pull_request': 'nifeos/agent_workflow#321', 'status': 'ended',
+                         'exit': 0,
+                         'summary': 'head\n\nOutcome: done\nResult: ready, gates green ' + url}
+            line = result_line(url_state)
+            expect('result line keeps the URL',
+                   (len(line) <= 200, line.endswith(url)), (True, True))
+            failed = {'session': s, 'agent': 'junior-engineer', 'pull_request': 'o/r#7',
+                      'status': 'ended', 'exit': 1,
+                      'summary': 'session ' + s + '\nexit 1\nlog /l.jsonl\n'
+                                  'error ProviderAuthError: key rejected\n\n'}
+            expect('result line failed run',
+                   (result_line(failed),
+                    result_line(dict(failed, summary='exit 1\nlog /l.jsonl\n'))),
+                   (f'junior-engineer {s} failed o/r#7 exit=1 · '
+                    'error ProviderAuthError: key rejected',
+                    f'junior-engineer {s} failed o/r#7 exit=1 · log /l.jsonl'))
+
+            seat_s = 'ses_' + '3' * 26
+            watch_s = 'ses_' + '4' * 26
+            ledger_s = 'ses_' + '2' * 26
+            write_state(session_path(seat_s, '.json'),
+                        {'session': seat_s, 'agent': 'repo-owner', 'repository': 'o/r',
+                         'status': 'running'})
+            write_state(session_path(watch_s, '.json'),
+                        {'session': watch_s, 'agent': 'shepherd', 'pull_request': 'o/r#7',
+                         'status': 'running'})
+            ids.mint(ledger, None, 'opencode', handle=ledger_s, model=FLASH,
+                     agent_type='shepherd')
+            dead = subprocess.Popen(['true'])
+            dead.wait()
+            path = use('row-fields', slots=10, per_owner=10)
+            orchestrator.save_state(path, {
+                'rows': [row(os.getpid(), seat_s, 'none', 'lane', '/w/seat'),
+                         row(os.getpid(), watch_s, 'none', 'lane', '/w/watch'),
+                         row(dead.pid, ledger_s, 'none', 'lane', '/w/ledger')],
+                'queue': [], 'last_prune': None})
+            out = io.StringIO()
+            try:
+                orchestrator.credit_state = lambda *a, **k: (None, 0.0)
+                with contextlib.redirect_stdout(out):
+                    run_status(None)
+            finally:
+                orchestrator.credit_state = real_credit
+            rows_out = [line for line in out.getvalue().split('\n') if line.startswith('row ')]
+            expect('status row fields',
+                   (any(f'row {seat_s} ' in line
+                        and 'agent=repo-owner target=o/r alive=yes' in line
+                        for line in rows_out),
+                    any(f'row {watch_s} ' in line
+                        and 'agent=shepherd target=o/r#7 alive=yes' in line
+                        for line in rows_out),
+                    any(f'row {ledger_s} ' in line
+                        and 'agent=shepherd target=- alive=no' in line
+                        for line in rows_out)),
+                   (True, True, True))
+
             os.environ['OPENCODE_JUNIOR_LAUNCHED'] = '1'
             expect('orchestrator refuses a marked start',
                    failure_of(lambda: parse(['start', '/w', 'b', '--parent', 'none'])),
@@ -4375,6 +4657,11 @@ def selftest_orchestrator(expect):
             expect('orchestrator parse refuses status arguments',
                    failure_of(lambda: parse(['status', '--timeout', '5'])),
                    'bad option --timeout')
+            expect('parse line',
+                   (parse(['wait', 's', '--line'])[1].line,
+                    failure_of(lambda: parse(['start', 'w', 'b', '--line', '--detach'])),
+                    failure_of(lambda: parse(['drain', '--line']))),
+                   (True, '--line needs a foreground run', 'bad option --line'))
             before = len(ids.read_rows(ledger))
             os.environ['OPENCODE_JUNIOR_LAUNCHED'] = '1'
             out, err = io.StringIO(), io.StringIO()
