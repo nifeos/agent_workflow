@@ -2886,6 +2886,24 @@ def selftest_orchestrator(expect):
                     after - before, len(orchestrator.load_state(path)['queue'])),
                    (0, None, [], 'orchestrator: queued 1 (slots full 1/1)\n', 0, 1))
 
+            path = use('noqueue-slots', slots=1, per_owner=1024)
+            orchestrator.save_state(path, {'rows': [row(os.getpid(), 'ses_seed')],
+                                           'queue': [], 'last_prune': None})
+            decision = admit_once(pol(slots=1, per_owner=1024), path, measure=lambda p: 1000.0,
+                                  queue=False)
+            expect('orchestrator admit without a queue refuses a full table and records nothing',
+                   (decision, len(orchestrator.load_state(path)['queue'])),
+                   ({'admitted': False, 'position': None, 'reason': 'slots full 1/1'}, 0))
+            path = use('noqueue-owner', slots=10, per_owner=1)
+            orchestrator.save_state(path, {'rows': [row(os.getpid(), 'ses_seed', 'none')],
+                                           'queue': [], 'last_prune': None})
+            decision = admit_once(pol(slots=10, per_owner=1), path, measure=lambda p: 1000.0,
+                                  queue=False)
+            expect('orchestrator admit without a queue refuses an owner overrun and records nothing',
+                   (decision, len(orchestrator.load_state(path)['queue'])),
+                   ({'admitted': False, 'position': None,
+                     'reason': 'per_owner cap 1/1 for none'}, 0))
+
             path = use('owner', slots=10, per_owner=1)
             orchestrator.save_state(path, {'rows': [row(os.getpid(), 'ses_seed', 'none')],
                                            'queue': [], 'last_prune': None})
