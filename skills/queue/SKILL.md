@@ -458,10 +458,11 @@ sweep. Anything else the orchestrator has for a sweep (an arm, a route) goes int
 every shepherd session the orchestrator starts without `--pull-request` is a sweep.
 
 A sweep is due one hour after the previous sweep began. The orchestrator checks at that time, or,
-when it is not acting then, the next time it acts. When the previous sweep has ended, it starts the
-next sweep. When the previous sweep is still running, that slot is skipped, no second sweep starts,
-and the next check falls one hour later. Two records the orchestrator's host already keeps answer
-both questions, and the cadence keeps no state of its own:
+when it is not acting then, the next time it acts. Each check begins with step 0 of "Seating
+owners". When the previous sweep has ended, it starts the next sweep. When the previous sweep is
+still running, that slot is skipped, no second sweep starts, and the next check falls one hour
+later. Two records the orchestrator's host already keeps answer both questions, and the cadence
+keeps no state of its own:
 
 - The previous sweep began at the `start` of the newest opencode `shepherd` launch row in the
   host's agent ledger whose session state names no `pull_request` (README, "Agent IDs"; the ledger
@@ -614,8 +615,16 @@ gh search issues --owner nifeos --owner partsfoundry --label repo-ledger --state
 ```
 
 It seats an owner for a repository when all four tests hold, from a checkout of
-nifeos/agent_workflow:
+nifeos/agent_workflow. Step 0 comes first, once for each check and before that check starts a sweep:
 
+0. Move the checkout to current main, so that every run started from it follows the rules that have
+   merged. Run `git fetch -q origin`. Then, unless `script/opencode_junior status` prints a `row`
+   line with `alive=yes` whose `dir=` is the checkout, run `git checkout -q --detach origin/main`;
+   a move would change the files under such a run. A run whose `dir=` is another worktree does not
+   stop the move, although its launcher, configuration and rule hook are read from the checkout.
+   When the checkout is skipped or fails, the report says so and gives the commits it is behind
+   (`git rev-list --count HEAD..origin/main`). When the fetch fails, the report says that instead
+   of a count.
 1. `agents/repo-owner/scripts/lease.py status <owner>/<repo>` prints `<owner>/<repo>: free`, or a
    line that ends `, stale`.
 2. `script/opencode_junior status` prints no `row` or `queued` line with
