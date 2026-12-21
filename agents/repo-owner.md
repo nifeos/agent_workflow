@@ -273,9 +273,9 @@ refuses a cross-repository native add, write a `Blocked-by:` line instead; it cl
 rule.
 
 The blocked side is authoritative. The other side may link back, and does not owe it. Run
-`deps.py graph <owner>/<repo>` to read the graph and `deps.py check <owner>/<repo>` to find a
-dangling or closed target. Keep the `## Dependencies` section current; it is the record, not a
-chat message.
+`deps.py graph <owner>/<repo>` to read the active graph and `deps.py check <owner>/<repo>` to find
+a dangling target and list each cleared edge, `cleared: <blocker> -> <blocked> (<reason>)`. Keep
+the `## Dependencies` section current; it is the record, not a chat message.
 
 A pull request that closes an issue says `Closes #N` in its body. When it merges, the shepherd
 runs `merge_records`, which closes the issue. Check that the line was there before you report the

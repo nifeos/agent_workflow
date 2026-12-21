@@ -23,9 +23,10 @@ An edge whose blocker is a merged pull request or an issue closed as completed n
 An issue closed as not planned, or a pull request closed without merging, still blocks. A native
 `blockedBy` edge stays in GitHub and is filtered by the graph.
 
-`graph` prints one line per edge, `blocker -> blocked`. `check` reports a target in this repository
-that is not open, a self edge, and every cross-repository target it does not check. Exit 1 when it
-finds a dangling edge, 0 otherwise.
+`graph` prints one line per active edge, `blocker -> blocked`. `check` reports a target in this
+repository that is not open, a self edge, and every cross-repository target it does not check, and
+prints `cleared: <blocker> -> <blocked> (<reason>)` for each edge the graph dropped; a cleared edge
+does not change the exit code. Exit 1 when it finds a dangling edge, 0 otherwise.
 
 Both read at most 1000 open issues and 1000 open pull requests of the repository.
 
@@ -177,15 +178,27 @@ def clears(target):
     return clear_reason(target) is not None
 
 
-def graph_from(all_items, repo, state):
+def split_graph(all_items, repo, state):
+    """Return (active edges, cleared edge lines)."""
     raw = []
     for item in all_items:
         for target in item.get('blocked_by') or []:
             raw.append((target, item['ref']))
         for kind, target in refs(item.get('body') or '', repo):
             raw.append(edge(item['ref'], kind, target))
-    return sorted({(blocker, blocked) for blocker, blocked in raw
-                   if not clears(state(blocker))})
+    active = []
+    cleared = []
+    for blocker, blocked in sorted(set(raw)):
+        reason = clear_reason(state(blocker))
+        if reason is None:
+            active.append((blocker, blocked))
+        else:
+            cleared.append(f'cleared: {blocker} -> {blocked} ({reason})')
+    return active, cleared
+
+
+def graph_from(all_items, repo, state):
+    return split_graph(all_items, repo, state)[0]
 
 
 def graph(repo):
@@ -222,7 +235,7 @@ def main(argv):
                 cache[ref] = target_state(ref)
             return cache[ref]
 
-        edges = graph_from(all_items, args.repo, state)
+        edges, cleared = split_graph(all_items, args.repo, state)
         if args.command == 'graph':
             if args.json:
                 print(json.dumps([{'blocker': a, 'blocked': b} for a, b in edges], indent=2))
@@ -245,6 +258,8 @@ def main(argv):
                     problems.append(f'dangling: {ref} is not open')
         for ref in sorted(external):
             print(f'external: {ref} (not checked)')
+        for line in cleared:
+            print(line)
         for problem in sorted(set(problems)):
             print(problem)
         if problems:
@@ -391,6 +406,12 @@ def selftest():
                     lambda ref: {'kind': 'pull-request', 'state': 'closed',
                                  'merged_at': '2026-12-21T00:31:39Z'}),
          []),
+        ('split graph lists cleared edge',
+         split_graph([{'ref': 'o/r#1', 'kind': 'issue', 'body': 'Blocked-by: #2',
+                       'blocked_by': []}], 'o/r',
+                     lambda ref: {'kind': 'pull-request', 'state': 'closed',
+                                  'merged_at': '2026-12-21T00:31:39Z'}),
+         ([], ['cleared: o/r#2 -> o/r#1 (merged 2026-12-21T00:31:39Z)'])),
         ('shipped config equals defaults', settings, config.DEFAULTS),
         ('shipped decision-maker', settings['governance']['decision_maker'], 'calef'),
         ('resolved config keeps prior values', without_ignore, prior_values),
