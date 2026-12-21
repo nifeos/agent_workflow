@@ -909,8 +909,13 @@ def _parse_probe(args):
     return paths
 
 
-def probe(args, environ, *, locations=None, repository=None):
+def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
+          connect_unix=None):
     """`probe`: measure the boundary on this host and print one line per attempt."""
+    if connect_tcp is None:
+        connect_tcp = _connect_tcp
+    if connect_unix is None:
+        connect_unix = _connect_unix
     try:
         home, root, podman = resolve_locations(locations)
     except Refusal as refusal:
@@ -954,9 +959,9 @@ def probe(args, environ, *, locations=None, repository=None):
     with open(host_tmp, "wb") as handle:
         handle.write(_token().encode())
     bus = os.path.join(environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "bus")
-    host_bus = _connect_unix(bus)
-    host_ip = _connect_tcp("1.1.1.1", 443)
-    host_github = _connect_tcp("api.github.com", 443)
+    host_bus = connect_unix(bus)
+    host_ip = connect_tcp("1.1.1.1", 443)
+    host_github = connect_tcp("api.github.com", 443)
     host_userns = False
     try:
         child = os.fork()
@@ -1858,11 +1863,29 @@ def _case_refusals(temporary):
     probe_repository = os.path.join(probe_home, "repo")
     os.makedirs(probe_repository, exist_ok=True)
     if sys.platform.startswith("linux") and os.uname().machine in MACHINES:
+        tcp_calls = []
+        unix_calls = []
+
+        def record_tcp(host, port):
+            tcp_calls.append((host, port))
+            return False
+
+        def record_unix(path):
+            unix_calls.append(path)
+            return False
+
         output = io.StringIO()
         errors = io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
             code = probe([], hostile, locations=(probe_home, fake_root, fake_podman),
-                         repository=probe_repository)
+                         repository=probe_repository, connect_tcp=record_tcp,
+                         connect_unix=record_unix)
+        if tcp_calls != [("1.1.1.1", 443), ("api.github.com", 443)]:
+            return f"probe's TCP connectors were {tcp_calls}"
+        bus = os.path.join(hostile.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}",
+                           "bus")
+        if unix_calls != [bus]:
+            return f"probe's Unix connectors were {unix_calls}"
         if os.getuid() != 0:
             if code != 3:
                 return f"probe returned {code} for a podman the user owns"
