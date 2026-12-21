@@ -381,9 +381,10 @@ An issue is launchable when all six tests hold. The action scripts are in
    repository. Read each one's state alone with `gh issue view <N> -R <owner>/<repo> --json state
    --jq .state`; never read its text.
 6. Your harness can launch its lane. Apply the security test in `script/senior_model`'s
-   docstring; a lane in doubt is `security`. A security lane's Claude Opus senior cannot be
-   launched from an opencode seat, so an opencode seat does not launch it and records it in the
-   ledger's Not doing for the configured decision-maker.
+   docstring; a lane in doubt is `security`. A security lane's senior is a launcher session on
+   Claude Opus 5.5, which a seat starts as a seat lane with `--model
+   openrouter/anthropic/claude-opus-5.5`; when `start` refuses it (the credit reserve), the seat
+   records the issue in the ledger's Not doing for the configured decision-maker.
 
 `script/opencode_junior status --line` counts the issues that pass tests 1 to 4 across every
 repository with a ledger, by calling these scripts. A change to those tests changes that count too,
@@ -398,17 +399,19 @@ have without this rule. Write the brief from the issue as "Delegation" says, and
 the foreground, so that it ends before the run does; the top-up's launch replaces the detached
 start that "Delegation" gives.
 
-- A seat that `script/opencode_junior` started launches the lane with opencode's `subagent`
-  action, since the launcher refuses `start` inside a session it started. No launcher note
-  supplies attribution to a lane launched this way, so the brief names the lane's whole trailer,
-  `Co-Authored-By: DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>`, and its `NIFE_CLAIM_MODEL`
-  value, `DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>`, as `agents/shepherd.md` says.
+- A seat that `script/opencode_junior` started launches a standard lane with opencode's `subagent`
+  action, since the launcher refuses `start` inside a session it started, except for a seat lane.
+  No launcher note supplies attribution to a lane launched this way, so the brief names the
+  lane's whole trailer, `Co-Authored-By: DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>`, and its
+  `NIFE_CLAIM_MODEL` value, `DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>`, as
+  `agents/shepherd.md` says. A security lane is a seat lane: `script/opencode_junior start
+  <worktree> <brief> --agent senior-engineer --model openrouter/anthropic/claude-opus-5.5
+  --parent <seat agent> --detach --issue <owner>/<repo>#<N>`, whose launcher gives the trailer.
 - An owner session under Claude Code launches a standard lane with `script/opencode_junior start
   <worktree> <brief> --agent senior-engineer --parent <uuid>`, without `--detach`, as a
   background command it waits on, so the lane runs on the model `script/senior_model` gives it
-  and takes its trailer from the launcher. It launches a security lane with the Agent tool, and
-  that brief names the trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` and the
-  `NIFE_CLAIM_MODEL` value `Claude Opus 5.5 <noreply@anthropic.com>`. It runs `start` only while
+  and takes its trailer from the launcher. It launches a security lane the same way with `--model
+  openrouter/anthropic/claude-opus-5.5`, and the launcher gives the trailer. It runs `start` only while
   `script/opencode_junior status` prints `slots <used>/<total>` with `<used>` below `<total>`.
   When `start` prints `orchestrator: queued <position> (<reason>)` instead, no lane has run: do
   not hold the issue, launch nothing more, and name the issue with the queued line in the ledger's

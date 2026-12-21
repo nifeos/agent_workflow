@@ -144,7 +144,7 @@ given is recorded, and without one it keeps the session's model. A session the l
 cannot start another, nor run or detach one: `start`, `continue`, `drain` and `--detach` are
 refused in any process that belongs to it, because the child would die with the tool call that
 ran it, and a detached launcher with that call's process namespace; launch the child from the
-session that started this one. The one exception is a seat lane (below). Any one of three signals
+session that started this one. The exceptions are a seat lane and a lane's reviewer (below). Any one of three signals
 refuses. `OPENCODE_JUNIOR_LAUNCHED=1`,
 which the launcher writes into opencode's environment and its shells inherit, is the fast path.
 `OPENCODE_SESSION_ID` naming a handle with a launch row in the agent ledger is the second; a
@@ -238,6 +238,21 @@ nothing recorded. The state names the issue under `issue` and the seat's session
 When the seat's run ends, however it ends, its launcher stops every seat lane still running
 (`stop_seat_lanes`), so a seat launches nothing that outlives it. Its `wait` brief opens
 `lane <session> <succeeded|failed> <owner>/<repo>#<N>` and wakes no senior.
+
+`start <dir> <brief> --agent pull-request-reviewer --parent <uuid> [--model M]` is the other start
+allowed inside a launcher session (nifeos/agent_workflow#294): a lane's senior starts its plan or
+final reviewer in the foreground and waits for it. The launcher allows it only when its nearest
+launcher ancestor started a `senior-engineer` or `lane` (`run --standalone --agent <role> --format
+json --session <S>`), holds that session's orchestrator row, and `--parent` is that senior's own
+agent (`reviewer_parent_of_caller`); otherwise it is refused, as with `--detach` or `--session`.
+Its admission owner is the senior's owner string, so the reviewer is a row in `status` beside the
+senior and `per_owner` bounds it. It is never queued: a refusal prints `opencode_junior: not
+admitted (<reason>); a reviewer started inside a lane session is never queued` and exits 1. A
+reviewer starts nothing itself, since it is not a senior. Models: `--model
+openrouter/anthropic/claude-opus-5.5` or `...claude-sonnet-5.5` name a Claude model through
+OpenRouter, each with a `TRAILERS` row and a provider pin. This launcher still starts no session
+through `script/sandbox` and mints no role token for any role; a reviewer gets what every launched
+session gets.
 
 Every run holds that lock, detached or not: a foreground `start` or `continue` takes
 `<session>.lock` before opencode starts and lets it go when opencode ends, and refuses with
