@@ -53,7 +53,7 @@ def body(fields):
         '<the work>': fields['what'],
         '<how the target owner judges it done>': fields['acceptance'],
         '<the priority the requester suggests>': fields.get('priority') or '',
-        '<Blocked-by lines, or none>': fields.get('blocked_by') or 'none',
+        '<what it waits on, or none>': fields.get('blocked_by') or 'none',
         '<the requesting issue, the roadmap item, prior art>': fields.get('links') or 'none',
     }
     for old, new in replacements.items():

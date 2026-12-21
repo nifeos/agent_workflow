@@ -12,9 +12,11 @@ The sections and keys are: `[lease]` (`repository`, `label`, `title`, `ttl_minut
 (`repository`, `approver`, `pending_label`, `sent_label`); `[labels]` (`ready`, `primary_ready`,
 `holds`, `closed`, `ignore`, `ledger`, `ledger_title`, `ledger_description`, `request`,
 `request_description`, `ready_color`, `ready_description`); `[claim]` (`command`; empty when the
-organization has no claim command); `[ledger]` (`wip_limit`); `[triage]` (`budget`, the most
-untriaged issues one owner run acts on; `age_hours`, the age past which an untriaged issue is
-stale for `triage.py stale`); `[governance]`
+organization has no claim command); `[ledger]` (`wip_limit`, the default limit;
+`wip_limit_by_repository`, a table mapping casefolded `<owner>/<repo>` to
+that repository's limit); `[triage]`
+(`budget`, the most untriaged issues one owner run acts on; `age_hours`, the age past which an
+untriaged issue is stale for `triage.py stale`); `[governance]`
 (`decision_maker`, a non-empty string, a GitHub login or an `org/team` slug); `[trust]`
 (`organizations`, the organizations whose members are trusted; `bots`, the bot logins trusted as
 authors; `accepted_label`, the label a human member applies to accept an outside issue;
@@ -28,8 +30,11 @@ build string, taking precedence over the build read from the model id, or `none`
 no single build).
 
 `load(env=None)` returns the sections as nested dicts, with `decision_maker` at
-`values['governance']['decision_maker']`. `ttl_minutes`, `wip_limit`, `budget` and `age_hours` are
-integers at least 1, a value below 1 or of a non-integer type is refused, and `ready`, `holds`,
+`values['governance']['decision_maker']`. `ttl_minutes`, `budget` and `age_hours` are integers at
+least 1, and so are `wip_limit` and each limit in `[ledger.wip_limit_by_repository]`, a table whose
+keys are `<owner>/<repo>` and are casefolded; a value below 1 or of a non-integer type is refused,
+and two keys that collide after casefolding are refused with a Failure naming the path and both
+keys. `ready`, `holds`,
 `closed` and `ignore` are tuples of strings.
 The string keys in `NONEMPTY_KEYS`, and every member of a label tuple, must not be empty or
 whitespace-only; `[claim] command` alone may be the empty string, the documented way to say the
@@ -37,6 +42,15 @@ organization has no claim command.
 The loader adds the configured `[lease] label` and `[outbox] pending_label` and `sent_label`
 to `[labels] ignore` when it builds the set, so renaming those labels keeps the tool's own
 issues out of the work counts.
+
+`wip_limit_for(settings, repo)` returns the repository's configured limit, its entry in
+`[ledger.wip_limit_by_repository]` when that map names the repository after casefolding, or
+`wip_limit` when the map does not. Repository names match case-insensitively: `wip_limit_for`
+casefolds `repo` and the loader casefolds the map's keys.
+A file's `[ledger.wip_limit_by_repository]` replaces the default map whole, and a file without that
+table keeps the default map. `config.py --selftest` checks the loader against fixed configurations.
+The names `wip_limit_by_repository` and `wip_limit_for` are provisional, minted 2026-12-21 (UTC) in
+nifeos/agent_workflow#333.
 
 Requires Python 3.11 or newer for `tomllib`.
 """
@@ -46,6 +60,8 @@ import copy
 import datetime
 import os
 import re
+import sys
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -89,6 +105,7 @@ DEFAULTS = {
     },
     'ledger': {
         'wip_limit': 4,
+        'wip_limit_by_repository': {'nifeos/agent_workflow': 8},
     },
     'triage': {
         'budget': 10,
@@ -142,7 +159,7 @@ SECTIONS = {
         'ready_description',
     ),
     'claim': ('command',),
-    'ledger': ('wip_limit',),
+    'ledger': ('wip_limit', 'wip_limit_by_repository'),
     'triage': ('budget', 'age_hours'),
     'governance': ('decision_maker',),
     'trust': ('organizations', 'bots', 'accepted_label', 'acceptance_not_before',
@@ -244,6 +261,26 @@ def _check_value(path, section, key, value):
             return value
         raise Failure(f'{path}: acceptance_not_before in [trust] must be empty or a UTC time '
                       'such as 2027-01-01T00:00:00Z')
+    if (section, key) == ('ledger', 'wip_limit_by_repository'):
+        if not isinstance(value, dict):
+            raise Failure(f'{path}: wip_limit_by_repository in [ledger] must be a table')
+        limits = {}
+        folded_names = {}
+        for name, limit in value.items():
+            if not isinstance(name, str) or not re.fullmatch(r'[^/\s]+/[^/\s]+', name):
+                raise Failure(f'{path}: repository {name!r} in [ledger.wip_limit_by_repository] '
+                              'must be <owner>/<repo>')
+            folded = name.casefold()
+            if folded in folded_names:
+                raise Failure(
+                    f'{path}: repository {name!r} in [ledger.wip_limit_by_repository] '
+                    f'collides with {folded_names[folded]!r} after casefolding')
+            if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+                raise Failure(f'{path}: limit for {name!r} in [ledger.wip_limit_by_repository] '
+                              'must be an integer at least 1')
+            folded_names[folded] = name
+            limits[folded] = limit
+        return limits
     if (section, key) in INT_KEYS:
         if not isinstance(value, int) or isinstance(value, bool) or value < 1:
             raise Failure(f'{path}: {key} in [{section}] must be an integer at least 1')
@@ -359,3 +396,108 @@ def load(env=None):
             ignore.append(name)
     values['labels']['ignore'] = tuple(ignore)
     return values
+
+
+def wip_limit_for(settings, repo):
+    """The WIP limit for one repository: its configured override, else the default.
+
+    Repository names match case-insensitively: the map keys and `repo` are casefolded.
+    """
+    ledger = settings['ledger']
+    return ledger['wip_limit_by_repository'].get(repo.casefold(), ledger['wip_limit'])
+
+
+def main(argv):
+    """Run the selftest, or say how to run it."""
+    if '--selftest' in argv:
+        return selftest()
+    print('config.py: usage: config.py --selftest', file=sys.stderr)
+    return 2
+
+
+def selftest():
+    shipped = load(env={})
+    cases = [
+        ('shipped default wip limit', shipped['ledger']['wip_limit'], 4),
+        ('shipped agent_workflow limit',
+         wip_limit_for(shipped, 'nifeos/agent_workflow'), 8),
+        ('shipped other repository limit', wip_limit_for(shipped, 'nifeos/nife'), 4),
+        ('shipped mixed-case repository lookup',
+         wip_limit_for(shipped, 'NifeOS/agent_workflow'), 8),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        override_path = os.path.join(tmp, 'override.toml')
+        with open(override_path, 'w', encoding='utf-8') as f:
+            f.write('[ledger]\nwip_limit = 5\n[ledger.wip_limit_by_repository]\n"o/r" = 9\n')
+        alt = load(env={ENV: override_path})
+        cases += [
+            ('override wip limit', alt['ledger']['wip_limit'], 5),
+            ('per-repository limit read', wip_limit_for(alt, 'o/r'), 9),
+            ('default applied to another repository', wip_limit_for(alt, 'o/other'), 5),
+            ('map replaced whole', wip_limit_for(alt, 'nifeos/agent_workflow'), 5),
+        ]
+
+        mixed_path = os.path.join(tmp, 'mixed-key.toml')
+        with open(mixed_path, 'w', encoding='utf-8') as f:
+            f.write('[ledger]\nwip_limit = 5\n'
+                    '[ledger.wip_limit_by_repository]\n"Meta/Repo" = 7\n')
+        mixed = load(env={ENV: mixed_path})
+        cases += [
+            ('mixed-case map key lookup', wip_limit_for(mixed, 'meta/repo'), 7),
+        ]
+
+        def refusal(name, text):
+            """The path and the refusal text of a file the loader must refuse."""
+            path = os.path.join(tmp, name)
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(text)
+            try:
+                load(env={ENV: path})
+            except Failure as err:
+                return path, str(err)
+            return path, ''
+
+        map_path, map_text = refusal('non-table.toml',
+                                     '[ledger]\nwip_limit_by_repository = 8\n')
+        key_path, key_text = refusal('bad-key.toml',
+                                     '[ledger.wip_limit_by_repository]\n"not-a-repo" = 8\n')
+        zero_path, zero_text = refusal('zero.toml',
+                                       '[ledger.wip_limit_by_repository]\n"o/r" = 0\n')
+        bool_path, bool_text = refusal('bool.toml',
+                                       '[ledger.wip_limit_by_repository]\n"o/r" = true\n')
+        collide_path, collide_text = refusal(
+            'case-collision.toml',
+            '[ledger.wip_limit_by_repository]\n"o/r" = 8\n"O/R" = 9\n')
+        cases += [
+            ('non-table per-repository map refused',
+             map_path in map_text
+             and 'wip_limit_by_repository in [ledger] must be a table' in map_text, True),
+            ('malformed repository key refused',
+             key_path in key_text and "'not-a-repo'" in key_text
+             and 'must be <owner>/<repo>' in key_text, True),
+            ('non-positive limit refused',
+             zero_path in zero_text and "'o/r'" in zero_text
+             and 'must be an integer at least 1' in zero_text, True),
+            ('boolean limit refused',
+             bool_path in bool_text and "'o/r'" in bool_text
+             and 'must be an integer at least 1' in bool_text, True),
+            ('repository keys differing only in case refused',
+             collide_path in collide_text and "'o/r'" in collide_text
+             and "'O/R'" in collide_text
+             and 'collides with' in collide_text
+             and 'after casefolding' in collide_text, True),
+        ]
+
+    bad = 0
+    for label, got, want in cases:
+        if got != want:
+            print(f'config.py selftest: {label}: {got!r}, want {want!r}', file=sys.stderr)
+            bad += 1
+    if bad:
+        return 1
+    print(f'config.py selftest: {len(cases)} cases pass')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

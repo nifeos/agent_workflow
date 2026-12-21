@@ -35,7 +35,8 @@ DeepSeek V4.1 Flash 1214, the stronger snapshot, because a bad specification, ju
 costs a whole lane and they spend few tokens. A lane's class picks its senior's model as
 `script/senior_model`'s docstring says, including the four-condition security test: every senior
 lane that is not security work runs on Flash 1214 under opencode (`standard`), and a security
-lane's senior runs on Claude Opus 5.5 under Claude Code (`opus`). A Flash lane's plan and final
+lane's senior runs on Claude Opus 5.5, started through the launcher with `--model
+openrouter/anthropic/claude-opus-5.5` (`opus`). A Flash lane's plan and final
 reviews are as `agents/senior-engineer.md` step 5 says. `script/lane_tokens` measures the cost;
 opencode is billed per token through OpenRouter, and the Claude scales cost too much. #42 first
 routed the senior roles to Claude Opus 5.5 and the junior roles to DeepSeek V4.1 Flash 1017; the
@@ -63,15 +64,17 @@ moves to a Claude Sonnet senior as `agents/senior-engineer.md` ("The bracket") s
 
 ## Quota mode
 
-When the Claude week is exhausted (`skills/queue/SKILL.md`, "Routing"), a Flash lane's plan and
-final review waits stand and no reviewer is launched, and a security lane waits whole, senior and
-reviewer, until the week resets. The other roles run under opencode on the models in the table
+When Claude credits are exhausted (the launcher refuses a Claude start for the credit reserve;
+`skills/queue/SKILL.md`, "Routing"), a Flash lane's plan and final review waits stand and no
+reviewer is launched, and a security lane waits whole, senior and reviewer, until credits return. The other roles run under opencode on the models in the table
 above, the junior included. The generated definitions in `opencode/agents/` take their
 model from `ROUTES`, and `script/opencode_junior agent` rewrites them from the sources here;
 `script/opencode_junior check`, which `script/lint` runs, fails when one is stale or its route is
 missing. `opencode/opencode.json` pins the routed model to one provider and sets
 `experimental.subagent_depth` to 2, so a role that runs as a subagent can launch one: the shepherd
-starts a senior engineer, and that senior starts a `pull-request-reviewer`. The `model:` line in
+starts a senior engineer, and that senior starts a `pull-request-reviewer`. It also cuts any one
+tool call's output at 200 lines or 8 KB (`tool_output`) and starts compaction when half the model's
+window is used (`compaction`). The `model:` line in
 each source is the model the role takes in Claude Code.
 
 `pull-request-reviewer` runs read-only under opencode: its generated definition denies `edit`, so

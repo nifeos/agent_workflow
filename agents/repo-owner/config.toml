@@ -32,7 +32,14 @@ ready_description = "Assessed, ordered and claimable unless a hold label says ot
 command = "script/claim"
 
 [ledger]
+# The default WIP limit for a repository without an entry in wip_limit_by_repository.
 wip_limit = 4
+# Provisional (2026-12-21): a repository with a larger triaged backlog may run more lanes.
+# nifeos/agent_workflow falls to 6 if more than 1 in 4 of its first 20 merges after this
+# setting needed a conflict-resolution commit (a merge of main that changed a file in the lane's
+# own diff), and may rise to 12 if fewer than 1 in 10 did.
+[ledger.wip_limit_by_repository]
+"nifeos/agent_workflow" = 8
 
 [triage]
 # At most this many untriaged issues one owner run acts on, oldest first.

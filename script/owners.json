@@ -45,6 +45,11 @@
     "owner": "repo-owner",
     "description": "Decide in code whether an author, a comment or an accepting label is trusted, before any text is read."
   },
+  "config": {
+    "script": "agents/repo-owner/scripts/config.py",
+    "owner": "repo-owner",
+    "description": "Load and check the repo-owner configuration; --selftest checks the loader."
+  },
   "agent_id": {
     "script": "script/agent_id",
     "owner": "senior-engineer",
@@ -134,6 +139,11 @@
     "script": "script/senior_model",
     "owner": "repo-owner",
     "description": "Pick the senior engineer's model from the lane's class: flash for standard, opus for security."
+  },
+  "review_wait": {
+    "script": "script/review_wait",
+    "owner": "shepherd",
+    "description": "Run a plan or final reviewer, wait for its exit and report whether a review landed."
   },
   "stale_lanes": {
     "script": "script/stale_lanes",

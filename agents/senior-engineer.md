@@ -69,10 +69,22 @@ not code: the one edit you make yourself is a pull request's body or a comment.
 5. **Plan and code review.** Two independent reviews cover the work, each gated by its own scope.
    A fresh `pull-request-reviewer` does each, never a fork, and each has one rule: answer every
    finding, or say on the pull request why not, then record the review.
-   For a Flash lane, or a Sonnet senior that took one over, both reviews are by a Claude Opus
-   `pull-request-reviewer` under Claude Code, whatever the scope; a Sonnet senior launches it
-   with the Agent tool. Every other review is launched under Claude Code with the Agent tool
-   too. An opencode `pull-request-reviewer` on Flash 1214 is not a plan or final review.
+   For a Flash lane, or a Sonnet senior that took one over, both reviews are by a
+   `pull-request-reviewer` on Claude Opus 5.5, whatever the scope. Every other review is by the
+   same reviewer on the same model. A reviewer on its routed model, Flash 1214, is not a plan or
+   final review, so every start names `--model openrouter/anthropic/claude-opus-5.5`. You start
+   the reviewer yourself through the launcher, the one way an agent starts a session: from a
+   checkout of nifeos/agent_workflow, in one foreground shell call whose tool timeout is 3600000 ms,
+   run `script/review_wait run <owner>/<repo>#<N> -- start <worktree> <brief-file> --agent
+   pull-request-reviewer --parent <your uuid> --model openrouter/anthropic/claude-opus-5.5 --line
+   --timeout 3000`, which is the launcher's start with a waiter on the reviewer's exit. It prints
+   `review-landed <url>` when a review is on the pull request, `review-missing` when the reviewer
+   ended without posting one (a failure: report it and start no second reviewer for that wait) and
+   `review-refused` when the launcher started none. The brief is `plan` or `final` with the pull
+   request's URL. The launcher counts the reviewer in
+   `status` under your owner string, never queues it, and refuses it unless you are a
+   `senior-engineer` or `lane` that it started and `--parent` is your own agent. A bare `claude -p`
+   or `opencode run` is refused by the rule hook (`refuse-rule-breaks`, `bare-session`).
    - The plan review reads the specification before the first handoff, and for a Flash lane (or a
      Sonnet senior that took one over) it is always due; otherwise it is due only when the work
      touches the kernel, a wire format, a published crate's interface or a trust, permission or
@@ -90,11 +102,11 @@ not code: the one edit you make yourself is a pull request's body or a comment.
      with the pull request's URL, and answer with a junior's commit. Run it again only when an
      answer changed code the first review covered.
 
-   A Flash senior cannot start a Claude Code agent under opencode: it posts a comment whose last
-   line is `WAITING plan-review on <owner>/<repo>#<N>` or `WAITING final-review on
-   <owner>/<repo>#<N>`, releases the owner line (`none`, with the time) and ends its turn,
-   reporting it to the maintainer. When the Claude week is exhausted, the wait stands
-   (`skills/queue/SKILL.md`, "Routing"). A plan review whose verdict is `hand off after the
+   A senior whose reviewer start the launcher refuses (no free slot, or the credit reserve, which
+   `start` names) posts a comment whose last line is `WAITING plan-review on <owner>/<repo>#<N>`
+   or `WAITING final-review on <owner>/<repo>#<N>`, releases the owner line (`none`, with the
+   time) and ends its turn, reporting it to the maintainer. While Claude credits are exhausted,
+   the wait stands (`skills/queue/SKILL.md`, "Routing"). A plan review whose verdict is `hand off after the
    blocking items` is a send-back; `needs the architect` is not one. The senior answering a
    send-back posts `Plan send-back <n>: <review URL>` on the pull request, where `n` is the
    lane's count of send-backs across its whole life, starting at 1; on `n = 2` it also posts
@@ -135,9 +147,10 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    gives each shell call its own process namespace, a detached junior dies with the call and
    `wait` reports `launcher gone`: supervise there (`script/opencode_junior`, BUGS).
 
-   The fallback is a junior on Sonnet in Claude Code (Agent tool, `model: sonnet`, foreground),
-   always supervised. Use it when opencode is not on your machine, or when a junior fails twice on
-   one item. When you wait on a run you started in the background, post a pull request comment
+   The fallback is a junior on Claude Sonnet 5.5, started through the launcher (`script/opencode_junior
+   start <worktree> <brief-file> --parent <your uuid> --model
+   openrouter/anthropic/claude-sonnet-5.5`), always supervised. Use it when a junior fails twice
+   on one item. When you wait on a run you started in the background, post a pull request comment
    whose last line is `WAITING junior <session> on <owner>/<repo>#<N>`, and end the turn with the
    same line. In a supervised lane, parallel juniors work only on disjoint files. Each stages only
    its own paths, and the one you name gates and pushes. Mechanical items (merging main in, a
@@ -145,9 +158,8 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    Every brief names the owner string, so the junior can check it. If the junior claims, the brief
    names the model it sets in `NIFE_CLAIM_MODEL` (`'DeepSeek V4.1 Flash 1017
    <noreply@deepseek.com>'`, or `'Claude Sonnet 5.5'`). Every brief also names the junior's
-   attribution trailer. While the Claude subscription's week is exhausted, the Claude Code
-   fallback cannot run: answer an opencode failure with another opencode junior, or stop and
-   report it.
+   attribution trailer. While Claude credits are exhausted, the launcher refuses the fallback:
+   answer a failure with another DeepSeek junior, or stop and report it.
 
    Research the specification needs goes to `research-gatherer`, never to a junior: from a checkout
    of nifeos/agent_workflow, run `script/opencode_junior start <worktree> <brief-file> --parent
@@ -159,13 +171,13 @@ not code: the one edit you make yourself is a pull request's body or a comment.
 
 7. **Review**, in a supervised lane and on a return, the diff (`git log -p <base>..HEAD`), not the
    summary, and every gate's exit code.
-   Send fixes back with `script/opencode_junior continue`, or SendMessage to a Claude Code junior.
+   Send fixes back with `script/opencode_junior continue`.
    Answer a junior's stop when the specification, a ruling or a standing rule settles it, and edit
    the specification in place when the answer changes it.
 8. **Final review.** For a Flash lane, or a Sonnet senior that took one over, a Claude Opus
-   `pull-request-reviewer` under Claude Code reads the final head before the pull request is
-   marked ready; a Sonnet senior launches it with the Agent tool, and a Flash senior posts the
-   final-review wait as step 5 says. Otherwise run the code review when step 5's scope calls for
+   `pull-request-reviewer` reads the final head before the pull request is marked ready; start it
+   through the launcher as step 5 says, and post the final-review wait there when the launcher
+   refuses. Otherwise run the code review when step 5's scope calls for
    it. A final review is clean when every finding is answered on the pull request and no
    Blocking finding is left open.
 9. **Finish.** Confirm the remote head is the commit you reviewed (`git ls-remote` against
@@ -194,23 +206,26 @@ check` reads the table below and fails when it and the routing table disagree.
 
 Under opencode the specifying senior and the fresh senior that judges run on
 `openrouter/deepseek/deepseek-v4.1-flash-1214`, the stronger snapshot, and the junior carries the
-work out on `openrouter/deepseek/deepseek-v4.1-flash-1017`, the cheaper one. In Claude
-Code the same roles take the `model:` line of their definitions: `opus` for the senior that
-specifies and for the fresh senior that judges, `sonnet` for a fallback junior. The judge is a
+work out on `openrouter/deepseek/deepseek-v4.1-flash-1017`, the cheaper one. Where a role runs
+on Claude, it is started through the launcher with `--model`: `openrouter/anthropic/claude-opus-5.5`
+(`opus`) for a security lane's senior and for a reviewer, `openrouter/anthropic/claude-sonnet-5.5`
+(`sonnet`) for a fallback junior or senior. The judge is a
 new launch of this definition, not the senior that specified: the specifying senior ends at the
 handoff (step 6), and the returning senior starts from the waiter's brief ("Return").
 
 The lane's class picks its senior's model: `script/senior_model <class>` picks it, and its
 docstring states the four-condition security test. Every senior lane that is not security work,
 whatever its kind, runs on DeepSeek V4.1 Flash 1214 under opencode; a security lane runs on
-Claude Opus 5.5 under Claude Code. A standard senior starts with `script/opencode_junior start
-<worktree> <brief> --agent senior-engineer --parent <uuid> --detach --pull-request
-<owner>/<repo>#<N>` (or `--agent lane`), and the launcher runs `script/opencode_junior wait
-<session>` and routes its exit by the senior-waiter row of `skills/queue/SKILL.md` ("Routing").
-A Flash senior whose plan is sent back twice moves to a Claude Sonnet senior: its launcher starts
-a Claude Code `senior-engineer` with `model: sonnet`, which takes the lane, makes its own empty
-`claim:` commit with its trailer, revises the specification, and gets the Opus reviews step 5 and
-step 8 give a Flash lane; the trial row records `arm=sonnet` and `notes+=fallback_from=flash`.
+Claude Opus 5.5, started through the launcher with `--model openrouter/anthropic/claude-opus-5.5`
+(the same `start` as below, which an owner seat may run for a security lane). A standard senior
+starts with `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent
+<uuid> --detach --pull-request <owner>/<repo>#<N>` (or `--agent lane`), and the launcher runs
+`script/opencode_junior wait <session>` and routes its exit by the senior-waiter row of
+`skills/queue/SKILL.md` ("Routing"). A Flash senior whose plan is sent back twice moves to a Claude
+Sonnet senior: its launcher starts it with `start ... --agent senior-engineer --model
+openrouter/anthropic/claude-sonnet-5.5`, and it takes the lane, makes its own empty `claim:` commit
+with its trailer, revises the specification, and gets the Opus reviews step 5 and step 8 give a
+Flash lane; the trial row records `arm=sonnet` and `notes+=fallback_from=flash`.
 
 ## Return
 
@@ -271,7 +286,7 @@ the worktree. Never read the junior's log or its session. Post a comment on the 
   lines. For `exit launcher gone`, first confirm that no opencode still runs on that session (`ps
   -A -o pid=,command= | grep <session>`); one that does is a stop. Continue the same session once,
   detached, with a message that says what is left. A second failure on one item falls back to a
-  Sonnet junior in Claude Code, supervised.
+  Claude Sonnet 5.5 junior started through the launcher, supervised.
 
 ## Lasting design lives in the tree
 
@@ -349,8 +364,7 @@ Then, when your brief names the private trial log, add the lane's row to it: one
 says whether you sent a junior's work back; `ci_failures_before_green` counts them; `notes` holds
 your own UUID and each junior's (the `agent` line of `script/agent_id show <session or agent id>`),
 then, for each opencode session, the cost line of its last `script/opencode_junior` run (the line
-is cumulative over `start` and `continue`), the tokens your harness reported for each Claude Code
-junior you launched, and anything a reader of the row needs; each reviewer's tokens go to
+is cumulative over `start` and `continue`), and anything a reader of the row needs; each reviewer's tokens go to
 `script/trial_cost --reviewer`, not to `notes`. `kind` and `arm` are as
 your brief gives them: `kernel`, `crates` or `tooling`, and `flash`, `opus` or `sonnet` (not
 `excluded`); a Sonnet senior that took over from a Flash lane adds `notes+=fallback_from=flash`.
@@ -365,7 +379,9 @@ or where it is.
 
 Open the report with `From: <your uuid> · To: <your parent's uuid>`: your UUID as in the measures
 line, your parent's from the Agent line at the top of your brief, and `none` for either the ledger
-does not know.
+does not know. The next line is `Result: <the outcome> <the pull request's URL>`, the
+whole line under 100 characters, URL included. `script/opencode_junior --line` prints it
+to whoever waits on you, so it alone must tell them what happened.
 
 Lead with the outcome: the pull request and head commit, each gate and
 its exit code, and what did not work. Say which juniors ran and what you sent back. Name any
