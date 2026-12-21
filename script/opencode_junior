@@ -325,7 +325,8 @@ refused (on Linux also from an orphan), a seat that launches two seat lanes, bot
 `status` while both run and the second launched while the first runs, a third refused at
 `per_owner` and not queued, another repository, another parent, a seat that is gone, a launcher's
 child that is not a seat and a junior's forged orchestrator state refused,
-both stopped when the seat ends and when it times out, and `--issue` refused outside a seat and
+both stopped when the seat ends and when it times out, a seat stopped by SIGTERM stopping its
+lane, and `--issue` refused outside a seat and
 inside a seat lane, a nested `start` with a forged `ps` first on `PATH` and one
 with a `sitecustomize` on `PYTHONPATH` and one through a tree of symbolic links to the checkout,
 each refused, a continue from the wrong directory refused naming the row's directory, a continue
@@ -1350,6 +1351,7 @@ def run_junior(binary, worktree, args, timeout, agent=AGENT):
             stop_reaping()
             stop_lanes()
             kill_tree(proc.pid, orphans=True)
+            stop_lanes()
         finally:
             stop_reaping()
             for sig, old in previous.items():
@@ -3172,6 +3174,38 @@ def selftest_seat_lanes(expect):
                     os.close(fd)
                 expect('seat lane 14 a launcher child that is not a seat is refused', message,
                        refusal)
+
+                signal_done = os.path.join(tmp, 'signal.done')
+                signal_seat = write_script('signal.sh', [
+                    seat_line, lane_start('o/s#1', '"$SEAT"', 'sg1', unset),
+                    f'touch {q(signal_done)}'])
+                r = run('start', tmp, brief, '--agent', 'repo-owner', '--repository', 'o/s',
+                        '--parent', 'none', '--detach',
+                        FAKE_OPENCODE_PID_FILE=os.path.join(out, 'signal.pid'),
+                        FAKE_OPENCODE_RUN=f'sh {q(signal_seat)}',
+                        FAKE_OPENCODE_RUN_DONE=signal_done)
+                signal_session = session_of_text(r.stdout)
+                watched.append(signal_session)
+                s_lane = None
+                give_up = time.monotonic() + 30
+                while time.monotonic() < give_up:
+                    s_lane = session_of_text(text('sg1.out'))
+                    if s_lane:
+                        break
+                    time.sleep(0.1)
+                watched.append(s_lane)
+                seat_pid = launcher_of(signal_session)
+                if seat_pid:
+                    os.kill(seat_pid, signal.SIGTERM)
+                rw = run('wait', signal_session, '--timeout', '60') if signal_session else None
+                lw = run('wait', s_lane, '--timeout', '30') if s_lane else None
+                after = run('status')
+                expect('seat lane 16 a seat stopped by SIGTERM stops its lane',
+                       (rw.stdout.split('\n')[0] if rw else None,
+                        any(line.startswith('Lane: ') and 'exit signal SIGTERM' in line
+                            for line in (lw.stdout.split('\n') if lw else [])),
+                        any(f'row {s_lane} ' in line for line in after.stdout.split('\n'))),
+                       (f'repo-owner {signal_session} failed o/s', True, False))
             finally:
                 for session in watched:
                     pid = launcher_of(session)
