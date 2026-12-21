@@ -100,9 +100,7 @@ Rules:
   owner it knows has ended; the next agent takes it. Nobody writes another agent's id onto the
   line, except that a bracketed lane's specifying senior writes the owner string that
   `script/opencode_junior mint` printed for the junior it is about to start
-  (`agents/senior-engineer.md`, step 6), and that a shepherd starting a Claude Opus
-  `pull-request-reviewer` on the `review` route writes the reviewer's owner string on the line
-  while it runs (`agents/shepherd.md`, "Stalled lanes"). A pull request parked for the architect
+  (`agents/senior-engineer.md`, step 6). A pull request parked for the architect
   or the bench has its owner set to `none`, with the time, when it is parked.
 - **Juniors** work under the owner their brief names: the senior's, or in a bracketed lane their
   own string. They read the line, confirm it, and never rewrite it or set `lane.owner`. Where the
@@ -286,24 +284,34 @@ action: the first row that matches it.
 | a draft | read its hold paragraph (`Held on`, `Blocked on:`, `Blocked-by:`, `needs-architect` and its `Ask:` comment); every item it waits on needs a mover. A reviewed draft is never held for demand: route it to finish and merge |
 | an architect fork | the item carries `needs-architect` and an `Ask:` comment (`skills/writing/SKILL.md`, "Asking for a ruling"), added only after an independent review of the ask; park it and never route it to a lane. If one is missing, park it and report it to the maintainer |
 | a credential, a bench session or a crates.io step | report to the maintainer and park it; never route these to a lane. A bench session runs under `bench-operator` (`agents/bench-operator.md`), with the architect at the desk |
-| the waiter on a session started with `--agent senior-engineer` or `--agent lane` exits 0 (`script/agent_id show <session>` names its `agent_type`) | read the pull request's newest `WAITING` or `STOP` line: `WAITING junior <session>` starts that junior's waiter; `WAITING plan-review` or `WAITING final-review` does nothing, since the `review` route takes it; `STOP sonnet-fallback` starts a Claude Code `senior-engineer` with `model: sonnet`, whose brief names the pull request and the two send-backs; anything else goes to the maintainer |
+| the waiter on a session started with `--agent senior-engineer` or `--agent lane` exits 0 (`script/agent_id show <session>` names its `agent_type`) | read the pull request's newest `WAITING` or `STOP` line: `WAITING junior <session>` starts that junior's waiter; `WAITING plan-review` or `WAITING final-review` does nothing, since the `review` route takes it; `STOP sonnet-fallback` starts an opencode `senior-engineer` on Sonnet (`--agent senior-engineer --model openrouter/anthropic/claude-sonnet-5.5`), whose brief names the pull request and the two send-backs; anything else goes to the maintainer |
 | the waiter on a session started with `--agent shepherd` exits 0 (`script/agent_id show <session>` names its `agent_type` `shepherd`) | read its last message as a shepherd report: start each `WAITING watch` line it names, and report every maintainer item; never launch a senior from it |
 | the junior waiter exits 0 (`junior <session> done`, `stopped` or `failed`) | release the junior's owner (`none`, with the time), then launch a fresh `senior-engineer` on the lane's arm (`sonnet` when the pull request carries a `STOP sonnet-fallback` line, `opus` for a security lane, else `flash`) with the waiter's whole output as its brief, plus one line saying whether it may mark ready and arm (as the first senior's brief said; without that brief, it may not); a shepherd under opencode reports a security lane's senior, or an `opus` or `sonnet` arm, to the maintainer instead of launching it |
 | the junior waiter exits 2 (`running`) | not an event; start the waiter again |
+| `script/review_wait` prints `review-landed <url>` (exit 0), or a shepherd's brief opens `review-ended <owner>/<repo>#<N> landed <url>` | the reviewer ended and its review is on the pull request: take the `new-lane` route for that one pull request in the same turn, without waiting for the sweep or for the lane to read as idle, and read no other pull request |
+| `script/review_wait` prints `review-missing <result line>` (exit 2), or a brief opens `review-ended <owner>/<repo>#<N> missing` | the reviewer ended without posting a review: a failure, never an answered wait. Start no second reviewer for this wait; record `parked: sweep (review missing)` and report the result line to the maintainer |
+| `script/review_wait` prints `review-refused <message>` (exit 3) | the launcher started no reviewer; leave the wait standing for the sweep |
 | a `review` route, or `new-lane` on an answered review wait | as `agents/shepherd.md` ("Stalled lanes") says |
 | `closed` | drop the row |
 | `merged` | drop the row, then run `script/merge_records list <owner>/<repo>#<N>` and give each record it names to its consumer ("The records a merge leaves"); a record it refuses has no consumer and is reported to the maintainer |
 | `timeout` | not an event; start the watcher again, except under opencode, where the row becomes `parked: sweep (watcher timeout)` ("The watch run") |
 
-When the Claude week is exhausted, no reviewer is launched: a review wait stays on the line and
-the sweep leaves it standing until the week resets. THE CLAUDE WEEK. The Claude week is exhausted
-when `claude -p "/usage"`, run with stdin from `/dev/null`, prints a line
-`Current week (all models): <N>% used · day <d> of 7 · resets <when>` (the separator is U+00B7)
-whose integer before `% used` is 100, or when a Claude Code launch fails with the usage-limit
-error. The text at 100% is assumed, not observed. Neither condition may be assumed: run the
-command, or see the launch fail. A review answers the wait as `script/stale_lanes` ("RULE 5")
-says. The shepherd runs the test at each sweep before it launches a reviewer; a wait held by a
-failed launch is tried again at the next sweep.
+When Claude credits are exhausted, no reviewer is launched: a review wait stays on the line and
+the sweep leaves it standing until credits return. The launcher is the test: `script/opencode_junior
+start` refuses a start the credit reserve does not allow (`reserve_usd` in the orchestrator policy),
+and its refusal names why. Do not assume the state; see the refusal. A review answers the wait as
+`script/stale_lanes` ("RULE 5") says. The shepherd starts the reviewer at each sweep; a wait held by
+a refused start is tried again at the next sweep.
+
+Whoever starts a plan or final reviewer starts it under `script/review_wait run <owner>/<repo>#<N>
+-- start ...`, which is the waiter on its exit: the launcher's foreground `start` returns when the
+reviewer ends, and `review_wait` then reads the pull request for a review dated after the start.
+The exit is the event, so the lane's next step starts when the review lands, and no sweep is the
+mover between them. A starter that is not the shepherd (a top-level session) adds `--wake
+<checkout> --parent <uuid>`, which starts one detached shepherd run for that pull request with the
+brief `review-ended <owner>/<repo>#<N> landed <url>` or `... missing`; a shepherd run started so
+routes that pull request alone, by the three rows above. The sweep stays the backstop for a
+session that died before it could act.
 
 ## Dependency reviews
 

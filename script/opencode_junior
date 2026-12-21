@@ -144,7 +144,7 @@ given is recorded, and without one it keeps the session's model. A session the l
 cannot start another, nor run or detach one: `start`, `continue`, `drain` and `--detach` are
 refused in any process that belongs to it, because the child would die with the tool call that
 ran it, and a detached launcher with that call's process namespace; launch the child from the
-session that started this one. The one exception is a seat lane (below). Any one of three signals
+session that started this one. The exceptions are a seat lane and a lane's reviewer (below). Any one of three signals
 refuses. `OPENCODE_JUNIOR_LAUNCHED=1`,
 which the launcher writes into opencode's environment and its shells inherit, is the fast path.
 `OPENCODE_SESSION_ID` naming a handle with a launch row in the agent ledger is the second; a
@@ -238,6 +238,21 @@ nothing recorded. The state names the issue under `issue` and the seat's session
 When the seat's run ends, however it ends, its launcher stops every seat lane still running
 (`stop_seat_lanes`), so a seat launches nothing that outlives it. Its `wait` brief opens
 `lane <session> <succeeded|failed> <owner>/<repo>#<N>` and wakes no senior.
+
+`start <dir> <brief> --agent pull-request-reviewer --parent <uuid> [--model M]` is the other start
+allowed inside a launcher session (nifeos/agent_workflow#294): a lane's senior starts its plan or
+final reviewer in the foreground and waits for it. The launcher allows it only when its nearest
+launcher ancestor started a `senior-engineer`, `lane` or `shepherd` (`run --standalone --agent <role> --format
+json --session <S>`), holds that session's orchestrator row, and `--parent` is that senior's own
+agent (`reviewer_parent_of_caller`); otherwise it is refused, as with `--detach` or `--session`.
+Its admission owner is the senior's owner string, so the reviewer is a row in `status` beside the
+senior and `per_owner` bounds it. It is never queued: a refusal prints `opencode_junior: not
+admitted (<reason>); a reviewer started inside a lane session is never queued` and exits 1. A
+reviewer starts nothing itself, since it is not a senior. Models: `--model
+openrouter/anthropic/claude-opus-5.5` or `...claude-sonnet-5.5` name a Claude model through
+OpenRouter, each with a `TRAILERS` row and a provider pin. This launcher still starts no session
+through `script/sandbox` and mints no role token for any role; a reviewer gets what every launched
+session gets.
 
 Every run holds that lock, detached or not: a foreground `start` or `continue` takes
 `<session>.lock` before opencode starts and lets it go when opencode ends, and refuses with
@@ -535,6 +550,10 @@ FLASH = 'openrouter/deepseek/deepseek-v4.1-flash-1017'
 # architect's trial of 2026-12-17 (UTC) has an interim checkpoint on 2026-12-18, when the Claude
 # Code week resets.
 FLASH_STRONG = 'openrouter/deepseek/deepseek-v4.1-flash-1214'
+# The Claude models, reached through OpenRouter on the maintainer's API credits (#233). No role is
+# routed to them: a lane that needs one names it with `--model`.
+CLAUDE_OPUS = 'openrouter/anthropic/claude-opus-5.5'
+CLAUDE_SONNET = 'openrouter/anthropic/claude-sonnet-5.5'
 # The models this launcher runs, keyed by the opencode model it passes, and the parts of each
 # model's whole Co-Authored-By trailer (nifeos/agent_workflow#92, ruled 2026-12-14: the launcher
 # supplies the trailer, and no model fills in a template). The trailer names the snapshot that
@@ -553,6 +572,20 @@ BUILTIN_TRAILERS = {
     'openrouter/deepseek/deepseek-v4.1-flash-1214': {
         'name': 'DeepSeek V4.1 Flash',
         'address': 'noreply@deepseek.com',
+    },
+    # The Claude models a lane runs on through OpenRouter's API credits (nifeos/agent_workflow#233,
+    # #294): a plan or final review, a security lane's senior and the Sonnet fallback senior start
+    # with `--model` naming one of these. The id names no snapshot, so the row says none, and the
+    # trailer is the plain `Claude Opus 5.5` that the hook's `trailer-address` rule expects.
+    CLAUDE_OPUS: {
+        'name': 'Claude Opus 5.5',
+        'address': 'noreply@anthropic.com',
+        'snapshot': NO_SNAPSHOT,
+    },
+    CLAUDE_SONNET: {
+        'name': 'Claude Sonnet 5.5',
+        'address': 'noreply@anthropic.com',
+        'snapshot': NO_SNAPSHOT,
     },
     'openrouter/openrouter/free': {
         'name': 'OpenRouter Free Models Router',
@@ -578,6 +611,10 @@ PASSED_PREFIXES = ('WAITING ', 'STOP ', 'MAINTAINER ')
 SEAT_ROLE = 'repo-owner'
 SEAT_OWNER = 'repo-owner:{repository}'
 LANE_ROLES = ('senior-engineer', 'lane')
+REVIEW_ROLE = 'pull-request-reviewer'
+# The launched roles that may start a reviewer in the foreground: a senior for its own plan and
+# final reviews, and the shepherd for the `review` route (nifeos/agent_workflow#294).
+REVIEW_PARENTS = LANE_ROLES + ('shepherd',)
 LANE_INSTRUCTION = ('A seat lane that the repo-owner seat {seat} launched for {issue} ended. No '
                     'senior returns to it: the seat that waits on it reads the issue\'s pull '
                     'request as agents/repo-owner.md ("The top-up") says.')
@@ -597,7 +634,7 @@ ROLES = {
     'lane': {'mode': 'all', 'extra': ('subagent',)},
     'shepherd': {'mode': 'all', 'extra': ('subagent',)},
     'technical-writer': {'mode': 'all', 'extra': ('subagent',)},
-    'pull-request-reviewer': {'mode': 'subagent', 'deny': ('edit',)},
+    'pull-request-reviewer': {'mode': 'all', 'deny': ('edit',)},
     'organization-steward': {'mode': 'primary'},
     'repo-owner': {'mode': 'all', 'extra': ('subagent',), 'deny': ('edit',)},
 }
@@ -1762,6 +1799,7 @@ def run_start(args, admitted=None):
     repository = getattr(args, 'repository', None)
     issue = getattr(args, 'issue', None)
     seat_session = getattr(args, 'seat_session', None)
+    reviewer_of = getattr(args, 'reviewer_of', None)
     rank = getattr(args, 'rank', None)
     need_directory(args.worktree)
     brief = read_text(args.brief, 'brief')
@@ -1812,11 +1850,14 @@ def run_start(args, admitted=None):
             decision = orchestrator.admit(
                 policy, state_path, request, session,
                 SEAT_OWNER.format(repository=repository) if repository else owner,
-                lane, pid=os.getpid(), queue=issue is None)
+                lane, pid=os.getpid(), queue=issue is None and reviewer_of is None)
         except orchestrator.Error as err:
             raise Failure(str(err))
         if not decision['admitted'] and issue is not None:
             raise Failure(f"not admitted ({decision['reason']}); a seat lane is never queued")
+        if not decision['admitted'] and reviewer_of is not None:
+            raise Failure(f"not admitted ({decision['reason']}); a reviewer started inside a "
+                          f"lane session is never queued")
         if not decision['admitted']:
             print(f"orchestrator: queued {decision['position']} ({decision['reason']})")
             return 0
@@ -1888,6 +1929,7 @@ def queued_start(entry):
     args.repository = stored.get('repository')
     args.issue = stored.get('issue')
     args.seat_session = None
+    args.reviewer_of = None
     args.rank = stored.get('rank')
     args.line = bool(stored.get('line'))
     args.session = stored.get('session') if args.parent is None else None
@@ -2466,6 +2508,77 @@ def inside_lane_session(env=None, table=None, pid=None):
     return launcher_ancestor(table, pid) is not None
 
 
+def launched_session(table, pid=None):
+    """`(launcher pid, role, session)` of the opencode that the nearest launcher ancestor started
+    on this process's own line, read from the arguments `run_junior` writes (`run --standalone
+    --agent <role> --format json --session <S>`, at their places; the binary is word 0, or word 1
+    when an interpreter comes first, as for the stand-in), else None. Words elsewhere (a title, a
+    shell text) never count. Raises Failure as `launcher_ancestor` does."""
+    ancestor = launcher_ancestor(table, pid)
+    if ancestor is None:
+        return None
+    # the opencode that launcher started, on this process's own line, names its session in its
+    # arguments; the state and the ledger, which the caller's environment chooses, only cross-check
+    at = os.getpid() if pid is None else pid
+    while table[at][0] != ancestor:
+        at = table[at][0]
+    words = table[at][1]
+    for b in (0, 1):
+        if (words[b + 1:b + 4] == ['run', '--standalone', '--agent'] and len(words) > b + 8
+                and words[b + 5:b + 8] == ['--format', 'json', '--session']
+                and re.fullmatch(ANY_SESSION_FORM, words[b + 8])):
+            return ancestor, words[b + 4], words[b + 8]
+    return None
+
+
+def launched_row(ancestor, session, state_path=None):
+    """The orchestrator row of `session`, held by the launcher `ancestor`, whose launcher still
+    runs, else None. `snapshot` does not reclaim stale rows, so a row whose session lock is free is
+    a session that is gone."""
+    orchestrator = load_orchestrator()
+    try:
+        state = orchestrator.snapshot(state_path or orchestrator.default_state_path())
+    except orchestrator.Error as err:
+        raise Failure(str(err))
+    row = next((r for r in state['rows']
+                if r.get('pid') == ancestor and r.get('session') == session), None)
+    if row is None or not launcher_running(session):
+        return None
+    return row
+
+
+def agent_of_session(session):
+    """The agent id the ledger gives the session `session`, else None."""
+    ids = load_agent_id()
+    ledger = ids.default_ledger()
+    try:
+        record = ids.by_handle(ids.agents(ids.read_rows(ledger)), session)
+    except OSError as err:
+        raise Failure(f'cannot read the agent ledger {ledger}: {err.strerror}')
+    return record['agent'] if record is not None else None
+
+
+def reviewer_parent_of_caller(parent, table=None, pid=None, state_path=None):
+    """The session of the senior this process runs under, which may start a pull-request-reviewer
+    in the foreground (#294): the nearest launcher ancestor started a `senior-engineer`, `lane` or `shepherd`
+    (`launched_session`), the launcher holds that session's orchestrator row, and `parent` is that
+    senior's agent. The reviewer is a child of the senior and counts in `status` like any run; it
+    can start nothing itself, since it is not a senior. Raises Failure otherwise."""
+    refusal = Failure(f'--agent {REVIEW_ROLE} inside a lane session is allowed only to the '
+                      f'senior-engineer, lane or shepherd that the launcher started, which waits for it')
+    table = process_arguments() if table is None else table
+    found = launched_session(table, pid)
+    if found is None or found[1] not in REVIEW_PARENTS:
+        raise refusal
+    ancestor, _role, session = found
+    if launched_row(ancestor, session, state_path) is None:
+        raise refusal
+    senior = agent_of_session(session)
+    if senior is None or parent != senior:
+        raise Failure(f"a reviewer needs --parent {senior or 'unknown'}, the caller's own agent")
+    return session
+
+
 def seat_of_caller(issue, parent, table=None, pid=None, state_path=None):
     """The session of the repo-owner seat this process runs under, which may start a seat lane for
     `issue`: the nearest launcher ancestor (`launcher_ancestor`, always consulted, the stand-in
@@ -2477,26 +2590,10 @@ def seat_of_caller(issue, parent, table=None, pid=None, state_path=None):
     otherwise."""
     refusal = Failure('--issue starts a seat lane, which only a repo-owner seat may start')
     table = process_arguments() if table is None else table
-    ancestor = launcher_ancestor(table, pid)
-    if ancestor is None:
+    found = launched_session(table, pid)
+    if found is None or found[1] != SEAT_ROLE:
         raise refusal
-    # the opencode that launcher started, on this process's own line, names the seat in its
-    # arguments; the state and the ledger, which the caller's environment chooses, only cross-check
-    at = os.getpid() if pid is None else pid
-    while table[at][0] != ancestor:
-        at = table[at][0]
-    words = table[at][1]
-    # the arguments run_junior writes for a seat, at their places; the binary is word 0, or word 1
-    # when an interpreter comes first, as for the stand-in. Words elsewhere (a title, a shell text)
-    # never count.
-    head = ['run', '--standalone', '--agent', SEAT_ROLE, '--format', 'json', '--session']
-    seat = None
-    for b in (0, 1):
-        if words[b + 1:b + 8] == head and len(words) > b + 8:
-            seat = words[b + 8]
-            break
-    if seat is None or not re.fullmatch(ANY_SESSION_FORM, seat):
-        raise refusal
+    ancestor, _role, seat = found
     orchestrator = load_orchestrator()
     try:
         state = orchestrator.snapshot(state_path or orchestrator.default_state_path())
@@ -2541,6 +2638,7 @@ def parse(argv):
         rank = None
         issue = None
         seat_session = None
+        reviewer_of = None
         line = False
 
     if not argv:
@@ -2625,16 +2723,23 @@ def parse(argv):
         if ns.agent not in LANE_ROLES:
             raise Failure('--issue needs --agent senior-engineer or --agent lane')
         ns.seat_session = seat_of_caller(ns.issue, ns.parent)
-    if ns.detach and ns.seat_session is None and inside_lane_session():
+    if (command == 'start' and ns.agent == REVIEW_ROLE and ns.seat_session is None
+            and inside_lane_session()):
+        if ns.detach or ns.session is not None:
+            raise Failure(f'a {REVIEW_ROLE} started inside a lane session runs in the foreground '
+                          f'with --parent; drop --detach and --session')
+        ns.reviewer_of = reviewer_parent_of_caller(ns.parent)
+    nested = ns.seat_session is not None or ns.reviewer_of is not None
+    if ns.detach and not nested and inside_lane_session():
         raise Failure('--detach is refused inside a lane session: the detached launcher dies with '
                       'this tool call; launch the child from the session that started this one')
-    if command == 'start' and ns.seat_session is None and inside_lane_session():
+    if command == 'start' and not nested and inside_lane_session():
         raise Failure('start is refused inside a lane session: a session the launcher started '
                       'cannot start another')
-    if command == 'continue' and ns.seat_session is None and inside_lane_session():
+    if command == 'continue' and not nested and inside_lane_session():
         raise Failure('continue is refused inside a lane session: a session the launcher '
                       'started cannot run another')
-    if command == 'drain' and ns.seat_session is None and inside_lane_session():
+    if command == 'drain' and not nested and inside_lane_session():
         raise Failure('drain is refused inside a lane session: a session the launcher started '
                       'cannot start another')
     if (command == 'start' and ns.detach and ns.pull_request is None and ns.repository is None
@@ -3561,6 +3666,233 @@ def selftest_seat_lanes(expect):
                             for line in (lw.stdout.split('\n') if lw else [])),
                         any(f'row {s_lane} ' in line for line in after.stdout.split('\n'))),
                        (f'repo-owner {signal_session} failed o/s', True, False))
+            finally:
+                for session in watched:
+                    pid = launcher_of(session)
+                    if isinstance(pid, int) and launcher_running(session):
+                        with contextlib.suppress(ProcessLookupError, PermissionError):
+                            os.kill(pid, signal.SIGKILL)
+                for name in os.listdir(out):
+                    if name.endswith('.pid'):
+                        with open(os.path.join(out, name)) as f:
+                            value = f.read().strip()
+                        if value.isdigit() and alive(int(value)):
+                            with contextlib.suppress(ProcessLookupError, PermissionError):
+                                os.kill(int(value), signal.SIGKILL)
+    finally:
+        for name, value in previous.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
+def selftest_nested_reviewers(expect):
+    """A launched senior that starts its own pull-request-reviewer through the launcher (#294):
+    the reviewer is a counted row owned by the senior, held to per_owner and never queued, held to
+    the senior's own agent as parent, and refused to anyone that is not a launched senior. Each
+    numbered case is one `expect`."""
+    script = os.path.abspath(__file__)
+    agent_id = os.path.join(os.path.dirname(script), 'agent_id')
+    q = shlex.quote
+    names = ('XDG_CACHE_HOME', 'XDG_STATE_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR')
+    previous = {name: os.environ.get(name) for name in names}
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ['XDG_CACHE_HOME'] = tmp
+            brief = os.path.join(tmp, 'brief.md')
+            with open(brief, 'w') as f:
+                f.write('review the thing')
+            policy = os.path.join(tmp, 'review-policy.toml')
+            with open(policy, 'w', encoding='utf-8') as f:
+                f.write('[host]\nslots = 4\nper_owner = 1\ndisk_floor_gb = 0\n'
+                        'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
+                        '[queue]\norder = "oldest-waiting-first"\n')
+            os.environ['XDG_STATE_HOME'] = os.path.join(tmp, 'state')
+            os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
+            env = {key: value for key, value in os.environ.items()
+                   if not key.startswith('FAKE_OPENCODE_') and not key.startswith('GIT_')
+                   and key not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID')}
+            env['OPENCODE_BIN'] = STAND_IN
+            env['GIT_CEILING_DIRECTORIES'] = os.path.dirname(os.path.realpath(tmp))
+            ids = load_agent_id()
+            ledger = ids.default_ledger()
+            other = ids.mint(ledger, None, 'opencode', handle='ses_nestedreviewerparent000000', model=FLASH,
+                             agent_type=AGENT)
+            out = os.path.join(tmp, 'out')
+            os.makedirs(out)
+            host = local_host()
+            watched = []
+
+            def run(*args, **extra):
+                step_env = dict(env)
+                step_env.update(extra)
+                return subprocess.run([script, *args], env=step_env, stdin=subprocess.DEVNULL,
+                                      capture_output=True, text=True, timeout=120)
+
+            def text(name):
+                try:
+                    with open(os.path.join(out, name)) as f:
+                        return f.read()
+                except FileNotFoundError:
+                    return ''
+
+            def first(name):
+                return text(name).split('\n')[0]
+
+            def launcher_of(session):
+                state = read_state(session_path(session, '.json')) if session else None
+                return state['launcher_pid'] if state else None
+
+            def mark(path):
+                return q(os.path.join(out, path))
+
+            def write_script(name, lines):
+                path = os.path.join(tmp, name)
+                with open(path, 'w') as f:
+                    f.write('\n'.join(lines) + '\n')
+                return path
+
+            unset = 'env -u FAKE_OPENCODE_RUN -u FAKE_OPENCODE_SAY -u FAKE_OPENCODE_RUN_DONE'
+            who = '"$FAKE_OPENCODE_SESSION"'
+            self_line = (f"ME=$({q(agent_id)} show {who} | awk '$1==\"agent\"{{print $2; exit}}')")
+
+            def nested(prefix, name, *words):
+                return ' '.join([prefix, f'FAKE_OPENCODE_PID_FILE={mark(name + ".pid")}',
+                                 q(script), *words])
+
+            def reviewer_start(name, parent, prefix, *more):
+                call = nested(prefix, name, 'start', q(tmp), q(brief), '--agent',
+                              'pull-request-reviewer', '--parent', parent, *more)
+                return (f'{call} > {mark(name + ".out")} 2> {mark(name + ".err")}; '
+                        f'echo $? > {mark(name + ".code")}')
+
+            def status(name):
+                return f'{nested(unset, name + "-st", "status")} > {mark(name)} 2>&1'
+
+            release = os.path.join(tmp, 'release')
+            up = os.path.join(tmp, 'up')
+            never = os.path.join(tmp, 'never')
+            ready = os.path.join(tmp, 'ready')
+            open(ready, 'w').close()
+            inner = write_script('inner.sh', [
+                status('inside'),
+                reviewer_start('again', '"$FAKE_OPENCODE_PARENT"', unset)])
+            held_run = (f'env FAKE_OPENCODE_SAY=held FAKE_OPENCODE_RUN_DONE={q(release)} '
+                        f'FAKE_OPENCODE_PARENT="$ME" '
+                        f'FAKE_OPENCODE_RUN="sh {q(inner)}; touch {q(up)}"')
+            quick = (f'env FAKE_OPENCODE_SAY=done FAKE_OPENCODE_RUN_DONE={q(ready)} '
+                     f'FAKE_OPENCODE_RUN=true')
+            senior_done = os.path.join(tmp, 'senior.done')
+            senior = write_script('senior.sh', [
+                self_line, f'echo "$ME" > {mark("me")}',
+                status('before'),
+                f'( {reviewer_start("held", "$ME", held_run)} ) &',
+                f'for i in $(seq 200); do [ -e {q(up)} ] && break; sleep 0.1; done',
+                status('during'),
+                reviewer_start('third', '"$ME"', quick),
+                f'touch {q(release)}; wait',
+                reviewer_start('after', '"$ME"', quick),
+                reviewer_start('wrong', other, quick),
+                reviewer_start('detached', '"$ME"', quick, '--detach'),
+                status('end'),
+                f'touch {q(senior_done)}'])
+            junior_done = os.path.join(tmp, 'junior.done')
+            junior = write_script('junior.sh', [
+                self_line, reviewer_start('byjunior', '"$ME"', quick),
+                f'touch {q(junior_done)}'])
+            seat_done = os.path.join(tmp, 'seat.done')
+            seat_call = nested(unset, 'secure', 'start', q(tmp), q(brief), '--agent',
+                               'senior-engineer', '--model', CLAUDE_OPUS, '--parent', '"$SEAT"',
+                               '--detach', '--issue', 'o/r#9')
+            seat = write_script('seat.sh', [
+                f"SEAT=$({q(agent_id)} show {who} | awk '$1==\"agent\"{{print $2; exit}}')",
+                f'{seat_call} > {mark("secure.out")} 2> {mark("secure.err")}; '
+                f'echo $? > {mark("secure.code")}', f'touch {q(seat_done)}'])
+            shep_done = os.path.join(tmp, 'shep.done')
+            shep = write_script('shep.sh', [
+                self_line, f'echo "$ME" > {mark("shep.me")}',
+                reviewer_start('byshep', '"$ME"', quick),
+                reviewer_start('shepwrong', other, quick),
+                f'touch {q(shep_done)}'])
+            try:
+                r = run('start', tmp, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                        '--detach', '--pull-request', 'o/r#3', FAKE_OPENCODE_SAY='done',
+                        FAKE_OPENCODE_RUN=f'sh {q(senior)}',
+                        FAKE_OPENCODE_RUN_DONE=senior_done)
+                senior_session = session_of_text(r.stdout)
+                watched.append(senior_session)
+                rw = run('wait', senior_session, '--timeout', '60')
+                me = first('me')
+                owner = f'opencode@{host}/{me}'
+                during = text('during').split('\n')
+                reviewer_rows = [line for line in during if ' agent=pull-request-reviewer ' in line
+                                 or (f' owner={owner} ' in line and 'lane=' in line
+                                     and not line.startswith(f'row {senior_session} '))]
+                expect('nested reviewer 1 the reviewer is counted in status beside its senior',
+                       (first('before'), first('during'), len(reviewer_rows)),
+                       ('slots 1/4', 'slots 2/4', 1))
+                expect('nested reviewer 2 the reviewer is owned by the senior',
+                       any(f' owner={owner} ' in line and not line.startswith(
+                           f'row {senior_session} ') for line in during), True)
+                expect('nested reviewer 3 a second reviewer at per_owner is refused, not queued',
+                       (first('third.code'), first('third.err'),
+                        'queue 0' in text('during').split('\n')),
+                       ('1', f'opencode_junior: not admitted (per_owner cap 1/1 for {owner}); '
+                             f'a reviewer started inside a lane session is never queued', True))
+                expect('nested reviewer 4 a reviewer cannot start a reviewer',
+                       first('again.code'), '1')
+                expect('nested reviewer 5 the reviewer is gone when it ends',
+                       (first('held.code'), first('after.code'), first('end')),
+                       ('0', '0', 'slots 1/4'))
+                expect('nested reviewer 6 another parent is refused',
+                       (first('wrong.code'), first('wrong.err')),
+                       ('1', f'opencode_junior: a reviewer needs --parent {me}, '
+                             f"the caller's own agent"))
+                expect('nested reviewer 7 a detached reviewer is refused',
+                       (first('detached.code'), first('detached.err')),
+                       ('1', f'opencode_junior: a {REVIEW_ROLE} started inside a lane session '
+                             f'runs in the foreground with --parent; drop --detach and --session'))
+
+                r = run('start', tmp, brief, '--agent', 'junior-engineer', '--parent', 'none',
+                        '--detach', '--pull-request', 'o/r#3', FAKE_OPENCODE_SAY='done',
+                        FAKE_OPENCODE_RUN=f'sh {q(junior)}',
+                        FAKE_OPENCODE_RUN_DONE=junior_done)
+                junior_session = session_of_text(r.stdout)
+                watched.append(junior_session)
+                if junior_session:
+                    run('wait', junior_session, '--timeout', '30')
+                r = run('start', tmp, brief, '--agent', 'repo-owner', '--repository', 'o/r',
+                        '--parent', 'none', '--detach', FAKE_OPENCODE_SAY='done',
+                        FAKE_OPENCODE_RUN=f'sh {q(seat)}', FAKE_OPENCODE_RUN_DONE=seat_done)
+                seat_session = session_of_text(r.stdout)
+                watched.append(seat_session)
+                if seat_session:
+                    run('wait', seat_session, '--timeout', '30')
+                secure = session_of_text(text('secure.out'))
+                watched.append(secure)
+                shown = (subprocess.run([agent_id, 'show', secure], env=env, capture_output=True,
+                                        text=True).stdout if secure else '')
+                expect('nested reviewer 9 an owner seat starts a security lane on the Claude route',
+                       (first('secure.code'), bool(secure),
+                        any(line.split()[:2] == ['model', CLAUDE_OPUS]
+                            for line in shown.split('\n'))), ('0', True, True))
+                r = run('start', tmp, brief, '--agent', 'shepherd', '--parent', 'none',
+                        '--detach', '--pull-request', 'o/r#3', FAKE_OPENCODE_SAY='done',
+                        FAKE_OPENCODE_RUN=f'sh {q(shep)}', FAKE_OPENCODE_RUN_DONE=shep_done)
+                shep_session = session_of_text(r.stdout)
+                watched.append(shep_session)
+                if shep_session:
+                    run('wait', shep_session, '--timeout', '30')
+                expect('nested reviewer 10 a launched shepherd starts a reviewer for its own agent',
+                       (first('byshep.code'), first('shepwrong.code'), first('shepwrong.err')),
+                       ('0', '1', f"opencode_junior: a reviewer needs --parent {first('shep.me')}, "
+                                  f"the caller's own agent"))
+                expect('nested reviewer 8 a junior may not start a reviewer',
+                       (first('byjunior.code'), first('byjunior.err')),
+                       ('1', f'opencode_junior: --agent {REVIEW_ROLE} inside a lane session is '
+                             f'allowed only to the senior-engineer, lane or shepherd that the launcher '
+                             f'started, which waits for it'))
             finally:
                 for session in watched:
                     pid = launcher_of(session)
@@ -4802,6 +5134,11 @@ def selftest_models(expect):
                any('TRAILERS has no row for the model openrouter/x/unknown' in line
                    for line in model_problems(bad_routes.values(), bad_trailers)), True)
 
+        expect('the Claude models have exact trailers (#294)',
+               (trailer(CLAUDE_OPUS), trailer(CLAUDE_SONNET)),
+               ('Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>',
+                'Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>'))
+
         missing = os.path.join(tmp, 'missing.toml')
         missing_error = failure_of(lambda: resolve_models(
             env={'REPO_OWNER_CONFIG': missing})) or ''
@@ -5100,7 +5437,7 @@ def selftest_cases():
                agent_text(fixture('agent_source.md')),
                agent_text(fixture('agent_source.md')))
         reviewer = role_text('pull-request-reviewer', fixture('agent_source.md'))
-        expect('reviewer mode', '\nmode: subagent\n' in reviewer, True)
+        expect('reviewer mode', '\nmode: all\n' in reviewer, True)
         expect('reviewer cannot edit', 'action: edit' in reviewer, False)
         expect('reviewer names its source',
                'Generated from agents/pull-request-reviewer.md' in reviewer, True)
@@ -5119,9 +5456,15 @@ def selftest_cases():
         expect('an unknown agent is refused',
                raises(lambda: primary_role('no-such-role')),
                "no agent 'no-such-role'; ROLES names no such role")
-        expect('a subagent-only role is refused',
-               raises(lambda: primary_role('pull-request-reviewer')),
-               "agent 'pull-request-reviewer' runs only as a subagent")
+        ROLES['selftest-subagent'] = {'mode': 'subagent'}
+        try:
+            expect('a subagent-only role is refused',
+                   raises(lambda: primary_role('selftest-subagent')),
+                   "agent 'selftest-subagent' runs only as a subagent")
+        finally:
+            del ROLES['selftest-subagent']
+        expect('the reviewer starts as a session (#294)',
+               primary_role('pull-request-reviewer'), 'pull-request-reviewer')
         writer = role_text('technical-writer', fixture('agent_source.md'))
         expect('writer runs either way and launches one',
                ('\nmode: all\n' in writer,
@@ -5285,7 +5628,6 @@ def selftest_cases():
                  ['start', '/w', 'b', '--parent', 'none', '--session', 'ses_x'],
                  ['start', '/w', 'b', '--session', 'ses_x', '--model', 'm'],
                  ['start', '/w', 'b', '--parent', 'none', '--agent', 'no-such-role'],
-                 ['start', '/w', 'b', '--parent', 'none', '--agent', 'pull-request-reviewer'],
                  ['start', '/w', 'b', '--session', 'ses_x', '--agent', 'research-gatherer'],
                  ['continue', '/w', 's', 'm', '--parent', 'none']):
         try:
@@ -5683,6 +6025,7 @@ def selftest_cases():
     selftest_tree(expect)
     selftest_detach(expect)
     selftest_seat_lanes(expect)
+    selftest_nested_reviewers(expect)
     selftest_reap(expect)
     selftest_orchestrator(expect)
     selftest_models(expect)
