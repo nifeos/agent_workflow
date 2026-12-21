@@ -11,8 +11,14 @@ exist. When no open issue carries the label but exactly one carries the configur
 issue is labeled and used instead: a ledger opened before the label existed is adopted, never
 duplicated. Two open issues with that title are refused, and the message names both.
 
+The `Now` header prints the repository's own WIP limit: its entry in
+`[ledger.wip_limit_by_repository]` when that map names the repository, else the configured
+`[ledger] wip_limit`.
+
 Sections, in order: Now, Next, Blocked, Requests from, Dependencies, Not doing, Health. The script
-fills what GitHub records. The owner edits the prose that GitHub does not record, such as a refusal
+fills what GitHub records. Blocked and Dependencies render the active graph from `deps.py` (native
+and text edges, cleared edges omitted); a still-blocking closed target is named in Blocked. The
+owner edits the prose that GitHub does not record, such as a refusal
 reason or the settings state, in the issue itself. On `--write`, the Health lines whose keys the
 script does not write are kept, in order, under the rendered Health lines. Issues carrying the
 configured ledger label are not counted or listed, and neither are issues carrying a label in the
@@ -86,10 +92,19 @@ def owner_line(body):
     return None
 
 
-def sections(repo, issues, pulls, labels, wip_limit):
+def short_ref(ref, repo):
+    """`#N` for this repository, the full `owner/repo#N` otherwise."""
+    prefix = repo + '#'
+    return '#' + ref[len(prefix):] if ref.startswith(prefix) else ref
+
+
+def sections(repo, issues, pulls, labels, wip_limit, edges=()):
     ready_labels = set(labels['ready'])
     hold_labels = set(labels['holds'])
     request_label = labels['request']
+    rendered = {f'{repo}#{issue["number"]}' for issue in issues}
+    rendered |= {f'{repo}#{pull["number"]}' for pull in pulls}
+    active = [(blocker, blocked) for blocker, blocked in edges if blocked in rendered]
     out = []
     now_items = []
     next_items = []
@@ -99,11 +114,14 @@ def sections(repo, issues, pulls, labels, wip_limit):
         found = names(issue)
         is_ready = bool(found & ready_labels)
         holds = sorted(found & hold_labels)
-        dependency = [line.strip() for line in (issue.get('body') or '').split('\n')
-                      if line.strip().lower().startswith(('blocked-by:', 'blocked by:'))]
-        if holds or dependency:
-            reason = ', '.join(holds + dependency) if (holds or dependency) else 'blocked'
-            blocked.append(f"- #{issue['number']} {issue['title']}: {reason}")
+        ref = f"{repo}#{issue['number']}"
+        blockers = sorted({blocker for blocker, blocked in active if blocked == ref})
+        if holds or blockers:
+            parts = list(holds)
+            if blockers:
+                parts.append('Blocked-by: ' + ', '.join(
+                    short_ref(blocker, repo) for blocker in blockers))
+            blocked.append(f"- #{issue['number']} {issue['title']}: {', '.join(parts)}")
             continue
         if request_label in found or 'Request from' in (issue.get('body') or ''):
             requests.append(f"- #{issue['number']} {issue['title']}")
@@ -133,13 +151,8 @@ def sections(repo, issues, pulls, labels, wip_limit):
     out += sorted(requests) or ['- none']
     out.append('')
     out.append('## Dependencies')
-    edges = []
-    for item, body in [(i, i.get('body')) for i in issues] + [(p, p.get('body')) for p in pulls]:
-        ref = f"{repo}#{item['number']}"
-        for kind, target in deps.refs(body or '', repo):
-            blocker, blocked_item = deps.edge(ref, kind, target)
-            edges.append(f'- {blocked_item}: waits on {blocker}')
-    out += sorted(set(edges)) or ['- none']
+    dependencies = sorted({f'- {blocked}: waits on {blocker}' for blocker, blocked in active})
+    out += dependencies or ['- none']
     out.append('')
     out.append('## Not doing')
     out.append('- none recorded')
@@ -152,9 +165,9 @@ def sections(repo, issues, pulls, labels, wip_limit):
     return '\n'.join(out)
 
 
-def render(repo, issues, pulls, owner, labels, wip_limit):
+def render(repo, issues, pulls, owner, labels, wip_limit, edges=()):
     head = [f'# Repo ledger: {repo}', '', f'Updated: {now()} by `{owner}`', '']
-    return ('\n'.join(head) + '\n' + sections(repo, issues, pulls, labels, wip_limit)
+    return ('\n'.join(head) + '\n' + sections(repo, issues, pulls, labels, wip_limit, edges)
             + '\n')
 
 
@@ -278,9 +291,10 @@ def main(argv):
     try:
         settings = config.load()
         labels = settings['labels']
-        wip_limit = settings['ledger']['wip_limit']
+        wip_limit = config.wip_limit_for(settings, args.repo)
         issues, pulls = read(args.repo, labels)
-        text = render(args.repo, issues, pulls, args.owner, labels, wip_limit)
+        edges = deps.graph(args.repo)
+        text = render(args.repo, issues, pulls, args.owner, labels, wip_limit, edges)
         if args.write:
             write(args.repo, text, labels)
         else:
@@ -351,13 +365,14 @@ def selftest():
         return fake
 
     saved_gh = gh
+    edges = [('o/r#2', 'o/r#5'), ('o/r#2', 'o/r#12')]
     read_calls = []
     globals()['gh'] = fake_list_gh(issues, pulls, read_calls)
     try:
         read_issues, read_pulls = read('o/r', labels)
     finally:
         globals()['gh'] = saved_gh
-    text = sections('o/r', read_issues, read_pulls, labels, wip_limit)
+    text = sections('o/r', read_issues, read_pulls, labels, wip_limit, edges)
     existing = '\n'.join([
         '# Repo ledger: o/r',
         '',
@@ -393,7 +408,19 @@ def selftest():
         ('next has ready issue', '- #2 ready' in text, True),
         ('blocked has hold', '- #4 held: needs-bench' in text, True),
         ('blocked has dependency', '- #5 waits: Blocked-by: #2' in text, True),
-        ('blocked has spaced dependency', '- #12 spaced: Blocked by: #2' in text, True),
+        ('blocked has spaced dependency', '- #12 spaced: Blocked-by: #2' in text, True),
+        ('blocked names a still-blocking edge',
+         '- #5 waits: Blocked-by: #20' in sections(
+             'o/r', read_issues, read_pulls, labels, wip_limit, [('o/r#20', 'o/r#5')]), True),
+        ('still-blocking edge in Dependencies',
+         '- o/r#5: waits on o/r#20' in sections(
+             'o/r', read_issues, read_pulls, labels, wip_limit, [('o/r#20', 'o/r#5')]), True),
+        ('cleared edge is not blocked',
+         '- #5 waits: Blocked-by:' in sections(
+             'o/r', read_issues, read_pulls, labels, wip_limit, []), False),
+        ('cleared edge is in Next',
+         '\n- #5 waits\n' in sections(
+             'o/r', read_issues, read_pulls, labels, wip_limit, []), True),
         ('request listed', '- #6 request' in text, True),
         ('dependency edge', '- o/r#5: waits on o/r#2' in text, True),
         ('spaced dependency edge', '- o/r#12: waits on o/r#2' in text, True),
@@ -434,6 +461,8 @@ def selftest():
          ('repo-owners', 'outbound-pending', 'outbound-sent')),
         ('default ready', labels['ready'], ('triaged', 'agent-ready')),
         ('default wip limit', wip_limit, 4),
+        ('shipped agent_workflow limit',
+         config.wip_limit_for(settings, 'nifeos/agent_workflow'), 8),
     ]
 
     # 31 untriaged issues: without the fetch limit GitHub's default page of 30 drops the oldest.
@@ -466,7 +495,7 @@ def selftest():
                     '\n[ledger]\nwip_limit = 7\n')
         alt = config.load(env={'REPO_OWNER_CONFIG': override_path})
         alt_labels, alt_limit = alt['labels'], alt['ledger']['wip_limit']
-        alt_text = sections('o/r', read_issues, read_pulls, alt_labels, alt_limit)
+        alt_text = sections('o/r', read_issues, read_pulls, alt_labels, alt_limit, edges)
         cases += [
             ('override ledger label', alt_labels['ledger'], 'ledger-x'),
             ('override ledger title', alt_labels['ledger_title'], 'Ledger X'),
@@ -523,6 +552,33 @@ def selftest():
               and '- untriaged: 1' in custom_text), True),
             ('custom ignored issues are absent from text',
              any(f'#{n}' in custom_text for n in (20, 21, 22)), False),
+        ]
+
+        per_repo_path = os.path.join(tmp, 'per-repo.toml')
+        with open(per_repo_path, 'w', encoding='utf-8') as f:
+            f.write('[ledger]\nwip_limit = 4\n[ledger.wip_limit_by_repository]\n"o/r" = 8\n')
+        saved_env = os.environ.get(config.ENV)
+        saved_gh = globals()['gh']
+        globals()['gh'] = fake_list_gh(issues, pulls, [])
+        os.environ[config.ENV] = per_repo_path
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                code = main(['render', 'o/r'])
+            other_out = io.StringIO()
+            with contextlib.redirect_stdout(other_out):
+                other_code = main(['render', 'o/other'])
+        finally:
+            globals()['gh'] = saved_gh
+            if saved_env is None:
+                del os.environ[config.ENV]
+            else:
+                os.environ[config.ENV] = saved_env
+        cases += [
+            ('per-repository limit read',
+             (code, '## Now (WIP 3/8)' in out.getvalue()), (0, True)),
+            ('default limit applied',
+             (other_code, '## Now (WIP 3/4)' in other_out.getvalue()), (0, True)),
         ]
 
     find_calls = []

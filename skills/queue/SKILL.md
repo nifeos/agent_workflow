@@ -283,7 +283,7 @@ action: the first row that matches it.
 | `unarmed` or `auto-merge-off` on a pull request Dependabot opened (`dependabot[bot]`) | "Dependency reviews" below |
 | `behind` or `dirty` with a mechanical cause (main to merge in, a CHANGELOG conflict, a pin bump) | a `junior-engineer`, with a short specification in its brief |
 | `check-failed` on a real test, proof or design failure; `queue-unmergeable` or `ejected` with a cause in the code | resume the agent the owner line names where its harness has a way to message it (SendMessage, or `script/opencode_junior continue`); otherwise, or when nobody owns the lane, start a `senior-engineer` with the event in its brief |
-| a draft | read its hold paragraph (`Held on`, `Blocked-by:`, `needs-architect` and its `Ask:` comment); every item it waits on needs a mover. A reviewed draft is never held for demand: route it to finish and merge |
+| a draft | read its hold paragraph (`Held on`, `Blocked on:`, `Blocked-by:`, `needs-architect` and its `Ask:` comment); every item it waits on needs a mover. A reviewed draft is never held for demand: route it to finish and merge |
 | an architect fork | the item carries `needs-architect` and an `Ask:` comment (`skills/writing/SKILL.md`, "Asking for a ruling"), added only after an independent review of the ask; park it and never route it to a lane. If one is missing, park it and report it to the maintainer |
 | a credential, a bench session or a crates.io step | report to the maintainer and park it; never route these to a lane. A bench session runs under `bench-operator` (`agents/bench-operator.md`), with the architect at the desk |
 | the waiter on a session started with `--agent senior-engineer` or `--agent lane` exits 0 (`script/agent_id show <session>` names its `agent_type`) | read the pull request's newest `WAITING` or `STOP` line: `WAITING junior <session>` starts that junior's waiter; `WAITING plan-review` or `WAITING final-review` does nothing, since the `review` route takes it; `STOP sonnet-fallback` starts a Claude Code `senior-engineer` with `model: sonnet`, whose brief names the pull request and the two send-backs; anything else goes to the maintainer |
@@ -604,7 +604,8 @@ nifeos/agent_workflow:
 2. `script/opencode_junior status` prints no `row` or `queued` line with
    `owner=repo-owner:<owner>/<repo>`.
 3. The lanes in flight, counted as `agents/repo-owner.md` ("The top-up") counts them, are fewer
-   than the configured `[ledger] wip_limit`.
+   than the repository's limit (its entry in `[ledger.wip_limit_by_repository]` when that map names
+   the repository, else `[ledger] wip_limit`).
 4. At least one issue passes tests 1 to 4 of that section's launchable test; stop at the first
    that does. Tests 5 and 6 need reading, and they are the owner's.
 
