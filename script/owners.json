@@ -35,6 +35,11 @@
     "owner": "repo-owner",
     "description": "Find trusted Ruling: lines on items labelled needs-architect, remove the label, and print the ruling to record."
   },
+  "read": {
+    "script": "agents/repo-owner/scripts/read.py",
+    "owner": "repo-owner",
+    "description": "Print an issue or pull request after the trust gate, the ledger issue, and a target repository's CONTRIBUTING and issue templates."
+  },
   "trust": {
     "script": "agents/repo-owner/scripts/trust.py",
     "owner": "repo-owner",
