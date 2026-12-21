@@ -1519,7 +1519,7 @@ def load_repo_config(path=REPO_CONFIG_LOADER):
 
 
 def load_repo_script(name, root=ROOT):
-    """agents/repo-owner/scripts/<name>.py as the module `repo_owner_<name>`, with no `__pycache__`."""
+    """agents/repo-owner/scripts/<name>.py as module `repo_owner_<name>`, without a `__pycache__`."""
     path = os.path.join(root, 'agents', 'repo-owner', 'scripts', name + '.py')
     saved = sys.dont_write_bytecode
     sys.dont_write_bytecode = True
@@ -1818,10 +1818,11 @@ def launchable_issues(repositories, ready_of, edges_of, trusted, clear, workers=
     """The `<owner>/<repo>#<N>` issues that pass tests 1 to 4 of the launchable test.
 
     `agents/repo-owner.md` ("The top-up") gives the tests: 1, the issue is ready (`ready_of`);
-    2, its author is trusted or accepted (`trusted`); 3, no open issue blocks it (`edges_of`);
-    4, GitHub shows no open blocker and no open or merged closing pull request (`clear`). They run
-    in the order 1, 3, 4, 2, and a cheap one stops the rest. Tests 5 and 6 need reading and stay the
-    owner's. Reads run on up to `workers` threads and the result keeps the input order.
+    2, its author is trusted or accepted (`trusted`); 3, `deps.py graph` prints no edge into it,
+    whether its blocker is open or closed (`edges_of`); 4, GitHub shows no open blocker and no
+    open or merged closing pull request (`clear`). They run in the order 1, 3, 4, 2, and a cheap
+    one stops the rest. Tests 5 and 6 need reading and stay the owner's. Reads run on up to
+    `workers` threads and the result keeps the input order.
     """
     def candidates(repo):
         numbers = ready_of(repo)
@@ -2220,7 +2221,8 @@ def parse(argv):
     flags = {'start': ('--model', '--title', '--timeout', '--session', '--detach',
                        '--pull-request', '--parent', '--agent', '--repository', '--rank'),
              'continue': ('--model', '--timeout', '--detach'), 'wait': ('--timeout',),
-             'mint': ('--parent',), 'agent': (), 'check': (), 'drain': (), 'status': ('--line',)}[command]
+             'mint': ('--parent',), 'agent': (), 'check': (), 'drain': (),
+             'status': ('--line',)}[command]
     ns = Namespace()
     values = []
     i = 0
