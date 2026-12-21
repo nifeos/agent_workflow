@@ -429,7 +429,6 @@ AGENT_ID_PATH = os.path.join(ROOT, 'script', 'agent_id')
 ORCHESTRATOR_PATH = os.path.join(ROOT, 'script', 'orchestrator.py')
 REPO_CONFIG_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'config.toml')
 REPO_CONFIG_LOADER = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'config.py')
-REPO_SCRIPTS = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts')
 LEDGER_OWNERS = ('nifeos', 'partsfoundry')
 LAUNCHABLE_WORKERS = 8
 GH_TIMEOUT = 60
