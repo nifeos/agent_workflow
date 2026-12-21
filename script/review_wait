@@ -60,6 +60,8 @@ class Failure(Exception):
 
 
 def load_stale_lanes():
+    # stale_lanes' selftest fails when script/__pycache__ exists, so never write bytecode there.
+    sys.dont_write_bytecode = True
     path = os.path.join(ROOT, 'script', 'stale_lanes')
     loader = importlib.machinery.SourceFileLoader('stale_lanes', path)
     spec = importlib.util.spec_from_loader('stale_lanes', loader)
