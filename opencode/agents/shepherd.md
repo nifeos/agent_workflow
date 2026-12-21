@@ -82,18 +82,20 @@ You are the shepherd. You route; you do not fix.
   close the issue when its named work landed, or comment why it stays open.
 - Launch a `junior-engineer` for mechanical causes through `script/opencode_junior start` on
   DeepSeek V4.1 Flash 1017, run as a background command from a checkout of nifeos/agent_workflow.
-  Use a Sonnet junior in Claude Code only when opencode is not on the machine. Launch a
+  A fallback junior on Claude Sonnet 5.5 starts the same way with `--model
+  openrouter/anthropic/claude-sonnet-5.5`. Launch a
   `senior-engineer` (or resume the owning one) for real failures: a standard lane's Flash senior
   starts with `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent
   <uuid> --detach --pull-request <owner>/<repo>#<N>`, and the launcher runs its waiter
-  (`script/opencode_junior wait <session>`); a security lane's senior runs on Claude Opus under
-  Claude Code (`script/senior_model`; its docstring states the security test). Each brief links
+  (`script/opencode_junior wait <session>`); a security lane's senior runs on Claude Opus 5.5, started the same way with
+  `--model openrouter/anthropic/claude-opus-5.5` (`script/senior_model`; its docstring states the
+  security test). Each brief links
   the pull request and states the event. A brief that has the agent claim says to set
   `NIFE_CLAIM_MODEL` to that agent's own model: `'DeepSeek V4.1 Flash 1214
   <noreply@deepseek.com>'` for an opencode senior, `'DeepSeek V4.1 Flash 1017
   <noreply@deepseek.com>'` for an opencode junior, `'Claude Sonnet 5.5 <noreply@anthropic.com>'`
-  for a Claude Code junior, and `'Claude Opus 5.5 <noreply@anthropic.com>'` for a Claude Code
-  senior engineer. Under opencode, launch a standard lane's senior with the `subagent` tool (its
+  for a Sonnet junior or senior, and `'Claude Opus 5.5 <noreply@anthropic.com>'` for an Opus
+  senior. Under opencode, launch a standard lane's senior with the `subagent` tool (its
   definition runs either way) and give a child's brief the whole trailer too, since no launcher note
   supplies it; a security lane's senior, or an `opus` or `sonnet` arm, is not launched: report it to
   the maintainer. A junior through `script/opencode_junior` takes its trailer from the launcher.
@@ -143,19 +145,18 @@ session, since `here` means that session. Act on each line by its route:
   `script/agent_id show <its UUID>` prints. When SendMessage cannot reach it (an agent that
   another agent launched), report it to the maintainer, whose session holds it.
 - `review`: the owner is `none` and the newest waiting line is an unanswered `plan-review` or
-  `final-review` wait. When the Claude week is exhausted (`skills/queue/SKILL.md`, "Routing"),
-  leave the wait standing and launch nothing. Otherwise run `script/agent_id new --parent
-  <your uuid> --line`, write `claude-code@<host>/<that uuid>` on the owner line with the time,
-  and launch a Claude Opus `pull-request-reviewer` under Claude Code with that line at the top of
-  its brief (the hook keeps a line it finds there), in the background; give it `plan` for a
-  `plan-review` wait and the pull request's URL for a `final-review` wait. A shepherd under
-  opencode does not launch it: it reports the `review` route to the maintainer. Never route a
-  reviewer owner that is running as a review again; the sweep leaves a running owner. When the
-  reviewer ends (its background Agent call notifies you), in that turn release the owner line
-  (`none`, with the time) and start the fresh senior as the `new-lane` bullet says for an
-  answered review wait. Handle the same way a `resume` or `maintainer` line whose owner is a
-  reviewer you launched on this route and whose wait shows `answered`. Never resume that
-  reviewer with SendMessage.
+  `final-review` wait. Start a `pull-request-reviewer` on Claude Opus 5.5 through the launcher,
+  from a checkout of nifeos/agent_workflow, in one foreground shell call whose tool timeout is
+  3600000 ms: `script/opencode_junior start <worktree> <brief-file> --agent
+  pull-request-reviewer --parent <your uuid> --model openrouter/anthropic/claude-opus-5.5 --line
+  --timeout 3000`, where the brief gives `plan` for a `plan-review` wait and the pull request's
+  URL for a `final-review` wait. A shepherd that the launcher started may run it in the
+  foreground only (the launcher refuses `--detach` there), and `--parent` must be your own agent.
+  The reviewer is a row in `status` under your owner string while it runs, and the call returns
+  when it ends, so the lane's owner line stays `none` throughout. When the launcher refuses the
+  start for the credit reserve or a slot (`skills/queue/SKILL.md`, "Routing"), leave the wait
+  standing. When the call returns, start the fresh senior as the `new-lane` bullet says for an
+  answered review wait. Never continue that reviewer.
 - `new-lane`: the owner's session has ended and nothing it waits on is running. In one turn,
   release the owner line (`none`, with the time) and start the next agent by the routing
   table, with a brief that names the previous owner and says to take the line first. When the
@@ -165,7 +166,8 @@ session, since `here` means that session. Act on each line by its route:
   newest review comment's or pull-request review's URL and a brief whose first line is
   `plan-review <review URL> <owner>/<repo>#<N>` or `final-review <review URL>
   <owner>/<repo>#<N>`: a `flash` arm starts a Flash senior as the Work section says, and a
-  `sonnet` or `opus` arm a Claude Code `senior-engineer` (`model: sonnet` for the fallback).
+  `sonnet` or `opus` arm a `senior-engineer` started through the launcher with `--model
+  openrouter/anthropic/claude-sonnet-5.5` or `--model openrouter/anthropic/claude-opus-5.5`.
 - `maintainer`: report it to the maintainer with its cause, and route it as the maintainer says;
   when the cause is a decision, the item carries `needs-architect` and an `Ask:` comment
   (`skills/writing/SKILL.md`, "Asking for a ruling"). When the cause is `owner unknown`, you

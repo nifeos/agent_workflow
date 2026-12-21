@@ -5,7 +5,7 @@ description: >-
   (in nifeos and partsfoundry unless the brief says "dry-run", elsewhere only with "post"); it never
   pushes, merges or approves. With "plan" in the brief it reviews a lane's specification before any
   junior starts. Several can run in parallel for a queue.
-mode: subagent
+mode: all
 model: openrouter/deepseek/deepseek-v4.1-flash-1214
 permissions:
   - { action: "*", resource: "*", effect: deny }
