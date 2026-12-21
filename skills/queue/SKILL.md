@@ -288,6 +288,9 @@ action: the first row that matches it.
 | the waiter on a session started with `--agent shepherd` exits 0 (`script/agent_id show <session>` names its `agent_type` `shepherd`) | read its last message as a shepherd report: start each `WAITING watch` line it names, and report every maintainer item; never launch a senior from it |
 | the junior waiter exits 0 (`junior <session> done`, `stopped` or `failed`) | release the junior's owner (`none`, with the time), then launch a fresh `senior-engineer` on the lane's arm (`sonnet` when the pull request carries a `STOP sonnet-fallback` line, `opus` for a security lane, else `flash`) with the waiter's whole output as its brief, plus one line saying whether it may mark ready and arm (as the first senior's brief said; without that brief, it may not); a shepherd under opencode reports a security lane's senior, or an `opus` or `sonnet` arm, to the maintainer instead of launching it |
 | the junior waiter exits 2 (`running`) | not an event; start the waiter again |
+| `script/review_wait` prints `review-landed <url>` (exit 0), or a shepherd's brief opens `review-ended <owner>/<repo>#<N> landed <url>` | the reviewer ended and its review is on the pull request: take the `new-lane` route for that one pull request in the same turn, without waiting for the sweep or for the lane to read as idle, and read no other pull request |
+| `script/review_wait` prints `review-missing <result line>` (exit 2), or a brief opens `review-ended <owner>/<repo>#<N> missing` | the reviewer ended without posting a review: a failure, never an answered wait. Start no second reviewer for this wait; record `parked: sweep (review missing)` and report the result line to the maintainer |
+| `script/review_wait` prints `review-refused <message>` (exit 3) | the launcher started no reviewer; leave the wait standing for the sweep |
 | a `review` route, or `new-lane` on an answered review wait | as `agents/shepherd.md` ("Stalled lanes") says |
 | `closed` | drop the row |
 | `merged` | drop the row, then run `script/merge_records list <owner>/<repo>#<N>` and give each record it names to its consumer ("The records a merge leaves"); a record it refuses has no consumer and is reported to the maintainer |
@@ -299,6 +302,16 @@ start` refuses a start the credit reserve does not allow (`reserve_usd` in the o
 and its refusal names why. Do not assume the state; see the refusal. A review answers the wait as
 `script/stale_lanes` ("RULE 5") says. The shepherd starts the reviewer at each sweep; a wait held by
 a refused start is tried again at the next sweep.
+
+Whoever starts a plan or final reviewer starts it under `script/review_wait run <owner>/<repo>#<N>
+-- start ...`, which is the waiter on its exit: the launcher's foreground `start` returns when the
+reviewer ends, and `review_wait` then reads the pull request for a review dated after the start.
+The exit is the event, so the lane's next step starts when the review lands, and no sweep is the
+mover between them. A starter that is not the shepherd (a top-level session) adds `--wake
+<checkout> --parent <uuid>`, which starts one detached shepherd run for that pull request with the
+brief `review-ended <owner>/<repo>#<N> landed <url>` or `... missing`; a shepherd run started so
+routes that pull request alone, by the three rows above. The sweep stays the backstop for a
+session that died before it could act.
 
 ## Dependency reviews
 
