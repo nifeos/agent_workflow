@@ -63,8 +63,7 @@ because a bad specification, judgment or review costs a whole lane and they spen
 A lane's class picks its senior's model as `script/senior_model`'s docstring says, including the
 four-condition security test: every senior lane that is not security work, whatever its kind,
 runs on DeepSeek V4.1 Flash 1214 under opencode (`standard`), and a security lane's senior runs
-on Claude Opus 5.5 through OpenRouter, started through the launcher with `--model
-openrouter/anthropic/claude-opus-5.5` (`opus`). A senior lane is still bracketed (#42): the senior
+on Claude Opus 5.5 under Claude Code (`opus`). A senior lane is still bracketed (#42): the senior
 writes the specification on 1214, the junior carries it out on 1017, and a fresh senior judges
 the result on 1214; a Flash lane's plan and final reviews and the Sonnet takeover are in
 `agents/senior-engineer.md` step 5 and "The bracket". `script/lane_tokens` measures the cost;
@@ -474,9 +473,9 @@ Some work stays on Claude:
   (`skills/queue/SKILL.md`, "The watch run"). Either way its mechanical actions go to DeepSeek
   V4.1 Flash 1017 juniors through `script/opencode_junior`.
 - The Claude Opus plan and final reviews of a Flash lane, and the senior and reviews of a
-  security lane. They run as opencode sessions through the launcher on Claude Opus 5.5 through
-  OpenRouter (`openrouter/anthropic/claude-opus-5.5`), billed on API credits, and need no Claude
-  Code process: a launched senior starts its own reviewer in the foreground (`start --agent
+  security lane. They run under Claude Code on the subscription, never through OpenRouter. The
+  launcher starts a reviewer with `--model claude-code/claude-opus-5.5` and refuses every other
+  role on Claude, so the maintainer starts a security lane's senior. A launched senior starts its own reviewer in the foreground (`start --agent
   pull-request-reviewer --parent <its agent>`), counted in `status` and never queued, and the
   rule hook refuses a bare `claude -p` or `opencode run` (`bare-session`). The other design work
   of a standard lane runs on DeepSeek V4.1 Flash 1214 under opencode.

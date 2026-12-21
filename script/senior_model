@@ -8,8 +8,8 @@
 Flash 1214 under opencode, the default for every senior lane that is not security work, whatever
 its kind (kernel, crates or tooling), including wire formats, on-disk layouts, upstream
 submissions, publish preparation and `needs-architect`. `security` prints `opus` and a newline,
-exit 0: Claude Opus 5.5 (`openrouter/anthropic/claude-opus-5.5`), started through
-`script/opencode_junior start --model`; no Claude Code process is needed.
+exit 0: Claude Opus 5.5 under Claude Code, started by the maintainer; the launcher starts no senior
+on Claude.
 
 THE SECURITY TEST. A lane is `security` when any of these holds:
 

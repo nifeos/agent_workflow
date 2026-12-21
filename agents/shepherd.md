@@ -73,14 +73,13 @@ You are the shepherd. You route; you do not fix.
   close the issue when its named work landed, or comment why it stays open.
 - Launch a `junior-engineer` for mechanical causes through `script/opencode_junior start` on
   DeepSeek V4.1 Flash 1017, run as a background command from a checkout of nifeos/agent_workflow.
-  A fallback junior on Claude Sonnet 5.5 starts the same way with `--model
-  openrouter/anthropic/claude-sonnet-5.5`. Launch a
+  Launch a
   `senior-engineer` (or resume the owning one) for real failures: a standard lane's Flash senior
   starts with `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent
   <uuid> --detach --pull-request <owner>/<repo>#<N>`, and the launcher runs its waiter
-  (`script/opencode_junior wait <session>`); a security lane's senior runs on Claude Opus 5.5, started the same way with
-  `--model openrouter/anthropic/claude-opus-5.5` (`script/senior_model`; its docstring states the
-  security test). Each brief links
+  (`script/opencode_junior wait <session>`); a security lane's senior runs on Claude Opus 5.5
+  under Claude Code (`script/senior_model`; its docstring states the security test), and the
+  maintainer starts it. Each brief links
   the pull request and states the event. A brief that has the agent claim says to set
   `NIFE_CLAIM_MODEL` to that agent's own model: `'DeepSeek V4.1 Flash 1214
   <noreply@deepseek.com>'` for an opencode senior, `'DeepSeek V4.1 Flash 1017
@@ -140,7 +139,7 @@ session, since `here` means that session. Act on each line by its route:
   from a checkout of nifeos/agent_workflow, in one foreground shell call whose tool timeout is
   3600000 ms, and let `script/review_wait` be its waiter: `script/review_wait run
   <owner>/<repo>#<N> -- start <worktree> <brief-file> --agent pull-request-reviewer --parent <your
-  uuid> --model openrouter/anthropic/claude-opus-5.5 --line --timeout 3000`, where the brief
+  uuid> --model claude-code/claude-opus-5.5 --line --timeout 3000`, where the brief
   gives `plan` for a `plan-review` wait and the pull request's URL for a `final-review` wait. A
   shepherd that the launcher started may run it in the foreground only (the launcher refuses
   `--detach` there), `--parent` must be your own agent, and you pass no `--wake`: you are the
@@ -150,7 +149,7 @@ session, since `here` means that session. Act on each line by its route:
   `review-landed <url>` is an answered review wait, so take the `new-lane` route below for this
   pull request at once; `review-missing` is a failure, so release nothing, start no second
   reviewer for this wait, park the row `parked: sweep (review missing)` and report the line to the
-  maintainer; `review-refused` (the credit reserve or a slot, `skills/queue/SKILL.md`,
+  maintainer; `review-refused` (no slot, or Claude Code did not start it, `skills/queue/SKILL.md`,
   "Routing") leaves the wait standing for the next sweep. A brief whose first line is
   `review-ended <owner>/<repo>#<N> landed <url>` or `... missing` is the same line from a
   waiter that someone else ran: route that one pull request by it, as above, and read nothing
@@ -163,9 +162,9 @@ session, since `here` means that session. Act on each line by its route:
   carries a `STOP sonnet-fallback` line, `opus` for a security lane, else `flash`) with the
   newest review comment's or pull-request review's URL and a brief whose first line is
   `plan-review <review URL> <owner>/<repo>#<N>` or `final-review <review URL>
-  <owner>/<repo>#<N>`: a `flash` arm starts a Flash senior as the Work section says, and a
-  `sonnet` or `opus` arm a `senior-engineer` started through the launcher with `--model
-  openrouter/anthropic/claude-sonnet-5.5` or `--model openrouter/anthropic/claude-opus-5.5`.
+  <owner>/<repo>#<N>`: a `flash` arm starts a Flash senior as the Work section says. A
+  `sonnet` or `opus` arm is a Claude Code session: release the line and report the pull request and
+  the review's URL to the maintainer, who starts it.
 - `maintainer`: report it to the maintainer with its cause, and route it as the maintainer says;
   when the cause is a decision, the item carries `needs-architect` and an `Ask:` comment
   (`skills/writing/SKILL.md`, "Asking for a ruling"). When the cause is `owner unknown`, you
