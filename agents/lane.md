@@ -94,18 +94,14 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    line is `WAITING plan-review on <owner>/<repo>#<N>` or `WAITING final-review on
    <owner>/<repo>#<N>`, releases the owner line (`none`, with the time) and ends its turn,
    reporting it to the maintainer. When the Claude week is exhausted, the wait stands
-   (`skills/queue/SKILL.md`, "Routing").
-   A plan review whose verdict is `hand off after the blocking items` is a send-back;
-   `needs the architect` is not one. The senior answering a send-back posts `Plan send-back <n>:
-   <review URL>` on the pull request, where `n` is the lane's count of send-backs across its whole
-   life, starting at 1; on `n = 2` it also posts `STOP sonnet-fallback`, releases the owner line
-   (`none`, with the time) and stops. A Sonnet senior that took over posts the lane's next number
-   on its own send-backs. On `n = 3` or more the senior posts the `Ask:` comment on the pull request
-   (`skills/writing/SKILL.md`, "Asking for a ruling") naming the open findings and what the senior
-   would do about each, adds `needs-architect`, releases the owner line (`none`, with the time)
-   and ends reporting the wait;
-   the review that sent it back is the independent review of the ask. It posts no
-   `STOP sonnet-fallback` and hands off to no junior.
+   (`skills/queue/SKILL.md`, "Routing"). A plan review whose verdict is `hand off after the
+   blocking items` is a send-back; `needs the architect` is not one. The senior answering a
+   send-back posts `Plan send-back <n>: <review URL>` on the pull request, where `n` is the
+   lane's count of send-backs across its whole life, starting at 1; on `n = 2` it also posts
+   `STOP sonnet-fallback`, releases the owner line (`none`, with the time) and stops. A Sonnet
+   senior that took over posts the lane's next number on its own send-backs; on a third
+   send-back (`n = 3`) it posts no `STOP sonnet-fallback`, releases the owner line and stops,
+   reporting the plan to the maintainer.
 
    The first two lines under `## Specification` record them:
    `Plan review: <the review's URL>; each finding answered.` and, once it is done,
@@ -247,11 +243,8 @@ take the lane, as `skills/queue/SKILL.md` says, before any edit.
   body and the review at the URL, and answer every finding by editing the specification in place.
   A verdict of `hand off after the blocking items` is a send-back: do as step 5 says (post
   `Plan send-back <n>: <review URL>` on the pull request); on `n = 2`, also post
-  `STOP sonnet-fallback`, release the owner line (`none`, with the time) and stop; on `n = 3` or
-  more, post the `Ask:` comment on the pull request (`skills/writing/SKILL.md`, "Asking for a
-  ruling") naming the open findings and what the senior would do about each, add
-  `needs-architect`, release the owner line (`none`, with the time) and end reporting the wait;
-  the review that sent it back is the independent review of the ask. After `n = 1`, post
+  `STOP sonnet-fallback`, release the owner line (`none`, with the time) and stop; on `n = 3`
+  the Sonnet senior stops and reports the plan to the maintainer. After `n = 1`, post
   `WAITING plan-review on <owner>/<repo>#<N>` as the last line of a comment, release the owner
   line (`none`, with the time) and end your turn. On `hand off as is`, hand off to a junior as
   step 6 says. On `needs the architect`, the review is the independent review of the ask: post the
@@ -333,8 +326,7 @@ you found, the options and the one you recommend, with the reason. When the stop
 needs a ruling, report it on the pull request in the `Ask:` form (`skills/writing/SKILL.md`,
 "Asking for a ruling") and end with `WAITING plan-review on <owner>/<repo>#<N>`; the plan review is
 the independent review of the ask, and `needs-architect` is added only on its `needs the architect`
-verdict, as "Return" says, or on a third or later send-back (step 5).
-Never raise it in chat. Finishing one item of several is not a stop.
+verdict, as "Return" says. Never raise it in chat. Finishing one item of several is not a stop.
 
 ## Report
 
