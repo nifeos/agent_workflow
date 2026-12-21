@@ -36,6 +36,9 @@ The issue for an escaped defect, in the repository that owns the code, carries t
 
 The two lines open the body, `Severity:` first, each on its own line.
 
+Severity sets the floor for Priority: an escaped defect with no Priority takes its Priority from
+the `Severity:` line, and a stated Priority may be higher but not lower.
+
 ## Severity
 
 One rubric for every reporter. When two levels fit, take the higher.
