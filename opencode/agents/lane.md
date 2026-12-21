@@ -240,7 +240,9 @@ take the lane, as `skills/queue/SKILL.md` says, before any edit.
   the Sonnet senior stops and reports the plan to the maintainer. After `n = 1`, post
   `WAITING plan-review on <owner>/<repo>#<N>` as the last line of a comment, release the owner
   line (`none`, with the time) and end your turn. On `hand off as is`, hand off to a junior as
-  step 6 says; on `needs the architect`, stop on the architect's question ("Stop").
+  step 6 says. On `needs the architect`, the review is the independent review of the ask: post the
+  `Ask:` comment on the pull request (`skills/writing/SKILL.md`, "Asking for a ruling"), add
+  `needs-architect`, release the owner line (`none`, with the time) and end reporting the wait.
 - **`final-review <review URL> <owner>/<repo>#<N>`.** Read the specification and the review at
   the URL; answer every finding by sending each code fix back to the same junior as step 5 of
   "Return" says, or by editing the specification. When it is clean as step 8 defines, finish as
@@ -313,8 +315,11 @@ below (README, "The rule hook"); the rules hold where it is not.
 A judgment call stops the lane: a design fork, an architect-level question (a wire format, a name
 the standing rules do not settle, the system call surface, a new dependency), another owner on the
 line, a failure nobody can explain, or scope the brief did not foresee. Report the background, what
-you found, the options and the one you recommend, with the reason. Finishing one item of several is
-not a stop.
+you found, the options and the one you recommend, with the reason. When the stop is a question that
+needs a ruling, report it on the pull request in the `Ask:` form (`skills/writing/SKILL.md`,
+"Asking for a ruling") and end with `WAITING plan-review on <owner>/<repo>#<N>`; the plan review is
+the independent review of the ask, and `needs-architect` is added only on its `needs the architect`
+verdict, as "Return" says. Never raise it in chat. Finishing one item of several is not a stop.
 
 ## Report
 

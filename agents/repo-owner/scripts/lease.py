@@ -90,7 +90,9 @@ The action scripts are in
   (`labels.ledger`);
 - `deps.py` reads and checks the issue and pull request dependency graph;
 - `request.py` opens a cross-repository request inside your organization or administration;
-- `outbound.py` drafts third-party correspondence for the configured approver's approval.
+- `outbound.py` drafts third-party correspondence for the configured approver's approval;
+- `ruling.py` finds trusted `Ruling:` lines on items carrying the architect hold (one of
+  `labels.holds`), removes that label and prints the ruling to record.
 
 The queue rules are
 [`skills/queue/SKILL.md`](https://github.com/nifeos/agent_workflow/blob/main/skills/queue/SKILL.md);

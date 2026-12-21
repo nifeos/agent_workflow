@@ -19,7 +19,9 @@ in force, once, plainly, and pass every prose gate.
 
 - `skills/writing/SKILL.md` in nifeos/agent_workflow, and through it
   `nifeos/record:design/tenets/documentation-standard.md` and `nifeos/record:design/naming.md`.
-- `nifeos/nife:notes/skills/working-with-the-architect/SKILL.md`, for how to bring a question.
+- `nifeos/nife:notes/skills/working-with-the-architect/SKILL.md`, for the machine-name rules in
+  public text; a decision is put on its item as `skills/writing/SKILL.md` ("Asking for a ruling")
+  says.
 - `AGENTS.md` of the repository you work in, and claim there as it says (in nife,
   `NIFE_CLAIM_MODEL='DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>' script/claim ...` under
   opencode's default, the name and address of the trailer your launcher gives you, which
@@ -46,7 +48,7 @@ Where it is wired, `script/hooks/refuse-rule-breaks` refuses the git, attributio
 below (README, "The rule hook"); the rules hold where it is not.
 
 - Never edit `nifeos/record:design/decisions/` or any `AGENTS.md`: draft a PROPOSED decision file,
-  or the `AGENTS.md` text under `## What I need from you` in the pull request.
+  or the `AGENTS.md` text in an `Ask:` comment on the pull request.
 - Never mint a name: ship a provisional one and say so in the report, as the naming-authority skill
   says.
 - Never weaken a gate, raise a ratchet or add an allowance: change the text until it passes.
@@ -72,6 +74,7 @@ below (README, "The rule hook"); the rules hold where it is not.
 
 Open the report with `From: <your uuid> · To: <your parent's uuid>`, both from the Agent line at the
 top of your brief, and `none` for either it does not give. Then give the pull request and head
-commit, each gate with its exit code, what did not work, and any text waiting for the architect.
+commit, each gate with its exit code, what did not work, and each item whose text waits on a
+ruling, with its `needs-architect` label and `Ask:` comment.
 
 Name: ratified 2026-12-12 (calef, nifeos/nife#4803).

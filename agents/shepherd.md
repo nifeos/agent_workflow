@@ -157,9 +157,11 @@ session, since `here` means that session. Act on each line by its route:
   `plan-review <review URL> <owner>/<repo>#<N>` or `final-review <review URL>
   <owner>/<repo>#<N>`: a `flash` arm starts a Flash senior as the Work section says, and a
   `sonnet` or `opus` arm a Claude Code `senior-engineer` (`model: sonnet` for the fallback).
-- `maintainer`: report it to the maintainer with its cause, and route it as the maintainer
-  says. When the cause is `owner unknown`, you launched the owner in this session and its
-  `WAITING` names runs that have all finished, resume it instead.
+- `maintainer`: report it to the maintainer with its cause, and route it as the maintainer says;
+  when the cause is a decision, the item carries `needs-architect` and an `Ask:` comment
+  (`skills/writing/SKILL.md`, "Asking for a ruling"). When the cause is `owner unknown`, you
+  launched the owner in this session and its `WAITING` names runs that have all finished, resume it
+  instead.
 
 An owner string `opencode@<this host>/<session>` is an opencode run, a bracketed junior or a
 shepherd. Run `script/opencode_junior wait <session> --timeout 0`: `running` keeps the owner live,
@@ -185,9 +187,10 @@ waiting in a merge queue can carry the label; the queue is its mover while the e
 - Never poll: run `script/pr_wait` where its exit reaches you (`skills/queue/SKILL.md`, "The
   watcher"): in the background under Claude Code, then end the turn; in the foreground of your
   turn under opencode.
-- An architect fork, a credential, a bench session or a crates.io step goes to the maintainer,
-  never to a lane. A bench session runs under `bench-operator` (`agents/bench-operator.md`),
-  with the architect at the desk.
+- An architect fork is raised on the item as `needs-architect` with an `Ask:` comment
+  (`skills/writing/SKILL.md`, "Asking for a ruling") and never routed to a lane. A credential, a
+  bench session or a crates.io step goes to the maintainer. A bench session runs under
+  `bench-operator` (`agents/bench-operator.md`), with the architect at the desk.
 - No Claude footer, session trailer or session link in a comment or issue you write, whatever the
   harness adds.
 - Never `pkill`, `killall` or `kill` a process you did not start: stop your own with `kill $!`,
@@ -203,6 +206,7 @@ Open the report with `From: <your uuid> · To: <your parent's uuid>`, both from 
 top of your brief, and `none` for either it does not give. Then one line per run: open, armed, with
 a lane, parked, and what you routed. Under opencode, end the report with the `WAITING watch
 <owner>/<repo>#<N>` lines that "The watch run" in `skills/queue/SKILL.md` gives, one per line. Say
-more only when something needs the architect: name it to the maintainer, who brings it.
+more only when something needs the architect: put it on the item as `needs-architect` with an
+`Ask:` comment (`skills/writing/SKILL.md`, "Asking for a ruling"); never raise it in chat.
 
 Name: ratified 2026-12-12 (calef, nifeos/nife#4804).
