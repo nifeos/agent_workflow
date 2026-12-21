@@ -5,14 +5,23 @@
     deps.py check <owner>/<repo>
     deps.py --selftest
 
-The graph is made of lines in an issue or pull request body:
+The graph is the union of native GitHub issue dependencies (`blockedBy` on an issue) and text
+lines in issue and pull request bodies:
 
     Blocked-by: <owner>/<repo>#N
+    Blocked on: <owner>/<repo>#N
     Blocks: <owner>/<repo>#N
+    Blocking: <owner>/<repo>#N
 
-`#N` alone means this repository. A full issue or pull request URL is read too. `Blocked-by` says
-this item waits on the target; `Blocks` says the target waits on this item. The blocked side is
-authoritative, so a pair needs only one side written.
+`#N` alone means this repository. A full issue or pull request URL is read too. `Blocked-by` and
+`Blocked on` say this item waits on the target; `Blocks` and `Blocking` say the target waits on
+this item. The blocked side is authoritative, so a pair needs only one side written.
+`Blocked-by:` is parsed tolerantly: tokens that do not name a target are ignored. `Blocked on:` is
+parsed strictly: every token must name a target, so prose after it invents no edge.
+
+An edge whose blocker is a merged pull request or an issue closed as completed no longer blocks.
+An issue closed as not planned, or a pull request closed without merging, still blocks. A native
+`blockedBy` edge stays in GitHub and is filtered by the graph.
 
 `graph` prints one line per edge, `blocker -> blocked`. `check` reports a target in this repository
 that is not open, a self edge, and every cross-repository target it does not check. Exit 1 when it
@@ -37,7 +46,8 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import config  # noqa: E402
 
-LINE = re.compile(r'^\s*(?:[-*]\s*)?(blocked[- ]by|blocks|blocking)\s*:\s*(.+?)\s*$', re.I)
+LINE = re.compile(r'^\s*(?:[-*]\s*)?(blocked[- ]by|blocked[- ]on|blocks|blocking)\s*:\s*(.+?)\s*$',
+                  re.I)
 FULL = re.compile(r'(?:https?://github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)'
                   r'(?:/(?:issues|pull)/|#)([0-9]+)')
 HASH = re.compile(r'#([0-9]+)')
@@ -70,8 +80,26 @@ def refs(body, repo):
         m = LINE.match(line)
         if not m:
             continue
-        kind = 'blocked-by' if m.group(1).lower().startswith('blocked') else 'blocks'
-        for part in re.split(r'[,\s]+', m.group(2)):
+        if m.group(1).lower().startswith('blocked'):
+            kind = 'blocked-by'
+        else:
+            kind = 'blocks'
+        value = m.group(2)
+        if re.fullmatch(r'blocked[- ]on', m.group(1), re.I):
+            parts = []
+            for part in re.split(r'[,\s]+', value):
+                part = part.strip('.,;:')
+                if not part:
+                    continue
+                target = normalize(part, repo)
+                if not target:
+                    parts = None
+                    break
+                parts.append((kind, target))
+            if parts:
+                out.extend(parts)
+            continue
+        for part in re.split(r'[,\s]+', value):
             target = normalize(part, repo)
             if target:
                 out.append((kind, target))
@@ -85,27 +113,91 @@ def edge(item, kind, target):
 
 def items(repo):
     issues = json.loads(gh('issue', 'list', '-R', repo, '--state', 'open',
-                           '--json', 'number,title,body', '--limit', '1000') or '[]')
+                           '--json', 'number,body,blockedBy', '--limit', '1000') or '[]')
     pulls = json.loads(gh('pr', 'list', '-R', repo, '--state', 'open',
-                          '--json', 'number,title,body', '--limit', '1000') or '[]')
+                          '--json', 'number,body', '--limit', '1000') or '[]')
     out = []
     for item in issues:
-        out.append((f"{repo}#{item['number']}", item.get('body') or ''))
+        blocked_by = []
+        for node in (item.get('blockedBy') or {}).get('nodes') or []:
+            target = normalize((node or {}).get('url') or '', repo)
+            if target and target not in blocked_by:
+                blocked_by.append(target)
+        out.append({'ref': f"{repo}#{item['number']}", 'number': item['number'],
+                    'kind': 'issue', 'body': item.get('body') or '',
+                    'blocked_by': blocked_by})
     for item in pulls:
-        out.append((f"{repo}#{item['number']}", item.get('body') or ''))
+        out.append({'ref': f"{repo}#{item['number']}", 'number': item['number'],
+                    'kind': 'pull-request', 'body': item.get('body') or '',
+                    'blocked_by': []})
     return out
 
 
-def graph_from(all_items, repo):
-    edges = []
-    for item, body in all_items:
-        for kind, target in refs(body, repo):
-            edges.append(edge(item, kind, target))
-    return sorted(set(edges))
+def target_state(ref):
+    owner_repo, _, number = ref.partition('#')
+    try:
+        out = gh('api', f'repos/{owner_repo}/issues/{number}')
+    except Failure as err:
+        if 'HTTP 404' in str(err) or 'Not Found' in str(err):
+            return {'kind': 'missing'}
+        raise
+    try:
+        data = json.loads(out or '{}')
+    except ValueError:
+        raise Failure(f'{ref}: issue read is malformed')
+    if not isinstance(data, dict):
+        raise Failure(f'{ref}: issue read is malformed')
+    pull_request = data.get('pull_request')
+    if isinstance(pull_request, dict):
+        return {'kind': 'pull-request', 'state': data.get('state'),
+                'merged_at': pull_request.get('merged_at'),
+                'closed_at': data.get('closed_at')}
+    return {'kind': 'issue', 'state': data.get('state'),
+            'state_reason': data.get('state_reason'), 'closed_at': data.get('closed_at'),
+            'merged_at': None}
+
+
+def clear_reason(target):
+    """The reason a blocker clears, or None when it still blocks."""
+    if not isinstance(target, dict):
+        return None
+    if target.get('kind') == 'pull-request':
+        merged_at = target.get('merged_at')
+        if merged_at:
+            return f'merged {merged_at}'
+        return None
+    if target.get('kind') == 'issue':
+        if target.get('state') == 'closed' and target.get('state_reason') == 'completed':
+            return f"completed {target.get('closed_at')}"
+        return None
+    return None
+
+
+def clears(target):
+    return clear_reason(target) is not None
+
+
+def graph_from(all_items, repo, state):
+    raw = []
+    for item in all_items:
+        for target in item.get('blocked_by') or []:
+            raw.append((target, item['ref']))
+        for kind, target in refs(item.get('body') or '', repo):
+            raw.append(edge(item['ref'], kind, target))
+    return sorted({(blocker, blocked) for blocker, blocked in raw
+                   if not clears(state(blocker))})
 
 
 def graph(repo):
-    return graph_from(items(repo), repo)
+    all_items = items(repo)
+    cache = {}
+
+    def state(ref):
+        if ref not in cache:
+            cache[ref] = target_state(ref)
+        return cache[ref]
+
+    return graph_from(all_items, repo, state)
 
 
 def main(argv):
@@ -123,7 +215,14 @@ def main(argv):
     try:
         config.load()
         all_items = items(args.repo)
-        edges = graph_from(all_items, args.repo)
+        cache = {}
+
+        def state(ref):
+            if ref not in cache:
+                cache[ref] = target_state(ref)
+            return cache[ref]
+
+        edges = graph_from(all_items, args.repo, state)
         if args.command == 'graph':
             if args.json:
                 print(json.dumps([{'blocker': a, 'blocked': b} for a, b in edges], indent=2))
@@ -131,7 +230,7 @@ def main(argv):
                 for blocker, blocked in edges:
                     print(f'{blocker} -> {blocked}')
             return 0
-        open_items = {item for item, _ in all_items}
+        open_items = {item['ref'] for item in all_items}
         problems = []
         external = set()
         for blocker, blocked in edges:
@@ -256,6 +355,42 @@ def selftest():
         ('blocked-by edge', edge('o/r#1', 'blocked-by', 'o/r#2'), ('o/r#2', 'o/r#1')),
         ('blocks edge', edge('o/r#1', 'blocks', 'o/r#2'), ('o/r#1', 'o/r#2')),
         ('prose is ignored', refs('This is blocked by nothing.', 'o/r'), []),
+        ('blocked on line', refs('Blocked on: #4', 'o/r'), [('blocked-by', 'o/r#4')]),
+        ('blocked on prose is ignored', refs('Blocked on: none. See #72.', 'o/r'), []),
+        ('clears: merged pull request clears',
+         clears({'kind': 'pull-request', 'state': 'closed',
+                 'merged_at': '2026-12-21T00:31:39Z'}), True),
+        ('clears: completed issue clears',
+         clears({'kind': 'issue', 'state': 'closed', 'state_reason': 'completed',
+                 'closed_at': '2026-12-21T00:01:02Z'}), True),
+        ('clears: not-planned issue blocks',
+         clears({'kind': 'issue', 'state': 'closed', 'state_reason': 'not_planned',
+                 'closed_at': '2026-12-20T00:00:00Z'}), False),
+        ('clears: closed unmerged pull request blocks',
+         clears({'kind': 'pull-request', 'state': 'closed', 'merged_at': None}), False),
+        ('clear reason merged pull request',
+         clear_reason({'kind': 'pull-request', 'merged_at': '2026-12-21T00:31:39Z'}),
+         'merged 2026-12-21T00:31:39Z'),
+        ('clear reason completed issue',
+         clear_reason({'kind': 'issue', 'state': 'closed', 'state_reason': 'completed',
+                       'closed_at': '2026-12-21T00:01:02Z'}),
+         'completed 2026-12-21T00:01:02Z'),
+        ('graph reads native edges',
+         graph_from([{'ref': 'o/r#2', 'kind': 'issue', 'body': '',
+                      'blocked_by': ['o/r#3']}], 'o/r',
+                    lambda ref: {'kind': 'issue', 'state': 'open'}),
+         [('o/r#3', 'o/r#2')]),
+        ('graph reads text lines',
+         graph_from([{'ref': 'o/r#1', 'kind': 'issue', 'body': 'Blocked-by: #2',
+                      'blocked_by': []}], 'o/r',
+                    lambda ref: {'kind': 'issue', 'state': 'open'}),
+         [('o/r#2', 'o/r#1')]),
+        ('graph drops a cleared edge',
+         graph_from([{'ref': 'o/r#1', 'kind': 'issue', 'body': 'Blocked-by: #2',
+                      'blocked_by': []}], 'o/r',
+                    lambda ref: {'kind': 'pull-request', 'state': 'closed',
+                                 'merged_at': '2026-12-21T00:31:39Z'}),
+         []),
         ('shipped config equals defaults', settings, config.DEFAULTS),
         ('shipped decision-maker', settings['governance']['decision_maker'], 'calef'),
         ('resolved config keeps prior values', without_ignore, prior_values),
