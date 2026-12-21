@@ -83,6 +83,11 @@ standing approvals. The independent review is a review of the ask by a role othe
 author, such as a fresh `pull-request-reviewer` or the repository owner. The maintainer still rules
 two-way doors provisionally and lists them on the item.
 
+A crate's review package has its own test, [clearing a
+package](https://github.com/nifeos/record/blob/main/notes/crate-reviews.md#clearing-a-package). A
+package it clears, and the repository for a move already ruled, are not asked again, although
+creating a repository is an outward step.
+
 The ask comment stands alone on the item in one fixed form and opens with `Ask:`:
 
 ```markdown
