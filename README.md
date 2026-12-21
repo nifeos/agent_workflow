@@ -631,8 +631,8 @@ be read, it prints the reasons alone and exits 2. The line after the table count
 rendered mover: `open`, `lane`, `queue`, `watcher`, `parked`, `unclaimed` and `unread`.
 `script/ownership_table --selftest` checks all of this with no network call.
 
-Today no shepherd runs sandboxed (#243 is a draft and `script/opencode_junior` starts no agent
-through it); a later part of #242 that runs the shepherd under `script/sandbox` hides
+Today no shepherd runs sandboxed: `script/opencode_junior` starts no agent through the sandbox; a
+later part of #242 that runs the shepherd under `script/sandbox` hides
 `~/.local/state/agent_workflow` and sets `HOME` to the session directory, so that part must expose
 this state file or except it.
 
