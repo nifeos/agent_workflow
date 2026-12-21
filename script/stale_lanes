@@ -71,8 +71,8 @@ unanswered `plan-review <target>` or `final-review <target>` is offered to a rev
 tells the sweep to start one. The launcher writes the reviewer's owner string on the owner line
 while it runs, so rules 2 and 3 leave a running reviewer and a past-`R` one goes to the
 maintainer. A comment or pull-request review answers the wait when one of its first three lines,
-stripped of leading spaces, opens with `# Plan review of`, `# Plan re-review of`, `# Review of` or
-`Review model:` and it is newer than the waiting line, or, for a wait taken from the body, strictly
+stripped of leading spaces, opens with `# Plan review of`, `# Plan re-review of` or `# Review of`
+and it is newer than the waiting line, or, for a wait taken from the body, strictly
 newer than the body's edit (`lastEditedAt`, or `createdAt` when never edited); a non-review wait is
 never answered by a review. An answered wait keeps its reason, and its line carries `answered`
 before ` waiting`, so an ended reviewer routes `new-lane (owner ended)` with
@@ -87,7 +87,7 @@ the fixtures in `script/fixtures/stale_lanes/` with no network call and prints
 
 Name: provisional, minted 2026-12-13 (UTC) by lane/stale-lanes (#64). The routes and
 --running-minutes: provisional, minted 2026-12-14 (UTC) by lane/owner-routing (#78). REVIEW_WAITS,
-review_wait, REVIEW_HEADERS, REVIEW_MODEL_PREFIX, opens_review, timed_events, waiting_state and
+review_wait, REVIEW_HEADERS, opens_review, timed_events, waiting_state and
 the `review` route word: provisional, minted 2026-12-19 (UTC) by lane/senior-routing (#176).
 
 # THE API CONTRACT
@@ -138,7 +138,6 @@ RUNNING_STATUS_STATES = {'PENDING'}
 REASON_LIMIT = 120
 REVIEW_WAITS = ('plan-review', 'final-review')
 REVIEW_HEADERS = ('# Plan review of', '# Plan re-review of', '# Review of')
-REVIEW_MODEL_PREFIX = 'Review model:'
 OWNER_IN_REASON = re.compile(r'(?:claude-code|opencode)@[A-Za-z0-9][A-Za-z0-9.-]*/[A-Za-z0-9_-]+')
 STATE_LINE = re.compile(r'^(\S+) (running|idle|ended|unknown)(?: ([0-9]+)m since (\S+))?( here)?$')
 SEARCH_QUERY = '''query($q:String!,$after:String){search(query:$q,type:ISSUE,first:50,after:$after){issueCount pageInfo{hasNextPage endCursor}
@@ -226,11 +225,11 @@ def opens_review(body):
     """True when one of the first three lines of `body` opens a review.
 
     A line opens one when, stripped of leading spaces, it starts with a heading in
-    `REVIEW_HEADERS` or with `REVIEW_MODEL_PREFIX`.
+    `REVIEW_HEADERS`.
     """
     for line in body.split('\n')[:3]:
         stripped = line.lstrip()
-        if stripped.startswith(REVIEW_HEADERS) or stripped.startswith(REVIEW_MODEL_PREFIX):
+        if stripped.startswith(REVIEW_HEADERS):
             return True
     return False
 
@@ -949,12 +948,7 @@ def selftest():
             ('plan review', '# Plan review of x'),
             ('plan re-review', '# Plan re-review of x'),
             ('review', '# Review of x'),
-            ('model line then plan review',
-             'Review model: z-ai/glm-5.3 (Claude week exhausted)\n# Plan review of x'),
-            ('a header on the third line', 'line one\nline two\n# Review of x'),
-            ('a model line with no heading',
-             'Review model: z-ai/glm-5.3 (Claude week exhausted)\n'
-             'line two\nline three\nline four')):
+            ('a header on the third line', 'line one\nline two\n# Review of x')):
         check(22, label, opens_review(text), True)
     check(22, 'a header on the fourth line', opens_review('one\ntwo\nthree\n# Review of x'),
           False)
@@ -1018,14 +1012,6 @@ def selftest():
         comments={'nodes': [comment('WAITING plan-review on nifeos/nife#1',
                                     '2026-12-13T11:50:00Z'),
                             comment('# Plan re-review of nifeos/nife#1',
-                                    '2026-12-13T11:55:00Z')]}), now, 20),
-        stalled(60, 'plan-review on nifeos/nife#1', answered=True))
-
-    check(30, 'a Review model line answers the wait', assess(node(
-        comments={'nodes': [comment('WAITING plan-review on nifeos/nife#1',
-                                    '2026-12-13T11:50:00Z'),
-                            comment('Review model: z-ai/glm-5.3 (Claude week exhausted)\n'
-                                    'line two\nline three\nline four',
                                     '2026-12-13T11:55:00Z')]}), now, 20),
         stalled(60, 'plan-review on nifeos/nife#1', answered=True))
 
