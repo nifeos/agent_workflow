@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""Run a plan or final reviewer, wait for its exit, and say what the pull request's lane does next.
+
+    script/review_wait run <owner>/<repo>#<N> [--wake <checkout> --parent <uuid>]
+                       -- <script/opencode_junior start arguments for a pull-request-reviewer>
+    script/review_wait --selftest
+
+Name: provisional, minted 2026-12-21 (UTC) by lane/298-start-on-reviewer-exit
+(nifeos/agent_workflow#298). It is the waiter that whoever starts a reviewer also starts
+(skills/queue/SKILL.md, "Routing"): the launcher's foreground `start` returns when the reviewer
+ends, so running it here is the wait. The launcher refuses a detached reviewer
+(`script/opencode_junior`, "the other start allowed inside a launcher session"), so there is no
+session to `wait` on; this script is the one place the exit and the pull request are read together.
+
+# THE CONTRACT
+
+1. It takes the time `T` before it starts the launcher, runs the launcher with the arguments after
+   `--` (which must start with `start` and name `--agent pull-request-reviewer`), and waits.
+2. When the launcher returns it reads the pull request once (`gh pr view --json comments,reviews`)
+   and looks for a comment or review that opens a review (`script/stale_lanes` `opens_review`) and
+   is dated `T` or later. It posts nothing and changes nothing.
+3. It prints one line and exits:
+
+| exit | line | meaning |
+|---|---|---|
+| 0 | `event <pr> review-landed <url>` | the reviewer ended and a review is on the pull request: the lane's `new-lane` route applies now, with no sweep between |
+| 2 | `event <pr> review-missing <launcher result line>` | the reviewer ran and ended without posting a review: routed as a failure, never as an answered wait |
+| 3 | `event <pr> review-refused <launcher message>` | the launcher did not start a reviewer (credit reserve, no slot, a refused form): the wait stays standing |
+| 1 | a message on stderr | bad usage, or GitHub did not answer |
+
+4. With `--wake <checkout> --parent <uuid>`, exit 0 and exit 2 also start one shepherd run for that
+   one pull request, detached, from the checkout: `script/opencode_junior start <checkout> <brief>
+   --agent shepherd --parent <uuid> --detach --pull-request <pr>`, whose brief's only line is
+   `review-ended <pr> landed <url>` or `review-ended <pr> missing`. A starter that is itself the
+   shepherd reads the line and takes the route in its own turn instead, and passes no `--wake`: the
+   launcher refuses a detached start from inside a launched session.
+
+A review is found by its opening text, as `script/stale_lanes` finds one, so a reviewer that
+posts it as a pull request comment and one that posts it as a review both count. A review older
+than `T` never counts: an answered wait from an earlier round does not answer this one.
+"""
+import datetime
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LAUNCHER = os.path.join(ROOT, 'script', 'opencode_junior')
+PULL_REQUEST = re.compile(r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([1-9][0-9]*)')
+RESULT = re.compile(r'^pull-request-reviewer ses_[0-9A-Za-z]{26} ')
+
+
+class Failure(Exception):
+    """A message for stderr, exit 1."""
+
+
+def load_stale_lanes():
+    path = os.path.join(ROOT, 'script', 'stale_lanes')
+    loader = importlib.machinery.SourceFileLoader('stale_lanes', path)
+    spec = importlib.util.spec_from_loader('stale_lanes', loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def utc_now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def run_launcher(args):
+    """`(exit code, stdout)` of the launcher, which returns when the reviewer ends."""
+    run = subprocess.run([sys.executable, LAUNCHER, *args], capture_output=True, text=True)
+    return run.returncode, run.stdout + (run.stderr if run.returncode else '')
+
+
+def fetch_pull_request(pr):
+    owner, repo, number = PULL_REQUEST.fullmatch(pr).groups()
+    run = subprocess.run(['gh', 'pr', 'view', number, '-R', f'{owner}/{repo}', '--json',
+                          'comments,reviews'], capture_output=True, text=True)
+    if run.returncode != 0:
+        raise Failure(f'review_wait: gh could not read {pr}: {run.stderr.strip()}')
+    return json.loads(run.stdout)
+
+
+def start_shepherd(checkout, parent, pr, brief):
+    """Start one detached shepherd run for `pr`; `(exit code, output)`."""
+    with tempfile.NamedTemporaryFile('w', suffix='.md', delete=False) as f:
+        f.write(brief + '\n')
+    return run_launcher(['start', checkout, f.name, '--agent', 'shepherd', '--parent', parent,
+                         '--detach', '--pull-request', pr])
+
+
+def newest_review(data, since):
+    """The URL of the newest review or comment that opens a review and is dated `since` or later."""
+    opens_review = load_stale_lanes().opens_review
+    found = []
+    for comment in data.get('comments') or []:
+        found.append((comment.get('createdAt') or '', comment.get('body') or '',
+                      comment.get('url') or ''))
+    for review in data.get('reviews') or []:
+        found.append((review.get('submittedAt') or '', review.get('body') or '',
+                      review.get('url') or ''))
+    landed = [item for item in found if item[0] >= since and opens_review(item[1])]
+    return max(landed)[2] or '-' if landed else None
+
+
+def one_line(text, limit=300):
+    text = ' '.join(text.split())
+    return text if len(text) <= limit else text[:limit - 3] + '...'
+
+
+def review(pr, launcher_args, wake=None):
+    """Run the reviewer, then `(exit code, line)` as the contract says; `wake` is
+    `(checkout, parent)` or None."""
+    if not PULL_REQUEST.fullmatch(pr):
+        raise Failure(f'review_wait: bad pull request {pr!r}')
+    if launcher_args[:1] != ['start'] or '--agent' not in launcher_args \
+            or launcher_args[launcher_args.index('--agent') + 1:][:1] != ['pull-request-reviewer']:
+        raise Failure('review_wait: the launcher arguments must be `start ... --agent '
+                      'pull-request-reviewer ...`')
+    since = utc_now()
+    code, output = run_launcher(launcher_args)
+    lines = [line for line in output.splitlines() if line.strip()]
+    if not lines or not RESULT.match(lines[0]):
+        return 3, f'event {pr} review-refused {one_line(lines[0] if lines else "no output")}'
+    url = newest_review(fetch_pull_request(pr), since)
+    if url is None:
+        code, line = 2, f'event {pr} review-missing {one_line(lines[0])}'
+        brief = f'review-ended {pr} missing'
+    else:
+        code, line = 0, f'event {pr} review-landed {url}'
+        brief = f'review-ended {pr} landed {url}'
+    if wake is not None:
+        started, message = start_shepherd(wake[0], wake[1], pr, brief)
+        if started != 0:
+            line += f'\nreview_wait: shepherd not started: {one_line(message)}'
+    return code, line
+
+
+def main(argv):
+    if argv[1:] == ['--selftest']:
+        return selftest()
+    if len(argv) < 5 or argv[1] != 'run' or '--' not in argv:
+        print('usage: script/review_wait run <owner>/<repo>#<N> [--wake <checkout> --parent '
+              '<uuid>] -- start <dir> <brief> --agent pull-request-reviewer ...', file=sys.stderr)
+        return 1
+    split = argv.index('--')
+    options, launcher_args = argv[3:split], argv[split + 1:]
+    wake = None
+    if options:
+        if len(options) != 4 or options[0] != '--wake' or options[2] != '--parent':
+            print('review_wait: options are --wake <checkout> --parent <uuid>', file=sys.stderr)
+            return 1
+        wake = (options[1], options[3])
+    try:
+        code, line = review(argv[2], launcher_args, wake)
+    except Failure as e:
+        print(e, file=sys.stderr)
+        return 1
+    print(line)
+    return code
+
+
+def selftest():
+    global run_launcher, fetch_pull_request
+    pr = 'nifeos/nife#9'
+    real = (run_launcher, fetch_pull_request)
+    session = 'ses_' + '0' * 26
+    ran = []
+    posted = {'data': {}}
+    reply = {'launcher': (0, f'pull-request-reviewer {session} done {pr} exit=0 · reviewed\n')}
+
+    def fake_launcher(args):
+        ran.append(('launcher' if args[0] == 'start' and 'shepherd' not in args else 'shepherd',
+                    list(args)))
+        if 'shepherd' in args:
+            with open(args[2], encoding='utf-8') as f:
+                ran[-1] = ('shepherd', list(args), f.read())
+            return 0, f'session {session}\n'
+        return reply['launcher']
+
+    def fake_fetch(_pr):
+        ran.append(('read', _pr))
+        return posted['data']
+
+    run_launcher, fetch_pull_request = fake_launcher, fake_fetch
+    bad = 0
+    arguments = ['start', '/w', '/b', '--agent', 'pull-request-reviewer', '--parent', 'u',
+                 '--line']
+    future = '2999-01-01T00:00:00Z'
+    review_body = '# Plan review of nifeos/nife#9\n\nLooks right.'
+    wake = ('/checkout', 'u')
+
+    def check(label, got, want):
+        nonlocal bad
+        if got != want:
+            print(f'review_wait selftest: {label}: got {got!r}, want {want!r}', file=sys.stderr)
+            bad += 1
+
+    try:
+        # Reviewer exit, then the shepherd start for that pull request, in that order, with no
+        # sweep (no stale_lanes listing, no second read) between.
+        posted['data'] = {'reviews': [{'submittedAt': future, 'body': review_body,
+                                       'url': 'https://example/r/1'}], 'comments': []}
+        ran.clear()
+        code, line = review(pr, arguments, wake)
+        check('landed exit and line', (code, line), (0, f'event {pr} review-landed '
+                                                       'https://example/r/1'))
+        check('order: launcher, read, shepherd', [step[0] for step in ran],
+              ['launcher', 'read', 'shepherd'])
+        start = ran[-1][1]
+        check('shepherd start', (start[0], start[3:], ran[-1][2]),
+              ('start', ['--agent', 'shepherd', '--parent', 'u', '--detach', '--pull-request', pr],
+               f'review-ended {pr} landed https://example/r/1\n'))
+
+        # A review posted as a comment counts too.
+        posted['data'] = {'comments': [{'createdAt': future, 'body': review_body,
+                                        'url': 'https://example/c/2'}], 'reviews': []}
+        check('comment review', review(pr, arguments)[0], 0)
+
+        # A reviewer that ends with no review is a failure, and wakes the shepherd for it.
+        posted['data'] = {'comments': [{'createdAt': future, 'body': 'Looks fine to me',
+                                        'url': 'u'}], 'reviews': []}
+        ran.clear()
+        code, line = review(pr, arguments, wake)
+        check('missing exit', code, 2)
+        check('missing line', line.split(' exit=')[0],
+              f'event {pr} review-missing pull-request-reviewer {session} done {pr}')
+        check('missing wakes shepherd', ran[-1][2], f'review-ended {pr} missing\n')
+
+        # A review from an earlier round does not answer this one.
+        posted['data'] = {'reviews': [{'submittedAt': '2020-01-01T00:00:00Z',
+                                       'body': review_body, 'url': 'old'}], 'comments': []}
+        check('older review', review(pr, arguments)[0], 2)
+
+        # A failed reviewer run that still posted a review has landed.
+        reply['launcher'] = (1, f'pull-request-reviewer {session} failed {pr} exit=1 · error\n')
+        posted['data'] = {'reviews': [{'submittedAt': future, 'body': review_body,
+                                       'url': 'https://example/r/3'}], 'comments': []}
+        check('failed run that posted', review(pr, arguments)[0], 0)
+
+        # A refused start leaves the wait standing: no read of the pull request, no shepherd.
+        reply['launcher'] = (1, 'opencode_junior: not admitted (no slot); a reviewer started '
+                                'inside a lane session is never queued\n')
+        ran.clear()
+        code, line = review(pr, arguments, wake)
+        check('refused', (code, line.split(' (')[0], [step[0] for step in ran]),
+              (3, f'event {pr} review-refused opencode_junior: not admitted', ['launcher']))
+
+        # The wrapper starts only a reviewer.
+        for odd in (['start', '/w', '/b', '--agent', 'shepherd'], ['wait', session]):
+            try:
+                review(pr, odd)
+                check('refuses a non-reviewer start', 'ran', 'refused')
+            except Failure:
+                pass
+    finally:
+        run_launcher, fetch_pull_request = real
+    if bad:
+        return 1
+    print('review_wait selftest: all cases pass')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

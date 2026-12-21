@@ -33,7 +33,7 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/hooks/refuse-rule-breaks --selftest`, `script/lane_measures --selftest`,
 `script/starting_context --selftest`, `script/opencode_junior --selftest`,
 `script/opencode_junior check`, `script/agent_id --selftest`, `script/senior_model --selftest`,
-`script/stale_lanes --selftest`, `script/trial_log --selftest`, `script/owner_state --selftest`,
+`script/stale_lanes --selftest`, `script/review_wait --selftest`, `script/trial_log --selftest`, `script/owner_state --selftest`,
 `script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,

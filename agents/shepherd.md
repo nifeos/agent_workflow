@@ -138,16 +138,23 @@ session, since `here` means that session. Act on each line by its route:
 - `review`: the owner is `none` and the newest waiting line is an unanswered `plan-review` or
   `final-review` wait. Start a `pull-request-reviewer` on Claude Opus 5.5 through the launcher,
   from a checkout of nifeos/agent_workflow, in one foreground shell call whose tool timeout is
-  3600000 ms: `script/opencode_junior start <worktree> <brief-file> --agent
-  pull-request-reviewer --parent <your uuid> --model openrouter/anthropic/claude-opus-5.5 --line
-  --timeout 3000`, where the brief gives `plan` for a `plan-review` wait and the pull request's
-  URL for a `final-review` wait. A shepherd that the launcher started may run it in the
-  foreground only (the launcher refuses `--detach` there), and `--parent` must be your own agent.
-  The reviewer is a row in `status` under your owner string while it runs, and the call returns
-  when it ends, so the lane's owner line stays `none` throughout. When the launcher refuses the
-  start for the credit reserve or a slot (`skills/queue/SKILL.md`, "Routing"), leave the wait
-  standing. When the call returns, start the fresh senior as the `new-lane` bullet says for an
-  answered review wait. Never continue that reviewer.
+  3600000 ms, and let `script/review_wait` be its waiter: `script/review_wait run
+  <owner>/<repo>#<N> -- start <worktree> <brief-file> --agent pull-request-reviewer --parent <your
+  uuid> --model openrouter/anthropic/claude-opus-5.5 --line --timeout 3000`, where the brief
+  gives `plan` for a `plan-review` wait and the pull request's URL for a `final-review` wait. A
+  shepherd that the launcher started may run it in the foreground only (the launcher refuses
+  `--detach` there), `--parent` must be your own agent, and you pass no `--wake`: you are the
+  shepherd it would wake. The reviewer is a row in `status` under your owner string while it
+  runs, and the call returns when it ends, so the lane's owner line stays `none` throughout. Read
+  the one line it prints and act on it in the same turn, with no sweep between:
+  `review-landed <url>` is an answered review wait, so take the `new-lane` route below for this
+  pull request at once; `review-missing` is a failure, so release nothing, start no second
+  reviewer for this wait, park the row `parked: sweep (review missing)` and report the line to the
+  maintainer; `review-refused` (the credit reserve or a slot, `skills/queue/SKILL.md`,
+  "Routing") leaves the wait standing for the next sweep. A brief whose first line is
+  `review-ended <owner>/<repo>#<N> landed <url>` or `... missing` is the same line from a
+  waiter that someone else ran: route that one pull request by it, as above, and read nothing
+  else of the board. Never continue that reviewer.
 - `new-lane`: the owner's session has ended and nothing it waits on is running. In one turn,
   release the owner line (`none`, with the time) and start the next agent by the routing
   table, with a brief that names the previous owner and says to take the line first. When the

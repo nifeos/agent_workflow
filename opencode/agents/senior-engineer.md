@@ -82,9 +82,13 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    final review, so every start names `--model openrouter/anthropic/claude-opus-5.5`. You start
    the reviewer yourself through the launcher, the one way an agent starts a session: from a
    checkout of nifeos/agent_workflow, in one foreground shell call whose tool timeout is 3600000 ms,
-   run `script/opencode_junior start <worktree> <brief-file> --agent pull-request-reviewer
-   --parent <your uuid> --model openrouter/anthropic/claude-opus-5.5 --line --timeout 3000`. The
-   brief is `plan` or `final` with the pull request's URL. The launcher counts the reviewer in
+   run `script/review_wait run <owner>/<repo>#<N> -- start <worktree> <brief-file> --agent
+   pull-request-reviewer --parent <your uuid> --model openrouter/anthropic/claude-opus-5.5 --line
+   --timeout 3000`, which is the launcher's start with a waiter on the reviewer's exit. It prints
+   `review-landed <url>` when a review is on the pull request, `review-missing` when the reviewer
+   ended without posting one (a failure: report it and start no second reviewer for that wait) and
+   `review-refused` when the launcher started none. The brief is `plan` or `final` with the pull
+   request's URL. The launcher counts the reviewer in
    `status` under your owner string, never queues it, and refuses it unless you are a
    `senior-engineer` or `lane` that it started and `--parent` is your own agent. A bare `claude -p`
    or `opencode run` is refused by the rule hook (`refuse-rule-breaks`, `bare-session`).
