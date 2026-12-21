@@ -77,11 +77,21 @@ issue that carries all six is labelled ready for a lane, and one that lacks any 
 `label:needs-architect org:nifeos org:partsfoundry` and picks items in their own order. No session
 brings a decision in chat or keeps a buffer of them.
 
-Add `needs-architect` only after an independent review of the ask, and only for a decision that
-fails the two-way test: one-way doors, security and trust, money, outward steps, public names, and
-standing approvals. The independent review is a review of the ask by a role other than the ask's
-author, such as a fresh `pull-request-reviewer` or the repository owner. The maintainer still rules
-two-way doors provisionally and lists them on the item.
+Only a decision that fails the two-way test goes to the architect. It fails when it is one of
+these: a one-way door, security and trust, money, an outward step, a public name, or a standing
+approval. Any other decision is a two-way door: it never carries `needs-architect`, and the
+repository owner rules it provisionally (`agents/repo-owner.md`, "Asks").
+
+1. The ask's author posts the `Ask:` comment in the form below, then adds `blocked`, which keeps the
+   item out of every lane while the ask waits. On a ready pull request the author also makes it a
+   draft (`gh pr ready <N> --undo`), which is what holds it. The author never adds
+   `needs-architect`.
+2. The repository owner reviews the ask at its next turn. It checks the `Fails the two-way test:`
+   line first. When the line is missing or its reason does not hold, the owner rules the ask. When
+   the reason holds, the owner replaces `blocked` with `needs-architect`.
+
+The review is of the ask itself, by a role other than its author, so a review that ran before the
+ask existed does not count. A fresh `pull-request-reviewer` reviews an ask the owner wrote.
 
 A crate's review package has its own test, [clearing a
 package](https://github.com/nifeos/record/blob/main/notes/crate-reviews.md#clearing-a-package). A
@@ -93,6 +103,8 @@ The ask comment stands alone on the item in one fixed form and opens with `Ask:`
 ```markdown
 Ask: <the decision, in one sentence>
 
+Fails the two-way test: <category>; <one sentence saying why>
+
 Background: <two to four short paragraphs in plain words: what the thing is, why it matters now, what constrains it>
 
 Options:
@@ -101,6 +113,13 @@ Options:
 
 Recommendation: <option>, because <reason>.
 ```
+
+`<category>` is exactly one of `one-way door`, `security and trust`, `money`, `outward step`,
+`public name` and `standing approval`. An ask about a two-way door leaves the line out, and an ask
+without the line is never the architect's. In nifeos/agent_workflow a workflow
+(`.github/workflows/needs-architect-gate.yml`) replaces `needs-architect` with `blocked` on an item
+whose newest ask lacks it. An issue that a script files for the architect carries the line in its
+body and needs no ask.
 
 Write one ask per item, with no lane jargon. Each option states what reversing it costs. The ask
 comment is the one form for a decision; a pull request body carries no separate section of

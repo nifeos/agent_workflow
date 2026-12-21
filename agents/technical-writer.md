@@ -75,6 +75,6 @@ below (README, "The rule hook"); the rules hold where it is not.
 Open the report with `From: <your uuid> · To: <your parent's uuid>`, both from the Agent line at the
 top of your brief, and `none` for either it does not give. Then give the pull request and head
 commit, each gate with its exit code, what did not work, and each item whose text waits on a
-ruling, with its `needs-architect` label and `Ask:` comment.
+ruling, with its `Ask:` comment.
 
 Name: ratified 2026-12-12 (calef, nifeos/nife#4803).
