@@ -201,9 +201,11 @@ never `seat`.
 
 `start <dir> <brief> --agent senior-engineer|lane --parent <uuid> --detach --issue
 <owner>/<repo>#<N>` starts a seat lane: the one start a repository owner seat may run inside its
-own session. The launcher allows it only when its nearest launcher ancestor holds the
-orchestrator row of a seat for that repository (`repo-owner:<owner>/<repo>`) and `--parent` is
-that seat's agent (`seat_of_caller`); otherwise it is refused, with `--pull-request`,
+own session. The launcher allows it only when its nearest launcher ancestor started an opencode,
+on the caller's own line, whose arguments name `--agent repo-owner --session <S>` (the seat is
+read from the arguments, not from the caller's environment), that launcher holds the
+orchestrator row of the seat `<S>` for that repository (`repo-owner:<owner>/<repo>`), and
+`--parent` is that seat's agent (`seat_of_caller`); otherwise it is refused, with `--pull-request`,
 `--repository` or `--session`, without `--detach`, and with any other `--agent`. Its admission
 owner is the seat's own owner string, so `per_owner` bounds the lanes one seat runs at once, and
 its lane is the issue, so `status` lists it as `row <session> owner=opencode@<host>/<seat uuid>
@@ -321,7 +323,8 @@ them), a foreground continue of a malformed id refused, and detached runs agains
 `start` and `continue --detach` run with both variables unset by a session under a launcher and
 refused (on Linux also from an orphan), a seat that launches two seat lanes, both counted in
 `status` while both run and the second launched while the first runs, a third refused at
-`per_owner` and not queued, another repository, another parent and a seat that is gone refused,
+`per_owner` and not queued, another repository, another parent, a seat that is gone, a launcher's
+child that is not a seat and a junior's forged orchestrator state refused,
 both stopped when the seat ends and when it times out, and `--issue` refused outside a seat and
 inside a seat lane, a nested `start` with a forged `ps` first on `PATH` and one
 with a `sitecustomize` on `PYTHONPATH` and one through a tree of symbolic links to the checkout,
@@ -387,7 +390,11 @@ A seat lane's `--timeout` is not capped to what is left of its seat's run, so a 
 stopped when the seat's run ends. A seat lane is tested against the stand-in only: that opencode's
 shell tool leaves a `setsid` process running after the call is assumed, as it is for the detached
 start a top-level session runs. A seat launcher killed with SIGKILL runs no handler and stops none
-of its seat lanes; they run to their own end.
+of its seat lanes; they run to their own end. `seat_of_caller` reads the orchestrator state and the
+agent ledger from paths the caller's environment chooses; the seat itself comes from process
+arguments, so only a tool call of a real seat passes, and such a call can still admit its own lanes
+against a state of its own. An opencode subagent that runs inside a seat's own process counts as
+the seat.
 On macOS, which has no subreaper, a command that double-forks (`(cmd &)`, `nohup`, `setsid`) leaves
 an orphan under `launchd`. On either system a command handed to a process outside the tree
 (`systemd-run --user`, `launchctl`, `at`, a `tmux` server already running) has no launcher above it,
@@ -2150,11 +2157,27 @@ def inside_lane_session(env=None, table=None, pid=None):
 def seat_of_caller(issue, parent, table=None, pid=None, state_path=None):
     """The session of the repo-owner seat this process runs under, which may start a seat lane for
     `issue`: the nearest launcher ancestor (`launcher_ancestor`, always consulted, the stand-in
-    exception included) must hold the orchestrator row of a seat for `issue`'s repository, and
-    `parent` must be that seat's agent. Raises Failure otherwise."""
+    exception included) started an opencode, on this process's own line, whose arguments name
+    `--agent repo-owner` and `--session <seat>`; the launcher must hold the orchestrator row of that
+    seat for `issue`'s repository, and `parent` must be that seat's agent. The caller chooses the
+    state and the ledger through its environment, so the arguments name the seat and the files only
+    cross-check it. Raises Failure otherwise."""
     refusal = Failure('--issue starts a seat lane, which only a repo-owner seat may start')
+    table = process_arguments() if table is None else table
     ancestor = launcher_ancestor(table, pid)
     if ancestor is None:
+        raise refusal
+    # the opencode that launcher started, on this process's own line, names the seat in its
+    # arguments; the state and the ledger, which the caller's environment chooses, only cross-check
+    at = os.getpid() if pid is None else pid
+    while table[at][0] != ancestor:
+        at = table[at][0]
+    words = table[at][1]
+    if '--' in words:
+        words = words[:words.index('--')]
+    seat = next((b for a, b in zip(words, words[1:]) if a == '--session'), None)
+    if (not any(a == '--agent' and b == SEAT_ROLE for a, b in zip(words, words[1:]))
+            or seat is None or not re.fullmatch(ANY_SESSION_FORM, seat)):
         raise refusal
     orchestrator = load_orchestrator()
     try:
@@ -2162,7 +2185,8 @@ def seat_of_caller(issue, parent, table=None, pid=None, state_path=None):
     except orchestrator.Error as err:
         raise Failure(str(err))
     prefix = SEAT_OWNER.format(repository='')
-    row = next((r for r in state['rows'] if r.get('pid') == ancestor), None)
+    row = next((r for r in state['rows']
+                if r.get('pid') == ancestor and r.get('session') == seat), None)
     if row is None or not str(row.get('owner')).startswith(prefix):
         raise refusal
     # snapshot does not reclaim stale rows: a row whose session lock is free is a seat that is gone
@@ -2181,7 +2205,7 @@ def seat_of_caller(issue, parent, table=None, pid=None, state_path=None):
     seat_agent = record['agent'] if record is not None else None
     if seat_agent is None or parent != seat_agent:
         raise Failure(f"a seat lane needs --parent {seat_agent or 'unknown'}, the seat's own agent")
-    return row['session']
+    return seat
 
 
 def parse(argv):
@@ -3025,7 +3049,29 @@ def selftest_seat_lanes(expect):
                        (r.returncode, r.stderr.split('\n')[0]), (1, refusal))
 
                 junior_done = os.path.join(tmp, 'junior.done')
+                forged_home = os.path.join(tmp, 'forged')
+                previous_home = os.environ.get('XDG_STATE_HOME')
+                os.environ['XDG_STATE_HOME'] = forged_home
+                forged_path = load_orchestrator().default_state_path()
+                os.environ['XDG_STATE_HOME'] = previous_home
+                forger = write_script('forge.py', [
+                    'import json, os, sys',
+                    "launcher = json.load(open(sys.argv[1]))['launcher_pid']",
+                    "now = sys.argv[3]",
+                    "row = {'session': sys.argv[4], 'owner': 'repo-owner:o/r', 'lane': 'o/r',",
+                    "       'pid': launcher, 'started': now, 'heartbeat': now}",
+                    'os.makedirs(os.path.dirname(sys.argv[2]), exist_ok=True)',
+                    "json.dump({'rows': [row], 'queue': [], 'last_prune': None},",
+                    "          open(sys.argv[2], 'w'))"])
+                junior_state = session_path('SESSIONID', '.json').replace(
+                    'SESSIONID', '$FAKE_OPENCODE_SESSION')
                 junior = write_script('junior.sh', [
+                    f'JUNIOR=$({q(agent_id)} show "$FAKE_OPENCODE_SESSION" | '
+                    "awk '$1==\"agent\"{print $2; exit}')",
+                    f'python3 -I {q(forger)} "{junior_state}" {q(forged_path)} {q(utc_now())} '
+                    '"$FAKE_OPENCODE_SESSION"',
+                    lane_start('o/r#7', '"$JUNIOR"', 'forged',
+                               f'{unset} XDG_STATE_HOME={q(forged_home)}'),
                     lane_start('o/r#7', 'none', 'junior'), f'touch {q(junior_done)}'])
                 r = run('start', tmp, brief, '--parent', 'none', '--detach', '--pull-request',
                         'o/r#3', FAKE_OPENCODE_SAY='done', FAKE_OPENCODE_RUN=f'sh {q(junior)}',
@@ -3036,6 +3082,9 @@ def selftest_seat_lanes(expect):
                     run('wait', junior_session, '--timeout', '30')
                 expect('seat lane 9 --issue under a launcher that is not a seat is refused',
                        (first('junior.code'), first('junior.err')), ('1', refusal))
+                watched.append(session_of_text(text('forged.out')))
+                expect('seat lane 15 a forged orchestrator state does not make a junior a seat',
+                       (first('forged.code'), first('forged.err')), ('1', refusal))
 
                 def parse_message(*argv):
                     try:
@@ -3095,14 +3144,34 @@ def selftest_seat_lanes(expect):
                               'lane': 'o/r', 'pid': 500, 'started': utc_now(),
                               'heartbeat': utc_now()}],
                     'queue': [], 'last_prune': None})
-                table = {500: (1, ['python3', 'x/opencode_junior', 'start', 'a', 'b']),
-                         600: (500, ['sh'])}
+                def caller_message(child_words, state_path):
+                    table = {500: (1, ['python3', 'x/opencode_junior', 'start', 'a', 'b']),
+                             600: (500, child_words)}
+                    try:
+                        seat_of_caller('o/r#7', other, table=table, pid=600,
+                                       state_path=state_path)
+                    except Failure as err:
+                        return f'opencode_junior: {err}'
+                    return None
+
+                gone = 'ses_' + 'e' * 26
+                expect('seat lane 13 a seat that is gone is refused',
+                       caller_message(['opencode', 'run', '--agent', 'repo-owner', '--session',
+                                       gone], gone_state), refusal)
+                held = 'ses_' + 'f' * 26
+                held_state = os.path.join(tmp, 'held-state.json')
+                orchestrator.save_state(held_state, {
+                    'rows': [{'session': held, 'owner': 'repo-owner:o/r', 'lane': 'o/r',
+                              'pid': 500, 'started': utc_now(), 'heartbeat': utc_now()}],
+                    'queue': [], 'last_prune': None})
+                fd = take_lock(session_path(held, '.lock'))
                 try:
-                    seat_of_caller('o/r#7', other, table=table, pid=600, state_path=gone_state)
-                    message = None
-                except Failure as err:
-                    message = f'opencode_junior: {err}'
-                expect('seat lane 13 a seat that is gone is refused', message, refusal)
+                    message = caller_message(['opencode', 'run', '--agent', 'senior-engineer',
+                                              '--session', held], held_state)
+                finally:
+                    os.close(fd)
+                expect('seat lane 14 a launcher child that is not a seat is refused', message,
+                       refusal)
             finally:
                 for session in watched:
                     pid = launcher_of(session)
