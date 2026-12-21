@@ -167,6 +167,17 @@ specification names at the base, and the code around it, and check each item:
    count. Over about 400 changed lines is a Blocking finding unless the specification already
    splits the work into pull requests that each land on main on their own, or records why it
    cannot be split. A split that parts a kernel change from its tests and proofs is a finding too.
+9. **Measurement of a narrowing change.** A plan for a permission or allow-list change, one that
+   narrows what a role's session may run, read, write or reach, as `agents/senior-engineer.md`
+   ("Work", step 3, "Specify") defines it, carries the measurement that step requires. Make each
+   of these a Blocking finding, so the verdict is `hand off after the blocking items`:
+   - the plan carries no measurement, or one that does not state its sample, the counts allowed
+     and refused, or the refused calls grouped by cause;
+   - the refusal rate on recorded sessions is not stated and accepted in the plan;
+   - the sample does not cover the role's live sessions;
+   - the role has no recorded sessions, and the plan neither says so nor names how it will measure
+     before the change is enforced, for example by reporting would-be refusals without refusing
+     them.
 
 Each finding says what the junior would have to guess, where in the specification, the evidence
 (a file and line at the base, a ruling, a rule) and the specification text that would settle it.
