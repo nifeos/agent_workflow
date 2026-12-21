@@ -79,11 +79,12 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    For a Flash lane, or a Sonnet senior that took one over, both reviews are by a
    `pull-request-reviewer` on Claude Opus 5.5, whatever the scope. Every other review is by the
    same reviewer on the same model. A reviewer on its routed model, Flash 1214, is not a plan or
-   final review, so every start names `--model openrouter/anthropic/claude-opus-5.5`. You start
+   final review, so every start names `--model claude-code/claude-opus-5.5`,
+   which runs the reviewer under Claude Code. You start
    the reviewer yourself through the launcher, the one way an agent starts a session: from a
    checkout of nifeos/agent_workflow, in one foreground shell call whose tool timeout is 3600000 ms,
    run `script/review_wait run <owner>/<repo>#<N> -- start <worktree> <brief-file> --agent
-   pull-request-reviewer --parent <your uuid> --model openrouter/anthropic/claude-opus-5.5 --line
+   pull-request-reviewer --parent <your uuid> --model claude-code/claude-opus-5.5 --line
    --timeout 3000`, which is the launcher's start with a waiter on the reviewer's exit. It prints
    `review-landed <url>` when a review is on the pull request, `review-missing` when the reviewer
    ended without posting one (a failure: report it and start no second reviewer for that wait) and
@@ -109,11 +110,11 @@ not code: the one edit you make yourself is a pull request's body or a comment.
      with the pull request's URL, and answer with a junior's commit. Run it again only when an
      answer changed code the first review covered.
 
-   A senior whose reviewer start the launcher refuses (no free slot, or the credit reserve, which
-   `start` names) posts a comment whose last line is `WAITING plan-review on <owner>/<repo>#<N>`
+   A senior whose reviewer start the launcher refuses (no free slot, or Claude Code did not
+   start it, which `start` names) posts a comment whose last line is `WAITING plan-review on <owner>/<repo>#<N>`
    or `WAITING final-review on <owner>/<repo>#<N>`, releases the owner line (`none`, with the
-   time) and ends its turn, reporting it to the maintainer. While Claude credits are exhausted,
-   the wait stands (`skills/queue/SKILL.md`, "Routing"). A plan review whose verdict is `hand off after the
+   time) and ends its turn, reporting it to the maintainer. While the Claude subscription's
+   limit is reached, the wait stands (`skills/queue/SKILL.md`, "Routing"). A plan review whose verdict is `hand off after the
    blocking items` is a send-back; `needs the architect` is not one. The senior answering a
    send-back posts `Plan send-back <n>: <review URL>` on the pull request, where `n` is the
    lane's count of send-backs across its whole life, starting at 1; on `n = 2` it also posts
@@ -156,19 +157,17 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    gives each shell call its own process namespace, a detached junior dies with the call and
    `wait` reports `launcher gone`: supervise there (`script/opencode_junior`, BUGS).
 
-   The fallback is a junior on Claude Sonnet 5.5, started through the launcher (`script/opencode_junior
-   start <worktree> <brief-file> --parent <your uuid> --model
-   openrouter/anthropic/claude-sonnet-5.5`), always supervised. Use it when a junior fails twice
-   on one item. When you wait on a run you started in the background, post a pull request comment
+   When a junior fails twice on one item, answer with a fresh DeepSeek junior on the stronger snapshot
+   (`--model openrouter/deepseek/deepseek-v4.1-flash-1214`), always supervised, or stop and report
+   it. When you wait on a run you started in the background, post a pull request comment
    whose last line is `WAITING junior <session> on <owner>/<repo>#<N>`, and end the turn with the
    same line. In a supervised lane, parallel juniors work only on disjoint files. Each stages only
    its own paths, and the one you name gates and pushes. Mechanical items (merging main in, a
    re-arm, a citation a gate names) go to a junior with a short specification in the brief itself.
    Every brief names the owner string, so the junior can check it. If the junior claims, the brief
    names the model it sets in `NIFE_CLAIM_MODEL` (`'DeepSeek V4.1 Flash 1017
-   <noreply@deepseek.com>'`, or `'Claude Sonnet 5.5'`). Every brief also names the junior's
-   attribution trailer. While Claude credits are exhausted, the launcher refuses the fallback:
-   answer a failure with another DeepSeek junior, or stop and report it.
+   <noreply@deepseek.com>'`). Every brief also names the junior's
+   attribution trailer.
 
    Research the specification needs goes to `research-gatherer`, never to a junior: from a checkout
    of nifeos/agent_workflow, run `script/opencode_junior start <worktree> <brief-file> --parent
@@ -215,24 +214,24 @@ check` reads the table below and fails when it and the routing table disagree.
 
 Under opencode the specifying senior and the fresh senior that judges run on
 `openrouter/deepseek/deepseek-v4.1-flash-1214`, the stronger snapshot, and the junior carries the
-work out on `openrouter/deepseek/deepseek-v4.1-flash-1017`, the cheaper one. Where a role runs
-on Claude, it is started through the launcher with `--model`: `openrouter/anthropic/claude-opus-5.5`
-(`opus`) for a security lane's senior and for a reviewer, `openrouter/anthropic/claude-sonnet-5.5`
-(`sonnet`) for a fallback junior or senior. The judge is a
+work out on `openrouter/deepseek/deepseek-v4.1-flash-1017`, the cheaper one. Claude runs under
+Claude Code, never through OpenRouter: the launcher starts a reviewer with `--model
+claude-code/claude-opus-5.5` and refuses any other role on Claude. A Claude senior is a Claude Code
+session that the maintainer starts. The judge is a
 new launch of this definition, not the senior that specified: the specifying senior ends at the
 handoff (step 6), and the returning senior starts from the waiter's brief ("Return").
 
 The lane's class picks its senior's model: `script/senior_model <class>` picks it, and its
 docstring states the four-condition security test. Every senior lane that is not security work,
 whatever its kind, runs on DeepSeek V4.1 Flash 1214 under opencode; a security lane runs on
-Claude Opus 5.5, started through the launcher with `--model openrouter/anthropic/claude-opus-5.5`
-(the same `start` as below, which an owner seat may run for a security lane). A standard senior
+Claude Opus 5.5 under Claude Code, which no opencode session starts: it is reported to the
+maintainer. A standard senior
 starts with `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent
 <uuid> --detach --pull-request <owner>/<repo>#<N>` (or `--agent lane`), and the launcher runs
 `script/opencode_junior wait <session>` and routes its exit by the senior-waiter row of
 `skills/queue/SKILL.md` ("Routing"). A Flash senior whose plan is sent back twice moves to a Claude
-Sonnet senior: its launcher starts it with `start ... --agent senior-engineer --model
-openrouter/anthropic/claude-sonnet-5.5`, and it takes the lane, makes its own empty `claim:` commit
+Sonnet senior under Claude Code: its launcher reports the `STOP sonnet-fallback` to the maintainer,
+who starts it, and it takes the lane, makes its own empty `claim:` commit
 with its trailer, revises the specification, and gets the Opus reviews step 5 and step 8 give a
 Flash lane; the trial row records `arm=sonnet` and `notes+=fallback_from=flash`.
 
@@ -294,8 +293,8 @@ the worktree. Never read the junior's log or its session. Post a comment on the 
 - **Failed** (a timeout, an error, a dead launcher, or no outcome line). Read the exit and `error`
   lines. For `exit launcher gone`, first confirm that no opencode still runs on that session (`ps
   -A -o pid=,command= | grep <session>`); one that does is a stop. Continue the same session once,
-  detached, with a message that says what is left. A second failure on one item falls back to a
-  Claude Sonnet 5.5 junior started through the launcher, supervised.
+  detached, with a message that says what is left. A second failure on one item goes to a
+  fresh DeepSeek junior on the stronger snapshot, supervised (step 6).
 
 ## Lasting design lives in the tree
 
