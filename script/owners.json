@@ -45,6 +45,11 @@
     "owner": "repo-owner",
     "description": "Decide in code whether an author, a comment or an accepting label is trusted, before any text is read."
   },
+  "config": {
+    "script": "agents/repo-owner/scripts/config.py",
+    "owner": "repo-owner",
+    "description": "Load and check the repo-owner configuration; --selftest checks the loader."
+  },
   "agent_id": {
     "script": "script/agent_id",
     "owner": "senior-engineer",

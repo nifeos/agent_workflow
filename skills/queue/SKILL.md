@@ -604,7 +604,8 @@ nifeos/agent_workflow:
 2. `script/opencode_junior status` prints no `row` or `queued` line with
    `owner=repo-owner:<owner>/<repo>`.
 3. The lanes in flight, counted as `agents/repo-owner.md` ("The top-up") counts them, are fewer
-   than the configured `[ledger] wip_limit`.
+   than the repository's limit (its entry in `[ledger.wip_limit_by_repository]` when that map names
+   the repository, else `[ledger] wip_limit`).
 4. At least one issue passes tests 1 to 4 of that section's launchable test; stop at the first
    that does. Tests 5 and 6 need reading, and they are the owner's.
 

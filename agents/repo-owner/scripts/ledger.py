@@ -11,6 +11,10 @@ exist. When no open issue carries the label but exactly one carries the configur
 issue is labeled and used instead: a ledger opened before the label existed is adopted, never
 duplicated. Two open issues with that title are refused, and the message names both.
 
+The `Now` header prints the repository's own WIP limit: its entry in
+`[ledger.wip_limit_by_repository]` when that map names the repository, else the configured
+`[ledger] wip_limit`.
+
 Sections, in order: Now, Next, Blocked, Requests from, Dependencies, Not doing, Health. The script
 fills what GitHub records. Blocked and Dependencies render the active graph from `deps.py` (native
 and text edges, cleared edges omitted); a still-blocking closed target is named in Blocked. The
@@ -287,7 +291,7 @@ def main(argv):
     try:
         settings = config.load()
         labels = settings['labels']
-        wip_limit = settings['ledger']['wip_limit']
+        wip_limit = config.wip_limit_for(settings, args.repo)
         issues, pulls = read(args.repo, labels)
         edges = deps.graph(args.repo)
         text = render(args.repo, issues, pulls, args.owner, labels, wip_limit, edges)
@@ -457,6 +461,8 @@ def selftest():
          ('repo-owners', 'outbound-pending', 'outbound-sent')),
         ('default ready', labels['ready'], ('triaged', 'agent-ready')),
         ('default wip limit', wip_limit, 4),
+        ('shipped agent_workflow limit',
+         config.wip_limit_for(settings, 'nifeos/agent_workflow'), 8),
     ]
 
     # 31 untriaged issues: without the fetch limit GitHub's default page of 30 drops the oldest.
@@ -546,6 +552,33 @@ def selftest():
               and '- untriaged: 1' in custom_text), True),
             ('custom ignored issues are absent from text',
              any(f'#{n}' in custom_text for n in (20, 21, 22)), False),
+        ]
+
+        per_repo_path = os.path.join(tmp, 'per-repo.toml')
+        with open(per_repo_path, 'w', encoding='utf-8') as f:
+            f.write('[ledger]\nwip_limit = 4\n[ledger.wip_limit_by_repository]\n"o/r" = 8\n')
+        saved_env = os.environ.get(config.ENV)
+        saved_gh = globals()['gh']
+        globals()['gh'] = fake_list_gh(issues, pulls, [])
+        os.environ[config.ENV] = per_repo_path
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                code = main(['render', 'o/r'])
+            other_out = io.StringIO()
+            with contextlib.redirect_stdout(other_out):
+                other_code = main(['render', 'o/other'])
+        finally:
+            globals()['gh'] = saved_gh
+            if saved_env is None:
+                del os.environ[config.ENV]
+            else:
+                os.environ[config.ENV] = saved_env
+        cases += [
+            ('per-repository limit read',
+             (code, '## Now (WIP 3/8)' in out.getvalue()), (0, True)),
+            ('default limit applied',
+             (other_code, '## Now (WIP 3/4)' in other_out.getvalue()), (0, True)),
         ]
 
     find_calls = []

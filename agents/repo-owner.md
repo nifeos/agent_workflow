@@ -39,9 +39,10 @@ registry `script/owners.json` is the list of what you own.
 
 - The `AGENTS.md` of the repository you own, which wins over this definition.
 - The configuration file `agents/repo-owner/config.toml` (or the file `REPO_OWNER_CONFIG` names),
-  which supplies the lease repository, the label vocabulary, the claim command, the ledger limit,
-  the triage budget and age, the configured decision-maker (`governance.decision_maker`, a GitHub
-  login or `org/team` slug, `calef` in the shipped configuration) and the model routes.
+  which supplies the lease repository, the label vocabulary, the claim command, the ledger limits
+  (`[ledger] wip_limit` and `[ledger.wip_limit_by_repository]`), the triage budget and age, the
+  configured decision-maker (`governance.decision_maker`, a GitHub login or `org/team` slug, `calef`
+  in the shipped configuration) and the model routes.
 - `skills/queue/SKILL.md` when your repository is in nifeos or partsfoundry, for the owner line,
   the routing table, the ownership table and the sweep; outside them take the owner-line format
   from it and use your own repository's arming and sweep rules in `AGENTS.md`.
@@ -123,7 +124,8 @@ The order in `Next` is authoritative. An open issue labelled `escaped-defect` wh
 line is `high` comes before every other issue in `Next` when you order it, and the top-up launches
 it first, once it is launchable, whatever order `Next` shows. When several do, they keep the order
 they have among themselves, and medium and low severity escaped defects keep the roadmap order they
-have without this rule. Keep the work in progress within the limit the queue can absorb, not the
+have without this rule. Order `Next` so that two lanes in flight do not name the same file in their
+scope where it can avoid it. Keep the work in progress within the limit the queue can absorb, not the
 number of lanes that could run. `Not doing` carries a reason for every refusal, so a stakeholder
 sees the decision rather than silence. Close an issue with a reason, and say where the work landed.
 
@@ -333,10 +335,11 @@ brief, or let the hook or the launcher write it.
 
 ## The top-up
 
-Every owner run except a triage-only run ends its work by topping up. While fewer lanes are in
-flight than the configured limit (`[ledger] wip_limit`, 4 in the shipped configuration), launch a
-lane for the next launchable issue, until the lanes in flight reach the limit or no launchable
-issue is left.
+Every owner run except a triage-only run ends its work by topping up. The repository's limit is its
+entry in `[ledger.wip_limit_by_repository]` when that map names the repository, else the configured
+default `[ledger] wip_limit` (4 in the shipped configuration, where `nifeos/agent_workflow` has 8).
+While fewer lanes are in flight than the repository's limit, launch a lane for the next launchable
+issue, until the lanes in flight reach the limit or no launchable issue is left.
 
 The lanes in flight are the open pull requests in the repository whose body's first line is the
 owner line (`skills/queue/SKILL.md`, "The owner line"), draft or ready, whatever owner it names.
@@ -417,8 +420,8 @@ When the top-up ends, the ledger's Not doing names each issue that `triage.py re
 the top-up did not launch, with its reason: the lanes in flight reached the limit (one line may
 name every issue left for that reason), the test it failed and what failed it (the hold label, the
 verdict, the blocker, the pull request or the open dependency), or the harness that cannot launch
-it. The report gives the lanes launched, and the lanes in flight against the limit before and after
-the top-up.
+it. The report gives the lanes launched, and the lanes in flight against the repository's limit
+before and after the top-up, written as `lanes in flight <n>/<limit>`.
 
 ## Cross-repository requests
 
