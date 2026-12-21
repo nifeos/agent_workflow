@@ -871,13 +871,17 @@ def selftest():
             (0, f'o/pulls#61 owner {u610}\n'
                 f'o/pulls#62 owner {u620}\n', ())))
 
+        bad_asks = run_main(['asks'])
+        bad_gate = run_main(['gate', 'o/r'])
+        bad_asks_dry = run_main(['asks', 'o/r', '--dry-run'])
+        bad_gate_dry = run_main(['gate', 'o/r#7', '--dry-run'])
         cases += [
             ('bad usage with no command', run_main([])[0], 2),
             ('bad usage with no item number', run_main(['apply', 'o/r'])[0], 2),
-            ('asks refuses a missing repository', run_main(['asks'])[0], 2),
-            ('gate refuses a missing item number', run_main(['gate', 'o/r'])[0], 2),
-            ('asks refuses --dry-run', run_main(['asks', 'o/r', '--dry-run'])[0], 2),
-            ('gate refuses --dry-run', run_main(['gate', 'o/r#7', '--dry-run'])[0], 2),
+            ('asks refuses a missing repository', (bad_asks[0], bad_asks[3]), (2, ())),
+            ('gate refuses a missing item number', (bad_gate[0], bad_gate[3]), (2, ())),
+            ('asks refuses --dry-run', (bad_asks_dry[0], bad_asks_dry[3]), (2, ())),
+            ('gate refuses --dry-run', (bad_gate_dry[0], bad_gate_dry[3]), (2, ())),
         ]
     finally:
         globals()['gh'] = saved_gh
