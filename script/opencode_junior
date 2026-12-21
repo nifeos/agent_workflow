@@ -2908,8 +2908,7 @@ def selftest_seat_lanes(expect):
             def mark(path):
                 return q(os.path.join(out, path))
 
-            unset = ('env -u FAKE_OPENCODE_RUN -u FAKE_OPENCODE_SAY -u FAKE_OPENCODE_RUN_DONE '
-                     '-u OPENCODE_JUNIOR_LAUNCHED')
+            unset = ('env -u FAKE_OPENCODE_RUN -u FAKE_OPENCODE_SAY -u FAKE_OPENCODE_RUN_DONE')
 
             def nested(prefix, *words, pid_name='nested.pid'):
                 """A nested launcher call, with `prefix` for the stand-in variables it runs with
@@ -2941,7 +2940,7 @@ def selftest_seat_lanes(expect):
             lane7_done = os.path.join(tmp, 'lane7.done')
             lane7 = write_script('lane7.sh', [
                 lane_start('o/r#11', '"$SEAT"', 'nested'), f'touch {q(lane7_done)}'])
-            own_run = (f'env -u FAKE_OPENCODE_SAY -u OPENCODE_JUNIOR_LAUNCHED '
+            own_run = (f'env -u FAKE_OPENCODE_SAY '
                        f'FAKE_OPENCODE_RUN="SEAT=$SEAT sh {lane7}" '
                        f'FAKE_OPENCODE_RUN_DONE={q(lane7_done)}')
             session7 = (f"S7=$(awk '$1==\"session\"{{print $2}}' {mark('s7.out')})")
