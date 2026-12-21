@@ -338,7 +338,8 @@ them), a foreground continue of a malformed id refused, and detached runs agains
 refused (on Linux also from an orphan), a seat that launches two seat lanes, both counted in
 `status` while both run and the second launched while the first runs, a third refused at
 `per_owner` and not queued, another repository, another parent, a seat that is gone, a launcher's
-child that is not a seat and a junior's forged orchestrator state refused,
+child that is not a seat, a junior's forged orchestrator state, a row of another session and a
+seat's words out of place refused,
 both stopped when the seat ends and when it times out, a seat stopped by SIGTERM stopping its
 lane, and `--issue` refused outside a seat and
 inside a seat lane, a nested `start` with a forged `ps` first on `PATH` and one
@@ -350,8 +351,7 @@ line, an unknown key and value, a full slot table and an owner overrun and the q
 the disk floor with a prune and one that does not free enough, the reserve and the credit shapes
 with no network, an admit that may not queue, a reclaimed stale row, `status`, `status --line` (the
 line, an unread count, and each launchable test refusing an issue), and `drain` empty, blocked and
-starting), the
-model configuration (the shipped
+starting), the model configuration (the shipped
 defaults, an override, a route with no trailer row, a stated snapshot, `none`, no snapshot, the
 retained `none` of an overridden free row, a non-string snapshot, a missing or malformed explicit
 config and the built-in fallback), the depth refusal of a marked foreground `start`, a marked
@@ -410,14 +410,16 @@ start a top-level session runs. A seat launcher killed with SIGKILL runs no hand
 of its seat lanes; they run to their own end. `seat_of_caller` reads the orchestrator state and the
 agent ledger from paths the caller's environment chooses, so it reads the seat from the arguments
 of the process its nearest launcher started, at the places `run_junior` writes them, and the files
-only cross-check it. It holds against the environment and against words a lane writes into a title
-or a shell command. It does not hold against a process of the same user that sets out to pass as a
-seat, such as a script it names `opencode_junior` that starts a child with a seat's arguments: like
-a caller that runs `opencode run` itself, that is outside what the nested-start refusal guards,
-which is a launch that dies with its tool call or escapes the count by mistake. An opencode
-subagent inside a seat's own process counts as the seat. A signal that reaches a seat's launcher
-while it waits on its lanes at the normal end or the timeout records the seat as `launcher error`;
-the lanes are still stopped.
+only cross-check it. It holds against the environment of a process that is not a seat. A tool call
+of a real seat can still pass with an orchestrator state of its own (`XDG_STATE_HOME`), for any
+repository; its lane is then counted against that state and not the host's. It holds against words
+a lane writes into a title or a shell command. It does not hold against a process of the same user
+that sets out to pass as a seat, such as a script it names `opencode_junior` that starts a child
+with a seat's arguments: like a caller that runs `opencode run` itself, that is outside what the
+nested-start refusal guards, which is a launch that dies with its tool call or escapes the count by
+mistake. An opencode subagent inside a seat's own process counts as the seat. A signal that reaches
+a seat's launcher while it waits on its lanes at the normal end or the timeout records the seat as
+`launcher error`; the lanes are still stopped.
 On macOS, which has no subreaper, a command that double-forks (`(cmd &)`, `nohup`, `setsid`) leaves
 an orphan under `launchd`. On either system a command handed to a process outside the tree
 (`systemd-run --user`, `launchctl`, `at`, a `tmux` server already running) has no launcher above it,
@@ -2323,10 +2325,11 @@ def seat_of_caller(issue, parent, table=None, pid=None, state_path=None):
     """The session of the repo-owner seat this process runs under, which may start a seat lane for
     `issue`: the nearest launcher ancestor (`launcher_ancestor`, always consulted, the stand-in
     exception included) started an opencode, on this process's own line, whose arguments are the
-    ones `run_junior` writes for a seat, at their places, ending `--session <seat>`; the launcher must hold the orchestrator row of that
-    seat for `issue`'s repository, and `parent` must be that seat's agent. The caller chooses the
-    state and the ledger through its environment, so the arguments name the seat and the files only
-    cross-check it. Raises Failure otherwise."""
+    ones `run_junior` writes for a seat, at their places, naming `--session <seat>` at its place;
+    the launcher must hold the orchestrator row of that seat for `issue`'s repository, and
+    `parent` must be that seat's agent. The caller chooses the state and the ledger through its
+    environment, so the arguments name the seat and the files only cross-check it. Raises Failure
+    otherwise."""
     refusal = Failure('--issue starts a seat lane, which only a repo-owner seat may start')
     table = process_arguments() if table is None else table
     ancestor = launcher_ancestor(table, pid)
