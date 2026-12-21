@@ -146,6 +146,9 @@ USR_LINKS = ("bin", "sbin", "lib", "lib32", "lib64", "libx32")
 SYSTEM_TREES = ("/run", "/proc", "/sys", "/dev", "/etc", "/usr", "/var", "/boot", "/bin",
                 "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/opt", "/srv", "/mnt",
                 "/media", "/root", "/snap")
+# /tmp, and what it resolves to: macOS makes /tmp a link to /private/tmp, so a check that
+# compares a resolved path against the bare name never matches there.
+TEMPORARY_TREES = frozenset(("/tmp", os.path.realpath("/tmp")))
 PODMAN = "/usr/bin/podman"
 CONMON = "/usr/bin/conmon"
 CRUN = "/usr/bin/crun"
@@ -345,7 +348,7 @@ def _passwd_home(pw_dir=None):
         raise Refusal("the passwd home is the root directory")
     if not os.path.isdir(real):
         raise Refusal("the passwd home is not an existing directory")
-    if real == "/tmp" or any(inside(real, tree) for tree in SYSTEM_TREES):
+    if real in TEMPORARY_TREES or any(inside(real, tree) for tree in SYSTEM_TREES):
         raise Refusal("the passwd home is /tmp or inside a system tree")
     return real
 
@@ -375,7 +378,8 @@ def check_read_only(path, *, home, root, private):
     if not os.path.exists(given):
         refuse("the path does not exist")
     real = os.path.realpath(given)
-    if real == "/tmp" or (inside(real, "/tmp") and not inside(real, home_real)) or \
+    if real in TEMPORARY_TREES or \
+            any(inside(real, tree) and not inside(real, home_real) for tree in TEMPORARY_TREES) or \
             any(inside(real, tree) for tree in SYSTEM_TREES):
         refuse("the path is /tmp or inside a system tree")
     if not (inside(real, home_real) and real != home_real):
@@ -1788,16 +1792,20 @@ def _case_refusals(temporary):
     probe_home = os.path.join(temporary, "probe-home")
     probe_repository = os.path.join(probe_home, "repo")
     os.makedirs(probe_repository, exist_ok=True)
-    output = io.StringIO()
-    errors = io.StringIO()
-    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
-        code = probe([], hostile, locations=(probe_home, fake_root, fake_podman),
-                     repository=probe_repository)
-    if os.getuid() != 0:
-        if code != 3:
-            return f"probe returned {code} for a podman the user owns"
-        if "is not owned by root or is writable by others" not in errors.getvalue():
-            return "probe did not refuse a podman the user owns"
+    if sys.platform.startswith("linux") and os.uname().machine in MACHINES:
+        output = io.StringIO()
+        errors = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            code = probe([], hostile, locations=(probe_home, fake_root, fake_podman),
+                         repository=probe_repository)
+        if os.getuid() != 0:
+            if code != 3:
+                return f"probe returned {code} for a podman the user owns"
+            if "is not owned by root or is writable by others" not in errors.getvalue():
+                return "probe did not refuse a podman the user owns"
+    else:
+        print("sandbox selftest: case 6 probe ownership check skipped: "
+              "the host is not Linux x86_64 or aarch64", file=sys.stderr)
     if os.listdir(env_root):
         return "probe wrote under the environment's SANDBOX_ROOT"
     owned = os.path.join(temporary, "owned-by-user")
