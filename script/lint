@@ -210,7 +210,7 @@ def scan(root):
                  "stale_lanes", "trial_log", "owner_state", "dependency_verdict",
                  "merge_records", "block_edit", "trial_cost", "pin_drift", "permission_probe",
                  "ownership_table", "installation_token", "app_installations", "sandbox",
-                 "visible_text", "owners"):
+                 "visible_text", "owners", "review_wait"):
         script = os.path.join(root, "script", name)
         if os.path.isfile(script):
             if not os.access(script, os.X_OK):

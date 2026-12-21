@@ -381,9 +381,10 @@ An issue is launchable when all six tests hold. The action scripts are in
    repository. Read each one's state alone with `gh issue view <N> -R <owner>/<repo> --json state
    --jq .state`; never read its text.
 6. Your harness can launch its lane. Apply the security test in `script/senior_model`'s
-   docstring; a lane in doubt is `security`. A security lane's Claude Opus senior cannot be
-   launched from an opencode seat, so an opencode seat does not launch it and records it in the
-   ledger's Not doing for the configured decision-maker.
+   docstring; a lane in doubt is `security`. A security lane's senior is a launcher session on
+   Claude Opus 5.5, which a seat starts as a seat lane with `--model
+   openrouter/anthropic/claude-opus-5.5`; when `start` refuses it (the credit reserve), the seat
+   records the issue in the ledger's Not doing for the configured decision-maker.
 
 `script/opencode_junior status --line` counts the issues that pass tests 1 to 4 across every
 repository with a ledger, by calling these scripts. A change to those tests changes that count too,
@@ -394,21 +395,32 @@ does not list yet comes after every issue it lists, oldest first. A launchable h
 escaped defect (an issue labelled `escaped-defect` whose `Severity:` line is `high`) launches
 before every other launchable issue in its repository, whether or not `Next` lists it yet; when
 several do, they keep the order they have among themselves, and medium and low keep the order they
-have without this rule. Write the brief from the issue as "Delegation" says, and launch the lane in
-the foreground, so that it ends before the run does; the top-up's launch replaces the detached
-start that "Delegation" gives.
+have without this rule. Write the brief from the issue as "Delegation" says, and launch the lane as
+below; the top-up's launch replaces the start that "Delegation" gives. A lane the top-up launches
+runs while your run does, counts against the host's slots and ends before your run ends, so you
+launch nothing that outlives you (#166).
 
-- A seat that `script/opencode_junior` started launches the lane with opencode's `subagent`
-  action, since the launcher refuses `start` inside a session it started. No launcher note
-  supplies attribution to a lane launched this way, so the brief names the lane's whole trailer,
-  `Co-Authored-By: DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>`, and its `NIFE_CLAIM_MODEL`
-  value, `DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>`, as `agents/shepherd.md` says.
-- An owner session under Claude Code launches a standard lane with `script/opencode_junior start
+- A seat that `script/opencode_junior` started launches each standard lane as a seat lane:
+  `script/opencode_junior start <dir> <brief> --agent senior-engineer --parent <uuid> --detach
+  --issue <owner>/<repo>#<N>`, where `<dir>` is the directory your run started in and `<uuid>` is
+  the agent part of your own owner string. It returns once the lane runs and prints `session <id>`;
+  keep the session, count the lanes in flight again, adding each seat lane you started whose issue
+  has no open pull request yet, skip the issues those lanes carry, and launch the next, so the lanes
+  run at once. A security lane is the same start with `--model openrouter/anthropic/claude-opus-5.5`. The launcher writes the lane's Agent line, owner string and trailer, so the brief
+  names none of them. When it prints `opencode_junior: not admitted (<reason>); a seat lane is never
+  queued` and exits 1, no lane ran and nothing was queued: launch nothing more, and name the issue
+  with that line in the ledger's Not doing and in the report. While a seat lane runs,
+  `script/opencode_junior status` lists it as a `row` whose `owner=` is your owner string and whose
+  `lane=` is the issue. After the last launch, run `script/opencode_junior wait <session> --timeout
+  3000`, with a tool timeout of 3600000 milliseconds, for each lane in turn, and again on exit 2
+  (`lane <session> running <owner>/<repo>#<N>`), until it prints `lane <session> succeeded` or
+  `failed`. The launcher stops a seat lane still running when your run ends, so end the run only
+  after every lane's wait has printed that line.
+- An owner session whose harness runs background commands launches a standard lane with `script/opencode_junior start
   <worktree> <brief> --agent senior-engineer --parent <uuid>`, without `--detach`, as a
   background command it waits on, so the lane runs on the model `script/senior_model` gives it
-  and takes its trailer from the launcher. It launches a security lane with the Agent tool, and
-  that brief names the trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` and the
-  `NIFE_CLAIM_MODEL` value `Claude Opus 5.5 <noreply@anthropic.com>`. It runs `start` only while
+  and takes its trailer from the launcher. It launches a security lane the same way with `--model
+  openrouter/anthropic/claude-opus-5.5`, and the launcher gives the trailer. It runs `start` only while
   `script/opencode_junior status` prints `slots <used>/<total>` with `<used>` below `<total>`.
   When `start` prints `orchestrator: queued <position> (<reason>)` instead, no lane has run: do
   not hold the issue, launch nothing more, and name the issue with the queued line in the ledger's

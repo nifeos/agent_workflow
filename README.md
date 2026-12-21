@@ -33,7 +33,7 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/hooks/refuse-rule-breaks --selftest`, `script/lane_measures --selftest`,
 `script/starting_context --selftest`, `script/opencode_junior --selftest`,
 `script/opencode_junior check`, `script/agent_id --selftest`, `script/senior_model --selftest`,
-`script/stale_lanes --selftest`, `script/trial_log --selftest`, `script/owner_state --selftest`,
+`script/stale_lanes --selftest`, `script/review_wait --selftest`, `script/trial_log --selftest`, `script/owner_state --selftest`,
 `script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
@@ -63,7 +63,8 @@ because a bad specification, judgment or review costs a whole lane and they spen
 A lane's class picks its senior's model as `script/senior_model`'s docstring says, including the
 four-condition security test: every senior lane that is not security work, whatever its kind,
 runs on DeepSeek V4.1 Flash 1214 under opencode (`standard`), and a security lane's senior runs
-on Claude Opus 5.5 under Claude Code (`opus`). A senior lane is still bracketed (#42): the senior
+on Claude Opus 5.5 through OpenRouter, started through the launcher with `--model
+openrouter/anthropic/claude-opus-5.5` (`opus`). A senior lane is still bracketed (#42): the senior
 writes the specification on 1214, the junior carries it out on 1017, and a fresh senior judges
 the result on 1214; a Flash lane's plan and final reviews and the Sonnet takeover are in
 `agents/senior-engineer.md` step 5 and "The bracket". `script/lane_tokens` measures the cost;
@@ -339,23 +340,24 @@ The repo owner of that repository runs it at most once a day.
 
 ## The sandbox
 
-`script/sandbox run --session NAME [--read-only PATH]... [--pass-environment NAME]...
-[--chdir PATH] [--memory SIZE] -- COMMAND` starts a command under rootless podman in a session
-directory `<root>/<NAME>`, which is also its `HOME` and working directory: the session directory
-read-write at the same path and owned by the caller's uid, each `--read-only` path read-only at the
-same path (and only paths inside the home directory are accepted), `/usr` and the merged-`/usr`
-links and a fixed list of `/etc` entries read-only, a root directory that is an empty directory of
-the script's own so nothing comes from an image and the root file system read-only, podman's own
-`/proc` in its own PID namespace with `/proc/keys` masked, a `/dev`, a read-only `/sys`, a read-only
-`/dev/shm` and an empty writable `/tmp`, so `/tmp` and the session directory are the only places it
-can write, no network at all, no capability and no new privilege, podman's default seccomp profile
-extended to refuse the kernel keyring calls and the namespace and mount calls, and an environment
-built from nothing but `PATH`, `HOME`, `TMPDIR`, `LANG`, `TERM`, `USER`, `LOGNAME` and the names
-passed, to which podman adds `HOSTNAME=sandbox`. A memory limit (`--memory`, default `8g`) and 4096
-processes bound it. A caller's `systemd-run --scope -p MemoryMax=` does not bound a podman
-container, so `--memory` does. podman starts with an environment and a configuration of the
-script's own, so nothing of the caller's reaches it. It is layer 2 of #158, tracked in #242, and
-the network allowlist comes in part 2.
+`script/sandbox run --session NAME [--read-only PATH]... [--pass-environment NAME]... [--chdir PATH]
+[--memory SIZE] -- COMMAND` starts a command under rootless podman in a session directory
+`<root>/<NAME>`, which is also its `HOME` and working directory: the session directory read-write at
+the same path and owned by the caller's uid, each `--read-only` path read-only at the same path (and
+only paths inside the home directory are accepted), `/usr` and the merged-`/usr` links and a fixed
+list of `/etc` entries read-only, a root directory that is an empty directory of the script's own so
+nothing comes from an image and the root file system read-only, podman's own `/proc` in its own PID
+namespace with `/proc/keys` masked, a `/dev`, a read-only `/sys`, a read-only `/dev/shm` and an
+empty writable `/tmp`, so `/tmp` and the session directory are the only places it can write, no
+network at all, no capability and no new privilege, podman's default seccomp profile extended to
+refuse the kernel keyring calls, the namespace and mount calls, the process inspection calls and the
+kernel and system administration calls, and an environment built from nothing but `PATH`, `HOME`,
+`TMPDIR`, `LANG`, `TERM`, `USER`, `LOGNAME` and the names passed, to which podman adds
+`HOSTNAME=sandbox`. A memory limit (`--memory`, default `8g`) and 4096 processes bound it. A
+caller's `systemd-run --scope -p MemoryMax=` does not bound a podman container, so `--memory` does.
+podman starts with an environment and a configuration of the script's own, so nothing of the
+caller's reaches it. It is layer 2 of #158, tracked in #242, and the network allowlist comes in
+part 2.
 
 Everything a sandbox writes is tainted: a process outside a sandbox never runs git, opencode, an
 editor or anything else that reads repository configuration or hooks in a session directory,
@@ -368,12 +370,14 @@ fixed `PATH` and nothing else from the caller, and the script runs in Python's i
 where the host's sockets and processes live, and a bound socket crosses every namespace.
 
 Check it on your machine with `script/sandbox probe`, adding `--private <path>` for each private
-directory of your own. It prints one line per attempt, and exit 0 means every expected attempt held
-and each `--private` path was both present on the host and refused inside. The `write home` line
-reads `observed` `refused` because the root file system gives a write nowhere to land, and its
-`verdict` `ok` because it is judged on the host too, where no file appeared. The `env canary` line
-is judged on the same kind of host control: `probe` puts the canary in podman's own environment, so
-its absence inside shows that the command's environment was built from nothing.
+directory of your own. It prints one line per attempt, and exit 0 means every expected attempt
+held and each `--private` path was both present on the host and refused inside. The table does
+not yet show the `trace process` and `process memory` lines; each expects `refused` with `EPERM`.
+The `write home` line reads `observed` `refused` because the root file system gives a write
+nowhere to land, and its `verdict` `ok` because it is judged on the host too, where no file
+appeared. The `env canary` line is judged on the same kind of host control: `probe` puts the
+canary in podman's own environment, so its absence inside shows that the command's environment
+was built from nothing.
 
 Measured on 2026-12-20 (UTC) from nifeos/agent_workflow@`73d3b83cec92` on a Linux host.
 
@@ -470,8 +474,12 @@ Some work stays on Claude:
   (`skills/queue/SKILL.md`, "The watch run"). Either way its mechanical actions go to DeepSeek
   V4.1 Flash 1017 juniors through `script/opencode_junior`.
 - The Claude Opus plan and final reviews of a Flash lane, and the senior and reviews of a
-  security lane. The other design work of a standard lane runs on DeepSeek V4.1 Flash 1214 under
-  opencode.
+  security lane. They run as opencode sessions through the launcher on Claude Opus 5.5 through
+  OpenRouter (`openrouter/anthropic/claude-opus-5.5`), billed on API credits, and need no Claude
+  Code process: a launched senior starts its own reviewer in the foreground (`start --agent
+  pull-request-reviewer --parent <its agent>`), counted in `status` and never queued, and the
+  rule hook refuses a bare `claude -p` or `opencode run` (`bare-session`). The other design work
+  of a standard lane runs on DeepSeek V4.1 Flash 1214 under opencode.
 
 The partsfoundry organization steward is `organization-steward`, launched as a primary role from
 the private `partsfoundry/org-policy` checkout. It reads that repository's policy, runs the
@@ -628,8 +636,8 @@ be read, it prints the reasons alone and exits 2. The line after the table count
 rendered mover: `open`, `lane`, `queue`, `watcher`, `parked`, `unclaimed` and `unread`.
 `script/ownership_table --selftest` checks all of this with no network call.
 
-Today no shepherd runs sandboxed (#243 is a draft and `script/opencode_junior` starts no agent
-through it); a later part of #242 that runs the shepherd under `script/sandbox` hides
+Today no shepherd runs sandboxed: `script/opencode_junior` starts no agent through the sandbox; a
+later part of #242 that runs the shepherd under `script/sandbox` hides
 `~/.local/state/agent_workflow` and sets `HOME` to the session directory, so that part must expose
 this state file or except it.
 
