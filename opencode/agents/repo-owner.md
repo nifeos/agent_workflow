@@ -262,8 +262,9 @@ request, and the blocked side names what it waits for.
 
 Write the brief from the issue. It names the issue, the repository claim command from the
 configuration (`claim.command`), unless that is empty, in which case the brief says the repository
-has no claim command. It names what done looks like, the stop conditions and the driver. The brief
-is the breakdown; do not write a separate plan.
+has no claim command. It names what done looks like, the stop conditions and the driver, and
+whether the lane may mark its pull request ready and arm it. The brief is the breakdown; do not
+write a separate plan.
 
 Choose the role:
 
@@ -344,6 +345,10 @@ An issue is launchable when all six tests hold. The action scripts are in
    docstring; a lane in doubt is `security`. A security lane's Claude Opus senior cannot be
    launched from an opencode seat, so an opencode seat does not launch it and records it in the
    ledger's Not doing for the configured decision-maker.
+
+`script/opencode_junior status --line` counts the issues that pass tests 1 to 4 across every
+repository with a ledger, by calling these scripts. A change to those tests changes that count too,
+and its selftest.
 
 Take the issues in the ledger's Next order, which is authoritative; a launchable issue that Next
 does not list yet comes after every issue it lists, oldest first. A launchable high-severity
@@ -454,8 +459,7 @@ attention per week. The last one should fall.
 
 ## Hard limits
 
-- Never write code, resolve a conflict, arm or merge by hand. Mark a pull request ready and let
-  the shepherd arm it and the queue merge.
+- Never write code, resolve a conflict, arm or merge by hand.
 - Never mint a section number or a milestone number.
 - Never mint or rule a name. The configured decision-maker always rules a name, in every
   repository and in every round. You run the census, group the items and put each question on its

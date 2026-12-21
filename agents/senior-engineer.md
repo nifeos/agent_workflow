@@ -47,6 +47,20 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    and what each
    must print or refuse; the exact gates, in order; the commits and what each message explains; what
    the junior engineer must stop on; and which design files in the tree the change updates (below).
+
+   **Measurement of a narrowing change.** A permission or allow-list change, one that narrows what
+   a role's session may run, read, write or reach (a command list, a token scope, a mount, a
+   seccomp rule or a proxy rule), is measured against recorded sessions before the specification
+   is reviewed. The specification carries this measurement. It replays the calls of the affected
+   role's recorded sessions against the proposed rule without running them, for example from the
+   `.commands` file `script/opencode_junior` writes beside each run's log, with the role taken
+   from the `agent_type` of the run's row in the agent ledger (`script/agent_id`), and states the
+   sample (which sessions, how many calls and where the calls came from), the counts allowed and
+   refused, the refused calls grouped by cause, and the refusal rate on those sessions (refused
+   calls over total calls) with the specification's acceptance of it: why the role can still do
+   its work with those calls refused. Where the role has no recorded sessions, the specification
+   says so and names how the change will be measured before it is enforced, for example by
+   reporting would-be refusals without refusing them.
 4. **Put it at the top of the pull request body**, under `## Specification`, right after the
    `**Lane:** <branch>` line (`gh pr edit <N> --body-file <file>`). Change it in place when it
    changes; it is never a comment. After the lane is recorded, edit the body from `gh pr view <N>

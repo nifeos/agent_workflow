@@ -4,9 +4,9 @@ description: >-
   How a pull request in the nifeos and partsfoundry organizations reaches merge: how each
   repository arms one, what counts as armed, the watcher that waits on one (script/pr_wait), the
   routing table from a watcher's event to the action that clears it, the ownership table, the
-  hourly board sweep, the owner seats each sweep check starts, and the repo-owner rollout's order,
-  entry criteria and gate between seats. Load before arming, re-running, routing a stall,
-  seating an owner or sweeping the board.
+  hourly board sweep, the owner seats each sweep check starts, the line every orchestrator report
+  ends with, and the repo-owner rollout's order, entry criteria and gate between seats. Load
+  before arming, re-running, routing a stall, seating an owner or sweeping the board.
 ---
 
 # The queue
@@ -628,6 +628,25 @@ When the launcher queues the start instead of running it (`orchestrator: queued 
 launcher starts it when a slot frees, and test 2 keeps the next cycle from seating that repository
 twice. The orchestrator does not run `script/opencode_junior drain`, which starts every queued
 start, not only its own. Otherwise the cycle ends when it has checked every repository it read.
+
+## The report line
+
+Every report the session that runs the orchestrator gives on one of its runs (a sweep, a seated
+owner, a lane's return) ends with one line, the one `script/opencode_junior status --line` prints
+when the report is written:
+
+```
+slots <in use>/<limit> · launchable <n> · queued <n>
+```
+
+The slots and queued counts are those `script/opencode_junior status` prints. They count the runs
+the launcher admitted; a lane a seated owner launches with opencode's `subagent` action is not
+among them (#306). The launchable count is the issues, across every repository with a ledger
+issue, that pass tests 1 to 4 of the launchable test in `agents/repo-owner.md` ("The top-up"). The
+script counts them, not the session, so the line is never written by hand. When the script prints
+`launchable unread`, its stderr line goes in the report above it, and the report still ends with
+the line as printed. The line comes after every `WAITING` line the report carries, so the line is
+last.
 
 ## Rollout
 

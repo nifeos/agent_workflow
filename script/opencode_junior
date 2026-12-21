@@ -14,7 +14,7 @@
     script/opencode_junior agent
     script/opencode_junior check
     script/opencode_junior drain
-    script/opencode_junior status
+    script/opencode_junior status [--line]
     script/opencode_junior --selftest
 
 A senior engineer runs `start` as a background command and is notified when it exits; the output
@@ -186,6 +186,19 @@ refusing and prints the dry run's held list (every whitespace-bounded `--remove`
 added `--force`) when that does not free enough; the credit fallback sums the launcher's own
 session state `cost` lines. The example policy is `orchestrator.example.toml`.
 
+`status --line` prints only `slots <in use>/<limit> · launchable <n> · queued <n>`. The slots and
+queue counts are those `status` prints. The launchable count is the issues that pass tests 1 to 4
+of the launchable test in `agents/repo-owner.md` ("The top-up"), across every repository in nifeos
+and partsfoundry with an open `repo-ledger` issue. The tests are read by calling `triage.py`,
+`deps.py` and `trust.py` in `agents/repo-owner/scripts/` in-process. The cost is one search; one
+issue-list read per repository with a ledger; two more reads (open issues and open pull requests)
+per repository with a ready issue; one member-list read per trust organization; and up to two
+reads per ready issue that passes test 3 (more only for an outside issue carrying the accepting
+label). The reads run on up to `LAUNCHABLE_WORKERS` threads, and the time grows with the ready
+issues. A count it cannot read prints `launchable unread` in its place, puts the reason on stderr
+and exits 1. The orchestrator ends every report with the line (`skills/queue/SKILL.md`, "The
+report line").
+
 `start --agent repo-owner --repository <owner>/<repo>` starts a repository's owner seat. Its
 admission owner is `repo-owner:<owner>/<repo>` instead of the launcher's owner string, and its
 lane is the repository, so `per_owner` counts seats per repository and a dispatcher can tell a
@@ -334,7 +347,9 @@ with no row saying so, a
 `status` row carrying `dir=`, and the others), the orchestrator (the example policy and the defaults
 line, an unknown key and value, a full slot table and an owner overrun and the queued `start` line,
 the disk floor with a prune and one that does not free enough, the reserve and the credit shapes
-with no network, an admit that may not queue, a reclaimed stale row, `status`, and `drain` empty, blocked and starting), the
+with no network, an admit that may not queue, a reclaimed stale row, `status`, `status --line` (the
+line, an unread count, and each launchable test refusing an issue), and `drain` empty, blocked and
+starting), the
 model configuration (the shipped
 defaults, an override, a route with no trailer row, a stated snapshot, `none`, no snapshot, the
 retained `none` of an overridden free row, a non-string snapshot, a missing or malformed explicit
@@ -408,8 +423,14 @@ arguments with spaces. No check this script makes holds against a caller that ch
 interpreter (`PATH` picks the `python3` that the first line names, and a wrapper of the caller's can
 run code of its own before the script), nor against one that edits or copies the script, its
 stand-in or the ledger.
+`status --line` bounds each `gh` call of its own at `GH_TIMEOUT` seconds, but the repo-owner
+scripts it calls in-process (`triage.py`, `deps.py`, `trust.py`) run `gh` without a timeout, so a
+stalled read there holds the line until `gh` gives up. The slots count is the runs the launcher
+admitted; a lane a seated owner launches with opencode's `subagent` action is not among them
+(nifeos/agent_workflow#306).
 """
 
+import concurrent.futures
 import contextlib
 import datetime
 import fcntl
@@ -452,6 +473,13 @@ AGENT_ID_PATH = os.path.join(ROOT, 'script', 'agent_id')
 ORCHESTRATOR_PATH = os.path.join(ROOT, 'script', 'orchestrator.py')
 REPO_CONFIG_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'config.toml')
 REPO_CONFIG_LOADER = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'config.py')
+LEDGER_OWNERS = ('nifeos', 'partsfoundry')
+LAUNCHABLE_WORKERS = 8
+GH_TIMEOUT = 60
+TEST_FOUR_QUERY = (
+    'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name)'
+    '{issue(number:$number){blockedBy(first:20){nodes{state}} '
+    'closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state}}}}}')
 
 
 def ps_path():
@@ -1583,6 +1611,23 @@ def load_repo_config(path=REPO_CONFIG_LOADER):
     return module
 
 
+def load_repo_script(name, root=ROOT):
+    """agents/repo-owner/scripts/<name>.py as module `repo_owner_<name>`, with no `__pycache__`."""
+    path = os.path.join(root, 'agents', 'repo-owner', 'scripts', name + '.py')
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader('repo_owner_' + name, path)
+        spec = importlib.util.spec_from_loader('repo_owner_' + name, loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    except Exception as err:
+        raise Failure(f'cannot load {path}: {err}')
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
 def resolve_models(env=None, config_path=REPO_CONFIG_PATH):
     """The built-in routes and trailers overlaid from [models] of the repo-owner configuration.
 
@@ -1831,11 +1876,122 @@ def run_drain(args):
         raise
 
 
-def run_status(args):
+def gh_read(*args):
+    """Standard output of `gh <args>`, bounded by `GH_TIMEOUT` seconds; a Failure otherwise."""
+    try:
+        result = subprocess.run(['gh', *args], capture_output=True, text=True,
+                                timeout=GH_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise Failure(f'gh timed out after {GH_TIMEOUT} s')
+    if result.returncode != 0:
+        raise Failure(result.stderr.strip() or f'gh exited {result.returncode}')
+    return result.stdout
+
+
+def ledger_repositories(label, run=None):
+    """The sorted `<owner>/<repo>` names of the repositories with an open issue labelled `label`."""
+    run = run or gh_read
+    owners = []
+    for owner in LEDGER_OWNERS:
+        owners += ['--owner', owner]
+    out = run('search', 'issues', *owners, '--label', label, '--state', 'open', '--limit', '200',
+              '--json', 'repository', '--jq', '.[].repository.nameWithOwner')
+    return sorted({line.strip() for line in out.splitlines() if line.strip()})
+
+
+def github_clear(repository, number, run=None):
+    """True when test 4 of the launchable test holds: no open blocker, no open or merged closer."""
+    run = run or gh_read
+    owner, name = repository.split('/', 1)
+    out = run('api', 'graphql', '-f', f'owner={owner}', '-f', f'name={name}', '-F',
+              f'number={number}', '-f', 'query=' + TEST_FOUR_QUERY)
+    malformed = Failure(f'{repository}#{number}: test 4 read is malformed')
+    try:
+        issue = json.loads(out)['data']['repository']['issue']
+        blockers = issue['blockedBy']['nodes']
+        closers = issue['closedByPullRequestsReferences']['nodes']
+    except (KeyError, TypeError, ValueError):
+        raise malformed
+    if not isinstance(issue, dict) or not isinstance(blockers, list) \
+            or not isinstance(closers, list):
+        raise malformed
+    if any(isinstance(n, dict) and n.get('state') == 'OPEN' for n in blockers):
+        return False
+    return not any(isinstance(n, dict) and n.get('state') in ('OPEN', 'MERGED') for n in closers)
+
+
+def launchable_issues(repositories, ready_of, edges_of, trusted, clear, workers=1):
+    """The `<owner>/<repo>#<N>` issues that pass tests 1 to 4 of the launchable test.
+
+    `agents/repo-owner.md` ("The top-up") gives the tests: 1, the issue is ready (`ready_of`);
+    2, its author is trusted or accepted (`trusted`); 3, `deps.py graph` prints no edge into it,
+    whether its blocker is open or closed (`edges_of`); 4, GitHub shows no open blocker and no
+    open or merged closing pull request (`clear`). They run in the order 1, 3, 4, 2, and a cheap
+    one stops the rest. Tests 5 and 6 need reading and stay the owner's. Reads run on up to
+    `workers` threads and the result keeps the input order.
+    """
+    def candidates(repo):
+        numbers = ready_of(repo)
+        blocked = {b for _a, b in edges_of(repo)} if numbers else set()
+        return [(repo, n) for n in numbers if f'{repo}#{n}' not in blocked]
+
+    def passes(pair):
+        return bool(clear(*pair) and trusted(*pair))
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        pairs = [pair for group in pool.map(candidates, repositories) for pair in group]
+        verdicts = list(pool.map(passes, pairs))
+    return [f'{repo}#{n}' for (repo, n), ok in zip(pairs, verdicts) if ok]
+
+
+def launchable_count(root=ROOT):
+    """How many issues pass tests 1 to 4, read by calling the repo-owner scripts in-process."""
+    triage = load_repo_script('triage', root)
+    deps = load_repo_script('deps', root)
+    trust = load_repo_script('trust', root)
+    settings = triage.config.load()
+    lock = threading.Lock()
+    cache = []
+
+    def ready_of(repo):
+        return [i['number'] for i in triage.ready(triage.issues(repo), settings['labels'])]
+
+    def trusted(repo, number):
+        with lock:
+            if not cache:
+                cache.append(trust.load_trust(settings))
+        reason = trust.acceptance(repo, trust.item(repo, number), cache[0]).reason
+        return reason in (trust.TRUSTED, trust.ACCEPTED)
+
+    repositories = ledger_repositories(settings['labels']['ledger'])
+    return len(launchable_issues(repositories, ready_of, deps.graph, trusted, github_clear,
+                                 workers=LAUNCHABLE_WORKERS))
+
+
+def status_line(used, limit, launchable, queued):
+    count = 'unread' if launchable is None else launchable
+    return f'slots {used}/{limit} \u00b7 launchable {count} \u00b7 queued {queued}'
+
+
+def run_status(args, count=None):
     orchestrator = load_orchestrator()
     try:
         policy = orchestrator.load_policy()
         state = orchestrator.snapshot(orchestrator.default_state_path())
+    except orchestrator.Error as err:
+        raise Failure(str(err))
+    if args is not None and args.line:
+        count = count or launchable_count
+        try:
+            launchable, problem = count(), None
+        except Exception as err:
+            launchable, problem = None, f'{type(err).__name__}: {err}'
+        print(status_line(len(state['rows']), policy['slots'], launchable, len(state['queue'])))
+        if problem is not None:
+            print(f'opencode_junior: launchable unread: {problem}', file=sys.stderr)
+            return 1
+        return 0
+    try:
         remaining, measured = orchestrator.credit_state()
     except orchestrator.Error as err:
         raise Failure(str(err))
@@ -2225,6 +2381,7 @@ def parse(argv):
         rank = None
         issue = None
         seat_session = None
+        line = False
 
     if not argv:
         raise Failure('a subcommand is needed')
@@ -2238,7 +2395,8 @@ def parse(argv):
                        '--pull-request', '--parent', '--agent', '--repository', '--rank',
                        '--issue'),
              'continue': ('--model', '--timeout', '--detach'), 'wait': ('--timeout',),
-             'mint': ('--parent',), 'agent': (), 'check': (), 'drain': (), 'status': ()}[command]
+             'mint': ('--parent',), 'agent': (), 'check': (), 'drain': (),
+             'status': ('--line',)}[command]
     ns = Namespace()
     values = []
     i = 0
@@ -2246,6 +2404,9 @@ def parse(argv):
         arg = rest[i]
         if arg == '--detach' and arg in flags:
             ns.detach = True
+            i += 1
+        elif arg == '--line' and arg in flags:
+            ns.line = True
             i += 1
         elif arg.startswith('--'):
             if arg not in flags or i + 1 >= len(rest):
@@ -3678,6 +3839,147 @@ def selftest_orchestrator(expect):
                 orchestrator.credit_state = real_credit
             expect('orchestrator status budget',
                    'budget 3.50 USD reserve=1.00 USD' in out.getvalue().split('\n'), True)
+
+            path = use('status', slots=7, per_owner=2, floor=3)
+            sep = '\u00b7'
+            ns = parse(['status', '--line'])[1]
+
+            def credit_forbidden(*a, **k):
+                raise AssertionError('credit read')
+
+            def line_run(count):
+                out, err = io.StringIO(), io.StringIO()
+                try:
+                    orchestrator.credit_state = credit_forbidden
+                    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                        code = run_status(ns, count=count)
+                finally:
+                    orchestrator.credit_state = real_credit
+                return code, out.getvalue(), err.getvalue()
+
+            code, out_text, err_text = line_run(lambda: 3)
+            expect('orchestrator status line', (code, out_text),
+                   (0, f'slots 1/7 {sep} launchable 3 {sep} queued 1\n'))
+
+            def no_network():
+                raise RuntimeError('no network')
+
+            expect('orchestrator status line unread', line_run(no_network),
+                   (1, f'slots 1/7 {sep} launchable unread {sep} queued 1\n',
+                    'opencode_junior: launchable unread: RuntimeError: no network\n'))
+
+            def launch_calls(workers, failing=None):
+                edges_calls, clear_calls, trusted_calls = [], [], []
+                ready = {'o/a': [1, 2, 3, 4], 'o/b': [5], 'o/c': []}
+                edges = {'o/a': [('o/x#9', 'o/a#2')], 'o/b': []}
+
+                def edges_of(repo):
+                    edges_calls.append(repo)
+                    return edges[repo]
+
+                def clear(repo, number):
+                    clear_calls.append((repo, number))
+                    if (repo, number) == failing:
+                        raise RuntimeError('read')
+                    return (repo, number) != ('o/a', 3)
+
+                def trusted(repo, number):
+                    trusted_calls.append((repo, number))
+                    return (repo, number) != ('o/a', 4)
+
+                result = launchable_issues(['o/a', 'o/b', 'o/c'], lambda repo: ready[repo],
+                                           edges_of, trusted, clear, workers=workers)
+                return result, edges_calls, clear_calls, trusted_calls
+
+            result, edges_calls, clear_calls, trusted_calls = launch_calls(1)
+            expect('orchestrator launchable tests', result, ['o/a#1', 'o/b#5'])
+            expect('orchestrator launchable tests stop at the first refusal',
+                   (('o/a', 2) in clear_calls, ('o/a', 2) in trusted_calls,
+                    ('o/a', 3) in trusted_calls, 'o/c' in edges_calls),
+                   (False, False, False, False))
+            expect('orchestrator launchable tests keep order on threads',
+                   launch_calls(4)[0], ['o/a#1', 'o/b#5'])
+            try:
+                launch_calls(1, failing=('o/b', 5))
+                read_failure = None
+            except RuntimeError as err:
+                read_failure = str(err)
+            expect('orchestrator launchable tests raise a read failure', read_failure, 'read')
+
+            graph_calls = []
+
+            def fake(*a):
+                graph_calls.append(a)
+                return fake.reply
+
+            def reply(blocker, closer):
+                return json.dumps({'data': {'repository': {'issue': {
+                    'blockedBy': {'nodes': [{'state': blocker}]},
+                    'closedByPullRequestsReferences': {'nodes': [{'state': closer}]}}}}})
+
+            fake.reply = reply('CLOSED', 'CLOSED')
+            first = github_clear('o/r', 7, run=fake)
+            first_args = graph_calls[0]
+            fake.reply = reply('OPEN', 'CLOSED')
+            second = github_clear('o/r', 7, run=fake)
+            fake.reply = reply('CLOSED', 'MERGED')
+            third = github_clear('o/r', 7, run=fake)
+            adjacent = any(first_args[k] == '-F' and first_args[k + 1] == 'number=7'
+                           for k in range(len(first_args) - 1))
+            expect('orchestrator launchable test 4 reads',
+                   (first, second, third, adjacent,
+                    'query=' + TEST_FOUR_QUERY in first_args), (True, False, False, True, True))
+            expect('orchestrator launchable test 4 refuses a malformed read',
+                   failure_of(lambda: github_clear('o/r', 7, run=lambda *a: '{"data":{}}')),
+                   'o/r#7: test 4 read is malformed')
+
+            ledger_calls = []
+
+            def ledger_run(*a):
+                ledger_calls.append(a)
+                return 'o/b\no/a\no/b\n\n'
+
+            def pair_in(first, second):
+                args = ledger_calls[0]
+                return any(args[k] == first and args[k + 1] == second
+                           for k in range(len(args) - 1))
+
+            names = ledger_repositories('repo-ledger', run=ledger_run)
+            expect('orchestrator ledger repositories',
+                   (names, pair_in('--owner', 'nifeos'), pair_in('--owner', 'partsfoundry'),
+                    pair_in('--label', 'repo-ledger')), (['o/a', 'o/b'], True, True, True))
+
+            saved_path, saved_timeout = os.environ['PATH'], GH_TIMEOUT
+            try:
+                bindir = os.path.join(work, 'fakegh')
+                os.makedirs(bindir, exist_ok=True)
+                os.environ['PATH'] = bindir + os.pathsep + saved_path
+                globals()['GH_TIMEOUT'] = 0.2
+                stub = os.path.join(bindir, 'gh')
+                with open(stub, 'w', encoding='utf-8') as f:
+                    f.write('#!/bin/sh\nexec sleep 5\n')
+                os.chmod(stub, 0o755)
+                timed_out = failure_of(lambda: gh_read('api', 'graphql'))
+                with open(stub, 'w', encoding='utf-8') as f:
+                    f.write('#!/bin/sh\necho nope >&2\nexit 3\n')
+                failed = failure_of(lambda: gh_read('api', 'graphql'))
+            finally:
+                os.environ['PATH'] = saved_path
+                globals()['GH_TIMEOUT'] = saved_timeout
+            expect('orchestrator gh read times out', timed_out, 'gh timed out after 0.2 s')
+            expect('orchestrator gh read failure', failed, 'nope')
+
+            expect('orchestrator parse status line',
+                   (parse(['status', '--line'])[1].line, parse(['status'])[1].line,
+                    failure_of(lambda: parse(['drain', '--line']))),
+                   (True, False, 'bad option --line'))
+            triage_module = load_repo_script('triage')
+            trust_module = load_repo_script('trust')
+            expect('orchestrator repo scripts load',
+                   (all(hasattr(triage_module, n) for n in ('ready', 'issues', 'config')),
+                    trust_module.TRUSTED, trust_module.ACCEPTED,
+                    hasattr(load_repo_script('deps'), 'graph')),
+                   (True, 'trusted author', 'accepted', True))
 
             use('drain-empty', slots=10, per_owner=10)
             code, refusal, recorded, out, err = called(lambda: run_drain(None))
