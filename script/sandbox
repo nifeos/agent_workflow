@@ -889,7 +889,7 @@ def _parse_probe(args):
     return paths
 
 
-def probe(args, environ, *, locations=None):
+def probe(args, environ, *, locations=None, repository=None):
     """`probe`: measure the boundary on this host and print one line per attempt."""
     try:
         home, root, podman = resolve_locations(locations)
@@ -917,7 +917,10 @@ def probe(args, environ, *, locations=None):
         return 2
     private += [(f"private-arg-{index}", os.path.abspath(path))
                 for index, path in enumerate(private_arguments, 1)]
-    repository = os.path.realpath(os.path.dirname(HERE))
+    if repository is None:
+        repository = os.path.realpath(os.path.dirname(HERE))
+    else:
+        repository = os.path.realpath(repository)
     host_exists = {label: os.path.lexists(path) for label, path in private}
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.bind(("127.0.0.1", 0))
@@ -1782,20 +1785,19 @@ def _case_refusals(temporary):
     with open(fake_podman, "w") as handle:
         handle.write("#!/bin/sh\nexit 0\n")
     os.chmod(fake_podman, 0o755)
-    try:
-        probe_home = _passwd_home()
-    except Refusal:
-        probe_home = None
+    probe_home = os.path.join(temporary, "probe-home")
+    probe_repository = os.path.join(probe_home, "repo")
+    os.makedirs(probe_repository, exist_ok=True)
     output = io.StringIO()
     errors = io.StringIO()
-    if probe_home is not None:
-        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
-            code = probe([], hostile, locations=(probe_home, fake_root, fake_podman))
-        if os.getuid() != 0:
-            if code != 3:
-                return f"probe returned {code} for a podman the user owns"
-            if "is not owned by root or is writable by others" not in errors.getvalue():
-                return "probe did not refuse a podman the user owns"
+    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+        code = probe([], hostile, locations=(probe_home, fake_root, fake_podman),
+                     repository=probe_repository)
+    if os.getuid() != 0:
+        if code != 3:
+            return f"probe returned {code} for a podman the user owns"
+        if "is not owned by root or is writable by others" not in errors.getvalue():
+            return "probe did not refuse a podman the user owns"
     if os.listdir(env_root):
         return "probe wrote under the environment's SANDBOX_ROOT"
     owned = os.path.join(temporary, "owned-by-user")
