@@ -46,8 +46,11 @@ form renders it (a `### <name>` heading whose section, up to the next heading, h
 them gets one comment, `Triage: missing <names>.`, with the missing names in field order joined by a
 comma and a space, and no ready label. An incomplete issue already carrying a `Triage: missing`
 comment from a trusted author is skipped; once its fields are added, by its author or its owner, a
-later run labels it, comment or not. An issue labelled `escaped-defect` with no Priority takes it
-from its `Severity:` line (`high`, `medium` or `low`), and a stated Priority may be higher but not
+later run labels it, comment or not. An issue labelled `escaped-defect` is also missing Severity
+when the body lacks a Severity field and Origin when it lacks an Origin field, read in the same two
+shapes; `Triage: missing` names them first, in the order Severity, Origin, Customer, Driver, Scope,
+Acceptance, Dependencies, Priority. An issue labelled `escaped-defect` with no Priority takes it
+from its Severity field (`high`, `medium` or `low`), and a stated Priority may be higher but not
 lower. `inbox` raises a lower stated Priority to the Severity, edits the Priority field in the body,
 and comments that it raised it. `inbox --dry-run` prints the same lines and changes nothing.
 `inbox` prints one line for each acted or untrusted issue and a final line `inbox: triaged <n>,
@@ -134,6 +137,13 @@ PRIORITY_FIELD = re.compile(r'(\s*(?:\*\*)?priority(?:\*\*)?:\s*(?:\*\*)?\s*)([A
 WORK_FORM = os.path.normpath(os.path.join(
     os.path.dirname(os.path.abspath(__file__)), '..', '..', '..',
     '.github', 'ISSUE_TEMPLATE', 'work.yml'))
+ESCAPED_FORM = os.path.normpath(os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), '..', '..', '..',
+    '.github', 'ISSUE_TEMPLATE', 'escaped-defect.yml'))
+ESCAPED_FIELDS = (
+    ('Severity', ('severity',)),
+    ('Origin', ('origin',)),
+)
 ISSUES_QUERY = '''query($owner: String!, $name: String!, $endCursor: String) {
   repository(owner: $owner, name: $name) {
     issues(first: 100, after: $endCursor, states: OPEN,
@@ -288,8 +298,13 @@ def priority_word(text):
 
 
 def severity_word(body):
-    """The severity vocabulary word an escaped defect's `Severity:` line leads with, or None."""
+    """The severity vocabulary word an escaped defect's Severity field leads with, or None."""
     return priority_word(field_text(body, ('severity',)))
+
+
+def origin_text(body):
+    """The text of an escaped defect's Origin field, or None."""
+    return field_text(body, ('origin',))
 
 
 def priority_for(issue):
@@ -351,17 +366,23 @@ def replace_priority(body, severity):
 
 
 def missing_fields(body, labels=()):
-    """The canonical field names, in FIELDS order, that the body does not carry.
+    """The canonical field names, in form order, that the body does not carry.
 
-    An escaped defect's Priority is not missing when its `Severity:` line supplies one."""
+    An escaped defect's Severity and Origin are missing when the body lacks them; its Priority
+    is not missing when its Severity field supplies one."""
+    escaped = ESCAPED_DEFECT_LABEL in labels
     absent = []
+    if escaped:
+        for name, names_ in ESCAPED_FIELDS:
+            if field_text(body, names_):
+                continue
+            absent.append(name)
     for name, names_ in FIELDS:
         if field_text(body, names_):
             continue
         if name == 'Dependencies' and field_text(body, BLOCKED_NAMES):
             continue
-        if (name == 'Priority' and ESCAPED_DEFECT_LABEL in labels
-                and severity_word(body) is not None):
+        if name == 'Priority' and escaped and severity_word(body) is not None:
             continue
         absent.append(name)
     return absent
@@ -390,6 +411,19 @@ def form_fields(path):
             elif elements and option:
                 elements[-1]['options'].append(option.group(1).strip('"'))
     return [element for element in elements if element['type'] != 'markdown']
+
+
+def form_labels(path):
+    """The top-level `labels` of an issue form, as a list, empty when the form has none."""
+    labels = []
+    with open(path, encoding='utf-8') as f:
+        for line in f.read().splitlines():
+            found = re.fullmatch(r'labels:\s*\[(.*)\]\s*', line)
+            if found:
+                labels = [item.strip().strip('"')
+                          for item in found.group(1).split(',') if item.strip()]
+                break
+    return labels
 
 
 def form_body(elements, values):
@@ -709,6 +743,37 @@ def selftest():
         ('field lines still triage',
          missing_fields('**Customer:** a user\nDriver: the scheduler\n**What:** triage\n'
                         'Acceptance: the label\nNeeds: none\n**Priority:** high\n'), []),
+    ]
+    escaped_elements = form_fields(ESCAPED_FORM)
+    escaped_values = {
+        'Severity': escaped_elements[0]['options'][0],
+        'Origin': 'nifeos/agent_workflow#1 (merge abc1234); senior: Claude Opus 5.5',
+        'Customer': 'a user', 'Driver': 'the scheduler', 'Scope': 'triage',
+        'Acceptance': 'the label', 'Dependencies': 'none', 'Priority': 'high'}
+    escaped_body = form_body(escaped_elements, escaped_values)
+    cases += [
+        ('escaped form labels', [e['label'] for e in escaped_elements],
+         ['Severity', 'Origin', 'Customer', 'Driver', 'Scope', 'Acceptance', 'Dependencies',
+          'Priority', 'Details']),
+        ('escaped form required', [e['required'] for e in escaped_elements],
+         [True] * 7 + [False, False]),
+        ('escaped form severity options',
+         [priority_word(option) for option in escaped_elements[0]['options']],
+         ['high', 'medium', 'low']),
+        ('escaped form label', form_labels(ESCAPED_FORM), ['escaped-defect']),
+        ('escaped form body reads severity', severity_word(escaped_body), 'high'),
+        ('escaped form body reads origin', origin_text(escaped_body), escaped_values['Origin']),
+        ('escaped form body triages',
+         missing_fields(escaped_body, (ESCAPED_DEFECT_LABEL,)), []),
+        ('escaped form body without origin names it',
+         missing_fields(form_body(escaped_elements, dict(escaped_values, Origin=None)),
+                        (ESCAPED_DEFECT_LABEL,)), ['Origin']),
+        ('escaped form body without severity names it',
+         missing_fields(form_body(escaped_elements, dict(escaped_values, Severity=None)),
+                        (ESCAPED_DEFECT_LABEL,)), ['Severity']),
+        ('escaped defect names Severity and Origin first',
+         missing_fields('### Customer\n\na user\n', (ESCAPED_DEFECT_LABEL,)),
+         ['Severity', 'Origin', 'Driver', 'Scope', 'Acceptance', 'Dependencies', 'Priority']),
     ]
     calls = []
 
@@ -1122,8 +1187,10 @@ def selftest():
                  (True, [], ['#52 triaged: triaged',
                              'inbox: triaged 1, missing 0, untriaged remaining 0'])))
 
-            escaped_prefix = ('Severity: {severity}\n**Customer:** a user\n'
-                              '**Driver:** the scheduler\n**Scope:** triage\n'
+            escaped_prefix = ('Severity: {severity}\n'
+                              'Origin: nifeos/agent_workflow#1 (merge abc1234); '
+                              'senior: Claude Opus 5.5\n'
+                              '**Customer:** a user\n**Driver:** the scheduler\n**Scope:** triage\n'
                               '**Acceptance:** the label\n**Dependencies:** none\n')
             for severity in ('high', 'medium', 'low'):
                 body = escaped_prefix.format(severity=severity)
