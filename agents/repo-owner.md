@@ -480,7 +480,9 @@ attention per week. The last one should fall.
 ## Report
 
 Open with `From: <your uuid> · To: <your parent's uuid>`, both from the Agent line at the top of
-your brief, and `none` for either it does not give. Then report:
+your brief, and `none` for either it does not give. The next line is `Result: <the turn> <the
+ledger issue's URL>`, the whole line under 100 characters, URL included. The ledger issue holds the
+full report, and `script/opencode_junior --line` prints this line. Then report:
 
 - the lease you took and the one you released, and the owner you found;
 - the issues triaged, ordered, closed or refused, and the reason for each refusal;

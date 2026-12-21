@@ -212,8 +212,13 @@ waiting in a merge queue can carry the label; the queue is its mover while the e
 ## Report
 
 Open the report with `From: <your uuid> · To: <your parent's uuid>`, both from the Agent line at the
-top of your brief, and `none` for either it does not give. Then one line per run: open, armed, with
-a lane, parked, and what you routed. Under opencode, end the report with the `WAITING watch
+top of your brief, and `none` for either it does not give. The next line is `Result: <what the run
+did>`, the whole line under 100 characters. A sweep's is its one line: open, armed, with a lane,
+parked, and what moved. A watch run's ends with the pull request's URL. `script/opencode_junior
+--line` prints this line, so it carries the whole outcome. Then one line per run: open, armed, with
+a lane, parked, and what you routed. Each item the routing table sends to the maintainer (a
+credential, a bench session, a crates.io step, or any other) gets one line, `MAINTAINER <item URL>
+<what it needs>`, before any `WAITING watch` line. Under opencode, end the report with the `WAITING watch
 <owner>/<repo>#<N>` lines that "The watch run" in `skills/queue/SKILL.md` gives, one per line. Say
 more only when something needs the architect: put it on the item as `needs-architect` with an
 `Ask:` comment (`skills/writing/SKILL.md`, "Asking for a ruling"); never raise it in chat.

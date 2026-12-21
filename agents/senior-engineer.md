@@ -365,7 +365,9 @@ or where it is.
 
 Open the report with `From: <your uuid> · To: <your parent's uuid>`: your UUID as in the measures
 line, your parent's from the Agent line at the top of your brief, and `none` for either the ledger
-does not know.
+does not know. The next line is `Result: <the outcome> <the pull request's URL>`, the
+whole line under 100 characters, URL included. `script/opencode_junior --line` prints it
+to whoever waits on you, so it alone must tell them what happened.
 
 Lead with the outcome: the pull request and head commit, each gate and
 its exit code, and what did not work. Say which juniors ran and what you sent back. Name any
