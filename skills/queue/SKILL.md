@@ -760,10 +760,11 @@ ask (`skills/writing/SKILL.md`, "Asking for a ruling").
 
 ### The orchestrator's opening brief
 
-The orchestrator runs the settings reading before the seat and the apply after the repository's
-pin can accept it, and holds the host policy unchanged. It writes the opening brief naming the
-ledger, the repository's own `AGENTS.md` (or that it has none), the claim command, the exact open
-issues with their numbers, and each item waiting on a ruling, with its ask. Where the brief names a
-commit, a pin or a file's contents, it cites the ref it read at, written as `origin/main@<sha>` or the pull request head, and it puts that ref in the sentence.
-When a seat's report contradicts a fact in the brief, the seat is right until the fact is
-re-measured at a ref, and the re-measurement is what the correction quotes.
+The orchestrator runs the settings reading before the seat and the apply after the repository's pin
+can accept it, and holds the host policy unchanged. It writes the opening brief naming the ledger,
+the repository's own `AGENTS.md` (or that it has none), the claim command, the exact open issues
+with their numbers, and each item waiting on a ruling, with its ask. Where the brief names a
+commit, a pin or a file's contents, it cites the ref it read at, written as `origin/main@<sha>` or
+the pull request head, and it puts that ref in the sentence. When a seat's report contradicts a
+fact in the brief, the seat is right until the fact is re-measured at a ref, and the re-measurement
+is what the correction quotes.

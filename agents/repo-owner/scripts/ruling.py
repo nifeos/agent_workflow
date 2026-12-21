@@ -51,9 +51,12 @@ BUGS. `pending` and `asks` read the first 100 open items for each label; past th
 and asks are missed. Under its own App token the owner cannot comment on a pull request (#336), so
 until that is settled (#158) an owner run posts its ruling under a person's login. A ruling posted
 by an App is not a human member's, so an item it rules stays listed until #158 settles agents'
-identities. The gate and `asks` test different author sets, for the reason above. A label added by
-a workflow's own `GITHUB_TOKEN` starts no workflow, so the gate does not see it, and `asks` does.
-The gate checks that a reason is stated, not that it is true: the owner's audit does that.
+identities. An ask posted by an App that is not in `[trust] bots` is not read: `asks` does not list
+it and `gate` refuses it, until the same issue. `pending` and `apply` do not read a ruling written
+as a heading, so an item that keeps `needs-architect` after one is listed by neither `pending` nor
+`asks`. The gate and `asks` test different author sets, for the reason above. A label added by a
+workflow's own `GITHUB_TOKEN` starts no workflow, so the gate does not see it, and `asks` does. The
+gate checks that a reason is stated, not that it is true: the owner's audit does that.
 """
 
 import contextlib
