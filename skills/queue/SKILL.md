@@ -283,7 +283,7 @@ action: the first row that matches it.
 | `unarmed` or `auto-merge-off` on a pull request Dependabot opened (`dependabot[bot]`) | "Dependency reviews" below |
 | `behind` or `dirty` with a mechanical cause (main to merge in, a CHANGELOG conflict, a pin bump) | a `junior-engineer`, with a short specification in its brief |
 | `check-failed` on a real test, proof or design failure; `queue-unmergeable` or `ejected` with a cause in the code | resume the agent the owner line names where its harness has a way to message it (SendMessage, or `script/opencode_junior continue`); otherwise, or when nobody owns the lane, start a `senior-engineer` with the event in its brief |
-| a draft | read its hold paragraph (`Held on`, `Blocked on:`, `Blocked-by:`, `needs-architect` and its `Ask:` comment); every item it waits on needs a mover. A reviewed draft is never held for demand: route it to finish and merge |
+| a draft | read its hold paragraph (`Held on`, `Blocked on:`, `Blocked-by:`, `needs-architect` and its `Ask:` comment); every item it waits on needs a mover. A stalled draft ("The stalled draft") is routed by the `an architect fork` row: write its `Ask:` comment and add `needs-architect` as that section says, park it `parked: architect <the comment's URL>` and never route it to a lane. A reviewed draft is never held for demand: route it to finish and merge |
 | an architect fork | the item carries `needs-architect` and an `Ask:` comment (`skills/writing/SKILL.md`, "Asking for a ruling"), added only after an independent review of the ask; park it and never route it to a lane. If one is missing, park it and report it to the maintainer |
 | a credential, a bench session or a crates.io step | report to the maintainer and park it; never route these to a lane. A bench session runs under `bench-operator` (`agents/bench-operator.md`), with the architect at the desk |
 | the waiter on a session started with `--agent senior-engineer` or `--agent lane` exits 0 (`script/agent_id show <session>` names its `agent_type`) | read the pull request's newest `WAITING` or `STOP` line: `WAITING junior <session>` starts that junior's waiter; `WAITING plan-review` or `WAITING final-review` does nothing, since the `review` route takes it; `STOP sonnet-fallback` starts a Claude Code `senior-engineer` with `model: sonnet`, whose brief names the pull request and the two send-backs; anything else goes to the maintainer |
@@ -438,6 +438,35 @@ owner line, running checks and the merge queue, over a far shorter idle time.
 - A pull request waiting in a merge queue can carry the label, since the workflow cannot exempt a
   queue entry. Its mover is the queue while the entry holds.
 
+## The stalled draft
+
+The `blocked` label alone does not mean a draft is parked: the hourly stale-pull-requests workflow
+adds it to every draft whose body has no `Blocked on:` line. A draft is a stalled draft when all
+four hold:
+
+- it is open and a draft, and carries the `blocked` label and no hold label (`needs-architect`,
+  `needs-bench`);
+- no blocker is active: `agents/repo-owner/scripts/deps.py graph <owner>/<repo>` prints no edge
+  into it, and its hold paragraph (`Held on`, `Blocked on:`, `Blocked-by:`) names no open item;
+- its owner line names `none`, and the time on that line is more than two hours (120 minutes)
+  before the reading;
+- no other rule gives it a next agent: the newest of its `WAITING`, `STOP` and `Plan send-back`
+  lines is not an unanswered or answered review wait, a junior wait or `STOP sonnet-fallback` (a
+  `Plan send-back` line numbered 3 or more posted after one ends it), and it has no trusted
+  `Ruling:` comment newer than its newest `Ask:` comment.
+
+The owner at its turn checks the open drafts (`agents/repo-owner.md`, "Start of every turn"); its
+token holds `pull_requests` read, so it names each candidate stalled draft in the ledger's
+`## Blocked` section and in its report, and the next sweep's shepherd routes it. The shepherd
+checks the remaining conditions before it writes anything, then puts the decision on the item: it
+writes the `Ask:` comment (`skills/writing/SKILL.md`, "Asking for a ruling") from the newest
+review's open findings, with what the senior would do about each, adds `needs-architect`, and
+parks the row `parked: architect <the comment's URL>`. Read the comments again just before
+posting: an `Ask:` with no ruling after it is used, not repeated. With no review to draw on, write
+the `Ask:` from the specification and the last comment. A third or later plan review is the
+independent review of the ask; a draft without one gets a review of the ask by a role other than
+its author before `needs-architect` goes on. Never route a stalled draft to a lane.
+
 ## The hourly sweep
 
 The session that runs the orchestrator starts the sweeps, from its own session, for as long as it
@@ -539,7 +568,9 @@ Each sweep runs these steps:
    `opencode@<host>/<session>` on this host, run `script/opencode_junior wait <session> --timeout
    0`: `running` keeps the owner live, and an ended junior routes by the routing table. An owner
    on another host is that host's to check.
-5. For each draft, read its hold paragraph and check every item it waits on.
+5. For each draft, read its hold paragraph and check every item it waits on. A stalled draft
+   ("The stalled draft") is a decision: write its `Ask:` comment and add `needs-architect` as that
+   section says, then park it `parked: architect <the comment's URL>` and never route it to a lane.
 6. List the open pull requests Dependabot opened (`gh search prs --owner nifeos --owner partsfoundry
    --state open --author app/dependabot`). Route each that is not armed by "Dependency reviews",
    the command test there first. Check each that is armed as follows; when a `gh` call or the

@@ -80,7 +80,11 @@ brings a decision in chat or keeps a buffer of them.
 Add `needs-architect` only after an independent review of the ask, and only for a decision that
 fails the two-way test: one-way doors, security and trust, money, outward steps, public names, and
 standing approvals. The independent review is a review of the ask by a role other than the ask's
-author, such as a fresh `pull-request-reviewer` or the repository owner. The maintainer still rules
+author, such as a fresh `pull-request-reviewer` or the repository owner.
+A lane's third or later plan send-back and a stalled draft (`skills/queue/SKILL.md`, "The stalled
+draft") are also put to the architect this way; the plan review that sent the lane back is the
+independent review of its ask.
+The maintainer still rules
 two-way doors provisionally and lists them on the item.
 
 The ask comment stands alone on the item in one fixed form and opens with `Ask:`:

@@ -63,6 +63,18 @@ registry `script/owners.json` is the list of what you own.
    nifeos/agent_workflow; its `parked` and `watcher` movers appear only on the shepherd's host. The
    shepherd moves pull requests; you set priority and record what a pull request waits on. Do not
    duplicate its routing.
+   Read the open drafts with this command, which prints only each draft's number and the time its
+   owner line names `none`, never the body:
+
+   ```
+   gh pr list -R <owner>/<repo> --state open --draft --limit 200 --json number,body,labels --jq '.[] | select([.labels[].name] | (index("blocked") != null) and (index("needs-architect") == null) and (index("needs-bench") == null)) | .number as $n | ((.body // "") | split("\n")[0] | capture("^\\*\\*Lane:\\*\\* .*\\*\\*Owner:\\*\\* `none` since (?<t>[0-9TZ:-]+)") // empty) | "#\($n) none since \(.t)"'
+   ```
+
+   For each line more than two hours old with no active blocker edge
+   (`agents/repo-owner/scripts/deps.py graph <owner>/<repo>`), after the ledger is
+   rendered, name the draft in its `## Blocked` section, and name it in your report. The next sweep's shepherd checks the remaining
+   conditions of `skills/queue/SKILL.md` ("The stalled draft") before it writes anything, then
+   writes the pull request comment, since your token holds `pull_requests` read.
 4. Read the inbox: new issues, `weekly-failure`, `escaped-defect`, `fuzz-red`, `pin-drift`,
    Dependabot pull requests, stranger reports and requests from other repositories. Read an item's
    text with `read.py item <owner>/<repo>#<N>`, which asks `trust.py` before printing. Every owner
