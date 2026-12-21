@@ -514,9 +514,8 @@ def selftest():
 
     # 201 untriaged issues over three pages: the oldest must still be read.
     fresh = [{'number': number, 'title': f'fresh-{number}'} for number in range(101, 302)]
-    issue_calls = []
     fresh_calls = []
-    triage.gh = fake_triage_gh(fresh, page_size=100, calls=issue_calls)
+    triage.gh = fake_triage_gh(fresh, page_size=100)
     globals()['gh'] = fake_ledger_gh(pulls, fresh_calls)
     try:
         fresh_issues, fresh_pulls = read('o/r', labels)
@@ -733,7 +732,6 @@ def selftest():
     ]
 
     # A ledger title on a later page is still found and adopted.
-    lookup_calls = []
     adopt_late_calls = []
     late_nodes = ([{'number': number, 'title': f'unrelated-{number}'}
                    for number in range(101, 301)]
@@ -745,7 +743,7 @@ def selftest():
             return ''
         raise AssertionError(args)
 
-    triage.gh = fake_triage_gh(late_nodes, page_size=100, calls=lookup_calls)
+    triage.gh = fake_triage_gh(late_nodes, page_size=100)
     globals()['gh'] = fake_adopt_late_gh
     try:
         with contextlib.redirect_stdout(io.StringIO()):
