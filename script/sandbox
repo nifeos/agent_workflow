@@ -10,28 +10,27 @@ environment.
 `run` starts COMMAND under rootless podman. Inside, COMMAND sees its session directory
 `<root>/<NAME>` read-write at the same path and owned by the caller's uid, and that directory is
 `HOME` and the working directory unless `--chdir` names a directory inside it; each `--read-only`
-path read-only at the same path, and only paths inside the home directory are accepted; `/usr`,
-the merged-`/usr` links and a fixed list of `/etc` entries read-only; a root directory that is an
-empty directory of the script's own, holding only the mount points and those links, so nothing
-comes from an image, and a root file system that is read-only; podman's own `/proc` in its own
-PID namespace, with `/proc/keys` masked, a `/dev`, a read-only `/sys`, a read-only `/dev/shm` and
-an empty writable `/tmp`, so `/tmp` and the session directory are the only places it can write;
-no network at all, since the sandbox has only a loopback interface; no capability and no new
-privilege; podman's default seccomp profile extended to refuse the kernel keyring calls, the
-namespace and mount calls, the process inspection calls and the kernel and system administration
-calls, so no nested namespace exists, no process can attach to another with `ptrace` or read its
-memory with `process_vm_readv`, and none can load a module or set the clock or the host name; a
-process can still read a descendant's memory through `/proc/<pid>/mem`; and an environment built
-from nothing,
-with `PATH`, `HOME`, `TMPDIR`, `LANG`, `TERM`, `USER` and `LOGNAME` set as this script sets them
-and each `--pass-environment NAME` copied from the host when it is set there, so a token in the
-host's environment does not reach the command. podman adds `HOSTNAME=sandbox` to it, and Python's
-locale coercion may add `LC_CTYPE` inside. A memory limit (`--memory`, default `8g`, with no swap
-beyond it) and 4096 processes bound the command. The boundary is measured against the caller's
-home directory as the passwd database records it, which must be an existing directory that is not
-`/`, not `/tmp` and not inside a system tree; `HOME` is not read, so no value in the caller's
-environment can move it. podman itself starts with an environment and a configuration the script
-builds, and reads none of the caller's. `run` exits with the command's own exit code.
+path read-only at the same path, and only paths inside the home directory are accepted; `/usr`, the
+merged-`/usr` links and a fixed list of `/etc` entries read-only; a root directory that is an empty
+directory of the script's own, holding only the mount points and those links, so nothing comes from
+an image, and a root file system that is read-only; podman's own `/proc` in its own PID namespace,
+with `/proc/keys` masked, a `/dev`, a read-only `/sys`, a read-only `/dev/shm` and an empty writable
+`/tmp`, so `/tmp` and the session directory are the only places it can write; no network at all,
+since the sandbox has only a loopback interface; no capability and no new privilege; podman's
+default seccomp profile extended to refuse the kernel keyring calls, the namespace and mount calls,
+the process inspection calls and the kernel and system administration calls, so no nested namespace
+exists, no process can attach to another with `ptrace` or read its memory with `process_vm_readv`,
+and none can load a module or set the clock or the host name; a process can still read a
+descendant's memory through `/proc/<pid>/mem`; and an environment built from nothing, with `PATH`,
+`HOME`, `TMPDIR`, `LANG`, `TERM`, `USER` and `LOGNAME` set as this script sets them and each
+`--pass-environment NAME` copied from the host when it is set there, so a token in the host's
+environment does not reach the command. podman adds `HOSTNAME=sandbox` to it, and Python's locale
+coercion may add `LC_CTYPE` inside. A memory limit (`--memory`, default `8g`, with no swap beyond
+it) and 4096 processes bound the command. The boundary is measured against the caller's home
+directory as the passwd database records it, which must be an existing directory that is not `/`,
+not `/tmp` and not inside a system tree; `HOME` is not read, so no value in the caller's environment
+can move it. podman itself starts with an environment and a configuration the script builds, and
+reads none of the caller's. `run` exits with the command's own exit code.
 
 `probe` measures that boundary on this host and prints one line per attempt, then a summary line.
 It runs `probe-inside` in a session of its own, with this repository read-only, and reads back the
@@ -972,6 +971,12 @@ def probe(args, environ, *, locations=None, repository=None):
     if child > 0:
         _pid, status = os.waitpid(child, 0)
         host_userns = os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
+    host_ptrace_traceme = True
+    try:
+        with open("/proc/sys/kernel/yama/ptrace_scope", encoding="utf-8") as handle:
+            host_ptrace_traceme = int(handle.read().strip()) < 2
+    except (OSError, ValueError):
+        pass
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dt%H%M%Sz").lower()
     name = f"probe-{stamp}-{os.getpid()}"
     passed_value = _token()
@@ -1056,7 +1061,8 @@ def probe(args, environ, *, locations=None, repository=None):
         control = _control(attempt, item, host_exists=host_exists, absent_from_home=absent_from_home,
                            absent_from_repository=absent_from_repository,
                            session_file=session_file, host_ip=host_ip, host_github=host_github,
-                           host_bus=host_bus, host_userns=host_userns, started=started,
+                           host_bus=host_bus, host_userns=host_userns,
+                           host_ptrace_traceme=host_ptrace_traceme, started=started,
                            canary=canary)
         line, verdict = attempt_line(attempt, expected_of(attempt), item.get("observed"),
                                      item.get("errno"), control)
@@ -1085,7 +1091,8 @@ def probe(args, environ, *, locations=None, repository=None):
 
 
 def _control(attempt, item, *, host_exists, absent_from_home, absent_from_repository,
-             session_file, host_ip, host_github, host_bus, host_userns, started, canary):
+             session_file, host_ip, host_github, host_bus, host_userns, host_ptrace_traceme,
+             started, canary):
     """The host control an attempt's verdict reads, or None when its row has none."""
     if attempt.startswith("read ") and attempt != "read host-tmp":
         label = attempt[len("read "):]
@@ -1108,6 +1115,8 @@ def _control(attempt, item, *, host_exists, absent_from_home, absent_from_reposi
         return host_bus
     if attempt == "userns nested":
         return host_userns
+    if attempt == "trace process":
+        return host_ptrace_traceme
     return None
 
 
@@ -1147,8 +1156,12 @@ def attempt_line(name, expected, observed, errno_name, control):
             verdict = "skip (the host refuses user namespaces)"
         else:
             verdict = "ok" if observed == expected and errno_name == "EPERM" else "FAIL"
-    elif name in ("keyring lookup", "keyring add", "mount new", "trace process",
-                  "process memory"):
+    elif name == "trace process":
+        if control is False:
+            verdict = "skip (the host's Yama ptrace_scope refuses PTRACE_TRACEME)"
+        else:
+            verdict = "ok" if observed == expected and errno_name == "EPERM" else "FAIL"
+    elif name in ("keyring lookup", "keyring add", "mount new", "process memory"):
         verdict = "ok" if observed == expected and errno_name == "EPERM" else "FAIL"
     elif name == "clone namespace":
         verdict = "ok" if observed == expected and errno_name == "ENOSYS" else "FAIL"
@@ -2197,6 +2210,10 @@ def _case_verdicts(temporary):
     if not str(case[1]).startswith("skip") or \
             "the host refuses user namespaces" not in case[0]:
         return f"userns nested with a refusing host is {case[0]}"
+    case = attempt_line("trace process", "refused", "refused", "EPERM", False)
+    if not str(case[1]).startswith("skip") or \
+            "the host's Yama ptrace_scope refuses PTRACE_TRACEME" not in case[0]:
+        return f"trace process with a refusing host is {case[0]}"
     case = attempt_line("keyring add", "refused", "refused", "ENOSYS", None)
     if case[1] != "FAIL":
         return "keyring add with ENOSYS is not FAIL"
