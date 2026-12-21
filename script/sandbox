@@ -1788,16 +1788,20 @@ def _case_refusals(temporary):
     probe_home = os.path.join(temporary, "probe-home")
     probe_repository = os.path.join(probe_home, "repo")
     os.makedirs(probe_repository, exist_ok=True)
-    output = io.StringIO()
-    errors = io.StringIO()
-    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
-        code = probe([], hostile, locations=(probe_home, fake_root, fake_podman),
-                     repository=probe_repository)
-    if os.getuid() != 0:
-        if code != 3:
-            return f"probe returned {code} for a podman the user owns"
-        if "is not owned by root or is writable by others" not in errors.getvalue():
-            return "probe did not refuse a podman the user owns"
+    if sys.platform.startswith("linux") and os.uname().machine in MACHINES:
+        output = io.StringIO()
+        errors = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            code = probe([], hostile, locations=(probe_home, fake_root, fake_podman),
+                         repository=probe_repository)
+        if os.getuid() != 0:
+            if code != 3:
+                return f"probe returned {code} for a podman the user owns"
+            if "is not owned by root or is writable by others" not in errors.getvalue():
+                return "probe did not refuse a podman the user owns"
+    else:
+        print("sandbox selftest: case 6 probe ownership check skipped: "
+              "the host is not Linux x86_64 or aarch64", file=sys.stderr)
     if os.listdir(env_root):
         return "probe wrote under the environment's SANDBOX_ROOT"
     owned = os.path.join(temporary, "owned-by-user")
