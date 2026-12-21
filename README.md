@@ -693,12 +693,26 @@ own.
 ## Visible text
 
 Every reader of outside text calls the sanitizer, `script/visible_text`, before an agent reads it,
-so the agent reads only what a person sees on GitHub (#160, to meet outside issues with a
-low-privilege intake agent). `script/visible_text.py` is the library: `plain(text)` removes
+so the agent reads only what a person sees on GitHub (#160, meet outside issues with a
+low-privilege intake agent). `script/visible_text.py` is the library. `plain(text)` removes
 invisible and bidirectional Unicode by class and records counts by class, never the removed text.
+`from_html(html)` converts GitHub's rendered HTML to text and removes the same characters.
+`body(document)` reads the rendered `body_html` of an issue, pull request or comment, fetched from
+the REST API with `Accept: application/vnd.github.full+json`, and adds the `source-html-comment`
+count for HTML comments in the Markdown `body`; when `body_html` is missing or `None` and `body` is
+non-empty, it raises `visible_text.NotRendered` rather than reading the Markdown source.
+`item(document)` adds `Title: <title>` when the document has a `title`.
+
 A script puts `script/` on `sys.path`, imports `visible_text`, and reads
-`visible_text.plain(text).text` and `.note()`. A person runs `script/visible_text plain`, which
-reads standard input and prints the text, a blank line and the note.
+`visible_text.plain(text).text`, `visible_text.from_html(html).text` or
+`visible_text.item(document).text` and `.note()`. `visible_text.body(document)` does the same for a
+document without a title. A person runs `script/visible_text plain` or `script/visible_text html`,
+which read standard input and print the text, a blank line and the note;
+`script/visible_text item` reads one REST object or a JSON list of them and prints each the same
+way (exit 3 when `NotRendered` is raised). `script/visible_text render <file>` posts a Markdown file
+to GitHub's Markdown rendering API and prints the HTML, and `script/visible_text fill-fixtures`
+renders the null `html` entries of `script/fixtures/visible_text/cases.json` and writes the file
+back.
 
 ## Starting context
 
