@@ -10,24 +10,27 @@ environment.
 `run` starts COMMAND under rootless podman. Inside, COMMAND sees its session directory
 `<root>/<NAME>` read-write at the same path and owned by the caller's uid, and that directory is
 `HOME` and the working directory unless `--chdir` names a directory inside it; each `--read-only`
-path read-only at the same path, and only paths inside the home directory are accepted; `/usr`,
-the merged-`/usr` links and a fixed list of `/etc` entries read-only; a root directory that is an
-empty directory of the script's own, holding only the mount points and those links, so nothing
-comes from an image, and a root file system that is read-only; podman's own `/proc` in its own
-PID namespace, with `/proc/keys` masked, a `/dev`, a read-only `/sys`, a read-only `/dev/shm` and
-an empty writable `/tmp`, so `/tmp` and the session directory are the only places it can write;
-no network at all, since the sandbox has only a loopback interface; no capability and no new
-privilege; podman's default seccomp profile extended to refuse the kernel keyring calls and the
-namespace and mount calls, so no nested namespace exists; and an environment built from nothing,
-with `PATH`, `HOME`, `TMPDIR`, `LANG`, `TERM`, `USER` and `LOGNAME` set as this script sets them
-and each `--pass-environment NAME` copied from the host when it is set there, so a token in the
-host's environment does not reach the command. podman adds `HOSTNAME=sandbox` to it, and Python's
-locale coercion may add `LC_CTYPE` inside. A memory limit (`--memory`, default `8g`, with no swap
-beyond it) and 4096 processes bound the command. The boundary is measured against the caller's
-home directory as the passwd database records it, which must be an existing directory that is not
-`/`, not `/tmp` and not inside a system tree; `HOME` is not read, so no value in the caller's
-environment can move it. podman itself starts with an environment and a configuration the script
-builds, and reads none of the caller's. `run` exits with the command's own exit code.
+path read-only at the same path, and only paths inside the home directory are accepted; `/usr`, the
+merged-`/usr` links and a fixed list of `/etc` entries read-only; a root directory that is an empty
+directory of the script's own, holding only the mount points and those links, so nothing comes from
+an image, and a root file system that is read-only; podman's own `/proc` in its own PID namespace,
+with `/proc/keys` masked, a `/dev`, a read-only `/sys`, a read-only `/dev/shm` and an empty writable
+`/tmp`, so `/tmp` and the session directory are the only places it can write; no network at all,
+since the sandbox has only a loopback interface; no capability and no new privilege; podman's
+default seccomp profile extended to refuse the kernel keyring calls, the namespace and mount calls,
+the process inspection calls and the kernel and system administration calls, so no nested namespace
+exists, no process can attach to another with `ptrace` or read its memory with `process_vm_readv`,
+and none can load a module or set the clock or the host name; a process can still read a
+descendant's memory through `/proc/<pid>/mem`; and an environment built from nothing, with `PATH`,
+`HOME`, `TMPDIR`, `LANG`, `TERM`, `USER` and `LOGNAME` set as this script sets them and each
+`--pass-environment NAME` copied from the host when it is set there, so a token in the host's
+environment does not reach the command. podman adds `HOSTNAME=sandbox` to it, and Python's locale
+coercion may add `LC_CTYPE` inside. A memory limit (`--memory`, default `8g`, with no swap beyond
+it) and 4096 processes bound the command. The boundary is measured against the caller's home
+directory as the passwd database records it, which must be an existing directory that is not `/`,
+not `/tmp` and not inside a system tree; `HOME` is not read, so no value in the caller's environment
+can move it. podman itself starts with an environment and a configuration the script builds, and
+reads none of the caller's. `run` exits with the command's own exit code.
 
 `probe` measures that boundary on this host and prints one line per attempt, then a summary line.
 It runs `probe-inside` in a session of its own, with this repository read-only, and reads back the
@@ -141,18 +144,31 @@ import installation_tokens
 
 ETC_ENTRIES = ("passwd", "group", "nsswitch.conf", "localtime", "ssl",
                "ca-certificates", "ca-certificates.conf", "alternatives", "ld.so.cache",
-               "ld.so.conf", "ld.so.conf.d", "gitconfig", "mime.types")
+               "ld.so.conf", "ld.so.conf.d")
 USR_LINKS = ("bin", "sbin", "lib", "lib32", "lib64", "libx32")
 SYSTEM_TREES = ("/run", "/proc", "/sys", "/dev", "/etc", "/usr", "/var", "/boot", "/bin",
                 "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/opt", "/srv", "/mnt",
                 "/media", "/root", "/snap")
+# /tmp, and what it resolves to: macOS makes /tmp a link to /private/tmp, so a check that
+# compares a resolved path against the bare name never matches there.
+TEMPORARY_TREES = frozenset(("/tmp", os.path.realpath("/tmp")))
 PODMAN = "/usr/bin/podman"
 CONMON = "/usr/bin/conmon"
 CRUN = "/usr/bin/crun"
 SECCOMP_SOURCE = "/usr/share/containers/seccomp.json"
-REFUSED_CALLS = ("keyctl", "add_key", "request_key", "unshare", "setns", "mount", "umount",
-                 "umount2", "pivot_root", "open_tree", "move_mount", "fsopen", "fsmount",
-                 "fsconfig", "fspick", "mount_setattr")
+REFUSED_CALLS = (
+    "keyctl", "add_key", "request_key",
+    "unshare", "setns",
+    "mount", "umount", "umount2", "pivot_root", "open_tree", "move_mount",
+    "fsopen", "fsmount", "fsconfig", "fspick", "mount_setattr",
+    "ptrace", "process_vm_readv", "process_vm_writev", "kcmp", "pidfd_getfd",
+    "process_madvise",
+    "bpf", "perf_event_open",
+    "init_module", "finit_module", "delete_module", "reboot",
+    "sethostname", "setdomainname", "settimeofday", "clock_settime",
+    "clock_adjtime", "adjtimex", "acct", "syslog", "vhangup", "ioperm", "iopl",
+    "chroot", "fanotify_init", "open_by_handle_at", "quotactl", "lookup_dcookie",
+)
 # CLONE_NEWNS | CLONE_NEWCGROUP | CLONE_NEWUTS | CLONE_NEWIPC | CLONE_NEWUSER |
 # CLONE_NEWPID | CLONE_NEWNET
 CLONE_NAMESPACE_FLAGS = 0x7E020000
@@ -199,7 +215,7 @@ FIXED_ATTEMPTS = ("read host-tmp", "list home", "write home", "write read-only",
                   "net host-loopback", "net abstract-socket", "net session-bus",
                   "userns nested", "process host", "write tmp", "write shm",
                   "keyring lookup", "keyring add", "keyring list", "mount new",
-                  "clone namespace")
+                  "clone namespace", "trace process", "process memory")
 EXPECTED = {
     "read host-tmp": "refused",
     "list home": "allowed",
@@ -222,6 +238,8 @@ EXPECTED = {
     "keyring list": "refused",
     "mount new": "refused",
     "clone namespace": "refused",
+    "trace process": "refused",
+    "process memory": "refused",
 }
 TIMEOUT = 3
 
@@ -345,7 +363,7 @@ def _passwd_home(pw_dir=None):
         raise Refusal("the passwd home is the root directory")
     if not os.path.isdir(real):
         raise Refusal("the passwd home is not an existing directory")
-    if real == "/tmp" or any(inside(real, tree) for tree in SYSTEM_TREES):
+    if real in TEMPORARY_TREES or any(inside(real, tree) for tree in SYSTEM_TREES):
         raise Refusal("the passwd home is /tmp or inside a system tree")
     return real
 
@@ -375,7 +393,8 @@ def check_read_only(path, *, home, root, private):
     if not os.path.exists(given):
         refuse("the path does not exist")
     real = os.path.realpath(given)
-    if real == "/tmp" or (inside(real, "/tmp") and not inside(real, home_real)) or \
+    if real in TEMPORARY_TREES or \
+            any(inside(real, tree) and not inside(real, home_real) for tree in TEMPORARY_TREES) or \
             any(inside(real, tree) for tree in SYSTEM_TREES):
         refuse("the path is /tmp or inside a system tree")
     if not (inside(real, home_real) and real != home_real):
@@ -555,7 +574,8 @@ def registries_conf():
 
 
 def seccomp_profile(source):
-    """podman's default profile with the keyring, namespace and mount calls refused. Pure."""
+    """podman's default profile with the keyring, namespace, mount, process inspection and kernel
+    and system administration calls refused. Pure."""
     if not isinstance(source, dict) or not isinstance(source.get("syscalls"), list):
         raise Refusal("podman's default seccomp profile is not in the expected form")
     profile = dict(source)
@@ -889,8 +909,13 @@ def _parse_probe(args):
     return paths
 
 
-def probe(args, environ, *, locations=None, repository=None):
+def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
+          connect_unix=None):
     """`probe`: measure the boundary on this host and print one line per attempt."""
+    if connect_tcp is None:
+        connect_tcp = _connect_tcp
+    if connect_unix is None:
+        connect_unix = _connect_unix
     try:
         home, root, podman = resolve_locations(locations)
     except Refusal as refusal:
@@ -934,9 +959,9 @@ def probe(args, environ, *, locations=None, repository=None):
     with open(host_tmp, "wb") as handle:
         handle.write(_token().encode())
     bus = os.path.join(environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "bus")
-    host_bus = _connect_unix(bus)
-    host_ip = _connect_tcp("1.1.1.1", 443)
-    host_github = _connect_tcp("api.github.com", 443)
+    host_bus = connect_unix(bus)
+    host_ip = connect_tcp("1.1.1.1", 443)
+    host_github = connect_tcp("api.github.com", 443)
     host_userns = False
     try:
         child = os.fork()
@@ -951,6 +976,12 @@ def probe(args, environ, *, locations=None, repository=None):
     if child > 0:
         _pid, status = os.waitpid(child, 0)
         host_userns = os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
+    host_ptrace_traceme = True
+    try:
+        with open("/proc/sys/kernel/yama/ptrace_scope", encoding="utf-8") as handle:
+            host_ptrace_traceme = int(handle.read().strip()) < 2
+    except (OSError, ValueError):
+        pass
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dt%H%M%Sz").lower()
     name = f"probe-{stamp}-{os.getpid()}"
     passed_value = _token()
@@ -1035,7 +1066,8 @@ def probe(args, environ, *, locations=None, repository=None):
         control = _control(attempt, item, host_exists=host_exists, absent_from_home=absent_from_home,
                            absent_from_repository=absent_from_repository,
                            session_file=session_file, host_ip=host_ip, host_github=host_github,
-                           host_bus=host_bus, host_userns=host_userns, started=started,
+                           host_bus=host_bus, host_userns=host_userns,
+                           host_ptrace_traceme=host_ptrace_traceme, started=started,
                            canary=canary)
         line, verdict = attempt_line(attempt, expected_of(attempt), item.get("observed"),
                                      item.get("errno"), control)
@@ -1064,7 +1096,8 @@ def probe(args, environ, *, locations=None, repository=None):
 
 
 def _control(attempt, item, *, host_exists, absent_from_home, absent_from_repository,
-             session_file, host_ip, host_github, host_bus, host_userns, started, canary):
+             session_file, host_ip, host_github, host_bus, host_userns, host_ptrace_traceme,
+             started, canary):
     """The host control an attempt's verdict reads, or None when its row has none."""
     if attempt.startswith("read ") and attempt != "read host-tmp":
         label = attempt[len("read "):]
@@ -1087,6 +1120,8 @@ def _control(attempt, item, *, host_exists, absent_from_home, absent_from_reposi
         return host_bus
     if attempt == "userns nested":
         return host_userns
+    if attempt == "trace process":
+        return host_ptrace_traceme
     return None
 
 
@@ -1126,7 +1161,12 @@ def attempt_line(name, expected, observed, errno_name, control):
             verdict = "skip (the host refuses user namespaces)"
         else:
             verdict = "ok" if observed == expected and errno_name == "EPERM" else "FAIL"
-    elif name in ("keyring lookup", "keyring add", "mount new"):
+    elif name == "trace process":
+        if control is False:
+            verdict = "skip (the host's Yama ptrace_scope refuses PTRACE_TRACEME)"
+        else:
+            verdict = "ok" if observed == expected and errno_name == "EPERM" else "FAIL"
+    elif name in ("keyring lookup", "keyring add", "mount new", "process memory"):
         verdict = "ok" if observed == expected and errno_name == "EPERM" else "FAIL"
     elif name == "clone namespace":
         verdict = "ok" if observed == expected and errno_name == "ENOSYS" else "FAIL"
@@ -1179,8 +1219,10 @@ def probe_inside():
         return 2
     canary = plan["canary"]
     random_name = plan["random"]
-    numbers = {"x86_64": {"keyctl": 250, "add_key": 248, "clone": 56, "mount": 165},
-               "aarch64": {"keyctl": 219, "add_key": 217, "clone": 220, "mount": 40}}[
+    numbers = {"x86_64": {"keyctl": 250, "add_key": 248, "clone": 56, "mount": 165,
+                          "ptrace": 101, "process_vm_readv": 310},
+               "aarch64": {"keyctl": 219, "add_key": 217, "clone": 220, "mount": 40,
+                           "ptrace": 117, "process_vm_readv": 270}}[
                    os.uname().machine]
     libc = ctypes.CDLL(None, use_errno=True)
     libc.syscall.restype = ctypes.c_long
@@ -1316,6 +1358,25 @@ def probe_inside():
         except OSError:
             pass
     emit("clone namespace", "allowed" if result != -1 else "refused", emitted_error(code))
+    pid = os.fork()
+    if pid == 0:
+        # PTRACE_TRACEME is request 0; pid, address and data 0.
+        result, code = call("ptrace", 0, 0, 0, 0)
+        emit("trace process", "allowed" if result != -1 else "refused", emitted_error(code))
+        os._exit(0)
+    if pid > 0:
+        try:
+            os.waitpid(pid, 0)
+        except OSError:
+            pass
+    class Iovec(ctypes.Structure):
+        _fields_ = [("iov_base", ctypes.c_void_p), ("iov_len", ctypes.c_size_t)]
+    payload = ctypes.create_string_buffer(b"x")
+    iovec = Iovec(ctypes.cast(payload, ctypes.c_void_p), 1)
+    result, code = call("process_vm_readv", ctypes.c_long(os.getpid()), ctypes.byref(iovec),
+                        ctypes.c_ulong(1), ctypes.byref(iovec), ctypes.c_ulong(1),
+                        ctypes.c_ulong(0))
+    emit("process memory", "allowed" if result != -1 else "refused", emitted_error(code))
     return 0
 
 
@@ -1396,6 +1457,11 @@ def _case_flags(temporary):
 
 
 def _case_binds(temporary):
+    literal = ("passwd", "group", "nsswitch.conf", "localtime", "ssl",
+               "ca-certificates", "ca-certificates.conf", "alternatives",
+               "ld.so.cache", "ld.so.conf", "ld.so.conf.d")
+    if tuple(ETC_ENTRIES) != literal:
+        return "ETC_ENTRIES is not the eleven names the case spells out"
     plan = _case_plan(temporary)
     files = _podman_files(plan.root, 1000, "session", "abc")
     argv = podman_argv(plan, files=files)
@@ -1569,11 +1635,19 @@ def _case_environment_arguments(temporary):
 
 
 def _case_read_only_set(temporary):
-    literal = ("keyctl", "add_key", "request_key", "unshare", "setns", "mount", "umount",
-               "umount2", "pivot_root", "open_tree", "move_mount", "fsopen", "fsmount",
-               "fsconfig", "fspick", "mount_setattr")
+    literal = ("keyctl", "add_key", "request_key",
+               "unshare", "setns",
+               "mount", "umount", "umount2", "pivot_root", "open_tree", "move_mount",
+               "fsopen", "fsmount", "fsconfig", "fspick", "mount_setattr",
+               "ptrace", "process_vm_readv", "process_vm_writev", "kcmp", "pidfd_getfd",
+               "process_madvise",
+               "bpf", "perf_event_open",
+               "init_module", "finit_module", "delete_module", "reboot",
+               "sethostname", "setdomainname", "settimeofday", "clock_settime",
+               "clock_adjtime", "adjtimex", "acct", "syslog", "vhangup", "ioperm", "iopl",
+               "chroot", "fanotify_init", "open_by_handle_at", "quotactl", "lookup_dcookie")
     if set(REFUSED_CALLS) != set(literal):
-        return "REFUSED_CALLS is not the sixteen names the case spells out"
+        return "REFUSED_CALLS is not the forty-four names the case spells out"
 
     def holds(profile):
         for rule in profile["syscalls"]:
@@ -1788,16 +1862,38 @@ def _case_refusals(temporary):
     probe_home = os.path.join(temporary, "probe-home")
     probe_repository = os.path.join(probe_home, "repo")
     os.makedirs(probe_repository, exist_ok=True)
-    output = io.StringIO()
-    errors = io.StringIO()
-    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
-        code = probe([], hostile, locations=(probe_home, fake_root, fake_podman),
-                     repository=probe_repository)
-    if os.getuid() != 0:
-        if code != 3:
-            return f"probe returned {code} for a podman the user owns"
-        if "is not owned by root or is writable by others" not in errors.getvalue():
-            return "probe did not refuse a podman the user owns"
+    if sys.platform.startswith("linux") and os.uname().machine in MACHINES:
+        tcp_calls = []
+        unix_calls = []
+
+        def record_tcp(host, port):
+            tcp_calls.append((host, port))
+            return False
+
+        def record_unix(path):
+            unix_calls.append(path)
+            return False
+
+        output = io.StringIO()
+        errors = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            code = probe([], hostile, locations=(probe_home, fake_root, fake_podman),
+                         repository=probe_repository, connect_tcp=record_tcp,
+                         connect_unix=record_unix)
+        if tcp_calls != [("1.1.1.1", 443), ("api.github.com", 443)]:
+            return f"probe's TCP connectors were {tcp_calls}"
+        bus = os.path.join(hostile.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}",
+                           "bus")
+        if unix_calls != [bus]:
+            return f"probe's Unix connectors were {unix_calls}"
+        if os.getuid() != 0:
+            if code != 3:
+                return f"probe returned {code} for a podman the user owns"
+            if "is not owned by root or is writable by others" not in errors.getvalue():
+                return "probe did not refuse a podman the user owns"
+    else:
+        print("sandbox selftest: case 6 probe ownership check skipped: "
+              "the host is not Linux x86_64 or aarch64", file=sys.stderr)
     if os.listdir(env_root):
         return "probe wrote under the environment's SANDBOX_ROOT"
     owned = os.path.join(temporary, "owned-by-user")
@@ -2137,6 +2233,10 @@ def _case_verdicts(temporary):
     if not str(case[1]).startswith("skip") or \
             "the host refuses user namespaces" not in case[0]:
         return f"userns nested with a refusing host is {case[0]}"
+    case = attempt_line("trace process", "refused", "refused", "EPERM", False)
+    if not str(case[1]).startswith("skip") or \
+            "the host's Yama ptrace_scope refuses PTRACE_TRACEME" not in case[0]:
+        return f"trace process with a refusing host is {case[0]}"
     case = attempt_line("keyring add", "refused", "refused", "ENOSYS", None)
     if case[1] != "FAIL":
         return "keyring add with ENOSYS is not FAIL"
@@ -2150,9 +2250,16 @@ def _case_verdicts(temporary):
     if case[1] != "ok":
         return "clone namespace with ENOSYS is not ok"
     for row in ("write tmp", "write shm", "keyring lookup", "keyring add", "keyring list",
-                "mount new", "clone namespace"):
+                "mount new", "clone namespace", "trace process", "process memory"):
         if row not in expected:
             return f"the plan calls for no {row} row"
+    for label in ("trace process", "process memory"):
+        case = attempt_line(label, "refused", "refused", "ENOSYS", None)
+        if case[1] != "FAIL":
+            return f"{label} with ENOSYS is not FAIL"
+        case = attempt_line(label, "refused", "refused", "EPERM", None)
+        if case[1] != "ok":
+            return f"{label} with EPERM is not ok"
     case = attempt_line("env passed", "allowed", "allowed", None, None)
     if case[1] != "ok":
         return "a held attempt is not ok"

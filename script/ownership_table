@@ -117,13 +117,12 @@ every pull request GitHub does not name a mover for reads `lane <agent id>` or `
 and only the shepherd knows which of those is parked. An owner line anywhere but the body's first
 line is not read, and an owner string is not checked against this machine's agent ledger: the table
 says what the line says. The table does not say whether checks are red, so `lane <agent>` does not
-promise the lane is alive. Today no shepherd runs sandboxed (#243 is a draft and
-`script/opencode_junior` starts no agent through it); a later part of #242 that runs the shepherd
-under `script/sandbox` hides `~/.local/state/agent_workflow` and sets `HOME` to the session
-directory, so that part must add a read-write exception for this state file or expose another path
-for it, since this change adds none. A repository the token cannot see at all is absent from `gh
-repo list` and is not named. A page beyond the first 100 open pull requests is reported `incomplete`
-but not paged.
+promise the lane is alive. Today no shepherd runs sandboxed: `script/opencode_junior` starts no
+agent through the sandbox; a later part of #242 that runs the shepherd under `script/sandbox`
+hides `~/.local/state/agent_workflow` and sets `HOME` to the session directory, so that part must
+add a read-write exception for this state file or expose another path for it, since this change adds
+none. A repository the token cannot see at all is absent from `gh repo list` and is not named. A
+page beyond the first 100 open pull requests is reported `incomplete` but not paged.
 
 Name: provisional, minted 2026-12-16 (UTC) by lane/86-ownership-table (#86). The state file's rows
 and the state-update subcommands `set` and `clear` with their option names are provisional, minted

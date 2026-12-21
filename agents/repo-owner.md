@@ -388,18 +388,27 @@ does not list yet comes after every issue it lists, oldest first. A launchable h
 escaped defect (an issue labelled `escaped-defect` whose `Severity:` line is `high`) launches
 before every other launchable issue in its repository, whether or not `Next` lists it yet; when
 several do, they keep the order they have among themselves, and medium and low keep the order they
-have without this rule. Write the brief from the issue as "Delegation" says, and launch the lane in
-the foreground, so that it ends before the run does; the top-up's launch replaces the detached
-start that "Delegation" gives.
+have without this rule. Write the brief from the issue as "Delegation" says, and launch the lane as
+below; the top-up's launch replaces the start that "Delegation" gives. A lane the top-up launches
+runs while your run does, counts against the host's slots and ends before your run ends, so you
+launch nothing that outlives you (#166).
 
-- A seat that `script/opencode_junior` started launches a standard lane with opencode's `subagent`
-  action, since the launcher refuses `start` inside a session it started, except for a seat lane.
-  No launcher note supplies attribution to a lane launched this way, so the brief names the
-  lane's whole trailer, `Co-Authored-By: DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>`, and its
-  `NIFE_CLAIM_MODEL` value, `DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>`, as
-  `agents/shepherd.md` says. A security lane is a seat lane: `script/opencode_junior start
-  <worktree> <brief> --agent senior-engineer --model openrouter/anthropic/claude-opus-5.5
-  --parent <seat agent> --detach --issue <owner>/<repo>#<N>`, whose launcher gives the trailer.
+- A seat that `script/opencode_junior` started launches each standard lane as a seat lane:
+  `script/opencode_junior start <dir> <brief> --agent senior-engineer --parent <uuid> --detach
+  --issue <owner>/<repo>#<N>`, where `<dir>` is the directory your run started in and `<uuid>` is
+  the agent part of your own owner string. It returns once the lane runs and prints `session <id>`;
+  keep the session, count the lanes in flight again, adding each seat lane you started whose issue
+  has no open pull request yet, skip the issues those lanes carry, and launch the next, so the lanes
+  run at once. A security lane is the same start with `--model openrouter/anthropic/claude-opus-5.5`. The launcher writes the lane's Agent line, owner string and trailer, so the brief
+  names none of them. When it prints `opencode_junior: not admitted (<reason>); a seat lane is never
+  queued` and exits 1, no lane ran and nothing was queued: launch nothing more, and name the issue
+  with that line in the ledger's Not doing and in the report. While a seat lane runs,
+  `script/opencode_junior status` lists it as a `row` whose `owner=` is your owner string and whose
+  `lane=` is the issue. After the last launch, run `script/opencode_junior wait <session> --timeout
+  3000`, with a tool timeout of 3600000 milliseconds, for each lane in turn, and again on exit 2
+  (`lane <session> running <owner>/<repo>#<N>`), until it prints `lane <session> succeeded` or
+  `failed`. The launcher stops a seat lane still running when your run ends, so end the run only
+  after every lane's wait has printed that line.
 - An owner session whose harness runs background commands launches a standard lane with `script/opencode_junior start
   <worktree> <brief> --agent senior-engineer --parent <uuid>`, without `--detach`, as a
   background command it waits on, so the lane runs on the model `script/senior_model` gives it

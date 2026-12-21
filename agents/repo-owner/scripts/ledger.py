@@ -25,12 +25,14 @@ configured ledger label are not counted or listed, and neither are issues carryi
 configured ignore list (`labels.ignore`); the configured `[lease] label` and `[outbox]` pending
 and sent labels are added to that list. Health's `untriaged` count uses `triage.py`'s `untriaged`
 definition, so it excludes ready, claimed, closed-label, ledger-label and ignored issues exactly as
-`triage.py` does.
+`triage.py` does. An issue carrying a label in `labels.closed` is not listed in Next and is not
+counted in Health's `ready` count, as `triage.ready` excludes it. Open issues are read through
+`triage.py`'s paginated `issues()`, so every open issue is read.
 
 Exit 0 on success, 1 when GitHub fails, 2 on bad usage.
 
-BUGS. `read` lists the newest 200 open issues and the newest 200 open pull requests; past 200, the
-oldest are missing from every section and Health undercounts them.
+BUGS. `read` lists the newest 200 open pull requests; past 200, the oldest pull requests are
+missing from every section, and Health undercounts them.
 """
 
 import argparse
@@ -72,9 +74,7 @@ def names(item):
 
 
 def read(repo, labels):
-    issues = json.loads(gh('issue', 'list', '-R', repo, '--state', 'open',
-                           '--json', 'number,title,labels,assignees,body',
-                           '--limit', '200') or '[]')
+    issues = triage.issues(repo)
     issues = [issue for issue in issues if labels['ledger'] not in names(issue)]
     ignored = set(labels.get('ignore', ()))
     issues = [issue for issue in issues if not (names(issue) & ignored)]
@@ -101,6 +101,7 @@ def short_ref(ref, repo):
 def sections(repo, issues, pulls, labels, wip_limit, edges=()):
     ready_labels = set(labels['ready'])
     hold_labels = set(labels['holds'])
+    closed_labels = set(labels['closed'])
     request_label = labels['request']
     rendered = {f'{repo}#{issue["number"]}' for issue in issues}
     rendered |= {f'{repo}#{pull["number"]}' for pull in pulls}
@@ -112,7 +113,7 @@ def sections(repo, issues, pulls, labels, wip_limit, edges=()):
     requests = []
     for issue in issues:
         found = names(issue)
-        is_ready = bool(found & ready_labels)
+        is_ready = bool(found & ready_labels) and not bool(found & closed_labels)
         holds = sorted(found & hold_labels)
         ref = f"{repo}#{issue['number']}"
         blockers = sorted({blocker for blocker, blocked in active if blocked == ref})
@@ -203,10 +204,9 @@ def find_by_title(repo, labels):
     case, spaces and punctuation: the hand-opened ledgers measured on 2026-12-18 (UTC) write the
     shipped title as `Repo ledger` or as `repo-ledger`.
     """
-    out = gh('issue', 'list', '-R', repo, '--state', 'open', '--limit', '200',
-             '--json', 'number,title')
+    issues = triage.issues(repo)
     title = title_key(labels['ledger_title'])
-    found = [issue for issue in json.loads(out or '[]') if title_key(issue.get('title')) == title]
+    found = [issue for issue in issues if title_key(issue.get('title')) == title]
     if not found:
         return None
     if len(found) > 1:
@@ -338,6 +338,9 @@ def selftest():
          'labels': [{'name': 'outbound-sent'}], 'assignees': [], 'body': ''},
         {'number': 16, 'title': 'closed-label', 'labels': [{'name': 'wontfix'}],
          'assignees': [], 'body': ''},
+        {'number': 17, 'title': 'closed-ready',
+         'labels': [{'name': 'triaged'}, {'name': 'duplicate'}],
+         'assignees': [], 'body': ''},
     ]
     pulls = [
         {'number': 7, 'title': 'lane', 'isDraft': False, 'labels': [],
@@ -351,27 +354,60 @@ def selftest():
         at = args.index('--limit') if '--limit' in args else None
         return args[at + 1] if at is not None and at + 1 < len(args) else None
 
-    def fake_list_gh(issue_items, pull_items, calls):
-        """A fake `gh` for the two list calls: it records each call's args and returns at most
-        the call's `--limit` items, 30 when the call passes none."""
+    def issue_pages(nodes, page_size=None):
+        if page_size is None:
+            chunks = [nodes]
+        else:
+            chunks = [nodes[start:start + page_size]
+                      for start in range(0, len(nodes), page_size)]
+            if not chunks:
+                chunks = [[]]
+        return [
+            {'data': {'repository': {'issues': {
+                'pageInfo': {'hasNextPage': index < len(chunks) - 1,
+                             'endCursor': 'cursor'},
+                'nodes': chunk}}}}
+            for index, chunk in enumerate(chunks)]
+
+    def fake_triage_gh(nodes, page_size=None, calls=None):
+        def fake(*args, input_text=None):
+            if calls is not None:
+                calls.append(args)
+            if args[:2] == ('api', 'graphql'):
+                return json.dumps(issue_pages(nodes, page_size))
+            raise AssertionError(args)
+        return fake
+
+    def as_node(issue):
+        return {
+            'number': issue['number'],
+            'title': issue.get('title'),
+            'body': issue.get('body'),
+            'labels': {'nodes': issue.get('labels', [])},
+            'assignees': {'nodes': issue.get('assignees', [])},
+        }
+
+    def fake_ledger_gh(pull_items, calls):
         def fake(*args, **kwargs):
             calls.append(args)
-            limit = int(limit_of(args) or 30)
-            if args[:2] == ('issue', 'list'):
-                return json.dumps(issue_items[:limit])
             if args[:2] == ('pr', 'list'):
+                limit = int(limit_of(args) or 30)
                 return json.dumps(pull_items[:limit])
             raise AssertionError(args)
         return fake
 
     saved_gh = gh
+    saved_triage_gh = triage.gh
     edges = [('o/r#2', 'o/r#5'), ('o/r#2', 'o/r#12')]
     read_calls = []
-    globals()['gh'] = fake_list_gh(issues, pulls, read_calls)
+    issue_calls = []
+    triage.gh = fake_triage_gh([as_node(issue) for issue in issues], calls=issue_calls)
+    globals()['gh'] = fake_ledger_gh(pulls, read_calls)
     try:
         read_issues, read_pulls = read('o/r', labels)
     finally:
         globals()['gh'] = saved_gh
+        triage.gh = saved_triage_gh
     text = sections('o/r', read_issues, read_pulls, labels, wip_limit, edges)
     existing = '\n'.join([
         '# Repo ledger: o/r',
@@ -431,13 +467,24 @@ def selftest():
          '#14' in text or 'outbox-pending-issue' in text, False),
         ('outbox sent issue is absent',
          '#15' in text or 'outbox-sent-issue' in text, False),
-        ('open issue count excludes ledger and ignored', '- open issues: 10' in text, True),
+        ('open issue count excludes ledger and ignored', '- open issues: 11' in text, True),
         ('assigned issue is in Now', '- #10 claimed: calef' in text, True),
         ('assigned issue is counted once', text.count('#10'), 1),
         ('assigned issue is not untriaged', '- untriaged: 2' in text, True),
         ('closed label unassigned issue is not untriaged', '- untriaged: 2' in text, True),
-        ('read requests limit 200',
-         ({args[:2] for args in read_calls} == {('issue', 'list'), ('pr', 'list')}
+        ('closed ready label issue is read and absent from Next and ready count',
+         (17 in [i['number'] for i in read_issues],
+          '- #17 closed-ready' not in text,
+          '- ready: 1' in text,
+          [i['number'] for i in triage.ready(read_issues, labels)].count(17)),
+         (True, True, True, 0)),
+        ('read queries open issues through the oldest-first GraphQL read',
+         (bool(issue_calls)
+          and issue_calls[0][:4] == ('api', 'graphql', '--paginate', '--slurp')
+          and 'owner=o' in issue_calls[0] and 'name=r' in issue_calls[0]
+          and 'query=' + triage.ISSUES_QUERY in issue_calls[0]), True),
+        ('read keeps the pull request limit 200',
+         ({args[:2] for args in read_calls} == {('pr', 'list')}
           and all(limit_of(args) == '200' for args in read_calls)), True),
         ('assigned held issue stays blocked', '- #11 heldassigned: needs-bench' in text,
          True),
@@ -447,7 +494,7 @@ def selftest():
         ('health keeps owner order',
          0 <= merged.find('- settings drift: clean') < merged.find('- weekly: all green'),
          True),
-        ('health replaces open issues', '- open issues: 10' in merged
+        ('health replaces open issues', '- open issues: 11' in merged
          and merged.count('- open issues:') == 1, True),
         ('health does not duplicate settings drift',
          merged.count('- settings drift:') == 1, True),
@@ -465,20 +512,21 @@ def selftest():
          config.wip_limit_for(settings, 'nifeos/agent_workflow'), 8),
     ]
 
-    # 31 untriaged issues: without the fetch limit GitHub's default page of 30 drops the oldest.
-    fresh = [{'number': number, 'title': f'fresh-{number}', 'labels': [], 'assignees': [],
-              'body': ''} for number in range(101, 132)]
+    # 201 untriaged issues over three pages: the oldest must still be read.
+    fresh = [{'number': number, 'title': f'fresh-{number}'} for number in range(101, 302)]
     fresh_calls = []
-    globals()['gh'] = fake_list_gh(fresh, pulls, fresh_calls)
+    triage.gh = fake_triage_gh(fresh, page_size=100)
+    globals()['gh'] = fake_ledger_gh(pulls, fresh_calls)
     try:
         fresh_issues, fresh_pulls = read('o/r', labels)
     finally:
         globals()['gh'] = saved_gh
+        triage.gh = saved_triage_gh
     fresh_text = sections('o/r', fresh_issues, fresh_pulls, labels, wip_limit)
     cases.append(
-        ('read does not truncate past 30 issues',
-         (len(fresh_issues), '- open issues: 31' in fresh_text, '- untriaged: 31' in fresh_text),
-         (31, True, True)))
+        ('read reads every open issue past 200',
+         (len(fresh_issues), '- open issues: 201' in fresh_text, '- untriaged: 201' in fresh_text),
+         (201, True, True)))
 
     def error_of(thunk):
         try:
@@ -532,11 +580,13 @@ def selftest():
         ]
 
         custom_calls = []
-        globals()['gh'] = fake_list_gh(custom_issues, pulls, custom_calls)
+        triage.gh = fake_triage_gh([as_node(issue) for issue in custom_issues])
+        globals()['gh'] = fake_ledger_gh(pulls, custom_calls)
         try:
             custom_read, custom_pulls = read('o/r', custom_labels)
         finally:
             globals()['gh'] = saved_gh
+            triage.gh = saved_triage_gh
         custom_text = sections('o/r', custom_read, custom_pulls, custom_labels, alt_limit)
         cases += [
             ('custom lease label added to ignore',
@@ -559,7 +609,10 @@ def selftest():
             f.write('[ledger]\nwip_limit = 4\n[ledger.wip_limit_by_repository]\n"o/r" = 8\n')
         saved_env = os.environ.get(config.ENV)
         saved_gh = globals()['gh']
-        globals()['gh'] = fake_list_gh(issues, pulls, [])
+        saved_deps_gh = deps.gh
+        triage.gh = fake_triage_gh([as_node(issue) for issue in issues])
+        globals()['gh'] = fake_ledger_gh(pulls, [])
+        deps.gh = lambda *args: '[]'
         os.environ[config.ENV] = per_repo_path
         out = io.StringIO()
         try:
@@ -570,6 +623,8 @@ def selftest():
                 other_code = main(['render', 'o/other'])
         finally:
             globals()['gh'] = saved_gh
+            triage.gh = saved_triage_gh
+            deps.gh = saved_deps_gh
             if saved_env is None:
                 del os.environ[config.ENV]
             else:
@@ -613,19 +668,19 @@ def selftest():
 
     def fake_adopt_gh(*args, input_text=None):
         adopt_calls.append(args)
-        if args[:2] == ('issue', 'list'):
-            return json.dumps([{'number': 21, 'title': labels['ledger_title']},
-                               {'number': 22, 'title': 'unrelated'}])
         if args[:1] == ('label',) or args[:2] == ('issue', 'edit'):
             return ''
         raise AssertionError(args)
 
+    triage.gh = fake_triage_gh([{'number': 21, 'title': labels['ledger_title']},
+                                {'number': 22, 'title': 'unrelated'}])
     globals()['gh'] = fake_adopt_gh
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             adopted = find_by_title('o/r', labels)
     finally:
         globals()['gh'] = saved_gh
+        triage.gh = saved_triage_gh
     labeled = [args for args in adopt_calls
                if args[:2] == ('issue', 'edit') and '--add-label' in args]
     cases += [
@@ -639,18 +694,18 @@ def selftest():
 
     def fake_hyphen_gh(*args, input_text=None):
         hyphen_calls.append(args)
-        if args[:2] == ('issue', 'list'):
-            return json.dumps([{'number': 31, 'title': 'repo-ledger'}])
         if args[:1] == ('label',) or args[:2] == ('issue', 'edit'):
             return ''
         raise AssertionError(args)
 
+    triage.gh = fake_triage_gh([{'number': 31, 'title': 'repo-ledger'}])
     globals()['gh'] = fake_hyphen_gh
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             hyphenated = find_by_title('o/r', labels)
     finally:
         globals()['gh'] = saved_gh
+        triage.gh = saved_triage_gh
     cases += [
         ('a hyphenated hand-written title is adopted', hyphenated['number'], 31),
         ('the hyphenated adoption adds the label',
@@ -659,21 +714,50 @@ def selftest():
     ]
 
     def fake_dup_gh(*args, input_text=None):
-        if args[:2] == ('issue', 'list'):
-            return json.dumps([{'number': 21, 'title': labels['ledger_title']},
-                               {'number': 23, 'title': labels['ledger_title']}])
         raise AssertionError(args)
 
+    triage.gh = fake_triage_gh([{'number': 21, 'title': labels['ledger_title']},
+                                {'number': 23, 'title': labels['ledger_title']}])
     globals()['gh'] = fake_dup_gh
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             dup = error_of(lambda: find_by_title('o/r', labels))
     finally:
         globals()['gh'] = saved_gh
+        triage.gh = saved_triage_gh
     cases += [
         ('two title matches are refused', dup is not None, True),
         ('the refusal names both numbers',
          bool(dup) and '#21' in dup and '#23' in dup, True),
+    ]
+
+    # A ledger title on a later page is still found and adopted.
+    adopt_late_calls = []
+    late_nodes = ([{'number': number, 'title': f'unrelated-{number}'}
+                   for number in range(101, 301)]
+                  + [{'number': 301, 'title': labels['ledger_title']}])
+
+    def fake_adopt_late_gh(*args, input_text=None):
+        adopt_late_calls.append(args)
+        if args[:1] == ('label',) or args[:2] == ('issue', 'edit'):
+            return ''
+        raise AssertionError(args)
+
+    triage.gh = fake_triage_gh(late_nodes, page_size=100)
+    globals()['gh'] = fake_adopt_late_gh
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            adopted_late = find_by_title('o/r', labels)
+    finally:
+        globals()['gh'] = saved_gh
+        triage.gh = saved_triage_gh
+    cases += [
+        ('ledger title on a later page is adopted',
+         adopted_late['number'] if adopted_late else None, 301),
+        ('later-page adoption edits the matched number and adds the label',
+         any(args[:2] == ('issue', 'edit') and args[2] == '301'
+             and '--add-label' in args and labels['ledger'] in args
+             for args in adopt_late_calls), True),
     ]
 
     bad = 0
