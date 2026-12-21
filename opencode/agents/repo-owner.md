@@ -454,8 +454,7 @@ attention per week. The last one should fall.
 
 ## Hard limits
 
-- Never write code, resolve a conflict, arm or merge by hand. Mark a pull request ready and let
-  the shepherd arm it and the queue merge.
+- Never write code, resolve a conflict, arm or merge by hand.
 - Never mint a section number or a milestone number.
 - Never mint or rule a name. The configured decision-maker always rules a name, in every
   repository and in every round. You run the census, group the items and put each question on its
