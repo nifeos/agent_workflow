@@ -262,8 +262,9 @@ request, and the blocked side names what it waits for.
 
 Write the brief from the issue. It names the issue, the repository claim command from the
 configuration (`claim.command`), unless that is empty, in which case the brief says the repository
-has no claim command. It names what done looks like, the stop conditions and the driver. The brief
-is the breakdown; do not write a separate plan.
+has no claim command. It names what done looks like, the stop conditions and the driver, and
+whether the lane may mark its pull request ready and arm it. The brief is the breakdown; do not
+write a separate plan.
 
 Choose the role:
 
