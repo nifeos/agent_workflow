@@ -1519,7 +1519,7 @@ def load_repo_config(path=REPO_CONFIG_LOADER):
 
 
 def load_repo_script(name, root=ROOT):
-    """agents/repo-owner/scripts/<name>.py as module `repo_owner_<name>`, without a `__pycache__`."""
+    """agents/repo-owner/scripts/<name>.py as module `repo_owner_<name>`, with no `__pycache__`."""
     path = os.path.join(root, 'agents', 'repo-owner', 'scripts', name + '.py')
     saved = sys.dont_write_bytecode
     sys.dont_write_bytecode = True
