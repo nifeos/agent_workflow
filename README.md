@@ -497,6 +497,25 @@ A detached junior's state file and lock live on its own host, so the waiter must
 its caller only where the launcher's shell call is not in its own process namespace;
 `script/opencode_junior`'s BUGS says what happens otherwise.
 
+## The orchestrator
+
+The orchestrator is the primary opencode agent `.opencode/agents/orchestrator.md`. It seats
+repository owners and starts sweeps as `skills/queue/SKILL.md` says. Start it from a checkout of
+this repository that nothing else works in, since each check for a due sweep moves that checkout to
+current main:
+
+```
+opencode mini --standalone --agent orchestrator
+```
+
+Do not set `OPENCODE_CONFIG_DIR` for it: that loads the rule hook plugin, which records the session
+as a launched one, and the launcher then refuses every start the orchestrator makes. opencode takes
+`--agent` on `mini` and `run`, not on the bare command. `--standalone` gives the session a private
+server, so it does not depend on the environment a background service started with. The
+definition is written by hand,
+outside `ROLES` and `ROUTES`, so `script/opencode_junior check` does not read it. It names DeepSeek
+V4.1 Flash 1214, the model of the other roles that decide.
+
 ## Lane measures
 
 The senior engineer records each lane before its report (`agents/senior-engineer.md`, "Report"): the
