@@ -118,9 +118,11 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    send-back posts `Plan send-back <n>: <review URL>` on the pull request, where `n` is the
    lane's count of send-backs across its whole life, starting at 1; on `n = 2` it also posts
    `STOP sonnet-fallback`, releases the owner line (`none`, with the time) and stops. A Sonnet
-   senior that took over posts the lane's next number on its own send-backs; on a third
-   send-back (`n = 3`) it posts no `STOP sonnet-fallback`, releases the owner line and stops,
-   reporting the plan to the maintainer.
+   senior that took over posts the lane's next number on its own send-backs. On `n = 3` or
+   more the senior posts no `STOP sonnet-fallback` and hands off to no junior: it puts the plan on
+   the pull request as an ask (`skills/writing/SKILL.md`, "Asking for a ruling") that names each
+   open finding and what the senior would do about it, releases the owner line (`none`, with the
+   time) and ends, reporting that the lane waits on that ask.
 
    The first two lines under `## Specification` record them:
    `Plan review: <the review's URL>; each finding answered.` and, once it is done,
@@ -265,13 +267,13 @@ take the lane, as `skills/queue/SKILL.md` says, before any edit.
   body and the review at the URL, and answer every finding by editing the specification in place.
   A verdict of `hand off after the blocking items` is a send-back: do as step 5 says (post
   `Plan send-back <n>: <review URL>` on the pull request); on `n = 2`, also post
-  `STOP sonnet-fallback`, release the owner line (`none`, with the time) and stop; on `n = 3`
-  the Sonnet senior stops and reports the plan to the maintainer. After `n = 1`, post
+  `STOP sonnet-fallback`, release the owner line (`none`, with the time) and stop; on `n = 3` or
+  more, put the plan on the pull request as an ask, as step 5 says, and end. After `n = 1`, post
   `WAITING plan-review on <owner>/<repo>#<N>` as the last line of a comment, release the owner
   line (`none`, with the time) and end your turn. On `hand off as is`, hand off to a junior as
-  step 6 says. On `needs the architect`, the review is the independent review of the ask: post the
-  `Ask:` comment on the pull request (`skills/writing/SKILL.md`, "Asking for a ruling"), add
-  `needs-architect`, release the owner line (`none`, with the time) and end reporting the wait.
+  step 6 says. On `needs the architect`, put the review's question on the pull request as an
+  ask (`skills/writing/SKILL.md`, "Asking for a ruling"), release the owner line (`none`, with the
+  time) and end reporting the wait: the review came before the ask, so it is not a review of it.
 - **`final-review <review URL> <owner>/<repo>#<N>`.** Read the specification and the review at
   the URL; answer every finding by sending each code fix back to the same junior as step 5 of
   "Return" says, or by editing the specification. When it is clean as step 8 defines, finish as
@@ -345,10 +347,9 @@ A judgment call stops the lane: a design fork, an architect-level question (a wi
 the standing rules do not settle, the system call surface, a new dependency), another owner on the
 line, a failure nobody can explain, or scope the brief did not foresee. Report the background, what
 you found, the options and the one you recommend, with the reason. When the stop is a question that
-needs a ruling, report it on the pull request in the `Ask:` form (`skills/writing/SKILL.md`,
-"Asking for a ruling") and end with `WAITING plan-review on <owner>/<repo>#<N>`; the plan review is
-the independent review of the ask, and `needs-architect` is added only on its `needs the architect`
-verdict, as "Return" says. Never raise it in chat. Finishing one item of several is not a stop.
+needs a ruling, put it on the pull request as an ask (`skills/writing/SKILL.md`, "Asking for a
+ruling"), release the owner line (`none`, with the time) and end reporting the wait. Never raise it
+in chat. Finishing one item of several is not a stop.
 
 ## Report
 

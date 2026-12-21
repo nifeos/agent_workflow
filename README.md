@@ -891,6 +891,16 @@ Limits:
   deleted. Keep `operations-per-run` above what one run spends, and if that line appears, raise it
   and delete the `_state` cache entry (`gh cache delete _state`).
 
+## The needs-architect gate
+
+`needs-architect` is only for a decision that fails the two-way test (`skills/writing/SKILL.md`,
+"Asking for a ruling"). When the label is added in this repository,
+`.github/workflows/needs-architect-gate.yml` runs `agents/repo-owner/scripts/ruling.py gate` on the
+item. It keeps the label when the newest `Ask:` by someone who can write to the repository carries
+a valid `Fails the two-way test:` line, and otherwise replaces it with `blocked` and says so in a
+comment. `ruling.py asks <owner>/<repo>` lists the asks that wait on the repository's owner, and the
+labelled items whose reason the owner audits.
+
 ## Dependency reviews
 
 A Dependabot pull request that is not armed, labelled `dependency-review` or not, waits for a

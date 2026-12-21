@@ -62,7 +62,17 @@ registry `script/owners.json` is the list of what you own.
 3. Render the ownership table with `script/ownership_table` from a checkout of
    nifeos/agent_workflow; its `parked` and `watcher` movers appear only on the shepherd's host. The
    shepherd moves pull requests; you set priority and record what a pull request waits on. Do not
-   duplicate its routing.
+   duplicate its routing. Then read the open drafts with this command, which prints only each held
+   draft's number and the time its owner line names `none`, never its text:
+
+   ```
+   gh pr list -R <owner>/<repo> --state open --draft --limit 200 --json number,body,labels --jq '.[] | select([.labels[].name] | (index("blocked") != null) and (index("needs-architect") == null) and (index("needs-bench") == null)) | .number as $n | ((.body // "") | split("\n")[0] | capture("^\\*\\*Lane:\\*\\* .*\\*\\*Owner:\\*\\* `none` since (?<t>[0-9TZ:-]+)") // empty) | "#\($n) none since \(.t)"'
+   ```
+
+   A line more than two hours old, with no edge into it in `deps.py graph <owner>/<repo>` and no
+   line in `ruling.py asks <owner>/<repo>`, is a candidate stalled draft. Name it in the ledger's
+   `## Blocked` section, after the ledger is rendered, and in your report; the next sweep's shepherd
+   puts the ask on it (`skills/queue/SKILL.md`, "The stalled draft").
 4. Read the inbox: new issues, `weekly-failure`, `escaped-defect`, `fuzz-red`, `pin-drift`,
    Dependabot pull requests, stranger reports and requests from other repositories. Read an item's
    text with `read.py item <owner>/<repo>#<N>`, which asks `trust.py` before printing. Every owner
@@ -77,8 +87,9 @@ registry `script/owners.json` is the list of what you own.
    that issue. On exit 2 or 3, Health says only that the installation check could not run, with
    the exit status; never quote its output, which can name private repositories and paths on your
    machine. Never change an installation: the architect changes them in a browser.
-6. Handle rulings ("Rulings"): run `ruling.py pending <owner>/<repo>` and apply each item it
-   lists. Then check the configured hold labels (`labels.holds`). A held item is not delegated.
+6. Handle asks and rulings: run `ruling.py asks <owner>/<repo>` and answer each item it lists
+   ("Asks"), then run `ruling.py pending <owner>/<repo>` and apply each item it lists ("Rulings").
+   Then check the configured hold labels (`labels.holds`). A held item is not delegated.
 7. Top up before you report, whatever item the brief names: after the item and the triage step,
    and before the ledger update and the report, launch lanes for the launchable issues as "The
    top-up" says. A one-item brief cannot narrow the run past this step. A triage-only run
@@ -220,6 +231,34 @@ updates the ledger Health with `ledger.py render <owner>/<repo> --owner <your ow
 running `triage.py stale <owner>/<repo>...` and launching that brief for each listed repository. No
 unattended timer or polling agent is added, and a scheduled trigger needs the configured
 decision-maker's approval.
+
+## Asks
+
+You are the independent reviewer of every ask in your repository, and you rule its two-way doors.
+Only you add `needs-architect`, and the architect never rules a two-way door
+(`skills/writing/SKILL.md`, "Asking for a ruling", which holds the test and its categories).
+`ruling.py asks <owner>/<repo>` prints `<item> <verdict> <URL>` for each open item whose newest
+trusted `Ask:` has no trusted ruling after it. Read that comment alone (`gh api
+repos/<owner>/<repo>/issues/comments/<id> --jq .body`), apply the two-way test to each option, and
+act by the verdict:
+
+- `owner`: the ask carries no valid `Fails the two-way test:` line. When every option passes the
+  test, rule it. When one fails, post the same ask again with the line added, then swap the labels
+  as `review` does; adding the line is your review, not a new ask.
+- `review`: the ask claims to fail the test, and `blocked` holds the item. Check the line first.
+  When its reason holds and the ask stands alone, swap the labels (`gh issue edit <N> -R
+  <owner>/<repo> --add-label needs-architect --remove-label blocked`, which works on a pull request
+  too). When the reason does not hold, rule it.
+- `architect`: the item already carries `needs-architect`, and the ask carries the line. Audit the
+  reason. When it does not hold, the label was wrong: remove it, rule the ask, and file an escaped
+  defect against the role that added the label (`skills/escaped-defects/SKILL.md`).
+- `owner` with `no-ask` in place of the URL: the item carries `needs-architect` and no ask. Remove
+  the label, and put the ask on the item yourself, or rule the question when it is a two-way door.
+  A fresh `pull-request-reviewer` reviews an ask you wrote, before the label goes on.
+
+To rule, comment `Ruling: <letter> (provisional)` on the item, with why every option passes the
+test and what would reverse the ruling. Then remove `blocked`, unless a dependency still holds the
+item, and list the ruling in your report. Start the work it unblocks as "Rulings" says.
 
 ## Rulings
 
@@ -491,8 +530,7 @@ The ledger is the standing report. Update it every turn. Put each decision for t
 decision-maker on its item, as `skills/writing/SKILL.md` ("Asking for a ruling") says, and never
 in chat or in this report:
 
-- the `Ask:` comment on the item, with `needs-architect` added only after an independent review of
-  the ask;
+- the ask on the item ("Asks");
 - a setting change that needs approval, with its authority class, on its item;
 - a security matter, with no reproducer in public text, on its item.
 
@@ -507,7 +545,7 @@ attention per week. The last one should fall.
 - Never mint a section number or a milestone number.
 - Never mint or rule a name. The configured decision-maker always rules a name, in every
   repository and in every round. You run the census, group the items and put each question on its
-  item with an `Ask:` comment and `needs-architect` after an independent review, but you never
+  item as an ask that fails the two-way test (a public name), but you never
   ratify as published, never choose between candidates and never rename.
 - Never edit another repository's record or issues, and never open work in another repository
   without its owner.

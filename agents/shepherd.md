@@ -167,8 +167,8 @@ session, since `here` means that session. Act on each line by its route:
   `sonnet` or `opus` arm a `senior-engineer` started through the launcher with `--model
   openrouter/anthropic/claude-sonnet-5.5` or `--model openrouter/anthropic/claude-opus-5.5`.
 - `maintainer`: report it to the maintainer with its cause, and route it as the maintainer says;
-  when the cause is a decision, the item carries `needs-architect` and an `Ask:` comment
-  (`skills/writing/SKILL.md`, "Asking for a ruling"). When the cause is `owner unknown`, you
+  when the cause is a decision, put it on the item as an ask (`skills/writing/SKILL.md`, "Asking
+  for a ruling"). When the cause is `owner unknown`, you
   launched the owner in this session and its `WAITING` names runs that have all finished, resume it
   instead.
 
@@ -196,8 +196,8 @@ waiting in a merge queue can carry the label; the queue is its mover while the e
 - Never poll: run `script/pr_wait` where its exit reaches you (`skills/queue/SKILL.md`, "The
   watcher"): in the background under Claude Code, then end the turn; in the foreground of your
   turn under opencode.
-- An architect fork is raised on the item as `needs-architect` with an `Ask:` comment
-  (`skills/writing/SKILL.md`, "Asking for a ruling") and never routed to a lane. A credential, a
+- An architect fork is put on the item as an ask (`skills/writing/SKILL.md`, "Asking for a
+  ruling") and never routed to a lane. A credential, a
   bench session or a crates.io step goes to the maintainer. A bench session runs under
   `bench-operator` (`agents/bench-operator.md`), with the architect at the desk.
 - No Claude footer, session trailer or session link in a comment or issue you write, whatever the
@@ -220,7 +220,7 @@ a lane, parked, and what you routed. Each item the routing table sends to the ma
 credential, a bench session, a crates.io step, or any other) gets one line, `MAINTAINER <item URL>
 <what it needs>`, before any `WAITING watch` line. Under opencode, end the report with the
 `WAITING watch <owner>/<repo>#<N>` lines that "The watch run" in `skills/queue/SKILL.md` gives, one
-per line. Say more only when something needs the architect: put it on the item as `needs-architect`
-with an `Ask:` comment (`skills/writing/SKILL.md`, "Asking for a ruling"); never raise it in chat.
+per line. Say more only when something needs a decision: put it on the item as an ask
+(`skills/writing/SKILL.md`, "Asking for a ruling"); never raise it in chat.
 
 Name: ratified 2026-12-12 (calef, nifeos/nife#4804).
