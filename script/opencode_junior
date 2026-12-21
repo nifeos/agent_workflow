@@ -4557,7 +4557,7 @@ def selftest_orchestrator(expect):
 
             seat_s = 'ses_' + '3' * 26
             watch_s = 'ses_' + '4' * 26
-            ledger_s = 'ses_' + '5' * 26
+            ledger_s = 'ses_' + '2' * 26
             write_state(session_path(seat_s, '.json'),
                         {'session': seat_s, 'agent': 'repo-owner', 'repository': 'o/r',
                          'status': 'running'})
