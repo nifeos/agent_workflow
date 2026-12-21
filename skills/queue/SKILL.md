@@ -100,9 +100,7 @@ Rules:
   owner it knows has ended; the next agent takes it. Nobody writes another agent's id onto the
   line, except that a bracketed lane's specifying senior writes the owner string that
   `script/opencode_junior mint` printed for the junior it is about to start
-  (`agents/senior-engineer.md`, step 6), and that a shepherd starting a Claude Opus
-  `pull-request-reviewer` on the `review` route writes the reviewer's owner string on the line
-  while it runs (`agents/shepherd.md`, "Stalled lanes"). A pull request parked for the architect
+  (`agents/senior-engineer.md`, step 6). A pull request parked for the architect
   or the bench has its owner set to `none`, with the time, when it is parked.
 - **Juniors** work under the owner their brief names: the senior's, or in a bracketed lane their
   own string. They read the line, confirm it, and never rewrite it or set `lane.owner`. Where the

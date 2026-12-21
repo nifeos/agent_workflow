@@ -242,7 +242,7 @@ When the seat's run ends, however it ends, its launcher stops every seat lane st
 `start <dir> <brief> --agent pull-request-reviewer --parent <uuid> [--model M]` is the other start
 allowed inside a launcher session (nifeos/agent_workflow#294): a lane's senior starts its plan or
 final reviewer in the foreground and waits for it. The launcher allows it only when its nearest
-launcher ancestor started a `senior-engineer` or `lane` (`run --standalone --agent <role> --format
+launcher ancestor started a `senior-engineer`, `lane` or `shepherd` (`run --standalone --agent <role> --format
 json --session <S>`), holds that session's orchestrator row, and `--parent` is that senior's own
 agent (`reviewer_parent_of_caller`); otherwise it is refused, as with `--detach` or `--session`.
 Its admission owner is the senior's owner string, so the reviewer is a row in `status` beside the
@@ -612,6 +612,9 @@ SEAT_ROLE = 'repo-owner'
 SEAT_OWNER = 'repo-owner:{repository}'
 LANE_ROLES = ('senior-engineer', 'lane')
 REVIEW_ROLE = 'pull-request-reviewer'
+# The launched roles that may start a reviewer in the foreground: a senior for its own plan and
+# final reviews, and the shepherd for the `review` route (nifeos/agent_workflow#294).
+REVIEW_PARENTS = LANE_ROLES + ('shepherd',)
 LANE_INSTRUCTION = ('A seat lane that the repo-owner seat {seat} launched for {issue} ended. No '
                     'senior returns to it: the seat that waits on it reads the issue\'s pull '
                     'request as agents/repo-owner.md ("The top-up") says.')
@@ -2557,22 +2560,22 @@ def agent_of_session(session):
 
 def reviewer_parent_of_caller(parent, table=None, pid=None, state_path=None):
     """The session of the senior this process runs under, which may start a pull-request-reviewer
-    in the foreground (#294): the nearest launcher ancestor started a `senior-engineer` or `lane`
+    in the foreground (#294): the nearest launcher ancestor started a `senior-engineer`, `lane` or `shepherd`
     (`launched_session`), the launcher holds that session's orchestrator row, and `parent` is that
     senior's agent. The reviewer is a child of the senior and counts in `status` like any run; it
     can start nothing itself, since it is not a senior. Raises Failure otherwise."""
     refusal = Failure(f'--agent {REVIEW_ROLE} inside a lane session is allowed only to the '
-                      f'senior-engineer or lane that the launcher started, which waits for it')
+                      f'senior-engineer, lane or shepherd that the launcher started, which waits for it')
     table = process_arguments() if table is None else table
     found = launched_session(table, pid)
-    if found is None or found[1] not in LANE_ROLES:
+    if found is None or found[1] not in REVIEW_PARENTS:
         raise refusal
     ancestor, _role, session = found
     if launched_row(ancestor, session, state_path) is None:
         raise refusal
     senior = agent_of_session(session)
     if senior is None or parent != senior:
-        raise Failure(f"a reviewer needs --parent {senior or 'unknown'}, the senior's own agent")
+        raise Failure(f"a reviewer needs --parent {senior or 'unknown'}, the caller's own agent")
     return session
 
 
@@ -3806,6 +3809,12 @@ def selftest_nested_reviewers(expect):
                 f"SEAT=$({q(agent_id)} show {who} | awk '$1==\"agent\"{{print $2; exit}}')",
                 f'{seat_call} > {mark("secure.out")} 2> {mark("secure.err")}; '
                 f'echo $? > {mark("secure.code")}', f'touch {q(seat_done)}'])
+            shep_done = os.path.join(tmp, 'shep.done')
+            shep = write_script('shep.sh', [
+                self_line, f'echo "$ME" > {mark("shep.me")}',
+                reviewer_start('byshep', '"$ME"', quick),
+                reviewer_start('shepwrong', other, quick),
+                f'touch {q(shep_done)}'])
             try:
                 r = run('start', tmp, brief, '--agent', 'senior-engineer', '--parent', 'none',
                         '--detach', '--pull-request', 'o/r#3', FAKE_OPENCODE_SAY='done',
@@ -3839,7 +3848,7 @@ def selftest_nested_reviewers(expect):
                 expect('nested reviewer 6 another parent is refused',
                        (first('wrong.code'), first('wrong.err')),
                        ('1', f'opencode_junior: a reviewer needs --parent {me}, '
-                             f"the senior's own agent"))
+                             f"the caller's own agent"))
                 expect('nested reviewer 7 a detached reviewer is refused',
                        (first('detached.code'), first('detached.err')),
                        ('1', f'opencode_junior: a {REVIEW_ROLE} started inside a lane session '
@@ -3868,10 +3877,21 @@ def selftest_nested_reviewers(expect):
                        (first('secure.code'), bool(secure),
                         any(line.split()[:2] == ['model', CLAUDE_OPUS]
                             for line in shown.split('\n'))), ('0', True, True))
+                r = run('start', tmp, brief, '--agent', 'shepherd', '--parent', 'none',
+                        '--detach', '--pull-request', 'o/r#3', FAKE_OPENCODE_SAY='done',
+                        FAKE_OPENCODE_RUN=f'sh {q(shep)}', FAKE_OPENCODE_RUN_DONE=shep_done)
+                shep_session = session_of_text(r.stdout)
+                watched.append(shep_session)
+                if shep_session:
+                    run('wait', shep_session, '--timeout', '30')
+                expect('nested reviewer 10 a launched shepherd starts a reviewer for its own agent',
+                       (first('byshep.code'), first('shepwrong.code'), first('shepwrong.err')),
+                       ('0', '1', f"opencode_junior: a reviewer needs --parent {first('shep.me')}, "
+                                  f"the caller's own agent"))
                 expect('nested reviewer 8 a junior may not start a reviewer',
                        (first('byjunior.code'), first('byjunior.err')),
                        ('1', f'opencode_junior: --agent {REVIEW_ROLE} inside a lane session is '
-                             f'allowed only to the senior-engineer or lane that the launcher '
+                             f'allowed only to the senior-engineer, lane or shepherd that the launcher '
                              f'started, which waits for it'))
             finally:
                 for session in watched:

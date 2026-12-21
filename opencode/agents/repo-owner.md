@@ -407,7 +407,7 @@ start that "Delegation" gives.
   `agents/shepherd.md` says. A security lane is a seat lane: `script/opencode_junior start
   <worktree> <brief> --agent senior-engineer --model openrouter/anthropic/claude-opus-5.5
   --parent <seat agent> --detach --issue <owner>/<repo>#<N>`, whose launcher gives the trailer.
-- An owner session under Claude Code launches a standard lane with `script/opencode_junior start
+- An owner session whose harness runs background commands launches a standard lane with `script/opencode_junior start
   <worktree> <brief> --agent senior-engineer --parent <uuid>`, without `--detach`, as a
   background command it waits on, so the lane runs on the model `script/senior_model` gives it
   and takes its trailer from the launcher. It launches a security lane the same way with `--model

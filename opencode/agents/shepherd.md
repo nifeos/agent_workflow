@@ -145,21 +145,18 @@ session, since `here` means that session. Act on each line by its route:
   `script/agent_id show <its UUID>` prints. When SendMessage cannot reach it (an agent that
   another agent launched), report it to the maintainer, whose session holds it.
 - `review`: the owner is `none` and the newest waiting line is an unanswered `plan-review` or
-  `final-review` wait. Start a `pull-request-reviewer` on Claude Opus 5.5 through the launcher, as
-  a background command from a checkout of nifeos/agent_workflow: `script/opencode_junior start
-  <worktree> <brief-file> --agent pull-request-reviewer --parent <your uuid> --model
-  openrouter/anthropic/claude-opus-5.5 --detach --pull-request <owner>/<repo>#<N>`, where the
-  brief gives `plan` for a `plan-review` wait and the pull request's URL for a `final-review`
-  wait. When the launcher refuses it for the credit reserve (`skills/queue/SKILL.md`, "Routing"),
-  leave the wait standing. In the same turn, write `opencode@<host>/<the reviewer's agent>` on
-  the owner line with the time (`script/agent_id show <session>` names the agent). The launcher
-  refuses a start from a session it started itself, so a shepherd that is one reports the
-  `review` route to the maintainer. Never route a reviewer owner that is running as a review
-  again; the sweep leaves a running owner. When the reviewer's waiter exits, in that turn release the owner line
-  (`none`, with the time) and start the fresh senior as the `new-lane` bullet says for an
-  answered review wait. Handle the same way a `resume` or `maintainer` line whose owner is a
-  reviewer you launched on this route and whose wait shows `answered`. Never continue that
-  reviewer.
+  `final-review` wait. Start a `pull-request-reviewer` on Claude Opus 5.5 through the launcher,
+  from a checkout of nifeos/agent_workflow, in one foreground shell call whose tool timeout is
+  3600000 ms: `script/opencode_junior start <worktree> <brief-file> --agent
+  pull-request-reviewer --parent <your uuid> --model openrouter/anthropic/claude-opus-5.5 --line
+  --timeout 3000`, where the brief gives `plan` for a `plan-review` wait and the pull request's
+  URL for a `final-review` wait. A shepherd that the launcher started may run it in the
+  foreground only (the launcher refuses `--detach` there), and `--parent` must be your own agent.
+  The reviewer is a row in `status` under your owner string while it runs, and the call returns
+  when it ends, so the lane's owner line stays `none` throughout. When the launcher refuses the
+  start for the credit reserve or a slot (`skills/queue/SKILL.md`, "Routing"), leave the wait
+  standing. When the call returns, start the fresh senior as the `new-lane` bullet says for an
+  answered review wait. Never continue that reviewer.
 - `new-lane`: the owner's session has ended and nothing it waits on is running. In one turn,
   release the owner line (`none`, with the time) and start the next agent by the routing
   table, with a brief that names the previous owner and says to take the line first. When the
