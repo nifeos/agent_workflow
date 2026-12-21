@@ -24,7 +24,8 @@ slot and the requester's `per_owner` cap allow and, under `order = "earliest-dea
 no queued request whose owner is under `per_owner` has a deadline at or before the new
 request's. Otherwise it appends the request to the queue and names its position, with the
 reason (`slots full`, `per_owner cap` or `queued behind deadline <time>`); the launcher prints
-that line and exits 0. `drain` starts the request `next_index` names when a slot frees, or
+that line and exits 0. With `queue` false, a refusal records nothing and returns the same reason
+with no position; the launcher uses it for a seat lane, which is never queued. `drain` starts the request `next_index` names when a slot frees, or
 reports the same refusal with the queue unchanged. Under `order = "oldest-waiting-first"` (the
 default) that is the oldest request. Under `"earliest-deadline-first"` a request's deadline is
 the time it was queued plus its rank (a queue entry's `args.rank`, 0 when it names none) times
@@ -399,8 +400,18 @@ def next_index(policy, state):
     return ordered[0]
 
 
+def _refuse(state, path, queue, owner, lane, request, reason):
+    """Record a refused start in the queue when `queue` is true; save the state either way."""
+    if not queue:
+        save_state(path, state)
+        return {'admitted': False, 'position': None, 'reason': reason}
+    state['queue'].append(_requested(owner, lane, request))
+    save_state(path, state)
+    return {'admitted': False, 'position': len(state['queue']), 'reason': reason}
+
+
 def admit(policy, path, request, session, owner, lane, pid, measure=disk_free_gb,
-          run_shell=run_shell, out=sys.stderr):
+          run_shell=run_shell, out=sys.stderr, queue=True):
     """Admit a start, or queue it and name its position.
 
     Admit a start when a slot and the owner cap allow and, under earliest-deadline-first, no queued
@@ -413,30 +424,22 @@ def admit(policy, path, request, session, owner, lane, pid, measure=disk_free_gb
         rows = state['rows']
         slots = policy['slots']
         if len(rows) >= slots:
-            entry = _requested(owner, lane, request)
-            state['queue'].append(entry)
-            save_state(path, state)
-            return {'admitted': False, 'position': len(state['queue']),
-                    'reason': f'slots full {len(rows)}/{slots}'}
+            reason = f'slots full {len(rows)}/{slots}'
+            return _refuse(state, path, queue, owner, lane, request, reason)
         count = _count_owner(rows, owner)
         per_owner = policy['per_owner']
         if count >= per_owner:
-            entry = _requested(owner, lane, request)
-            state['queue'].append(entry)
-            save_state(path, state)
-            return {'admitted': False, 'position': len(state['queue']),
-                    'reason': f'per_owner cap {count}/{per_owner} for {owner}'}
+            reason = f'per_owner cap {count}/{per_owner} for {owner}'
+            return _refuse(state, path, queue, owner, lane, request, reason)
         if policy['order'] == DEADLINE_ORDER:
             entry = _requested(owner, lane, request)
             minutes = policy['minutes_per_rank']
             waiting = [_deadline(queued, minutes) for queued in state['queue']
                        if _count_owner(rows, queued['owner']) < per_owner]
             if waiting and min(waiting) <= _deadline(entry, minutes):
-                state['queue'].append(entry)
-                save_state(path, state)
                 earliest = min(waiting).strftime('%Y-%m-%dT%H:%M:%SZ')
-                return {'admitted': False, 'position': len(state['queue']),
-                        'reason': f'queued behind deadline {earliest}'}
+                reason = f'queued behind deadline {earliest}'
+                return _refuse(state, path, queue, owner, lane, request, reason)
         try:
             _check_disk(policy, path, state, measure, run_shell, out)
         except Error:
