@@ -345,6 +345,10 @@ An issue is launchable when all six tests hold. The action scripts are in
    launched from an opencode seat, so an opencode seat does not launch it and records it in the
    ledger's Not doing for the configured decision-maker.
 
+`script/opencode_junior status --line` counts the issues that pass tests 1 to 4 across every
+repository with a ledger, by calling these scripts. A change to those tests changes that count too,
+and its selftest.
+
 Take the issues in the ledger's Next order, which is authoritative; a launchable issue that Next
 does not list yet comes after every issue it lists, oldest first. A launchable high-severity
 escaped defect (an issue labelled `escaped-defect` whose `Severity:` line is `high`) launches
