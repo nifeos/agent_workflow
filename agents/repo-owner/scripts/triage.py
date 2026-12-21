@@ -28,6 +28,10 @@ configuration (`claim.command`); this script reads and labels, and does not clai
 call per issue. The configured claim command refuses such an issue, so a stale ready line is a
 report to check.
 
+Every command reads every open issue, oldest first, by paging through the repository's open issues
+in creation order (`issues`), so a repository with more open issues than one page loses none of
+them.
+
 `inbox` lets every owner run triage the open issues within a bounded budget. The `[triage]` section
 supplies `budget`, at most this many untriaged issues one run acts on, oldest first, and
 `age_hours`, the age past which an untriaged issue is stale for `stale`; the shipped values remain
@@ -89,8 +93,6 @@ BUGS.
 
 1. `inbox` reads an issue's first 100 comments; a `Triage: missing` comment past them is not seen,
    and the issue is commented again.
-2. `issues` reads the newest 200 open issues; past 200, `inbox` and `stale` miss the oldest, and
-   `stale` can call a stale repository fresh.
 """
 
 import argparse
@@ -132,6 +134,24 @@ PRIORITY_FIELD = re.compile(r'(\s*(?:\*\*)?priority(?:\*\*)?:\s*(?:\*\*)?\s*)([A
 WORK_FORM = os.path.normpath(os.path.join(
     os.path.dirname(os.path.abspath(__file__)), '..', '..', '..',
     '.github', 'ISSUE_TEMPLATE', 'work.yml'))
+ISSUES_QUERY = '''query($owner: String!, $name: String!, $endCursor: String) {
+  repository(owner: $owner, name: $name) {
+    issues(first: 100, after: $endCursor, states: OPEN,
+           orderBy: {field: CREATED_AT, direction: ASC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number
+        title
+        createdAt
+        body
+        author { __typename login }
+        labels(first: 100) { nodes { name } }
+        assignees(first: 100) { nodes { login } }
+        comments(first: 100) { nodes { author { login } body } }
+      }
+    }
+  }
+}'''
 
 
 def gh(*args, input_text=None):
@@ -142,10 +162,56 @@ def gh(*args, input_text=None):
 
 
 def issues(repo):
-    out = gh('issue', 'list', '-R', repo, '--state', 'open',
-             '--json', 'number,title,labels,assignees,createdAt,body,comments,author',
-             '--limit', '200')
-    return json.loads(out or '[]')
+    owner, sep, name = repo.partition('/')
+    if not sep or not owner or not name:
+        raise Failure(f'{repo}: expected <owner>/<repo>')
+    out = gh('api', 'graphql', '--paginate', '--slurp',
+             '-f', f'owner={owner}', '-f', f'name={name}',
+             '-f', 'query=' + ISSUES_QUERY)
+    try:
+        pages = json.loads(out or '[]')
+    except ValueError:
+        raise Failure(f'{repo}: the issue list is not JSON')
+    if not isinstance(pages, list):
+        raise Failure(f'{repo}: the issue list is malformed')
+    items = []
+    for page in pages:
+        try:
+            nodes = page['data']['repository']['issues']['nodes']
+        except (KeyError, TypeError):
+            raise Failure(f'{repo}: the issue list is malformed')
+        if not isinstance(nodes, list):
+            raise Failure(f'{repo}: the issue list is malformed')
+        items.extend(_issue_from_node(node) for node in nodes)
+    return items
+
+
+def _issue_from_node(node):
+    author = node.get('author')
+    if author is None:
+        mapped_author = None
+    elif author.get('__typename') == 'Bot':
+        mapped_author = {'login': 'app/' + (author.get('login') or ''), 'is_bot': True}
+    else:
+        mapped_author = {'login': author.get('login'), 'is_bot': False}
+    labels = node.get('labels') or {}
+    assignees = node.get('assignees') or {}
+    comments = node.get('comments') or {}
+    return {
+        'number': node['number'],
+        'title': node.get('title'),
+        'labels': [{'name': label['name']} for label in labels.get('nodes', [])],
+        'assignees': [{'login': assignee['login']} for assignee in assignees.get('nodes', [])],
+        'createdAt': node.get('createdAt'),
+        'body': node.get('body'),
+        'comments': [
+            {'author': ({'login': comment['author']['login']}
+                        if comment.get('author') else None),
+             'body': comment.get('body')}
+            for comment in comments.get('nodes', [])
+        ],
+        'author': mapped_author,
+    }
 
 
 def names(issue):
@@ -770,6 +836,49 @@ def selftest():
         def comment(body, login='member'):
             return {'author': {'login': login}, 'body': body}
 
+        def issue_node(item):
+            author = item.get('author')
+            if author is None:
+                node_author = None
+            else:
+                login = author.get('login')
+                if author.get('is_bot') and isinstance(login, str) and login.startswith('app/'):
+                    node_author = {'__typename': 'Bot', 'login': login[4:]}
+                else:
+                    node_author = {'__typename': 'User', 'login': login}
+            comment_nodes = []
+            for entry in item.get('comments', []):
+                login = (entry.get('author') or {}).get('login')
+                comment_nodes.append({'author': ({'login': login}
+                                                 if login is not None else None),
+                                      'body': entry.get('body')})
+            return {
+                'number': item['number'],
+                'title': item.get('title'),
+                'createdAt': item.get('createdAt'),
+                'body': item.get('body'),
+                'labels': {'nodes': item.get('labels', [])},
+                'assignees': {'nodes': item.get('assignees', [])},
+                'comments': {'nodes': comment_nodes},
+                'author': node_author,
+            }
+
+        def issue_pages(fixture, page_size=None):
+            nodes = [issue_node(item) for item in fixture]
+            if page_size is None:
+                chunks = [nodes]
+            else:
+                chunks = [nodes[start:start + page_size]
+                          for start in range(0, len(nodes), page_size)]
+                if not chunks:
+                    chunks = [[]]
+            return [
+                {'data': {'repository': {'issues': {
+                    'pageInfo': {'hasNextPage': index < len(chunks) - 1,
+                                 'endCursor': 'cursor'},
+                    'nodes': chunk}}}}
+                for index, chunk in enumerate(chunks)]
+
         def called(calls, *args):
             return any(call == args for call in calls)
 
@@ -788,15 +897,15 @@ def selftest():
                     os.environ[config.ENV] = previous
             return rc, out.getvalue(), err.getvalue()
 
-        def fake_inbox(fixture):
+        def fake_inbox(fixture, page_size=None):
             recorded = []
 
             def fake(*args, input_text=None):
                 recorded.append(args)
+                if args[:2] == ('api', 'graphql'):
+                    return json.dumps(issue_pages(fixture, page_size))
                 if args[:2] == ('api', '--paginate'):
                     return 'member\n'
-                if args[:2] == ('issue', 'list'):
-                    return json.dumps(fixture)
                 if args[:2] == ('issue', 'view'):
                     found = [i for i in fixture if str(i['number']) == args[2]]
                     return json.dumps(
@@ -826,6 +935,20 @@ def selftest():
             ]
             fake, recorded = fake_inbox(fixture_a)
             rc, out, _ = run_main(['inbox', 'o/r'], fake)
+            graphql_calls = [call for call in recorded if call[:2] == ('api', 'graphql')]
+            query_call = graphql_calls[0] if graphql_calls else None
+            cases.append(
+                ('issues query pages through every open issue',
+                 (query_call is not None
+                  and query_call[:4] == ('api', 'graphql', '--paginate', '--slurp')
+                  and 'owner=o' in query_call and 'name=r' in query_call
+                  and 'query=' + ISSUES_QUERY in query_call
+                  and all(text in ISSUES_QUERY for text in (
+                      'states: OPEN', 'orderBy: {field: CREATED_AT, direction: ASC}',
+                      '$endCursor: String', 'after: $endCursor', 'first: 100',
+                      'hasNextPage', 'endCursor', 'number', 'title', 'createdAt',
+                      'body', 'labels', 'assignees', 'comments', 'author'))),
+                 True))
             cases += [
                 ('inbox complete issue is labelled',
                  (rc, called(recorded, 'issue', 'edit', '30', '-R', 'o/r',
@@ -842,6 +965,67 @@ def selftest():
                   'inbox: triaged 1, missing 1, untriaged remaining 1']),
             ]
 
+            def fake_paged(*args, input_text=None):
+                return json.dumps(issue_pages(
+                    [issue(91, '2026-12-19T00:00:00Z', all_fields),
+                     issue(90, '2026-12-15T00:00:00Z', all_fields)], page_size=1))
+
+            direct_gh = globals()['gh']
+            globals()['gh'] = fake_paged
+            try:
+                paged_numbers = [item['number'] for item in issues('o/r')]
+            finally:
+                globals()['gh'] = direct_gh
+            cases.append(('issues combines every page', paged_numbers, [91, 90]))
+
+            mapped_fixture = [issue(
+                92, '2026-12-19T00:00:00Z', 'body text', title='mapped',
+                author={'login': 'app/github-actions', 'is_bot': True},
+                comments=[comment('Triage: missing Priority.')],
+                label_names=('triaged',), assignees=('calef',))]
+
+            def fake_mapped(*args, input_text=None):
+                return json.dumps(issue_pages(mapped_fixture))
+
+            direct_gh = globals()['gh']
+            globals()['gh'] = fake_mapped
+            try:
+                mapped_issues = issues('o/r')
+            finally:
+                globals()['gh'] = direct_gh
+            cases.append((
+                'issues maps the node fields', mapped_issues,
+                [{'number': 92, 'title': 'mapped',
+                  'labels': [{'name': 'triaged'}],
+                  'assignees': [{'login': 'calef'}],
+                  'createdAt': '2026-12-19T00:00:00Z',
+                  'body': 'body text',
+                  'comments': [{'author': {'login': 'member'},
+                                'body': 'Triage: missing Priority.'}],
+                  'author': {'login': 'app/github-actions', 'is_bot': True}}]))
+
+            def fake_not_json(*args, input_text=None):
+                return 'not json'
+
+            def fake_repository_none(*args, input_text=None):
+                return json.dumps([{'data': {'repository': None}}])
+
+            direct_gh = globals()['gh']
+            try:
+                globals()['gh'] = fake_not_json
+                no_repo_error = error_of(lambda: issues('nope')) or ''
+                not_json_error = error_of(lambda: issues('o/r')) or ''
+                globals()['gh'] = fake_repository_none
+                malformed_error = error_of(lambda: issues('o/r')) or ''
+            finally:
+                globals()['gh'] = direct_gh
+            cases.append((
+                'issues refuses a malformed read',
+                ('expected <owner>/<repo>' in no_repo_error,
+                 'is not JSON' in not_json_error,
+                 'malformed' in malformed_error),
+                (True, True, True)))
+
             budget_one = write('budget-one.toml', '[triage]\nbudget = 1\n')
             fixture_b = [
                 issue(35, '2026-12-18T00:00:00Z', all_fields),
@@ -857,6 +1041,22 @@ def selftest():
                    and call[:2] in (('issue', 'edit'), ('issue', 'comment'))],
                   out.splitlines()),
                  (True, [], ['#35 triaged: triaged',
+                             'inbox: triaged 1, missing 0, untriaged remaining 1'])))
+
+            fixture_paged_inbox = [
+                issue(91, '2026-12-19T00:00:00Z', all_fields),
+                issue(90, '2026-12-15T00:00:00Z', all_fields),
+            ]
+            fake, recorded = fake_inbox(fixture_paged_inbox, page_size=1)
+            rc, out, _ = run_main(['inbox', 'o/r'], fake, budget_one)
+            cases.append(
+                ('inbox reads an old issue past the first page',
+                 (called(recorded, 'issue', 'edit', '90', '-R', 'o/r',
+                         '--add-label', 'triaged'),
+                  [call for call in recorded if call[2:3] == ('91',)
+                   and call[:2] in (('issue', 'edit'), ('issue', 'comment'))],
+                  out.splitlines()),
+                 (True, [], ['#90 triaged: triaged',
                              'inbox: triaged 1, missing 0, untriaged remaining 1'])))
 
             fixture_c = [
@@ -1108,13 +1308,27 @@ def selftest():
                     issue(70, '2026-12-17T00:00:00Z', all_fields, title='answered untriaged',
                           comments=[comment('Triage: missing Priority.')]),
                 ],
+                'o/paged': (
+                    [issue(96, '2026-12-19T23:00:00Z', '', title='fresh on page one'),
+                     issue(95, '2026-12-18T00:00:00Z', '', title='old on page two')], 1),
             }
+            stale_calls = []
 
             def fake_stale(*args, input_text=None):
+                stale_calls.append(args)
                 if args[:2] == ('api', '--paginate'):
                     return 'member\n'
-                if args[:2] == ('issue', 'list'):
-                    return json.dumps(by_repo[args[3]])
+                if args[:2] == ('api', 'graphql'):
+                    owner = next(arg.split('=', 1)[1] for arg in args
+                                 if arg.startswith('owner='))
+                    name = next(arg.split('=', 1)[1] for arg in args
+                                if arg.startswith('name='))
+                    entry = by_repo[f'{owner}/{name}']
+                    if isinstance(entry, tuple):
+                        fixture, page_size = entry
+                    else:
+                        fixture, page_size = entry, None
+                    return json.dumps(issue_pages(fixture, page_size))
                 return ''
 
             def fake_now():
@@ -1134,6 +1348,10 @@ def selftest():
                       if n in out], []),
                     ('stale omits repo with fresh oldest', 'o/fresh' in out, False),
                 ]
+                rc, out, _ = run_main(['stale', 'o/paged'], fake_stale)
+                cases.append(
+                    ('stale reads an old issue past the first page', (rc, out),
+                     (0, 'o/paged#95 48h\n')))
             finally:
                 globals()['now'] = saved_now
         finally:
