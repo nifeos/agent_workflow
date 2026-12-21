@@ -585,6 +585,15 @@ hour later. A cycle has not ended while `script/opencode_junior status` prints a
 `owner=` begins `repo-owner:` and whose process is alive (`ps -p <pid>` exits 0). The cadence
 keeps no state of its own.
 
+A seat's lanes are its children: it launches each as a seat lane (`agents/repo-owner.md`, "The
+top-up"), which `script/opencode_junior status` lists as a `row` whose `owner=` is the seat's own
+owner string and whose `lane=` is the issue, and which `slots` and `per_owner` count while it runs.
+The seat's run lasts until its lanes end, bounded by the seat's own `--timeout` (7200 seconds by
+default); the launcher stops any lane still running when the seat's run ends, so a seat's `wait`
+prints `succeeded` or `failed` only after its lanes have ended. A seat runs at most `per_owner`
+lanes at once, the same value that bounds seats per repository; a host whose `per_owner` is below
+`[ledger] wip_limit` fills a seat's lanes only that far.
+
 A cycle reads the repositories that have a ledger issue, in name order:
 
 ```
@@ -636,13 +645,12 @@ slots <in use>/<limit> · launchable <n> · queued <n>
 ```
 
 The slots and queued counts are those `script/opencode_junior status` prints. They count the runs
-the launcher admitted; a lane a seated owner launches with opencode's `subagent` action is not
-among them (#306). The launchable count is the issues, across every repository with a ledger
-issue, that pass tests 1 to 4 of the launchable test in `agents/repo-owner.md` ("The top-up"). The
-script counts them, not the session, so the line is never written by hand. When the script prints
-`launchable unread`, its stderr line goes in the report above it, and the report still ends with
-the line as printed. The line comes after every `WAITING` line the report carries, so the line is
-last.
+the launcher admitted, a seat's lanes among them ("Seating owners"). The launchable count is the
+issues, across every repository with a ledger issue, that pass tests 1 to 4 of the launchable test
+in `agents/repo-owner.md` ("The top-up"). The script counts them, not the session, so the line is
+never written by hand. When the script prints `launchable unread`, its stderr line goes in the
+report above it, and the report still ends with the line as printed. The line comes after every
+`WAITING` line the report carries, so the line is last.
 
 ## Rollout
 
