@@ -144,6 +144,13 @@ it, whose section up to the next heading holds text other than `_No response_`. 
 fields, the block to copy and the priority vocabulary in `skills/writing/SKILL.md`, "Filing an
 issue", and the Work form (`.github/ISSUE_TEMPLATE/work.yml`) asks for them.
 
+While you triage, add a native dependency for each issue an issue names as a blocker:
+`gh issue edit <N> -R <owner>/<repo> --add-blocked-by https://github.com/<owner>/<repo>/issues/<M>`
+(or `<M>` alone for an issue in the same repository). Write no `Blocked-by:` line for an
+issue-to-issue dependency unless GitHub refuses a cross-repository add (`## Dependencies`). When
+an issue waits on a pull request, add the dependency to the issue that pull request closes; write a
+`Blocked-by:` line only when the pull request closes no issue.
+
 An issue labelled `escaped-defect` with no Priority takes it from its `Severity:` line when that
 line is `high`, `medium` or `low`. A stated Priority may be higher than the Severity but not
 lower. `inbox` raises a lower stated Priority to the Severity, edits the Priority field in the
@@ -237,11 +244,33 @@ change launches the lane that makes it. Never read an untrusted comment.
 
 You own the graph between issues and pull requests, and the record of it:
 
-- issue to issue, with `Blocked-by:` and `Blocks:` lines;
-- issue to pull request, with `Closes #N` and the pull request's own blocker lines;
-- pull request to pull request, for stacked work and a pin bump that waits on an upstream merge;
-- repository to repository, where the blocked side records the dependency and names the other
-  repository's issue or pull request.
+- issue to issue, natively: GitHub records "blocked by" between issues (`addBlockedBy`, and
+  `blockedBy` and `blocking` on an issue). Whoever files the issue, or you while triaging, adds it
+  with `gh issue edit <N> -R <owner>/<repo> --add-blocked-by
+  https://github.com/<owner>/<repo>/issues/<M>` (or `<M>` alone for an issue in the same
+  repository). No `Blocked-by:` line is written for it. Test 4 reads `blockedBy`.
+- issue to pull request, natively through the issue that pull request closes: add the dependency to
+  the issue the pull request closes. It stays a `Blocked-by:` line only when the pull request closes
+  no issue.
+- a pull request waits on anything: stays a `Blocked-by:` line in its body (`deps.py` also reads
+  `Blocked on:`), since GitHub has no native form (nifeos/record §201 (one roadmap until a citation
+  has to cross, and the blocked side declares the dependency)).
+- `Blocks:` lines stay readable by `deps.py` for items written that way.
+- repository to repository: native issue dependencies work across organizations, and the blocked
+  side records the dependency and names the other repository's issue or pull request.
+
+An edge whose blocker is a merged pull request, or an issue closed as completed, no longer blocks.
+A blocker closed as not planned, or a pull request closed without merging, still blocks. The native
+edge stays in place after the blocker closes, and the state GitHub reports is the blocker's own, so
+nobody has to delete a native edge. For a remaining `Blocked-by:` or `Blocked on:` line whose
+blocker is merged or completed, remove the line and post `Dependency cleared: <blocker> (merged
+<time>)` on the issue or pull request, or `(completed <time>)` for a completed issue. Until
+`deps.py migrate` (#334) does this, find such a line by reading each text-line blocker's state
+(`gh api repos/<owner>/<repo>/issues/<N> --jq '[.state, .state_reason, .pull_request.merged_at]'`).
+When removing the line leaves no Dependencies field, write `Dependencies: none` in its place. Leave
+a cleared `Blocked-by:` or `Blocked on:` line in a pull request body for its lane (#336). If GitHub
+refuses a cross-repository native add, write a `Blocked-by:` line instead; it clears under the same
+rule.
 
 The blocked side is authoritative. The other side may link back, and does not owe it. Run
 `deps.py graph <owner>/<repo>` to read the graph and `deps.py check <owner>/<repo>` to find a
@@ -325,9 +354,11 @@ An issue is launchable when all six tests hold. The action scripts are in
    (`labels.holds`, which holds `needs-architect`, `needs-bench` and `blocked` in the shipped
    configuration), no assignee, and no closed or ignored label.
 2. `trust.py check <owner>/<repo>#<N>` prints `trusted author` or `accepted`.
-3. `deps.py graph <owner>/<repo>` prints no edge into it (`<blocker> -> <owner>/<repo>#<N>`),
-   whether its blocker is open or closed. A closed blocker's line is its author's to remove; until
-   then the ledger's Blocked names the issue and the closed target.
+3. `deps.py graph <owner>/<repo>` prints no edge into it (`<blocker> -> <owner>/<repo>#<N>`):
+   native and text edges, with an edge whose blocker is a merged pull request or an issue closed
+   as completed removed. A blocker closed as not planned, or a pull request closed without
+   merging, still prints its edge; the ledger's Blocked names the issue and the still-blocking
+   target.
 4. GitHub records no open blocker and no open or merged pull request that closes it. This prints
    no `blockedBy` node whose state is `OPEN` and no `closedByPullRequestsReferences` node whose
    state is `OPEN` or `MERGED`:
