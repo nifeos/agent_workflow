@@ -40,22 +40,18 @@ At the start of any writing work, read:
 
 ## Filing an issue
 
-An issue in a nifeos or partsfoundry repository opens with six labelled lines, each with text
-after its colon. The repository's owner triages on them (`agents/repo-owner.md`, "Triage"): an
-issue that carries all six is labelled ready for a lane, and one that lacks any gets a
-`Triage: missing` comment naming them, and waits. Copy the block and fill every line:
+File an issue with the repository's issue form; the body is that form's `### <label>` sections, in
+order. The repository's owner triages on the fields the form asks for (`agents/repo-owner.md`,
+"Triage"): an issue that carries every field gets the ready label, and one that lacks any gets a
+`Triage: missing` comment naming the missing fields, and waits.
 
-```markdown
-**Customer:** <who needs it: a person, a project or a role>
-**Driver:** <what calls it, or what it saves, in one sentence>
-**Scope:** <the work, bounded so that a lane can finish it>
-**Acceptance:** <how the repository's owner judges it done>
-**Dependencies:** <none, or what it waits on>
-**Priority:** <high, medium or low>
-```
-
-- Priority is `high`, `medium` or `low`, the priority vocabulary of every nifeos and partsfoundry
-  repository. A reason may follow it after a semicolon: `high; #169 reads only through it`.
+- On GitHub's new-issue page the repository's forms are offered directly. From a command line,
+  read `.github/ISSUE_TEMPLATE/work.yml` in the repository that owns the issue, and write its
+  fields into the body as `### <label>` sections, in the form's order, each with text. An escaped
+  defect uses `.github/ISSUE_TEMPLATE/escaped-defect.yml` instead
+  (`skills/escaped-defects/SKILL.md`). When the repository that owns the issue has no such form,
+  read it from nifeos/agent_workflow's `.github/ISSUE_TEMPLATE/` and write its sections the same
+  way.
 - An issue it waits on is a native dependency: add it with
   `gh issue edit <N> --add-blocked-by https://github.com/<owner>/<repo>/issues/<M>` (or `<M>`
   alone for an issue in the same repository) when filing, or the owner adds it while triaging.
@@ -66,10 +62,6 @@ issue that carries all six is labelled ready for a lane, and one that lacks any 
   `Blocked-by: <owner>/<repo>#<N>` line in its body (`deps.py` also reads `Blocked on:`), since
   GitHub has no native form (nifeos/record §201 (one roadmap until a citation has to cross, and the
   blocked side declares the dependency)).
-- What the issue says beyond the six (what is wrong, the change) follows the block. An escaped
-  defect's `Severity:` and `Origin:` lines go above it (`skills/escaped-defects/SKILL.md`).
-- On GitHub's new-issue page, the Work form asks for the same six, each required, and triage
-  reads what it renders.
 
 ## Asking for a ruling
 

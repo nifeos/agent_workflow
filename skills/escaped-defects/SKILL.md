@@ -1,11 +1,12 @@
 ---
 name: escaped-defects
 description: >-
-  How a bug found in merged code is filed and traced in the nifeos and partsfoundry organizations:
-  the escaped-defect label, the Severity line and the one rubric every reporter uses, the Origin
-  line that names the pull request that introduced the bug and that lane's senior model, the fix
-  lane that completes them, and the private advisory a security finding keeps. Load before filing
-  or fixing a bug in code that has already merged, and before reporting one found in review.
+  How a bug found in merged code is filed and traced in the nifeos and partsfoundry
+  organizations: the escaped-defect issue form, the one rubric every reporter uses, the Origin
+  field that names the pull request that introduced the bug and that lane's senior model, the
+  fix lane that completes it, and the private advisory a security finding keeps. Load before
+  filing or fixing a bug in code that has already merged, and before reporting one found in
+  review.
 ---
 
 # Escaped defects
@@ -26,18 +27,15 @@ and partsfoundry repository.
 
 ## The issue
 
-The issue for an escaped defect, in the repository that owns the code, carries three things:
-
-1. The label `escaped-defect`.
-2. A `Severity:` line: `Severity: high`, `Severity: medium` or `Severity: low`, by the rubric below.
-3. An `Origin:` line naming the pull request that introduced the bug, its merge commit, and that
-   lane's senior model:
-   `Origin: <owner>/<repo>#<N> (merge <sha7>); senior: <model>`.
-
-The two lines open the body, `Severity:` first, each on its own line.
+The issue for an escaped defect, in the repository that owns the code, is filed with the
+repository's escaped-defect issue form (`.github/ISSUE_TEMPLATE/escaped-defect.yml`); the body
+is that form's `### <label>` sections, in order. The form carries the `escaped-defect` label,
+the Severity dropdown, the Origin field and the Work form's fields. When the repository that
+owns the issue has no such form, read it from nifeos/agent_workflow's
+`.github/ISSUE_TEMPLATE/` and write its sections the same way.
 
 Severity sets the floor for Priority: an escaped defect with no Priority takes its Priority from
-the `Severity:` line, and a stated Priority may be higher but not lower.
+its Severity, and a stated Priority may be higher but not lower.
 
 ## Severity
 
@@ -78,27 +76,28 @@ A serious defect, in the senior-model trial (nifeos/agent_workflow#168), is a `h
    lane a junior claimed for mechanical work names that junior's model.
 
 When the bug lies in how two pull requests meet, name the later one: its review was the one that
-could have seen both. When the bug came in with no pull request, write
-`Origin: <owner>/<repo>@<sha7> (no pull request); senior: none`. When blame cannot settle it,
-write `Origin: unknown (<why, in one clause>)`.
+could have seen both. When the bug came in with no pull request, put
+`<owner>/<repo>@<sha7> (no pull request); senior: none` in the Origin field. When blame cannot
+settle it, put `unknown (<why, in one clause>)` in the Origin field.
 
 ## Who files, and who completes
 
-- Whoever finds the bug files the issue, with all three, in the repository that owns the code.
-- A junior engineer files nothing: it names the bug in its report, with the file, the line and the
-  evidence, and its senior engineer files it.
+- Whoever finds the bug files the issue, with the escaped-defect form, in the repository that
+  owns the code.
+- A junior engineer files nothing: it names the bug in its report, with the file, the line and
+  the evidence, and its senior engineer files it.
 - A pull request reviewer files nothing: its finding marks the defect pre-existing and proposes
-  the `Severity:` and `Origin:` lines, and the senior engineer who launched it files it.
-- A lane that fixes an escaped defect reads the issue first. When the label, the `Severity:` line
-  or the `Origin:` line is missing, or a line is not in the form above, it adds them or rewrites
-  the line in that form before its first commit: the label with
-  `gh issue edit <N> --add-label escaped-defect`, the lines by editing the body from
-  `gh issue view <N> --json body --jq .body`. A fix with no issue opens one first. The fix's pull
-  request body says `Fixes <owner>/<repo>#<N>`.
+  the Severity and Origin for the form, and the senior engineer who launched it files it.
+- A lane that fixes an escaped defect reads the issue first. When the label, the Severity field
+  or the Origin field is missing, or its value is not in the shape the form's Origin placeholder
+  and "Finding the origin" give, it adds it or rewrites it before its first commit: the label
+  with `gh issue edit <N> --add-label escaped-defect`, the fields by editing the body from
+  `gh issue view <N> --json body --jq .body`. A fix with no issue opens one first. The fix's
+  pull request body says `Fixes <owner>/<repo>#<N>`.
 
 ## Security findings
 
 A bug that breaks a trust boundary or is otherwise a vulnerability is never filed as a public
-issue, labeled or not. It goes through the repository's private security advisory, and its
-`Severity:` and `Origin:` lines go in the advisory's text. The maintainers count escaped defects
+issue, labeled or not. It goes through the repository's private security advisory, and its Severity
+and Origin go in the advisory's text. The maintainers count escaped defects
 from the advisories as well as from the label.

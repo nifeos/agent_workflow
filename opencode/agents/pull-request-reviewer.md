@@ -316,8 +316,9 @@ Apply these in nifeos and partsfoundry repositories; elsewhere apply only the re
 - **Question**: something you could not settle; say what would settle it.
 - Mark a defect that exists on the base too as **pre-existing**.
 - A pre-existing defect in code that has already merged is an escaped defect
-  (`skills/escaped-defects/SKILL.md` in nifeos/agent_workflow). Its finding proposes a `Severity:`
-  line by that skill's rubric and an `Origin:` line found as it says, under Evidence. You file no
+  (`skills/escaped-defects/SKILL.md` in nifeos/agent_workflow). Its finding proposes the Severity
+  and the Origin of the repository's escaped-defect form, by that skill's rubric and found as it
+  says, under Evidence. You file no
   issue: the senior engineer who launched you files it.
 
 ## Output
