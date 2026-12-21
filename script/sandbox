@@ -141,7 +141,7 @@ import installation_tokens
 
 ETC_ENTRIES = ("passwd", "group", "nsswitch.conf", "localtime", "ssl",
                "ca-certificates", "ca-certificates.conf", "alternatives", "ld.so.cache",
-               "ld.so.conf", "ld.so.conf.d", "gitconfig", "mime.types")
+               "ld.so.conf", "ld.so.conf.d")
 USR_LINKS = ("bin", "sbin", "lib", "lib32", "lib64", "libx32")
 SYSTEM_TREES = ("/run", "/proc", "/sys", "/dev", "/etc", "/usr", "/var", "/boot", "/bin",
                 "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/opt", "/srv", "/mnt",
@@ -1400,6 +1400,11 @@ def _case_flags(temporary):
 
 
 def _case_binds(temporary):
+    literal = ("passwd", "group", "nsswitch.conf", "localtime", "ssl",
+               "ca-certificates", "ca-certificates.conf", "alternatives",
+               "ld.so.cache", "ld.so.conf", "ld.so.conf.d")
+    if tuple(ETC_ENTRIES) != literal:
+        return "ETC_ENTRIES is not the eleven names the case spells out"
     plan = _case_plan(temporary)
     files = _podman_files(plan.root, 1000, "session", "abc")
     argv = podman_argv(plan, files=files)
