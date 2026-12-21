@@ -191,6 +191,7 @@ def selftest():
         },
         'ledger': {
             'wip_limit': 4,
+            'wip_limit_by_repository': {'nifeos/agent_workflow': 8},
         },
         'triage': {'budget': 10, 'age_hours': 24},
         'governance': {
