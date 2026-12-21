@@ -43,8 +43,8 @@ week limit was measured.
 INPUT-EQUIVALENT. `input_equivalent` is a token-equivalent diagnostic and never a dollar column.
 Each component is weighed at its own model's ratios, with the input token as the unit: `opus` and
 `sonnet` at output 5.0, cache write 1.25 and cache read 0.1; `flash` at output 0.60 / 0.034 and
-cache read 0.0165 / 0.034. The
-Flash ratios come from OpenRouter's model list at 2026-12-19. A four-count split is exact. A
+cache read 0.0165 / 0.034.
+The Flash ratios come from OpenRouter's model list at 2026-12-19. A four-count split is exact. A
 bare total is weighted by `TOTAL_WEIGHT`, the weighted count of one token of the mix a lane runs:
 input 5 percent, output 1, cache write 4, cache read 90. `--reasoning N` is an optional whole,
 non-negative count in the four-count split: it is added to the raw total `senior_tokens`, weighed at
