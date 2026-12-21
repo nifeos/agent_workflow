@@ -26,7 +26,8 @@ BUGS.
    `<owner>/.github`, and when the target has no issue template of its own, it reads the account's
    default issue templates from `<owner>/.github`. A kind the target has is not taken from
    `<owner>/.github`, because GitHub does not merge an account's defaults with a repository's own
-   file of that kind.
+   file of that kind. Every matching contributing file is printed; GitHub shows only the first of
+   `.github/`, the repository root and `docs/`, in that order.
 3. Target files, own and account default, are not trust-gated, because there is no author for
    `trust.py` to check; the configured outbound approver still gates what leaves the repository.
    Markdown files pass through GitHub's rendered HTML and `visible_text.from_html`; `.yml`,
