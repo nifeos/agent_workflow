@@ -3,6 +3,8 @@
 
     ruling.py pending <owner>/<repo>
     ruling.py apply <owner>/<repo>#<N> [--dry-run]
+    ruling.py asks <owner>/<repo>
+    ruling.py gate <owner>/<repo>#<N>
     ruling.py --selftest
 
 `needs-architect` means a decision is ready to rule. The configured decision-maker reads
@@ -21,17 +23,37 @@ ruling` and returns 0 when no trusted ruling is newer than the newest label even
 removes the label and prints the ruling to record. With `--dry-run` it prints what it would do and
 changes nothing.
 
-Both commands read the item and its comments under the trust gate in `trust.py`: a `Ruling:` line
-from an untrusted author is ignored and changes nothing, and no untrusted text is printed or
-returned. Membership is read once per run. A comment whose body starts with `Ask:` never rules: the
-ask comment is the question, and a ruling quoted inside it is not an answer to it.
+`asks` prints `<owner>/<repo>#<N> <verdict> <URL>` for each open item whose newest trusted `Ask:`
+has no trusted ruling after it, and changes nothing. It reads the open items carrying
+`needs-architect`, those carrying `blocked`, and every open pull request, because the stale pull
+requests workflow removes `blocked` from a pull request that still has an ask. The verdict is
+`owner` for a two-way ask the owner rules provisionally, `review` for an ask that claims a
+category and waits for the owner's check, `architect` for one that fails the two-way test, and
+`owner no-ask` for an item that carries `needs-architect` with no ask.
+
+`gate` runs when the `needs-architect` label is added. It keeps the label when the newest ask by
+an author who can write to the repository carries a valid `Fails the two-way test:` line; when
+there is no ask, the item's own body counts only for an author who can write. Otherwise it adds
+`blocked`, removes `needs-architect`, and says why in a comment, in that order, so the item is
+never without a hold. It changes nothing when the label is absent. Write permission is what it
+reads, not organization membership: the workflow's token sees only public organization members, so
+an organization read would refuse every private member's ask, and an outsider never holds write
+permission.
+
+`pending` and `apply` read the item and its comments under the trust gate in `trust.py`: a
+`Ruling:` line from an untrusted author is ignored and changes nothing, and no untrusted text is
+printed or returned. Membership is read once per run. A comment whose body starts with `Ask:`
+never rules: the ask comment is the question, and a ruling quoted inside it is not an answer to it.
 
 Exit 0 on success, 1 when GitHub or the configuration fails, 2 on bad usage.
 
-BUGS. `pending` reads the first 100 open items carrying the label; past that limit, rulings are
-missed. Until agents act under their own App tokens (#158), an agent's comment and the
-decision-maker's look the same; a line starting `Ruling:` in any member's comment after the label
-counts.
+BUGS. `pending` and `asks` read the first 100 open items for each label; past that limit, rulings
+and asks are missed. Under its own App token the owner cannot comment on a pull request (#336), so
+until that is settled (#158) an owner run posts its ruling under a person's login. A ruling posted
+by an App is not a human member's, so an item it rules stays listed until #158 settles agents'
+identities. The gate and `asks` test different author sets, for the reason above. A label added by
+a workflow's own `GITHUB_TOKEN` starts no workflow, so the gate does not see it, and `asks` does.
+The gate checks that a reason is stated, not that it is true: the owner's audit does that.
 """
 
 import contextlib
@@ -47,7 +69,16 @@ import config  # noqa: E402
 import trust  # noqa: E402
 
 LABEL = 'needs-architect'
+HOLD = 'blocked'
 RULING = re.compile(r'^Ruling:[ \t]*(.+?)[ \t]*$', re.M)
+ASK_RULED = re.compile(r'^(?:Ruling:[ \t]*\S|#+[ \t]+Ruling\b)', re.M)
+FAILS = re.compile(
+    r'^Fails the two-way test:[ \t]*(one-way door|security and trust|money|outward step'
+    r'|public name|standing approval)[;:.,][ \t]+\S', re.M | re.I)
+REFUSED = ('`needs-architect` was replaced with `blocked`: the newest `Ask:` on this item has no '
+           'valid `Fails the two-way test: <category>; <why>` line, so the decision is the '
+           "repository owner's to rule provisionally (`skills/writing/SKILL.md` in "
+           'nifeos/agent_workflow, "Asking for a ruling").')
 REPOSITORY = re.compile(r'[A-Za-z0-9-]+/[A-Za-z0-9._-]+')
 TARGET = re.compile(REPOSITORY.pattern + r'#[1-9][0-9]*')
 USAGE = __doc__.split('\n\n')[1]
@@ -105,6 +136,28 @@ def find_ruling(comments, trusted, since):
     return found
 
 
+def ask_ruled(comments, trusted, since):
+    """True when a trusted member's comment newer than the ask carries a ruling.
+
+    A ruling is a `Ruling:` line with text after the colon, or a heading that starts `Ruling`.
+    The architect's rulings are relayed as a heading, which `find_ruling` does not read. A
+    comment whose body starts with `Ask:` never rules, and an untrusted comment is never read."""
+    for comment in comments:
+        if not isinstance(comment, dict):
+            continue
+        if not trust.human_member(comment.get('user') or {}, trusted):
+            continue
+        created = comment.get('created_at')
+        if not isinstance(created, str) or not (isinstance(since, str) and created > since):
+            continue
+        body = comment.get('body')
+        if not isinstance(body, str) or body.startswith('Ask:'):
+            continue
+        if ASK_RULED.search(body):
+            return True
+    return False
+
+
 def latest_label_since(events):
     """The `created_at` of the newest label event for the architect hold, or None."""
     newest = None
@@ -122,42 +175,188 @@ def latest_label_since(events):
     return newest
 
 
-def item_labels(repo, number):
-    """The label names on one item, read in one call."""
+def item(repo, number):
+    """The issue object of one item, with its label list."""
     out = gh('api', f'repos/{repo}/issues/{number}')
     try:
-        item = json.loads(out or '{}')
+        found = json.loads(out or '{}')
     except ValueError:
         raise config.Failure(f'{repo}#{number}: the item is not JSON')
-    labels = item.get('labels') if isinstance(item, dict) else None
+    labels = found.get('labels') if isinstance(found, dict) else None
     if not isinstance(labels, list):
         raise config.Failure(f'{repo}#{number}: the item has no label list')
-    return {label['name'] for label in labels
+    return found
+
+
+def item_labels(repo, number):
+    """The label names on one item, read in one call."""
+    found = item(repo, number)
+    return {label['name'] for label in found['labels']
             if isinstance(label, dict) and isinstance(label.get('name'), str)}
 
 
-def pending(repo, settings):
-    """Print the trusted ruling of each labelled item, and change nothing."""
-    trusted = trust.load_trust(settings, run=gh)
-    out = gh('api', f'repos/{repo}/issues?state=open&labels={LABEL}&per_page=100')
+def labelled(repo, label):
+    """The open items carrying one label, as item objects."""
+    out = gh('api', f'repos/{repo}/issues?state=open&labels={label}&per_page=100')
     try:
         listed = json.loads(out or '[]')
     except ValueError:
         raise config.Failure(f'{repo}: the item list is not JSON')
     if not isinstance(listed, list):
         raise config.Failure(f'{repo}: the item list is not a list')
-    numbers = set()
-    for item in listed:
-        number = item.get('number') if isinstance(item, dict) else None
+    for found in listed:
+        number = found.get('number') if isinstance(found, dict) else None
         if not isinstance(number, int) or isinstance(number, bool) or number < 1:
             raise config.Failure(f'{repo}: an item in the list has no number')
-        numbers.add(number)
+    return listed
+
+
+def pending(repo, settings):
+    """Print the trusted ruling of each labelled item, and change nothing."""
+    trusted = trust.load_trust(settings, run=gh)
+    numbers = {found['number'] for found in labelled(repo, LABEL)}
     for number in sorted(numbers):
         events = pages(f'repos/{repo}/issues/{number}/events?per_page=100')
         comments = pages(f'repos/{repo}/issues/{number}/comments?per_page=100')
         found = find_ruling(comments, trusted, latest_label_since(events))
         if found is not None:
             print(f'{repo}#{number} {found[1]}')
+    return 0
+
+
+def fails_category(text):
+    """The lowercased category of the first `Fails the two-way test:` line, or None."""
+    if not isinstance(text, str):
+        return None
+    found = FAILS.search(text)
+    return found.group(1).lower() if found else None
+
+
+def newest_ask(comments, counts):
+    """The newest `Ask:` comment whose user satisfies `counts`, or None.
+
+    `counts` is called on no comment after the one returned."""
+    asked = [comment for comment in comments
+             if isinstance(comment, dict)
+             and isinstance(comment.get('created_at'), str)
+             and isinstance(comment.get('body'), str)
+             and comment['body'].startswith('Ask:')]
+    asked.sort(key=lambda comment: comment['created_at'], reverse=True)
+    for comment in asked:
+        if counts(comment.get('user')):
+            return comment
+    return None
+
+
+def trusted_ask(user, trusted):
+    """True when a comment's user is a trusted login."""
+    login = user.get('login') if isinstance(user, dict) else None
+    return isinstance(login, str) and trust.author_trusted(login, trusted)
+
+
+def item_url(found, reference):
+    """The item's URL, or a Failure when the read did not carry one."""
+    url = found.get('html_url') if isinstance(found, dict) else None
+    if not isinstance(url, str):
+        raise config.Failure(f'{reference}: the item has no URL')
+    return url
+
+
+def item_names(found, reference):
+    """The label names of a listed item or pull request."""
+    labels = found.get('labels') if isinstance(found, dict) else None
+    if not isinstance(labels, list):
+        raise config.Failure(f'{reference}: the item has no label list')
+    return {label['name'] for label in labels
+            if isinstance(label, dict) and isinstance(label.get('name'), str)}
+
+
+def asks(repo, settings):
+    """Print each open item whose newest trusted ask waits on a ruling, and change nothing."""
+    trusted = trust.load_trust(settings, run=gh)
+    items = {}
+    for label in (LABEL, HOLD):
+        for found in labelled(repo, label):
+            items.setdefault(found['number'], found)
+    for found in pages(f'repos/{repo}/pulls?state=open&per_page=100'):
+        number = found.get('number') if isinstance(found, dict) else None
+        if not isinstance(number, int) or isinstance(number, bool) or number < 1:
+            raise config.Failure(f'{repo}: a pull request in the list has no number')
+        items.setdefault(number, found)
+    for number in sorted(items):
+        found = items[number]
+        reference = f'{repo}#{number}'
+        labels = item_names(found, reference)
+        comments = pages(f'repos/{repo}/issues/{number}/comments?per_page=100')
+        ask = newest_ask(comments, lambda user: trusted_ask(user, trusted))
+        if ask is None:
+            if LABEL not in labels:
+                continue
+            author = found.get('user')
+            login = author.get('login') if isinstance(author, dict) else None
+            if (isinstance(login, str) and trust.author_trusted(login, trusted)
+                    and fails_category(found.get('body')) is not None):
+                print(f'{reference} architect {item_url(found, reference)}')
+            else:
+                print(f'{reference} owner no-ask')
+            continue
+        if ask_ruled(comments, trusted, ask.get('created_at')):
+            continue
+        category = fails_category(ask.get('body'))
+        url = item_url(ask, reference)
+        if category is None:
+            print(f'{reference} owner {url}')
+        elif LABEL in labels:
+            print(f'{reference} architect {url}')
+        else:
+            print(f'{reference} review {url}')
+    return 0
+
+
+def writes(repo, user, bots):
+    """True when the author can write to the repository, judged by its permission."""
+    if not isinstance(user, dict):
+        return False
+    login = user.get('login')
+    if not isinstance(login, str) or not login:
+        return False
+    if login.lower() in bots:
+        return True
+    if user.get('type') != 'User':
+        return False
+    if not trust.LOGIN.fullmatch(login):
+        return False
+    permission = gh('api', f'repos/{repo}/collaborators/{login}/permission',
+                    '--jq', '.permission').strip()
+    return permission in ('admin', 'write')
+
+
+def gate(target, settings):
+    """Keep the architect hold on a valid one-way ask, or replace it with `blocked`."""
+    repo, _, number_text = target.partition('#')
+    number = int(number_text)
+    reference = f'{repo}#{number}'
+    found = item(repo, number)
+    if LABEL not in item_names(found, reference):
+        print(f'{reference} unchanged: no needs-architect')
+        return 0
+    bots = frozenset(login.lower() for login in settings['trust']['bots'])
+    comments = pages(f'repos/{repo}/issues/{number}/comments?per_page=100')
+    ask = newest_ask(comments, lambda user: writes(repo, user, bots))
+    if ask is None:
+        text = found.get('body') if writes(repo, found.get('user'), bots) else None
+    else:
+        text = ask.get('body')
+    category = fails_category(text)
+    if category is not None:
+        print(f'{reference} kept needs-architect: {category}')
+        return 0
+    gh('api', '--method', 'POST', f'repos/{repo}/issues/{number}/labels',
+       '-f', f'labels[]={HOLD}')
+    gh('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{LABEL}')
+    gh('api', '--method', 'POST', f'repos/{repo}/issues/{number}/comments',
+       '-f', f'body={REFUSED}')
+    print(f'{reference} replaced needs-architect with blocked')
     return 0
 
 
@@ -191,6 +390,9 @@ def main(argv):
         return selftest()
     dry_run = '--dry-run' in argv
     words = [word for word in argv if word != '--dry-run']
+    if words and words[0] in ('asks', 'gate') and dry_run:
+        print(USAGE, file=sys.stderr)
+        return 2
     if len(words) == 2 and words[0] == 'pending' and REPOSITORY.fullmatch(words[1]):
         try:
             return pending(words[1], config.load())
@@ -203,6 +405,18 @@ def main(argv):
         except config.Failure as err:
             print(f'ruling.py: {err}', file=sys.stderr)
             return 1
+    if len(words) == 2 and words[0] == 'asks' and REPOSITORY.fullmatch(words[1]):
+        try:
+            return asks(words[1], config.load())
+        except config.Failure as err:
+            print(f'ruling.py: {err}', file=sys.stderr)
+            return 1
+    if len(words) == 2 and words[0] == 'gate' and TARGET.fullmatch(words[1]):
+        try:
+            return gate(words[1], config.load())
+        except config.Failure as err:
+            print(f'ruling.py: {err}', file=sys.stderr)
+            return 1
     print(USAGE, file=sys.stderr)
     return 2
 
@@ -211,6 +425,8 @@ def selftest():
     member = {'login': 'member', 'type': 'User'}
     stranger = {'login': 'stranger', 'type': 'User'}
     bot = {'login': 'github-actions[bot]', 'type': 'Bot'}
+    unlisted_bot = {'login': 'renovate[bot]', 'type': 'Bot'}
+    broken = {'login': 'broken', 'type': 'User'}
 
     def event(name, at, label=None):
         found = {'event': name, 'created_at': at}
@@ -218,29 +434,32 @@ def selftest():
             found['label'] = {'name': label}
         return found
 
-    def comment(comment_id, at, body, user=member):
-        return {'id': comment_id, 'created_at': at, 'body': body, 'user': user}
+    def comment(comment_id, at, body, user=member, url=None):
+        return {'id': comment_id, 'created_at': at, 'body': body, 'user': user,
+                'html_url': url or f'https://github.com/o/r/issues/0#issuecomment-{comment_id}'}
 
-    events = {
-        7: [event('labeled', '2027-01-01T00:00:00Z', LABEL),
-            event('labeled', '2027-01-01T04:00:00Z', 'triaged')],
-        31: [event('labeled', '2027-01-01T00:00:00Z', LABEL)],
-        9: [event('labeled', '2027-01-05T00:00:00Z', LABEL)],
-        10: [event('labeled', '2027-01-05T00:00:00Z', LABEL)],
-        8: [],
-    }
-    pages_by_item = {
-        7: [[comment(101, '2027-01-01T01:00:00Z', 'Ruling: Use option B.')],
-            [comment(102, '2027-01-01T02:00:00Z', 'Ruling: Use option C.', stranger),
-             comment(105, '2027-01-01T03:00:00Z', 'Ruling: Use option D.', bot)]],
-        31: [[comment(103, '2027-01-02T00:00:00Z', 'Ruling: Do not apply this.', stranger)]],
-        9: [[comment(106, '2027-01-04T00:00:00Z', 'Ruling: Old answer.')]],
-        10: [[comment(107, '2027-01-05T01:00:00Z',
-                      'Ask: which option?\n\nRuling: Quoted answer.')]],
-        8: [[comment(104, '2027-01-01T01:00:00Z', 'Ruling: Ignored.')]],
-    }
-    carried = {7: [LABEL], 31: [LABEL], 9: [LABEL], 10: [LABEL], 8: []}
-    listed = [31, 10, 7, 9]
+    found_items = {}
+    label_lists = {}
+    pull_lists = {}
+    permissions = {}
+
+    def add(repo, number, labels=(), body='', user=stranger, events=(), comments=()):
+        found_items[(repo, number)] = {
+            'number': number, 'labels': list(labels), 'body': body, 'user': user,
+            'events': [list(page) for page in events],
+            'comments': [list(page) for page in comments],
+            'html_url': f'https://github.com/{repo}/issues/{number}',
+        }
+
+    def listing(repo, label, numbers):
+        label_lists[(repo, label)] = list(numbers)
+
+    def pulls(repo, numbers):
+        pull_lists[repo] = list(numbers)
+
+    def can(repo, login, permission):
+        permissions[(repo, login)] = permission
+
     quoted = [comment(201, '2027-01-06T00:00:00Z', 'Ruling:  \nUse option E.'),
               comment(202, '2027-01-06T00:00:00Z',
                       'Ruling: \nRuling: Use option E.'),
@@ -248,31 +467,179 @@ def selftest():
     calls = []
     writes = []
 
+    def item_of(repo, number):
+        found = found_items.get((repo, number))
+        if found is None:
+            raise config.Failure(f'unexpected item {repo}#{number}')
+        return {'number': number,
+                'labels': [{'name': name} for name in found['labels']],
+                'body': found['body'], 'user': found['user'],
+                'html_url': found['html_url']}
+
     def fake(*args):
         calls.append(args)
         if args[:3] == ('api', '--paginate', '--slurp'):
+            path = args[3]
             page = re.fullmatch(
-                r'repos/o/r/issues/([0-9]+)/(events|comments)\?per_page=100', args[3])
-            if page is None:
-                raise config.Failure(f'unexpected path {args[3]}')
-            number = int(page.group(1))
-            return json.dumps([events[number]] if page.group(2) == 'events'
-                              else pages_by_item[number])
+                r'repos/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/issues/([0-9]+)/'
+                r'(events|comments)\?per_page=100', path)
+            if page is not None:
+                repo, number, kind = page.group(1), int(page.group(2)), page.group(3)
+                found = found_items.get((repo, number))
+                if found is None:
+                    raise config.Failure(f'unexpected path {path}')
+                return json.dumps(found[kind])
+            page = re.fullmatch(
+                r'repos/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/pulls\?state=open&per_page=100',
+                path)
+            if page is not None:
+                repo = page.group(1)
+                return json.dumps([[item_of(repo, number)
+                                    for number in pull_lists.get(repo, [])]])
+            raise config.Failure(f'unexpected path {path}')
         if args[:2] == ('api', '--paginate'):
             return 'member\n'
-        if args[:2] == ('api', '-X'):
+        if args[:2] in (('api', '-X'), ('api', '--method')):
             writes.append(args)
             return ''
-        if args[:1] == ('api',) and args[1:2] == (
-                f'repos/o/r/issues?state=open&labels={LABEL}&per_page=100',):
-            return json.dumps([{'number': number} for number in listed])
-        found = re.fullmatch(r'repos/o/r/issues/([0-9]+)', args[1]) if (
-            len(args) == 2 and args[0] == 'api') else None
+        listed = re.fullmatch(
+            r'repos/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/issues\?state=open&labels=([^&]+)'
+            r'&per_page=100', args[1]) if len(args) == 2 and args[0] == 'api' else None
+        if listed is not None:
+            repo, label = listed.group(1), listed.group(2)
+            return json.dumps([item_of(repo, number)
+                               for number in label_lists.get((repo, label), [])])
+        permission = re.fullmatch(
+            r'repos/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/collaborators/([^/]+)/permission',
+            args[1]) if len(args) == 4 and args[0] == 'api' else None
+        if permission is not None and args[2:] == ('--jq', '.permission'):
+            value = permissions.get((permission.group(1), permission.group(2)), 'read')
+            if isinstance(value, config.Failure):
+                raise value
+            return value + '\n'
+        found = re.fullmatch(
+            r'repos/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/issues/([0-9]+)',
+            args[1]) if len(args) == 2 and args[0] == 'api' else None
         if found is not None:
-            number = int(found.group(1))
-            return json.dumps({'number': number,
-                               'labels': [{'name': name} for name in carried[number]]})
+            return json.dumps(item_of(found.group(1), int(found.group(2))))
         raise config.Failure(f'unexpected call {args}')
+
+    add('o/r', 7, [LABEL], events=[
+        [event('labeled', '2027-01-01T00:00:00Z', LABEL),
+         event('labeled', '2027-01-01T04:00:00Z', 'triaged')]], comments=[
+        [comment(101, '2027-01-01T01:00:00Z', 'Ruling: Use option B.')],
+        [comment(102, '2027-01-01T02:00:00Z', 'Ruling: Use option C.', stranger),
+         comment(105, '2027-01-01T03:00:00Z', 'Ruling: Use option D.', bot)]])
+    add('o/r', 31, [LABEL], events=[[event('labeled', '2027-01-01T00:00:00Z', LABEL)]],
+        comments=[[comment(103, '2027-01-02T00:00:00Z', 'Ruling: Do not apply this.',
+                           stranger)]])
+    add('o/r', 9, [LABEL], events=[[event('labeled', '2027-01-05T00:00:00Z', LABEL)]],
+        comments=[[comment(106, '2027-01-04T00:00:00Z', 'Ruling: Old answer.')]])
+    add('o/r', 10, [LABEL], events=[[event('labeled', '2027-01-05T00:00:00Z', LABEL)]],
+        comments=[[comment(107, '2027-01-05T01:00:00Z',
+                           'Ask: which option?\n\nRuling: Quoted answer.')]])
+    add('o/r', 8, comments=[[comment(104, '2027-01-01T01:00:00Z', 'Ruling: Ignored.')]])
+    listing('o/r', LABEL, [31, 10, 7, 9])
+
+    u41 = 'https://github.com/o/asks/issues/41#issuecomment-410'
+    u42 = 'https://github.com/o/asks/issues/42#issuecomment-420'
+    u43 = 'https://github.com/o/asks/issues/43#issuecomment-430'
+    add('o/asks', 40, [LABEL], comments=[[
+        comment(400, '2027-02-01T05:00:00Z', 'Ask: which option?\n\nNo line.'),
+        comment(401, '2027-02-01T05:01:00Z', 'Ruling: Do it.')]])
+    add('o/asks', 41, [HOLD], comments=[[
+        comment(410, '2027-02-01T05:00:00Z', 'Ask: which option?\n\nNo line.', url=u41)]])
+    add('o/asks', 42, [LABEL], comments=[[
+        comment(420, '2027-02-01T05:00:00Z',
+                'Ask: which option?\n\nFails the two-way test: money; it costs.', url=u42)]])
+    add('o/asks', 43, [HOLD], comments=[[
+        comment(430, '2027-02-01T05:00:00Z',
+                'Ask: which option?\n\nFails the two-way test: security and trust; it does.',
+                url=u43)]])
+    add('o/asks', 44, [LABEL], user=member,
+        body='Fails the two-way test: public name; it names.')
+    add('o/asks', 45, [LABEL], user=member, body='An ask without the line.')
+    add('o/asks', 46, [LABEL], body='Fails the two-way test: money; it costs.')
+    add('o/asks', 61)
+    listing('o/asks', LABEL, [40, 42, 44, 45, 46])
+    listing('o/asks', HOLD, [41, 43])
+    pulls('o/asks', [61])
+
+    u50 = 'https://github.com/o/mixed/issues/50#issuecomment-500'
+    add('o/mixed', 50, [LABEL], comments=[[
+        comment(501, '2027-02-01T06:02:00Z', 'Ask: which option?\n\nNo line.', stranger),
+        comment(500, '2027-02-01T06:01:00Z',
+                'Ask: which option?\n\nFails the two-way test: money; it costs.', url=u50)]])
+    listing('o/mixed', LABEL, [50])
+    can('o/mixed', 'member', 'admin')
+    can('o/mixed', 'stranger', 'read')
+
+    u55 = 'https://github.com/o/newest/issues/55#issuecomment-551'
+    add('o/newest', 55, [HOLD], comments=[[
+        comment(550, '2027-02-01T07:01:00Z',
+                'Ask: which option?\n\nFails the two-way test: money; it costs.'),
+        comment(551, '2027-02-01T07:02:00Z', 'Ask: which option?\n\nNo line.', url=u55)]])
+    listing('o/newest', HOLD, [55])
+
+    u52 = 'https://github.com/o/rulingheading/issues/52#issuecomment-520'
+    u53 = 'https://github.com/o/rulingheading/issues/53#issuecomment-530'
+    add('o/rulingheading', 51, [HOLD], comments=[[
+        comment(510, '2027-01-01T04:06:00Z', 'Ask: which option?\n\nNo line.'),
+        comment(511, '2027-01-01T04:07:00Z', '## Ruling (member, 04:07Z)')]])
+    add('o/rulingheading', 52, [HOLD], comments=[[
+        comment(520, '2027-01-01T04:08:00Z', 'Ask: which option?\n\nNo line.', url=u52),
+        comment(521, '2027-01-01T04:07:00Z', '## Ruling (member, 04:07Z)')]])
+    add('o/rulingheading', 53, [HOLD], comments=[[
+        comment(530, '2027-01-01T04:06:00Z', 'Ask: which option?\n\nNo line.', url=u53),
+        comment(531, '2027-01-01T04:07:00Z', '## Ruling (member, 04:07Z)', stranger)]])
+    listing('o/rulingheading', HOLD, [51, 52, 53])
+
+    u610 = 'https://github.com/o/pulls/issues/61#issuecomment-610'
+    u620 = 'https://github.com/o/pulls/issues/62#issuecomment-620'
+    add('o/pulls', 61, comments=[[
+        comment(610, '2027-02-01T08:00:00Z', 'Ask: which option?\n\nNo line.', url=u610)]])
+    add('o/pulls', 62, [LABEL, HOLD], comments=[[
+        comment(620, '2027-02-01T08:00:00Z', 'Ask: which option?\n\nNo line.', url=u620)]])
+    listing('o/pulls', LABEL, [62])
+    listing('o/pulls', HOLD, [62])
+    pulls('o/pulls', [61, 62])
+
+    add('o/gatekeep', 70, [LABEL], comments=[[
+        comment(700, '2027-02-01T09:00:00Z',
+                'Ask: which option?\n\nFails the two-way test: money; it costs.')]])
+    add('o/gategone', 71, [LABEL], comments=[[
+        comment(710, '2027-02-01T09:00:00Z', 'Ask: which option?\n\nNo line.')]])
+    add('o/gatenoask', 72, [LABEL], user=member, body='No line here.')
+    add('o/gatescript', 73, [LABEL], user=member,
+        body='Fails the two-way test: security and trust; it matters.')
+    add('o/gateoutside', 74, [LABEL],
+        body='Fails the two-way test: security and trust; it matters.')
+    add('o/gatelabel', 75, user=member, comments=[[
+        comment(750, '2027-02-01T09:00:00Z', 'Ask: which option?')]])
+    add('o/gatebot', 76, [LABEL], user=bot, comments=[[
+        comment(760, '2027-02-01T09:00:00Z',
+                'Ask: which option?\n\nFails the two-way test: money; it costs.', bot)]])
+    add('o/gatebot', 77, [LABEL], user=unlisted_bot, comments=[[
+        comment(770, '2027-02-01T09:00:00Z',
+                'Ask: which option?\n\nFails the two-way test: money; it costs.',
+                unlisted_bot)]])
+    add('o/gatefail', 78, [LABEL], user=broken, comments=[[
+        comment(780, '2027-02-01T09:00:00Z', 'Ask: which option?\n\nNo line.', broken)]])
+    listing('o/gatekeep', LABEL, [70])
+    listing('o/gategone', LABEL, [71])
+    listing('o/gatenoask', LABEL, [72])
+    listing('o/gatescript', LABEL, [73])
+    listing('o/gateoutside', LABEL, [74])
+    listing('o/gatelabel', LABEL, [])
+    listing('o/gatebot', LABEL, [76, 77])
+    listing('o/gatefail', LABEL, [78])
+    can('o/gatekeep', 'member', 'admin')
+    can('o/gategone', 'member', 'admin')
+    can('o/gatenoask', 'member', 'admin')
+    can('o/gatescript', 'member', 'write')
+    can('o/gateoutside', 'stranger', 'read')
+    can('o/gatelabel', 'member', 'admin')
+    can('o/gatefail', 'broken', config.Failure('permission read failed'))
 
     saved_gh = gh
     saved_env = os.environ.pop(config.ENV, None)
@@ -282,7 +649,12 @@ def selftest():
         trusted = trust.load_trust(settings, run=fake)
 
         def all_comments(number):
-            return [found for page in pages_by_item[number] for found in page]
+            return [found for page in found_items[('o/r', number)]['comments']
+                    for found in page]
+
+        def all_events(number):
+            return [found for page in found_items[('o/r', number)]['events']
+                    for found in page]
 
         def run_main(argv):
             previous = os.environ.pop(config.ENV, None)
@@ -303,18 +675,30 @@ def selftest():
             return [call for call in made_calls
                     if 'events' in ' '.join(call) or 'comments' in ' '.join(call)]
 
+        def replaced_writes(repo, number):
+            return (
+                ('api', '--method', 'POST', f'repos/{repo}/issues/{number}/labels',
+                 '-f', f'labels[]={HOLD}'),
+                ('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{LABEL}'),
+                ('api', '--method', 'POST', f'repos/{repo}/issues/{number}/comments',
+                 '-f', f'body={REFUSED}'),
+            )
+
+        def upper_first(text):
+            return text[0].upper() + text[1:]
+
         cases = [
             ('a trusted ruling is the last trusted comment',
-             find_ruling(all_comments(7), trusted, latest_label_since(events[7])),
+             find_ruling(all_comments(7), trusted, latest_label_since(all_events(7))),
              (101, 'Use option B.')),
             ('an untrusted ruling is not found',
-             find_ruling(all_comments(31), trusted, latest_label_since(events[31])), None),
+             find_ruling(all_comments(31), trusted, latest_label_since(all_events(31))), None),
             ('a ruling older than the label is not found',
-             find_ruling(all_comments(9), trusted, latest_label_since(events[9])), None),
+             find_ruling(all_comments(9), trusted, latest_label_since(all_events(9))), None),
             ('a ruling inside an ask is not found',
-             find_ruling(all_comments(10), trusted, latest_label_since(events[10])), None),
+             find_ruling(all_comments(10), trusted, latest_label_since(all_events(10))), None),
             ('another label event does not move the floor',
-             latest_label_since(events[7]), '2027-01-01T00:00:00Z'),
+             latest_label_since(all_events(7)), '2027-01-01T00:00:00Z'),
             ('pages are flattened',
              [found['id'] for found in pages('repos/o/r/issues/7/comments?per_page=100')],
              [101, 102, 105]),
@@ -324,6 +708,29 @@ def selftest():
              find_ruling([quoted[1]], trusted, None), (202, 'Use option E.')),
             ('a carriage return is stripped from the ruling',
              find_ruling([quoted[2]], trusted, None), (203, 'Use option E.')),
+        ]
+
+        for category in ('one-way door', 'security and trust', 'money', 'outward step',
+                         'public name', 'standing approval'):
+            cases.append((
+                f'each category is read: {category}',
+                (fails_category(f'Fails the two-way test: {category}; it matters.'),
+                 fails_category(
+                     f'Fails the two-way test: {upper_first(category)}; it matters.')),
+                (category, category)))
+        cases += [
+            ('a category without a reason is refused',
+             (fails_category('Fails the two-way test: money'),
+              fails_category('Fails the two-way test: money;'),
+              fails_category('Fails the two-way test: money; ')),
+             (None, None, None)),
+            ('an unknown category is refused',
+             (fails_category(
+                 'Fails the two-way test: <category>; <one sentence saying why>'),
+              fails_category('Fails the two-way test: naming; it is a name.')),
+             (None, None)),
+            ('the line counts only at the start of a line',
+             fails_category('x Fails the two-way test: money; it costs.'), None),
         ]
 
         rc, out, err, made_calls, made_writes = run_main(['apply', 'o/r#7', '--dry-run'])
@@ -369,9 +776,108 @@ def selftest():
             'pending prints the item with a trusted ruling alone',
             (rc, out, made_writes), (0, 'o/r#7 Use option B.\n', ())))
 
+        rc, out, err, made_calls, made_writes = run_main(['asks', 'o/newest'])
+        cases.append((
+            'the newest ask decides',
+            (rc, out, made_writes),
+            (0, f'o/newest#55 owner {u55}\n', ())))
+
+        rc, out, err, made_calls, made_writes = run_main(['asks', 'o/asks'])
+        cases.append((
+            'asks prints each verdict',
+            (rc, out, made_writes),
+            (0,
+             f'o/asks#41 owner {u41}\n'
+             f'o/asks#42 architect {u42}\n'
+             f'o/asks#43 review {u43}\n'
+             'o/asks#44 architect https://github.com/o/asks/issues/44\n'
+             'o/asks#45 owner no-ask\n'
+             'o/asks#46 owner no-ask\n', ())))
+
+        asked, gate_kept = run_main(['asks', 'o/mixed']), run_main(['gate', 'o/mixed#50'])
+        cases.append((
+            'an untrusted ask is not read',
+            ((asked[0], asked[1], asked[4]),
+             (gate_kept[0], gate_kept[1], gate_kept[4])),
+            ((0, f'o/mixed#50 architect {u50}\n', ()),
+             (0, 'o/mixed#50 kept needs-architect: money\n', ()))))
+
+        rc, out, err, made_calls, made_writes = run_main(['gate', 'o/gatekeep#70'])
+        cases.append((
+            'gate keeps a labelled ask with its line',
+            (rc, out, made_writes),
+            (0, 'o/gatekeep#70 kept needs-architect: money\n', ())))
+
+        rc, out, err, made_calls, made_writes = run_main(['gate', 'o/gategone#71'])
+        cases.append((
+            'gate replaces the label without the line',
+            (rc, out, made_writes),
+            (0, 'o/gategone#71 replaced needs-architect with blocked\n',
+             replaced_writes('o/gategone', 71))))
+
+        rc, out, err, made_calls, made_writes = run_main(['gate', 'o/gatenoask#72'])
+        cases.append((
+            'gate replaces the label on an item with no ask',
+            (rc, out, made_writes),
+            (0, 'o/gatenoask#72 replaced needs-architect with blocked\n',
+             replaced_writes('o/gatenoask', 72))))
+
+        scripted, outside = (run_main(['gate', 'o/gatescript#73']),
+                             run_main(['gate', 'o/gateoutside#74']))
+        cases.append((
+            'gate keeps a script-filed issue whose body has the line',
+            (scripted[0], scripted[1], scripted[4]),
+            (0, 'o/gatescript#73 kept needs-architect: security and trust\n', ())))
+        cases.append((
+            'gate ignores the body of an outside author',
+            (outside[0], outside[1], outside[4]),
+            (0, 'o/gateoutside#74 replaced needs-architect with blocked\n',
+             replaced_writes('o/gateoutside', 74))))
+
+        rc, out, err, made_calls, made_writes = run_main(['gate', 'o/gatelabel#75'])
+        cases.append((
+            'gate changes nothing without the label',
+            (rc, out, made_writes, reads(made_calls)),
+            (0, 'o/gatelabel#75 unchanged: no needs-architect\n', (), [])))
+
+        kept_bot = run_main(['gate', 'o/gatebot#76'])
+        gone_bot = run_main(['gate', 'o/gatebot#77'])
+        called = [any('collaborators' in ' '.join(call) for call in made_calls)
+                  for made_calls in (kept_bot[3], gone_bot[3])]
+        cases.append((
+            'gate reads a bot by the configuration',
+            ((kept_bot[0], kept_bot[1], kept_bot[4], called[0]),
+             (gone_bot[0], gone_bot[1], gone_bot[4], called[1])),
+            ((0, 'o/gatebot#76 kept needs-architect: money\n', (), False),
+             (0, 'o/gatebot#77 replaced needs-architect with blocked\n',
+              replaced_writes('o/gatebot', 77), False))))
+
+        rc, out, err, made_calls, made_writes = run_main(['gate', 'o/gatefail#78'])
+        cases.append((
+            'gate fails when the permission read fails',
+            (rc, made_writes), (1, ())))
+
+        rc, out, err, made_calls, made_writes = run_main(['asks', 'o/rulingheading'])
+        cases.append((
+            'asks reads a ruling written as a heading',
+            (rc, out, made_writes),
+            (0, f'o/rulingheading#52 owner {u52}\n'
+                f'o/rulingheading#53 owner {u53}\n', ())))
+
+        rc, out, err, made_calls, made_writes = run_main(['asks', 'o/pulls'])
+        cases.append((
+            'asks reads an open pull request with neither label',
+            (rc, out, made_writes),
+            (0, f'o/pulls#61 owner {u610}\n'
+                f'o/pulls#62 owner {u620}\n', ())))
+
         cases += [
             ('bad usage with no command', run_main([])[0], 2),
             ('bad usage with no item number', run_main(['apply', 'o/r'])[0], 2),
+            ('asks refuses a missing repository', run_main(['asks'])[0], 2),
+            ('gate refuses a missing item number', run_main(['gate', 'o/r'])[0], 2),
+            ('asks refuses --dry-run', run_main(['asks', 'o/r', '--dry-run'])[0], 2),
+            ('gate refuses --dry-run', run_main(['gate', 'o/r#7', '--dry-run'])[0], 2),
         ]
     finally:
         globals()['gh'] = saved_gh
