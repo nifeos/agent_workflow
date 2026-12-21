@@ -146,6 +146,9 @@ USR_LINKS = ("bin", "sbin", "lib", "lib32", "lib64", "libx32")
 SYSTEM_TREES = ("/run", "/proc", "/sys", "/dev", "/etc", "/usr", "/var", "/boot", "/bin",
                 "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/opt", "/srv", "/mnt",
                 "/media", "/root", "/snap")
+# /tmp, and what it resolves to: macOS makes /tmp a link to /private/tmp, so a check that
+# compares a resolved path against the bare name never matches there.
+TEMPORARY_TREES = frozenset(("/tmp", os.path.realpath("/tmp")))
 PODMAN = "/usr/bin/podman"
 CONMON = "/usr/bin/conmon"
 CRUN = "/usr/bin/crun"
@@ -345,7 +348,7 @@ def _passwd_home(pw_dir=None):
         raise Refusal("the passwd home is the root directory")
     if not os.path.isdir(real):
         raise Refusal("the passwd home is not an existing directory")
-    if real == "/tmp" or any(inside(real, tree) for tree in SYSTEM_TREES):
+    if real in TEMPORARY_TREES or any(inside(real, tree) for tree in SYSTEM_TREES):
         raise Refusal("the passwd home is /tmp or inside a system tree")
     return real
 
@@ -375,7 +378,8 @@ def check_read_only(path, *, home, root, private):
     if not os.path.exists(given):
         refuse("the path does not exist")
     real = os.path.realpath(given)
-    if real == "/tmp" or (inside(real, "/tmp") and not inside(real, home_real)) or \
+    if real in TEMPORARY_TREES or \
+            any(inside(real, tree) and not inside(real, home_real) for tree in TEMPORARY_TREES) or \
             any(inside(real, tree) for tree in SYSTEM_TREES):
         refuse("the path is /tmp or inside a system tree")
     if not (inside(real, home_real) and real != home_real):
