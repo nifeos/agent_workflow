@@ -25,8 +25,9 @@ configured ledger label are not counted or listed, and neither are issues carryi
 configured ignore list (`labels.ignore`); the configured `[lease] label` and `[outbox]` pending
 and sent labels are added to that list. Health's `untriaged` count uses `triage.py`'s `untriaged`
 definition, so it excludes ready, claimed, closed-label, ledger-label and ignored issues exactly as
-`triage.py` does. Open issues are read through `triage.py`'s paginated `issues()`, so every open
-issue is read.
+`triage.py` does. An issue carrying a label in `labels.closed` is not listed in Next and is not
+counted in Health's `ready` count, as `triage.ready` excludes it. Open issues are read through
+`triage.py`'s paginated `issues()`, so every open issue is read.
 
 Exit 0 on success, 1 when GitHub fails, 2 on bad usage.
 
@@ -100,6 +101,7 @@ def short_ref(ref, repo):
 def sections(repo, issues, pulls, labels, wip_limit, edges=()):
     ready_labels = set(labels['ready'])
     hold_labels = set(labels['holds'])
+    closed_labels = set(labels['closed'])
     request_label = labels['request']
     rendered = {f'{repo}#{issue["number"]}' for issue in issues}
     rendered |= {f'{repo}#{pull["number"]}' for pull in pulls}
@@ -111,7 +113,7 @@ def sections(repo, issues, pulls, labels, wip_limit, edges=()):
     requests = []
     for issue in issues:
         found = names(issue)
-        is_ready = bool(found & ready_labels)
+        is_ready = bool(found & ready_labels) and not bool(found & closed_labels)
         holds = sorted(found & hold_labels)
         ref = f"{repo}#{issue['number']}"
         blockers = sorted({blocker for blocker, blocked in active if blocked == ref})
@@ -336,6 +338,9 @@ def selftest():
          'labels': [{'name': 'outbound-sent'}], 'assignees': [], 'body': ''},
         {'number': 16, 'title': 'closed-label', 'labels': [{'name': 'wontfix'}],
          'assignees': [], 'body': ''},
+        {'number': 17, 'title': 'closed-ready',
+         'labels': [{'name': 'triaged'}, {'name': 'duplicate'}],
+         'assignees': [], 'body': ''},
     ]
     pulls = [
         {'number': 7, 'title': 'lane', 'isDraft': False, 'labels': [],
@@ -462,11 +467,17 @@ def selftest():
          '#14' in text or 'outbox-pending-issue' in text, False),
         ('outbox sent issue is absent',
          '#15' in text or 'outbox-sent-issue' in text, False),
-        ('open issue count excludes ledger and ignored', '- open issues: 10' in text, True),
+        ('open issue count excludes ledger and ignored', '- open issues: 11' in text, True),
         ('assigned issue is in Now', '- #10 claimed: calef' in text, True),
         ('assigned issue is counted once', text.count('#10'), 1),
         ('assigned issue is not untriaged', '- untriaged: 2' in text, True),
         ('closed label unassigned issue is not untriaged', '- untriaged: 2' in text, True),
+        ('closed ready label issue is read and absent from Next and ready count',
+         (17 in [i['number'] for i in read_issues],
+          '- #17 closed-ready' not in text,
+          '- ready: 1' in text,
+          [i['number'] for i in triage.ready(read_issues, labels)].count(17)),
+         (True, True, True, 0)),
         ('read queries open issues through the oldest-first GraphQL read',
          (bool(issue_calls)
           and issue_calls[0][:4] == ('api', 'graphql', '--paginate', '--slurp')
@@ -483,7 +494,7 @@ def selftest():
         ('health keeps owner order',
          0 <= merged.find('- settings drift: clean') < merged.find('- weekly: all green'),
          True),
-        ('health replaces open issues', '- open issues: 10' in merged
+        ('health replaces open issues', '- open issues: 11' in merged
          and merged.count('- open issues:') == 1, True),
         ('health does not duplicate settings drift',
          merged.count('- settings drift:') == 1, True),
