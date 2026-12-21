@@ -25,6 +25,9 @@
 #   owner         a `git commit` or `git push` in a worktree whose open pull request names
 #                 another owner, or, once the ledger knows the caller, an owner that is not an
 #                 agent's UUID in it
+#   bare-session  `claude` with `-p` or `--print`, and `opencode run`: a session an agent starts by
+#                 hand instead of through `script/opencode_junior start`, in any wrapper the hook
+#                 skips (`env`, `sudo`, ...)
 #   kill-by-name  `pkill`, `killall`, `killall5`, `skill` and `fuser -k` or `--kill` in any form,
 #                 and `xargs` into one, through any wrapper the hook skips (`sudo`, `env`, ...)
 #   kill-foreign  `kill` with a target other than its own `$!`, a PID file read with `cat` or
@@ -280,6 +283,14 @@ RULES = {
         "a name under another provider's address misattributes it (nifeos/agent_workflow#92)",
         "sign with exactly the trailer your brief or your launcher gave you, and if none was "
         "given, stop and ask; quote an example of a wrong trailer in backticks"),
+    "bare-session": (
+        "never start a session with `claude -p` (`--print`) or `opencode run`",
+        "a session started by hand is outside the launcher: no slot in `status`, no `per_owner` "
+        "or credit reserve, no ledger row, no sandbox or scoped token, and its exit cannot be "
+        "waited on (nifeos/agent_workflow#294)",
+        "start it with `script/opencode_junior start`; a plan or final review is a "
+        "`pull-request-reviewer` started with `--agent pull-request-reviewer --parent <your "
+        "agent id>` and the reviewer's model, as agents/lane.md says"),
     "kill-by-name": (
         "never `pkill`, `killall`, `killall5`, `skill` or `fuser -k` (`--kill`), and never "
         "`xargs` into one",
@@ -409,6 +420,20 @@ def program_of(tokens):
     if i >= len(tokens):
         return None, []
     return os.path.basename(tokens[i]), tokens[i + 1:]
+
+
+def bare_session(program, rest):
+    """True when `program rest` starts a session outside the launcher: `claude` given `-p`, a
+    cluster holding `p` or `--print` (or a prefix of it, as the CLI accepts) before `--`, or
+    `opencode run`. A quoted span is `_q_` by now, so `sh -c "claude -p x"` is not seen."""
+    args = rest[:rest.index("--")] if "--" in rest else rest
+    if program == "opencode":
+        return next((a for a in args if not a.startswith("-")), None) == "run"
+    if program != "claude":
+        return False
+    return any(a == "-p" or (_CLUSTER.fullmatch(a) and "p" in a)
+               or (len(a) > 3 and a.startswith("--") and "--print".startswith(a))
+               for a in args)
 
 
 def parse_git(rest):
@@ -742,6 +767,8 @@ def refusal(command, cwd):
     """(id, message) for the first rule `command` breaks, or None to allow it."""
     for tokens in simple_commands(command):
         program, rest = program_of(tokens)
+        if bare_session(program, rest):
+            return "bare-session", message("bare-session")
         if program not in ("git", "gh"):
             continue
         sub, args, cvals, cdirs = None, [], [], []
@@ -1450,6 +1477,27 @@ CASES = [
     ("echo " + "1" * 20000, None),
     # kill: order
     ("git stash; pkill x", "stash"),
+    # bare-session (#294)
+    ("claude -p 'review this'", "bare-session"),
+    ("claude -p review", "bare-session"),
+    ("claude --print review", "bare-session"),
+    ("claude --pri review", "bare-session"),
+    ("claude --agent pull-request-reviewer --dangerously-skip-permissions -p x", "bare-session"),
+    ("claude -dp x", "bare-session"),
+    ("env CLAUDE_X=1 claude -p x", "bare-session"),
+    ("cd /w && nohup sudo claude -p x", "bare-session"),
+    ("/usr/local/bin/claude -p x", "bare-session"),
+    ("echo hi | claude -p", "bare-session"),
+    ("opencode run --agent x y", "bare-session"),
+    ("OPENCODE_CONFIG_DIR=o opencode run --agent x", "bare-session"),
+    ("claude --version", None),
+    ("claude --permission-mode plan", None),
+    ("claude -- -p", None),
+    ("opencode session list", None),
+    ("echo claude -p x", None),
+    ("grep -n 'claude -p' README.md", None),
+    ("script/opencode_junior start /w b --agent pull-request-reviewer --parent p", None),
+    ("git commit -m 'run claude -p'", None),
 ]
 
 
