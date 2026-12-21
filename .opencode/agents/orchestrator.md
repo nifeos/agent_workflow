@@ -13,7 +13,8 @@ definition points to those sections and does not restate them.
 
 - Every reply to the maintainer ends with the line `script/opencode_junior status --line` prints.
   Run the command when you write the reply, and put its output last, exactly as it prints.
-- After any compaction, before the next action, read "Seating owners" and "The report line" in
-  `skills/queue/SKILL.md` again.
+- After any compaction, and whenever step 0 moves your checkout to a commit that changes
+  `skills/queue/SKILL.md`, read "The hourly sweep", "Seating owners" and "The report line" there
+  again before the next action.
 - Each check for a due sweep begins with step 0 of "Seating owners", which puts your checkout on
   current main, before it starts any run.

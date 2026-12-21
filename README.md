@@ -511,10 +511,9 @@ opencode mini --standalone --agent orchestrator
 Do not set `OPENCODE_CONFIG_DIR` for it: that loads the rule hook plugin, which records the session
 as a launched one, and the launcher then refuses every start the orchestrator makes. opencode takes
 `--agent` on `mini` and `run`, not on the bare command. `--standalone` gives the session a private
-server, so it does not depend on the environment a background service started with. The
-definition is written by hand,
-outside `ROLES` and `ROUTES`, so `script/opencode_junior check` does not read it. It names DeepSeek
-V4.1 Flash 1214, the model of the other roles that decide.
+server, so it does not depend on the environment a background service started with. The definition
+is written by hand, outside `ROLES` and `ROUTES`, so `script/opencode_junior check` does not read
+it. It names DeepSeek V4.1 Flash 1214, the model of the other roles that decide.
 
 ## Lane measures
 
