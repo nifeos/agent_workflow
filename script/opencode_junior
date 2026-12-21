@@ -406,7 +406,9 @@ stand-in or the ledger.
 scripts it calls in-process (`triage.py`, `deps.py`, `trust.py`) run `gh` without a timeout, so a
 stalled read there holds the line until `gh` gives up. The slots count is the runs the launcher
 admitted; a lane a seated owner launches with opencode's `subagent` action is not among them
-(nifeos/agent_workflow#306).
+(nifeos/agent_workflow#306). The `tool_output` and `compaction` settings in `opencode/opencode.json`
+are global to every role run with this configuration directory, and when opencode's own model table
+gives a window not larger than the buffer, opencode falls back to its default threshold.
 """
 
 import concurrent.futures
