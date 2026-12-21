@@ -359,6 +359,42 @@ def selftest():
         items('o/r')
     finally:
         globals()['gh'] = real_gh
+
+    def with_gh(fake, thunk):
+        real = globals()['gh']
+        globals()['gh'] = fake
+        try:
+            return thunk()
+        finally:
+            globals()['gh'] = real
+
+    def safe(thunk):
+        try:
+            return thunk()
+        except Failure as err:
+            return f'Failure: {err}'
+
+    def error_of(thunk):
+        try:
+            return thunk()
+        except Failure as err:
+            return str(err)
+        return None
+
+    merged_reply = ('{"number": 4, "state": "closed", "closed_at": "2026-12-21T00:31:40Z", '
+                    '"pull_request": {"merged_at": "2026-12-21T00:31:39Z"}}')
+    completed_reply = ('{"number": 5, "state": "closed", "state_reason": "completed", '
+                       '"closed_at": "2026-12-21T00:01:02Z"}')
+    native_reply = ('[{"number": 2, "body": "", "blockedBy": {"nodes": [{"id": "I_kwDOAAAA", '
+                    '"number": 3, "state": "OPEN", "title": "a target", "url": '
+                    '"https://github.com/o/r/issues/3"}], "totalCount": 1}}]')
+
+    def not_found(*args):
+        raise Failure('gh: Not Found (HTTP 404)')
+
+    def fake_issue_list(*args):
+        return native_reply if args[0] == 'issue' else '[]'
+
     cases = [
         ('normalize hash', normalize('#4', 'o/r'), 'o/r#4'),
         ('normalize full', normalize('o/r#5', 'x/y'), 'o/r#5'),
@@ -412,6 +448,24 @@ def selftest():
                      lambda ref: {'kind': 'pull-request', 'state': 'closed',
                                   'merged_at': '2026-12-21T00:31:39Z'}),
          ([], ['cleared: o/r#2 -> o/r#1 (merged 2026-12-21T00:31:39Z)'])),
+        ('target state reads merged pull request',
+         safe(lambda: with_gh(lambda *args: merged_reply, lambda: target_state('o/r#4'))),
+         {'kind': 'pull-request', 'state': 'closed', 'merged_at': '2026-12-21T00:31:39Z',
+          'closed_at': '2026-12-21T00:31:40Z'}),
+        ('target state reads completed issue',
+         safe(lambda: with_gh(lambda *args: completed_reply, lambda: target_state('o/r#5'))),
+         {'kind': 'issue', 'state': 'closed', 'state_reason': 'completed',
+          'closed_at': '2026-12-21T00:01:02Z', 'merged_at': None}),
+        ('target state treats 404 as missing',
+         safe(lambda: with_gh(not_found, lambda: target_state('o/r#6'))),
+         {'kind': 'missing'}),
+        ('target state refuses malformed reply',
+         error_of(lambda: with_gh(lambda *args: '[1]', lambda: target_state('o/r#7'))),
+         'o/r#7: issue read is malformed'),
+        ('items reads native edge nodes',
+         safe(lambda: with_gh(fake_issue_list, lambda: items('o/r'))),
+         [{'ref': 'o/r#2', 'number': 2, 'kind': 'issue', 'body': '',
+           'blocked_by': ['o/r#3']}]),
         ('shipped config equals defaults', settings, config.DEFAULTS),
         ('shipped decision-maker', settings['governance']['decision_maker'], 'calef'),
         ('resolved config keeps prior values', without_ignore, prior_values),
@@ -420,13 +474,6 @@ def selftest():
         ('items reads past 30', [call[call.index('--limit') + 1] if '--limit' in call else None
                                  for call in item_calls], ['1000', '1000']),
     ]
-
-    def error_of(thunk):
-        try:
-            thunk()
-        except Failure as err:
-            return str(err)
-        return None
 
     with tempfile.TemporaryDirectory() as tmp:
         override_path = os.path.join(tmp, 'override.toml')
