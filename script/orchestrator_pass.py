@@ -95,8 +95,7 @@ log of a `drain` that outlived its pass stays until someone removes it. A queued
 foreground start, so its report is only in that log, and nobody starts the watch runs it names until
 the next sweep, unless someone reads it. Under `earliest-deadline-first` the deadline decides
 between hand-offs and queued starts, so a hand-off behind an earlier deadline waits for a later
-pass. A repository whose reads keep failing ends one pass in each `REST_MINUTES`. Seats that start
-close together can lose a lease row, because `lease.py` rewrites the whole table without a lock.
+pass. A repository whose reads keep failing ends one pass in each `REST_MINUTES`.
 `github_clear` does not read `Part of` lanes until nifeos/agent_workflow#414 lands, so a repository
 whose ready issues are all held that way gets a seat that starts nothing, and then rests
 `IDLE_REST_MINUTES`. A dry run names each waiting review that fits the slots, and does not apply
