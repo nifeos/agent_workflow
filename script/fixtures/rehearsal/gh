@@ -346,7 +346,7 @@ def pull_request_item(state, name, number):
     return found
 
 
-def add_entry(state, found, kind, name, anchor, stamp, body, **fields):
+def add_entry(github, found, kind, name, anchor, stamp, body, **fields):
     """Add to the `comments` or `reviews` of the pull request `found`, and give the entry."""
     entries = found.setdefault(kind, [])
     entry = {stamp: datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
@@ -355,7 +355,7 @@ def add_entry(state, found, kind, name, anchor, stamp, body, **fields):
                          f'#{anchor}-{len(entries) + 1}',
              'user': {'login': 'calef', 'type': 'User'}, **fields}
     entries.append(entry)
-    save_state(state)
+    save_state(github)
     return entry
 
 
