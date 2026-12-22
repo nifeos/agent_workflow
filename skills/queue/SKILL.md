@@ -334,7 +334,8 @@ action: the first row that matches it.
 | the junior waiter exits 2 (`running`) | not an event; start the waiter again |
 | `script/review_wait` prints `review-landed <url>` (exit 0), or a shepherd's brief opens `review-ended <owner>/<repo>#<N> landed <url>` | the reviewer ended and its review is on the pull request: take the `new-lane` route for that one pull request in the same turn, without waiting for the sweep or for the lane to read as idle, and read no other pull request |
 | `script/review_wait` prints `review-missing <result line>` (exit 2), or a brief opens `review-ended <owner>/<repo>#<N> missing` | the reviewer ended without posting a review: a failure, never an answered wait. A review that Opus 5.6 declined has already run once more on Opus 5.5 when its time allowed, so start no second reviewer for this wait; record `parked: sweep (review missing)` and report the result line to the maintainer |
-| `script/review_wait` prints `review-refused <message>` (exit 3) | the launcher started no reviewer, or Opus 5.6 declined and the run on Opus 5.5 was refused or queued (stderr names the decline); leave the wait standing for the sweep, which starts on Opus 5.6 again |
+| `script/review_wait` prints `review-refused <message>` (exit 3) | the launcher started no reviewer, or Opus 5.6 declined and the run on Opus 5.5 was refused (stderr names the decline); leave the wait standing for the sweep, which starts on Opus 5.6 again |
+| `script/review_wait` prints `review-queued <position> (<reason>)` or `review-queued running` (exit 4) | the review waits on this host, or runs already, and starts without you. A shepherd wakes when a queued one ends; one that already runs in someone's own foreground run is acted on by its starter. Start no other reviewer, and leave the wait standing |
 | a `junior-start` route, or a `hand-off` line in `script/opencode_junior status` | "The junior hand-off" |
 | a `review` route, or `new-lane` on an answered review wait | as `agents/shepherd.md` ("Stalled lanes") says |
 | `closed` | drop the row |
@@ -345,8 +346,10 @@ When the Claude subscription's limit is reached, no reviewer runs: a review wait
 and the sweep leaves it standing until the limit resets. The launcher is the test: `script/opencode_junior
 start` exits with `Claude Code did not start the reviewer` and the reason. Do not assume the state;
 see the refusal. A review answers the wait as
-`script/stale_lanes` ("RULE 5") says. The shepherd starts the reviewer at each sweep; a wait held by
-a refused start is tried again at the next sweep.
+`script/stale_lanes` ("RULE 5") says. The shepherd starts the reviewer at each sweep. A start
+refused for a slot waits in the review queue, and one refused for another reason waits for the
+sweep, which tries it again. The session that runs the orchestrator runs `script/review_wait next`
+at each check, before it seats or sweeps.
 
 Whoever starts a plan or final reviewer starts it under `script/review_wait run <owner>/<repo>#<N>
 -- start ...`, which is the waiter on its exit: the launcher's foreground `start` returns when the
@@ -355,8 +358,8 @@ The exit is the event, so the lane's next step starts when the review lands, and
 mover between them. A starter that is not the shepherd (a top-level session) adds `--wake
 <checkout> --parent <uuid>`, which starts one detached shepherd run for that pull request with the
 brief `review-ended <owner>/<repo>#<N> landed <url>` or `... missing`; a shepherd run started so
-routes that pull request alone, by the three rows above. The sweep stays the backstop for a
-session that died before it could act.
+routes that pull request alone, by the `review-landed` and `review-missing` rows above. The
+sweep stays the backstop for a session that died before it could act.
 
 ## Dependency reviews
 
@@ -369,7 +372,7 @@ no other mover that reads the code. From a checkout of nifeos/agent_workflow, ru
 
 | first word | action |
 |---|---|
-| `none`, with `no-review` or `older-head` | launch a `pull-request-reviewer` with the brief `dependency <pull request URL>`; the mover is `lane <its agent id>`; when it ends, run `read` again. One review per head: when a reviewer you launched for this head has ended and `read` still gives `none`, report the pull request to the maintainer and launch no other |
+| `none`, with `no-review` or `older-head` | launch a `pull-request-reviewer` with the brief `dependency <pull request URL>`; the mover is `lane <its agent id>`; when it ends, run `read` again. A reviewer start refused for a slot is not queued: start it again at the next check. One review per head: when a reviewer you launched for this head has ended and `read` still gives `none`, report the pull request to the maintainer and launch no other |
 | `none`, with `malformed` | report the review's URL to the maintainer; launch no second review |
 | `nothing-flagged` | when the repository calls the arm workflow (`gh api repos/<owner>/<repo>/contents/.github/workflows/arm.yml` succeeds), arm at the commit it names: `gh pr merge <N> -R <owner>/<repo> --auto --<method> --match-head-commit <sha>`, with `--merge` or `--squash` as the table under "Arming, per repository" gives; then start `script/pr_wait` where its exit reaches you ("The watcher"), and the mover is `queue`. Otherwise, or in a repository whose row there is not a `gh pr merge` command, report it to the maintainer instead: without the arm workflow nothing disarms the pull request when Dependabot pushes a newer version to it |
 | `flagged` | report the review's URL to the maintainer and park it, `parked: architect <review URL>`; never arm it |
@@ -701,8 +704,10 @@ nifeos/agent_workflow. Step 0 comes first, once for each check and before that c
    `owner=repo-owner:<owner>/<repo>`.
 3. The organization has a free launcher slot: `script/opencode_junior status` prints
    `slots <used>/<total>` with `<used>` below `<total>`.
-4. At least one issue passes tests 1 to 4 of that section's launchable test; stop at the first
-   that does. Tests 5 and 6 need reading, and they are the owner's.
+4. At least one issue passes tests 1 to 4 of that section's launchable test, including test 4's
+   refusal of an issue that an open or merged pull request closes or an open or merged lane pull
+   request names as part of its work; stop at the first that does. Tests 5 and 6 need reading,
+   and they are the owner's.
 
 A repository also gets its owner when tests 1 and 2 hold and `agents/repo-owner/scripts/ruling.py
 asks <owner>/<repo>` prints a line whose second word is `owner` or `review`, whatever test 4
@@ -755,16 +760,20 @@ The slots and queued counts are those `script/opencode_junior status` prints. Th
 the launcher admitted, a seat's lanes among them ("Seating owners"). The launchable count is the
 issues, across every repository with a ledger issue, that pass tests 1 to 4 of the launchable test
 in `agents/repo-owner.md` ("The top-up"). The script counts them, not the session, so the line is
-never written by hand. The line comes after every `WAITING` line the report carries, so the line is
-last at the end of a report.
+never written by hand. The count may carry its age, `launchable <n> (<m> min old)`, and is read at
+most once every 5 minutes for the whole host. The line comes after every `WAITING` line the report
+carries, so the line is last at the end of a report.
 
 `launchable unread` is a valid line. When `script/opencode_junior status --line` prints it and
 exits 1, write the line with the reason from its stderr beside it, in a report above the line and
-at a cycle start or a long wait in the same message, and carry on with the cycle. Do not stop, and
-do not run the command again in the same cycle to retry the count. From then until the next cycle,
-each line written is that output again, exactly as it printed, with its stderr reason beside it
-and the UTC time it was read, so the maintainer knows the slots and queued counts date from then,
-and the command is not run.
+at a cycle start or a long wait in the same message, and carry on with the cycle. When a refresh is
+refused and an older count is kept, the line prints that count with its age, stderr says
+`launchable count not refreshed` with the reason, and the exit is 0; write the line as printed,
+with the stderr reason beside it. In either case do not stop, and do not run the command again in
+the same cycle to retry the count. After `launchable unread`, or after
+`launchable count not refreshed` on stderr, each line written until the next cycle is that output
+again, exactly as it printed, with its stderr reason beside it and the UTC time it was read, so the
+maintainer knows the slots and queued counts date from then, and the command is not run.
 
 When a GitHub read is refused for its rate limit (a message such as `API rate limit already
 exceeded`, `graphql_rate_limit`, or an HTTP 403 or 429 rate-limit response), the orchestrator does
@@ -777,8 +786,9 @@ makes no more than one retry of that read in the cycle; when that read is a `gh 
 When the refused read is not a `gh api` call, it writes beside the refusal that no response
 headers were recorded because the read did not use `gh api -i`. It never runs `gh api rate_limit`
 again in that cycle and never repeats the refused read in a loop. When
-`script/opencode_junior status --line` itself prints `launchable unread` with a rate-limit reason,
-the same rule holds: do not run the status command again in the same cycle to retry the count.
+`script/opencode_junior status --line` itself prints `launchable unread`, or `launchable count not
+refreshed` on stderr, with a rate-limit reason, the same rule holds: do not run the status command
+again in the same cycle to retry the count.
 
 ## Rollout
 

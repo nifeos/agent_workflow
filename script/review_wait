@@ -3,6 +3,8 @@
 
     script/review_wait run <owner>/<repo>#<N> [--wake <checkout> --parent <uuid>]
                        -- <script/opencode_junior start arguments for a pull-request-reviewer>
+    script/review_wait next
+    script/review_wait carry <owner>/<repo>#<N>        (started by `next` only)
     script/review_wait --selftest
 
 Name: provisional, minted 2026-12-21 (UTC) by lane/298-start-on-reviewer-exit
@@ -27,29 +29,66 @@ session to `wait` on; this script is the one place the exit and the pull request
    after a blank line, with `DECLINED_NOTE`: the models that declined and that run, and the line
    `DECLINED_LINE` the review must hold under its heading, which says which model reviewed and is
    not the attribution the reviewer's definition forbids. The copy is removed when the run returns
-   or raises, unless its output starts `orchestrator: queued`, since the queue holds its path. A
-   review that landed without that line is still `review-landed`, and this script says on stderr
-   `review_wait: the review does not say: <the line>`, so whoever started the wait puts it on the
-   pull request.
+   or raises. A review that landed without that line is still `review-landed`, and this script
+   says on stderr `review_wait: the review does not say: <the line>`, so whoever started the wait
+   puts it on the pull request.
 4. It prints one line and exits:
 
 | exit | line | meaning |
 |---|---|---|
 | 0 | `event <pr> review-landed <url>` | the reviewer ended and a review is on the pull request: the lane's `new-lane` route applies now, with no sweep between |
 | 2 | `event <pr> review-missing <launcher result line>` | the reviewer ran and ended without posting a review: routed as a failure, never as an answered wait |
-| 3 | `event <pr> review-refused <launcher message>` | the launcher did not start a reviewer (no slot, Claude Code did not start it, a refused form), or the first run declined and the launcher refused or queued the second (stderr names the decline): the wait stays standing |
-| 1 | a message on stderr | bad usage, or GitHub did not answer |
+| 3 | `event <pr> review-refused <launcher message>` | the launcher did not start a reviewer (Claude Code did not start it, a refused form, a refusal that is not queued), or the first run declined and the launcher refused the second (stderr names the decline): the wait stays standing |
+| 4 | `event <pr> review-queued <position> (<reason>)` or `event <pr> review-queued running` | no slot was free, so the review waits on this host and `next` starts it, or a process runs it already: the wait stays standing |
+| 1 | a message on stderr | bad usage, GitHub did not answer, or the state could not be read |
 
 5. With `--wake <checkout> --parent <uuid>`, exit 0 and exit 2 also start one shepherd run for that
    one pull request, detached, from the checkout: `script/opencode_junior start <checkout> <brief>
    --agent shepherd --parent <uuid> --detach --pull-request <pr>`, whose brief's only line is
    `review-ended <pr> landed <url>` or `review-ended <pr> missing`. A starter that is itself the
    shepherd reads the line and takes the route in its own turn instead, and passes no `--wake`: the
-   launcher refuses a detached start from inside a launched session.
+   launcher refuses a detached start from inside a launched session. A review that `next` started
+   always starts one, from the checkout `next` ran in, with the parent that asked.
 
 A review is found by its opening text, as `script/stale_lanes` finds one, so a reviewer that
 posts it as a pull request comment and one that posts it as a review both count. A review older
 than `T` never counts: an answered wait from an earlier round does not answer this one.
+
+# THE QUEUE
+
+A review that the launcher refuses as `not admitted` is kept in the `reviews` list of the
+orchestrator state (`script/orchestrator.py`, THE REVIEWS). Only that refusal is kept: the launcher
+checks who may start a reviewer before it admits one, so the answer proves the caller passed. A
+refusal of the parent, the form or the model, a disk refusal and a paused fleet are not kept. The
+entry holds the brief's text, so its file may be deleted, and fixed fields, never a command line.
+The start is rebuilt from them, always as `start <worktree> <brief copy> --agent
+pull-request-reviewer --parent <parent> --model <model> --line --timeout <timeout>`. A run whose
+arguments are not of that form is not kept: it exits 3 when refused. An entry a process of the same
+user wrote is checked field by field before use.
+
+`next` removes what it must, starts the waiting reviews that fit, oldest first, and returns at
+once: `event <pr> review-dropped <cause>`, `event <pr> review-started`, then `reviews waiting <n>`,
+with `(<reason>)` when one did not start. It exits 1 when it could not start a process and 2 when
+the fleet is paused. Each process it starts is `carry`, which drops an entry that is bad, whose
+pull request is not open or that already has a review dated after the request (and then wakes the
+shepherd), and otherwise runs the reviewer as `run` does. Its output is `reviews.log` beside the
+state file. A refusal for a slot or a paused fleet puts the entry back; any other failure counts,
+and `REVIEW_TRIES` of them remove it. `next` and `carry` refuse inside a launched session.
+
+# BUGS
+
+- Nothing runs `next` when a slot frees, until part 2 of nifeos/agent_workflow#451.
+- The wake can find no free slot, and then goes on the ordinary queue as any refused start does;
+  the sweep is the backstop.
+- `carry` runs from the checkout `next` ran in, which can move under it.
+- Where a harness gives each shell call its own process namespace, `carry` dies with the call, and
+  the next `next` finds the dead pid and tries again.
+- A `run` or `carry` that is killed leaves its launcher child running, and the next `next` can
+  start a second reviewer beside it.
+- A `next` that runs before the last one's reviewers hold rows can start one too many, which the
+  launcher refuses and `carry` returns without a failure.
+- While the subscription's limit is reached, three tries drop the entry, and the wait is the
+  sweep's.
 """
 import contextlib
 import datetime
@@ -73,6 +112,12 @@ RESULT = re.compile(r'^pull-request-reviewer ses_[0-9A-Za-z]{26} ')
 DECLINED = re.compile(r' · declined by (claude-code/[^;]+); fallback (claude-code/[^;]+)$')
 # The least time a second run is worth starting with, in seconds.
 LEAST_SECONDS = 60
+# The launcher's refusal for want of a slot, the one refusal that is queued.
+NOT_ADMITTED = re.compile(r'^opencode_junior: not admitted \((.*)\); ')
+PAUSED_TEXT = 'the fleet is paused since'
+# The options `review_request` accepts, each with a value, and the least and most `--timeout`.
+START_OPTIONS = ('--agent', '--parent', '--model', '--timeout')
+TIMEOUTS = (60, 7200)
 DECLINED_LINE = '{model} declined this review; it ran on {fallback}.'
 DECLINED_NOTE = (
     'Launcher note (script/review_wait): {model} declined this review, so it runs once more on '
@@ -98,6 +143,23 @@ def load_script(name):
 
 def load_stale_lanes():
     return load_script('stale_lanes')
+
+
+_loaded = {}
+
+
+def load_launcher():
+    """`script/opencode_junior` as a module, loaded once."""
+    if 'launcher' not in _loaded:
+        _loaded['launcher'] = load_script('opencode_junior')
+    return _loaded['launcher']
+
+
+def load_orchestrator():
+    """`script/orchestrator.py`, loaded once, so that its errors can be caught by name."""
+    if 'orchestrator' not in _loaded:
+        _loaded['orchestrator'] = load_launcher().load_orchestrator()
+    return _loaded['orchestrator']
 
 
 def utc_now():
@@ -127,6 +189,29 @@ def fetch_pull_request(pr):
         raise Failure(f'review_wait: gh could not read the reviews of {pr}')
     reviews = [review for page in pages for review in page]
     return {'comments': view.get('comments') or [], 'reviews': reviews}
+
+
+def fetch_state(pr):
+    owner, repo, number = PULL_REQUEST.fullmatch(pr).groups()
+    run = subprocess.run(['gh', 'pr', 'view', number, '-R', f'{owner}/{repo}', '--json',
+                          'state'], capture_output=True, text=True)
+    if run.returncode != 0:
+        raise Failure(f'review_wait: gh could not read {pr}: {run.stderr.strip()}')
+    return json.loads(run.stdout)['state']
+
+
+def spawn(pull_request):
+    """Start `carry` for `pull_request` in a session of its own, and give its pid."""
+    path = os.path.join(os.path.dirname(load_orchestrator().default_state_path()), 'reviews.log')
+    log = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    try:
+        os.fchmod(log, 0o600)
+        process = subprocess.Popen(
+            [sys.executable, os.path.join(ROOT, 'script', 'review_wait'), 'carry', pull_request],
+            stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+    finally:
+        os.close(log)
+    return process.pid
 
 
 def start_shepherd(checkout, parent, pr, brief):
@@ -216,30 +301,94 @@ def fallback_args(launcher_args, line, elapsed):
     return second
 
 
-def review(pr, launcher_args, wake=None):
-    """Run the reviewer, then `(exit code, line)` as the contract says; `wake` is
-    `(checkout, parent)` or None."""
-    if not PULL_REQUEST.fullmatch(pr):
-        raise Failure(f'review_wait: bad pull request {pr!r}')
-    if launcher_args[:1] != ['start'] or '--agent' not in launcher_args \
-            or launcher_args[launcher_args.index('--agent') + 1:][:1] != ['pull-request-reviewer']:
-        raise Failure('review_wait: the launcher arguments must be `start ... --agent '
-                      'pull-request-reviewer ...`')
+def check_entry(entry):
+    """What is wrong with a review entry, or None."""
+    launcher = load_launcher()
+    pull_request = entry.get('pull_request')
+    if not isinstance(pull_request, str) or not PULL_REQUEST.fullmatch(pull_request):
+        return 'bad pull_request'
+    worktree = entry.get('worktree')
+    if not isinstance(worktree, str) or not os.path.isabs(worktree) \
+            or not os.path.isdir(worktree):
+        return 'bad worktree'
+    parent = entry.get('parent')
+    if not isinstance(parent, str) or not launcher.load_agent_id().UUID_FORM.fullmatch(parent):
+        return 'bad parent'
+    model = entry.get('model')
+    if not isinstance(model, str) or model not in launcher.CLAUDE_CODE_MODELS:
+        return 'bad model'
+    timeout = entry.get('timeout')
+    if not isinstance(timeout, int) or isinstance(timeout, bool) \
+            or not TIMEOUTS[0] <= timeout <= TIMEOUTS[1]:
+        return 'bad timeout'
+    brief = entry.get('brief')
+    cap = load_orchestrator().REVIEW_BRIEF_BYTES
+    try:
+        if not isinstance(brief, str) or not brief or len(brief.encode('utf-8')) > cap:
+            return 'bad brief'
+    except UnicodeError:
+        return 'bad brief'
+    return None
+
+
+def review_request(pr, launcher_args):
+    """The queue entry for a start, or None when this start cannot be queued."""
+    if launcher_args[:1] != ['start'] or len(launcher_args) < 3 \
+            or launcher_args[1].startswith('--') or launcher_args[2].startswith('--'):
+        return None
+    options, line, rest = {}, False, launcher_args[3:]
+    while rest:
+        if rest[0] == '--line' and not line:
+            line, rest = True, rest[1:]
+        elif rest[0] in START_OPTIONS and rest[0] not in options and len(rest) > 1:
+            options[rest[0]], rest = rest[1], rest[2:]
+        else:
+            return None
+    if not line or len(options) != len(START_OPTIONS) \
+            or options['--agent'] != 'pull-request-reviewer':
+        return None
+    orchestrator = load_orchestrator()
+    try:
+        timeout = int(options['--timeout'])
+        with open(launcher_args[2], encoding='utf-8') as f:
+            brief = f.read(orchestrator.REVIEW_BRIEF_BYTES + 1)
+    except (OSError, ValueError):
+        return None
+    now = orchestrator.utc_now()
+    entry = {'pull_request': pr, 'worktree': os.path.abspath(launcher_args[1]),
+             'parent': options['--parent'], 'owner': None, 'model': options['--model'],
+             'timeout': timeout, 'brief': brief, 'requested': now, 'queued': now,
+             'accepted': False, 'pid': None, 'held': None, 'failures': 0}
+    if check_entry(entry) is not None:
+        return None
+    launcher = load_launcher()
+    try:
+        entry['owner'] = launcher.owner_of(launcher.load_agent_id(), entry['parent'])
+    except launcher.Failure:
+        return None
+    return entry
+
+
+def run_reviewer(pr, launcher_args):
+    """Run the reviewer, once more on the fallback when it declined.
+
+    Gives `(code, line, lines, brief)`: for a refused start, exit 3, its line, the launcher's output
+    lines and None; else the exit, the line and the shepherd's brief line.
+    """
     since = utc_now()
     began = time.monotonic()
     first, second, declined_line = True, None, None
     while True:
-        queued = False
         try:
             code, output = run_launcher(launcher_args if second is None else second)
-            queued = output.startswith('orchestrator: queued')
         finally:
-            if second is not None and not queued:
+            if second is not None:
                 with contextlib.suppress(OSError):
                     os.unlink(second[2])
         lines = [line for line in output.splitlines() if line.strip()]
         if not lines or not RESULT.match(lines[0]):
-            return 3, f'event {pr} review-refused {one_line(lines[0] if lines else "no output")}'
+            message = one_line(lines[0] if lines else 'no output')
+            return 3, f'event {pr} review-refused {message}', lines, None
         data = fetch_pull_request(pr)
         url = newest_review(data, since)
         if url is None and first and code != 0:
@@ -252,26 +401,189 @@ def review(pr, launcher_args, wake=None):
                 continue
         break
     if url is None:
-        code, line = 2, f'event {pr} review-missing {one_line(lines[0])}'
-        brief = f'review-ended {pr} missing'
+        return 2, f'event {pr} review-missing {one_line(lines[0])}', lines, \
+            f'review-ended {pr} missing'
+    if second is not None and not says_declined(data, since, declined_line):
+        print(f'review_wait: the review does not say: {declined_line}', file=sys.stderr)
+    return 0, f'event {pr} review-landed {url}', lines, f'review-ended {pr} landed {url}'
+
+
+def settle_refusal(pr, line, lines, entry, held):
+    """`(code, line)` for a refused start, after the queue has been told. `held` is what
+    `hold_review` said, `carried` for `carry`, or None when this run has no entry."""
+    if held is None:
+        return 3, line
+    orchestrator = load_orchestrator()
+    pid = os.getpid()
+    found = next(filter(None, map(NOT_ADMITTED.match, lines)), None)
+    if found is not None:
+        position = orchestrator.return_review(pr, pid, entry=entry)
+        if position is None:
+            return 3, line
+        return 4, f'event {pr} review-queued {position} ({found.group(1)})'
+    if held == 'new':
+        orchestrator.drop_review(pr, pid)
+    elif held == 'waiting':
+        orchestrator.return_review(pr, pid)
     else:
-        code, line = 0, f'event {pr} review-landed {url}'
-        brief = f'review-ended {pr} landed {url}'
-        if second is not None and not says_declined(data, since, declined_line):
-            print(f'review_wait: the review does not say: {declined_line}', file=sys.stderr)
-    if wake is not None:
-        started, message = start_shepherd(wake[0], wake[1], pr, brief)
-        if started != 0:
-            line += f'\nreview_wait: shepherd not started: {one_line(message)}'
+        failed = not any(PAUSED_TEXT in text for text in lines)
+        if orchestrator.return_review(pr, pid, failed=failed) is None and failed:
+            line += f'\nevent {pr} review-dropped {orchestrator.REVIEW_TRIES} failures'
+    return 3, line
+
+
+def review(pr, launcher_args, wake=None, carried=False):
+    """Run the reviewer, then `(exit code, line)` as the contract says; `wake` is
+    `(checkout, parent)` or None. `carried` is true for `carry`, whose process holds the entry and
+    handles what this raises."""
+    if not PULL_REQUEST.fullmatch(pr):
+        raise Failure(f'review_wait: bad pull request {pr!r}')
+    if launcher_args[:1] != ['start'] or '--agent' not in launcher_args \
+            or launcher_args[launcher_args.index('--agent') + 1:][:1] != ['pull-request-reviewer']:
+        raise Failure('review_wait: the launcher arguments must be `start ... --agent '
+                      'pull-request-reviewer ...`')
+    orchestrator = load_orchestrator()
+    pid = os.getpid()
+    entry, held = None, 'carried'
+    if not carried:
+        entry = review_request(pr, launcher_args)
+        if entry is None:
+            held = None
+            found = orchestrator.reviews(orchestrator.snapshot())
+            busy = any(other.get('pull_request') == pr and orchestrator.review_held(other)
+                       for other in found)
+        else:
+            held = orchestrator.hold_review(entry, pid)
+            busy = held == 'running'
+        if busy:
+            return 4, f'event {pr} review-queued running'
+    settled = False
+    try:
+        code, line, lines, brief = run_reviewer(pr, launcher_args)
+        if brief is None:
+            code, line = settle_refusal(pr, line, lines, entry, held)
+        else:
+            orchestrator.drop_review(pr, pid)
+        settled = True
+    finally:
+        if not settled and held == 'new':
+            orchestrator.drop_review(pr, pid)
+        elif not settled and held == 'waiting':
+            orchestrator.return_review(pr, pid)
+    if brief is not None and wake is not None:
+        line += wake_shepherd(wake, pr, brief)
     return code, line
+
+
+def wake_shepherd(wake, pr, brief):
+    """Start the shepherd; what to add to the result line, empty when it started."""
+    try:
+        started, message = start_shepherd(wake[0], wake[1], pr, brief)
+    except OSError as err:
+        started, message = 1, str(err)
+    if started != 0:
+        return f'\nreview_wait: shepherd not started: {one_line(message)}'
+    return ''
+
+
+def refuse_inside_session(command):
+    launcher = load_launcher()
+    try:
+        inside = launcher.inside_lane_session()
+    except launcher.Failure as err:
+        raise Failure(f'review_wait: {err}')
+    if inside:
+        raise Failure(f'review_wait: {command} is refused inside a lane session: a session the '
+                      'launcher started cannot start another')
+
+
+def run_next():
+    refuse_inside_session('next')
+    orchestrator = load_orchestrator()
+    policy = orchestrator.load_policy()
+    try:
+        started, dropped, waiting, reason = orchestrator.start_reviews(policy, spawn)
+    except orchestrator.GateClosed as err:
+        print(f'review_wait: {err}', file=sys.stderr)
+        return 2
+    for pr, cause in dropped:
+        print(f'event {pr} review-dropped {cause}')
+    for pr in started:
+        print(f'event {pr} review-started')
+    print(f'reviews waiting {waiting}' + (f' ({reason})' if reason else ''))
+    return 1 if reason and reason.startswith('spawn failed') else 0
+
+
+def log_line(text, file=None):
+    """Print each line of `text` with the UTC time in front, for `reviews.log`."""
+    for line in text.splitlines():
+        print(f'{utc_now()} {line}', file=file or sys.stdout, flush=True)
+
+
+def carry(pr):
+    """Run the waiting review that `next` started this process for."""
+    refuse_inside_session('carry')
+    orchestrator = load_orchestrator()
+    pid = os.getpid()
+    entry = next((other for other in orchestrator.reviews(orchestrator.snapshot())
+                  if other.get('pull_request') == pr and other.get('pid') == pid), None)
+    if entry is None:
+        raise Failure(f'review_wait: no review of {pr} is held by this process')
+
+    def drop(cause):
+        orchestrator.drop_review(pr, pid)
+        log_line(f'event {pr} review-dropped {cause}')
+
+    wrong = check_entry(entry)
+    if wrong is not None:
+        drop(wrong)
+        return 0
+    wake = (ROOT, entry['parent'])
+    brief = None
+    try:
+        state = fetch_state(pr)
+        if state != 'OPEN':
+            drop(state.lower())
+            return 0
+        url = newest_review(fetch_pull_request(pr), entry['requested'])
+        if url is not None:
+            drop(f'answered {url}')
+            rest = wake_shepherd(wake, pr, f'review-ended {pr} landed {url}')
+            log_line(rest.lstrip())
+            return 0
+        with tempfile.NamedTemporaryFile('w', encoding='utf-8', suffix='.md',
+                                         delete=False) as f:
+            brief = f.name
+            f.write(entry['brief'])
+        start = ['start', entry['worktree'], brief, '--agent', 'pull-request-reviewer',
+                 '--parent', entry['parent'], '--model', entry['model'], '--line', '--timeout',
+                 str(entry['timeout'])]
+        code, line = review(pr, start, wake, carried=True)
+        log_line(line)
+        return code
+    except BaseException as err:
+        gone = orchestrator.return_review(pr, pid, failed=True) is None
+        if not isinstance(err, Exception):
+            raise
+        log_line(str(err) if isinstance(err, Failure) else f'review_wait: {err!r}', sys.stderr)
+        if gone and entry['failures'] + 1 >= orchestrator.REVIEW_TRIES:
+            log_line(f'event {pr} review-dropped {entry["failures"] + 1} failures')
+        return 1
+    finally:
+        if brief is not None:
+            with contextlib.suppress(OSError):
+                os.unlink(brief)
 
 
 def main(argv):
     if argv[1:] == ['--selftest']:
         return selftest()
+    if argv[1:] == ['next'] or (len(argv) == 3 and argv[1] == 'carry'):
+        return run_command(run_next if argv[1] == 'next' else lambda: carry(argv[2]))
     if len(argv) < 5 or argv[1] != 'run' or '--' not in argv:
         print('usage: script/review_wait run <owner>/<repo>#<N> [--wake <checkout> --parent '
-              '<uuid>] -- start <dir> <brief> --agent pull-request-reviewer ...', file=sys.stderr)
+              '<uuid>] -- start <dir> <brief> --agent pull-request-reviewer ...\n'
+              '       script/review_wait next', file=sys.stderr)
         return 1
     split = argv.index('--')
     options, launcher_args = argv[3:split], argv[split + 1:]
@@ -281,16 +593,539 @@ def main(argv):
             print('review_wait: options are --wake <checkout> --parent <uuid>', file=sys.stderr)
             return 1
         wake = (options[1], options[3])
-    try:
+
+    def run():
         code, line = review(argv[2], launcher_args, wake)
-    except Failure as e:
+        print(line)
+        return code
+
+    return run_command(run)
+
+
+def run_command(command):
+    """The command's exit, with a `Failure` or an `orchestrator.Error` on stderr as exit 1."""
+    orchestrator = load_orchestrator()
+    try:
+        return command()
+    except (Failure, orchestrator.Error) as e:
         print(e, file=sys.stderr)
         return 1
-    print(line)
-    return code
+
+
+def selftest_queue(check, home):
+    """The queue: cases 1 to 21 of the specification, with the launcher, the two GitHub reads and
+    `spawn` faked, in the scratch environment `selftest` sets."""
+    global run_launcher, fetch_pull_request, fetch_state, spawn
+    real = (run_launcher, fetch_pull_request, fetch_state, spawn)
+    launcher, orchestrator = load_launcher(), load_orchestrator()
+    ids = launcher.load_agent_id()
+    model = sorted(launcher.CLAUDE_CODE_MODELS)[-1]
+    session = 'ses_' + '0' * 26
+    pr, pr2, pr3 = 'o/r#1', 'o/r#2', 'o/r#3'
+    old, between = '2020-01-01T00:00:00Z', '2022-01-01T00:00:00Z'
+    future = '2999-01-01T00:00:00Z'
+    review_body = '# Plan review of o/r#1\n\nLooks right.'
+    reviewed = {'comments': [{'createdAt': future, 'body': review_body, 'url': 'https://r/1'}]}
+    parents = [ids.mint(ids.default_ledger(), None, 'claude-code', agent_type='senior-engineer')
+               for _ in range(3)]
+    owners = [launcher.owner_of(ids, parent) for parent in parents]
+    worktree = os.path.join(home, 'worktree')
+    os.makedirs(worktree)
+    brief_path = os.path.join(home, 'brief.md')
+    ran, shepherds, replies = [], [], []
+    reads, states, spawns, shepherd_errors = [], [], [], []
+    done = (0, f'pull-request-reviewer {session} done o/r#1 exit=0 · reviewed\n')
+    full = (1, 'orchestrator: reclaimed stale row ses_x (pid 1 gone)\nopencode_junior: not '
+               'admitted (slots full 1/1); script/review_wait run queues a plan or final '
+               'reviewer, and any other is started again when a slot is free\n')
+    declined = (1, f'pull-request-reviewer {session} failed {pr} exit=1 · declined by '
+                   f'{launcher.CLAUDE_OPUS}; fallback {launcher.CLAUDE_OPUS_FALLBACK}\n')
+
+    def take(values, default):
+        value = values.pop(0) if values else default
+        if isinstance(value, BaseException):
+            raise value
+        return value
+
+    def fake_launcher(args):
+        with open(args[2], encoding='utf-8') as f:
+            text = f.read()
+        if 'shepherd' in args:
+            take(shepherd_errors, None)
+            shepherds.append((list(args), text))
+            return 0, f'session {session}\n'
+        ran.append((list(args), text))
+        return take(replies, AssertionError('a reviewer start that the case did not plan'))
+
+    def fake_fetch(_pr):
+        reads.append(_pr)
+        return take(states_of_review, {})
+
+    def fake_state(_pr):
+        return take(states, 'OPEN')
+
+    def fake_spawn(_pr):
+        return take(spawns, os.getpid())
+
+    states_of_review = []
+
+    def write_policy(slots, per_owner, order='oldest-waiting-first'):
+        with open(os.environ['AGENT_WORKFLOW_ORCHESTRATOR'], 'w', encoding='utf-8') as f:
+            f.write(f'[host]\nslots = {slots}\nper_owner = {per_owner}\ndisk_floor_gb = 0\n'
+                    f'reserve_usd = 1.0\n\n[queue]\norder = "{order}"\n')
+
+    def fresh(slots=8, per_owner=8):
+        os.environ['XDG_STATE_HOME'] = tempfile.mkdtemp(dir=home)
+        write_policy(slots, per_owner)
+        for values in (ran, shepherds, replies, reads, states, spawns, states_of_review,
+                       shepherd_errors):
+            values.clear()
+
+    def state_path():
+        return orchestrator.default_state_path()
+
+    def state():
+        return orchestrator.snapshot()
+
+    def entries():
+        return state().get('reviews', [])
+
+    def save(**keys):
+        value = state()
+        value.update(keys)
+        orchestrator.save_state(state_path(), value)
+
+    def raw():
+        with open(state_path(), 'rb') as f:
+            return f.read()
+
+    def amend(index=0, **fields):
+        value = entries()
+        value[index].update(fields)
+        save(reviews=value)
+
+    def entry(name=pr, who=0, **fields):
+        value = {'pull_request': name, 'worktree': worktree, 'parent': parents[who],
+                 'owner': owners[who], 'model': model, 'timeout': 3000, 'brief': 'review it\n',
+                 'requested': old, 'queued': old, 'accepted': True, 'pid': None, 'held': None,
+                 'failures': 0}
+        value.update(fields)
+        return value
+
+    def row(owner, pid=None):
+        return {'session': session, 'owner': owner, 'lane': 'l', 'started': old,
+                'heartbeat': old, 'pid': os.getpid() if pid is None else pid}
+
+    def arguments(who=0, text='review it\n', tree=None, **changed):
+        with open(brief_path, 'w', encoding='utf-8') as f:
+            f.write(text)
+        values = {'parent': parents[who], 'model': model, 'timeout': '3000'}
+        values.update(changed)
+        return ['start', tree or worktree, brief_path, '--agent', 'pull-request-reviewer',
+                '--parent', values['parent'], '--model', values['model'], '--line',
+                '--timeout', values['timeout']]
+
+    def call(*argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(['review_wait', *argv])
+        return code, out.getvalue().splitlines(), err.getvalue()
+
+    def run(args, name=pr):
+        return call('run', name, '--', *args)
+
+    def events(lines):
+        """The lines of `carry`, without the time in front."""
+        return [line.split(' ', 1)[1] for line in lines]
+
+    def queue_one(**fields):
+        """A waiting entry that `next` has handed to this process, as to a `carry`."""
+        fresh()
+        save(reviews=[entry(**fields)])
+        call('next')
+
+    def dead_pid():
+        process = subprocess.Popen(['true'])
+        process.wait()
+        return process.pid
+
+    run_launcher, fetch_pull_request = fake_launcher, fake_fetch
+    fetch_state, spawn = fake_state, fake_spawn
+    sleeper = subprocess.Popen(['sleep', '600'])
+    try:
+        # 1: a refusal for a slot is kept, with the brief's text.
+        fresh()
+        args = arguments()
+        replies.append(full)
+        code, out, _err = run(args)
+        check('1: exit and line', (code, out),
+              (4, [f'event {pr} review-queued 1 (slots full 1/1)']))
+        check('1: no GitHub read', reads, [])
+        check('1: the entry',
+              [(e['pid'], e['brief'], e['accepted'], e['owner'], e['timeout']) for e in entries()],
+              [(None, 'review it\n', True, owners[0], 3000)])
+
+        # 2: the brief file is gone, and `carry` starts the same reviewer, then the shepherd.
+        os.unlink(brief_path)
+        ran.clear()
+        check('2: next', call('next')[:2],
+              (0, [f'event {pr} review-started', 'reviews waiting 0']))
+        replies.append(done)
+        states_of_review.extend([{}, reviewed])
+        code, out, _err = call('carry', pr)
+        check('2: carry', (code, events(out)), (0, [f'event {pr} review-landed https://r/1']))
+        got = ran[0][0] if ran else []
+        check('2: the launcher arguments', got[:2] + got[3:],
+              ['start', worktree, '--agent', 'pull-request-reviewer', '--parent', parents[0],
+               '--model', model, '--line', '--timeout', '3000'])
+        check('2: the brief text', ran[0][1] if ran else None, 'review it\n')
+        check('2: the copy is removed', bool(got) and not os.path.exists(got[2]), True)
+        check('2: the shepherd', [(a[1], a[a.index('--parent') + 1], text)
+                                  for a, text in shepherds],
+              [(ROOT, parents[0], f'review-ended {pr} landed https://r/1\n')])
+        check('2: the entry is gone', entries(), [])
+
+        # 3: a second refused run is one entry, first `queued`, second `requested`.
+        fresh()
+        replies.extend([full, full])
+        run(arguments())
+        amend(queued=old, requested=old)
+        run(arguments())
+        check('3: one entry', [(e['queued'], e['requested'] > old) for e in entries()],
+              [(old, True)])
+
+        # 4: a live process holds the entry.
+        fresh()
+        save(reviews=[entry(pid=sleeper.pid, held=utc_now())])
+        replies.extend([full, full])  # for a start that should not happen, so that it shows
+        code, out, _err = run(arguments())
+        check('4: running', (code, out, ran), (4, [f'event {pr} review-queued running'], []))
+        code, out, _err = run(['start', worktree, brief_path, '--agent',
+                               'pull-request-reviewer'])
+        check('4: running, a start that cannot be queued', (code, out, ran),
+              (4, [f'event {pr} review-queued running'], []))
+
+        # 5: only `not admitted` is kept, and another refusal changes no waiting entry.
+        refusals = ('opencode_junior: a reviewer needs --parent x, the caller\'s own agent',
+                    'opencode_junior: disk still below floor',
+                    f'opencode_junior: the fleet is paused since {old}; a person runs it')
+        for message in refusals:
+            fresh()
+            replies.append((1, message + '\n'))
+            code, _out, _err = run(arguments())
+            check(f'5: no entry: {message}', (code, entries()), (3, []))
+            fresh()
+            before = entry(failures=1)
+            save(reviews=[before])
+            replies.append((1, message + '\n'))
+            other = os.path.join(home, 'other')
+            os.makedirs(other, exist_ok=True)
+            code, _out, _err = run(arguments(who=1, text='another\n', tree=other,
+                                             model=launcher.CLAUDE_OPUS_FALLBACK))
+            check(f'5: the waiting entry stays: {message}', (code, entries()), (3, [before]))
+
+        # 6: the fallback run is refused: the entry is on the first model, the copy gone.
+        fresh()
+        replies.extend([declined, full])
+        states_of_review.append({})
+        code, _out, _err = run(arguments(model=launcher.CLAUDE_OPUS))
+        check('6: queued', (code, [(e['model'], e['brief'], e['pid']) for e in entries()]),
+              (4, [(launcher.CLAUDE_OPUS, 'review it\n', None)]))
+        check('6: the copy is gone', len(ran) == 2 and not os.path.exists(ran[1][0][2]), True)
+
+        # 7: `next` counts the live rows and what it has started.
+        fresh(slots=2)
+        save(reviews=[entry(pr2, 1, queued=between), entry(pr, 0)], rows=[row('x')])
+        check('7: the older one starts', call('next')[:2],
+              (0, [f'event {pr} review-started', 'reviews waiting 1 (slots full 2/2)']))
+        save(rows=[row('x'), row(owners[0])])
+        check('7: nothing more', call('next')[:2],
+              (0, ['reviews waiting 1 (slots full 2/2)']))
+
+        # 8: an owner at its cap is passed over, under either order.
+        for order in ('oldest-waiting-first', 'earliest-deadline-first'):
+            fresh()
+            write_policy(8, 1, order)
+            queued = [{'requested': '1999-01-01T00:00:00Z', 'owner': 'q', 'lane': 'l',
+                       'args': {}}]
+            save(reviews=[entry(pr, 0), entry(pr2, 1, queued=between)], rows=[row(owners[0])],
+                 queue=queued)
+            check(f'8: the later one starts: {order}', call('next')[:2],
+                  (0, [f'event {pr2} review-started',
+                       f'reviews waiting 1 (per_owner cap 1/1 for {owners[0]})']))
+            check(f'8: the queue stays: {order}', state()['queue'], queued)
+
+        # 9: a paused fleet, and a launched session.
+        fresh()
+        save(reviews=[entry()])
+        orchestrator.set_gate(orchestrator.PAUSED)
+        before = raw()
+        code, out, err = call('next')
+        check('9: paused', (code, out, 'the fleet is paused since' in err, raw() == before),
+              (2, [], True, True))
+        fresh()
+        save(reviews=[entry(pid=os.getpid(), held=utc_now())])
+        save(reviews=entries() + [entry(pr2, 1)])
+        before = raw()
+        os.environ['OPENCODE_JUNIOR_LAUNCHED'] = '1'
+        try:
+            for argv in (('next',), ('carry', pr)):
+                code, out, err = call(*argv)
+                check(f'9: inside a lane session: {argv[0]}',
+                      (code, out, 'inside a lane session' in err, raw() == before),
+                      (1, [], True, True))
+        finally:
+            del os.environ['OPENCODE_JUNIOR_LAUNCHED']
+
+        # 10: a pull request that is not open, or answered, is dropped with no start.
+        for label, pr_state, data, cause in (
+                ('merged', 'MERGED', {}, 'merged'), ('closed', 'CLOSED', {}, 'closed'),
+                ('answered', 'OPEN', reviewed, 'answered https://r/1')):
+            queue_one()
+            states.append(pr_state)
+            states_of_review.append(data)
+            code, out, _err = call('carry', pr)
+            check(f'10: {label}', (code, events(out), ran, entries()),
+                  (0, [f'event {pr} review-dropped {cause}'], [], []))
+        queue_one(requested=between)
+        replies.append(full)
+        states_of_review.append({'comments': [{'createdAt': old, 'body': review_body,
+                                               'url': 'old'}]})
+        call('carry', pr)
+        check('10: an older review does not drop it', (len(ran), len(entries())), (1, 1))
+
+        # 11: three failures drop an entry, two do not, and a refusal for a slot is none.
+        fresh()
+        save(reviews=[entry()])
+        for attempt in (1, 2, 3):
+            call('next')
+            states.append(Failure('review_wait: gh could not read'))
+            code, out, err = call('carry', pr)
+            check(f'11: a failed read, run {attempt}',
+                  (code, 'gh could not read' in err, [e['failures'] for e in entries()]),
+                  (1, True, [attempt] if attempt < 3 else []))
+        check('11: the third says so', events(out), [f'event {pr} review-dropped 3 failures'])
+        fresh()
+        save(reviews=[entry()])
+        for _attempt in range(3):
+            call('next')
+            replies.append(full)
+            call('carry', pr)
+        check('11: not admitted three times', [(e['failures'], e['pid']) for e in entries()],
+              [(0, None)])
+        fresh()
+        save(reviews=[entry(failures=2)])
+        call('next')
+        replies.append((1, f'opencode_junior: the fleet is paused since {old}; a person\n'))
+        call('carry', pr)
+        check('11: a paused fleet is no failure', [e['failures'] for e in entries()], [2])
+        call('next')
+        replies.append((1, 'opencode_junior: Claude Code did not start\n'))
+        code, out, _err = call('carry', pr)
+        check('11: another refusal is one',
+              (code, events(out)[-1], entries()),
+              (3, f'event {pr} review-dropped 3 failures', []))
+
+        # 12: a holder that is gone, or past its bound.
+        for label, fields in (('dead', {'pid': dead_pid(), 'held': utc_now()}),
+                              ('held too long', {'pid': sleeper.pid, 'held': old})):
+            fresh(slots=1)
+            save(reviews=[entry(**fields)], rows=[row('x')])
+            call('next')
+            check(f'12: waits again: {label}',
+                  [(e['pid'], e['held'], e['failures']) for e in entries()], [(None, None, 1)])
+        fresh()
+        save(reviews=[entry(accepted=False, pid=dead_pid(), held=utc_now())])
+        check('12: never accepted', (call('next')[:2], entries()),
+              ((0, [f'event {pr} review-dropped never accepted', 'reviews waiting 0']), []))
+        fresh()
+        save(reviews=[entry(failures=2, pid=dead_pid(), held=utc_now())])
+        check('12: the third failure', (call('next')[:2], entries()),
+              ((0, [f'event {pr} review-dropped 3 failures', 'reviews waiting 0']), []))
+
+        # 13: every field `carry` uses is checked, and no other one is used.
+        for field, bad_value in (
+                ('pull_request', 'nope'), ('worktree', 'relative'),
+                ('worktree', os.path.join(home, 'absent')), ('parent', 'u'), ('model', 'x'),
+                ('model', ['x']), ('timeout', 59), ('timeout', 7201), ('timeout', '3000'),
+                ('brief', ''), ('brief', 'x' * (orchestrator.REVIEW_BRIEF_BYTES + 1)),
+                ('brief', 7)):
+            fresh()
+            bad_entry = entry(pid=os.getpid(), held=utc_now(), **{field: bad_value})
+            save(reviews=[bad_entry])
+            code, out, _err = call('carry', bad_entry['pull_request'])
+            check(f'13: bad {field} {str(bad_value)[:20]!r}',
+                  (events(out), ran, entries()),
+                  ([f'event {bad_entry["pull_request"]} review-dropped bad {field}'], [], []))
+        queue_one(args=['continue'], agent='shepherd')
+        replies.append(full)
+        states_of_review.append({})
+        call('carry', pr)
+        got = ran[0][0] if ran else []
+        check('13: extra fields change nothing', got[:2] + got[3:],
+              ['start', worktree, '--agent', 'pull-request-reviewer', '--parent', parents[0],
+               '--model', model, '--line', '--timeout', '3000'])
+
+        # 14: a launcher call that raises leaves no new entry, and returns a waiting one.
+        for waiting in (False, True):
+            for error in (RuntimeError('boom'), KeyboardInterrupt()):
+                fresh()
+                before = [entry()] if waiting else []
+                save(reviews=before)
+                replies.append(error)
+                try:
+                    run(arguments())
+                    raised = False
+                except (RuntimeError, KeyboardInterrupt):
+                    raised = True
+                check(f'14: waiting={waiting} {type(error).__name__}', (raised, entries()),
+                      (True, before))
+
+        # 15: `admit` and `release` keep the reviews.
+        fresh()
+        save(reviews=[entry()])
+        policy = orchestrator.load_policy()
+        orchestrator.admit(policy, state_path(), {}, session, 'x', 'l', os.getpid(),
+                           measure=lambda _path: 1000)
+        orchestrator.release(session, state_path())
+        check('15: kept', entries(), [entry()])
+
+        # 16: the read after the reviewer fails once.
+        queue_one()
+        replies.append(done)
+        states_of_review.extend([{}, Failure('review_wait: gh could not read')])
+        code, _out, _err = call('carry', pr)
+        check('16: waits with one failure',
+              (code, [(e['failures'], e['pid']) for e in entries()], shepherds),
+              (1, [(1, None)], []))
+        call('next')
+        ran.clear()
+        states_of_review.append(reviewed)
+        call('carry', pr)
+        check('16: no reviewer, one shepherd', (ran, [text for _a, text in shepherds], entries()),
+              ([], [f'review-ended {pr} landed https://r/1\n'], []))
+        queue_one(failures=2)
+        replies.append(done)
+        states_of_review.extend([{}, reviewed])
+        shepherd_errors.append(OSError('no more processes'))
+        code, out, _err = call('carry', pr)
+        check('16: a shepherd that cannot start is no failure', (code, events(out), entries()),
+              (0, [f'event {pr} review-landed https://r/1',
+                   'review_wait: shepherd not started: no more processes'], []))
+
+        # 17: a second refused run takes the new `requested` and keeps the place.
+        for text in ('review it\n', 'review it again\n'):
+            fresh()
+            save(reviews=[entry(failures=1), entry(pr2, 1, queued=between)])
+            replies.append(full)
+            code, out, _err = run(arguments(text=text))
+            first = next(e for e in entries() if e['pull_request'] == pr)
+            check(f'17: place and failures: {text!r}',
+                  (code, out, first['requested'] > between, first['queued'], first['failures'],
+                   first['brief']),
+                  (4, [f'event {pr} review-queued 1 (slots full 1/1)'], True, old, 1, text))
+            write_policy(1, 8)
+            call('next')
+            ran.clear()
+            replies.append(full)
+            states_of_review.append({'comments': [{'createdAt': between, 'body': review_body,
+                                                   'url': 'earlier'}]})
+            call('carry', pr)
+            check(f'17: an earlier answer does not drop it: {text!r}',
+                  (len(ran), len(entries())), (1, 2))
+
+        # 18: a damaged entry is removed and named, and the good one starts.
+        for field, bad_value in (('pull_request', 7), ('owner', None), ('requested', None),
+                                 ('queued', 5), ('failures', '1'), ('failures', -1),
+                                 ('failures', True)):
+            fresh()
+            save(reviews=[entry(pr2, 1, **{field: bad_value}), entry()])
+            name = '-' if field == 'pull_request' else pr2
+            check(f'18: damaged {field} {bad_value!r}', call('next')[:2],
+                  (0, [f'event {name} review-dropped a damaged entry',
+                       f'event {pr} review-started', 'reviews waiting 0']))
+            check(f'18: the good one stays: {field}', [e['pull_request'] for e in entries()], [pr])
+
+        # 19: what `review_request` queues.
+        fresh()
+        check('19: a good start', review_request(pr, arguments()) is not None, True)
+        for label, args in (('timeout 59', arguments(timeout='59')),
+                            ('timeout 60.5', arguments(timeout='60.5')),
+                            ('unknown model', arguments(model='claude-code/x')),
+                            ('unknown parent', arguments(parent=ids.uuid7())),
+                            ('no worktree', arguments(tree=os.path.join(home, 'absent'))),
+                            ('no --line', [a for a in arguments() if a != '--line']),
+                            ('another option', arguments() + ['--title', 't']),
+                            ('--line twice', arguments() + ['--line'])):
+            check(f'19: None: {label}', review_request(pr, args), None)
+        big = arguments(text='x' * (orchestrator.REVIEW_BRIEF_BYTES + 1))
+        check('19: None: a brief over the cap', review_request(pr, big), None)
+        cwd = os.getcwd()
+        os.chdir(home)
+        try:
+            made = review_request(pr, arguments(tree='worktree'))
+        finally:
+            os.chdir(cwd)
+        check('19: an absolute worktree', made and made['worktree'],
+              os.path.join(os.path.realpath(home), 'worktree'))
+
+        # 20: `reviews` that is not a list.
+        fresh()
+        save(reviews={})
+        for argv in (('run', pr, '--', *arguments()),
+                     ('run', pr, '--', 'start', worktree, brief_path, '--agent',
+                      'pull-request-reviewer'),
+                     ('next',), ('carry', pr)):
+            code, out, err = call(*argv)
+            check(f'20: {argv[0]}', (code, out, 'not a list of objects' in err, ran),
+                  (1, [], True, []))
+
+        # 21: the lines print when `spawn` fails, and the entry still waits.
+        fresh()
+        save(reviews=[entry(pr3, 2, accepted=False), entry(), entry(pr2, 1, queued=between)])
+        spawns.extend([os.getpid(), OSError('no more processes')])
+        check('21: lines and exit', call('next')[:2],
+              (1, [f'event {pr3} review-dropped never accepted', f'event {pr} review-started',
+                   'reviews waiting 1 (spawn failed: no more processes)']))
+        check('21: the last still waits',
+              [(e['pull_request'], e['pid'], e['failures']) for e in entries()],
+              [(pr, os.getpid(), 0), (pr2, None, 0)])
+    finally:
+        sleeper.kill()
+        sleeper.wait()
+        run_launcher, fetch_pull_request, fetch_state, spawn = real
 
 
 def selftest():
+    """The self-test, with the agent ledger, the orchestrator state and policy, the config and the
+    cache in a scratch directory."""
+    names = ('AGENT_WORKFLOW_LEDGER', 'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
+             'XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
+             'AGENT_WORKFLOW_ORCHESTRATOR', 'OPENCODE_BIN')
+    saved = {name: os.environ.get(name) for name in names}
+    with tempfile.TemporaryDirectory() as home:
+        policy = os.path.join(home, 'orchestrator.toml')
+        with open(policy, 'w', encoding='utf-8') as f:
+            f.write('[host]\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n')
+        os.environ['AGENT_WORKFLOW_LEDGER'] = os.path.join(home, 'agents.jsonl')
+        os.environ['OPENCODE_BIN'] = load_launcher().STAND_IN
+        os.environ.pop('OPENCODE_JUNIOR_LAUNCHED', None)
+        os.environ.pop('OPENCODE_SESSION_ID', None)
+        os.environ['XDG_STATE_HOME'] = os.path.join(home, 'state')
+        os.environ['XDG_CONFIG_HOME'] = os.path.join(home, 'config')
+        os.environ['XDG_CACHE_HOME'] = os.path.join(home, 'cache')
+        os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
+        try:
+            return selftest_cases(home)
+        finally:
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+
+
+def selftest_cases(home):
     global run_launcher, fetch_pull_request
     pr = 'nifeos/nife#9'
     real = (run_launcher, fetch_pull_request)
@@ -522,8 +1357,7 @@ def selftest():
                 code, line = review(pr, args)
             copy_path = ran[2][1][2]
             check('a queued second run', code, 3)
-            check('a queued second run keeps the copy', os.path.exists(copy_path), True)
-            os.unlink(copy_path)
+            check('a queued second run: the copy is gone', os.path.exists(copy_path), False)
 
         # The saved real read: comments from `gh pr view`, reviews from the REST endpoint, whose
         # pages are joined; a failed or odd REST answer is a Failure.
@@ -578,6 +1412,7 @@ def selftest():
     finally:
         run_launcher, fetch_pull_request = real
         plan['runs'], plan['reads'] = None, None
+    selftest_queue(check, home)
     if bad:
         return 1
     print('review_wait selftest: all cases pass')
