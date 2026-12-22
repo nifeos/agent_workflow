@@ -53,8 +53,8 @@ and `Origin:`.
 
 A count by the label therefore finds the `high` and `medium` defects, and the `low` ones filed
 before this rule. To count every defect by origin, add the lines that these two searches find:
-`gh search issues --owner nifeos --owner partsfoundry --match comments '"Severity: low" Origin'` and
-`gh search prs --owner nifeos --owner partsfoundry --match body '"Severity: low" Origin'`.
+`gh search issues --owner nifeos --owner partsfoundry --match comments 'Severity: low' Origin` and
+`gh search prs --owner nifeos --owner partsfoundry --match body 'Severity: low' Origin`.
 
 Severity sets the floor for Priority: an escaped defect with no Priority takes its Priority from
 the `Severity:` line, and a stated Priority may be higher but not lower.
