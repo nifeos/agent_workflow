@@ -1,8 +1,8 @@
 """Send a session's `gh` reads with a read-only App token, and everything else with the login.
 
     import gh_reads
-    gh_reads.moves(["pr", "view", "1"])     # True: an App's token may answer this call
-    gh_reads.run(["pr", "view", "1"])       # what `script/session_path/gh` does
+    gh_reads.moves(["pr", "view", "1", "--json", "title"])     # True: an App's token may answer this call
+    gh_reads.run(["pr", "view", "1", "--json", "title"])       # what `script/session_path/gh` does
 
 The fleet's sessions share one login's hourly REST and GraphQL allowance, while the `agents` App
 has an allowance of its own in each organization that nothing used (nifeos/agent_workflow#448). A
