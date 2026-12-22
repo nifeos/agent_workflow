@@ -481,7 +481,7 @@ Leave `limit_share` and
 `api_usd` empty: you cannot see your own usage, and whoever launched you fills them from what its
 harness reports when you end, with `script/trial_cost`, which keeps the raw count in the row's
 `notes`. Leave `rework_links` empty: a later lane that fixes an escaped defect
-whose `Origin:` names this pull request adds its own there with
+whose Origin names this pull request adds its own there with
 `script/trial_log set --match repo=<repo> --match pr=<N> -- 'rework_links+=<links>'`. A brief that
 names no trial log means the lane is outside the trial: add no row. Public text never names the log
 or where it is.
@@ -492,13 +492,14 @@ does not know. The next line is `Result: <the outcome> <the pull request's URL>`
 whole line under 100 characters, URL included. `script/opencode_junior --line` prints it
 to whoever waits on you, so it alone must tell them what happened.
 
-Lead with the outcome: the pull request and head commit, each gate and
-its exit code, and what did not work. Say which juniors ran and what you sent back. Name any
-provisional name minted. Work found and not done goes in a tracked form (a proposed milestone, an
-issue, a line on the cleanup issue or a `BUGS` entry), and the report says where.
-`skills/writing/SKILL.md`, "Filing an issue", says which findings get an issue, which are fixed in
-the open pull request and which go on the cleanup issue. A bug found in merged code, by you, a
-junior or a reviewer, is filed as `skills/escaped-defects/SKILL.md` says, with its `Severity:` and
-`Origin:` lines; a lane that fixes one completes them first.
+Lead with the outcome: the pull request and head commit, each gate and its exit code, and what did
+not work. Say which juniors ran and what you sent back. Name any provisional name minted. Work found
+and not done goes in a tracked form (a proposed milestone, an issue, a line on the cleanup issue or
+a `BUGS` entry), and the report says where. `skills/writing/SKILL.md`, "Filing an issue", says
+which findings get an issue, which are fixed in the open pull request and which go on the cleanup
+issue. File an issue with the repository's issue form; the body is that form's `### <label>`
+sections, in order. A bug found in merged code, by you, a junior or a reviewer, is filed with the
+repository's escaped-defect form as `skills/escaped-defects/SKILL.md` says; a lane that fixes one
+completes it first.
 
 Name: ratified 2026-12-12 (calef, nifeos/nife#4803), with `junior-engineer`.

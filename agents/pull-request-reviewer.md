@@ -327,13 +327,14 @@ Apply these in nifeos and partsfoundry repositories; elsewhere apply only the re
 - **Question**: something you could not settle; say what would settle it.
 - Mark a defect that exists on the base too as **pre-existing**.
 - A pre-existing defect in code that has already merged is an escaped defect
-  (`skills/escaped-defects/SKILL.md` in nifeos/agent_workflow). Its finding proposes a `Severity:`
-  line by that skill's rubric and an `Origin:` line found as it says, under Evidence. You file no
-  issue: the senior engineer who launched you files it. When it is small and in a file the pull
-  request already changes, propose the fix in this pull request (`skills/writing/SKILL.md`, "Filing
-  an issue"). In nifeos/agent_workflow and partsfoundry/crate-workflows, the finding also says
-  whether the defect has happened in use, or plausibly would in normal use, because it gets its own
-  issue only then ("The stopping rules" there gives the exceptions).
+  (`skills/escaped-defects/SKILL.md` in nifeos/agent_workflow). Its finding proposes the Severity
+  and the Origin of the repository's escaped-defect form, by that skill's rubric and found as it
+  says, under Evidence. You file no issue: the senior engineer who launched you files it. When it
+  is small and in a file the pull request already changes, propose the fix in this pull request
+  (`skills/writing/SKILL.md`, "Filing an issue"). In nifeos/agent_workflow and
+  partsfoundry/crate-workflows, the finding also says whether the defect has happened in use, or
+  plausibly would in normal use, because it gets its own issue only then ("The stopping rules"
+  there gives the exceptions).
 
 ## Output
 

@@ -849,8 +849,9 @@ asking the maintainer (#71). It prints one line per owner string: `running` (a t
 run is in progress), `idle` (its turn has ended and its session lives, so that session can resume
 it), `ended` (its session's process is gone, or its opencode run is over) or `unknown` (another
 machine, no state for it, or a process it cannot check). A Claude Code owner's line adds the age,
-`<minutes>m since <time>`, and ` here` when the session is the caller's own. An owner that names
-a UUID is found through the agent ledger ("Agent IDs"). The rules are at the top of the script.
+`<minutes>m since <time>`, and ` here` when the session is the caller's own; an opencode owner read
+from its session's last record adds the age too. An owner that names a UUID is found through the
+agent ledger ("Agent IDs"). The rules are at the top of the script.
 
 Under Claude Code, `script/owner_state hook` keeps one small file per agent and per top-level
 session: whether a turn is running, when that last changed, and which `claude` process (its pid and
@@ -863,7 +864,11 @@ starts fires both too. The files live in the user's state directory
 default), never in a repository, and hold no prompt, brief or path.
 
 Under opencode, `script/opencode_junior` holds a lock on the junior's session for the whole of
-each run, detached or not, and `script/owner_state` tests it.
+each run, detached or not, and `script/owner_state` tests it. When there is no lock file, it reads
+the last record of the session in opencode's store (`$OPENCODE_DB`, else
+`~/.local/share/opencode/opencode.db`), read-only, in one transaction: an `idle` record with no
+`job.background` row naming the session, no pending `session_inbox` row for it and no `job` table in
+the store reads `ended` with the record's time, and anything else stays `unknown`.
 
 Wire the hook once per machine in `~/.claude/settings.json`. Add one entry to each event's array
 below, beside any entry already there: the rule hook's own `SessionStart` and `PostToolUse`
