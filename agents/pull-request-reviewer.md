@@ -88,7 +88,11 @@ head. Everything you say holds for that head.
    head resolves it; do not repeat a resolved one.
    When the body opens with a `## Specification`, review the change against it too: each item
    done as it says, nothing done that it does not name, each commit message saying what it
-   dictates, and each design file it names updated.
+   dictates, and each design file it names updated. When a `Plan send-back <n>:` comment with `n`
+   of 3 or more is followed by a `WAITING junior` line, with no `Ask:` comment between them, check
+   that each specification text applied under it is the suggested specification text of the
+   matching Blocking finding of that review verbatim; a mismatch is a Blocking finding, citing
+   both texts.
 3. **The change.** Read the whole diff and the surrounding code it touches at both SHAs, not only
    the hunks. Describe the behavior before (base) and after (head) in concrete terms.
 4. **Correctness.** Hunt for real defects: wrong results, panics, overflow, unsoundness in
@@ -174,9 +178,11 @@ specification names at the base, and the code around it, and check each item:
 
 Each finding says what the junior would have to guess, where in the specification, the evidence
 (a file and line at the base, a ruling, a rule) and the specification text that would settle it.
-Severity is as under "Severity": Blocking when a junior would have to guess or the plan is wrong,
-Should fix when the plan works but leaves a gap, Question when you could not settle it. Output, in
-place of the structure under "Output":
+A Blocking finding's suggested specification text is marked as tested only when you ran it (a
+scratch clone, a gate, or a proof's output), and the review says what you ran; otherwise it says
+the text is not tested. Severity is as under "Severity": Blocking when a junior would have to
+guess or the plan is wrong, Should fix when the plan works but leaves a gap, Question when you
+could not settle it. Output, in place of the structure under "Output":
 
 ```
 # Plan review of <owner>/<repo>#<N> (base <base7>, specification read <UTC time>)
@@ -189,6 +195,7 @@ place of the structure under "Output":
 - Where: <the specification's section>; <file>:<line> at <base7>
 - Evidence: <code, ruling or rule>
 - Suggested specification text: <specific>
+- Tested: <what you ran and its result, for the suggested specification text; or not tested>
 ## Checklist
 <one line per item above: covered, or the finding numbers>
 ## Not checked
@@ -198,10 +205,10 @@ Post it as one pull request comment (`gh api repos/<o>/<r>/issues/<N>/comments`)
 identity and attribution rules of "Posting", unless the brief says `dry-run`. Never edit the
 specification yourself.
 
-A verdict of `needs the architect` names a question that fails the two-way test. The senior
-treats this review as the independent review of the ask, posts the `Ask:` comment on the pull
-request (`skills/writing/SKILL.md`, "Asking for a ruling") and adds `needs-architect`. The
-question is never brought to a person in chat.
+A verdict of `needs the architect` names a question that fails the two-way test, and the category
+it fails on (`skills/writing/SKILL.md`, "Asking for a ruling"). The senior puts it on the pull
+request as an ask, and the question is never brought to a person in chat. This review came before
+the ask, so it is not the independent review of it.
 
 ## Dependency mode
 
@@ -302,7 +309,7 @@ Apply these in nifeos and partsfoundry repositories; elsewhere apply only the re
 
 - **Blocking**: a verified defect, a broken repository rule, or an undecided question that fails
   the two-way test (`skills/writing/SKILL.md`, "Asking for a ruling"); the question is put on the
-  item as an `Ask:` comment with `needs-architect`, never brought to a person in chat.
+  item as an ask, never brought to a person in chat.
 - **Should fix**: a real weakness that does not make the result wrong (a missing test for a stated
   behavior, a doc that misleads, a name that breaks the rules).
 - **Nit**: wording, style. Keep these few.
