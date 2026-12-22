@@ -89,17 +89,18 @@ sonnet-fallback`, or over 100 comments), `no worktree` and `over the limit` (`RE
 starts on the pull request in 24 hours).
 
 For each other one, while a slot, the daily limit and the credit allow, the pass takes the brief
-from `script/opencode_junior wait <session> --timeout 0` and adds that the senior may not arm
-(`return-failed` and a rest when the waiter fails); writes the record as `releasing`; reads the body
-again and sets the owner on the lane line to `none` (only that line changes, and an empty body is
-never written); and runs `start --agent senior-engineer --parent <the junior's parent> --detach
---pull-request`, printing `return <session> <pull request>`. A start that was queued adds no
-failure. Any other result adds one failure. Except after a start, the step ends and no sweep and no
-seat starts. A failed end is tried again after `HAND_OFF_MINUTES`. At `RETURN_TRIES` failures, or
-when a `releasing` end is `RETURN_HOURS` old, the pass writes the junior's owner back, when the line
-still names `none` and no senior has started since, and counts `return-given-up <pull request>`; a
-failed edit keeps the record for the next pass. A ledger that cannot be read at this step counts
-`return-ledger-unread` and ends the pass's starts.
+from `script/opencode_junior wait <session> --timeout 0` and adds a last line that lets the senior
+mark ready and arm once the final review is clean, or, for a pull request labelled `needs-architect`
+or `needs-bench`, refuses both (`return-failed` and a rest when the waiter fails); writes the record
+as `releasing`; reads the body again and sets the owner on the lane line to `none` (only that line
+changes, and an empty body is never written); and runs `start --agent senior-engineer --parent <the
+junior's parent> --detach --pull-request`, printing `return <session> <pull request>`. A start that
+was queued adds no failure. Any other result adds one failure. Except after a start, the step ends
+and no sweep and no seat starts. A failed end is tried again after `HAND_OFF_MINUTES`. At
+`RETURN_TRIES` failures, or when a `releasing` end is `RETURN_HOURS` old, the pass writes the
+junior's owner back, when the line still names `none` and no senior has started since, and counts
+`return-given-up <pull request>`; a failed edit keeps the record for the next pass. A ledger that
+cannot be read at this step counts `return-ledger-unread` and ends the pass's starts.
 
 THE SWEEP. The hourly sweep of `skills/queue/SKILL.md` ("The hourly sweep") starts after the queued
 starts and before the seats, when a slot is free, the day has a start left, the credit word allows
@@ -178,7 +179,7 @@ minted 2026-12-22 (UTC) by lane/462-pass-moves; `SWEEP_MINUTES`, `previous_sweep
 `Round.sweep`, `Round.begin`, `pass-briefs/sweep.md`, the key `sweep` of `pass.json` and the words
 `sweep-queued`, `sweep-runs`, `sweep-unread`, `sweep-later`, `sweep-rests` and
 `sweep-ledger-unread`, provisional, minted 2026-12-22 (UTC) by lane/388-pass-sweep;
-`RETURN_MINUTES`, `RETURN_HOURS`, `RETURN_LIMIT`, `RETURN_TRIES`, `RETURN_ARMING`, `SINCE`,
+`RETURN_MINUTES`, `RETURN_HOURS`, `RETURN_LIMIT`, `RETURN_TRIES`, `RETURN_MAY_ARM`, `RETURN_MAY_NOT_ARM`, `RETURN_HOLD_LABELS`, `SINCE`,
 `sweep_runs`, `ended_juniors`, `Round.returns`, `pass-briefs/return--<session>.md`, the key
 `returns` of `pass.json` and the words `return`, `return-waits`, `return-held`, `return-failed`,
 `return-queued`, `return-timeout`, `return-given-up` and `return-ledger-unread`, provisional, minted
@@ -226,10 +227,15 @@ RETURN_HOURS = 24
 RETURN_LIMIT = 6
 # failures of a release or a start after which a pass gives the owner back
 RETURN_TRIES = 3
-# the last line of a returning senior's brief, the rule of "The junior waiter" for a brief whose
-# first senior's brief is not at hand
-RETURN_ARMING = ('This brief does not say that you may mark the pull request ready or arm it, so '
-                 'you may not.')
+# the last line of a returning senior's brief (nifeos/agent_workflow#489): the permission, or, for a
+# pull request that carries one of `RETURN_HOLD_LABELS`, the refusal that names them
+RETURN_MAY_ARM = ('You may mark this pull request ready and arm it, by skills/queue, once the '
+                  'final review is clean on the current head. You may not while it carries '
+                  'needs-architect or needs-bench, or while its body names an unmet wait: read '
+                  'both again just before you do.')
+RETURN_MAY_NOT_ARM = ('You may not mark this pull request ready and you may not arm it: it '
+                      'carries {}.')
+RETURN_HOLD_LABELS = ('needs-architect', 'needs-bench')
 # the time that follows the owner on a lane line
 SINCE = re.compile(r'\A since [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+Z')
 # slots a seat needs: its own and one for a lane, or seats would fill every slot and their lanes
@@ -1355,7 +1361,7 @@ class Round:
             print(f'would return {pull_request}')
             self.started.append(f'would return {pull_request}')
             return 'started'
-        brief = self.waited(session, pull_request)
+        brief = self.waited(session, pull_request, answer.labels)
         if brief is None:
             self.count('return-failed', pull_request)
             # a record that released nothing must not let a pass accept the owner `none`
@@ -1441,8 +1447,9 @@ class Round:
         self.skip_return(found['pull_request'], 'no owner line')
         self.notes.append('return-held (no owner line)')
 
-    def waited(self, session, pull_request):
-        """The brief of the returning senior, from the junior's waiter, or None."""
+    def waited(self, session, pull_request, labels):
+        """The brief of the returning senior, from the junior's waiter and the labels of the pull
+        request, or None."""
         self.allow_interrupt()
         script = os.path.join(self.checkout, 'script', 'opencode_junior')
         code, out, _err, timed_out = self.command(
@@ -1452,7 +1459,9 @@ class Round:
                  f'{re.escape(pull_request)}')
         if timed_out or code != 0 or not re.fullmatch(first, out.split('\n', 1)[0]):
             return None
-        return out + ('' if out.endswith('\n') else '\n') + '\n' + RETURN_ARMING + '\n'
+        holds = [label for label in RETURN_HOLD_LABELS if label in labels]
+        last = RETURN_MAY_NOT_ARM.format(' and '.join(holds)) if holds else RETURN_MAY_ARM
+        return out + ('' if out.endswith('\n') else '\n') + '\n' + last + '\n'
 
     def set_owner(self, pull_request, expected, owner):
         """Read the body again and, when its lane line names `expected`, write `owner` there.
@@ -3959,6 +3968,15 @@ def selftest(junior, module):
                 except Exception as raised:
                     return Result(f'raised {raised!r}', '', '', commands, gh)
 
+            may_arm = ('You may mark this pull request ready and arm it, by skills/queue, once the '
+                       'final review is clean on the current head. You may not while it carries '
+                       'needs-architect or needs-bench, or while its body names an unmet wait: '
+                       'read both again just before you do.')
+
+            def may_not_arm(labels):
+                return ('You may not mark this pull request ready and you may not arm it: it '
+                        f'carries {labels}.')
+
             def worktree_of():
                 path = os.path.join(os.environ['XDG_STATE_HOME'], 'worktree')
                 os.makedirs(path, exist_ok=True)
@@ -4109,7 +4127,7 @@ def selftest(junior, module):
                 state = ended()
                 gh = Pulls(state)
                 commands = returning()
-                expected = junior.return_brief(state, 'def') + '\n' + RETURN_ARMING + '\n'
+                expected = junior.return_brief(state, 'def') + '\n' + may_arm + '\n'
                 r = passed(commands, gh)
                 expect('return started',
                        (commands.calls, gh.edits, contents(returns_brief()),
@@ -4121,11 +4139,10 @@ def selftest(junior, module):
                         expected, 0o600, ('done', 0), f'return {seat_session} {pr}',
                         [stamp(now)]))
                 expect('return started',
-                       (RETURN_ARMING, len(gh.queries()), len(gh.views()),
+                       (len(gh.queries()), len(gh.views()),
                         sorted(name for name in os.listdir(folder(module))
                                if name.startswith('.body-'))),
-                       ('This brief does not say that you may mark the pull request ready or arm '
-                        'it, so you may not.', 1, 1, []))
+                       (1, 1, []))
                 commands, gh.calls = returning(), []
                 r = passed(commands, gh, at=later(61))
                 expect('return started', (seniors(r), gh.queries(), gh.views()), ([], [], []))
@@ -4138,6 +4155,20 @@ def selftest(junior, module):
                 expect('return started: a line with no time', gh.edits,
                        [(pr, f'**Lane:** `lane/x` \u00b7 **Owner:** `none` since {now_minutes} '
                              '(older)\nbody\n')])
+
+            got, want = [], []
+            for labels, line in (
+                    ([], may_arm), (['triaged'], may_arm),
+                    (['needs-architect'], may_not_arm('needs-architect')),
+                    (['needs-bench'], may_not_arm('needs-bench')),
+                    (['needs-bench', 'x', 'needs-architect'],
+                     may_not_arm('needs-architect and needs-bench'))):
+                with scratch():
+                    state = ended()
+                    r = passed(returning(), Pulls().open(state, labels=labels))
+                    got.append((contents(returns_brief()), len(seniors(r))))
+                    want.append((junior.return_brief(state, 'def') + '\n' + line + '\n', 1))
+            expect('return brief may arm', got, want)
 
             def ends(**options):
                 """One pass over one ended junior: whether it was read, and the senior starts."""
@@ -4570,7 +4601,7 @@ def selftest(junior, module):
                     r = passed(returning(wait=lambda _argv: (0, said, '', False)), Pulls(state))
                     got.append((len(seniors(r)), contents(returns_brief())))
             expect('return waiter words', got,
-                   [(1, f'junior {sid("j")} {word} {pr}\n\n{RETURN_ARMING}\n')
+                   [(1, f'junior {sid("j")} {word} {pr}\n\n{may_arm}\n')
                     for word in ('done', 'stopped', 'failed')])
 
             with scratch():
