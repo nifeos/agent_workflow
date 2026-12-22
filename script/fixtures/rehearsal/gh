@@ -43,7 +43,7 @@ STATE = os.environ['REHEARSAL_GITHUB']
 LOCK = STATE + '.lock'
 
 # triage.ISSUES_QUERY in agents/repo-owner/scripts/triage.py
-ISSUES_QUERY = '5f8aff9696d8c66a5da6fd1072917d9e8d59bdf95a30c95ace9aa0e00396cfbd'
+ISSUES_QUERY = '7577208041a143b70e0ad6600007e8ad5c05fa04339b3b0320f00d7288f63bbe'
 # TEST_FOUR_QUERY in script/opencode_junior
 TEST_FOUR_QUERY = '594f98384b8adf7e2f7fbd8fdcf8beceeb1047157d34636ca9c17e368902eff6'
 # QUERY in script/pr_wait
