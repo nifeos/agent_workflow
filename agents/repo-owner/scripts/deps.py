@@ -457,6 +457,7 @@ def migrate(repo, settings, dry_run=False):
           f'{counts["kept"]} kept')
     return 0
 
+
 def main(argv):
     if '--selftest' in argv:
         return selftest()
