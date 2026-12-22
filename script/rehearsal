@@ -601,8 +601,8 @@ def slots_refilled(scenario, tmp, out, env):
     scenario.expect('step 2: slots 3/5', status.used, 'slots 3/5')
     scenario.expect('step 2: the lanes of example-1', status.lanes_of(owners['example-1']), 2)
 
-    # rehearsal: the seating pass seats one owner at a time; this is an owner that an item seats
-    # beside it
+    # rehearsal: a pass of `script/orchestrator` seats an owner in each repository that qualifies
+    # while two slots are free; this scenario starts each seat itself, so that their order is fixed
     second = launched('second-1', 'nifeos/second')
     status = Status(scenario, out, env, 'step-3-status')
     scenario.expect('step 3: slots 5/5', status.used, 'slots 5/5')

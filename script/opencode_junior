@@ -319,7 +319,8 @@ silent switch would show. An exit 0 whose output is no result object is a run wi
 a refused start.
 This launcher still starts no session
 through `script/sandbox` and mints no role token for any role; a reviewer gets what every launched
-session gets.
+session gets. Every session it starts finds `script/session_path/gh` before the real `gh`: it sends
+the reads that `script/gh_reads.py` names with a read-only App token, and the rest with the login.
 
 Every run holds that lock, detached or not: a foreground `start` or `continue` takes
 `<session>.lock` before opencode starts and lets it go when opencode ends, and refuses with
@@ -1248,11 +1249,21 @@ def find_claude():
                   '~/.local/bin/claude')
 
 
+def with_session_path(path, folder=None):
+    """`path`, a `PATH` string or None, with `folder` (this checkout's `script/session_path`) first
+    and once. With no `path`, `folder` comes before `os.defpath`, so the real program is found."""
+    if folder is None:
+        folder = os.path.join(ROOT, 'script', 'session_path')
+    entries = (path or os.defpath).split(os.pathsep)
+    return os.pathsep.join([folder, *(entry for entry in entries if entry != folder)])
+
+
 def opencode_env(worktree):
     env = dict(os.environ)
     env['OPENCODE_CONFIG_DIR'] = CONFIG_DIR
     env['OPENCODE_JUNIOR_LAUNCHED'] = '1'
     env['PWD'] = os.path.abspath(worktree)
+    env['PATH'] = with_session_path(env.get('PATH'))
     return env
 
 
@@ -1262,7 +1273,7 @@ def claude_env(worktree):
     `CLAUDE_CODE_OAUTH_TOKEN`. Without the `ANTHROPIC_` names, neither an API key nor another
     provider's address and token can outrank the subscription login; that token is a way the login
     is given. It then sets `OPENCODE_JUNIOR_LAUNCHED`, so a start inside the reviewer is refused,
-    and `PWD`."""
+    `PWD`, and `PATH` with `script/session_path` first."""
     keep = {'CLAUDE_CODE_OAUTH_TOKEN'}
     env = {}
     for name, value in os.environ.items():
@@ -1273,6 +1284,7 @@ def claude_env(worktree):
         env[name] = value
     env['OPENCODE_JUNIOR_LAUNCHED'] = '1'
     env['PWD'] = os.path.abspath(worktree)
+    env['PATH'] = with_session_path(env.get('PATH'))
     return env
 
 
@@ -4850,6 +4862,15 @@ def selftest_hand_off(expect):
                        'session that this launcher started; elsewhere run start --detach'))
             inside('junior-engineer', 'byjunior', [call('byjunior', *offer(stranger))])
             expect('hand-off 9 a junior is refused', result('byjunior')[0], '1')
+            inside('senior-engineer', 'reads', [
+                f'command -v gh > {q(tmp)}/which',
+                f'gh pr view 1 -R o/r --json state > {q(tmp)}/viewed'])
+            with open(answer, encoding='utf-8') as f:
+                answered = f.read().strip()
+            expect('hand-off 23 a launched session finds the read-only gh first, and it falls back',
+                   (read('which'), read('viewed'),
+                    os.path.exists(os.path.join(tmp, 'agent_workflow', 'installation_token'))),
+                   (os.path.join(os.path.dirname(script), 'session_path', 'gh'), answered, False))
             os.rename(tree, tree + '.away')
             r = run('junior-start', junior, **said)
             expect('hand-off 10 a start that fails leaves the hand-off waiting',
@@ -7277,7 +7298,7 @@ def selftest():
     names = ('AGENT_WORKFLOW_LEDGER', 'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
              'XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
              'AGENT_WORKFLOW_ORCHESTRATOR', 'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG',
-             'OPENCODE_BIN')
+             'OPENCODE_BIN', 'INSTALLATION_TOKEN_CONFIG')
     saved = {name: os.environ.get(name) for name in names}
     with tempfile.TemporaryDirectory() as home:
         policy = os.path.join(home, 'orchestrator.toml')
@@ -7295,6 +7316,9 @@ def selftest():
         os.environ['XDG_CACHE_HOME'] = os.path.join(home, 'cache')
         os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
         os.environ.pop('OPENROUTER_API_KEY', None)
+        # A session's `gh` mints a token where a configuration is found, and a caller may export
+        # one: name a missing file, so a stand-in session's `gh` falls back to the stand-in.
+        os.environ['INSTALLATION_TOKEN_CONFIG'] = os.path.join(home, 'no-installation-tokens.toml')
         try:
             return selftest_cases()
         finally:
@@ -8060,6 +8084,41 @@ def selftest_cases():
     expect('env PWD absolute', os.path.isabs(opencode_env('rel')['PWD']), True)
     expect('env marks a launched session',
            opencode_env('/some/dir').get('OPENCODE_JUNIOR_LAUNCHED'), '1')
+
+    folder = os.path.join(ROOT, 'script', 'session_path')
+    program = os.path.join(folder, 'gh')
+    join = os.pathsep.join
+    other = os.path.join(os.sep, 'elsewhere', 'script', 'session_path')
+    expect('session path goes first and the rest keeps its order',
+           with_session_path(join(['/a', '/b'])), join([folder, '/a', '/b']))
+    expect('session path held twice is first and once',
+           (with_session_path(join([folder, '/a', folder, '/b'])),
+            with_session_path(join(['/a', folder, '/b', folder]))),
+           (join([folder, '/a', '/b']), join([folder, '/a', '/b'])))
+    expect('session path with no PATH comes before the default one',
+           (with_session_path(None), with_session_path('')),
+           (join([folder, os.defpath]), join([folder, os.defpath])))
+    expect('session path leaves the folder of another checkout',
+           with_session_path(join(['/a', other])), join([folder, '/a', other]))
+    before = os.environ.get('PATH')
+    # A self-test run inside a launched session already has the folder: start without it.
+    bare = join(p for p in (before or os.defpath).split(os.pathsep) if p != folder)
+    os.environ['PATH'] = bare
+    try:
+        for label, make in (('opencode', opencode_env), ('claude', claude_env)):
+            entries = make('/some/dir')['PATH'].split(os.pathsep)
+            expect(f'env {label} finds the read-only gh first',
+                   (entries[0], entries.count(folder),
+                    shutil.which('gh', path=join(entries))), (folder, 1, program))
+        expect('env leaves the process PATH alone', os.environ.get('PATH'), bare)
+    finally:
+        if before is None:
+            del os.environ['PATH']
+        else:
+            os.environ['PATH'] = before
+    config = os.environ.get('INSTALLATION_TOKEN_CONFIG')
+    expect('selftest names a missing installation token configuration',
+           bool(config) and not os.path.exists(config), True)
 
     if failures:
         for f in failures:

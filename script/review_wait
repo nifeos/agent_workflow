@@ -18,9 +18,13 @@ session to `wait` on; this script is the one place the exit and the pull request
 
 1. It takes the time `T` before it starts the launcher, runs the launcher with the arguments after
    `--` (which must start with `start` and name `--agent pull-request-reviewer`), and waits.
-2. When the launcher returns it reads the pull request once (`gh pr view --json comments,reviews`)
-   and looks for a comment or review that opens a review (`script/stale_lanes` `opens_review`) and
-   is dated `T` or later. It posts nothing and changes nothing.
+2. When the launcher returns it reads the pull request once: its comments with `gh api --paginate
+   --slurp repos/<owner>/<repo>/issues/<N>/comments`, since a comment from `gh pr view --json
+   comments` does not say whether its author is a bot, and its reviews with `gh api --paginate
+   --slurp repos/<owner>/<repo>/pulls/<N>/reviews`, since a review from `gh pr view --json
+   reviews` has no URL. It looks for a comment or review that opens a review (`script/stale_lanes`
+   `opens_review`), is by an author `review_author_trusted` in `script/stale_lanes` accepts, and is
+   dated `T` or later. It posts nothing and changes nothing.
 3. A run whose result line ends ` · declined by <model>; fallback <model>`, both ids `claude-code/`
    ones, and that left no review, exited other than 0, and has at least `LEAST_SECONDS` of its
    timeout left, runs once more on the fallback. The second run gets a copy of the brief ending,
@@ -38,7 +42,7 @@ session to `wait` on; this script is the one place the exit and the pull request
 | 2 | `event <pr> review-missing <launcher result line>` | the reviewer ran and ended without posting a review: routed as a failure, never as an answered wait |
 | 3 | `event <pr> review-refused <launcher message>` | the launcher did not start a reviewer (Claude Code did not start it, a refused form, a refusal that is not queued), or the first run declined and the launcher refused the second (stderr names the decline): the wait stays standing |
 | 4 | `event <pr> review-queued <position> (<reason>)` or `event <pr> review-queued running` | no slot was free, so the review waits on this host and `next` starts it, or a process runs it already: the wait stays standing |
-| 1 | a message on stderr | bad usage, GitHub did not answer, or the state could not be read |
+| 1 | a message on stderr | bad usage, GitHub did not answer, or the state could not be read, or the trusted reviewers could not be read |
 
 5. With `--wake <checkout> --parent <uuid>`, exit 0 and exit 2 also start one shepherd run for that
    one pull request, detached, from the checkout: `script/opencode_junior start <checkout> <brief>
@@ -50,7 +54,9 @@ session to `wait` on; this script is the one place the exit and the pull request
 
 A review is found by its opening text, as `script/stale_lanes` finds one, so a reviewer that
 posts it as a pull request comment and one that posts it as a review both count. A review older
-than `T` never counts: an answered wait from an earlier round does not answer this one.
+than `T` never counts: an answered wait from an earlier round does not answer this one. Its author
+must also be one that counts (a member of a trusted organization, or a bot in `[trust]
+review_bots`); any other author's is ignored.
 
 # THE QUEUE
 
@@ -139,11 +145,14 @@ def load_script(name):
     return module
 
 
-def load_stale_lanes():
-    return load_script('stale_lanes')
-
-
 _loaded = {}
+
+
+def load_stale_lanes():
+    """`script/stale_lanes` as a module, loaded once, so that its trust is read once."""
+    if 'stale_lanes' not in _loaded:
+        _loaded['stale_lanes'] = load_script('stale_lanes')
+    return _loaded['stale_lanes']
 
 
 def load_launcher():
@@ -170,13 +179,24 @@ def run_launcher(args):
     return run.returncode, run.stdout + (run.stderr if run.returncode else '')
 
 
-def fetch_pull_request(pr):
-    owner, repo, number = PULL_REQUEST.fullmatch(pr).groups()
-    run = subprocess.run(['gh', 'pr', 'view', number, '-R', f'{owner}/{repo}', '--json',
-                          'comments,reviews'], capture_output=True, text=True)
+def read_pages(pr, path):
+    """Every item of the REST list at `path`, its pages joined; a `Failure` when gh fails or the
+    answer is not pages."""
+    run = subprocess.run(['gh', 'api', '--paginate', '--slurp', path],
+                         capture_output=True, text=True)
     if run.returncode != 0:
         raise Failure(f'review_wait: gh could not read {pr}: {run.stderr.strip()}')
-    return json.loads(run.stdout)
+    pages = json.loads(run.stdout)
+    if not isinstance(pages, list) or any(not isinstance(page, list) for page in pages):
+        raise Failure(f'review_wait: gh could not read the {path.rsplit("/", 1)[1]} of {pr}')
+    return [item for page in pages for item in page]
+
+
+def fetch_pull_request(pr):
+    owner, repo, number = PULL_REQUEST.fullmatch(pr).groups()
+    comments = read_pages(pr, f'repos/{owner}/{repo}/issues/{number}/comments')
+    reviews = read_pages(pr, f'repos/{owner}/{repo}/pulls/{number}/reviews')
+    return {'comments': comments, 'reviews': reviews}
 
 
 def fetch_state(pr):
@@ -211,17 +231,27 @@ def start_shepherd(checkout, parent, pr, brief):
 
 
 def newest_review(data, since):
-    """The URL of the newest review or comment that opens a review and is dated `since` or later."""
-    opens_review = load_stale_lanes().opens_review
+    """The URL (`-` when empty) of the newest review or comment that opens a review, is dated
+    `since` or later, and is by an author `review_author_trusted` in `script/stale_lanes` accepts;
+    None when there is none. A `Failure` when the trusted reviewers cannot be read."""
+    stale_lanes = load_stale_lanes()
     found = []
     for comment in data.get('comments') or []:
-        found.append((comment.get('createdAt') or '', comment.get('body') or '',
-                      comment.get('url') or ''))
+        found.append((comment.get('created_at') or '', comment.get('body') or '',
+                      comment.get('html_url') or '', comment.get('user')))
     for review in data.get('reviews') or []:
-        found.append((review.get('submittedAt') or '', review.get('body') or '',
-                      review.get('url') or ''))
-    landed = [item for item in found if item[0] >= since and opens_review(item[1])]
-    return max(landed)[2] or '-' if landed else None
+        found.append((review.get('submitted_at') or '', review.get('body') or '',
+                      review.get('html_url') or '', review.get('user')))
+    landed = [item for item in found
+              if item[0] >= since and stale_lanes.opens_review(item[1])]
+    for _, _, url, user in sorted(landed, key=lambda item: item[:3], reverse=True):
+        try:
+            trusted = stale_lanes.review_author_trusted(user)
+        except RuntimeError as error:
+            raise Failure(f'review_wait: {error}')
+        if trusted:
+            return url or '-'
+    return None
 
 
 def one_line(text, limit=300):
@@ -231,7 +261,7 @@ def one_line(text, limit=300):
 
 def says_declined(data, since, line):
     """True when a comment or review dated `since` or later holds `line`."""
-    for kind, stamp in (('comments', 'createdAt'), ('reviews', 'submittedAt')):
+    for kind, stamp in (('comments', 'created_at'), ('reviews', 'submitted_at')):
         for item in data.get(kind) or []:
             if (item.get(stamp) or '') >= since and line in (item.get('body') or ''):
                 return True
@@ -613,7 +643,13 @@ def selftest_queue(check, home):
     old, between = '2020-01-01T00:00:00Z', '2022-01-01T00:00:00Z'
     future = '2999-01-01T00:00:00Z'
     review_body = '# Plan review of o/r#1\n\nLooks right.'
-    reviewed = {'comments': [{'createdAt': future, 'body': review_body, 'url': 'https://r/1'}]}
+    member = {'login': 'calef', 'type': 'User'}
+    stranger = {'login': 'stranger', 'type': 'User'}
+    app = {'login': 'nifeos-reviewer[bot]', 'type': 'Bot'}
+    reviewed = {'comments': [{'created_at': future, 'body': review_body,
+                              'html_url': 'https://r/1', 'user': member}]}
+    pull_review = {'user': member, 'id': 1, 'html_url': 'https://github.com/o/r/pull/1#pullrequestreview-1',
+                   'body': review_body, 'state': 'COMMENTED', 'submitted_at': future}
     parents = [ids.mint(ids.default_ledger(), None, 'claude-code', agent_type='senior-engineer')
                for _ in range(3)]
     owners = [launcher.owner_of(ids, parent) for parent in parents]
@@ -868,7 +904,10 @@ def selftest_queue(check, home):
         # 10: a pull request that is not open, or answered, is dropped with no start.
         for label, pr_state, data, cause in (
                 ('merged', 'MERGED', {}, 'merged'), ('closed', 'CLOSED', {}, 'closed'),
-                ('answered', 'OPEN', reviewed, 'answered https://r/1')):
+                ('answered', 'OPEN', reviewed, 'answered https://r/1'),
+                ('answered by a pull request review', 'OPEN',
+                 {'reviews': [pull_review], 'comments': []},
+                 f'answered {pull_review["html_url"]}')):
             queue_one()
             states.append(pr_state)
             states_of_review.append(data)
@@ -877,8 +916,8 @@ def selftest_queue(check, home):
                   (0, [f'event {pr} review-dropped {cause}'], [], []))
         queue_one(requested=between)
         replies.append(full)
-        states_of_review.append({'comments': [{'createdAt': old, 'body': review_body,
-                                               'url': 'old'}]})
+        states_of_review.append({'comments': [{'created_at': old, 'body': review_body,
+                                               'html_url': 'old', 'user': member}]})
         call('carry', pr)
         check('10: an older review does not drop it', (len(ran), len(entries())), (1, 1))
 
@@ -1000,6 +1039,12 @@ def selftest_queue(check, home):
         check('16: a shepherd that cannot start is no failure', (code, events(out), entries()),
               (0, [f'event {pr} review-landed https://r/1',
                    'review_wait: shepherd not started: no more processes'], []))
+        queue_one()
+        replies.append(done)
+        states_of_review.extend([{}, {'reviews': [pull_review], 'comments': []}])
+        code, out, _err = call('carry', pr)
+        check('16: a pull request review lands', (code, events(out), entries()),
+              (0, [f'event {pr} review-landed {pull_review["html_url"]}'], []))
 
         # 17: a second refused run takes the new `requested` and keeps the place.
         for text in ('review it\n', 'review it again\n'):
@@ -1016,8 +1061,8 @@ def selftest_queue(check, home):
             call('next')
             ran.clear()
             replies.append(full)
-            states_of_review.append({'comments': [{'createdAt': between, 'body': review_body,
-                                                   'url': 'earlier'}]})
+            states_of_review.append({'comments': [{'created_at': between, 'body': review_body,
+                                                   'html_url': 'earlier', 'user': member}]})
             call('carry', pr)
             check(f'17: an earlier answer does not drop it: {text!r}',
                   (len(ran), len(entries())), (1, 2))
@@ -1078,6 +1123,48 @@ def selftest_queue(check, home):
         check('21: the last still waits',
               [(e['pull_request'], e['pid'], e['failures']) for e in entries()],
               [(pr, os.getpid(), 0), (pr2, None, 0)])
+
+        # A review heading by an author who does not count answers no waiting review.
+        for label, data in (
+                ('comment', {'comments': [{'created_at': future, 'body': review_body,
+                                           'html_url': 'https://r/2', 'user': stranger}]}),
+                ('review', {'reviews': [dict(pull_review, user=stranger)], 'comments': []})):
+            queue_one()
+            states_of_review.append(data)
+            replies.append(full)
+            _code, out, _err = call('carry', pr)
+            check(f'review author: a stranger does not drop it: {label}',
+                  (len(ran), [line for line in out if 'review-dropped' in line],
+                   [text for _a, text in shepherds if 'landed' in text], len(entries())),
+                  (1, [], [], 1))
+
+        queue_one()
+        states_of_review.append({'reviews': [dict(pull_review, user=app)], 'comments': []})
+        code, out, _err = call('carry', pr)
+        check('review author: the App drops it',
+              (code, events(out), ran, entries(), [text for _a, text in shepherds]),
+              (0, [f'event {pr} review-dropped answered {pull_review["html_url"]}'], [], [],
+               [f'review-ended {pr} landed {pull_review["html_url"]}\n']))
+
+        stale_lanes = load_stale_lanes()
+        member_fake = stale_lanes.load_review_trust
+
+        def no_review_trust():
+            raise RuntimeError('no member list')
+
+        queue_one()
+        states_of_review.append(reviewed)
+        stale_lanes._review_trust.clear()
+        stale_lanes.load_review_trust = no_review_trust
+        try:
+            code, _out, err = call('carry', pr)
+        finally:
+            stale_lanes._review_trust.clear()
+            stale_lanes.load_review_trust = member_fake
+        check('review author: no trust, no answer',
+              (code, 'the trusted reviewers could not be read' in err,
+               [(e['failures'], e['pid']) for e in entries()], ran, shepherds),
+              (1, True, [(1, None)], [], []))
     finally:
         sleeper.kill()
         sleeper.wait()
@@ -1103,9 +1190,22 @@ def selftest():
         os.environ['XDG_CONFIG_HOME'] = os.path.join(home, 'config')
         os.environ['XDG_CACHE_HOME'] = os.path.join(home, 'cache')
         os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
+        # The member list is faked, with no network call; the shipped configuration is used.
+        stale_lanes = load_stale_lanes()
+
+        def member_review_trust():
+            triage = stale_lanes.load_beside('opencode_junior').load_repo_script('triage')
+            return triage, triage.trust.load_review_trust(triage.config.load(env={}),
+                                                          run=lambda *args: 'calef\n')
+
+        real_load_review_trust = stale_lanes.load_review_trust
+        stale_lanes.load_review_trust = member_review_trust
+        stale_lanes._review_trust.clear()
         try:
             return selftest_cases(home)
         finally:
+            stale_lanes.load_review_trust = real_load_review_trust
+            stale_lanes._review_trust.clear()
             for name, value in saved.items():
                 if value is None:
                     os.environ.pop(name, None)
@@ -1158,6 +1258,18 @@ def selftest_cases(home):
                  '--line']
     future = '2999-01-01T00:00:00Z'
     review_body = '# Plan review of nifeos/nife#9\n\nLooks right.'
+
+    member = {'login': 'calef', 'type': 'User'}
+    stranger = {'login': 'stranger', 'type': 'User'}
+    app = {'login': 'nifeos-reviewer[bot]', 'type': 'Bot'}
+
+    def review_of(submitted, body, url, user=member):
+        return {'id': 1, 'html_url': url, 'body': body, 'state': 'COMMENTED',
+                'submitted_at': submitted, 'user': user}
+
+    def comment_of(created, body, url, user=member):
+        return {'created_at': created, 'body': body, 'html_url': url, 'user': user}
+
     wake = ('/checkout', 'u')
     declined_56 = (f'pull-request-reviewer {session} failed {pr} exit=1 · declined by '
                    'claude-code/claude-opus-5.6; fallback claude-code/claude-opus-5.5\n')
@@ -1186,27 +1298,28 @@ def selftest_cases(home):
     try:
         # Reviewer exit, then the shepherd start for that pull request, in that order, with no
         # sweep (no stale_lanes listing, no second read) between.
-        posted['data'] = {'reviews': [{'submittedAt': future, 'body': review_body,
-                                       'url': 'https://example/r/1'}], 'comments': []}
+        url = 'https://github.com/nifeos/nife/pull/9#pullrequestreview-6451490223'
+        posted['data'] = {'reviews': [review_of(future, review_body, url)], 'comments': []}
         ran.clear()
         code, line = review(pr, arguments, wake)
-        check('landed exit and line', (code, line), (0, f'event {pr} review-landed '
-                                                       'https://example/r/1'))
+        check('landed exit and line', (code, line),
+              (0, f'event {pr} review-landed {url}'))
+        check('landed URL is not a dash', line.endswith(' -'), False)
         check('order: launcher, read, shepherd', [step[0] for step in ran],
               ['launcher', 'read', 'shepherd'])
         start = ran[-1][1]
         check('shepherd start', (start[0], start[3:], ran[-1][2]),
               ('start', ['--agent', 'shepherd', '--parent', 'u', '--detach', '--pull-request', pr],
-               f'review-ended {pr} landed https://example/r/1\n'))
+               f'review-ended {pr} landed {url}\n'))
 
         # A review posted as a comment counts too.
-        posted['data'] = {'comments': [{'createdAt': future, 'body': review_body,
-                                        'url': 'https://example/c/2'}], 'reviews': []}
+        posted['data'] = {'comments': [comment_of(future, review_body, 'https://example/c/2')],
+                          'reviews': []}
         check('comment review', review(pr, arguments)[0], 0)
 
         # A reviewer that ends with no review is a failure, and wakes the shepherd for it.
-        posted['data'] = {'comments': [{'createdAt': future, 'body': 'Looks fine to me',
-                                        'url': 'u'}], 'reviews': []}
+        posted['data'] = {'comments': [comment_of(future, 'Looks fine to me', 'u')],
+                          'reviews': []}
         ran.clear()
         code, line = review(pr, arguments, wake)
         check('missing exit', code, 2)
@@ -1215,14 +1328,14 @@ def selftest_cases(home):
         check('missing wakes shepherd', ran[-1][2], f'review-ended {pr} missing\n')
 
         # A review from an earlier round does not answer this one.
-        posted['data'] = {'reviews': [{'submittedAt': '2020-01-01T00:00:00Z',
-                                       'body': review_body, 'url': 'old'}], 'comments': []}
+        posted['data'] = {'reviews': [review_of('2020-01-01T00:00:00Z', review_body, 'old')],
+                          'comments': []}
         check('older review', review(pr, arguments)[0], 2)
 
         # A failed reviewer run that still posted a review has landed.
         reply['launcher'] = (1, f'pull-request-reviewer {session} failed {pr} exit=1 · error\n')
-        posted['data'] = {'reviews': [{'submittedAt': future, 'body': review_body,
-                                       'url': 'https://example/r/3'}], 'comments': []}
+        posted['data'] = {'reviews': [review_of(future, review_body, 'https://example/r/3')],
+                          'comments': []}
         check('failed run that posted', review(pr, arguments)[0], 0)
 
         # A refused start leaves the wait standing: no read of the pull request, no shepherd.
@@ -1243,10 +1356,10 @@ def selftest_cases(home):
                     '--model', 'claude-code/claude-opus-5.6', '--line', '--timeout', '3000']
             landed = f'pull-request-reviewer {session} done {pr} exit=0 · reviewed\n'
             said_body = review_body + '\n\n' + declined_line
-            says_it = {'reviews': [{'submittedAt': future, 'body': said_body,
-                                    'url': 'https://example/r/9'}], 'comments': []}
-            lacks_it = {'reviews': [{'submittedAt': future, 'body': review_body,
-                                     'url': 'https://example/r/9'}], 'comments': []}
+            says_it = {'reviews': [review_of(future, said_body, 'https://example/r/9')],
+                       'comments': []}
+            lacks_it = {'reviews': [review_of(future, review_body, 'https://example/r/9')],
+                        'comments': []}
 
             (code, line), said = planned([(1, declined_56), (0, landed)], [{}, says_it], args)
             check('declined then landed: line',
@@ -1269,10 +1382,8 @@ def selftest_cases(home):
             check('a review that lacks the line: does not say',
                   f'review_wait: the review does not say: {declined_line}' in said, True)
 
-            older = {'reviews': [{'submittedAt': future, 'body': review_body,
-                                  'url': 'https://example/r/10'}],
-                     'comments': [{'createdAt': '2020-01-01T00:00:00Z', 'body': said_body,
-                                   'url': 'old'}]}
+            older = {'reviews': [review_of(future, review_body, 'https://example/r/10')],
+                     'comments': [comment_of('2020-01-01T00:00:00Z', said_body, 'old')]}
             (code, line), said = planned([(1, declined_56), (0, landed)], [{}, older], args)
             check('an older comment that holds the line: still does not say',
                   (code, 'does not say' in said), (0, True))
@@ -1341,6 +1452,77 @@ def selftest_cases(home):
             copy_path = ran[2][1][2]
             check('a queued second run', code, 3)
             check('a queued second run: the copy is gone', os.path.exists(copy_path), False)
+
+        # The saved real read: comments and reviews from the two REST endpoints, whose pages are
+        # joined; a failed or odd answer of either is a Failure.
+        comment = comment_of(future, review_body, 'https://example/c/1')
+        another = comment_of(future, review_body, 'https://example/c/3')
+        first = review_of(future, review_body, 'https://example/r/11')
+        second = review_of(future, review_body, 'https://example/r/12')
+        commands = []
+        real_run = subprocess.run
+
+        def completed(stdout, returncode=0, stderr=''):
+            return subprocess.CompletedProcess([], returncode, stdout, stderr)
+
+        def attempt(replies):
+            commands.clear()
+
+            def fake_run(cmd, **_kwargs):
+                commands.append(list(cmd))
+                return replies[len(commands) - 1]
+
+            subprocess.run = fake_run
+            try:
+                return real[1](pr), list(commands)
+            except Failure as e:
+                return e, list(commands)
+
+        try:
+            good = completed(json.dumps([[comment], [another]]))
+            value, seen = attempt([good, completed(json.dumps([[first], [second]]))])
+            check('fetch_pull_request: commands', seen,
+                  [['gh', 'api', '--paginate', '--slurp', 'repos/nifeos/nife/issues/9/comments'],
+                   ['gh', 'api', '--paginate', '--slurp', 'repos/nifeos/nife/pulls/9/reviews']])
+            check('fetch_pull_request: value', value,
+                  {'comments': [comment, another], 'reviews': [first, second]})
+            broken = completed('', returncode=1, stderr='gh: no answer')
+            odd = completed(json.dumps({'message': 'x'}))
+            for label, replies in (('a failed comments read', [broken]),
+                                   ('a comments read that is not pages', [odd]),
+                                   ('a failed reviews read', [good, broken]),
+                                   ('a reviews read that is not pages', [good, odd])):
+                got, _seen = attempt(replies)
+                check(f'fetch_pull_request: {label} is a Failure', isinstance(got, Failure), True)
+        finally:
+            subprocess.run = real_run
+
+        # Only a review by an author who counts is found.
+        since = '2022-01-01T00:00:00Z'
+        later = '2999-01-02T00:00:00Z'
+        check('newest_review: a stranger gives none', newest_review(
+            {'comments': [comment_of(future, review_body, 'c', stranger)],
+             'reviews': [review_of(future, review_body, 'r', stranger)]}, since), None)
+        for label, user in (('a member', member), ('the reviewer App', app)):
+            check(f'newest_review: {label}, a comment', newest_review(
+                {'comments': [comment_of(future, review_body, 'c', user)], 'reviews': []},
+                since), 'c')
+            check(f'newest_review: {label}, a review', newest_review(
+                {'comments': [], 'reviews': [review_of(future, review_body, 'r', user)]},
+                since), 'r')
+        check('newest_review: a newer stranger does not hide a member', newest_review(
+            {'comments': [comment_of(later, review_body, 'c', stranger)],
+             'reviews': [review_of(future, review_body, 'r')]}, since), 'r')
+
+        reply['launcher'] = (0, f'pull-request-reviewer {session} done {pr} exit=0 · reviewed\n')
+        posted['data'] = {'comments': [comment_of(future, review_body, 'c', stranger)],
+                          'reviews': []}
+        ran.clear()
+        plan['runs'], plan['reads'] = None, None
+        code, line = review(pr, arguments, wake)
+        check('a stranger alone is review-missing',
+              (code, line.split(' pull-request-reviewer')[0], ran[-1][2]),
+              (2, f'event {pr} review-missing', f'review-ended {pr} missing\n'))
 
         # The wrapper starts only a reviewer.
         for odd in (['start', '/w', '/b', '--agent', 'shepherd'], ['wait', session]):
