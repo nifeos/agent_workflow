@@ -26,15 +26,16 @@ THE STEPS, in order. A step that ends the pass writes its line and exits 0. Take
 print that a pass is running. End when the fleet is paused (`paused`). End when the checkout that
 holds the launcher is on a branch (`on-branch`) or cannot be read (`checkout-unread`), since a run
 would start with that branch's launcher, roles and hook; a dry run reports either and goes on. End
-when no slot is free (`slots-full`). When no hand-off waits and the free slots less the queue are
-under `SEAT_SLOTS`, end without a read of GitHub (`seat-slots`). End on a local limit:
+when no slot is free (`slots-full`). When no hand-off waits and the free slots less those spoken
+for are under `SEAT_SLOTS`, end without a read of GitHub (`seat-slots`). End on a local limit:
 `daily-limit` (`[pass] starts_per_day`) or `credit-<word>`. End when GitHub's hourly GraphQL or
 REST allowance is under `GITHUB_FLOOR` (`github-low`) or cannot be read (`github-failed`). Then run
 `script/opencode_junior junior-start` for each record while a slot is free and the limits allow one
 more. `junior-start` makes every check itself; `TABLE` below says what each of its refusals does to
 the pass. A refusal of the host or of a person (`STOPS`) ends the pass there. The launcher's queue
-ends no pass, since nothing starts a queued entry by itself; its length and the number of reviews
-that wait come off the slots that seats may use, because work that already waits keeps its slots.
+ends no pass, since nothing starts a queued entry by itself. Its length, the number of reviews
+that wait and one slot for each running seat that has no lane come off the slots that seats may
+use, because work that already waits and the first lane of a seat keep their slots.
 
 THE SEATS. A pass ends this step with `seat-slots` while fewer than `SEAT_SLOTS` slots are free,
 with `daily-limit` or `credit-<word>` at those limits, and with `github-failed <message>` when a
@@ -96,14 +97,15 @@ HAND_OFF_MINUTES = 60
 EVIDENCE_HOURS = 2
 # how long a provider refusal stops every start: long enough not to run into the same limit at once
 REFUSAL_MINUTES = 30
-# points that must be left in GitHub's hourly GraphQL allowance, which the whole fleet shares
+# points or requests that must be left in each of GitHub's hourly GraphQL and REST allowances, which
+# the whole fleet shares
 GITHUB_FLOOR = 1000
 # how long one `junior-start` may take: it reads one pull request and detaches
 START_SECONDS = 300
 # how long it may take to end after SIGINT: it puts its record back on the way out
 STOP_SECONDS = 30
 # slots a seat needs: its own and one for a lane, or seats would fill every slot and their lanes
-# would have none
+# would have none; `Round.held` keeps the second one while a running seat has no lane
 SEAT_SLOTS = 2
 # how long a repository rests after a seat that started a lane, and after any attempt by a pass:
 # the seating tests do not see all of the launchable test, so a seat that finds nothing is not
@@ -539,8 +541,8 @@ class Round:
         free = self.slots - self.live(state)
         if free <= 0:
             return self.end(records, 'slots-full')
-        queued = self.queued(state)
-        if not records and free - queued < SEAT_SLOTS:
+        held = self.held(state)
+        if not records and free - held < SEAT_SLOTS:
             return self.end(records, 'seat-slots')
         limit = policy['starts_per_day']
         if len(self.memory['starts']) >= limit:
@@ -561,14 +563,30 @@ class Round:
         free, allowed, stop = self.starts(records, free, limit, allowed)
         if stop is not None and stop[0] in STOPS:
             return self.finish()
-        return self.finish(self.seats(free - queued, limit, allowed))
+        return self.finish(self.seats(free - held, limit, allowed))
 
     def live(self, state):
         return sum(1 for row in state['rows'] if self.module.is_alive(row.get('pid')))
 
-    def queued(self, state):
-        """The starts that wait for a slot: the queue and the waiting reviews."""
-        return len(state['queue']) + len(self.module.waiting_reviews(state))
+    def held(self, state):
+        """The free slots that are spoken for: the queue, the waiting reviews, and one for the
+        first lane of each live seat that has none."""
+        prefix = self.junior.SEAT_OWNER.format(repository='')
+        alive = [row for row in state['rows'] if self.module.is_alive(row.get('pid'))]
+        seats_with_lane = {self.seat_of(row) for row in alive} - {None}
+        without_lane = sum(
+            1 for row in alive if str(row.get('owner')).startswith(prefix)
+            and not (isinstance(row.get('session'), str) and row['session'] in seats_with_lane))
+        return len(state['queue']) + len(self.module.waiting_reviews(state)) + without_lane
+
+    def seat_of(self, row):
+        """The session of the seat that the run of `row` is a lane of, or None."""
+        session = row.get('session')
+        if not isinstance(session, str):
+            return None
+        found = self.junior.read_state(self.junior.session_path(session, '.json'))
+        seat = None if found is None else found.get('seat_session')
+        return seat if isinstance(seat, str) else None
 
     def starts(self, records, free, limit, allowed):
         stop = None
@@ -754,7 +772,7 @@ class Round:
                 continue
             # the reads can take half a minute, and a start that finds no slot would stay queued
             state = self.module.snapshot()
-            free = min(free, self.slots - self.live(state) - self.queued(state))
+            free = min(free, self.slots - self.live(state) - self.held(state))
             word = self.limited(free, limit, allowed)
             if word is not None:
                 return word
@@ -2015,6 +2033,50 @@ def selftest(junior, module):
                 expect('pass empty list is not kept',
                        (seats_of(empty), kept, len(gh.searches()), seats_of(r)),
                        ([], old, 1, one))
+
+            def add_row(session, owner, pid=None):
+                state = module.snapshot()
+                state['rows'].append(dict(row(owner, pid), session=session))
+                module.save_state(module.default_state_path(), state)
+
+            def seated_and_running(argv):
+                """`start` for a seat that runs on: it adds the seat's row, and no lane."""
+                repository = argv[argv.index('--repository') + 1]
+                session = 'ses_' + repository[-1] * 26
+                add_row(session, seat_owner(repository))
+                return 0, f'session {session}\n', '', False
+
+            with scratch():
+                set_policy(slots=6)
+                gh = Allowance(world=World(*(f'o/{letter}' for letter in 'abcdefghij')))
+                commands = Commands({('start', detached): seated_and_running})
+                for number in range(5):
+                    r = once(commands, gh, at=later(number))
+                expect('pass seat without a lane keeps a slot',
+                       (seats_of(r), r.parts[-1]), (['o/a', 'o/b', 'o/c'], 'seat-slots'))
+
+            def beside_a_seat(lane_of=None, pid=None, unread=False):
+                """A seat and one lane run: the seats of the next pass. Two slots are left beside
+                the live rows, so it seats one unless one slot is kept for the seat's lane."""
+                with scratch():
+                    # a dead lane row takes no slot itself
+                    set_policy(slots=4 if pid is None else 3)
+                    add_row(sid('1'), seat_owner('o/x'))
+                    add_row(sid('2'), 'opencode@h/x', pid)
+                    ran('2', status='running', ended=None, summary=None, exit=None,
+                        seat_session=lane_of)
+                    if unread:
+                        with open(junior.session_path(sid('2'), '.json'), 'w',
+                                  encoding='utf-8') as f:
+                            f.write('{')
+                        os.utime(junior.session_path(sid('2'), '.json'), (0, 0))
+                    return seats_of(once(gh=Allowance(world=World(*one))))
+
+            expect('pass seat without a lane keeps a slot', beside_a_seat(lane_of=sid('1')), one)
+            expect('pass seat without a lane keeps a slot',
+                   [beside_a_seat(lane_of=sid('1'), pid=gone.pid),
+                    beside_a_seat(lane_of=sid('3')),
+                    beside_a_seat(lane_of=sid('1'), unread=True)], [[], [], []])
 
             with scratch():
                 world = quiet()

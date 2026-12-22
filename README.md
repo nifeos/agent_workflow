@@ -581,7 +581,8 @@ A senior engineer that the launcher started may not start its junior, so it leav
 on the host. `script/orchestrator pass` does one round and exits: it starts the juniors whose
 hand-offs wait on this host, oldest first, and then a repository owner in each repository that
 passes the seating tests of `skills/queue/SKILL.md`, while two slots are free for each. The two free
-slots are for the owner and its first lane. It calls no model and waits for no run. It adds no
+slots are for the owner and its first lane. A running owner that has no lane keeps the second one,
+in later passes too. It calls no model and waits for no run. It adds no
 timer: a person runs it, and nothing here starts, enables or installs anything. Like `pause` and
 `start`, it is refused inside a session the launcher started. `script/orchestrator pass --dry-run`
 prints what a pass would do, starts nothing and is allowed there. `script/orchestrator status` also
