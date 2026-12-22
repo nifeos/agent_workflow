@@ -20,9 +20,9 @@ differ, the skill wins.
   not only in command output. Before any command you block on for longer than one minute (a
   foreground `wait`, once for its repeated calls, or a `sleep` longer than 60 seconds), write the
   line as assistant text again; a `start --detach` and a background `wait` are not waits. Every
-  reply to the maintainer ends with the line. Each time you write the line, run the command when
-  you write it and put its output exactly as it prints, except after it has printed `launchable unread`, or
-  `launchable count not refreshed` on stderr, in this cycle. From then until the next cycle, each
+  reply to the maintainer ends with the line. Each time you write the line, run the command when you
+  write it and put its output exactly as it prints, except after it has printed `launchable unread`,
+  or `launchable count not refreshed` on stderr, in this cycle. From then until the next cycle, each
   line you write is that output again, exactly as it printed, with its stderr reason beside it and
   the UTC time it was read, so the maintainer knows the slots and queued counts date from then, and
   you do not run the command.
@@ -52,7 +52,10 @@ differ, the skill wins.
   because the read did not use `gh api -i`. Never run `gh api rate_limit` again in that cycle and
   never repeat the refused read in a loop.
 - Never hold one shell call open for more than 5 minutes: `wait --timeout 280`, with a tool
-  timeout of 300000 milliseconds ("Waiting").
+  timeout of 300000 milliseconds ("Waiting"). For a seat, a sweep or a watch run add `--line`; a
+  junior's `wait` takes no `--line`, because its whole output is the next senior's brief. The one
+  exception to the 5 minutes is `drain` of a queued start that was not detached, which holds the
+  call until that run ends.
 - After any compaction, and whenever step 0 moves your checkout to a commit that changes
   `skills/queue/SKILL.md`, read "The hourly sweep", "Waiting", "Seating owners" and "The report
   line" there again before the next action.

@@ -391,8 +391,9 @@ collapsed. The whole line is cut to 200 characters, `...` replacing what does no
 the last message's lines that begin `WAITING `, `STOP ` or `MAINTAINER ` (after leading whitespace),
 each cut the same way, in message order. `--line` is refused with `--detach`, and a start that
 `drain` starts later keeps it. Without `--line` the output is unchanged, byte for byte. A session
-that waits on many runs (the orchestrator, nifeos/agent_workflow#315) runs only `wait` with
-`--line`, so the whole brief stays out of its context.
+that waits on many runs (the orchestrator, nifeos/agent_workflow#315) takes `--line` only on `wait`,
+and only for a seat, a sweep or a watch run, so their whole briefs stay out of its context. Its
+`wait` on a junior takes no `--line`, because that whole output is the next senior's brief.
 
 `agent` writes `opencode/agents/<role>.md` for every role in `ROLES`: the source's
 `description`, opencode's frontmatter (mode, model, an ordered permissions list whose first rule

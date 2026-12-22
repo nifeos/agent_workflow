@@ -574,9 +574,6 @@ already keeps answer both questions, and the cadence keeps no state of its own:
   whole run and releases it when the run ends, so no row, or a row whose pid is gone, means the
   sweep has ended.
 
-The orchestrator reads an ended sweep's report with `script/opencode_junior wait <session> --line
---timeout 0`.
-
 A sweep start that prints `orchestrator: queued <position> (<reason>)` has not started: it writes
 no shepherd ledger row, so the previous sweep stays the one these records name. The orchestrator
 reports the printed line to the maintainer. While `script/opencode_junior status` prints a `queued`
@@ -667,12 +664,17 @@ Each sweep runs these steps:
 ### Waiting
 
 The orchestrator never holds one shell call open for more than 5 minutes, because opencode
-delivers a message from the maintainer only between calls. It waits on any run it started (a seat,
-a sweep, a watch run or a junior) with `script/opencode_junior wait <session> --timeout 280`, in a
-shell call whose tool timeout is 300000 milliseconds, because opencode ends a foreground call after
-120000 by default, and runs it again on exit 2. While several runs are up, it waits on one and
-reads the others with `--timeout 0` between calls. It answers a message that arrived before it
-waits again. The repeated calls are one wait: the report line comes before the first of them.
+delivers a message from the maintainer only between calls. The one exception is `drain` of a queued
+start that was not detached, which holds the call until that run ends. It waits on any run it
+started (a seat, a sweep, a watch run or a junior) with `script/opencode_junior wait <session>
+--timeout 280`, in a shell call whose tool timeout is 300000 milliseconds, because opencode ends a
+foreground call after 120000 by default, and runs it again on exit 2. For a seat, a sweep or a watch
+run the command takes `--line` too. A junior's `wait` takes no `--line`, because its whole output is
+the next senior's brief ("The junior waiter"). While several runs are up, it waits on one and reads
+the others with `--timeout 0` between calls. It answers a message that arrived before it waits
+again. The repeated calls are one wait: the report line comes before the first of them. The `wait`
+that ends prints the run's report. A sweep whose `wait` was cut short is read with
+`script/opencode_junior wait <session> --line --timeout 0`.
 
 ## Seating owners
 
@@ -734,7 +736,7 @@ It seats one owner at a time, and only while `script/opencode_junior status` pri
 `slots <used>/<total>` with `<used>` below `<total>`; when the slots are full, the pass ends. It
 starts the seat with `script/opencode_junior start <checkout> <brief> --agent repo-owner
 --repository <owner>/<repo> --parent <uuid|none> --detach` and runs `script/opencode_junior wait
-<session> --timeout 280`, in a shell call whose tool timeout is 300000 milliseconds. Exit 2
+<session> --line --timeout 280`, in a shell call whose tool timeout is 300000 milliseconds. Exit 2
 (`repo-owner <session> running <owner>/<repo>`) means run `wait` again. Only when `wait` prints
 `repo-owner <session> succeeded` or `failed` does it check the next repository. The seat's brief
 names no item:
