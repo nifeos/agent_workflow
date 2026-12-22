@@ -191,8 +191,10 @@ The cleanup issue (`skills/writing/SKILL.md`, "The cleanup issue") waits for a b
 with `triage.py hold <owner>/<repo> <N> --label blocked` until it has ten lines or its oldest line
 is seven days old, then release it with `triage.py release <owner>/<repo> <N> --label blocked`. Only
 a line whose author is trusted counts toward either, and the skill gives the commands that check the
-author before the text is read. Its lane takes every such line. When it closes, open the next one,
-hold it, and move to it any line that the lane did not take. An untriaged issue that is only a small
+author before the text is read. A line that ends with `Will not fix: <why>` does not count, no lane
+takes it and you do not move it; whether to leave a finding unfixed is yours to decide, under
+stopping rule 3 of the skill. Its lane takes every other such line. When it closes, open the next
+one, hold it, and move to it any of those that the lane did not take. An untriaged issue that is only a small
 finding goes on the list: add its line with a link to the issue, and close the issue with a link to
 the line. Never close one that a person outside the fleet filed, that a person asked for, or that
 carries `needs-architect` or `architect-ruled`.
