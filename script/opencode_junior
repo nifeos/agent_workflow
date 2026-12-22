@@ -552,11 +552,14 @@ run code of its own before the script), nor against one that edits or copies the
 stand-in or the ledger.
 `status --line` bounds each `gh` call of its own at `GH_TIMEOUT` seconds, but the repo-owner
 scripts it calls in-process (`triage.py`, `deps.py`, `trust.py`) run `gh` without a timeout, so a
-stalled read there holds the line until `gh` gives up. The slots count is the runs the launcher
-admitted; a lane a seated owner launches with opencode's `subagent` action is not among them
-(nifeos/agent_workflow#306). The `tool_output` and `compaction` settings in `opencode/opencode.json`
-are global to every role run with this configuration directory, and when opencode's own model table
-gives a window not larger than the buffer, opencode falls back to its default threshold.
+stalled read there holds the line until `gh` gives up. When no count is kept, every session on the
+host waits for the one reader, so a stalled read holds `status --line` for all of them until `gh`
+gives up; nifeos/agent_workflow#417 is to bound those calls. The slots count is the runs the
+launcher admitted; a lane a seated owner launches with opencode's `subagent` action is not among
+them (nifeos/agent_workflow#306). The `tool_output` and `compaction` settings in
+`opencode/opencode.json` are global to every role run with this configuration directory, and when
+opencode's own model table gives a window not larger than the buffer, opencode falls back to its
+default threshold.
 A Claude Code run writes an empty `.commands` file or none, since it is not opencode and its result
 object holds no command log; its session id (`--session-id`) is not one Claude Code can resume
 through `continue`, so a Claude Code reviewer is never continued; Claude Code's own hook mints a
@@ -2636,7 +2639,6 @@ def run_status(args, count=None, now=None):
             print(f'opencode_junior: launchable count not refreshed: {problem}',
                   file=sys.stderr)
         return 0
-
     try:
         remaining, measured = orchestrator.credit_state()
     except orchestrator.Error as err:
@@ -5546,7 +5548,7 @@ def selftest_orchestrator(expect):
                 tenth = ran
             expect('orchestrator status line keeps the count for 5 minutes',
                    (len(kept_calls), first[0], first[1], first[2], tenth[0],
-                    f'launchable 3 (4 min old)' in tenth[1], tenth[2]),
+                    'launchable 3 (4 min old)' in tenth[1], tenth[2]),
                    (1, 0, f'slots 1/7 {sep} launchable 3 {sep} queued 1\n', '', 0, True, ''))
 
             clock = Clock()
@@ -5582,9 +5584,9 @@ def selftest_orchestrator(expect):
                                'RuntimeError: no network\n')
             expect('orchestrator status line keeps an older count through a refused refresh',
                    (fresh_five[0], fresh_five[1],
-                    refreshed[0], f'launchable 5 (5 min old)' in refreshed[1],
+                    refreshed[0], 'launchable 5 (5 min old)' in refreshed[1],
                     refreshed[2],
-                    still_kept[0], f'launchable 5 (5 min old)' in still_kept[1],
+                    still_kept[0], 'launchable 5 (5 min old)' in still_kept[1],
                     still_kept[2], len(refused_calls)),
                    (0, f'slots 1/7 {sep} launchable 5 {sep} queued 1\n',
                     0, True, refresh_message,
@@ -5626,7 +5628,7 @@ def selftest_orchestrator(expect):
             finally:
                 os.close(handle)
             expect('orchestrator status line uses an older count while the lock is held',
-                   (held[0], f'launchable 6 (10 min old)' in held[1], held[2],
+                   (held[0], 'launchable 6 (10 min old)' in held[1], held[2],
                     len(locked_calls)),
                    (0, True, '', 0))
 
@@ -5657,7 +5659,7 @@ def selftest_orchestrator(expect):
             finally:
                 writer.join()
             expect('orchestrator status line waits for the lock and prints what it wrote',
-                   (waited[0], f'launchable 7 (2 min old)' in waited[1], waited[2],
+                   (waited[0], 'launchable 7 (2 min old)' in waited[1], waited[2],
                     len(waits_calls)),
                    (0, True, '', 0))
 

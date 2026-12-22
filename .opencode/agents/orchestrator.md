@@ -21,16 +21,18 @@ wins.
   foreground `start`, a foreground `wait`, or a `sleep` longer than 60 seconds), write the line as
   assistant text again; a `start --detach` and a background `wait` are not waits. Every reply to
   the maintainer ends with the line. Each time you write the line, run the command when you write
-  it and put its output exactly as it prints, except after it has printed `launchable unread` in
-  this cycle. From then until the next cycle, each line you write is that output again, exactly
-  as it printed, with its stderr reason beside it and the UTC time it was read, so the maintainer
-  knows the slots and queued counts date from then, and you do not run the command.
+  it and put its output exactly as it prints, except after it has printed `launchable unread`, or
+  `launchable count not refreshed` on stderr, in this cycle. From then until the next cycle, each
+  line you write is that output again, exactly as it printed, with its stderr reason beside it and
+  the UTC time it was read, so the maintainer knows the slots and queued counts date from then, and
+  you do not run the command.
 - When `script/opencode_junior status --line` prints `launchable unread` and exits 1, write the
   line with the reason from its stderr in the same message and carry on. `launchable unread` with
   its reason is a valid line. When a refresh is refused and an older count is kept, the line
-  prints that count with its age and exits 0; write it as printed, with the stderr reason beside
-  it. Do not stop the cycle, and do not run the command again in the same cycle to retry the
-  count; write the cached output with its reason each time the line is required.
+  prints that count with its age, stderr says `launchable count not refreshed` with the reason, and
+  the exit is 0; write it as printed, with the stderr reason beside it. In either case do not stop
+  the cycle, and do not run the command again in the same cycle to retry the count; write that
+  output again with its reason each time the line is required until the next cycle.
 - When a GitHub read is refused for its rate limit (a message such as `API rate limit already
   exceeded`, `graphql_rate_limit`, or an HTTP 403 or 429 rate-limit response), do not probe the
   API in a loop. Stop that read, run `gh api rate_limit` once for the cycle, and write the
