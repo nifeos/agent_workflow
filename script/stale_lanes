@@ -138,9 +138,9 @@ review with an empty body, such as a reply to an inline thread, or with a null `
 skipped, so the review that answers a wait needs its own body; only the last 100 comments and the
 last 100 reviews are read, and a newer reply can push the opening review out of that window. The
 member lists are read with the session's own login. When a read fails or names no member, the
-script exits 2 and lists nothing; a login that sees only some of the members gives a smaller list with no error, and the
-lines of the members it cannot see are ignored. A pull request by any other author is not listed,
-even one that a member accepted: it is routed by hand.
+script exits 2 and lists nothing; a login that sees only some of the members gives a smaller list
+with no error, and the lines of the members it cannot see are ignored. A pull request by any other
+author is not listed, even one that a member accepted: it is routed by hand.
 """
 
 import contextlib
@@ -471,13 +471,13 @@ def assess(node, now, minutes):
     A node is skipped when it carries no number, when its owner line names no owner, when it has
     a merge-queue entry, when it has no head commit, when a check on that head is running, when
     the newer of the head commit and the body is under `minutes` old, or when its author is not
-    trusted (`wait_author_trusted`). An owner of `none` is
-    accepted only for an unanswered `plan-review ` or `final-review ` wait, and with the
-    `needs-architect` label it is skipped. The reason comes from the newest event by a trusted
-    author that states a WAITING line, else the body (`timed_events` and `waiting_state`);
-    `waited` is `waited_owners` of the uncut line the reason comes from. The reason is
-    `cut_reason` of that line and never carries an ` answered` suffix; `answered` is the boolean
-    `waiting_state` returns, measured against the body's time for a body wait.
+    trusted (`wait_author_trusted`). An owner of `none` is accepted only for an unanswered
+    `plan-review ` or `final-review ` wait, and with the `needs-architect` label it is skipped. The
+    reason comes from the newest event by a trusted author that states a WAITING line, else the body
+    (`timed_events` and `waiting_state`); `waited` is `waited_owners` of the uncut line the reason
+    comes from. The reason is `cut_reason` of that line and never carries an ` answered` suffix;
+    `answered` is the boolean `waiting_state` returns, measured against the body's time for a body
+    wait.
     """
     if not node.get('number'):
         return None

@@ -23,11 +23,12 @@ own pull request is read as a lane, trusted for nothing else; `accepted_label`, 
 member applies to accept an outside issue; `acceptance_not_before`, the UTC time after which an
 accepting label event can count, empty when none counts; `untrusted_role`, the role untrusted
 events are routed to; `untrusted_label`, the label written on an untrusted item;
-`label_writes_per_run`, the cap on `untrusted_label` writes in one run; `pull_request_reads_per_run`, the cap on outside pull request reads in one run); and
-`[models]` with `[models.routes]` mapping each role `ROLES` in `script/opencode_junior` names to a
-model id and `[models.trailers.<model>]` carrying `name`, `address` and optionally `snapshot` (a
-build string, taking precedence over the build read from the model id, or `none` for a router with
-no single build).
+`label_writes_per_run`, the cap on `untrusted_label` writes in one run;
+`pull_request_reads_per_run`, the cap on outside pull request reads in one run); and `[models]` with
+`[models.routes]` mapping each role `ROLES` in `script/opencode_junior` names to a model id and
+`[models.trailers.<model>]` carrying `name`, `address` and optionally `snapshot` (a build string,
+taking precedence over the build read from the model id, or `none` for a router with no single
+build).
 
 `load(env=None)` returns the sections as nested dicts, with `decision_maker` at
 `values['governance']['decision_maker']`. `ttl_minutes`, `budget` and `age_hours` are integers at
