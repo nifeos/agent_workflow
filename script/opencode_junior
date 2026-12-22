@@ -8,6 +8,9 @@
                                  [--detach (--pull-request OWNER/REPO#N | --repository OWNER/REPO |
                                            --issue OWNER/REPO#N)]
                                  [--rank N]
+    script/opencode_junior start <worktree> <brief-file> --parent <uuid|none> --agent shepherd
+                                 --detach [--model PROVIDER/MODEL] [--title TITLE]
+                                 [--timeout SECONDS]
     script/opencode_junior continue <worktree> <session> <message-file> [--model PROVIDER/MODEL]
                                  [--timeout SECONDS] [--line] [--detach]
     script/opencode_junior wait <session> [--timeout SECONDS] [--line]
@@ -26,7 +29,10 @@ names the session, the exit code, the log, the tokens, the cost and the junior's
 report). `continue` sends the same junior another message, as SendMessage continues a Claude Code
 agent. Nothing in the machine's global opencode configuration changes: the launcher runs opencode
 with `OPENCODE_CONFIG_DIR` at this repository's `opencode/`, which holds the model pins, the
-agents this repository runs under opencode and the `rule_hook` plugin.
+agents this repository runs under opencode and the `rule_hook` plugin. It removes
+`OPENCODE_CONFIG_CONTENT` from the environment of every opencode run it starts: the orchestrator's
+own session is started with that variable naming its default agent, its shells pass it on, and a
+run it started would otherwise load the orchestrator as its default.
 
 The opencode binary is `$OPENCODE_BIN` when set, else `opencode` on `PATH`, else
 `~/.opencode/bin/opencode`; none found is exit 1 with `opencode_junior: opencode not found`.
@@ -161,7 +167,8 @@ the summary text. Beside it, the launcher holds an exclusive `flock` on `<sessio
 whole life, as FreeBSD's `pidfile(3)` does, and writes its own output to `<session>.launcher`. A
 lock that can be taken means the launcher is gone, whatever became of its pid. `start --detach`
 needs `--pull-request <owner>/<repo>#<N>`, `--repository <owner>/<repo>` or
-`--issue <owner>/<repo>#<N>`. `continue --detach`
+`--issue <owner>/<repo>#<N>`, except with `--agent shepherd`: a detached sweep names none of the
+three, and its state holds null for each. `continue --detach`
 needs a session that a detached `start` made and whose launcher is gone; a `--model` it is
 given is recorded, and without one it keeps the session's model. A session the launcher started
 cannot start another, nor run or detach one: `start`, `continue`, `drain`, `junior-start` and
@@ -359,13 +366,17 @@ of the junior's last message is `Outcome: done` and opencode exited 0, `stopped`
 `Outcome: stopped`, and `failed` otherwise. A seat's is
 `repo-owner <session> <outcome> <owner>/<repo>`, and its outcome is `succeeded` when opencode
 exited 0 and `failed` otherwise. A seat lane's is `lane <session> <outcome> <owner>/<repo>#<N>`,
-with the seat's outcomes. A state that reads running while its lock is free counts as
-`failed`, with `exit launcher gone`. After the first line the brief gives the pull request's URL,
+with the seat's outcomes. A sweep's, for a state that names none of a pull request, an issue or a
+repository, is `sweep <session> <succeeded|failed>`, with the seat's outcomes; its brief has no
+target line, begins its session line `Sweep:`, heads the last message `The sweep's last message:`
+and ends by saying that no senior returns to it. A state that reads running while its lock is
+free counts as `failed`, with `exit launcher gone`. After the first line the brief gives the pull request's URL,
 the worktree, the branch, the junior's session, owner, model, run and exit, the commits
 `<base>..<head>`, the launcher's summary lines, the junior's last message, and one line saying what
 the senior it wakes does. At the timeout it prints `junior <session> running <owner>/<repo>#<N>`,
 or `repo-owner <session> running <owner>/<repo>` for a seat, `lane <session> running
-<owner>/<repo>#<N>` for a seat lane, and exits 2. `wait` changes nothing.
+<owner>/<repo>#<N>` for a seat lane, or `sweep <session> running` for a sweep, and exits 2. `wait`
+changes nothing.
 
 `--line` on `start`, `continue` (both foreground) and `wait` prints one result line instead of the
 whole return brief or summary: `role session word target exit=<code> · <text>`. The role is the
@@ -380,8 +391,8 @@ collapsed. The whole line is cut to 200 characters, `...` replacing what does no
 the last message's lines that begin `WAITING `, `STOP ` or `MAINTAINER ` (after leading whitespace),
 each cut the same way, in message order. `--line` is refused with `--detach`, and a start that
 `drain` starts later keeps it. Without `--line` the output is unchanged, byte for byte. A session
-that waits on many runs (the orchestrator, nifeos/agent_workflow#315) runs `wait` and a foreground
-`start` with `--line`, so the whole brief stays out of its context.
+that waits on many runs (the orchestrator, nifeos/agent_workflow#315) runs only `wait` with
+`--line`, so the whole brief stays out of its context.
 
 `agent` writes `opencode/agents/<role>.md` for every role in `ROLES`: the source's
 `description`, opencode's frontmatter (mode, model, an ordered permissions list whose first rule
@@ -776,6 +787,7 @@ HAND_OFF_KEYS = frozenset(('session', 'owner', 'kind', 'worktree', 'pull_request
 OWNER_LINE = re.compile(r'\A\*\*Lane:\*\*[^\n]*\*\*Owner:\*\* `([^`\n]+)`')
 PASSED_PREFIXES = ('WAITING ', 'STOP ', 'MAINTAINER ')
 SEAT_ROLE = 'repo-owner'
+SWEEP_ROLE = 'shepherd'
 SEAT_OWNER = 'repo-owner:{repository}'
 LANE_ROLES = ('senior-engineer', 'lane')
 REVIEW_ROLE = 'pull-request-reviewer'
@@ -1292,6 +1304,7 @@ def with_session_path(path, folder=None):
 
 def opencode_env(worktree):
     env = dict(os.environ)
+    env.pop('OPENCODE_CONFIG_CONTENT', None)
     env['OPENCODE_CONFIG_DIR'] = CONFIG_DIR
     env['OPENCODE_JUNIOR_LAUNCHED'] = '1'
     env['PWD'] = os.path.abspath(worktree)
@@ -3200,6 +3213,9 @@ INSTRUCTIONS = {
 }
 
 
+SWEEP_INSTRUCTION = 'A sweep ended. No senior returns to it; its report is the last message above.'
+
+
 def last_message(state):
     text = state.get('summary')
     if not isinstance(text, str) or '\n\n' not in text:
@@ -3223,6 +3239,7 @@ def return_brief(state, head):
         return value if value else 'unknown'
 
     repository = state.get('repository')
+    sweep = not (repository or state.get('issue') or state.get('pull_request'))
     if repository:
         word = 'succeeded' if state['status'] != 'running' and state['exit'] == 0 else 'failed'
         first = f"repo-owner {state['session']} {word} {repository}"
@@ -3235,6 +3252,11 @@ def return_brief(state, head):
         target = f'Issue: https://github.com/{owner}/{repo}/issues/{number}'
         instruction = LANE_INSTRUCTION.format(seat=state.get('seat_session'),
                                               issue=state['issue'])
+    elif sweep:
+        word = 'succeeded' if state['status'] != 'running' and state['exit'] == 0 else 'failed'
+        first = f"sweep {state['session']} {word}"
+        target = None
+        instruction = SWEEP_INSTRUCTION
     else:
         owner, repo, number = re.fullmatch(PULL_REQUEST_FORM, state['pull_request']).groups()
         word = outcome(state)
@@ -3242,10 +3264,11 @@ def return_brief(state, head):
         target = f'Pull request: https://github.com/{owner}/{repo}/pull/{number}'
         instruction = INSTRUCTIONS[word].format(
             worktree=state['worktree'], base=show(state['base']), head=show(head))
-    lines = [first, '', target,
+    lines = [first, '', *([target] if target else []),
              f"Worktree: {state['worktree']}",
              f"Branch: {show(state['branch'])}",
-             f"{'Seat' if repository else 'Lane' if state.get('issue') else 'Junior'}: session {state['session']}, owner "
+             f"{'Seat' if repository else 'Lane' if state.get('issue') else 'Sweep' if sweep else 'Junior'}: "
+             f"session {state['session']}, owner "
              f"{state['owner']}, model {state['model']}, "
              f"run {state['runs']}, exit {'none' if state['exit'] is None else state['exit']}",
              f"Commits: {show(state['base'])}..{show(head)}"]
@@ -3258,6 +3281,7 @@ def return_brief(state, head):
         lines += ['Launcher summary:'] + head_lines
     header = ("The seat's last message:" if repository
               else "The lane's last message:" if state.get('issue')
+              else "The sweep's last message:" if sweep
               else "The junior's last message:")
     lines += ['', header, '', last_message(state).rstrip('\n') or '(none)', '', instruction]
     return '\n'.join(lines) + '\n'
@@ -3361,8 +3385,10 @@ def run_wait(args):
                 print(f'repo-owner {args.session} running {state["repository"]}')
             elif state.get('issue'):
                 print(f'lane {args.session} running {state["issue"]}')
-            else:
+            elif state.get('pull_request'):
                 print(f'junior {args.session} running {state["pull_request"]}')
+            else:
+                print(f'sweep {args.session} running')
             return 2
         time.sleep(min(WAIT_POLL, remaining))
 
@@ -3637,8 +3663,9 @@ def parse(argv):
         raise Failure('drain is refused inside a lane session: a session the launcher started '
                       'cannot start another')
     if (command == 'start' and ns.detach and ns.pull_request is None and ns.repository is None
-            and ns.issue is None):
-        raise Failure('--detach needs --pull-request, --repository or --issue')
+            and ns.issue is None and ns.agent != SWEEP_ROLE):
+        raise Failure('--detach needs --pull-request, --repository or --issue, except with '
+                      '--agent shepherd')
     if (command in ('junior-start', 'withdraw')
             and not re.fullmatch(SESSION_FORM, ns.session)):
         raise Failure(f'bad session {ns.session!r}')
@@ -3936,6 +3963,42 @@ def selftest_detach(expect):
                 expect('start line', (r.returncode,
                                       re.sub(r'^(\S+) \S+ ', r'\1 <s> ', r.stdout, count=1)),
                        (0, expected))
+
+                sweep_start = ('start', tmp, brief, '--parent', 'none', '--agent', SWEEP_ROLE,
+                               '--detach')
+                r = run(*sweep_start, FAKE_OPENCODE_SAY='Result: swept')
+                swept = session_of_text(r.stdout)
+                r2 = run('wait', swept or 'ses_bad', '--timeout', '30')
+                state = read_state(session_path(swept, '.json')) if swept else None
+                state = state or {}
+                expect('sweep state names no target',
+                       (r.returncode, state.get('agent'),
+                        [state.get(key, 'absent')
+                         for key in ('pull_request', 'repository', 'issue')],
+                        r2.returncode, r2.stdout.split('\n')[0]),
+                       (0, SWEEP_ROLE, [None, None, None], 0, f'sweep {swept} succeeded'))
+                r = run('wait', swept or 'ses_bad', '--timeout', '30', '--line')
+                expect('sweep line names no target', (r.returncode, r.stdout),
+                       (0, f'shepherd {swept} ended - exit=0 \u00b7 swept\n'))
+
+                sweep_pid_file = os.path.join(tmp, 'sweep.pid')
+                r = run(*sweep_start, FAKE_OPENCODE_PID_FILE=sweep_pid_file)
+                running = session_of_text(r.stdout)
+                try:
+                    r2 = run('wait', running or 'ses_bad', '--timeout', '0')
+                    expect('sweep wait running', (r.returncode, r2.returncode, r2.stdout),
+                           (0, 2, f'sweep {running} running\n'))
+                finally:
+                    # the launcher is this case's own; SIGTERM makes it end its stand-in too
+                    if running and launcher_running(running):
+                        for _ in range(200):
+                            if os.path.exists(sweep_pid_file):
+                                break
+                            time.sleep(0.05)
+                        state = read_state(session_path(running, '.json'))
+                        with contextlib.suppress(ProcessLookupError, PermissionError):
+                            os.kill(state['launcher_pid'], signal.SIGTERM)
+                        run('wait', running, '--timeout', '30')
 
                 wrong = os.path.join(tmp, 'wrong-directory')
                 os.makedirs(wrong, exist_ok=True)
@@ -8031,6 +8094,24 @@ def selftest_cases():
     detach_ns = parse(['start', '/w', 'b', '--parent', 'none', '--detach', '--pull-request',
                        'o/r#1'])[1]
     expect('parse detach', (detach_ns.detach, detach_ns.pull_request), (True, 'o/r#1'))
+    sweep_argv = ['start', '/w', 'b', '--parent', 'none', '--agent', 'shepherd', '--detach']
+    try:
+        sweep_ns = parse(sweep_argv)[1]
+        got = (sweep_ns.detach, sweep_ns.pull_request, sweep_ns.repository, sweep_ns.issue)
+    except Failure as err:
+        got = str(err)
+    expect('parse sweep detaches', got, (True, None, None, None))
+    launched = os.environ.get('OPENCODE_JUNIOR_LAUNCHED')
+    os.environ['OPENCODE_JUNIOR_LAUNCHED'] = '1'
+    try:
+        expect('sweep start inside a session refused', raises(lambda: parse(sweep_argv)),
+               '--detach is refused inside a lane session: the detached launcher dies with this '
+               'tool call; launch the child from the session that started this one')
+    finally:
+        if launched is None:
+            del os.environ['OPENCODE_JUNIOR_LAUNCHED']
+        else:
+            os.environ['OPENCODE_JUNIOR_LAUNCHED'] = launched
     try:
         repository_ns = parse(['start', '/w', 'b', '--parent', 'none', '--agent', 'repo-owner',
                                '--repository', 'o/r', '--rank', '2', '--detach'])[1]
@@ -8056,7 +8137,11 @@ def selftest_cases():
               'o/r#1'],
              '--repository names the repository; drop --pull-request'),
             ('parse detach needs a target', ['--detach'],
-             '--detach needs --pull-request, --repository or --issue'),
+             '--detach needs --pull-request, --repository or --issue, except with --agent '
+             'shepherd'),
+            ('parse detach needs a target', ['--agent', 'technical-writer', '--detach'],
+             '--detach needs --pull-request, --repository or --issue, except with --agent '
+             'shepherd'),
             ('parse old seat option refused', ['--agent', 'repo-owner', '--seat', 'o/r'],
              'bad option --seat')):
         expect(label, raises(lambda: parse(['start', '/w', 'b', '--parent', 'none'] + argv)),
@@ -8126,6 +8211,18 @@ def selftest_cases():
                                                       'Launcher summary: none', '',
                                                       "The junior's last message:", '', '(none)'],
                                  'Branch: unknown' in lines), (True, True, True))
+
+    failed_sweep = dict(state, pull_request=None, repository=None, issue=None, agent=SWEEP_ROLE,
+                        exit=1)
+    try:
+        lines = return_brief(failed_sweep, '2222222').split('\n')
+        got = (lines[0], lines[2], any(line.startswith('Pull request:') for line in lines),
+               any(line.startswith('Sweep: session') for line in lines),
+               "The sweep's last message:" in lines, lines[-2])
+    except TypeError as err:
+        got = str(err)
+    expect('sweep return brief failed', got,
+           (f'sweep {S} failed', 'Worktree: /w', False, True, True, SWEEP_INSTRUCTION))
 
     ids = load_agent_id()
     ledger = ids.default_ledger()
@@ -8425,6 +8522,18 @@ def selftest_cases():
     expect('env PWD absolute', os.path.isabs(opencode_env('rel')['PWD']), True)
     expect('env marks a launched session',
            opencode_env('/some/dir').get('OPENCODE_JUNIOR_LAUNCHED'), '1')
+    content = os.environ.get('OPENCODE_CONFIG_CONTENT')
+    os.environ['OPENCODE_CONFIG_CONTENT'] = '{"default_agent":"orchestrator"}'
+    try:
+        made = opencode_env('/some/dir')
+    finally:
+        if content is None:
+            del os.environ['OPENCODE_CONFIG_CONTENT']
+        else:
+            os.environ['OPENCODE_CONFIG_CONTENT'] = content
+    expect('config content dropped',
+           ('OPENCODE_CONFIG_CONTENT' in made, made.get('OPENCODE_CONFIG_DIR')),
+           (False, CONFIG_DIR))
 
     folder = os.path.join(ROOT, 'script', 'session_path')
     program = os.path.join(folder, 'gh')
