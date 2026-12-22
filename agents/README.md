@@ -70,8 +70,9 @@ above, the junior included. The generated definitions in `opencode/agents/` take
 model from `ROUTES`, and `script/opencode_junior agent` rewrites them from the sources here;
 `script/opencode_junior check`, which `script/lint` runs, fails when one is stale or its route is
 missing. `opencode/opencode.json` pins the routed model to one host and sets
-`experimental.subagent_depth` to 2, so a role that runs as a subagent can launch one: the shepherd
-starts a senior engineer, and that senior starts a `pull-request-reviewer`. It also cuts any one
+`experimental.subagent_depth` to 2, which `script/opencode_junior check` requires, so a role that
+runs as a subagent can launch one; the shepherd starts a standard lane's senior with the `subagent`
+tool. It also cuts any one
 tool call's output at 200 lines or 8 KB (`tool_output`) and starts compaction when half the model's
 window is used (`compaction`). The `model:` line in
 each source is the model the role takes in Claude Code.
