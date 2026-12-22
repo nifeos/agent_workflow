@@ -6983,24 +6983,27 @@ def selftest_orchestrator(expect):
             # The cap on unfinished pull requests.
             gh_calls = []
 
-            def unfinished(count, fail=None, reason='gh: no'):
-                """Answer `gh_read` with one member and `count` counted pull requests, and fail a
-                call that holds `fail`."""
+            def unfinished(count, fail=None, reason='gh: no', author=('User', 'm'), body='',
+                           issue=''):
+                """Answer `gh_read` with one member and `count` lane pull requests by `author`
+                whose body ends `body`, and an issue of body `issue` by the member, labelled an
+                escaped defect; fail a call that holds `fail`."""
                 def gh(*words):
                     gh_calls.append(words)
                     if fail is not None and fail in ' '.join(words):
                         raise Failure(reason)
                     if words[1] == '--paginate':
                         return 'm\n'
-                    nodes = [{'number': n, 'body': '**Lane:** x',
-                              'author': {'__typename': 'User', 'login': 'm'},
+                    nodes = [{'number': n, 'body': '**Lane:** x\n' + body,
+                              'author': {'__typename': author[0], 'login': author[1]},
                               'repository': {'nameWithOwner': 'o/r'}, 'labels': {'nodes': []},
                               'closingIssuesReferences': {'nodes': []}} for n in range(count)]
                     data = {'search': {'issueCount': count, 'nodes': nodes,
                                        'pageInfo': {'hasNextPage': False, 'endCursor': None}}}
                     if any(word.startswith('number=') for word in words):
-                        data['repository'] = {'issue': {'body': '', 'author': None,
-                                                        'labels': {'nodes': []}}}
+                        data['repository'] = {'issue': {
+                            'body': issue, 'author': {'__typename': 'User', 'login': 'm'},
+                            'labels': {'nodes': [{'name': 'escaped-defect'}]}}}
                     return json.dumps({'data': data})
 
                 gh_calls.clear()
@@ -7097,6 +7100,16 @@ def selftest_orchestrator(expect):
                 expect('cap 9 a start that names no issue',
                        called(lambda: run_start(lane_args()))[1],
                        cannot % 'gh: no' + 'a start that names no issue')
+
+                capped('cap-author', 1)
+                said = []
+                for fields in ({'author': ('Bot', 'nifeos-agents')},
+                               {'author': ('User', 'nifeos-agents')},
+                               {'body': 'Blocked-by: #7'}, {'issue': 'Severity: high'}):
+                    unfinished(1, **fields)
+                    said.append(called(lambda: run_start(lane_args(issue='o/r#7')))[1])
+                expect('cap 8 the App is trusted and a user of its login is not; the real '
+                       'blocker and severity readers', said, [over(1, 'o/r#7'), None, None, None])
 
                 path = capped('cap-head', 1)
                 unfinished(1)
