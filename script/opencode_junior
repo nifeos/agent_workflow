@@ -657,6 +657,7 @@ PS_PATHS = ('/bin/ps', '/usr/bin/ps')
 LAUNCHER_COMMANDS = ('start', 'continue', 'drain', 'junior-start')
 AGENT_ID_PATH = os.path.join(ROOT, 'script', 'agent_id')
 ORCHESTRATOR_PATH = os.path.join(ROOT, 'script', 'orchestrator.py')
+UNFINISHED_CAP_PATH = os.path.join(ROOT, 'script', 'unfinished_cap.py')
 STABLE_WORKTREE_PATH = os.path.join(ROOT, 'script', 'stable_worktree')
 # The commands that start or continue a run, so that they follow the promoted commit.
 FOLLOWS = ('start', 'continue', 'drain', 'junior-start')
@@ -2097,6 +2098,22 @@ def load_orchestrator(path=ORCHESTRATOR_PATH):
     try:
         loader = importlib.machinery.SourceFileLoader('orchestrator', path)
         spec = importlib.util.spec_from_loader('orchestrator', loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    except Exception as err:
+        raise Failure(f'cannot load {path}: {err}')
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
+def load_unfinished_cap(path=UNFINISHED_CAP_PATH):
+    """script/unfinished_cap.py as a module, without a `__pycache__` in the checkout."""
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader('unfinished_cap', path)
+        spec = importlib.util.spec_from_loader('unfinished_cap', loader)
         module = importlib.util.module_from_spec(spec)
         loader.exec_module(module)
     except Exception as err:
@@ -8533,6 +8550,7 @@ def selftest_cases():
     selftest_claude(expect)
     selftest_reap(expect)
     selftest_orchestrator(expect)
+    load_unfinished_cap().selftest(expect)
     selftest_models(expect)
     selftest_stable(expect)
     expect('env PWD', opencode_env('/some/dir')['PWD'], '/some/dir')
