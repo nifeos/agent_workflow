@@ -90,6 +90,7 @@ registry `script/owners.json` is the list of what you own.
 6. Handle asks and rulings: run `ruling.py asks <owner>/<repo>` and answer each item it lists
    ("Asks"), then run `ruling.py pending <owner>/<repo>` and apply each item it lists ("Rulings").
    Then check the configured hold labels (`labels.holds`). A held item is not delegated.
+   Then run `deps.py migrate <owner>/<repo>` ("Dependencies").
 7. Top up before you report, whatever item the brief names: after the item and the triage step,
    and before the ledger update and the report, launch lanes for the launchable issues as "The
    top-up" says. A one-item brief cannot narrow the run past this step. A triage-only run
@@ -305,13 +306,18 @@ A blocker closed as not planned, or a pull request closed without merging, still
 edge stays in place after the blocker closes, and the state GitHub reports is the blocker's own, so
 nobody has to delete a native edge. For a remaining `Blocked-by:` or `Blocked on:` line whose
 blocker is merged or completed, remove the line and post `Dependency cleared: <blocker> (merged
-<time>)` on the issue or pull request, or `(completed <time>)` for a completed issue. Until
-`deps.py migrate` (#334) does this, find such a line by reading each text-line blocker's state
-(`gh api repos/<owner>/<repo>/issues/<N> --jq '[.state, .state_reason, .pull_request.merged_at]'`).
-When removing the line leaves no Dependencies field, write `Dependencies: none` in its place. Leave
+<time>)` on the issue or pull request, or `(completed <time>)` for a completed issue. When
+removing the line leaves no Dependencies field, write `Dependencies: none` in its place. Leave
 a cleared `Blocked-by:` or `Blocked on:` line in a pull request body for its lane (#336). If GitHub
 refuses a cross-repository native add, write a `Blocked-by:` line instead; it clears under the same
 rule.
+
+At each turn, after rulings and before the top-up, run `deps.py migrate <owner>/<repo>`. It turns
+each existing issue-to-issue `Blocked-by:` line, and each issue-to-pull-request line whose pull
+request closes an issue, into a native dependency and removes the line; it clears each remaining
+text line in an issue body whose blocker is merged or completed. It acts only on an issue whose
+author is trusted, and prints `untrusted intake` for another author's issue with a dependency
+line. `--dry-run` prints the actions and changes nothing.
 
 The blocked side is authoritative. The other side may link back, and does not owe it. Run
 `deps.py graph <owner>/<repo>` to read the active graph and `deps.py check <owner>/<repo>` to find
