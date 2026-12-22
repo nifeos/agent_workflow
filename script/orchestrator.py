@@ -29,7 +29,8 @@ THE STATE. `default_state_path()` is `$XDG_STATE_HOME/agent_workflow/orchestrato
 0600; `save_state` writes atomically through a temporary file and `os.replace`. The state is
 `{"rows": [...], "queue": [...], "last_prune": null-or-object}`. `gate` is absent until it is
 first set, and an object after that; a null one refuses, as THE GATE says. `reviews` is absent
-until it is first written, and a list after that, as THE REVIEWS says. A row is
+until it is first written, and a list after that, as THE REVIEWS says; an entry of it has
+`failed_at` once a run of it has failed. A row is
 `{"session", "owner", "lane", "started", "heartbeat", "pid"}`; a queue entry is `{"requested",
 "owner", "lane", "args"}`, where `args` holds what a `start` needs to run again.
 
@@ -68,13 +69,23 @@ An entry is a dict: `pull_request` (`<owner>/<repo>#<N>`, unique in the list), `
 UTF-8), `requested` (when this review was last asked for), `queued` (when the pull request first
 entered the list, which sets the order), `accepted` (true once the launcher has answered
 `not admitted` for it), `pid` and `held` (the process that runs it and since when, both null while
-it waits) and `failures`. An entry is held while its `pid` is alive and `held` is less than its
-`timeout` plus `REVIEW_GRACE_SECONDS` ago, the time bound so that a reused pid cannot hold it for
-ever. One that is not held and is accepted waits. `hold_review` takes an entry for a direct run,
-`return_review` puts it back and `drop_review` removes it. `start_reviews` removes the damaged and
-the never accepted, counts a failure for a holder that is gone, and starts the waiting entries,
-oldest first, while `slots` and `per_owner` allow, counting the live rows and what it has started.
-An entry is removed at `REVIEW_TRIES` failures.
+it waits), `failures` and, after a failed run, `failed_at` (when it failed). An entry is held while
+its `pid` is alive and `held` is less than its `timeout` plus `REVIEW_GRACE_SECONDS` ago, the time
+bound so that a reused pid cannot hold it for ever. One that is not held and is accepted waits.
+`hold_review` takes an entry for a direct run, `return_review` puts it back and `drop_review`
+removes it. `start_reviews` removes the damaged and the never accepted, counts a failure for a
+holder that is gone, and starts the waiting entries, oldest first, while `slots` and `per_owner`
+allow, counting the live rows and what it has started. An entry is removed at `REVIEW_TRIES`
+failures.
+
+A failed review rests `REVIEW_REST_MINUTES` before its next try (`review_rests`), so that a Claude
+limit or a GitHub outage does not use all its tries in minutes. `startable_reviews` gives those
+that wait and do not rest, and `start_reviews` starts only these. A holder that is gone sets no
+`failed_at`, so a review that a reboot cut short starts again at once, and `hold_review` does not
+look at the rest, so a direct run may start a resting review.
+
+Name: provisional, `REVIEW_REST_MINUTES`, `review_rests`, `startable_reviews` and `failed_at`,
+minted 2026-12-22 (UTC) by lane/451-pass-order.
 
 THE DISK. `disk_free_gb` measures the state file's directory. Below `disk_floor_gb`, a configured
 `prune_command` runs once and the disk is measured again. If it is now above the floor, admission
@@ -146,6 +157,9 @@ REVIEW_BRIEF_BYTES = 20000
 REVIEW_GRACE_SECONDS = 600
 # The failed runs after which a waiting review is removed.
 REVIEW_TRIES = 3
+# How long a failed review rests: three tries then take five hours, the length of the
+# subscription's shorter limit.
+REVIEW_REST_MINUTES = 150
 
 
 class Error(Exception):
@@ -656,6 +670,25 @@ def waiting_reviews(state):
     return sorted(waiting, key=lambda entry: str(entry.get('queued')))
 
 
+def review_rests(entry, now=None):
+    """Whether `entry` failed under `REVIEW_REST_MINUTES` before `now`, an aware time that is the
+    present one when None. A `failed_at` that does not parse or is in the future does not rest."""
+    try:
+        failed = datetime.datetime.strptime(entry.get('failed_at'), '%Y-%m-%dT%H:%M:%SZ').replace(
+            tzinfo=datetime.timezone.utc)
+    except (TypeError, ValueError):
+        return False
+    if now is None:
+        now = datetime.datetime.now(datetime.timezone.utc)
+    rest = datetime.timedelta(minutes=REVIEW_REST_MINUTES)
+    return datetime.timedelta() <= now - failed < rest
+
+
+def startable_reviews(state):
+    """The waiting reviews that do not rest after a failure, the first queued first."""
+    return [entry for entry in waiting_reviews(state) if not review_rests(entry)]
+
+
 def _failures(entry):
     value = entry.get('failures')
     return value if _is_int(value) and value >= 0 else 0
@@ -706,10 +739,13 @@ def return_review(pull_request, pid, failed=False, entry=None, path=None):
                 new['queued'] = held['queued']
             if _is_int(held.get('failures')) and held['failures'] >= 0:
                 new['failures'] = held['failures']
+            if isinstance(held.get('failed_at'), str):
+                new['failed_at'] = held['failed_at']
             held = entries[index] = new
         held.update(pid=None, held=None)
         if failed:
             held['failures'] = _failures(held) + 1
+            held['failed_at'] = utc_now()
             if held['failures'] >= REVIEW_TRIES:
                 del entries[index]
         state['reviews'] = entries
@@ -768,10 +804,11 @@ def start_reviews(policy, spawn, path=None):
         slots = policy['slots']
         per_owner = policy['per_owner']
         waiting = waiting_reviews(state)
+        startable = startable_reviews(state)
         started = []
         owners = []
         reason = None
-        for entry in waiting:
+        for entry in startable:
             if len(rows) + len(started) >= slots:
                 reason = f'slots full {len(rows) + len(started)}/{slots}'
                 break
@@ -788,6 +825,8 @@ def start_reviews(policy, spawn, path=None):
             entry.update(pid=pid, held=utc_now())
             started.append(entry['pull_request'])
             owners.append(owner)
+        if reason is None and len(startable) < len(waiting):
+            reason = 'resting after a failure'
         save_state(path, state)
         return started, dropped, len(waiting) - len(started), reason
 
