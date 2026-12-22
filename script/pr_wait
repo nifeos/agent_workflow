@@ -382,6 +382,23 @@ def selftest():
         if got != want:
             print(f'pr_wait selftest: {label}: got {got!r}, want {want!r}', file=sys.stderr)
             bad += 1
+    sequences = [
+        ('blocked with no check running, then clean', [snap(), snap(merge_state='CLEAN')],
+         [None, 'unarmed']),
+        ('clean with a check running, then clean',
+         [snap(merge_state='CLEAN', running=True), snap(merge_state='CLEAN')], [None, 'unarmed']),
+        ('blocked, unknown, then clean',
+         [snap(), snap(merge_state='UNKNOWN'), snap(merge_state='CLEAN')], [None, None, 'unarmed']),
+    ]
+    for label, snaps, want in sequences:
+        mem = {}
+        got = []
+        for s in snaps:
+            outcome, mem = classify(s, mem, 0, 30)
+            got.append(outcome[1] if outcome else None)
+        if got != want:
+            print(f'pr_wait selftest: {label}: got {got!r}, want {want!r}', file=sys.stderr)
+            bad += 1
     memory = {}
     events = []
     for name in ('ready_run_running.json', 'ready_run_passing.json'):
@@ -395,7 +412,8 @@ def selftest():
         bad += 1
     if bad:
         sys.exit(1)
-    total = len(cases) + 3 + 6 + len(fixture_cases) + len(running) + len(polls) + 1
+    total = (len(cases) + 3 + 6 + len(fixture_cases) + len(running) + len(polls) + 1
+             + len(sequences))
     print(f'pr_wait selftest: {total} cases pass')
 
 
