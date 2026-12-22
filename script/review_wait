@@ -19,16 +19,26 @@ session to `wait` on; this script is the one place the exit and the pull request
 2. When the launcher returns it reads the pull request once (`gh pr view --json comments,reviews`)
    and looks for a comment or review that opens a review (`script/stale_lanes` `opens_review`) and
    is dated `T` or later. It posts nothing and changes nothing.
-3. It prints one line and exits:
+3. A run whose result line ends ` · declined by <model>; fallback <model>`, both ids `claude-code/`
+   ones, and that left no review, exited other than 0, and has at least `LEAST_SECONDS` of its
+   timeout left, runs once more on the fallback. The second run gets a copy of the brief ending,
+   after a blank line, with `DECLINED_NOTE`: the models that declined and that run, and the line
+   `DECLINED_LINE` the review must hold under its heading, which says which model reviewed and is
+   not the attribution the reviewer's definition forbids. The copy is removed when the run returns
+   or raises, unless its output starts `orchestrator: queued`, since the queue holds its path. A
+   review that landed without that line is still `review-landed`, and this script says on stderr
+   `review_wait: the review does not say: <the line>`, so whoever started the wait puts it on the
+   pull request.
+4. It prints one line and exits:
 
 | exit | line | meaning |
 |---|---|---|
 | 0 | `event <pr> review-landed <url>` | the reviewer ended and a review is on the pull request: the lane's `new-lane` route applies now, with no sweep between |
 | 2 | `event <pr> review-missing <launcher result line>` | the reviewer ran and ended without posting a review: routed as a failure, never as an answered wait |
-| 3 | `event <pr> review-refused <launcher message>` | the launcher did not start a reviewer (no slot, Claude Code did not start it, a refused form): the wait stays standing |
+| 3 | `event <pr> review-refused <launcher message>` | the launcher did not start a reviewer (no slot, Claude Code did not start it, a refused form), or the first run declined and the launcher refused or queued the second (stderr names the decline): the wait stays standing |
 | 1 | a message on stderr | bad usage, or GitHub did not answer |
 
-4. With `--wake <checkout> --parent <uuid>`, exit 0 and exit 2 also start one shepherd run for that
+5. With `--wake <checkout> --parent <uuid>`, exit 0 and exit 2 also start one shepherd run for that
    one pull request, detached, from the checkout: `script/opencode_junior start <checkout> <brief>
    --agent shepherd --parent <uuid> --detach --pull-request <pr>`, whose brief's only line is
    `review-ended <pr> landed <url>` or `review-ended <pr> missing`. A starter that is itself the
@@ -39,35 +49,53 @@ A review is found by its opening text, as `script/stale_lanes` finds one, so a r
 posts it as a pull request comment and one that posts it as a review both count. A review older
 than `T` never counts: an answered wait from an earlier round does not answer this one.
 """
+import contextlib
 import datetime
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LAUNCHER = os.path.join(ROOT, 'script', 'opencode_junior')
 PULL_REQUEST = re.compile(r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([1-9][0-9]*)')
 RESULT = re.compile(r'^pull-request-reviewer ses_[0-9A-Za-z]{26} ')
+# The end of a launcher result line for a run the model declined: the ids are the launcher's own,
+# and only a `claude-code/` id names a model it can start once more.
+DECLINED = re.compile(r' · declined by (claude-code/[^;]+); fallback (claude-code/[^;]+)$')
+# The least time a second run is worth starting with, in seconds.
+LEAST_SECONDS = 60
+DECLINED_LINE = '{model} declined this review; it ran on {fallback}.'
+DECLINED_NOTE = (
+    'Launcher note (script/review_wait): {model} declined this review, so it runs once more on '
+    '{fallback}. The review must hold this line under its heading: `' + DECLINED_LINE + '` The '
+    'line records which model reviewed, and is not the attribution the reviewer\'s definition '
+    'forbids.')
 
 
 class Failure(Exception):
     """A message for stderr, exit 1."""
 
 
-def load_stale_lanes():
+def load_script(name):
     # stale_lanes' selftest fails when script/__pycache__ exists, so never write bytecode there.
     sys.dont_write_bytecode = True
-    path = os.path.join(ROOT, 'script', 'stale_lanes')
-    loader = importlib.machinery.SourceFileLoader('stale_lanes', path)
-    spec = importlib.util.spec_from_loader('stale_lanes', loader)
+    path = os.path.join(ROOT, 'script', name)
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    spec = importlib.util.spec_from_loader(name, loader)
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
     return module
+
+
+def load_stale_lanes():
+    return load_script('stale_lanes')
 
 
 def utc_now():
@@ -116,6 +144,66 @@ def one_line(text, limit=300):
     return text if len(text) <= limit else text[:limit - 3] + '...'
 
 
+def says_declined(data, since, line):
+    """True when a comment or review dated `since` or later holds `line`."""
+    for kind, stamp in (('comments', 'createdAt'), ('reviews', 'submittedAt')):
+        for item in data.get(kind) or []:
+            if (item.get(stamp) or '') >= since and line in (item.get('body') or ''):
+                return True
+    return False
+
+
+def fallback_args(launcher_args, line, elapsed):
+    """The launcher arguments of the second run, on the declined model's fallback, or None.
+
+    `line` is the first run's result line, and `elapsed` the seconds since the first run began.
+    None when the line is no decline, when the arguments name no `--model` or `--timeout`, when an
+    option is where the worktree or the brief must be, when the declined model is not the one the
+    arguments name, or the fallback is not the one the launcher's `CLAUDE_FALLBACKS` gives that
+    model (a reviewer's last message can hold any text), when the brief cannot be read, or when
+    less than `LEAST_SECONDS` of the timeout is left. The second run gets a copy of the brief
+    ending with `DECLINED_NOTE`; its caller removes the copy."""
+    found = DECLINED.search(line)
+    if found is None:
+        return None
+    model, fallback = found.groups()
+    if len(launcher_args) < 3 or launcher_args[1].startswith('--') \
+            or launcher_args[2].startswith('--'):
+        return None
+    try:
+        model_at = launcher_args.index('--model')
+        timeout_at = launcher_args.index('--timeout')
+    except ValueError:
+        return None
+    if model_at + 1 >= len(launcher_args) or timeout_at + 1 >= len(launcher_args):
+        return None
+    if launcher_args[model_at + 1] != model:
+        return None
+    if load_script('opencode_junior').CLAUDE_FALLBACKS.get(model) != fallback:
+        return None
+    try:
+        left = int(launcher_args[timeout_at + 1]) - int(elapsed)
+    except ValueError:
+        return None
+    if left < LEAST_SECONDS:
+        return None
+    try:
+        with open(launcher_args[2], encoding='utf-8') as f:
+            text = f.read()
+    except OSError:
+        return None
+    note = DECLINED_NOTE.format(model=model, fallback=fallback)
+    with tempfile.NamedTemporaryFile('w', suffix='.md', delete=False) as copy:
+        copy.write(text + ('' if text.endswith('\n') else '\n') + '\n' + note + '\n')
+    print(f'review_wait: {model} declined {launcher_args[1]}; once more on {fallback}',
+          file=sys.stderr)
+    second = list(launcher_args)
+    second[model_at + 1] = fallback
+    second[timeout_at + 1] = str(left)
+    second[2] = copy.name
+    return second
+
+
 def review(pr, launcher_args, wake=None):
     """Run the reviewer, then `(exit code, line)` as the contract says; `wake` is
     `(checkout, parent)` or None."""
@@ -126,17 +214,39 @@ def review(pr, launcher_args, wake=None):
         raise Failure('review_wait: the launcher arguments must be `start ... --agent '
                       'pull-request-reviewer ...`')
     since = utc_now()
-    code, output = run_launcher(launcher_args)
-    lines = [line for line in output.splitlines() if line.strip()]
-    if not lines or not RESULT.match(lines[0]):
-        return 3, f'event {pr} review-refused {one_line(lines[0] if lines else "no output")}'
-    url = newest_review(fetch_pull_request(pr), since)
+    began = time.monotonic()
+    first, second, declined_line = True, None, None
+    while True:
+        queued = False
+        try:
+            code, output = run_launcher(launcher_args if second is None else second)
+            queued = output.startswith('orchestrator: queued')
+        finally:
+            if second is not None and not queued:
+                with contextlib.suppress(OSError):
+                    os.unlink(second[2])
+        lines = [line for line in output.splitlines() if line.strip()]
+        if not lines or not RESULT.match(lines[0]):
+            return 3, f'event {pr} review-refused {one_line(lines[0] if lines else "no output")}'
+        data = fetch_pull_request(pr)
+        url = newest_review(data, since)
+        if url is None and first and code != 0:
+            again = fallback_args(launcher_args, lines[0], time.monotonic() - began)
+            if again is not None:
+                found = DECLINED.search(lines[0])
+                declined_line = DECLINED_LINE.format(model=found.group(1),
+                                                    fallback=found.group(2))
+                first, second = False, again
+                continue
+        break
     if url is None:
         code, line = 2, f'event {pr} review-missing {one_line(lines[0])}'
         brief = f'review-ended {pr} missing'
     else:
         code, line = 0, f'event {pr} review-landed {url}'
         brief = f'review-ended {pr} landed {url}'
+        if second is not None and not says_declined(data, since, declined_line):
+            print(f'review_wait: the review does not say: {declined_line}', file=sys.stderr)
     if wake is not None:
         started, message = start_shepherd(wake[0], wake[1], pr, brief)
         if started != 0:
@@ -176,18 +286,35 @@ def selftest():
     ran = []
     posted = {'data': {}}
     reply = {'launcher': (0, f'pull-request-reviewer {session} done {pr} exit=0 · reviewed\n')}
+    # The launcher and read replies of a planned case, from finite lists: a start or a read past
+    # the end fails the case, so a run that should not happen cannot hang the selftest.
+    plan = {'runs': None, 'reads': None}
 
     def fake_launcher(args):
-        ran.append(('launcher' if args[0] == 'start' and 'shepherd' not in args else 'shepherd',
-                    list(args)))
+        entry = ['launcher' if args[0] == 'start' and 'shepherd' not in args else 'shepherd',
+                 list(args)]
+        ran.append(entry)
         if 'shepherd' in args:
             with open(args[2], encoding='utf-8') as f:
-                ran[-1] = ('shepherd', list(args), f.read())
+                entry.append(f.read())
             return 0, f'session {session}\n'
+        if plan['runs'] is not None:
+            try:
+                with open(args[2], encoding='utf-8') as f:
+                    entry.append(f.read())
+            except OSError:
+                entry.append('')
+            if not plan['runs']:
+                raise AssertionError('the review started a run past the end of its replies')
+            return plan['runs'].pop(0)
         return reply['launcher']
 
     def fake_fetch(_pr):
         ran.append(('read', _pr))
+        if plan['reads'] is not None:
+            if not plan['reads']:
+                raise AssertionError('the review read the pull request past its replies')
+            return plan['reads'].pop(0)
         return posted['data']
 
     run_launcher, fetch_pull_request = fake_launcher, fake_fetch
@@ -197,12 +324,29 @@ def selftest():
     future = '2999-01-01T00:00:00Z'
     review_body = '# Plan review of nifeos/nife#9\n\nLooks right.'
     wake = ('/checkout', 'u')
+    declined_56 = (f'pull-request-reviewer {session} failed {pr} exit=1 · declined by '
+                   'claude-code/claude-opus-5.6; fallback claude-code/claude-opus-5.5\n')
+    declined_line = DECLINED_LINE.format(model='claude-code/claude-opus-5.6',
+                                         fallback='claude-code/claude-opus-5.5')
 
     def check(label, got, want):
         nonlocal bad
         if got != want:
             print(f'review_wait selftest: {label}: got {got!r}, want {want!r}', file=sys.stderr)
             bad += 1
+
+    def planned(runs, reads, case_args):
+        """The `(code, line)` of a planned case and what it said on stderr; one launcher reply and
+        one read per run, in order, a start or read past the end raising."""
+        plan['runs'], plan['reads'] = list(runs), list(reads)
+        ran.clear()
+        capture = io.StringIO()
+        with contextlib.redirect_stderr(capture):
+            result = review(pr, case_args)
+        return result, capture.getvalue()
+
+    def starts():
+        return [step[1] for step in ran if step[0] == 'launcher']
 
     try:
         # Reviewer exit, then the shepherd start for that pull request, in that order, with no
@@ -254,6 +398,116 @@ def selftest():
         check('refused', (code, line.split(' (')[0], [step[0] for step in ran]),
               (3, f'event {pr} review-refused opencode_junior: not admitted', ['launcher']))
 
+        # A decline runs once more on the fallback, whose brief ends with the note, and the review
+        # it posts says which model reviewed.
+        with tempfile.TemporaryDirectory() as tmp:
+            brief = os.path.join(tmp, 'brief.md')
+            with open(brief, 'w', encoding='utf-8') as f:
+                f.write('review o/r#1')
+            args = ['start', tmp, brief, '--agent', 'pull-request-reviewer',
+                    '--model', 'claude-code/claude-opus-5.6', '--line', '--timeout', '3000']
+            landed = f'pull-request-reviewer {session} done {pr} exit=0 · reviewed\n'
+            said_body = review_body + '\n\n' + declined_line
+            says_it = {'reviews': [{'submittedAt': future, 'body': said_body,
+                                    'url': 'https://example/r/9'}], 'comments': []}
+            lacks_it = {'reviews': [{'submittedAt': future, 'body': review_body,
+                                     'url': 'https://example/r/9'}], 'comments': []}
+
+            (code, line), said = planned([(1, declined_56), (0, landed)], [{}, says_it], args)
+            check('declined then landed: line',
+                  (code, line), (0, f'event {pr} review-landed https://example/r/9'))
+            check('declined then landed: models in order',
+                  [a[a.index('--model') + 1] for a in starts()],
+                  ['claude-code/claude-opus-5.6', 'claude-code/claude-opus-5.5'])
+            check('declined then landed: the first brief is unchanged', ran[0][2], 'review o/r#1')
+            check('declined then landed: the second brief holds the note',
+                  (declined_line in ran[2][2], ran[2][2].startswith('review o/r#1\n')),
+                  (True, True))
+            check('declined then landed: the decline is on stderr',
+                  f'review_wait: claude-code/claude-opus-5.6 declined {tmp}; once more on '
+                  'claude-code/claude-opus-5.5' in said, True)
+            check('declined then landed: it does say', 'does not say' in said, False)
+            check('declined then landed: the copy is gone', os.path.exists(ran[2][1][2]), False)
+
+            (code, line), said = planned([(1, declined_56), (0, landed)], [{}, lacks_it], args)
+            check('a review that lacks the line: landed', code, 0)
+            check('a review that lacks the line: does not say',
+                  f'review_wait: the review does not say: {declined_line}' in said, True)
+
+            older = {'reviews': [{'submittedAt': future, 'body': review_body,
+                                  'url': 'https://example/r/10'}],
+                     'comments': [{'createdAt': '2020-01-01T00:00:00Z', 'body': said_body,
+                                   'url': 'old'}]}
+            (code, line), said = planned([(1, declined_56), (0, landed)], [{}, older], args)
+            check('an older comment that holds the line: still does not say',
+                  (code, 'does not say' in said), (0, True))
+
+            # `fallback_args` alone: the seconds left are the timeout less the time since the first
+            # run began, and the copies it makes are removed here.
+            for elapsed, wanted in ((0, '3000'), (1000, '2000')):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    made = fallback_args(args, declined_56.strip(), elapsed)
+                check(f'fallback_args at {elapsed}',
+                      made and made[made.index('--timeout') + 1], wanted)
+                if made:
+                    os.unlink(made[2])
+
+            # Declined twice is a failure after two runs, never a third.
+            (code, line), said = planned([(1, declined_56), (1, declined_56)], [{}, {}], args)
+            check('declined twice: missing', code, 2)
+            check('declined twice: two runs', len(starts()), 2)
+            check('declined twice: the copy is gone', os.path.exists(ran[2][1][2]), False)
+
+            (code, line), said = planned([(1, declined_56)], [says_it], args)
+            check('declined after it posted: landed', (code, len(starts())), (0, 1))
+
+            short = list(args)
+            short[short.index('--timeout') + 1] = '59'
+            no_timeout = list(args)
+            del no_timeout[no_timeout.index('--timeout'):no_timeout.index('--timeout') + 2]
+            moved = ['start', '--agent', 'pull-request-reviewer', tmp, brief,
+                     '--model', 'claude-code/claude-opus-5.6', '--line', '--timeout', '3000']
+            other_model = (f'pull-request-reviewer {session} failed {pr} exit=1 · declined by '
+                           'claude-code/claude-opus-5.5; fallback claude-code/claude-opus-5.6\n')
+            openrouter = (f'pull-request-reviewer {session} failed {pr} exit=1 · declined by '
+                          'claude-code/claude-opus-5.6; fallback openrouter/x/y\n')
+            other_fallback = (f'pull-request-reviewer {session} failed {pr} exit=1 · declined by '
+                              'claude-code/claude-opus-5.6; fallback claude-code/other\n')
+            own_fallback = (f'pull-request-reviewer {session} failed {pr} exit=1 · declined by '
+                            'claude-code/claude-opus-5.6; fallback claude-code/claude-opus-5.6\n')
+            gone = list(args)
+            gone[2] = os.path.join(tmp, 'gone.md')
+            for label, first_reply, case_args in (
+                    ('a timeout of 59', (1, declined_56), short),
+                    ('an exit of 0', (0, declined_56), args),
+                    ('an OpenRouter fallback', (1, openrouter), args),
+                    ('another model declined', (1, other_model), args),
+                    ('a fallback the launcher does not give', (1, other_fallback), args),
+                    ('the declined model as its own fallback', (1, own_fallback), args),
+                    ('a brief that is gone', (1, declined_56), gone),
+                    ('no --timeout', (1, declined_56), no_timeout),
+                    ('options before the worktree and the brief', (1, declined_56), moved)):
+                (case_code, _line), _said = planned([first_reply], [{}], case_args)
+                check(f'one run and review-missing: {label}',
+                      (case_code, len(starts())), (2, 1))
+
+            # A second run that is refused, or queued, is a refused wait; a queued run still holds
+            # its copied brief.
+            refused = ('opencode_junior: not admitted (no slot); a reviewer started inside a lane '
+                       'session is never queued\n')
+            (code, line), said = planned([(1, declined_56), (1, refused)], [{}], args)
+            check('a refused second run', code, 3)
+            check('a refused second run: the copy is gone', os.path.exists(ran[2][1][2]), False)
+            plan['runs'] = [(1, declined_56), (0, 'orchestrator: queued 2 (busy)\n')]
+            plan['reads'] = [{}]
+            ran.clear()
+            with contextlib.redirect_stderr(io.StringIO()):
+                code, line = review(pr, args)
+            copy_path = ran[2][1][2]
+            check('a queued second run', code, 3)
+            check('a queued second run keeps the copy', os.path.exists(copy_path), True)
+            os.unlink(copy_path)
+
         # The wrapper starts only a reviewer.
         for odd in (['start', '/w', '/b', '--agent', 'shepherd'], ['wait', session]):
             try:
@@ -263,6 +517,7 @@ def selftest():
                 pass
     finally:
         run_launcher, fetch_pull_request = real
+        plan['runs'], plan['reads'] = None, None
     if bad:
         return 1
     print('review_wait selftest: all cases pass')
