@@ -108,8 +108,9 @@ and `REVIEW_TRIES` of them remove it. A failed review rests `REVIEW_REST_MINUTES
 - `next` runs at a pass or at the orchestrator's check, not when a slot frees.
 - The reviews that one caller adds share its `per_owner` cap, so a sweep's reviews run at most
   that many at once.
-- The wake can find no free slot, and then goes on the ordinary queue as any refused start does;
-  the sweep is the backstop.
+- The wake can find no free slot, and then goes on the ordinary queue as any refused start does. A
+  wake refused for another reason, such as a paused fleet, is lost: `reviews.log` says so, and after
+  a landed review no sweep finds the lane until nifeos/agent_workflow#479 lists it.
 - `carry` runs from the checkout `next` ran in, which can move under it.
 - Where a harness gives each shell call its own process namespace, `carry` dies with the call, and
   the next `next` finds the dead pid and tries again.
