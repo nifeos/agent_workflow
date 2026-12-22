@@ -590,6 +590,7 @@ person runs `pause` and `start`: both are refused inside a session the launcher 
 `status` is allowed there, since it changes nothing. A damaged gate, which refuses every start and
 every command of `script/orchestrator`, is repaired by removing the `gate` key from the
 orchestrator's state file while no launcher runs; no key means started.
+`script/orchestrator timer off` is the one command that a damaged gate does not refuse.
 
 ### One pass
 
@@ -605,10 +606,10 @@ are for the owner and its first lane. A running owner that has no lane keeps the
 later passes too, and only new owners are held back by it. Reviews run on the Claude subscription,
 so they start whatever the credit word of the fleet's provider is. Under `order =
 "earliest-deadline-first"` a hand-off behind an earlier queued deadline waits for a later pass. A
-pass calls no model and waits for no run. It adds no timer: a person runs it, and nothing here
-starts, enables or installs anything. Like `pause` and `start`, it is refused inside a session the
-launcher started. `script/orchestrator pass --dry-run` prints what a pass would do, starts nothing
-and is allowed there. `script/orchestrator status` also prints the last pass.
+pass calls no model and waits for no run. A person runs it, or the timer below, once a person has
+turned that on. Like `pause` and `start`, it is refused inside a session the launcher started.
+`script/orchestrator pass --dry-run` prints what a pass would do, starts nothing and is allowed
+there. `script/orchestrator status` also prints the last pass.
 
 A pass ends without a start when the fleet is paused, when the checkout that holds the launcher is
 on a branch, when it moved the checkout, when its checkout has changes or could not be moved, when
@@ -636,6 +637,33 @@ roughly 165 starts that the 24 hours before it was chosen would have made, with 
 65 owner seats on one host. A launcher from a checkout older than the one that added `[pass]`
 refuses a policy file that holds it ("unknown section"), so add the section only after the checkout
 that the fleet runs from has it. The names `pass` and `starts_per_day` are provisional.
+
+### The timer
+
+`script/orchestrator timer on` makes this host run a pass every 5 minutes, and `script/orchestrator
+timer off` ends that. Only a person runs them: both are refused inside a session the launcher
+started. Run `timer on` from the checkout that the fleet runs from, in a shell where `gh`, `git`,
+opencode and Claude Code work, since it writes that checkout and that shell's `PATH` into two
+systemd user units, `agent-workflow-pass.service` and `agent-workflow-pass.timer`. A run gets no
+other variable of that shell; put one that it needs into `~/.config/environment.d/`. Run `timer on`
+again when the checkout, the `PATH` or the unit files change.
+
+`timer off` stops new passes. It ends no pass and no run that is going, and it leaves the unit
+files. `script/orchestrator pause` stops every new start at once, by hand or by a pass, and leaves
+the timer: each pass ends as `paused` until `start`. For passes to go on after a reboot with nobody
+logged in, the user needs `loginctl enable-linger`; `timer on` says so when it is off.
+
+`script/orchestrator status` shows `timer on` or `timer off` and the last pass. `journalctl --user
+-u agent-workflow-pass.service` has what each pass printed. The line `Found left-over process` there
+is a run that outlived its pass, as it should.
+
+A pass starts, within the limits above: the plan and final reviews that wait for a slot; the juniors
+whose hand-offs wait; the starts that the launcher queued; the hourly sweep; and a repository owner
+in each repository that has work. It does not start: the watch runs that a sweep asks for
+(nifeos/agent_workflow#474); the senior that answers a review, which the next sweep starts; a run
+that a reboot or a signal cut short (nifeos/agent_workflow#387); a senior on Claude for a security
+lane, or on Sonnet after a second send-back; and anything that waits on a person's ruling. It merges
+nothing itself: the runs it starts arm pull requests by their own rules.
 
 ## The promoted commit
 
