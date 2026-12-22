@@ -318,7 +318,9 @@ Apply these in nifeos and partsfoundry repositories; elsewhere apply only the re
 - A pre-existing defect in code that has already merged is an escaped defect
   (`skills/escaped-defects/SKILL.md` in nifeos/agent_workflow). Its finding proposes a `Severity:`
   line by that skill's rubric and an `Origin:` line found as it says, under Evidence. You file no
-  issue: the senior engineer who launched you files it.
+  issue: the senior engineer who launched you files it. When it is small and in a file the pull
+  request already changes, propose the fix in this pull request (`skills/writing/SKILL.md`, "Filing
+  an issue").
 
 ## Output
 

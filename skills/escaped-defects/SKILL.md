@@ -26,6 +26,11 @@ and partsfoundry repository.
 
 ## The issue
 
+A `high` or `medium` escaped defect gets its own issue. A `low` one is a small finding
+(`skills/writing/SKILL.md`, "Filing an issue"): it is fixed in the open pull request that already
+changes its file, or it is one line on the repository's cleanup issue. A `low` one that blocks other
+work or that a person asked for still gets its own issue.
+
 The issue for an escaped defect, in the repository that owns the code, carries three things:
 
 1. The label `escaped-defect`.
@@ -35,6 +40,21 @@ The issue for an escaped defect, in the repository that owns the code, carries t
    `Origin: <owner>/<repo>#<N> (merge <sha7>); senior: <model>`.
 
 The two lines open the body, `Severity:` first, each on its own line.
+
+A line on the cleanup issue carries both at its end, in the same form, and the cleanup issue does
+not carry the label:
+
+```markdown
+- [ ] `<path>`: <what is wrong>; <the change>. Agent ID: <uuid>. Severity: low. Origin: <owner>/<repo>#<N> (merge <sha7>); senior: <model>
+```
+
+One fixed in an open pull request is named in that pull request's body, with the same `Severity:`
+and `Origin:`.
+
+A count by the label therefore finds the `high` and `medium` defects, and the `low` ones filed
+before this rule. To count every defect by origin, add the lines that these two searches find:
+`gh search issues --owner nifeos --owner partsfoundry --match comments '"Severity: low" Origin'` and
+`gh search prs --owner nifeos --owner partsfoundry --match body '"Severity: low" Origin'`.
 
 Severity sets the floor for Priority: an escaped defect with no Priority takes its Priority from
 the `Severity:` line, and a stated Priority may be higher but not lower.
@@ -84,7 +104,7 @@ write `Origin: unknown (<why, in one clause>)`.
 
 ## Who files, and who completes
 
-- Whoever finds the bug files the issue, with all three, in the repository that owns the code.
+- Whoever finds the bug files it, as "The issue" says, in the repository that owns the code.
 - A junior engineer files nothing: it names the bug in its report, with the file, the line and the
   evidence, and its senior engineer files it.
 - A pull request reviewer files nothing: its finding marks the defect pre-existing and proposes
@@ -93,8 +113,9 @@ write `Origin: unknown (<why, in one clause>)`.
   or the `Origin:` line is missing, or a line is not in the form above, it adds them or rewrites
   the line in that form before its first commit: the label with
   `gh issue edit <N> --add-label escaped-defect`, the lines by editing the body from
-  `gh issue view <N> --json body --jq .body`. A fix with no issue opens one first. The fix's pull
-  request body says `Fixes <owner>/<repo>#<N>`.
+  `gh issue view <N> --json body --jq .body`. A fix of a `high` or `medium`
+  defect with no issue opens one first. The fix's pull request body says `Fixes
+  <owner>/<repo>#<N>`.
 - The exception is an accepted issue whose author is outside `[trust]`
   (`agents/repo-owner/config.toml`), one for which
   `agents/repo-owner/scripts/trust.py check <owner>/<repo>#<N>` prints `accepted` and not
