@@ -48,10 +48,11 @@ duplicate action or a missing owner definition is a red run.
 CI also runs `script/opencode_junior --selftest`, `script/trial_log --selftest`,
 `script/owner_state --selftest` and `script/stable_worktree --selftest` on macOS, where a detached
 junior's double fork, `setsid` and lock must behave as on Linux, `fcntl.flock` must behave as it
-does there (across an `exec` too), and so must the `ps` output `script/owner_state` reads. `script/stranger_run --selftest` checks the stranger runner's verdicts
-without starting a container. A pull request merges with a merge commit whose message is the pull
-request's title and body, so the specification at the top of the body lands in git history; every
-nifeos repository uses the same setting.
+does there (across an `exec` too), and so must the `ps` output `script/owner_state` reads.
+`script/stranger_run --selftest` checks the stranger runner's verdicts without starting a container.
+A pull request merges with a merge commit whose message is the pull request's title and body, so the
+specification at the top of the body lands in git history; every nifeos repository uses the same
+setting.
 
 ## Model routing
 
