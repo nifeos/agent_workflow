@@ -595,18 +595,18 @@ orchestrator's state file while no launcher runs; no key means started.
 
 A senior engineer that the launcher started may not start its junior, so it leaves a hand-off record
 on the host. `script/orchestrator pass` does one round and exits. Work that already waits on this
-host starts before new work, in this order: the plan and final reviews that found no slot
-(`script/review_wait next`), the juniors whose hand-offs wait (oldest first), the starts that the
-launcher queued (`script/opencode_junior drain`, once for each), the hourly sweep when it is due,
-and then a repository owner in each repository that passes the seating tests of
+host starts before new work, in this order: the plan and final reviews that found no slot or that a
+sweep queued (`script/review_wait next`), the juniors whose hand-offs wait (oldest first), the
+starts that the launcher queued (`script/opencode_junior drain`, once for each), the hourly sweep
+when it is due, and then a repository owner in each repository that passes the seating tests of
 `skills/queue/SKILL.md`, while two slots are free for each. A sweep is due when the previous one
 began an hour ago or longer and none runs or is queued, and it needs one slot. The two free slots
 are for the owner and its first lane. A running owner that has no lane keeps the second one, in
 later passes too, and only new owners are held back by it. Reviews run on the Claude subscription,
-so they start whatever the credit word of the fleet's provider is. Under `order =
-"earliest-deadline-first"` a hand-off behind an earlier queued deadline waits for a later pass. A
-pass calls no model and waits for no run. It adds no timer: a person runs it, and nothing here
-starts, enables or installs anything. Like `pause` and `start`, it is refused inside a session the
+so they start whatever the credit word of the fleet's provider is. Under
+`order = "earliest-deadline-first"` a hand-off behind an earlier queued deadline waits for a later
+pass. A pass calls no model and waits for no run. It adds no timer: a person runs it, and nothing
+here starts, enables or installs anything. Like `pause` and `start`, it is refused inside a session the
 launcher started. `script/orchestrator pass --dry-run` prints what a pass would do, starts nothing
 and is allowed there. `script/orchestrator status` also prints the last pass.
 
