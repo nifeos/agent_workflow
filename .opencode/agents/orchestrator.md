@@ -14,14 +14,14 @@ and a refused GitHub read), and the skill holds them in full; where the two diff
 wins.
 
 - A cycle is one check for a due sweep together with the seating pass it may start. Each check
-  begins with step 0 of "Seating owners", which puts your checkout on current main. After that
-  step, before you seat or sweep and before any `start` or `wait` call, run
+  begins with step 0 of "Seating owners", which puts your checkout on the commit the fleet runs.
+  After that step, before you seat or sweep and before any `start` or `wait` call, run
   `script/opencode_junior status --line` and write its output as assistant text to the maintainer,
   not only in command output. Before any command you block on for longer than one minute (a
   foreground `start`, a foreground `wait`, or a `sleep` longer than 60 seconds), write the line as
-  assistant text again; a `start --detach` and a background `wait` are not waits. Every reply to
-  the maintainer ends with the line. Each time you write the line, run the command when you write
-  it and put its output exactly as it prints, except after it has printed `launchable unread`, or
+  assistant text again; a `start --detach` and a background `wait` are not waits. Every reply to the
+  maintainer ends with the line. Each time you write the line, run the command when you write it and
+  put its output exactly as it prints, except after it has printed `launchable unread`, or
   `launchable count not refreshed` on stderr, in this cycle. From then until the next cycle, each
   line you write is that output again, exactly as it printed, with its stderr reason beside it and
   the UTC time it was read, so the maintainer knows the slots and queued counts date from then, and

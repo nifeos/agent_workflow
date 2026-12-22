@@ -65,6 +65,9 @@ is left behind. `script/rehearsal --list` prints its scenarios:
 - `slots-refilled`: the lanes of two repositories fill the slot pool, two of them end, and the
   lanes of a third repository fill it again while a lane of the second still runs. It fails when
   seat lanes cannot run at once, are not counted, or stop with another seat.
+- `stable-followed`: the fleet follows a promotion and a rollback, over a scratch repository of
+  this checkout's tracked files. It fails when a seat or its lane does not run from the worktree of
+  the commit that was promoted when it started, or a run that is going does not keep its own.
 
 A run prints `rehearsal <scenario>: pass (<seconds> s)` or `FAIL` with each failed expectation, and
 its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
@@ -550,7 +553,7 @@ its caller only where the launcher's shell call is not in its own process namesp
 The orchestrator is the primary opencode agent `.opencode/agents/orchestrator.md`. It seats
 repository owners and starts sweeps as `skills/queue/SKILL.md` says. Start it from a checkout of
 this repository that nothing else works in, since each check for a due sweep moves that checkout to
-current main:
+the commit the fleet runs:
 
 ```
 opencode mini --standalone --agent orchestrator
@@ -626,9 +629,14 @@ that the fleet runs from has it. The names `pass` and `starts_per_day` are provi
 `stable` names the commit of this repository that the fleet should run. The commit `stable` names is
 the commit of the newest successful deployment to the environment `stable`; there is no tag. Only a
 commit on `main`'s first-parent line whose check `rehearsal` (added by nifeos/agent_workflow#449)
-has passed is promoted, and `script/stable` records each promotion and rollback. The fleet does not
-follow `stable` yet: that is part 4 of nifeos/agent_workflow#446. `script/stable_worktree` keeps a
-worktree of that commit; a pass of `script/orchestrator` moves its checkout with it.
+has passed is promoted, and `script/stable` records each promotion and rollback.
+
+A host follows `stable` only after a person turns it on there with `script/stable_worktree on`, and
+`script/stable_worktree off` turns it off again; `script/stable_worktree status` shows the commit
+and each worktree. While it is on, every start follows `stable` wherever the launcher is run from,
+a lane's own worktree of this repository included: the run uses the launcher, the roles, the
+configuration and the rule hook of the promoted commit, from that commit's own worktree. A run that
+is going keeps its own commit.
 
 A rollback stops automatic promotion, because the next merge to `main` would otherwise bring back
 what was just rolled back. Promoting a commit by name lifts the hold. To roll back, to promote and
