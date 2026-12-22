@@ -465,14 +465,17 @@ Name: provisional, minted 2026-12-13 (UTC) in nifeos/agent_workflow#37.
 BUGS. `opencode run` with stdin left open hangs at start with no output, so the launcher gives it
 /dev/null. `--model` other than the default runs without a pinned provider unless
 `opencode/opencode.json` pins it. The cost line is opencode's own sum at the price opencode holds
-for the model, not the Token Pass's list price, so it can overstate the spend. The Flash routes
-are pinned to `token-pass`, the host that Vercel's monthly Token Pass pays for. A pin that names
-any other host spends the gateway's prepaid credit instead, and is refused when that is empty.
-The pass's monthly allowance and, on its smaller plan, its five-hour window are shared by the
-whole fleet; once either is used up, every Flash call is refused until it resets. No command here
-reads the allowance: only the Token Pass tab of Vercel's dashboard shows it. `continue` does not
-check that the session belongs to that worktree beyond the export's directory. The last message is
-the last text event, so a junior that ends on a tool error reports its previous text. The brief or message is one command-line argument,
+for the model, not the Token Pass's list price, so it overstates the use of the allowance: 2 times
+for 1017 and 1.67 times for 1214. The Flash routes are pinned to `token-pass`, the host that
+Vercel's monthly Token Pass pays for. A pin that names any other host spends the gateway's prepaid
+credit instead, and is refused when that is empty. The pass's monthly allowance and, on its smaller
+plan, its five-hour window are shared by the whole fleet; once either is used up, every Flash call
+is refused until it resets. At the five-hour limit the gateway answers 429 with the time to wait,
+and opencode waits it out, so a session goes silent until its timeout instead of ending with an
+error. No command here reads the allowance: only the Token Pass tab of Vercel's dashboard shows it.
+`continue` does not check that the session belongs to that worktree beyond the export's directory.
+The last message is the last text event, so a junior that ends on a tool error reports its previous
+text. The brief or message is one command-line argument,
 so the operating system's limit on one argument bounds its size. opencode 2.2.0 takes the
 session's directory from `$PWD`, not from the working directory, so the launcher sets `PWD` to the
 worktree as well. The minted session id is random, not opencode's time-ordered form, so
