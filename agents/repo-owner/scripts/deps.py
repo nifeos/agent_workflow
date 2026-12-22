@@ -445,7 +445,13 @@ def migrate(repo, settings, dry_run=False):
             else:
                 print(f'{ref} kept {record["target"]}')
                 counts['kept'] += 1
-        comments = [record['comment'] for record in seq if record['op'] == 'cleared']
+        gone = {target for _, _, _, targets in matched for target in targets
+                if first[target].get('removed')}
+        for record in seq:
+            if record['op'] == 'moved' and record['removed']:
+                gone.update(record['closers'])
+        comments = [record['comment'] for record in seq
+                    if record['op'] == 'cleared' and record['target'] in gone]
         if dry_run:
             continue
         for text in comments:
@@ -788,6 +794,7 @@ def selftest():
         25: 'Blocked-by: #10\n',
         26: 'Blocked-by: #17\n',
         27: 'Blocked-by: x/y#5\n',
+        28: 'Blocked-by: #30\n',
     }
     migration_native = {7: 'https://github.com/o/r/issues/2',
                         25: 'https://github.com/o/r/issues/11'}
@@ -815,12 +822,17 @@ def selftest():
         'o/r#17': {'number': 17, 'state': 'closed',
                    'closed_at': '2026-12-21T00:01:02Z',
                    'pull_request': {'merged_at': '2026-12-21T00:01:01Z'}},
+        'o/r#30': {'number': 30, 'state': 'closed',
+                   'closed_at': '2026-12-21T00:01:02Z',
+                   'pull_request': {'merged_at': '2026-12-21T00:01:01Z'}},
         'x/y#20': {'number': 20, 'state': 'open'},
         'x/y#5': {'number': 5, 'state': 'closed', 'state_reason': 'completed',
                   'closed_at': '2026-12-21T00:01:02Z'},
     }
     closing_replies = {10: ['https://github.com/o/r/issues/11'],
-                       17: ['https://github.com/x/y/issues/20'], 12: [], 13: []}
+                       17: ['https://github.com/x/y/issues/20'],
+                       30: ['https://github.com/x/y/issues/20',
+                            'https://github.com/x/y/issues/5'], 12: [], 13: []}
     refused_adds = ('https://github.com/x/y/issues/20',
                     'https://github.com/x/y/issues/5')
     record = {'writes': [], 'rereads': [], 'adds': []}
@@ -834,9 +846,8 @@ def selftest():
                                    for n in sorted(migration_authors)])
             return json.dumps([
                 {'number': n, 'body': body,
-                 'blockedBy': {'nodes': [{'url': migration_native[n]}]}
-                 if n in migration_native else
-                 {'number': n, 'body': body, 'blockedBy': {'nodes': []}}}
+                 'blockedBy': {'nodes': ([{'url': migration_native[n]}]
+                                         if n in migration_native else [])}}
                 for n, body in sorted(migration_issues.items())])
         if args[:2] == ('pr', 'list'):
             return json.dumps([{'number': 8, 'body': 'Blocked on: o/r#15\n'}])
@@ -897,7 +908,9 @@ def selftest():
         'o/r#25 native o/r#11',
         'o/r#26 kept x/y#20',
         'o/r#27 cleared x/y#5',
-        'migrate: 8 native, 3 cleared, 4 kept',
+        'o/r#28 kept x/y#20',
+        'o/r#28 cleared x/y#5',
+        'migrate: 8 native, 4 cleared, 5 kept',
     ]
     migration_adds = [
         (1, 'https://github.com/o/r/issues/2'),
@@ -909,6 +922,8 @@ def selftest():
         (19, 'https://github.com/o/r/issues/11'),
         (26, 'https://github.com/x/y/issues/20'),
         (27, 'https://github.com/x/y/issues/5'),
+        (28, 'https://github.com/x/y/issues/20'),
+        (28, 'https://github.com/x/y/issues/5'),
     ]
     migration_edits = [
         (1, '**Dependencies:** #2\n'),
@@ -948,7 +963,7 @@ def selftest():
                    any('o/r#8' in line for line in lines),
                    8 in rereads), (False, False, False)))
     cases.append(('migrate re-reads only items with writes', rereads,
-                  [1, 3, 4, 6, 7, 9, 16, 18, 19, 21, 25, 26, 27]))
+                  [1, 3, 4, 6, 7, 9, 16, 18, 19, 21, 25, 26, 27, 28]))
     cases.append(('migrate skips an untrusted author',
                   (any(args[2] == '20' for args, _ in writes), 20 in rereads,
                    'o/r#20 untrusted intake' in lines,
@@ -960,6 +975,8 @@ def selftest():
         'deps.py: o/r#18: add x/y#20 refused: add refused',
         'deps.py: o/r#26: add x/y#20 refused: add refused',
         'deps.py: o/r#27: add x/y#5 refused: add refused',
+        'deps.py: o/r#28: add x/y#20 refused: add refused',
+        'deps.py: o/r#28: add x/y#5 refused: add refused',
     ]))
     refused_error = io.StringIO()
     with contextlib.redirect_stderr(refused_error):
@@ -989,10 +1006,12 @@ def selftest():
         'o/r#25 native o/r#11',
         'o/r#26 native x/y#20',
         'o/r#27 native x/y#5',
-        'migrate: 11 native, 2 cleared, 2 kept',
+        'o/r#28 native x/y#20',
+        'o/r#28 native x/y#5',
+        'migrate: 13 native, 2 cleared, 2 kept',
     ]))
     cases.append(('migrate dry run re-reads the same items', dry_rereads,
-                  [1, 3, 4, 6, 7, 9, 16, 18, 19, 21, 25, 26, 27]))
+                  [1, 3, 4, 6, 7, 9, 16, 18, 19, 21, 25, 26, 27, 28]))
     bad = 0
     for label, got, want in cases:
         if got != want:
