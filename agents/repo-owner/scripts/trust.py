@@ -42,6 +42,9 @@ edit time in one query, and `review_acceptance`, the pure verdict on them. `acce
 `check` use them. `ReadBudget` caps those reads at `pull_request_reads_per_run` across every
 repository of one run.
 
+`[trust] review_bots` and `load_review_trust`: provisional, minted 2026-12-22 (UTC) by
+lane/468-review-author (#468).
+
 BUGS.
 
 1. Membership is read with the session's own login, which sees private members. A login that cannot
@@ -164,6 +167,12 @@ def load_trust(settings, run=gh):
         found.update(members(org, run=run))
     bots = frozenset(login.lower() for login in trust_settings['bots'])
     return Trust(members=frozenset(found), bots=bots, settings=trust_settings)
+
+
+def load_review_trust(settings, run=gh):
+    """The authors whose review counts: the members, and `review_bots` in place of `bots`."""
+    bots = frozenset(login.lower() for login in settings['trust']['review_bots'])
+    return dataclasses.replace(load_trust(settings, run=run), bots=bots)
 
 
 def author_trusted(login, trust):
@@ -917,7 +926,10 @@ def _renamed(at):
 
 
 def _names_ratified():
-    """The names #175 ratified, read so that an old name fails this case instead of crashing."""
+    """The names #175 ratified, read so that an old name fails this case instead of crashing.
+
+    The key `review_bots` is provisional (#468).
+    """
     found = globals()
 
     def parameters(name):
@@ -936,7 +948,8 @@ def selftest():
         ['wake', 'comments', 'routed', 'needs_label', 'unread'],
         ['repository', 'items', 'comments', 'trust', 'acceptance', 'reads'],
         ['acceptance_not_before', 'accepted_label', 'bots', 'label_writes_per_run',
-         'organizations', 'pull_request_reads_per_run', 'untrusted_label', 'untrusted_role'],
+         'organizations', 'pull_request_reads_per_run', 'review_bots', 'untrusted_label',
+         'untrusted_role'],
         'intake-untrusted')
     if ratified != wanted_names:
         print(f'trust.py selftest: ratified trust names: {ratified!r}, want {wanted_names!r}',
@@ -1074,6 +1087,18 @@ def selftest():
         (author_trusted('stranger', trust), author_trusted(None, trust),
          author_trusted('', trust)),
         (False, False, False))
+
+    reviewers = load_review_trust(settings, run=lambda *args: 'calef\n')
+    add('review trust: a member and the reviewer App',
+        [author_trusted(login, reviewers)
+         for login in ('calef', 'Calef', 'nifeos-reviewer[bot]')],
+        [True, True, True])
+    add('review trust: no other bot and no stranger',
+        [author_trusted(login, reviewers)
+         for login in (*settings['trust']['bots'], 'nifeos-reviewer', 'stranger', None)],
+        [False] * (len(settings['trust']['bots']) + 3))
+    add('the reviewer App is no trusted author',
+        author_trusted('nifeos-reviewer[bot]', trust), False)
 
     member_calls = []
 
