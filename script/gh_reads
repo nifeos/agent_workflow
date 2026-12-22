@@ -128,21 +128,26 @@ class _Harness:
         os.chmod(path, 0o755)
         self.count = 0
 
-    def run(self, arguments, plan=None, environment=None, mint="works", closed=False):
+    def run(self, arguments, plan=None, environment=None, mint="works", stdout="file"):
         """`(status, stdout, stderr, calls)` of `gh_reads.run(arguments)`.
 
-        `mint` is `works`, `raises` or `no import`. `closed` gives stdout a pipe nobody reads.
+        `mint` is `works`, `raises` or `no import`. `stdout` is `file`, `closed` (a pipe nobody
+        reads) or `terminal` (a pseudo-terminal, whose output is not returned).
         """
         self.count += 1
         base = os.path.join(self.directory, f"run{self.count}")
         log, out, err = base + ".log", base + ".out", base + ".err"
+        # Opened here, so that the terminal's other end outlives the child.
+        terminal = os.openpty() if stdout == "terminal" else ()
         child = os.fork()
         if child == 0:
             status = 70
             try:
                 descriptor = os.open(err, os.O_WRONLY | os.O_CREAT, 0o600)
                 os.dup2(descriptor, 2)
-                if closed:
+                if terminal:
+                    descriptor = terminal[1]
+                elif stdout == "closed":
                     reader, descriptor = os.pipe()
                     os.close(reader)
                 else:
@@ -171,6 +176,8 @@ class _Harness:
                 os._exit(status)
         _child, waited = os.waitpid(child, 0)
         status = os.waitstatus_to_exitcode(waited)
+        for descriptor in terminal:
+            os.close(descriptor)
         return status, _contents(out), _contents(err), _calls(log)
 
 
@@ -227,6 +234,7 @@ def _moves_cases():
         "api repos/o/n/issues/1/dependencies/blocked_by --jq .", "issue list -a @me",
         "api repos/o/n/issues --jq env.GH_TOKEN", "api repos/o/n/issues -q $ENV",
         "api repos/o/n/issues --jq env", "pr view 1 --json title -q env.GH_TOKEN",
+        "api repos/o/n/issues/1/sub_issues --jq .", "pr view 1 --json projectItems",
         "pr view 1 --json title -q $ENV", "pr view 1 --json title --jq env")
     add(yes, "api repos/o/n/issues --jq .environment_url")
     # Test 3, REST.
@@ -286,20 +294,29 @@ def check_read(harness):
         return f"the calls are {calls!r}"
     if calls[0]["token"] not in ("nifeos", "partsfoundry"):
         return f"the read ran with {calls[0]['token']!r}"
-    status, _out, err, _calls_ = harness.run(READ, _plan(app={"out": b"x"}), closed=True)
+    status, _out, err, _calls_ = harness.run(READ, _plan(app={"out": b"x"}), stdout="closed")
     if (status, err) != (141, b""):
         return f"a closed stdout gave {status} and {err!r}"
     return None
 
 
 def check_login(harness):
-    for arguments, environment, token in (
-            (WRITE, {}, None), (READ, {"GH_TOKEN": "mine"}, "other"),
-            (READ, {"GH_DEBUG": "api"}, None), (READ, {"GH_HOST": "github.com"}, None)):
+    # Written out, not taken from `LOGIN_VARIABLES`: a name dropped there must fail here.
+    variables = (("GH_TOKEN", "mine"), ("GITHUB_TOKEN", "mine"), ("GH_ENTERPRISE_TOKEN", "mine"),
+                 ("GITHUB_ENTERPRISE_TOKEN", "mine"), ("GH_HOST", "github.com"),
+                 ("GH_DEBUG", "api"), ("GH_REPO", "x.ghe.com/o/n"))
+    cases = [(WRITE, {}, None)]
+    cases += [(READ, {name: value}, "other" if name == "GH_TOKEN" else None)
+              for name, value in variables]
+    for arguments, environment, token in cases:
         status, out, _err, calls = harness.run(
             arguments, _plan(login={"out": b"login\n"}), environment)
         if (status, out) != (0, b"login\n") or _tokens(calls) != [token]:
             return f"{arguments!r} with {environment!r}: {status}, {out!r}, {calls!r}"
+    # The stand-in prints nothing: output nobody drains can hold a terminal open on macOS.
+    status, _out, err, calls = harness.run(READ, stdout="terminal")
+    if status != 0 or _tokens(calls) != [None]:
+        return f"a terminal: {status}, {err!r}, {calls!r}"
     return None
 
 
@@ -427,7 +444,7 @@ def selftest():
             except Exception as error:  # noqa: BLE001 - a selftest reports any failure
                 detail = f"{type(error).__name__}: {error}"
         if detail:
-            print(f"FAIL {name}: {detail}")
+            print(f"FAIL {name}: {detail}", file=sys.stderr)
             failures += 1
         else:
             print(f"ok {name}")

@@ -16,8 +16,9 @@ False. A call that stays runs exactly as it does today, so the safe answer is al
    the viewer, an author's association, `@me`, members, an organization or user lookup, a search,
    collaborators, releases (a draft is listed only for a login that can push), the rate limit,
    blockers (one in a repository the App cannot see may be left out, and a blocked issue would look
-   ready) and closing references. `env` is there because a `--jq` filter can read the environment,
-   and so could print the token.
+   ready), closing references, and `sub_issues` and `projectItems` (a sub-issue or a project the
+   App cannot see may be left out with no error). `env` is there because a `--jq` filter can read
+   the environment, and so could print the token.
 2. `gh <noun> <verb>`: the pair and each flag are in `COMMANDS`. The one other argument a view,
    check or diff may take is a number in ASCII digits: a URL could name another host, and a branch
    name is rare. A `-R` or `--repo` value is `<owner>/<name>` with no host, so the token goes to no
@@ -35,14 +36,15 @@ included, runs the call again with the login and prints nothing of the try: read
 repeat, and the caller sees what it sees today. The token goes to the real `gh` in its environment
 only, never in an argument, a message or a file.
 
-BUGS. A filter that changes the token's text before it prints it would pass the check on the
-answer, and only `env` in test 1 of the rule stops it. A filter that prints the association's bare
-value without its name passes the check on the answer. A read that fails for a true reason
-(`gh pr checks` with a failed check) runs twice. `gh search` stays with the login. A login shell
-that puts the real `gh` first again goes past the program, and so does a full path. The
-orchestrator's own session, which a person starts, is not covered. The session could always mint
-these tokens (`installation_tokens.py`, BUGS), so this adds no reach. The names `gh_reads`,
-`session_path` and `github-reads` are provisional.
+BUGS. A filter that changes the token's text before it prints it would pass the check on the answer,
+and only `env` in test 1 of the rule stops it. A filter that prints the association's bare value
+without its name passes the check on the answer. An answer that names a private repository (a
+cross-reference in a timeline) or a team asked for review may leave it out when an App's token reads
+it. A read that fails for a true reason (`gh pr checks` with a failed check) runs twice. `gh search`
+stays with the login. A login shell that puts the real `gh` first again goes past the program, and
+so does a full path. The orchestrator's own session, which a person starts, is not covered. The
+session could always mint these tokens (`installation_tokens.py`, BUGS), so this adds no reach. The
+names `gh_reads`, `session_path` and `github-reads` are provisional.
 """
 
 import os
@@ -60,15 +62,16 @@ ROLE = "github-reads"
 # Each names the installation in one organization: a public repository that anchors the token.
 REPOSITORIES = ("nifeos/agent_workflow", "partsfoundry/crate-workflows")
 SESSION_PATH = "session_path"
-# With any of these set the caller has chosen a token, a host or a debug log: the login it is.
+# With any of these set the caller has chosen a token, a host or a debug log, or a repository that
+# may name a host (`GH_REPO`): the login it is.
 LOGIN_VARIABLES = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
-                   "GH_HOST", "GH_DEBUG")
+                   "GH_HOST", "GH_DEBUG", "GH_REPO")
 
 # Test 1 of the rule.
 WHO_ASKS = re.compile(
     r"viewer|author_?association|@me|membersWithRole|organization\s*\(|\buser\s*\("
     r"|\bsearch\s*\(|repositoryOwner|collaborator|releases|rateLimit|blocked_?by|blocking"
-    r"|closingIssuesReferences|\benv\b", re.IGNORECASE)
+    r"|closingIssuesReferences|sub_?issues|projectItems|\benv\b", re.IGNORECASE)
 
 # Test 2: (noun, verb) to (flags that take a value, flags that do not, numbers allowed).
 REPOSITORY_FLAGS = frozenset({"-R", "--repo"})
