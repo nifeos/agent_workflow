@@ -12,7 +12,8 @@ Exit 1 on bad usage, or when GitHub has not answered three polls in a row.
 Name: provisional, minted 2026-12-12 (UTC) by lane/first-agents-and-skills. Considered `pr-watch`
 (reads as `gh pr checks --watch`, which a polling hook refuses) and extending nife's
 helpers/nanny.py (that one watches nife's whole queue and enqueues; this one watches one pull
-request in any repository and changes nothing).
+request in any repository and changes nothing). `RUNNING_CHECK_STATUSES`, `RUNNING_STATUS_STATES`
+and `running_checks`: provisional, minted 2026-12-22 (UTC) by lane/328-stale-remote-owner (#399).
 
 # THE WATCHER CONTRACT
 
@@ -44,7 +45,7 @@ Each `<kind>` below is a word an agent can route on; the shepherd's routing tabl
 | `queue-unmergeable` | its merge-queue entry reads UNMERGEABLE |
 | `ejected` | it was in the merge queue on an earlier poll, and now is neither queued nor merged |
 | `auto-merge-off` | it was armed on an earlier poll, and now is neither armed nor queued nor merged |
-| `unarmed` | it is ready (not a draft) and has been neither armed nor queued for `--unarmed-minutes` (default 30) |
+| `unarmed` | it is ready (not a draft) and neither armed nor queued, and either an earlier poll saw it waiting (a draft, `mergeStateStatus` neither CLEAN nor UNKNOWN, or a check running) and now it is CLEAN with no check running (the ready run passed), or it has been neither armed nor queued for `--unarmed-minutes` (default 30) |
 | `timeout` | `--timeout` seconds (default 21600, six hours) passed with none of the above |
 
 "Armed" means a merge-queue entry or a non-null `autoMergeRequest`. A queue entry alone counts,
@@ -57,6 +58,10 @@ after a push can fire once spuriously; the agent reads the pull request before i
 between two polls that GitHub undoes within the same interval is not seen. The draft refusal is
 looked for in a check run's first five annotations; a refusal written after five others is not seen,
 and its run is reported as a failure.
+
+A ready run that had already passed at the first poll was never seen waiting, so it is reported
+only after `--unarmed-minutes`. The early `unarmed` needs two polls of one process, so a watcher
+started again on an event it could not act on waits at least one interval before it reports again.
 """
 
 import json
@@ -70,6 +75,8 @@ MIN_INTERVAL = 300
 DRAFT_REFUSAL = 'draft: lint not run'
 FAILED_CONCLUSIONS = {'FAILURE', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'}
 FAILED_STATES = {'FAILURE', 'ERROR'}
+RUNNING_CHECK_STATUSES = {'QUEUED', 'IN_PROGRESS', 'WAITING', 'PENDING', 'REQUESTED'}
+RUNNING_STATUS_STATES = {'PENDING', 'EXPECTED'}
 
 QUERY = '''query($owner:String!,$name:String!,$n:Int!,$after:String){repository(owner:$owner,name:$name){
 pullRequest(number:$n){state isDraft mergeStateStatus mergeCommit{oid}
@@ -177,6 +184,12 @@ def failed_checks(nodes, draft=False):
     return sorted(name for name, (_, failed) in newest.items() if failed)
 
 
+def running_checks(nodes):
+    """True when a check on the head has not finished."""
+    return any(c.get('status') in RUNNING_CHECK_STATUSES if c.get('__typename') == 'CheckRun'
+               else c.get('state') in RUNNING_STATUS_STATES for c in nodes)
+
+
 def reduce_pr(pr):
     """One GraphQL `pullRequest` object, reduced to the fields `classify` reads."""
     nodes = []
@@ -191,14 +204,16 @@ def reduce_pr(pr):
         'armed': pr.get('autoMergeRequest') is not None,
         'queue': (pr.get('mergeQueueEntry') or {}).get('state'),
         'failed': failed_checks(nodes, pr['isDraft']),
+        'running': running_checks(nodes),
     }
 
 
 def classify(snap, memory, now, unarmed_minutes):
     """Return (outcome, memory). outcome is None, ('merged', sha) or ('event', kind, detail).
 
-    `memory` carries what earlier polls saw: whether it was queued or armed, and since when it has
-    been ready and unarmed. Pure, so the self-test drives it without GitHub.
+    `memory` carries what earlier polls saw: whether it was queued or armed, since when it has
+    been ready and unarmed, and whether it has been seen waiting (a draft, neither CLEAN nor
+    UNKNOWN, or with a check running). Pure, so the self-test drives it without GitHub.
     """
     memory = dict(memory)
     if snap['state'] == 'MERGED':
@@ -221,20 +236,25 @@ def classify(snap, memory, now, unarmed_minutes):
         return ('event', 'auto-merge-off', 'was armed, now is not'), memory
     memory['was_queued'] = memory.get('was_queued') or queued
     memory['was_armed'] = memory.get('was_armed') or armed
+    waiting = snap['draft'] or snap['merge_state'] != 'CLEAN' or snap['running']
     if snap['draft'] or armed:
         memory.pop('unarmed_since', None)
+    elif memory.get('was_waiting') and not waiting:
+        return ('event', 'unarmed', 'ready, clean and not armed'), memory
     else:
         since = memory.setdefault('unarmed_since', now)
         if now - since >= unarmed_minutes * 60:
             minutes = int((now - since) // 60)
             return ('event', 'unarmed', f'ready and not armed for {minutes} minutes'), memory
+    memory['was_waiting'] = memory.get('was_waiting') or (
+        snap['draft'] or snap['running'] or snap['merge_state'] not in ('CLEAN', 'UNKNOWN'))
     return None, memory
 
 
 def selftest():
     def snap(**kw):
         base = {'state': 'OPEN', 'draft': False, 'merge_state': 'BLOCKED', 'merge_commit': None,
-                'armed': False, 'queue': None, 'failed': []}
+                'armed': False, 'queue': None, 'failed': [], 'running': False}
         base.update(kw)
         return base
 
@@ -257,6 +277,18 @@ def selftest():
         ('ready and unarmed for 30 minutes', snap(), {'unarmed_since': 0}, 30 * 60, 'unarmed'),
         ('a draft is never unarmed', snap(draft=True), {'unarmed_since': 0}, 99 * 60, None),
         ('clean and armed', snap(merge_state='CLEAN', armed=True), {}, 0, None),
+        ('clean and unarmed after a waiting poll', snap(merge_state='CLEAN'),
+         {'was_waiting': True}, 0, 'unarmed'),
+        ('clean and unarmed on the first poll waits for the clock', snap(merge_state='CLEAN'), {},
+         0, None),
+        ('clean with a check still running', snap(merge_state='CLEAN', running=True),
+         {'was_waiting': True}, 0, None),
+        ('a clean draft', snap(draft=True, merge_state='CLEAN'), {'was_waiting': True}, 0, None),
+        ('clean and armed after a waiting poll', snap(merge_state='CLEAN', armed=True),
+         {'was_waiting': True}, 0, None),
+        ('clean with a failed check', snap(merge_state='CLEAN', failed=['lint']),
+         {'was_waiting': True}, 0, 'check-failed'),
+        ('blocked after a waiting poll', snap(), {'was_waiting': True}, 0, None),
     ]
     bad = 0
     for label, s, mem, now, want in cases:
@@ -327,9 +359,62 @@ def selftest():
         if got != want:
             print(f'pr_wait selftest: {label}: got {got!r}, want {want!r}', file=sys.stderr)
             bad += 1
+    running = [
+        ('a queued check run is running', {'__typename': 'CheckRun', 'status': 'QUEUED'}, True),
+        ('a completed check run is not', {'__typename': 'CheckRun', 'status': 'COMPLETED'}, False),
+        ('an expected status is running', {'__typename': 'StatusContext', 'state': 'EXPECTED'},
+         True),
+        ('a successful status is not', {'__typename': 'StatusContext', 'state': 'SUCCESS'}, False),
+    ]
+    for label, node, want in running:
+        got = running_checks([node])
+        if got != want:
+            print(f'pr_wait selftest: {label}: got {got!r}, want {want!r}', file=sys.stderr)
+            bad += 1
+    polls = [
+        ('a draft poll, then clean', snap(draft=True, merge_state='CLEAN'), 'unarmed'),
+        ('an unknown poll, then clean', snap(merge_state='UNKNOWN'), None),
+    ]
+    for label, first, want in polls:
+        _, mem = classify(first, {}, 0, 30)
+        outcome, _ = classify(snap(merge_state='CLEAN'), mem, 300, 30)
+        got = outcome[1] if outcome else None
+        if got != want:
+            print(f'pr_wait selftest: {label}: got {got!r}, want {want!r}', file=sys.stderr)
+            bad += 1
+    sequences = [
+        ('blocked with no check running, then clean', [snap(), snap(merge_state='CLEAN')],
+         [None, 'unarmed']),
+        ('clean with a check running, then clean',
+         [snap(merge_state='CLEAN', running=True), snap(merge_state='CLEAN')], [None, 'unarmed']),
+        ('blocked, unknown, then clean',
+         [snap(), snap(merge_state='UNKNOWN'), snap(merge_state='CLEAN')], [None, None, 'unarmed']),
+    ]
+    for label, snaps, want in sequences:
+        mem = {}
+        got = []
+        for s in snaps:
+            outcome, mem = classify(s, mem, 0, 30)
+            got.append(outcome[1] if outcome else None)
+        if got != want:
+            print(f'pr_wait selftest: {label}: got {got!r}, want {want!r}', file=sys.stderr)
+            bad += 1
+    memory = {}
+    events = []
+    for name in ('ready_run_running.json', 'ready_run_passing.json'):
+        with open(os.path.join(fixtures, name)) as f:
+            pr = json.load(f)['data']['repository']['pullRequest']
+        outcome, memory = classify(reduce_pr(pr), memory, 0, 30)
+        events.append(outcome[1] if outcome else None)
+    if events != [None, 'unarmed']:
+        print(f'pr_wait selftest: the ready run passing between two polls: got {events!r}, '
+              "want [None, 'unarmed']", file=sys.stderr)
+        bad += 1
     if bad:
         sys.exit(1)
-    print(f'pr_wait selftest: {len(cases) + 3 + 6 + len(fixture_cases)} cases pass')
+    total = (len(cases) + 3 + 6 + len(fixture_cases) + len(running) + len(polls) + 1
+             + len(sequences))
+    print(f'pr_wait selftest: {total} cases pass')
 
 
 def main(argv):

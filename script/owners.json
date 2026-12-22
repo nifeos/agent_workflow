@@ -18,7 +18,7 @@
   "deps": {
     "script": "agents/repo-owner/scripts/deps.py",
     "owner": "repo-owner",
-    "description": "Read and check the issue and pull request dependency graph."
+    "description": "Read, check and migrate the issue and pull request dependency graph."
   },
   "request": {
     "script": "agents/repo-owner/scripts/request.py",
@@ -99,6 +99,11 @@
     "script": "script/opencode_junior",
     "owner": "senior-engineer",
     "description": "Launch an opencode agent, continue it, wait on it and report what it did."
+  },
+  "orchestrator": {
+    "script": "script/orchestrator",
+    "owner": "senior-engineer",
+    "description": "Pause and start the fleet on this host, and print its state."
   },
   "owner_state": {
     "script": "script/owner_state",

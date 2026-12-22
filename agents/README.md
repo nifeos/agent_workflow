@@ -28,30 +28,30 @@ one, and its definition is generated from `research-gatherer.md`.
 
 ## Model routing
 
-`script/opencode_junior` holds the routing table, `ROUTES`, and writes each route into the
-generated definition of its role (#42). The execution and support roles run on DeepSeek V4.1 Flash
-1017, the cheaper snapshot, because they spend most of the tokens; the decision roles run on
+`script/opencode_junior` holds the routing table, `ROUTES`, and writes each route into the generated
+definition of its role (#42). The execution and support roles run on DeepSeek V4.1 Flash 1017,
+because they spend most of the tokens on work that needs less judgment; the decision roles run on
 DeepSeek V4.1 Flash 1214, the stronger snapshot, because a bad specification, judgment or review
 costs a whole lane and they spend few tokens. A lane's class picks its senior's model as
 `script/senior_model`'s docstring says, including the four-condition security test: every senior
-lane that is not security work runs on Flash 1214 under opencode (`standard`), and a security
-lane's senior runs on Claude Opus, under Claude Code (`opus`). A Flash lane's plan and final
-reviews are as `agents/senior-engineer.md` step 5 says. `script/lane_tokens` measures the cost;
-opencode is billed per token through OpenRouter, and the Claude scales cost too much. #42 first
-routed the senior roles to Claude Opus 5.5 and the junior roles to DeepSeek V4.1 Flash 1017; the
-Claude Code definitions keep their own models.
+lane that is not security work runs on Flash 1214 under opencode (`standard`), and a security lane's
+senior runs on Claude Opus, under Claude Code (`opus`). A Flash lane's plan and final reviews are as
+`agents/senior-engineer.md` step 5 says. `script/lane_tokens` measures the cost; opencode is billed
+per token through Vercel AI Gateway, and the Claude scales cost too much. #42 first routed the
+senior roles to Claude Opus 5.5 and the junior roles to DeepSeek V4.1 Flash 1017; the Claude Code
+definitions keep their own models.
 
 | role | opencode model | what it does |
 |---|---|---|
-| `junior-engineer` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | implementation, gates, CI fixes, conflict merges, pin bumps, mechanical sweeps |
-| `research-gatherer` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | research gathering: citing reports, read-only |
-| `shepherd` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | the routing of open pull requests |
-| `senior-engineer` | `openrouter/deepseek/deepseek-v4.1-flash-1214` | design, specification, judging finished work |
-| `lane` | `openrouter/deepseek/deepseek-v4.1-flash-1214` | the same definition under its older launch name |
-| `technical-writer` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | prose that carries a decision |
-| `pull-request-reviewer` | `openrouter/deepseek/deepseek-v4.1-flash-1214` | plan and code review |
-| `organization-steward` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | partsfoundry organization inventory, policy drift, and proposals, read-only |
-| `repo-owner` | `openrouter/deepseek/deepseek-v4.1-flash-1214` | the single-threaded owner of one repository: roadmap, dependencies, configuration and delegation |
+| `junior-engineer` | `vercel/deepseek/deepseek-v4.1-flash-1017` | implementation, gates, CI fixes, conflict merges, pin bumps, mechanical sweeps |
+| `research-gatherer` | `vercel/deepseek/deepseek-v4.1-flash-1017` | research gathering: citing reports, read-only |
+| `shepherd` | `vercel/deepseek/deepseek-v4.1-flash-1017` | the routing of open pull requests |
+| `senior-engineer` | `vercel/deepseek/deepseek-v4.1-flash-1214` | design, specification, judging finished work |
+| `lane` | `vercel/deepseek/deepseek-v4.1-flash-1214` | the same definition under its older launch name |
+| `technical-writer` | `vercel/deepseek/deepseek-v4.1-flash-1017` | prose that carries a decision |
+| `pull-request-reviewer` | `vercel/deepseek/deepseek-v4.1-flash-1214` | plan and code review |
+| `organization-steward` | `vercel/deepseek/deepseek-v4.1-flash-1017` | partsfoundry organization inventory, policy drift, and proposals, read-only |
+| `repo-owner` | `vercel/deepseek/deepseek-v4.1-flash-1214` | the single-threaded owner of one repository: roadmap, dependencies, configuration and delegation |
 
 A senior lane is bracketed: a senior writes the specification on 1214, a junior carries it out on
 1017, and a fresh senior judges the result on 1214; a Flash senior whose plan is sent back twice
@@ -69,7 +69,7 @@ reviewer is launched, and a security lane waits whole, senior and reviewer, unti
 above, the junior included. The generated definitions in `opencode/agents/` take their
 model from `ROUTES`, and `script/opencode_junior agent` rewrites them from the sources here;
 `script/opencode_junior check`, which `script/lint` runs, fails when one is stale or its route is
-missing. `opencode/opencode.json` pins the routed model to one provider and sets
+missing. `opencode/opencode.json` pins the routed model to one host and sets
 `experimental.subagent_depth` to 2, so a role that runs as a subagent can launch one: the shepherd
 starts a senior engineer, and that senior starts a `pull-request-reviewer`. It also cuts any one
 tool call's output at 200 lines or 8 KB (`tool_output`) and starts compaction when half the model's
@@ -85,9 +85,13 @@ models, since neither runs under opencode.
 Start a primary role from its worktree with
 `OPENCODE_CONFIG_DIR=<checkout>/opencode opencode run --agent <name>`, where `<checkout>` is this
 repository on `main`; that directory is how the definitions and the rule hook load, and the
-machine's global opencode configuration stays as it is. A role starts its children with the
-`subagent` tool, and a senior starts a junior through `script/opencode_junior`, which supplies the
-owner ledger, the brief notes and the timeout.
+machine's global opencode configuration stays as it is. A role starts a child it runs as its own
+subagent with opencode's `subagent` tool, such as a shepherd starting a standard lane's senior. A
+launcher-started seat starts its standard lanes with `script/opencode_junior start <dir> <brief>
+--agent senior-engineer --parent <uuid> --detach --issue <owner>/<repo>#<N>`, and a repository
+owner its ordinary lanes with `--pull-request <owner>/<repo>#<N>` in place of `--issue`; a senior
+starts its junior through `script/opencode_junior`, which supplies the owner ledger, the brief
+notes and the timeout, and its `pull-request-reviewer` through `script/review_wait run`.
 
 In the senior-model trial (#168), whoever launches a senior lane calls `script/senior_model <class>`
 with `standard` or `security`; no argument is refused. The security test and the Sonnet fallback
@@ -99,8 +103,8 @@ and checkouts, and a stranger that knows them is not one. `script/stranger_run <
 <path>` runs it in a fresh stock Ubuntu container, with no user memory, no workspace instructions
 and no MCP servers, and writes its report to `<path>`. The calling lane commits that report beside
 the repository's `docs/stranger-test.md`, sets `Last run:` there and summarizes the result, and
-files each finding as an issue in that repository. `script/stranger_run --probe` checks the
-isolation alone.
+files each finding in that repository as `skills/writing/SKILL.md`, "Filing an issue", says.
+`script/stranger_run --probe` checks the isolation alone.
 
 `bench-operator` is not launched as a subagent either. It waits on the architect at every
 physical step, and a subagent cannot talk with the person at the desk. The architect starts it as

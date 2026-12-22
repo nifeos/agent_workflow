@@ -4,7 +4,7 @@ description: >-
   skills/queue/SKILL.md says, writes the report line at the start of each cycle, before a long
   blocking command and at the end of every reply, and does not loop on a refused GitHub read.
 mode: primary
-model: openrouter/deepseek/deepseek-v4.1-flash-1214
+model: vercel/deepseek/deepseek-v4.1-flash-1214
 ---
 
 You run the queue of nifeos and partsfoundry from one opencode session. Follow

@@ -11,9 +11,9 @@ exist. When no open issue carries the label but exactly one carries the configur
 issue is labeled and used instead: a ledger opened before the label existed is adopted, never
 duplicated. Two open issues with that title are refused, and the message names both.
 
-The `Now` header prints the repository's own WIP limit: its entry in
-`[ledger.wip_limit_by_repository]` when that map names the repository, else the configured
-`[ledger] wip_limit`.
+The `Now` header prints the number of work in progress items as `## Now (WIP <n>)`, with no
+per-repository limit: the throttle is the organization's launcher slot pool (`agents/repo-owner.md`,
+"The top-up").
 
 Sections, in order: Now, Next, Blocked, Requests from, Dependencies, Not doing, Health. The script
 fills what GitHub records. Blocked and Dependencies render the active graph from `deps.py` (native
@@ -98,7 +98,7 @@ def short_ref(ref, repo):
     return '#' + ref[len(prefix):] if ref.startswith(prefix) else ref
 
 
-def sections(repo, issues, pulls, labels, wip_limit, edges=()):
+def sections(repo, issues, pulls, labels, edges=()):
     ready_labels = set(labels['ready'])
     hold_labels = set(labels['holds'])
     closed_labels = set(labels['closed'])
@@ -139,7 +139,7 @@ def sections(repo, issues, pulls, labels, wip_limit, edges=()):
         owner = owner_line(pull.get('body'))
         if owner and owner != 'none':
             now_items.append(f"- #{pull['number']} {pull['title']}: {owner}")
-    out.append('## Now (WIP {}/{})'.format(len(now_items), wip_limit))
+    out.append('## Now (WIP {})'.format(len(now_items)))
     out += now_items or ['- none']
     out.append('')
     out.append('## Next (ordered)')
@@ -166,9 +166,9 @@ def sections(repo, issues, pulls, labels, wip_limit, edges=()):
     return '\n'.join(out)
 
 
-def render(repo, issues, pulls, owner, labels, wip_limit, edges=()):
+def render(repo, issues, pulls, owner, labels, edges=()):
     head = [f'# Repo ledger: {repo}', '', f'Updated: {now()} by `{owner}`', '']
-    return ('\n'.join(head) + '\n' + sections(repo, issues, pulls, labels, wip_limit, edges)
+    return ('\n'.join(head) + '\n' + sections(repo, issues, pulls, labels, edges)
             + '\n')
 
 
@@ -291,10 +291,9 @@ def main(argv):
     try:
         settings = config.load()
         labels = settings['labels']
-        wip_limit = config.wip_limit_for(settings, args.repo)
         issues, pulls = read(args.repo, labels)
         edges = deps.graph(args.repo)
-        text = render(args.repo, issues, pulls, args.owner, labels, wip_limit, edges)
+        text = render(args.repo, issues, pulls, args.owner, labels, edges)
         if args.write:
             write(args.repo, text, labels)
         else:
@@ -308,7 +307,6 @@ def main(argv):
 def selftest():
     settings = config.load(env={})
     labels = settings['labels']
-    wip_limit = settings['ledger']['wip_limit']
     issues = [
         {'number': 1, 'title': 'fresh', 'labels': [], 'assignees': [], 'body': ''},
         {'number': 2, 'title': 'ready', 'labels': [{'name': 'triaged'}],
@@ -408,7 +406,7 @@ def selftest():
     finally:
         globals()['gh'] = saved_gh
         triage.gh = saved_triage_gh
-    text = sections('o/r', read_issues, read_pulls, labels, wip_limit, edges)
+    text = sections('o/r', read_issues, read_pulls, labels, edges)
     existing = '\n'.join([
         '# Repo ledger: o/r',
         '',
@@ -437,7 +435,8 @@ def selftest():
         globals()['gh'] = saved_gh
     merged = edits[0] if edits else ''
     cases = [
-        ('now header default wip limit', '## Now (WIP 3/4)' in text, True),
+        ('now header counts work in progress without a limit',
+         ('## Now (WIP 3)' in text, '## Now (WIP 3/' in text), (True, False)),
         ('now has claimed issue', '- #3 active: calef' in text, True),
         ('now has lane', '- #7 lane: opencode@h/ses_a' in text, True),
         ('draft is absent', '#8' in text, False),
@@ -447,16 +446,16 @@ def selftest():
         ('blocked has spaced dependency', '- #12 spaced: Blocked-by: #2' in text, True),
         ('blocked names a still-blocking edge',
          '- #5 waits: Blocked-by: #20' in sections(
-             'o/r', read_issues, read_pulls, labels, wip_limit, [('o/r#20', 'o/r#5')]), True),
+             'o/r', read_issues, read_pulls, labels, [('o/r#20', 'o/r#5')]), True),
         ('still-blocking edge in Dependencies',
          '- o/r#5: waits on o/r#20' in sections(
-             'o/r', read_issues, read_pulls, labels, wip_limit, [('o/r#20', 'o/r#5')]), True),
+             'o/r', read_issues, read_pulls, labels, [('o/r#20', 'o/r#5')]), True),
         ('cleared edge is not blocked',
          '- #5 waits: Blocked-by:' in sections(
-             'o/r', read_issues, read_pulls, labels, wip_limit, []), False),
+             'o/r', read_issues, read_pulls, labels, []), False),
         ('cleared edge is in Next',
          '\n- #5 waits\n' in sections(
-             'o/r', read_issues, read_pulls, labels, wip_limit, []), True),
+             'o/r', read_issues, read_pulls, labels, []), True),
         ('request listed', '- #6 request' in text, True),
         ('dependency edge', '- o/r#5: waits on o/r#2' in text, True),
         ('spaced dependency edge', '- o/r#12: waits on o/r#2' in text, True),
@@ -507,9 +506,6 @@ def selftest():
         ('default ignore labels', labels['ignore'],
          ('repo-owners', 'outbound-pending', 'outbound-sent')),
         ('default ready', labels['ready'], ('triaged', 'agent-ready')),
-        ('default wip limit', wip_limit, 4),
-        ('shipped agent_workflow limit',
-         config.wip_limit_for(settings, 'nifeos/agent_workflow'), 16),
     ]
 
     # 201 untriaged issues over three pages: the oldest must still be read.
@@ -522,7 +518,7 @@ def selftest():
     finally:
         globals()['gh'] = saved_gh
         triage.gh = saved_triage_gh
-    fresh_text = sections('o/r', fresh_issues, fresh_pulls, labels, wip_limit)
+    fresh_text = sections('o/r', fresh_issues, fresh_pulls, labels)
     cases.append(
         ('read reads every open issue past 200',
          (len(fresh_issues), '- open issues: 201' in fresh_text, '- untriaged: 201' in fresh_text),
@@ -539,16 +535,15 @@ def selftest():
         override_path = os.path.join(tmp, 'override.toml')
         with open(override_path, 'w', encoding='utf-8') as f:
             f.write('[labels]\nledger = "ledger-x"\nledger_title = "Ledger X"\n'
-                    'ledger_description = "Custom ledger."\nready = ["go"]\nholds = ["wait"]\n'
-                    '\n[ledger]\nwip_limit = 7\n')
+                    'ledger_description = "Custom ledger."\nready = ["go"]\nholds = ["wait"]\n')
         alt = config.load(env={'REPO_OWNER_CONFIG': override_path})
-        alt_labels, alt_limit = alt['labels'], alt['ledger']['wip_limit']
-        alt_text = sections('o/r', read_issues, read_pulls, alt_labels, alt_limit, edges)
+        alt_labels = alt['labels']
+        alt_text = sections('o/r', read_issues, read_pulls, alt_labels, edges)
         cases += [
             ('override ledger label', alt_labels['ledger'], 'ledger-x'),
             ('override ledger title', alt_labels['ledger_title'], 'Ledger X'),
-            ('override wip limit', alt_limit, 7),
-            ('override wip header', '## Now (WIP 4/7)' in alt_text, True),
+            ('override labels keep the WIP header without a limit',
+             ('## Now (WIP 4)' in alt_text and '## Now (WIP 4/' not in alt_text), True),
         ]
         missing = os.path.join(tmp, 'missing.toml')
         cases.append(('missing config refused',
@@ -556,7 +551,7 @@ def selftest():
                           env={'REPO_OWNER_CONFIG': missing})) or ''), True))
         malformed = os.path.join(tmp, 'malformed.toml')
         with open(malformed, 'w', encoding='utf-8') as f:
-            f.write('[ledger]\nwip_limit = [\n')
+            f.write('[triage]\nbudget = [\n')
         cases.append(('malformed config refused',
                       malformed in (error_of(lambda: config.load(
                           env={'REPO_OWNER_CONFIG': malformed})) or ''), True))
@@ -587,7 +582,7 @@ def selftest():
         finally:
             globals()['gh'] = saved_gh
             triage.gh = saved_triage_gh
-        custom_text = sections('o/r', custom_read, custom_pulls, custom_labels, alt_limit)
+        custom_text = sections('o/r', custom_read, custom_pulls, custom_labels)
         cases += [
             ('custom lease label added to ignore',
              'lease-rows' in custom_labels['ignore'], True),
@@ -604,23 +599,27 @@ def selftest():
              any(f'#{n}' in custom_text for n in (20, 21, 22)), False),
         ]
 
-        per_repo_path = os.path.join(tmp, 'per-repo.toml')
-        with open(per_repo_path, 'w', encoding='utf-8') as f:
-            f.write('[ledger]\nwip_limit = 4\n[ledger.wip_limit_by_repository]\n"o/r" = 8\n')
+        render_path = os.path.join(tmp, 'render.toml')
+        with open(render_path, 'w', encoding='utf-8') as f:
+            f.write('[triage]\nbudget = 5\n')
+        retired_path = os.path.join(tmp, 'retired.toml')
+        with open(retired_path, 'w', encoding='utf-8') as f:
+            f.write('[ledger]\nwip_limit = 8\n')
         saved_env = os.environ.get(config.ENV)
         saved_gh = globals()['gh']
         saved_deps_gh = deps.gh
         triage.gh = fake_triage_gh([as_node(issue) for issue in issues])
         globals()['gh'] = fake_ledger_gh(pulls, [])
         deps.gh = lambda *args: '[]'
-        os.environ[config.ENV] = per_repo_path
         out = io.StringIO()
+        err = io.StringIO()
         try:
+            os.environ[config.ENV] = render_path
             with contextlib.redirect_stdout(out):
                 code = main(['render', 'o/r'])
-            other_out = io.StringIO()
-            with contextlib.redirect_stdout(other_out):
-                other_code = main(['render', 'o/other'])
+            os.environ[config.ENV] = retired_path
+            with contextlib.redirect_stderr(err):
+                retired_code = main(['render', 'o/r'])
         finally:
             globals()['gh'] = saved_gh
             triage.gh = saved_triage_gh
@@ -630,10 +629,11 @@ def selftest():
             else:
                 os.environ[config.ENV] = saved_env
         cases += [
-            ('per-repository limit read',
-             (code, '## Now (WIP 3/8)' in out.getvalue()), (0, True)),
-            ('default limit applied',
-             (other_code, '## Now (WIP 3/4)' in other_out.getvalue()), (0, True)),
+            ('render prints the Now count without a limit',
+             (code, '## Now (WIP 3)' in out.getvalue(),
+              '## Now (WIP 3/' not in out.getvalue()), (0, True, True)),
+            ('retired ledger config is refused by render',
+             (retired_code, 'unknown section [ledger]' in err.getvalue()), (1, True)),
         ]
 
     find_calls = []
@@ -661,6 +661,7 @@ def selftest():
         ('docstring avoids shipped label names',
          any(name in __doc__ for name in (
              'repo-ledger', 'repo-owners', 'outbound-pending', 'outbound-sent')), False),
+        ('docstring names no wip_limit', 'wip_limit' in __doc__, False),
     ]
 
     # A ledger opened before the label existed is adopted; two candidates are refused.
