@@ -5976,6 +5976,7 @@ def selftest_orchestrator(expect):
                 args.title = fields.get('title')
                 args.timeout = fields.get('timeout', 5)
                 args.session = fields.get('session')
+                args.message = fields.get('message', paused_brief)
                 args.detach = fields.get('detach', False)
                 args.pull_request = fields.get('pull_request')
                 args.repository = fields.get('repository')
