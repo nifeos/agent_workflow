@@ -47,7 +47,8 @@ with exactly this trailer, as its last line: <trailer>. ...` (see `trailer_note`
 the row of `TRAILERS` for the model it runs (`--model`, else the role's route in `ROUTES`).
 A read-only role, one whose generated definition denies `edit` and `shell`, gets one note in its
 place that says it writes nothing, commits nothing and pushes nothing (see `read_only_note`), since
-its last message is its report. Then a blank line and
+its last message is its report. A Claude Code reviewer gets the trailer note alone, since it takes
+no lane and so has no owner string. Then a blank line and
 the brief, so the agent knows its ID, its owner string and its trailer. The trailer names the
 snapshot that runs, read from the model id (`DeepSeek V4.1 Flash 1017`), never the floating alias
 (`DeepSeek V4.1 Flash`, which on OpenRouter is a different build; nifeos/agent_workflow#96). A
@@ -251,13 +252,20 @@ Its admission owner is the senior's owner string, so the reviewer is a row in `s
 senior and `per_owner` bounds it. It is never queued: a refusal prints `opencode_junior: not
 admitted (<reason>); a reviewer started inside a lane session is never queued` and exits 1. A
 reviewer starts nothing itself, since it is not a senior. Models: `--model
-claude-code/claude-opus-5.5` runs the reviewer under Claude Code, in the foreground, and every
+claude-code/claude-opus-5.6` runs the reviewer under Claude Code, in the foreground, and every
 Claude model through OpenRouter is refused, as is a Claude Code model for any other role: the
 maintainer starts a Claude senior from a Claude Code session. A Claude Code start runs this
 checkout's `agents/<role>.md` through `--agents`, the prompt on standard input, `--permission-mode
 dontAsk` and `--allowedTools` set to that definition's tools, so it gains nothing the definition
 does not list and needs nothing installed in the home directory; it skips the OpenRouter credit
 read and the reserve, `--detach` is refused with it, and a session it started is never continued.
+It also gets `--settings '{"switchModelsOnFlag": false}'`, so a request the model flags ends the
+run as an error instead of quietly on a model nobody named: a declined run's message opens
+`Result: declined by claude-code/claude-opus-5.6; fallback claude-code/claude-opus-5.5`, the line
+`script/review_wait` reads to start the review once more on `claude-code/claude-opus-5.5`, and its
+header says `error declined`; every run's header also names the models its `modelUsage` lists, so a
+silent switch would show. An exit 0 whose output is no result object is a run without a review, not
+a refused start.
 This launcher still starts no session
 through `script/sandbox` and mints no role token for any role; a reviewer gets what every launched
 session gets.
@@ -568,10 +576,18 @@ FLASH_STRONG = 'openrouter/deepseek/deepseek-v4.1-flash-1214'
 # The Claude model a reviewer runs under Claude Code (maintainer, 2026-12-21 UTC): the launcher
 # starts it through the `claude` program, never through OpenRouter, whose guardrail blocks Claude on
 # purpose. No role is routed to it: a lane that needs one names it with `--model`.
-CLAUDE_OPUS = 'claude-code/claude-opus-5.5'
+CLAUDE_OPUS = 'claude-code/claude-opus-5.6'
+# The model a declined review runs once more on (maintainer, 2026-12-21 UTC): Opus 5.6 can decline
+# work Opus 5.5 answers, and Claude Code hides a decline by default, so `script/review_wait` starts
+# the second run by this id when the first result line says the model declined.
+CLAUDE_OPUS_FALLBACK = 'claude-code/claude-opus-5.5'
+CLAUDE_FALLBACKS = {CLAUDE_OPUS: CLAUDE_OPUS_FALLBACK}
 # The name Claude Code takes for each launcher model: the `--model` value a Claude Code run is
 # given.
-CLAUDE_CODE_MODELS = {CLAUDE_OPUS: 'claude-opus-5-5'}
+CLAUDE_CODE_MODELS = {CLAUDE_OPUS: 'claude-opus-5-6', CLAUDE_OPUS_FALLBACK: 'claude-opus-5-5'}
+# The settings a Claude Code run gets: a request the model flags ends the run as an error, never on
+# a model nobody named. Without this Claude Code switches to another model and reports success.
+CLAUDE_SETTINGS = {'switchModelsOnFlag': False}
 # The models this launcher runs, keyed by the opencode model it passes, and the parts of each
 # model's whole Co-Authored-By trailer (nifeos/agent_workflow#92, ruled 2026-12-14: the launcher
 # supplies the trailer, and no model fills in a template). The trailer names the snapshot that
@@ -591,11 +607,17 @@ BUILTIN_TRAILERS = {
         'name': 'DeepSeek V4.1 Flash',
         'address': 'noreply@deepseek.com',
     },
-    # The Claude model a reviewer runs on under Claude Code (nifeos/agent_workflow#376): a plan or
-    # final review starts with `--model claude-code/claude-opus-5.5`. The id names no snapshot, so
-    # the row says none, and the trailer is the plain `Claude Opus 5.5` that the hook's
-    # `trailer-address` rule expects.
+    # The Claude models a reviewer runs on under Claude Code (nifeos/agent_workflow#376): a plan or
+    # final review starts with `--model claude-code/claude-opus-5.6`, and one that Opus 5.6
+    # declines runs once more on `claude-code/claude-opus-5.5`. Neither id names a snapshot, so each
+    # row says none, and the trailer is the plain `Claude Opus 5.6` or `Claude Opus 5.5` that the
+    # hook's `trailer-address` rule expects.
     CLAUDE_OPUS: {
+        'name': 'Claude Opus 5.6',
+        'address': 'noreply@anthropic.com',
+        'snapshot': NO_SNAPSHOT,
+    },
+    CLAUDE_OPUS_FALLBACK: {
         'name': 'Claude Opus 5.5',
         'address': 'noreply@anthropic.com',
         'snapshot': NO_SNAPSHOT,
@@ -711,7 +733,7 @@ def refuse_model(model, role):
     row and no queue entry."""
     if model.startswith('openrouter/anthropic/'):
         raise Failure('Claude does not run through OpenRouter; start a reviewer with --model '
-                      'claude-code/claude-opus-5.5')
+                      + CLAUDE_OPUS)
     if model in CLAUDE_CODE_MODELS and role != REVIEW_ROLE:
         raise Failure('only a pull-request-reviewer runs on Claude through this launcher; the '
                       'maintainer starts a Claude senior from a Claude Code session')
@@ -1606,6 +1628,16 @@ def claude_usage(obj):
     return 'tokens ' + ' '.join(values)
 
 
+def claude_models(obj):
+    """The `model ...` header: `model` and the keys of a result object's `modelUsage`, in order,
+    joined by a space, so a run that switched models shows every model it used; `model unknown`
+    when none is named."""
+    usage = obj.get('modelUsage') if isinstance(obj, dict) else None
+    if not isinstance(usage, dict) or not usage:
+        return 'model unknown'
+    return ' '.join(['model', *usage])
+
+
 def claude_started(obj):
     """Whether the result object shows that Claude Code started the reviewer: not an error before
     its second turn with no cost, as Claude Code 2.1.354 writes a run it ended before its first
@@ -1618,6 +1650,13 @@ def claude_started(obj):
                 and (cost is None or cost == 0))
 
 
+def claude_declined(obj):
+    """Whether the result object says the model declined the request instead of answering it. With
+    `switchModelsOnFlag` off, Claude Code writes this rather than switching models and exiting 0."""
+    return (isinstance(obj, dict) and bool(obj.get('is_error'))
+            and obj.get('stop_reason') == 'refusal')
+
+
 def run_claude(binary, worktree, session, model, role, prompt, timeout):
     """Run one Claude Code reviewer, and return what `run_junior` returns: `(text, exit code,
     code)`.
@@ -1626,8 +1665,10 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout):
     the home directory, and the prompt goes to an unnamed temporary file on standard input, so it
     is in no argument list. A run Claude Code ended before its first turn is a refused start,
     since it wrote no review: `script/review_wait` then prints `review-refused` and the wait
-    stands. A signal is never a refused start, since a run killed after it posted a review must
-    reach `review_wait`'s read of the pull request."""
+    stands. An exit 0 whose output is no result object is a run without a review, not a refused
+    start. A run the model declined exits 1, and its message opens with the model and the fallback
+    `CLAUDE_FALLBACKS` gives it. A signal is never a refused start, since a run killed after it
+    posted a review must reach `review_wait`'s read of the pull request."""
     source = read_text(os.path.join(ROOT, 'agents', role + '.md'), 'definition')
     description_lines, body = split_source(source)
     tools = role_tools(source)
@@ -1635,7 +1676,8 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout):
                      'prompt': body, 'tools': tools}}
     command = [binary, '-p', '--agent', role, '--agents', json.dumps(agents),
                '--model', CLAUDE_CODE_MODELS[model], '--output-format', 'json',
-               '--session-id', str(uuid.uuid4()), '--permission-mode', 'dontAsk',
+               '--session-id', str(uuid.uuid4()), '--settings', json.dumps(CLAUDE_SETTINGS),
+               '--permission-mode', 'dontAsk',
                '--allowedTools', ', '.join(tools).replace(', ', ',')]
     with tempfile.TemporaryFile(mode='w+', encoding='utf-8') as stdin:
         stdin.write(prompt)
@@ -1643,6 +1685,7 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout):
         code, interrupted, log, err = run_child(command, worktree, claude_env(worktree), timeout,
                                                 stdin=stdin)
     obj = claude_result(log)
+    declined = claude_declined(obj)
     timed_out = code == 'timeout'
     if interrupted is not None:
         signum = interrupted
@@ -1650,10 +1693,10 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout):
         signum = -code
     else:
         signum = None
-    if obj is None and not timed_out and signum is None:
+    if obj is None and code != 0 and not timed_out and signum is None:
         raise Failure('Claude Code did not start the reviewer: '
                       + collapse(last_line(err) or f'exit {code}'))
-    if not claude_started(obj):
+    if not declined and not claude_started(obj):
         raise Failure('Claude Code did not start the reviewer: '
                       + collapse(obj.get('result') or last_line(err) or f'exit {code}'))
     if signum is not None:
@@ -1662,11 +1705,23 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout):
         exit_code = 1
     else:
         exit_code = code
-    header = [f'session {session}', f'exit {exit_code}', f'log {log}', claude_usage(obj)]
-    if obj is not None and obj.get('is_error'):
+    header = [f'session {session}', f'exit {exit_code}', f'log {log}', claude_models(obj),
+              claude_usage(obj)]
+    if declined:
+        header.append('error declined')
+    elif obj is not None and obj.get('is_error'):
         header.append(f"error {obj.get('subtype') or 'unknown'}")
+    elif obj is None and not timed_out and signum is None:
+        header.append('error no result object')
     result = obj.get('result') if obj is not None else None
-    text = '\n'.join(header) + '\n\n' + (result if isinstance(result, str) else '')
+    said = ''
+    if declined:
+        said = f'Result: declined by {model}'
+        fallback = CLAUDE_FALLBACKS.get(model)
+        if fallback:
+            said += f'; fallback {fallback}'
+    own = result if isinstance(result, str) else ''
+    text = '\n'.join(header) + '\n\n' + (said + '\n\n' + own if declined else own)
     return text, exit_code, exit_code
 
 
@@ -1823,11 +1878,15 @@ def read_only_note(role):
             f'Your last message is your report.')
 
 
-def launcher_notes(role, host, agent, line):
+def launcher_notes(role, host, agent, line, model=None):
     """The notes above a brief: the owner and trailer notes for a role that writes, and one saying
-    it is read-only for a role that does not, since that role commits nothing."""
+    it is read-only for a role that does not, since that role commits nothing. A Claude Code
+    reviewer gets the trailer note alone, since it takes no lane and so has no owner to be told
+    of."""
     if read_only(role):
         return [read_only_note(role)]
+    if model in CLAUDE_CODE_MODELS:
+        return [trailer_note(line)]
     return [owner_note(host, agent), trailer_note(line)]
 
 
@@ -2080,7 +2139,7 @@ def run_start(args, admitted=None):
     host = local_host()
     title = args.title or f'junior {os.path.basename(os.path.abspath(args.worktree))}'
     message = '\n'.join([ids.brief_line(agent, parent),
-                         *launcher_notes(role, host, agent, line)])
+                         *launcher_notes(role, host, agent, line, model)])
     run_args = ['--session', session, '--title', title, *model_args(args.model),
                 '--', message + '\n\n' + brief]
     prompt = message + '\n\n' + brief
@@ -5357,6 +5416,8 @@ def selftest_models(expect):
 
         expect('the Claude model has its exact trailer (#376)',
                trailer(CLAUDE_OPUS),
+               'Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>')
+        expect('trailer claude fallback', trailer(CLAUDE_OPUS_FALLBACK),
                'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>')
 
         missing = os.path.join(tmp, 'missing.toml')
@@ -5584,6 +5645,8 @@ def selftest_claude(expect):
 
             start = ['start', tmp, brief, '--agent', 'pull-request-reviewer',
                      '--model', CLAUDE_OPUS, '--parent', 'none']
+            fallback_start = ['start', tmp, brief, '--agent', 'pull-request-reviewer',
+                              '--model', CLAUDE_OPUS_FALLBACK, '--parent', 'none']
             with open(os.path.join(ROOT, 'agents', 'pull-request-reviewer.md')) as f:
                 definition = f.read()
             description, body = split_source(definition)
@@ -5592,8 +5655,9 @@ def selftest_claude(expect):
                 'description': ' '.join(line.strip() for line in description),
                 'prompt': body, 'tools': tools}})
             wanted = ['-p', '--agent', 'pull-request-reviewer', '--agents', agents,
-                      '--model', 'claude-opus-5-5', '--output-format', 'json',
-                      '--session-id', '<uuid>', '--permission-mode', 'dontAsk',
+                      '--model', 'claude-opus-5-6', '--output-format', 'json',
+                      '--session-id', '<uuid>', '--settings',
+                      '{"switchModelsOnFlag": false}', '--permission-mode', 'dontAsk',
                       '--allowedTools', ', '.join(tools).replace(', ', ',')]
             marked = [w if w is not None else '<uuid>' for w in wanted]
 
@@ -5609,12 +5673,30 @@ def selftest_claude(expect):
                 session_is_uuid = True
             except ValueError:
                 session_is_uuid = False
+            stdin_text = text('stdin')
             expect('claude reviewer is started',
                    (r.returncode, exact, session_is_uuid,
-                    text('stdin').endswith('\n\nreview o/r#1'),
+                    stdin_text.endswith('\n' + trailer_note(
+                        'Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>')
+                        + '\n\nreview o/r#1'),
+                    'your own owner string' in stdin_text,
                     any('review o/r#1' in word for word in got),
                     any('dangerously' in word or 'bypass' in word for word in got)),
-                   (0, marked, True, True, False, False))
+                   (0, marked, True, True, False, False, False))
+
+            # Opus 5.5 stays startable by name: a review `script/review_wait` starts once more on
+            # the fallback names it, gets its own trailer, and its header names the model that ran.
+            r = launcher(*fallback_start, FAKE_CLAUDE_OUT=result(modelUsage={'claude-opus-5-5': {}}))
+            got = text('args').splitlines()
+            stdin_text = text('stdin')
+            expect('claude fallback is started by name',
+                   (r.returncode,
+                    got[got.index('--model') + 1] if '--model' in got else None,
+                    stdin_text.endswith('\n' + trailer_note(
+                        'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>')
+                        + '\n\nreview o/r#1'),
+                    'model claude-opus-5-5' in r.stdout.splitlines()),
+                   (0, 'claude-opus-5-5', True, True))
 
             r = launcher(*start, FAKE_CLAUDE_OUT=result(), CLAUDECODE='1', OPENCODE='1',
                          OPENCODE_SESSION_ID='ses_' + 'b' * 26, ANTHROPIC_API_KEY='sk-x',
@@ -5644,6 +5726,24 @@ def selftest_claude(expect):
                    (r.returncode, 'exit=1' in first,
                     'Claude Code did not start' in r.stderr), (1, True, False))
 
+            # A declined run exits 1 and names the fallback a second run may use; a decline by the
+            # fallback names no further one.
+            declined = result(is_error=True, subtype='error_during_execution',
+                              stop_reason='refusal', num_turns=1, total_cost_usd=0,
+                              result='I cannot help with that.')
+            r = launcher(*start, '--line', FAKE_CLAUDE_OUT=declined)
+            first = r.stdout.splitlines()[0] if r.stdout.splitlines() else ''
+            fallback_run = launcher(*fallback_start, '--line', FAKE_CLAUDE_OUT=declined)
+            second = (fallback_run.stdout.splitlines()[0]
+                      if fallback_run.stdout.splitlines() else '')
+            expect('claude declined',
+                   (r.returncode,
+                    first.endswith(' · declined by claude-code/claude-opus-5.6; fallback '
+                                   'claude-code/claude-opus-5.5'),
+                    fallback_run.returncode,
+                    second.endswith(' · declined by claude-code/claude-opus-5.5')),
+                   (1, True, 1, True))
+
             never = {'type': 'result', 'subtype': 'error', 'is_error': True,
                      'num_turns': 1, 'result': 'Not started.'}
             r = launcher(*start, FAKE_CLAUDE_OUT=json.dumps(never))
@@ -5656,6 +5756,12 @@ def selftest_claude(expect):
                    (r.returncode, r.stdout.strip() == '',
                     'Claude Code did not start the reviewer: exit 1' in r.stderr),
                    (1, True, True))
+            # An exit 0 with no result object is a run without a review, not a refused start.
+            r = launcher(*start)
+            expect('claude exit 0 without a result object',
+                   (r.returncode, 'error no result object' in r.stdout.splitlines(),
+                    'Claude Code did not start' in r.stderr),
+                   (1, True, False))
             after_refused = status()
 
             slow = dict(env)
@@ -5749,12 +5855,12 @@ def selftest_claude(expect):
                  launcher('start', tmp, brief, '--model',
                           'openrouter/anthropic/claude-opus-5.5', '--parent', 'none'),
                  'Claude does not run through OpenRouter; start a reviewer with --model '
-                 'claude-code/claude-opus-5.5'),
+                 'claude-code/claude-opus-5.6'),
                 ('sonnet through OpenRouter',
                  launcher('start', tmp, brief, '--model',
                           'openrouter/anthropic/claude-sonnet-5.5', '--parent', 'none'),
                  'Claude does not run through OpenRouter; start a reviewer with --model '
-                 'claude-code/claude-opus-5.5'),
+                 'claude-code/claude-opus-5.6'),
                 ('a Claude senior',
                  launcher('start', tmp, brief, '--agent', 'senior-engineer', '--model',
                           CLAUDE_OPUS, '--parent', 'none'),
@@ -5773,7 +5879,7 @@ def selftest_claude(expect):
                  launcher('continue', tmp, openrouter_session, message, '--model',
                           'openrouter/anthropic/claude-opus-5.5'),
                  'Claude does not run through OpenRouter; start a reviewer with --model '
-                 'claude-code/claude-opus-5.5'),
+                 'claude-code/claude-opus-5.6'),
                 ('continue a Claude Code session',
                  launcher('continue', tmp, claude_session, message),
                  'a Claude Code reviewer is not continued; start a new one'),
