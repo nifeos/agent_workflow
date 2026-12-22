@@ -155,6 +155,11 @@
     "owner": "shepherd",
     "description": "List open pull requests whose lane looks stalled, with its route."
   },
+  "stable": {
+    "script": "script/stable",
+    "owner": "senior-engineer",
+    "description": "Promote a tested commit of main for the fleet, roll it back, and show the record."
+  },
   "starting_context": {
     "script": "script/starting_context",
     "owner": "repo-owner",

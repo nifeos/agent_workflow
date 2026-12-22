@@ -240,9 +240,15 @@ issue-list read per repository with a ledger; two more reads (open issues and op
 per repository with a ready issue; one member-list read per trust organization; and up to two
 reads per ready issue that passes test 3 (more only for an outside issue carrying the accepting
 label). The reads run on up to `LAUNCHABLE_WORKERS` threads, and the time grows with the ready
-issues. A count it cannot read prints `launchable unread` in its place, puts the reason on stderr
-and exits 1. The orchestrator ends every report with the line (`skills/queue/SKILL.md`, "The
-report line").
+issues. That read costs about 113 GraphQL points and 45 REST requests and no start is decided on
+it, so it is read at most once every `LAUNCHABLE_SECONDS` for the whole host: `kept_launchable`
+keeps the count in `launchable.json` beside the orchestrator's state file, with the times it was
+read and tried, and returns it until then, whether the last try succeeded or was refused. The line
+prints a kept count with its age, `launchable 12 (3 min old)`; a count this run read prints
+`launchable 12`; a record with no count prints `launchable unread`. A refused first read prints
+`launchable unread`, its reason on stderr and exits 1; a refused refresh of an older count prints
+that count with its age and the reason, and exits 0. The orchestrator ends every report with the
+line (`skills/queue/SKILL.md`, "The report line").
 
 `start --agent repo-owner --repository <owner>/<repo>` starts a repository's owner seat. Its
 admission owner is `repo-owner:<owner>/<repo>` instead of the launcher's owner string, and its
@@ -446,7 +452,9 @@ fields, the orchestrator (the example policy and the defaults
 line, an unknown key and value, a full slot table and an owner overrun and the queued `start` line,
 the disk floor with a prune and one that does not free enough, the reserve and the credit shapes
 with no network, an admit that may not queue, a reclaimed stale row, `status`, `status --line` (the
-line, an unread count, and each launchable test refusing an issue), and `drain` empty, blocked and
+line, a kept count and its age, a read after 5 minutes, a refused refresh, a refused first read,
+a lock held with and without a count, a malformed record and a `tried` in the future, a failed
+write, and each launchable test refusing an issue), and `drain` empty, blocked and
 starting), the model configuration (the shipped
 defaults, an override, a route with no trailer row, a stated snapshot, `none`, no snapshot, the
 retained `none` of an overridden free row, a non-string snapshot, a missing or malformed explicit
@@ -544,11 +552,14 @@ run code of its own before the script), nor against one that edits or copies the
 stand-in or the ledger.
 `status --line` bounds each `gh` call of its own at `GH_TIMEOUT` seconds, but the repo-owner
 scripts it calls in-process (`triage.py`, `deps.py`, `trust.py`) run `gh` without a timeout, so a
-stalled read there holds the line until `gh` gives up. The slots count is the runs the launcher
-admitted; a lane a seated owner launches with opencode's `subagent` action is not among them
-(nifeos/agent_workflow#306). The `tool_output` and `compaction` settings in `opencode/opencode.json`
-are global to every role run with this configuration directory, and when opencode's own model table
-gives a window not larger than the buffer, opencode falls back to its default threshold.
+stalled read there holds the line until `gh` gives up. When no count is kept, every session on the
+host waits for the one reader, so a stalled read holds `status --line` for all of them until `gh`
+gives up; nifeos/agent_workflow#417 is to bound those calls. The slots count is the runs the
+launcher admitted; a lane a seated owner launches with opencode's `subagent` action is not among
+them (nifeos/agent_workflow#306). The `tool_output` and `compaction` settings in
+`opencode/opencode.json` are global to every role run with this configuration directory, and when
+opencode's own model table gives a window not larger than the buffer, opencode falls back to its
+default threshold.
 A Claude Code run writes an empty `.commands` file or none, since it is not opencode and its result
 object holds no command log; its session id (`--session-id`) is not one Claude Code can resume
 through `continue`, so a Claude Code reviewer is never continued; Claude Code's own hook mints a
@@ -603,6 +614,11 @@ REPO_CONFIG_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'config.toml')
 REPO_CONFIG_LOADER = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'config.py')
 LEDGER_OWNERS = ('nifeos', 'partsfoundry')
 LAUNCHABLE_WORKERS = 8
+# The launchable count is information for a person: no start is decided on it, and reading it costs
+# about 113 GraphQL points and 45 REST requests (nifeos/agent_workflow#448). One reader keeps it for
+# the whole host this long, and a refused read is kept for as long too, so an allowance that is
+# spent is not probed by every session.
+LAUNCHABLE_SECONDS = 300
 GH_TIMEOUT = 60
 TEST_FOUR_QUERY = (
     'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name)'
@@ -2454,12 +2470,152 @@ def launchable_count(root=ROOT):
                                  workers=LAUNCHABLE_WORKERS))
 
 
-def status_line(used, limit, launchable, queued):
+def utc_clock():
+    """The current time as an aware UTC `datetime`, in the shape `utc_now` writes."""
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def utc_stamp(moment):
+    """`moment` as `utc_now` writes a time."""
+    return moment.strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def parse_utc(text):
+    """The aware UTC `datetime` `utc_now` writes; a non-string or other text raises."""
+    return datetime.datetime.strptime(text, '%Y-%m-%dT%H:%M:%SZ').replace(
+        tzinfo=datetime.timezone.utc)
+
+
+def launchable_path(orchestrator):
+    """`launchable.json`, beside the orchestrator's state file."""
+    return os.path.join(os.path.dirname(orchestrator.default_state_path()), 'launchable.json')
+
+
+def read_launchable(path):
+    """The kept count at `path`, or None when it is absent, unreadable or malformed.
+
+    The record is a dict of `count`, an integer at least 0 or null when no read has succeeded;
+    `read`, when `count` was read as `utc_now` writes a time or null with `count`; `tried`, when
+    the last read was tried; and `problem`, null when that try succeeded and else its reason. A
+    wrong type, a missing or extra key and a time that does not parse all give None; it never
+    raises.
+    """
+    try:
+        with open(path, encoding='utf-8') as f:
+            record = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict) or set(record) != {'count', 'read', 'tried', 'problem'}:
+        return None
+    count, read, tried, problem = (record['count'], record['read'], record['tried'],
+                                   record['problem'])
+    if count is not None and (not isinstance(count, int) or isinstance(count, bool)
+                              or count < 0):
+        return None
+    if problem is not None and not isinstance(problem, str):
+        return None
+    try:
+        parse_utc(tried)
+    except (TypeError, ValueError):
+        return None
+    if count is None:
+        if read is not None or problem is None:
+            return None
+    else:
+        try:
+            parse_utc(read)
+        except (TypeError, ValueError):
+            return None
+    return {'count': count, 'read': read, 'tried': tried, 'problem': problem}
+
+
+def write_launchable(path, record):
+    """Write `record` atomically with mode 0600: a temporary file beside it, then `os.replace`."""
+    directory = os.path.dirname(path)
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(dir=directory, prefix='.launchable-', suffix='.tmp')
+    try:
+        os.chmod(fd, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            f.write(json.dumps(record, sort_keys=True) + '\n')
+        os.replace(temporary, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
+
+
+def launchable_current(record, now):
+    """True when `record`'s last try is less than `LAUNCHABLE_SECONDS` old and not in the future."""
+    if record is None:
+        return False
+    age = (now() - parse_utc(record['tried'])).total_seconds()
+    return 0 <= age < LAUNCHABLE_SECONDS
+
+
+def launchable_age(record, now):
+    """Whole minutes since `record` read its count, rounded down and never below 0; else None."""
+    if record is None or record['count'] is None:
+        return None
+    return max(0, int((now() - parse_utc(record['read'])).total_seconds() // 60))
+
+
+def kept_launchable(orchestrator, count, now=None):
+    """The kept launchable count, or a fresh one: `(record, fresh)`.
+
+    `record` holds `count`, `read`, `tried` and `problem` as `read_launchable` returns them, and
+    `fresh` is true when this call read the count. `now` returns an aware UTC `datetime`, for the
+    tests. A record whose last try is current, a success or a refusal, is returned without a read.
+    Otherwise one process takes `launchable.json.lock`, reads the file again, and calls `count()`
+    when it still needs to; a process that finds the lock held returns a kept count at once, or
+    waits when there is none.
+    """
+    now = now or utc_clock
+    path = launchable_path(orchestrator)
+    record = read_launchable(path)
+    if launchable_current(record, now):
+        return record, False
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    fd = os.open(path + '.lock', os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if record is not None and record['count'] is not None:
+                return record, False
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        record = read_launchable(path)
+        if launchable_current(record, now):
+            return record, False
+        old_count = record['count'] if record is not None else None
+        old_read = record['read'] if record is not None else None
+        try:
+            value = count()
+        except Exception as err:
+            record = {'count': old_count, 'read': old_read, 'tried': utc_stamp(now()),
+                      'problem': f'{type(err).__name__}: {err}'}
+            fresh = False
+        else:
+            stamp = utc_stamp(now())
+            record = {'count': value, 'read': stamp, 'tried': stamp, 'problem': None}
+            fresh = True
+        try:
+            write_launchable(path, record)
+        except OSError as err:
+            print(f'opencode_junior: launchable count not kept: {err}', file=sys.stderr)
+        return record, fresh
+    finally:
+        os.close(fd)
+
+
+def status_line(used, limit, launchable, queued, age=None):
     count = 'unread' if launchable is None else launchable
+    if age is not None and launchable is not None:
+        count = f'{count} ({age} min old)'
     return f'slots {used}/{limit} \u00b7 launchable {count} \u00b7 queued {queued}'
 
 
-def run_status(args, count=None):
+def run_status(args, count=None, now=None):
     orchestrator = load_orchestrator()
     ids = load_agent_id()
     try:
@@ -2468,15 +2624,20 @@ def run_status(args, count=None):
     except orchestrator.Error as err:
         raise Failure(str(err))
     if args is not None and args.line:
+        clock = now or utc_clock
         count = count or launchable_count
-        try:
-            launchable, problem = count(), None
-        except Exception as err:
-            launchable, problem = None, f'{type(err).__name__}: {err}'
-        print(status_line(len(state['rows']), policy['slots'], launchable, len(state['queue'])))
+        record, fresh = kept_launchable(orchestrator, count, now=clock)
+        launchable = record['count']
+        age = None if fresh else launchable_age(record, clock)
+        print(status_line(len(state['rows']), policy['slots'], launchable, len(state['queue']),
+                          age))
+        problem = record['problem']
         if problem is not None:
-            print(f'opencode_junior: launchable unread: {problem}', file=sys.stderr)
-            return 1
+            if launchable is None:
+                print(f'opencode_junior: launchable unread: {problem}', file=sys.stderr)
+                return 1
+            print(f'opencode_junior: launchable count not refreshed: {problem}',
+                  file=sys.stderr)
         return 0
     try:
         remaining, measured = orchestrator.credit_state()
@@ -5287,13 +5448,14 @@ def selftest_orchestrator(expect):
                     [r['session'] for r in state['rows']]),
                    ({'admitted': True}, True, ['ses_live']))
 
-            path = use('status', slots=7, per_owner=2, floor=3)
-            orchestrator.save_state(path, {
+            status_state = {
                 'rows': [row(os.getpid(), 'ses_s', 'alice', 'lane-a', '/work/s')],
                 'queue': [{'requested': '2026-01-01T00:00:00Z', 'owner': 'bob',
                            'lane': 'lane-b',
                            'args': request('ses_q', worktree='/w/b')}],
-                'last_prune': None})
+                'last_prune': None}
+            path = use('status', slots=7, per_owner=2, floor=3)
+            orchestrator.save_state(path, status_state)
             out = io.StringIO()
             try:
                 orchestrator.credit_state = lambda *a, **k: (None, 0.0)
@@ -5326,22 +5488,37 @@ def selftest_orchestrator(expect):
             expect('orchestrator status budget',
                    'budget 3.50 USD reserve=1.00 USD' in out.getvalue().split('\n'), True)
 
-            path = use('status', slots=7, per_owner=2, floor=3)
             sep = '\u00b7'
             ns = parse(['status', '--line'])[1]
 
             def credit_forbidden(*a, **k):
                 raise AssertionError('credit read')
 
-            def line_run(count):
+            def line_run(count, now=None, folder='status-line'):
+                where = use(folder, slots=7, per_owner=2, floor=3)
+                orchestrator.save_state(where, status_state)
                 out, err = io.StringIO(), io.StringIO()
                 try:
                     orchestrator.credit_state = credit_forbidden
                     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                        code = run_status(ns, count=count)
+                        code = run_status(ns, count=count, now=now)
                 finally:
                     orchestrator.credit_state = real_credit
                 return code, out.getvalue(), err.getvalue()
+
+            class Clock:
+                """An aware UTC clock the test moves by hand."""
+
+                def __init__(self):
+                    self.base = datetime.datetime(2026, 12, 22, 12, 0, 0,
+                                                  tzinfo=datetime.timezone.utc)
+                    self.seconds = 0
+
+                def __call__(self):
+                    return self.base + datetime.timedelta(seconds=self.seconds)
+
+            def stamp(moment):
+                return moment.strftime('%Y-%m-%dT%H:%M:%SZ')
 
             code, out_text, err_text = line_run(lambda: 3)
             expect('orchestrator status line', (code, out_text),
@@ -5350,9 +5527,182 @@ def selftest_orchestrator(expect):
             def no_network():
                 raise RuntimeError('no network')
 
-            expect('orchestrator status line unread', line_run(no_network),
+            expect('orchestrator status line unread',
+                   line_run(no_network, folder='status-unread'),
                    (1, f'slots 1/7 {sep} launchable unread {sep} queued 1\n',
                     'opencode_junior: launchable unread: RuntimeError: no network\n'))
+
+            clock = Clock()
+            kept_calls = []
+
+            def kept_count():
+                kept_calls.append(clock())
+                return 3
+
+            first, tenth = None, None
+            for step in range(10):
+                clock.seconds = min(step * 27, 240)
+                ran = line_run(kept_count, now=clock, folder='launchable-kept')
+                if step == 0:
+                    first = ran
+                tenth = ran
+            expect('orchestrator status line keeps the count for 5 minutes',
+                   (len(kept_calls), first[0], first[1], first[2], tenth[0],
+                    'launchable 3 (4 min old)' in tenth[1], tenth[2]),
+                   (1, 0, f'slots 1/7 {sep} launchable 3 {sep} queued 1\n', '', 0, True, ''))
+
+            clock = Clock()
+            again_calls = []
+
+            def count_again():
+                again_calls.append(clock.seconds)
+                return 4
+
+            line_run(count_again, now=clock, folder='launchable-again')
+            clock.seconds = 300
+            line_run(count_again, now=clock, folder='launchable-again')
+            expect('orchestrator status line reads again after 300 seconds',
+                   len(again_calls), 2)
+
+            clock = Clock()
+            refused_calls = []
+
+            def count_five():
+                refused_calls.append('read')
+                return 5
+
+            def refused():
+                refused_calls.append('read')
+                raise RuntimeError('no network')
+
+            fresh_five = line_run(count_five, now=clock, folder='launchable-refused')
+            clock.seconds = 300
+            refreshed = line_run(refused, now=clock, folder='launchable-refused')
+            clock.seconds = 330
+            still_kept = line_run(refused, now=clock, folder='launchable-refused')
+            refresh_message = ('opencode_junior: launchable count not refreshed: '
+                               'RuntimeError: no network\n')
+            expect('orchestrator status line keeps an older count through a refused refresh',
+                   (fresh_five[0], fresh_five[1],
+                    refreshed[0], 'launchable 5 (5 min old)' in refreshed[1],
+                    refreshed[2],
+                    still_kept[0], 'launchable 5 (5 min old)' in still_kept[1],
+                    still_kept[2], len(refused_calls)),
+                   (0, f'slots 1/7 {sep} launchable 5 {sep} queued 1\n',
+                    0, True, refresh_message,
+                    0, True, refresh_message, 2))
+
+            clock = Clock()
+            unread_calls = []
+
+            def refused_first():
+                unread_calls.append('read')
+                raise RuntimeError('no network')
+
+            unread_first = line_run(refused_first, now=clock, folder='launchable-unread')
+            clock.seconds = 60
+            unread_again = line_run(refused_first, now=clock, folder='launchable-unread')
+            unread_line = f'slots 1/7 {sep} launchable unread {sep} queued 1\n'
+            unread_message = 'opencode_junior: launchable unread: RuntimeError: no network\n'
+            expect('orchestrator status line keeps a refused first read',
+                   (unread_first[0], unread_first[1], unread_first[2],
+                    unread_again[0], unread_again[1], unread_again[2], len(unread_calls)),
+                   (1, unread_line, unread_message, 1, unread_line, unread_message, 1))
+
+            clock = Clock()
+            locked_folder = use('launchable-locked', slots=7, per_owner=2, floor=3)
+            orchestrator.save_state(locked_folder, status_state)
+            kept_file = os.path.join(os.path.dirname(locked_folder), 'launchable.json')
+            old = stamp(clock() - datetime.timedelta(minutes=10))
+            write_launchable(kept_file, {'count': 6, 'read': old, 'tried': old, 'problem': None})
+            locked_calls = []
+
+            def count_locked():
+                locked_calls.append('read')
+                return 99
+
+            handle = os.open(kept_file + '.lock', os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX)
+                held = line_run(count_locked, now=clock, folder='launchable-locked')
+            finally:
+                os.close(handle)
+            expect('orchestrator status line uses an older count while the lock is held',
+                   (held[0], 'launchable 6 (10 min old)' in held[1], held[2],
+                    len(locked_calls)),
+                   (0, True, '', 0))
+
+            clock = Clock()
+            waits_folder = use('launchable-waits', slots=7, per_owner=2, floor=3)
+            orchestrator.save_state(waits_folder, status_state)
+            waits_file = os.path.join(os.path.dirname(waits_folder), 'launchable.json')
+            handle = os.open(waits_file + '.lock', os.O_RDWR | os.O_CREAT, 0o600)
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            waits_calls = []
+
+            def count_waits():
+                waits_calls.append('read')
+                return 99
+
+            def holder():
+                time.sleep(0.5)
+                moment = clock()
+                write_launchable(waits_file, {
+                    'count': 7, 'read': stamp(moment - datetime.timedelta(minutes=2)),
+                    'tried': stamp(moment), 'problem': None})
+                os.close(handle)
+
+            writer = threading.Thread(target=holder)
+            writer.start()
+            try:
+                waited = line_run(count_waits, now=clock, folder='launchable-waits')
+            finally:
+                writer.join()
+            expect('orchestrator status line waits for the lock and prints what it wrote',
+                   (waited[0], 'launchable 7 (2 min old)' in waited[1], waited[2],
+                    len(waits_calls)),
+                   (0, True, '', 0))
+
+            clock = Clock()
+            malformed_folder = use('launchable-malformed', slots=7, per_owner=2, floor=3)
+            orchestrator.save_state(malformed_folder, status_state)
+            malformed_file = os.path.join(os.path.dirname(malformed_folder), 'launchable.json')
+            os.makedirs(os.path.dirname(malformed_file), mode=0o700, exist_ok=True)
+            with open(malformed_file, 'w', encoding='utf-8') as f:
+                f.write('{not json')
+            malformed_calls = []
+
+            def count_malformed():
+                malformed_calls.append('read')
+                return 8
+
+            broken = line_run(count_malformed, now=clock, folder='launchable-malformed')
+            ahead = stamp(clock() + datetime.timedelta(minutes=1))
+            write_launchable(malformed_file,
+                             {'count': 9, 'read': ahead, 'tried': ahead, 'problem': None})
+            future = line_run(count_malformed, now=clock, folder='launchable-malformed')
+            expect('orchestrator status line reads a malformed record and a future try again',
+                   (broken[0], f'launchable 8 {sep}' in broken[1], future[0],
+                    f'launchable 8 {sep}' in future[1], len(malformed_calls)),
+                   (0, True, 0, True, 2))
+
+            clock = Clock()
+            failed_folder = use('launchable-write-fails', slots=7, per_owner=2, floor=3)
+            orchestrator.save_state(failed_folder, status_state)
+            real_write_launchable = globals()['write_launchable']
+
+            def failing_write(path, record):
+                raise OSError('disk full')
+
+            globals()['write_launchable'] = failing_write
+            try:
+                failed = line_run(lambda: 10, now=clock, folder='launchable-write-fails')
+            finally:
+                globals()['write_launchable'] = real_write_launchable
+            expect('orchestrator status line keeps the count when the write fails',
+                   (failed[0], f'launchable 10 {sep}' in failed[1], failed[2]),
+                   (0, True,
+                    'opencode_junior: launchable count not kept: disk full\n'))
 
             def launch_calls(workers, failing=None):
                 edges_calls, clear_calls, trusted_calls = [], [], []
