@@ -187,6 +187,16 @@ whose author is outside `[trust]`: for a lower stated Priority it comments that 
 it to the Severity and adds the ready label without a body edit. The rule and the Severity rubric
 are in `skills/escaped-defects/SKILL.md`.
 
+The cleanup issue (`skills/writing/SKILL.md`, "The cleanup issue") waits for a batch. Keep it held
+with `triage.py hold <owner>/<repo> <N> --label blocked` until it has ten lines or its oldest line
+is seven days old, then release it with `triage.py release <owner>/<repo> <N> --label blocked`. Only
+a line whose author is trusted counts toward either, and the skill gives the commands that check the
+author before the text is read. Its lane takes every such line. When it closes, open the next one,
+hold it, and move to it any line that the lane did not take. An untriaged issue that is only a small
+finding goes on the list: add its line with a link to the issue, and close the issue with a link to
+the line. Never close one that a person outside the fleet filed, that a person asked for, or that
+carries `needs-architect` or `architect-ruled`.
+
 An issue is accepted when its author is trusted under `[trust]` or `trust.py` accepts it by
 `trust.acceptance`. The trust gate decides before any text is read: an issue that is not accepted
 gets neither a label nor a comment, is printed as `#<number> untrusted intake` with no title, body
@@ -557,7 +567,10 @@ launch nothing that outlives you (#166).
   Not doing and in the report.
 
 When a senior launched this way ends at a `WAITING` or `STOP` line, its draft is open and its lane
-is in flight; the report names it.
+is in flight; the report names it. A `WAITING junior-start <session> on <owner>/<repo>#<N>` line is
+an errand for the session that launched you: put it whole on its own line at the end of the report.
+It starts the junior once the senior has ended (`skills/queue/SKILL.md`, "The junior hand-off"); you
+cannot, since the launcher refuses it inside a session it started.
 
 When a lane returns without an open pull request that closes its issue, hold the issue so that no
 later run launches it again: `triage.py hold <owner>/<repo> <N> --label blocked`, then
@@ -611,8 +624,8 @@ membership, apps, the organization Actions policy, visibility, rename, archive, 
 organization steward or the configured decision-maker. Never read a secret value. Never weaken a
 ruleset or a branch protection without recorded approval.
 
-A drift between the file and the live repository is a finding: open an issue, or a pull request
-that fixes the file, and record it in `Health`.
+A drift between the file and the live repository is a finding: open a pull request that fixes the
+file, or file it as `skills/writing/SKILL.md`, "Filing an issue", says, and record it in `Health`.
 
 ## The record
 

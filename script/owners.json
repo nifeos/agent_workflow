@@ -100,6 +100,11 @@
     "owner": "senior-engineer",
     "description": "Launch an opencode agent, continue it, wait on it and report what it did."
   },
+  "orchestrator": {
+    "script": "script/orchestrator",
+    "owner": "senior-engineer",
+    "description": "Pause and start the fleet on this host, and print its state."
+  },
   "owner_state": {
     "script": "script/owner_state",
     "owner": "shepherd",

@@ -32,7 +32,8 @@ that an agent sets `model`, and that no Markdown file holds a contraction or an 
 on every pull request, and a pull request merges only when it passes. `script/lint` also runs
 `script/hooks/refuse-rule-breaks --selftest`, `script/lane_measures --selftest`,
 `script/starting_context --selftest`, `script/opencode_junior --selftest`,
-`script/opencode_junior check`, `script/agent_id --selftest`, `script/senior_model --selftest`,
+`script/opencode_junior check`, `script/orchestrator --selftest`, `script/agent_id --selftest`,
+`script/senior_model --selftest`,
 `script/stale_lanes --selftest`, `script/review_wait --selftest`, `script/trial_log --selftest`, `script/owner_state --selftest`,
 `script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
@@ -434,7 +435,10 @@ The BUGS paragraph in `script/sandbox` lists what the boundary does not do.
 A senior lane is split in time, so that no senior agent supervises a long implementation loop (#42).
 The specifying senior writes the specification and has it plan-reviewed. It then mints the junior's
 identity (`script/opencode_junior mint`), takes the lane for the junior's owner string, starts a
-DeepSeek V4.1 Flash 1017 junior detached (`start --detach`) and ends. The junior carries out the
+DeepSeek V4.1 Flash 1017 junior detached (`start --detach`) and ends. A senior that the launcher
+itself started cannot start one, so it records the start with `script/opencode_junior hand-off`, and
+the session outside runs `script/opencode_junior junior-start <session>` (`skills/queue/SKILL.md`,
+"The junior hand-off"). The junior carries out the
 whole specification, gates and pushes included, and ends with an `Outcome:` line. The agent that launched
 the senior runs `script/opencode_junior wait`. When the junior ends, that agent releases the
 junior's owner and launches a fresh senior with the waiter's output: the returning senior on
@@ -513,6 +517,19 @@ as a launched one, and the launcher then refuses every start the orchestrator ma
 server, so it does not depend on the environment a background service started with. The definition
 is written by hand, outside `ROLES` and `ROUTES`, so `script/opencode_junior check` does not read
 it. It names DeepSeek V4.1 Flash 1214, the model of the other roles that decide.
+
+### Pausing the fleet
+
+To power cycle its host, a person runs `script/orchestrator pause` first. A pause refuses every
+new start on this host, `start`, `continue`, `junior-start` and `drain` alike, with exit 2 and the
+line `the fleet is paused since <time>; a person runs script/orchestrator start`. Runs already
+going finish by themselves, and `script/orchestrator status` shows when none is left. `start`
+allows starts again. The state survives a reboot, and a refused start is not queued, so a pause
+builds no backlog that begins at once. A pause does not end the maintainer's own interactive
+sessions. Only a person runs `pause` and `start`: both are refused inside a session the launcher
+started, and `status` is allowed there, since it changes nothing. A damaged gate, which refuses
+every start and all three commands, is repaired by removing the `gate` key from the orchestrator's
+state file while no launcher runs; no key means started.
 
 ## Lane measures
 
@@ -597,10 +614,11 @@ The route comes from the state of the owner, and of each owner string its `WAITI
 as `script/owner_state show` gives it on this machine ("Owner state"): `leave` while one of them
 is running, `resume` for an owner idle in the caller's own session, `new-lane` for an owner that
 has ended with nothing it waits on still running, `review` for an owner `none` whose newest wait
-is an unanswered `plan-review` or `final-review` wait, and `maintainer` for everything else,
-including an owner running for longer than `--running-minutes` (default 180), since an end event
-can be lost. An answered review wait prints `answered` before `waiting` and routes `new-lane`.
-The rules are at the top of the script.
+is an unanswered `plan-review` or `final-review` wait, `junior-start` for an owner that is the
+junior of a hand-off waiting on this machine, and `maintainer` for everything else, including an
+owner running for longer than `--running-minutes` (default 180), since an end event can be lost. An
+answered review wait prints `answered` before `waiting` and routes `new-lane`. The rules are at the
+top of the script.
 
 It runs one GraphQL search, about 2 points per 50 pull requests, reads the owner state from this
 machine's files, and changes nothing.
