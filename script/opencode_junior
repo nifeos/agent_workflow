@@ -4763,14 +4763,16 @@ def selftest_hand_off(expect):
                     (mine, {key: value for key, value in good.items() if key != 'role'}),
                     (mine, dict(good, kind='continue')),
                     (junior, dict(good, session=junior, owner=owner, kind='continue',
-                                  pull_request='o/other#8'))):
+                                  pull_request='o/other#8')),
+                    (junior, dict(good, session=junior, owner=owner, kind='continue',
+                                  worktree=os.path.dirname(tree)))):
                 write_hand_off(name, wrong, 'x')
                 r = run('junior-start', name, **said)
                 refused.append((r.returncode, r.stderr.split('\n')[0]))
                 run('withdraw', name)
             expect('hand-off 19 a record that hand-off would not write starts nothing', refused,
                    [(1, f'opencode_junior: the hand-off of {name} is not one that hand-off writes')
-                    for name in (forged, forged, mine, mine, mine, junior)])
+                    for name in (forged, forged, mine, mine, mine, junior, junior)])
             write_hand_off(mine, good, 'x')
             watched.append(mine)
             r = run('junior-start', mine, **said)
