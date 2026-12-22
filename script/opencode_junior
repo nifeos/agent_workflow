@@ -643,13 +643,15 @@ exist: that would need a read on the road that must work when GitHub cannot be r
 check a role outside `LANE_ROLES` that claims a new issue, nor a lane that Claude Code or an
 opencode `subagent` call starts without the launcher (nifeos/agent_workflow#306). The count does not
 see a lane that has started and has not opened its draft, so starts close together can pass the
-limit by at most the number of slots. Any process of the same user can edit the policy. A capped
-entry that `drain` drops affects `script/orchestrator pass` twice. The pass predicts the entry it is
-about to start and deletes the log of a `drain` that returned, so the `dropped` line is lost there,
-and its record gives the dropped entry's lane with the session of the entry that started. And it
-gives the drain of a foreground entry 30 seconds: when the check (2.8 seconds when measured), or the
-detached start behind a dropped entry, takes longer, the pass reports `queue-foreground` and ends
-its queue part for that round, while the drain itself goes on.
+limit by at most the number of slots. Any process of the same user can edit the policy. A count that
+cannot be read drops a queued new lane as the limit does, so one `drain` during a GitHub outage can
+drop every queued new lane; their issues stay open. A capped entry that `drain` drops affects
+`script/orchestrator pass` twice. The pass predicts the entry it is about to start and deletes the
+log of a `drain` that returned, so the `dropped` line is lost there, and its record gives the
+dropped entry's lane with the session of the entry that started. And it gives the drain of a
+foreground entry 30 seconds: when the check (2.8 seconds when measured), or the detached start
+behind a dropped entry, takes longer, the pass reports `queue-foreground` and ends its queue part
+for that round, while the drain itself goes on.
 """
 
 import concurrent.futures
