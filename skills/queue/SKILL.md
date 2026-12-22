@@ -307,7 +307,8 @@ A senior that ends with `WAITING junior <session> on <owner>/<repo>#<N>` has lef
 in a bracketed lane. Whoever it reported to runs `script/opencode_junior wait <session>` from a
 checkout of nifeos/agent_workflow on the junior's host: in the background where its harness wakes
 it when a background command ends, and in the foreground of a turn where the harness wakes nobody,
-as under opencode. It reads only a local file, so it can run for hours without a network. It exits
+as under opencode (the orchestrator's session waits as "Waiting" says). It reads only a local file,
+so it can run for hours without a network. It exits
 0 when the junior ends, and its first line is `junior <session> <done|stopped|failed>` and then the
 pull request, as `<owner>/<repo>#<N>`. It exits 2, printing `running`, at its timeout; start it
 again. Its output is the next senior's brief: never trim it, and never add the junior's log to it.
@@ -521,11 +522,12 @@ becomes `parked: sweep (owner ask)`. Never route a stalled draft to a lane.
 The session that runs the orchestrator starts the sweeps, from its own session, for as long as it
 runs; no timer, service or scheduled job starts them. Each sweep is one shepherd session, started
 from a checkout of nifeos/agent_workflow with `script/opencode_junior start <checkout> <brief>
---agent shepherd --parent <uuid|none>`, whose brief says `sweep the board`. A `watch` run is the
-other kind of shepherd session ("The watch run"): it starts detached with
-`--pull-request <owner>/<repo>#<N>` and its brief says `watch <owner>/<repo>#<N>`, and it is not a
-sweep. Anything else the orchestrator has for a sweep (an arm, a route) goes into that brief, so
-every shepherd session the orchestrator starts without `--pull-request` is a sweep.
+--agent shepherd --parent <uuid|none> --detach`, whose brief says `sweep the board`. A `watch` run
+is the other kind of shepherd session ("The watch run"). Both start detached; a watch run names its
+pull request with `--pull-request <owner>/<repo>#<N>` and its brief says `watch
+<owner>/<repo>#<N>`, and a sweep names none. Anything else the orchestrator has for a sweep (an arm,
+a route) goes into that brief, so every shepherd session the orchestrator starts without
+`--pull-request` is a sweep.
 
 A sweep is due one hour after the previous sweep began. The orchestrator checks at that time, or,
 when it is not acting then, the next time it acts. Each check is one cycle, and begins with step 0
@@ -539,9 +541,8 @@ already keeps answer both questions, and the cadence keeps no state of its own:
   host's agent ledger whose session state names no `pull_request` (README, "Agent IDs"; the ledger
   path is in `script/agent_id`'s docstring, and a detached session's state file is
   `<cache>/agent_workflow/opencode/sessions/<session>.json`, from `script/opencode_junior`'s
-  docstring, where `<cache>` is `$XDG_CACHE_HOME` or `~/.cache`). A watch run is detached with
-  `--pull-request`, so its state names the pull request; a sweep runs in the foreground and writes
-  no state file, so its state has no `pull_request`. The ledger appends rows in launch order, so
+  docstring, where `<cache>` is `$XDG_CACHE_HOME` or `~/.cache`). A watch run's state names its pull
+  request; a sweep's state names none. The ledger appends rows in launch order, so
   read it from the newest row back and take the first launch row with `agent_type` `shepherd`,
   `harness` `opencode` and no `pull_request` in its session state; its `handle` is the sweep's
   session:
@@ -660,6 +661,21 @@ Each sweep runs these steps:
     with a lane, parked, and what moved. Under opencode, end the report with the `WAITING watch`
     lines "The watch run" gives, one per line.
 
+### Waiting
+
+The orchestrator never holds one shell call open for more than 5 minutes, because opencode
+delivers a message from the maintainer only between calls. The one exception is `drain` of a queued
+start that was not detached, which holds the call until that run ends. It waits on any run it
+started (a seat, a sweep, a watch run or a junior) with `script/opencode_junior wait <session>
+--timeout 280`, in a shell call whose tool timeout is 300000 milliseconds, because opencode ends a
+foreground call after 120000 by default, and runs it again on exit 2. For a seat, a sweep or a watch
+run the command takes `--line` too. A junior's `wait` takes no `--line`, because its whole output is
+the next senior's brief ("The junior waiter"). While several runs are up, it waits on one and reads
+the others with `--timeout 0` between calls. It answers a message that arrived before it waits
+again. The repeated calls are one wait: the report line comes before the first of them. The `wait`
+that ends prints the run's report. A sweep whose `wait` was cut short is read with
+`script/opencode_junior wait <session> --line --timeout 0`.
+
 ## Seating owners
 
 A repository whose ready issues wait for a free lane gets an owner run even when nobody has an
@@ -720,7 +736,7 @@ It seats one owner at a time, and only while `script/opencode_junior status` pri
 `slots <used>/<total>` with `<used>` below `<total>`; when the slots are full, the pass ends. It
 starts the seat with `script/opencode_junior start <checkout> <brief> --agent repo-owner
 --repository <owner>/<repo> --parent <uuid|none> --detach` and runs `script/opencode_junior wait
-<session>`, in the background where the harness wakes it when the command ends. Exit 2
+<session> --line --timeout 280`, in a shell call whose tool timeout is 300000 milliseconds. Exit 2
 (`repo-owner <session> running <owner>/<repo>`) means run `wait` again. Only when `wait` prints
 `repo-owner <session> succeeded` or `failed` does it check the next repository. The seat's brief
 names no item:
@@ -757,8 +773,8 @@ It writes the line:
   output in a message to the maintainer before it runs a seat or a sweep. A cycle is one check for
   a due sweep together with the seating pass it may start ("The hourly sweep", "Seating owners"),
   so a session that runs two cycles without ending its turn writes the line at least twice;
-- again before any command the session blocks on for longer than one minute: the sweep's
-  foreground `start`, a `wait` run in the foreground, or a `sleep` longer than 60 seconds. A
+- again before any command the session blocks on for longer than one minute: a `wait` run in the
+  foreground (once for the repeated calls of "Waiting"), or a `sleep` longer than 60 seconds. A
   `start --detach` and a `wait` run in the background are not waits;
 - at the end of every report on one of the orchestrator's runs (a sweep, a seated owner, a lane's
   return), where it is the last line.
