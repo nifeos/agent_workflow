@@ -70,12 +70,13 @@ UTF-8), `requested` (when this review was last asked for), `queued` (when the pu
 entered the list, which sets the order), `accepted` (true once the launcher has answered
 `not admitted` for it), `pid` and `held` (the process that runs it and since when, both null while
 it waits), `failures` and, after a failed run, `failed_at` (when it failed). An entry is held while
-its `pid` is alive and `held` is less than its `timeout` plus `REVIEW_GRACE_SECONDS` ago, the time bound so that a reused pid cannot hold it for
-ever. One that is not held and is accepted waits. `hold_review` takes an entry for a direct run,
-`return_review` puts it back and `drop_review` removes it. `start_reviews` removes the damaged and
-the never accepted, counts a failure for a holder that is gone, and starts the waiting entries,
-oldest first, while `slots` and `per_owner` allow, counting the live rows and what it has started.
-An entry is removed at `REVIEW_TRIES` failures.
+its `pid` is alive and `held` is less than its `timeout` plus `REVIEW_GRACE_SECONDS` ago, the time
+bound so that a reused pid cannot hold it for ever. One that is not held and is accepted waits.
+`hold_review` takes an entry for a direct run, `return_review` puts it back and `drop_review`
+removes it. `start_reviews` removes the damaged and the never accepted, counts a failure for a
+holder that is gone, and starts the waiting entries, oldest first, while `slots` and `per_owner`
+allow, counting the live rows and what it has started. An entry is removed at `REVIEW_TRIES`
+failures.
 
 A failed review rests `REVIEW_REST_MINUTES` before its next try (`review_rests`), so that a Claude
 limit or a GitHub outage does not use all its tries in minutes. `startable_reviews` gives those

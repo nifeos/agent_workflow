@@ -50,16 +50,16 @@ its refusals does to the pass. A refusal of the host or of a person (`STOPS`) en
 
 THE QUEUED STARTS. Unless the hand-offs stopped for a reason in `STOPS` other than `behind-queue`,
 which means that a queued start has the earlier deadline, run `script/opencode_junior drain` once
-for each queued start while a slot is free, the day has a start left and the credit word allows
-one. The command runs in a session of its own and is never stopped, since it may be the parent of a
-run by then. A detached entry gets `START_SECONDS` and any other 30 seconds. The pass prints
-`queued <session> <lane>` for each start, or `queued foreground <lane>` for one that still runs.
-The step ends when the queue is empty, when the launcher's next entry waits (`queue-waits`), when
-a start fails (`queue-failed`) and when a command still runs (`queue-timeout` for a detached one).
-Before the first `drain` the pass looks for opencode (`host-refused`), since `drain` takes the
-entry off the queue before the launcher does. A refusal of the host or of a person (`paused`,
-`host-refused`) ends the pass, so that no seat meets the same refusal. A stop in `STOPS` of the
-hand-offs ends the pass here too.
+for each queued start while a slot is free, the day has a start left and the credit word allows one.
+The command runs in a session of its own and is never stopped, since it may be the parent of a run
+by then. A detached entry gets `START_SECONDS` and any other 30 seconds. The pass prints
+`queued <session> <lane>` for each start, or `queued foreground <lane>` for one that still runs. The
+step ends when the queue is empty, when the launcher's next entry waits (`queue-waits`), when a
+start fails (`queue-failed`) and when a command still runs (`queue-timeout` for a detached one and
+`queue-foreground` for another, each with the path of its log). Before the first `drain` the pass
+looks for opencode (`host-refused`), since `drain` takes the entry off the queue before the launcher
+does. A refusal of the host or of a person (`paused`, `host-refused`) ends the pass, so that no seat
+meets the same refusal. A stop in `STOPS` of the hand-offs ends the pass here too.
 
 THE SEATS. The slots spoken for come off the slots that seats may use: one for each queued start,
 for each review that waits and does not rest, and for each running seat that has no lane, because
@@ -91,13 +91,16 @@ each start succeeds and writes no file of the pass; reading the state may create
 
 BUGS. A record that is `hand-off-starting` is counted and never touched; a person looks at it. A
 pass starts no waiter, so the sweep finds a run it started from the queue when that run ends. The
-log of a `drain` that outlived its pass stays until someone removes it. Under
-`earliest-deadline-first` the deadline decides between hand-offs and queued starts, so a hand-off
-behind an earlier deadline waits for a later pass. A repository whose reads keep failing ends one
-pass in each `REST_MINUTES`. Seats that start close together can lose a lease row, because
-`lease.py` rewrites the whole table without a lock. `github_clear` does not read `Part of` lanes
-until nifeos/agent_workflow#414 lands, so a repository whose ready issues are all held that way
-gets a seat that starts nothing, and then rests `IDLE_REST_MINUTES`.
+log of a `drain` that outlived its pass stays until someone removes it. A queued sweep is a
+foreground start, so its report is only in that log, and nobody starts the watch runs it names until
+the next sweep, unless someone reads it. Under `earliest-deadline-first` the deadline decides
+between hand-offs and queued starts, so a hand-off behind an earlier deadline waits for a later
+pass. A repository whose reads keep failing ends one pass in each `REST_MINUTES`. Seats that start
+close together can lose a lease row, because `lease.py` rewrites the whole table without a lock.
+`github_clear` does not read `Part of` lanes until nifeos/agent_workflow#414 lands, so a repository
+whose ready issues are all held that way gets a seat that starts nothing, and then rests
+`IDLE_REST_MINUTES`. A dry run names each waiting review that fits the slots, and does not apply
+`per_owner` to them, so a pass can start fewer.
 
 Name: provisional, `orchestrator_pass`, its constants and `pass.lock`, `pass.json` and `pass.log`,
 minted 2026-12-22 (UTC) by lane/388-orchestrator-pass; `SEAT_SLOTS`, `REST_MINUTES`,
@@ -847,6 +850,8 @@ class Round:
                     self.count('queue-timeout', log)
                 else:
                     self.say(f'queued foreground {lane}')
+                    # the log holds the only copy of that run's report
+                    self.count('queue-foreground', log)
                 return free - 1, less, None
             with contextlib.suppress(OSError):
                 os.unlink(log)
@@ -2739,9 +2744,10 @@ def selftest(junior, module):
                 r, log = still_running(queued_entry('p1', 'm', detach=False),
                                        queued_entry('p2', 'n', detach=False))
                 expect('pass queued foreground is not waited for',
-                       (kinds(r), 'queued foreground m' in r.parts, r.commands.spawned,
+                       (kinds(r), 'queued foreground m' in r.parts,
+                        f'queue-foreground 1 ({log})' in r.parts, r.commands.spawned,
                         len(memory()['starts'])),
-                       (['drain'], True, [(log, 30)], 1))
+                       (['drain'], True, True, [(log, 30)], 1))
 
             with scratch():
                 state_with(rows=1, queue=[queued_entry('o', detach=False)])
