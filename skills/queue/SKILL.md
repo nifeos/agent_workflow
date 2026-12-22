@@ -622,7 +622,9 @@ sweep ("The hourly sweep"), whether or not that check starts a sweep, it also st
 pass, unless the previous pass has not ended: then no pass starts, and the next check falls one
 hour later. A pass has not ended while `script/opencode_junior status` prints a `row` line whose
 `owner=` begins `repo-owner:` and whose process is alive (`ps -p <pid>` exits 0). The cadence
-keeps no state of its own.
+keeps no state of its own. There is no per-repository lane limit. The organization's launcher slot
+pool is the throttle: an owner seat's top-up fills the free slots with its repository's launchable
+issues, so one busy repository can take all the free slots it has launchable issues for.
 
 A seat's lanes are its children: it launches each as a seat lane (`agents/repo-owner.md`, "The
 top-up"), which `script/opencode_junior status` lists as a `row` whose `owner=` is the seat's own
@@ -631,7 +633,7 @@ The seat's run lasts until its lanes end, bounded by the seat's own `--timeout` 
 default); the launcher stops any lane still running when the seat's run ends, so a seat's `wait`
 prints `succeeded` or `failed` only after its lanes have ended. A seat runs at most `per_owner`
 lanes at once, the same value that bounds seats per repository; a host whose `per_owner` is below
-`[ledger] wip_limit` fills a seat's lanes only that far.
+the free slots fills a seat's lanes only that far.
 
 A seating pass reads the repositories that have a ledger issue, in name order:
 
@@ -654,15 +656,14 @@ nifeos/agent_workflow. Step 0 comes first, once for each check and before that c
    line that ends `, stale`.
 2. `script/opencode_junior status` prints no `row` or `queued` line with
    `owner=repo-owner:<owner>/<repo>`.
-3. The lanes in flight, counted as `agents/repo-owner.md` ("The top-up") counts them, are fewer
-   than the repository's limit (its entry in `[ledger.wip_limit_by_repository]` when that map names
-   the repository, else `[ledger] wip_limit`).
+3. The organization has a free launcher slot: `script/opencode_junior status` prints
+   `slots <used>/<total>` with `<used>` below `<total>`.
 4. At least one issue passes tests 1 to 4 of that section's launchable test; stop at the first
    that does. Tests 5 and 6 need reading, and they are the owner's.
 
 A repository also gets its owner when tests 1 and 2 hold and `agents/repo-owner/scripts/ruling.py
-asks <owner>/<repo>` prints a line whose second word is `owner` or `review`, whatever tests 3 and 4
-say: an ask waits on the owner, and the lane it parks counts against the limit in test 3.
+asks <owner>/<repo>` prints a line whose second word is `owner` or `review`, whatever test 4
+says: an ask waits on the owner.
 
 It seats one owner at a time, and only while `script/opencode_junior status` prints
 `slots <used>/<total>` with `<used>` below `<total>`; when the slots are full, the pass ends. It

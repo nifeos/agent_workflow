@@ -2,7 +2,7 @@
 
 Updated: <YYYY-MM-DDTHH:MMZ> by `<owner string>`
 
-## Now (WIP <n>/<limit>)
+## Now (WIP <n>)
 
 - #<N> <title>: lane `<owner string>`, since <YYYY-MM-DDTHH:MMZ>
 
