@@ -70,6 +70,11 @@
     "owner": "pull-request-reviewer",
     "description": "Print and read the verdict line of a dependency review."
   },
+  "gh_reads": {
+    "script": "script/gh_reads",
+    "owner": "repo-owner",
+    "description": "Say whether a gh call would go with a read-only App token, and read the login's and the App's hourly allowances."
+  },
   "installation_token": {
     "script": "script/installation_token",
     "owner": "repo-owner",
@@ -129,6 +134,11 @@
     "script": "script/pin_drift",
     "owner": "repo-owner",
     "description": "Report every crate whose crate-workflows pin is behind the newest tag."
+  },
+  "rehearsal": {
+    "script": "script/rehearsal",
+    "owner": "senior-engineer",
+    "description": "Run the fleet's own scripts together with no model and no network, and report what broke."
   },
   "pr_wait": {
     "script": "script/pr_wait",

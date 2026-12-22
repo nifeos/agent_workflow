@@ -1,5 +1,6 @@
 # The role permission table (nifeos/agent_workflow#158): one row per agent definition, giving the
-# GitHub App permissions its token carries.
+# GitHub App permissions its token carries. The `github-reads` row belongs to a program,
+# `script/gh_reads.py`, and not to an agent.
 #
 # Keys and values are GitHub App permission names and levels (`read` or `write`). `metadata: read`
 # is implied for every token and never written. `script/role_permissions.py` refuses a row holding
@@ -74,3 +75,9 @@ token = false
 [roles.stranger]
 permissions = {}
 token = false
+# read only: `script/gh_reads.py` sends a session's `gh` reads with this token, so that they spend
+# the `agents` App's hourly allowance and not the login's. A program holds it, not an agent, and it
+# can write nothing.
+[roles.github-reads]
+permissions = { contents = "read", issues = "read", pull_requests = "read", actions = "read", checks = "read", statuses = "read" }
+definition = "script/gh_reads.py"
