@@ -7,9 +7,21 @@ THE POLICY. `POLICY_ENV` (`AGENT_WORKFLOW_ORCHESTRATOR`) names an explicit TOML 
 variable is unset, the policy is `$XDG_CONFIG_HOME/agent_workflow/orchestrator.toml`, with
 `~/.config` when `XDG_CONFIG_HOME` is unset or empty. A policy that is absent falls back to
 `DEFAULTS` and says so once on stderr. A found file overlays `DEFAULTS` key by key; an unknown
-section or key, or a value of the wrong type or range, is refused. The seven keys are `slots`,
-`per_owner`, `disk_floor_gb`, `reserve_usd`, `prune_command`, `order` and `minutes_per_rank`;
-`load_policy` adds `source`, the path it read or `built-in-defaults`.
+section or key, or a value of the wrong type or range, is refused. The eight keys are `slots`,
+`per_owner`, `disk_floor_gb`, `reserve_usd`, `prune_command`, `order`, `minutes_per_rank` and
+`starts_per_day`; `load_policy` adds `source`, the path it read or `built-in-defaults`.
+
+`[pass]` `starts_per_day` is read by `script/orchestrator pass` alone, is an integer at least 0
+(0 means that a pass starts nothing) and is 200 when absent, from `PASS_DEFAULTS`. It counts the
+starts that passes make in the last 24 hours. It does not count what a started run starts in turn,
+nor a start that a person makes, so it stops a loop that runs away and is not a budget. It is 200
+because the 24 hours before it was chosen had 99 senior runs and 65 owner seats on one host, about
+165 starts that passes would make. A launcher from a checkout older than the one that added
+`[pass]` refuses a policy file that holds it (`unknown section`), so a person adds the section only
+after the checkout that the fleet runs from has this key. The names `starts_per_day` and `[pass]`
+are provisional.
+
+Name: provisional, `starts_per_day`, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass.
 
 THE STATE. `default_state_path()` is `$XDG_STATE_HOME/agent_workflow/orchestrator.json`, else
 `~/.local/state/agent_workflow/orchestrator.json`. Every read-modify-write holds an exclusive
@@ -94,10 +106,14 @@ DEFAULTS = {
     'order': 'oldest-waiting-first',
     'minutes_per_rank': 60,
 }
+# The keys only `script/orchestrator pass` reads, apart from DEFAULTS, which the launcher's
+# self-test compares.
+PASS_DEFAULTS = {'starts_per_day': 200}
 SECTIONS = {
     'host': ('slots', 'per_owner', 'disk_floor_gb', 'reserve_usd'),
     'remediate': ('prune_command',),
     'queue': ('order', 'minutes_per_rank'),
+    'pass': ('starts_per_day',),
 }
 ORDER = 'oldest-waiting-first'
 DEADLINE_ORDER = 'earliest-deadline-first'
@@ -168,6 +184,9 @@ def _check_value(path, key, value):
     elif key == 'minutes_per_rank':
         if not _is_int(value) or value < 1:
             raise Error(f'{path}: minutes_per_rank must be an integer at least 1')
+    elif key == 'starts_per_day':
+        if not _is_int(value) or value < 0:
+            raise Error(f'{path}: starts_per_day must be an integer at least 0')
 
 
 def _overlay(path, document, values):
@@ -184,15 +203,16 @@ def _overlay(path, document, values):
 
 
 def load_policy(env=None, announce=True):
-    """The flat policy: the seven keys and `source`. A missing default file falls back to DEFAULTS
-    and says so on stderr; an explicit file that is missing or bad is an Error."""
+    """The flat policy: the eight keys and `source`. A missing default file falls back to
+    DEFAULTS and PASS_DEFAULTS and says so on stderr; an explicit file that is missing or bad is an
+    Error."""
     env = os.environ if env is None else env
     explicit = env.get(POLICY_ENV)
     path = policy_path(env)
     if not os.path.exists(path):
         if explicit:
             raise Error(f'{path}: no such policy file')
-        values = dict(DEFAULTS)
+        values = {**DEFAULTS, **PASS_DEFAULTS}
         values['source'] = 'built-in-defaults'
         if announce:
             print(_defaults_line(DEFAULTS), file=sys.stderr)
@@ -204,7 +224,7 @@ def load_policy(env=None, announce=True):
         raise Error(f'{path}: cannot read: {err.strerror}')
     except (tomllib.TOMLDecodeError, ValueError) as err:
         raise Error(f'{path}: cannot parse: {err}')
-    values = dict(DEFAULTS)
+    values = {**DEFAULTS, **PASS_DEFAULTS}
     _overlay(path, document, values)
     values['source'] = path
     return values
