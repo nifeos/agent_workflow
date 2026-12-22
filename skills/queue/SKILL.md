@@ -349,8 +349,8 @@ see the refusal. A review answers the wait as
 `script/stale_lanes` ("RULE 5") says. Only a review by a member of a trusted organization or by the
 reviewer's App counts; any other leaves the wait standing. The shepherd starts the reviewer at each
 sweep. A start refused for a slot waits in the review queue, and one refused for another reason
-waits for the sweep, which tries it again. The session that runs the orchestrator runs
-`script/review_wait next` at each check, before it seats or sweeps.
+waits for the sweep, which tries it again. `script/orchestrator pass` runs `script/review_wait next`
+first, and the session that runs the orchestrator runs it at each check, before it seats or sweeps.
 
 Whoever starts a plan or final reviewer starts it under `script/review_wait run <owner>/<repo>#<N>
 -- start ...`, which is the waiter on its exit: the launcher's foreground `start` returns when the
@@ -730,10 +730,14 @@ the ledger and release the seat as the last action.
 ```
 
 When the launcher queues the start instead of running it (`orchestrator: queued <position>
-(<reason>)`), the pass ends there and the orchestrator's report names the queued seat; the
-launcher starts it when a slot frees, and test 2 keeps the next pass from seating that repository
-twice. The orchestrator does not run `script/opencode_junior drain`, which starts every queued
-start, not only its own. Otherwise the pass ends when it has checked every repository it read.
+(<reason>)`), the pass ends there and the orchestrator's report names the queued seat. The next
+`script/orchestrator pass` starts it, and test 2 keeps the next pass from seating that repository
+twice. Where no timer runs passes, the orchestrator does: at each check, after
+`script/review_wait next` and before it seats or sweeps, it runs `script/opencode_junior drain`
+again and again until that prints `orchestrator: queue empty` or `orchestrator: queued`, or fails,
+and runs the waiter for each `session` it prints. It drains every queued start, its own or not. A
+queued start that was not detached holds `drain` until it ends, as any foreground start does.
+Otherwise the pass ends when it has checked every repository it read.
 
 ## The report line
 

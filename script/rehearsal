@@ -36,8 +36,8 @@ BUGS.
   rehearsed.
 - The refill comes from the next seat. A seat that has filled the pool does not launch again when
   one of its own lanes ends, since "The top-up" waits for the lanes after the last launch.
-- A queued seat is not rehearsed: nothing starts it when a slot frees (nifeos/agent_workflow#457).
-  The pull request that fixes it adds the step.
+- A queued seat is not rehearsed: `script/orchestrator pass` starts it when a slot is free, and no
+  scenario runs a pass.
 - No two seats write the lease table at the same moment, since one of the writes can be lost
   (nifeos/agent_workflow#464). The pull request that fixes it lets two seats end together.
 - `read.py`, `ruling.py` and `deps.py migrate`, which an owner also runs each turn, are not run.
