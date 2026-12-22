@@ -41,7 +41,7 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/installation_token --selftest`, `script/app_installations --selftest`,
 `script/sandbox --selftest`, `script/ownership_table --selftest`,
 `script/visible_text --selftest`, `script/owners --selftest`, `script/gh_reads --selftest`,
-`script/stable --selftest`, `script/stable_worktree --selftest`,
+`script/stable --selftest`, `script/stable_worktree --selftest`, `script/canary --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
 duplicate action or a missing owner definition is a red run.
@@ -91,6 +91,24 @@ What it cannot show: whether a model follows its definition. No junior and no re
 the hand-off and the review waits are not rehearsed; `read.py`, `ruling.py` and `deps.py migrate`
 are not run; and the stand-in knows only what is written in it, so a change in GitHub's own answers
 is not seen.
+
+## The canary
+
+`script/canary` seats one repository owner in one repository, with the real launcher and real
+models, counts everything that seat causes, and stops it when a limit is passed: the sessions, the
+Flash tokens, the Opus tokens or the minutes. It has its own state and cache, so it counts only its
+own runs and closing its gate stops no run of the fleet. It checks the limits only, not that an
+issue was merged.
+
+It is not set up to run: the repository and the limits in `script/canary.toml` are unset, and until
+a person sets them `script/canary run` refuses and names each missing one.
+
+- `script/canary run` runs one canary and prints its report.
+- `script/canary stop` stops what a canary that was killed left running.
+
+Its files are in `$XDG_STATE_HOME/agent_workflow/canary/` (by default under `~/.local/state`): one
+folder for each run, with `run.json`, `report.txt` and that run's own state and cache. Its
+docstring gives the counts, the stop and what it cannot do.
 
 ## Model routing
 
