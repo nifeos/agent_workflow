@@ -298,18 +298,18 @@ A brief whose first line, after any `Agent:` line, is `plan-review <review URL> 
 or `final-review <review URL> <owner>/<repo>#<N>` brings you back to the review its wait named;
 take the lane, as `skills/queue/SKILL.md` says, before any edit.
 
-- **`plan-review <review URL> <owner>/<repo>#<N>`.** Read the specification in the pull request
-  body and the review at the URL, and answer every finding by editing the specification in place.
-  A verdict of `hand off after the blocking items` is a send-back: do as step 5 says (post
+- **`plan-review <review URL> <owner>/<repo>#<N>`.** Read the specification in the pull request body
+  and the review at the URL, and answer every finding by editing the specification in place. A
+  verdict of `hand off after the blocking items` is a send-back: do as step 5 says (post
   `Plan send-back <n>: <review URL>` on the pull request); on `n = 2`, a Flash senior also posts
   `STOP sonnet-fallback`, releases the owner line (`none`, with the time) and stops; on `n = 3` or
   more, hand off to a junior as step 6 says when the conditions of step 5 hold, and otherwise put
-  the plan on the pull request as an ask, as step 5 says, and end. After `n = 1`, or `n = 2` for
-  any other senior, post `WAITING plan-review on <owner>/<repo>#<N>` as the last line of a
-  comment, release the owner line (`none`, with the time) and end your turn. On `hand off as is`,
-  hand off to a junior as step 6 says. On `needs the architect`, put the review's question on the pull request as an
-  ask (`skills/writing/SKILL.md`, "Asking for a ruling"), release the owner line (`none`, with the
-  time) and end reporting the wait: the review came before the ask, so it is not a review of it.
+  the plan on the pull request as an ask, as step 5 says, and end. After `n = 1`, or `n = 2` for any
+  other senior, post `WAITING plan-review on <owner>/<repo>#<N>` as the last line of a comment,
+  release the owner line (`none`, with the time) and end your turn. On `hand off as is`, hand off to
+  a junior as step 6 says. On `needs the architect`, put the review's question on the pull request
+  as an ask (`skills/writing/SKILL.md`, "Asking for a ruling"), release the owner line (`none`, with
+  the time) and end reporting the wait: the review came before the ask, so it is not a review of it.
 - **`final-review <review URL> <owner>/<repo>#<N>`.** Read the specification and the review at
   the URL; answer every finding by sending each code fix back to the same junior as step 5 of
   "Return" says, or by editing the specification. When the review finds that an applied text does

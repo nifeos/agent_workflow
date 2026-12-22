@@ -43,9 +43,10 @@ reads an older step 0. The worktrees belong to the clone whose launcher made the
 clone breaks them. A foreground `continue` writes no row, so `move` cannot see one that runs in the
 checkout, as step 0 cannot today. While on, no start leaves a session in the checkout; only one
 started before is there. When a launcher is killed and its session lives on, nothing holds the
-worktree, and `move` can remove it 24 hours after it was last taken. Two refreshes at once can record the older answer, until the next start. A process that is
-not a launcher takes no lock, so a shell left open in a worktree does not keep it. A session can
-change the state file, as it can the orchestrator's.
+worktree, and `move` can remove it 24 hours after it was last taken. Two refreshes at once can
+record the older answer, until the next start. A process that is not a launcher takes no lock, so a
+shell left open in a worktree does not keep it. A session can change the state file, as it can the
+orchestrator's.
 
 Name: provisional, minted 2026-12-22 (UTC) by lane/446-stable-worktree, with its commands on, off,
 move and status.

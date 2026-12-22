@@ -7592,7 +7592,7 @@ def selftest_stable(expect):
             def export_session(binary, session, cwd):
                 return {'id': session, 'directory': cwd}
 
-            globals().update({'export_session': export_session, 'run_junior': run_junior,
+            globals().update({'export_session': export_session,
                               'check_hand_off': lambda record, session: None,
                               'detach': lambda path, state, work: 0})
             globals()['run_junior'] = lambda *a, **k: ('', 0, 0)
