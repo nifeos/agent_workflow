@@ -32,7 +32,8 @@ Run `script/stable_worktree move`. End when it moved the checkout (`checkout-mov
 process has the old code), did not end in time (`move-timeout`), found changes (`checkout-changed`)
 or a branch (`on-branch`), or failed (`move-failed`); `already at` and any other `not moved` go on.
 When a session runs in the checkout and `status` says `from=checkout` and behind, no new seat starts
-and the pass ends with `checkout-behind`.
+and the pass ends with `checkout-behind`. After a move that goes on, the state is read again, and a
+fleet paused meanwhile ends the pass (`paused`).
 End when no slot is free (`slots-full`). When no review, hand-off or queued start waits and the free
 slots less those spoken for are under `SEAT_SLOTS`, end without a read of GitHub (`seat-slots`). End
 on the daily limit (`daily-limit`, `[pass] starts_per_day`). End on `credit-<word>` when the word
@@ -614,6 +615,10 @@ class Round:
             word = self.move()
             if word is not None:
                 return self.finish(word)
+            # a move can take minutes, in which runs end and a person can pause the fleet
+            state = self.module.snapshot()
+            if self.module.gate(state)[0] == self.module.PAUSED:
+                return self.finish('paused')
         records = self.junior.hand_offs()
         left = {record.get('session') for record in
                 records + self.junior.hand_offs(self.junior.HAND_OFF_STARTING)
@@ -3001,11 +3006,12 @@ def selftest(junior, module):
                            status_says('from=stable behind=3 read=2026-12-01T00:00:00Z '
                                        'problem=none'),
                            answer(err='stable_worktree: x\n', code=1),
+                           answer(f'commit {"0" * 40} from=checkout behind=3\n', timed_out=True),
                            status_says('from=checkout behind=unknown')):
                 r = moving(runs_in_it, status)
                 got.append((seats_of(r), 'checkout-behind' in r.parts))
             expect('pass move holds only a checkout that is behind', got,
-                   [(one, False)] * 3 + [([], True)])
+                   [(one, False)] * 4 + [([], True)])
 
             got = []
             for moved in (answer('not moved: it has changes\n', code=1),
@@ -3045,6 +3051,23 @@ def selftest(junior, module):
                     hand_off(a)
                     got.append(once(**options).commands.moves)
             expect('pass move not run when paused, on a branch or dry', got, [[], [], []])
+
+            got = []
+            for before, meanwhile in (
+                    ({'rows': 4}, {}),
+                    ({}, {'gate': {'state': 'paused', 'since': ago(minutes=1)}})):
+                with scratch():
+                    state_with(**before)
+                    hand_off(a)
+
+                    def slow_move(argv, meanwhile=meanwhile):
+                        state_with(**meanwhile)
+                        return answer(f'already at {"0" * 40}\n')(argv)
+
+                    r = once(Commands({('move',): slow_move}))
+                    got.append((r.commands.made()[:1], r.parts[-1] == 'paused'))
+            expect('pass move reads the state again', got,
+                   [([('junior-start', a)], False), ([], True)])
 
             def real_worktree():
                 """This checkout's `script/stable_worktree`, with no `__pycache__` left."""

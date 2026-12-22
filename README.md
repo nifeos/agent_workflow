@@ -609,8 +609,9 @@ its issues and asks and more for each blocker, ready issue, held issue and open 
 reads. A repository rests 30 minutes after a pass tried to seat it or its seat ended, and 120
 minutes after a seat that failed or started no lane, because the seating tests do not see the whole
 launchable test. A pass first runs `script/stable_worktree move`, and one that moved the checkout
-ends there, so the next runs the new code. No new owner starts while a session holds a checkout that
-is behind.
+ends there, so the next runs the new code. Where following `stable` is off, no new owner starts
+while a session holds a checkout that is behind; waiting reviews, hand-offs and queued starts still
+do.
 
 The policy may hold `[pass]` with `starts_per_day`, 200 when absent; 0 means that a pass starts
 nothing. It counts only the starts that passes make, not what a started run starts in turn and not a
