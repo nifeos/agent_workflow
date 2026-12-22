@@ -14,8 +14,9 @@ THE FILES, in the folder of the orchestrator's state file, created 0600. `pass.l
 one pass that runs. `pass.json` holds `hand_offs`, per session `at`, the time of its last failure
 (an entry with no record left is dropped); `starts`, the times of the last 24 hours' starts;
 `sweep`, `at`, the time a pass last tried to start a sweep, or empty; `returns`, per ended junior
-session `ended`, the end it is about, `at`, `step` (`releasing`, `resting` or `done`) and
-`failures`; `repositories`, the list of repositories with a ledger, as `at` and `names`, or empty;
+session `ended`, the end it is about, `at`, `step` (`releasing`, `started`, `resting` or `done`),
+`failures` and, for `releasing` and `started`, `written`, the time the pass writes on the lane line
+with `none`; `repositories`, the list of repositories with a ledger, as `at` and `names`, or empty;
 `seats`, per repository `at`, the time a pass last tried to seat it or failed to read it; and
 `checked`, per repository `at` and `activity`, written when the full check found no work. The last
 two drop every name that is not in a list that has names. It is written through a temporary file and
@@ -81,15 +82,14 @@ and that nothing else on this host moves: no live session, the junior's own incl
 entry or hand-off names the pull request, and the launcher of the junior's parent does not run.
 While a sweep runs, it waits (`return-waits (sweep)`). One query reads every candidate's pull
 request. A pull request that is closed or merged ends the matter; so does a body with no owner line
-(`return-held (no owner line)`), or an owner that is no longer the junior's, save `none` where this
-pass released it and no senior has started since. A pass starts only a Flash senior on a lane that a
-Flash senior specified, and holds the others, leaving the line, as `return-held <pull request>
-(<why>)`: `claude lane`, `unknown parent`, `security` (the label, or 100 labels), `sonnet fallback`
-(a comment line `STOP sonnet-fallback`, or over 100 comments), `no worktree` and `over the limit`
-(`RETURN_LIMIT` senior starts on the pull request in 24 hours). Where the pass has released that end
-already (a `releasing` record, the line `none`), the hold writes the junior's owner back in the same
-pass, as giving up does below, and then counts `return-held`; when that edit fails, the record stays
-`releasing` for the next pass.
+(`return-held (no owner line)`), or an owner that is no longer the junior's, save a line that is
+still the pass's own: `none`, with exactly the record's `written`. A pass starts only a Flash senior
+on a lane that a Flash senior specified, and holds the others, leaving the line, as `return-held
+<pull request> (<why>)`: `claude lane`, `unknown parent`, `security` (the label, or 100 labels),
+`sonnet fallback` (a comment line `STOP sonnet-fallback`, or over 100 comments), `no worktree` and
+`over the limit` (`RETURN_LIMIT` senior starts on the pull request in 24 hours). Where the line is
+the pass's own, the hold writes the junior's owner back in the same pass, as giving up does below,
+and then counts `return-held`; when that edit fails, the record stays `releasing` for the next pass.
 
 For each other one, while a slot, the daily limit and the credit allow, the pass takes the brief
 from `script/opencode_junior wait <session> --timeout 0` and adds a last line that lets the senior
@@ -99,11 +99,20 @@ as `releasing`; reads the body again and sets the owner on the lane line to `non
 changes, and an empty body is never written); and runs `start --agent senior-engineer --parent <the
 junior's parent> --detach --pull-request`, printing `return <session> <pull request>`. A start that
 was queued adds no failure. Any other result adds one failure. Except after a start, the step ends
-and no sweep and no seat starts. A failed end is tried again after `HAND_OFF_MINUTES`. At
-`RETURN_TRIES` failures, or when a `releasing` end is `RETURN_HOURS` old, the pass writes the
-junior's owner back, when the line still names `none` and no senior has started since, and counts
-`return-given-up <pull request>`; a failed edit keeps the record for the next pass. A ledger that
+and no sweep and no seat starts. A failed end is tried again after `HAND_OFF_MINUTES`. A ledger that
 cannot be read at this step counts `return-ledger-unread` and ends the pass's starts.
+
+A released lane is followed until somebody writes its line: a senior can end before it takes the
+lane, for example when the provider refuses its first request. After a start the record is
+`started`; it and a `releasing` one stay candidates whatever their age, and a pass reads the pull
+request once no session that names it runs. A line that is not the pass's own ends the matter. On
+the pass's own line, a `started` record, or a senior that started at or after `written`, means that
+the senior ended without taking the lane: the pass writes the junior's owner back and starts
+nothing. Otherwise the start is tried again. At `RETURN_TRIES` failures, or when a `releasing` end
+is `RETURN_HOURS` old, the pass writes the owner back too, on its own line only, save that a third
+failure that finds such a senior makes the record `started`. Each time it counts `return-given-up
+<pull request>`; a failed edit keeps the record for the next pass. Writing an owner back needs no
+slot and no start.
 
 THE SWEEP. The hourly sweep of `skills/queue/SKILL.md` ("The hourly sweep") starts after the queued
 starts and before the seats, when a slot is free, the day has a start left, the credit word allows
@@ -186,10 +195,11 @@ minted 2026-12-22 (UTC) by lane/462-pass-moves; `SWEEP_MINUTES`, `previous_sweep
 `sweep-queued`, `sweep-runs`, `sweep-unread`, `sweep-later`, `sweep-rests` and
 `sweep-ledger-unread`, provisional, minted 2026-12-22 (UTC) by lane/388-pass-sweep;
 `RETURN_MINUTES`, `RETURN_HOURS`, `RETURN_LIMIT`, `RETURN_TRIES`, `RETURN_MAY_ARM`,
-`RETURN_MAY_NOT_ARM`, `RETURN_HOLD_LABELS`, `SINCE`, `sweep_runs`, `ended_juniors`, `Round.returns`,
-`pass-briefs/return--<session>.md`, the key `returns` of `pass.json` and the words `return`,
-`return-waits`, `return-held`, `return-failed`, `return-queued`, `return-timeout`, `return-given-up`
-and `return-ledger-unread`, provisional, minted 2026-12-22 (UTC) by lane/388-pass-returns.
+`RETURN_MAY_NOT_ARM`, `RETURN_HOLD_LABELS`, `SINCE`, `MINUTE_FORMAT`, `FOLLOWED`, `own_line`,
+`sweep_runs`, `ended_juniors`, `Round.returns`, `pass-briefs/return--<session>.md`, the key
+`returns` of `pass.json` and the words `return`, `return-waits`, `return-held`, `return-failed`,
+`return-queued`, `return-timeout`, `return-given-up` and `return-ledger-unread`, provisional, minted
+2026-12-22 (UTC) by lane/388-pass-returns.
 """
 
 import contextlib
@@ -242,8 +252,12 @@ RETURN_MAY_ARM = ('You may mark this pull request ready and arm it, by skills/qu
 RETURN_MAY_NOT_ARM = ('You may not mark this pull request ready and you may not arm it: it '
                       'carries {}.')
 RETURN_HOLD_LABELS = ('needs-architect', 'needs-bench')
-# the time that follows the owner on a lane line
-SINCE = re.compile(r'\A since [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+Z')
+# the time that follows the owner on a lane line, and the form in which a pass writes it
+SINCE = re.compile(r'\A since ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+Z)')
+MINUTE_FORMAT = '%Y-%m-%dT%H:%MZ'
+# the steps of a record of `returns` whose lane the pass has released, or is about to: they stay
+# candidates whatever their age
+FOLLOWED = ('releasing', 'started')
 # slots a seat needs: its own and one for a lane, or seats would fill every slot and their lanes
 # would have none; `Round.held` keeps the second one while a running seat has no lane
 SEAT_SLOTS = 2
@@ -303,6 +317,15 @@ def parse_time(text):
     """The aware time `text` names, or None."""
     try:
         return datetime.datetime.strptime(text, TIME_FORMAT).replace(tzinfo=datetime.timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_minute(text):
+    """The aware time that the lane line's `text` names, or None."""
+    try:
+        return datetime.datetime.strptime(text, MINUTE_FORMAT).replace(
+            tzinfo=datetime.timezone.utc)
     except (TypeError, ValueError):
         return None
 
@@ -580,7 +603,8 @@ def well_formed(memory):
     if not (isinstance(returns, dict) and all(
             isinstance(entry, dict) and parse_time(entry.get('ended'))
             and parse_time(entry.get('at'))
-            and entry.get('step') in ('releasing', 'done', 'resting')
+            and entry.get('step') in ('releasing', 'started', 'done', 'resting')
+            and (entry['step'] not in FOLLOWED or parse_minute(entry.get('written')))
             and type(entry.get('failures')) is int for entry in returns.values())):
         return False
     if repositories and not (parse_time(repositories.get('at'))
@@ -678,6 +702,15 @@ def given_up(entry, age):
                  or age >= datetime.timedelta(hours=RETURN_HOURS)))
 
 
+def own_line(body, named, entry):
+    """Whether the lane line that the match `named` found in `body` is still the one that the pass
+    wrote for the record `entry`: `none`, with exactly the time in its `written`."""
+    if entry is None or 'written' not in entry or named[1] != 'none':
+        return False
+    since = SINCE.match(body[named.end(1) + 1:])
+    return since is not None and since[1] == entry['written']
+
+
 def ended_juniors(junior, module, state, memory, now):
     """The session states of the ended juniors that a pass may take, the oldest end first. It
     reads only local files; `state` is the orchestrator's state and `memory` that of
@@ -696,16 +729,17 @@ def ended_juniors(junior, module, state, memory, now):
             continue
         entry = return_entry(memory, each)
         age = now - ended
-        releasing = entry is not None and entry['step'] == 'releasing'
+        followed = entry is not None and entry['step'] in FOLLOWED
         if age < datetime.timedelta(minutes=RETURN_MINUTES):
             continue
-        # a released end is kept until its owner is given back, however old it gets
-        if not releasing and age > datetime.timedelta(hours=RETURN_HOURS):
+        # a released lane is followed until somebody writes its line, however old the end gets
+        if not followed and age > datetime.timedelta(hours=RETURN_HOURS):
             continue
         if entry is not None:
             if entry['step'] == 'done':
                 continue
-            if (not given_up(entry, age) and now - parse_time(entry['at'])
+            if (entry['step'] != 'started' and not given_up(entry, age)
+                    and now - parse_time(entry['at'])
                     < datetime.timedelta(minutes=HAND_OFF_MINUTES)):
                 continue
         found.append(each)
@@ -927,11 +961,11 @@ class Round:
                 if isinstance(record.get('session'), str)}
         self.memory['hand_offs'] = {session: entry for session, entry in
                                     self.memory['hand_offs'].items() if session in left}
-        # a released end stays until the returns have dealt with it
+        # a released lane stays until the returns have dealt with it
         oldest = self.clock() - datetime.timedelta(hours=RETURN_HOURS)
         self.memory['returns'] = {
             session: entry for session, entry in self.memory['returns'].items()
-            if entry['step'] == 'releasing' or parse_time(entry['ended']) >= oldest}
+            if entry['step'] in FOLLOWED or parse_time(entry['ended']) >= oldest}
         reviews = self.module.startable_reviews(state)
         free = self.slots - self.live(state)
         if free <= 0:
@@ -1308,7 +1342,11 @@ class Round:
                 self.notes.append('return-waits (sweep)')
                 return free, allowed, False
             if not self.room(free, limit, allowed):
-                return free, allowed, False
+                # only a released lane can need something that is no start
+                ends = [found for found in ends
+                        if (return_entry(self.memory, found) or {}).get('step') in FOLLOWED]
+                if not ends:
+                    return free, allowed, False
             ids, records = ledger_agents(self.junior)
         except self.junior.Failure:
             self.count('return-ledger-unread')
@@ -1321,9 +1359,8 @@ class Round:
             self.notes.append(f'github-failed {err}')
             return free, allowed, False
         for found, answer in zip(ends, answers):
-            if not self.room(free, limit, allowed):
-                break
-            word = self.one_return(found, answer, ids, records)
+            word = self.one_return(found, answer, ids, records,
+                                   self.room(free, limit, allowed))
             if word == 'started':
                 free -= 1
                 if allowed is not None:
@@ -1332,12 +1369,13 @@ class Round:
                 return free, allowed, True
         return free, allowed, False
 
-    def one_return(self, found, answer, ids, records):
+    def one_return(self, found, answer, ids, records, room):
         """Deal with one ended junior: 'started', 'rest' when nothing else may start in this
-        pass, or None."""
+        pass, or None. Without `room` it starts nothing."""
         session, pull_request = found['session'], found['pull_request']
         entry = return_entry(self.memory, found)
         releasing = entry is not None and entry['step'] == 'releasing'
+        started = entry is not None and entry['step'] == 'started'
         if answer is None or answer.state != 'OPEN':
             self.done(found)
             self.skip_return(pull_request, 'closed')
@@ -1346,21 +1384,21 @@ class Round:
         if named is None:
             self.no_owner_line(found)
             return None
-        since = parse_time(found['ended'])
-        if (named[1] != found['owner']
-                and not (named[1] == 'none' and releasing
-                         and not any(at > since for at in
-                                     senior_starts(self.junior, pull_request)))):
+        mine = own_line(answer.body, named, entry)
+        # after a start only the pass's own line is of interest: any other was written since
+        if not mine and (started or named[1] != found['owner']):
             self.done(found)
             self.skip_return(pull_request, 'taken')
             return None
-        if given_up(entry, self.clock() - since):
+        # a senior that ran and left the pass's own line ended without taking the lane
+        if ((mine and (started or self.senior_since(found, entry)))
+                or given_up(entry, self.clock() - parse_time(found['ended']))):
             self.give_up(found)
             return None
         why = self.why_held(found, answer, ids, records)
         if why is not None:
             # a line that this pass left at `none` would be lost to every sweep
-            if named[1] == 'none' and not self.dry:
+            if mine:
                 self.give_up(found)
                 if return_entry(self.memory, found)['step'] != 'done':
                     return None
@@ -1368,6 +1406,8 @@ class Round:
                 self.done(found)
             self.skip_return(pull_request, why)
             self.notes.append(f'return-held {pull_request} ({why})')
+            return None
+        if not room:
             return None
         if self.dry:
             self.count_start()
@@ -1378,21 +1418,24 @@ class Round:
         if brief is None:
             self.count('return-failed', pull_request)
             # a record that released nothing must not let a pass accept the owner `none`
+            kept = {'written': entry['written']} if releasing else {}
             self.memory['returns'][session] = {
                 'ended': found['ended'], 'at': stamp(self.clock()),
                 'step': 'releasing' if releasing else 'resting',
-                'failures': entry['failures'] if releasing else 0}
+                'failures': entry['failures'] if releasing else 0, **kept}
             self.save()
             return None
         path = self.write_brief(f'return--{session}.md', brief)
         # saved before the line is touched: a pass cut short after the edit would otherwise leave
         # an owner `none`, which no sweep lists
+        # a line that is the pass's own already keeps its time, or the record would not know it
+        written = entry['written'] if mine else self.minute()
         self.memory['returns'][session] = {
             'ended': found['ended'], 'at': stamp(self.clock()), 'step': 'releasing',
-            'failures': entry['failures'] if releasing else 0}
+            'written': written, 'failures': entry['failures'] if releasing else 0}
         self.save()
         try:
-            said = self.set_owner(pull_request, found['owner'], 'none')
+            said = self.set_owner(found, 'none')
         except ReadFailed:
             self.count('return-failed', pull_request)
             self.return_failed(found)
@@ -1409,7 +1452,7 @@ class Round:
                            '--parent', parent, '--detach', '--pull-request', pull_request],
                           at, 'return', pull_request)
         if word == 'started':
-            self.done(found)
+            self.memory['returns'][session]['step'] = 'started'
             self.save()
             return 'started'
         if word != 'queued':
@@ -1476,11 +1519,17 @@ class Round:
         last = RETURN_MAY_NOT_ARM.format(' and '.join(holds)) if holds else RETURN_MAY_ARM
         return out + ('' if out.endswith('\n') else '\n') + '\n' + last + '\n'
 
-    def set_owner(self, pull_request, expected, owner):
-        """Read the body again and, when its lane line names `expected`, write `owner` there.
-        'set' when it did, 'already' when the line names `owner`, 'other' when it names somebody
-        else, and 'empty' when the body has no lane line. ReadFailed when `gh` fails."""
-        repository, number = pull_request.split('#')
+    def minute(self):
+        return self.clock().strftime(MINUTE_FORMAT)
+
+    def set_owner(self, found, owner):
+        """Read the body again and write `owner` on its lane line: `none`, with the record's
+        `written`, over the junior's owner, or the junior's owner, with the present time, over the
+        pass's own line. 'set' when it did, 'already' when there is nothing to write, 'other' when
+        somebody else wrote the line, and 'empty' when the body has no lane line. ReadFailed when
+        `gh` fails."""
+        repository, number = found['pull_request'].split('#')
+        entry = return_entry(self.memory, found)
 
         def view():
             out = self.gh_read('pr', 'view', number, '--repo', repository, '--json', 'body')
@@ -1490,11 +1539,20 @@ class Round:
         named = self.junior.OWNER_LINE.search(body)
         if named is None:
             return 'empty'
-        if named[1] == owner:
-            return 'already'
-        if named[1] != expected:
-            return 'other'
-        new = reowned(body, named, owner, self.clock().strftime('%Y-%m-%dT%H:%MZ'))
+        mine = own_line(body, named, entry)
+        if owner == 'none':
+            if mine:
+                return 'already'
+            if named[1] != found['owner']:
+                return 'other'
+            at = entry['written']
+        else:
+            if named[1] == owner:
+                return 'already'
+            if not mine:
+                return 'other'
+            at = self.minute()
+        new = reowned(body, named, owner, at)
         fd, path = tempfile.mkstemp(dir=folder(self.module), prefix='.body-', suffix='.md')
         try:
             with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
@@ -1511,23 +1569,31 @@ class Round:
         entry = self.memory['returns'][found['session']]
         entry['failures'] += 1
         entry['at'] = stamp(self.clock())
-        self.save()
         if entry['failures'] >= RETURN_TRIES:
-            self.give_up(found)
+            # a senior that the last start left behind may still run: it is followed, not undone
+            if self.senior_since(found, entry):
+                entry['step'] = 'started'
+            else:
+                self.save()
+                self.give_up(found)
+                return
+        self.save()
+
+    def senior_since(self, found, entry):
+        """Whether a senior that names the pull request started at or after `written`."""
+        written = parse_minute(entry['written'])
+        return any(at >= written
+                   for at in senior_starts(self.junior, found['pull_request']))
 
     def give_up(self, found):
         """Give the owner of a released lane back to the junior, so that the sweep lists it. When
         the edit fails, the record stays for the next pass."""
         pull_request = found['pull_request']
-        since = parse_time(found['ended'])
-        if any(at > since for at in senior_starts(self.junior, pull_request)):
-            self.done(found)
-            return
         if self.dry:
             self.skip_return(pull_request, 'given up')
             return
         try:
-            said = self.set_owner(pull_request, 'none', found['owner'])
+            said = self.set_owner(found, found['owner'])
         except ReadFailed:
             self.count('return-failed', pull_request)
             return
@@ -4027,8 +4093,13 @@ def selftest(junior, module):
             def lane_line(owner, since='2026-12-01T09:00Z'):
                 return f'**Lane:** `lane/x` \u00b7 **Owner:** `{owner}` since {since}'
 
-            def body_of(owner):
-                return lane_line(owner) + '\r\n\r\nThe rest, `kept` since 2026-12-01T00:00Z.\r\n'
+            def body_of(owner, since='2026-12-01T09:00Z'):
+                return (lane_line(owner, since)
+                        + '\r\n\r\nThe rest, `kept` since 2026-12-01T00:00Z.\r\n')
+
+            def minute(**span):
+                """The time that long ago, as a lane line has it."""
+                return (now - datetime.timedelta(**span)).strftime('%Y-%m-%dT%H:%MZ')
 
             class Pulls(Allowance):
                 """`gh` with pull requests: the query of the returns, `pr view` and `pr edit`."""
@@ -4121,6 +4192,8 @@ def selftest(junior, module):
             def record(state, step='releasing', failures=0, minutes=61, **fields):
                 entry = {'ended': state['ended'], 'at': ago(minutes=minutes), 'step': step,
                          'failures': failures}
+                if step in ('releasing', 'started'):
+                    entry['written'] = minute(minutes=minutes)
                 entry.update(fields)
                 return entry
 
@@ -4149,7 +4222,7 @@ def selftest(junior, module):
                          start_argv(state)],
                         [(pr, lane_line('none', now_minutes)
                           + body_of('x')[len(lane_line('x')):])],
-                        expected, 0o600, ('done', 0), f'return {seat_session} {pr}',
+                        expected, 0o600, ('started', 0), f'return {seat_session} {pr}',
                         [stamp(now)]))
                 expect('return started',
                        (len(gh.queries()), len(gh.views()),
@@ -4157,7 +4230,8 @@ def selftest(junior, module):
                                if name.startswith('.body-'))),
                        (1, 1, []))
                 commands, gh.calls = returning(), []
-                r = passed(commands, gh, at=later(61))
+                with running('a', agent='senior-engineer', pull_request=pr, started=stamp(now)):
+                    r = passed(commands, gh, at=later(61))
                 expect('return started', (seniors(r), gh.queries(), gh.views()), ([], [], []))
 
             with scratch():
@@ -4412,7 +4486,7 @@ def selftest(junior, module):
             expect('return closed', got, [([], [], ('done', 0))] * 3)
 
             def released(minutes=61, failures=0, age=30, senior_since=None, owner='none',
-                         answer=None, gh_hook=None):
+                         answer=None):
                 """A pass over a `releasing` record `minutes` old whose end is `age` old."""
                 with scratch():
                     state = ended(minutes=age)
@@ -4422,22 +4496,21 @@ def selftest(junior, module):
                         ran('a', agent='senior-engineer', pull_request=pr,
                             started=ago(minutes=senior_since), minutes=senior_since)
                     gh = Pulls().open(state, body=body_of(
-                        state['owner'] if owner == 'junior' else owner))
-                    if gh_hook:
-                        gh.hooks['before edit'] = gh_hook
+                        state['owner'] if owner == 'junior' else owner, minute(minutes=minutes)))
                     r = passed(returning(start=answer), gh)
                     return (len(seniors(r)), [text.split('`')[3:4] == [state['owner']]
                                               for _name, text in gh.edits],
                             recorded(), parts_of(r))
 
             done = f'return {seat_session} {pr}'
+            back = (0, [True], ('done', 0), [f'return-given-up {pr}'])
             expect('return cut short',
-                   [released(), released(senior_since=20), released(senior_since=45),
-                    released(minutes=59), released(owner='junior'),
+                   [released(), released(senior_since=20), released(senior_since=61),
+                    released(senior_since=90), released(minutes=59), released(owner='junior'),
                     released(owner='opencode@h/someone')],
-                   [(1, [], ('done', 0), [done]), (0, [], ('done', 0), []),
-                    (1, [], ('done', 0), [done]), (0, [], ('releasing', 0), []),
-                    (1, [False], ('done', 0), [done]), (0, [], ('done', 0), [])])
+                   [(1, [], ('started', 0), [done]), back, back, (1, [], ('started', 0), [done]),
+                    (0, [], ('releasing', 0), []), (1, [False], ('started', 0), [done]),
+                    (0, [], ('done', 0), [])])
 
             with scratch():
                 state = ended()
@@ -4454,7 +4527,8 @@ def selftest(junior, module):
                     state = ended(**fields)
                     remember(returns={sid('j'): record(state)})
                     line = state['owner'] if owner == 'junior' else owner
-                    gh = Pulls().open(state, **dict(pull or {}, body=body_of(line)))
+                    gh = Pulls().open(state, **dict(pull or {},
+                                                    body=body_of(line, minute(minutes=61))))
                     if fails:
                         gh.hooks['before edit'] = refusing
                     got = []
@@ -4485,7 +4559,7 @@ def selftest(junior, module):
             expect('return held after a release',
                    [held_release(security, owner='junior'), held_release(security, dry=True)],
                    [[(0, [], ('done', 0), [f'return-held {pr} (security)'])],
-                    [(0, [], ('releasing', 0), [f'return-held {pr} (security)'])]])
+                    [(0, [], ('releasing', 0), [])]])
 
             class Cut(BaseException):
                 """A pass that ends at the edit."""
@@ -4505,8 +4579,10 @@ def selftest(junior, module):
                 del gh.hooks['edit']
                 after = (recorded(), gh.body().startswith(lane_line('none', now_minutes)))
                 r = passed(returning(), gh, at=later(61))
-                expect('return cut short', (after, len(seniors(r)), len(gh.edits), recorded()),
-                       ((('releasing', 0), True), 1, 1, ('done', 0)))
+                expect('return cut short',
+                       (after, len(seniors(r)), len(gh.edits), recorded(),
+                        memory().get('returns', {}).get(sid('j'), {}).get('written')),
+                       ((('releasing', 0), True), 1, 1, ('started', 0), now_minutes))
 
             got = []
             for owner in ('opencode@h/someone', 'none'):
@@ -4590,7 +4666,7 @@ def selftest(junior, module):
                 state = ended()
                 gh = Pulls(state)
                 remember(returns={sid('j'): record(state, failures=3, minutes=1)})
-                gh.pulls[pr]['body'] = body_of('none')
+                gh.pulls[pr]['body'] = body_of('none', minute(minutes=1))
                 gh.hooks['before edit'] = refusing
                 r = passed(returning(), gh)
                 first = (recorded(), parts_of(r))
@@ -4604,7 +4680,7 @@ def selftest(junior, module):
             for body in ('', body_of('opencode@h/someone')):
                 with scratch():
                     state = ended()
-                    gh = Pulls().open(state, body=body_of('none'))
+                    gh = Pulls().open(state, body=body_of('none', minute(minutes=1)))
                     remember(returns={sid('j'): record(state, failures=3, minutes=1)})
                     gh.hooks['view'] = lambda name, body=body: gh.pulls[name].update(body=body)
                     r = passed(returning(), gh)
@@ -4622,11 +4698,11 @@ def selftest(junior, module):
             def senior_appears(_argv):
                 ran('a', agent='senior-engineer', pull_request=pr, started=ago(minutes=-1),
                     minutes=0)
-                return 0, 'something else\n', '', False
+                return -2, '', '', True
 
-            expect('return start that did not fail',
+            expect('return third failure ran',
                    released(failures=2, answer=senior_appears),
-                   (1, [], ('done', 3), [f'return-failed 1 ({pr})']))
+                   (1, [], ('started', 3), [f'return-timeout 1 ({pr})']))
 
             bad_waits = (lambda _argv: (1, f'junior {sid("j")} done {pr}\n', '', False),
                          lambda _argv: (0, f'junior {sid("k")} done {pr}\n', '', False),
@@ -4662,15 +4738,16 @@ def selftest(junior, module):
                 r = passed(commands, gh)
                 before = (len(seniors(r)), recorded(), recorded('k'))
                 early = passed(returning(wait=bad_waits[0]), gh, at=later(59))
-                gh.pulls[pr]['body'] = body_of('none')
+                gh.pulls[pr]['body'] = body_of('none', now_minutes)
                 r = passed(returning(), gh, at=later(60))
                 expect('return waiter fails',
-                       (before, parts_of(early), seniors(r), recorded()),
-                       ((1, ('resting', 0), ('done', 0)), [], [], ('done', 0)))
+                       (before, parts_of(early), seniors(r), recorded(), recorded('k')),
+                       ((1, ('resting', 0), ('started', 0)), [f'return-given-up {other_pr}'], [],
+                        ('done', 0), ('done', 0)))
 
             with scratch():
                 state = ended()
-                gh = Pulls().open(state, body=body_of('none'))
+                gh = Pulls().open(state, body=body_of('none', minute(minutes=61)))
                 remember(returns={sid('j'): record(state, failures=1)})
                 r = passed(returning(wait=bad_waits[0]), gh)
                 first = recorded()
@@ -4708,7 +4785,7 @@ def selftest(junior, module):
                 expect('return start queued',
                        (seniors(standing), seniors(lost_early), len(seniors(lost)),
                         recorded()),
-                       ([], [], 1, ('done', 0)))
+                       ([], [], 1, ('started', 0)))
 
             with scratch():
                 state = ended()
@@ -4718,7 +4795,8 @@ def selftest(junior, module):
                 ran('a', agent='senior-engineer', pull_request=pr,
                     started=stamp(later(1)), minutes=-2)
                 r = passed(returning(), gh, at=later(61))
-                expect('return start queued', (seniors(r), recorded()), ([], ('done', 0)))
+                expect('return start queued', (seniors(r), recorded(), parts_of(r), len(gh.edits)),
+                       ([], ('done', 0), [f'return-given-up {pr}'], 2))
 
             expect('return given up by age',
                    [released(age=24 * 60), released(age=30 * 60, minutes=1),
@@ -4726,10 +4804,8 @@ def selftest(junior, module):
                     released(age=30 * 60, owner='opencode@h/someone'),
                     released(age=30 * 60, senior_since=20),
                     released(age=30 * 60, owner='junior')],
-                   [(0, [True], ('done', 0), [f'return-given-up {pr}']),
-                    (0, [True], ('done', 0), [f'return-given-up {pr}']),
-                    (1, [], ('done', 0), [done]),
-                    (0, [], ('done', 0), []), (0, [], ('done', 0), []),
+                   [back, back, (1, [], ('started', 0), [done]),
+                    (0, [], ('done', 0), []), back,
                     (0, [], ('done', 0), [f'return-given-up {pr}'])])
 
             with scratch():
@@ -4742,18 +4818,19 @@ def selftest(junior, module):
                 gh.open(state)
                 r = passed(returning(), gh, at=later(61))
                 expect('return again', (len(seniors(r)), len(gh.edits), recorded()),
-                       (1, 2, ('done', 0)))
+                       (1, 2, ('started', 0)))
 
             with scratch():
-                old, fresh, going_on = (ended(name, 25 * 60) for name in 'jkl')
+                old, fresh, going_on, taken = (ended(name, 25 * 60) for name in 'jkln')
                 new = ended('m', 24 * 60)
                 remember(returns={sid('j'): record(old, 'done'),
                                   sid('k'): record(fresh, 'resting'),
                                   sid('l'): record(going_on, minutes=1),
-                                  sid('m'): record(new, 'done')})
+                                  sid('m'): record(new, 'done'),
+                                  sid('n'): record(taken, 'started')})
                 passed(returning(), Pulls())
                 expect('return drops old records', sorted(memory().get('returns', {})),
-                       [sid('l'), sid('m')])
+                       [sid('l'), sid('m'), sid('n')])
 
             got = []
             for label in ('no slot', 'daily limit', 'credit'):
@@ -4886,8 +4963,167 @@ def selftest(junior, module):
 
             with scratch():
                 state = ended()
-                gh = Pulls().open(state, body=body_of('none'))
+                gh = Pulls().open(state, body=body_of('none', minute(minutes=61)))
                 remember(returns={sid('j'): record(state, failures=3)})
+                before = read('pass.json')
+                r = passed(returning(), gh, dry=True)
+                expect('return dry run',
+                       (r.lines[:-1], r.commands.calls, gh.edits, read('pass.json') == before),
+                       ([f'skip return {pr} given up'], [], [], True))
+
+            def dies(kind, after, fails=False):
+                """A senior that ended without taking the lane: the passes while it runs and
+                after. `kind` is how the first pass's start went."""
+                with scratch():
+                    state = ended()
+                    gh = Pulls(state)
+                    answers = {'started': None, 'queued': queues,
+                               'timeout': lambda _argv: (-2, '', '', True)}
+                    passed(returning(start=answers[kind]), gh)
+                    state_with()
+                    step = recorded()
+                    began = dict(agent='senior-engineer', pull_request=pr, started=stamp(later(1)))
+                    with running('a', **began):
+                        gh.calls = []
+                        passed(returning(), gh, at=later(after))
+                        during = (len(gh.queries()), recorded() == step)
+                    ran('a', minutes=-1, **began)
+                    if fails:
+                        gh.hooks['before edit'] = refusing
+                    got = []
+                    for minutes in (after, after + 1) if fails else (after,):
+                        r = passed(returning(), gh, at=later(minutes))
+                        got.append((len(seniors(r)), gh.body() == body_of(
+                            state['owner'], later(minutes).strftime('%Y-%m-%dT%H:%MZ')),
+                            recorded(), parts_of(r)))
+                        gh.hooks.pop('before edit', None)
+                    return step, during, got
+
+            def came_back(failures=0):
+                return (0, True, ('done', failures), [f'return-given-up {pr}'])
+
+            day = 25 * 60
+            expect('return senior dies first',
+                   [dies('started', 1), dies('started', day), dies('queued', day),
+                    dies('timeout', day)],
+                   [(('started', 0), (0, True), [came_back()])] * 2
+                   + [(('releasing', 0), (0, True), [came_back()]),
+                      (('releasing', 1), (0, True), [came_back(1)])])
+            expect('return senior dies first', dies('started', 1, fails=True),
+                   (('started', 0), (0, True),
+                    [(0, False, ('started', 0), [f'return-failed 1 ({pr})']),
+                     came_back()]))
+
+            def followed(step, owner, since=None, failures=0, **fields):
+                """One pass over a record of `step` with no senior's state, the line naming
+                `owner` at `since`, the record's `written` when None."""
+                with scratch():
+                    state = ended()
+                    remember(returns={sid('j'): record(state, step, failures=failures,
+                                                       **fields)})
+                    line = state['owner'] if owner == 'junior' else owner
+                    gh = Pulls().open(state, body=body_of(line, since or minute(
+                        minutes=fields.get('minutes', 61))))
+                    r = passed(returning(), gh)
+                    return len(seniors(r)), len(gh.edits), recorded(), parts_of(r)
+
+            # a `started` record has no rest, and needs no senior's state to give the lane back
+            expect('return senior dies first', followed('started', 'none', minutes=1),
+                   (0, 1, ('done', 0), [f'return-given-up {pr}']))
+            left = (0, 0, ('done', 0), [])
+            expect('return senior took the lane',
+                   [followed(step, owner, since) for step in ('started', 'releasing')
+                    for owner, since in (('opencode@h/senior', None),
+                                         ('none', '2026-12-01T09:00Z'))],
+                   [left] * 4)
+            expect('return senior took the lane', followed('started', 'junior'), left)
+
+            with scratch():
+                state = ended()
+                remember(returns={sid('j'): record(state, 'started')})
+                no_time = '**Lane:** `lane/x` \u00b7 **Owner:** `none`\nbody\n'
+                gh = Pulls().open(state, body=no_time)
+                r = passed(returning(), gh)
+                expect('return senior took the lane: a line with no time',
+                       (seniors(r), gh.edits, recorded()), ([], [], ('done', 0)))
+
+            with scratch():
+                state = ended()
+                hand_off(a)
+                state_with(rows=3)
+                gh = Pulls(state)
+                passed(returning(), gh)
+                expect('return gives back without room: a new end is not read',
+                       ([call for call in gh.calls if call[:2] == ('api', 'graphql')], recorded()),
+                       ([], None))
+
+            with scratch():
+                state = ended()
+                gh = Pulls(state)
+                gh.hooks['view'] = lambda name: gh.pulls[name].update(
+                    body=body_of('none', now_minutes))
+                r = passed(returning(), gh)
+                expect('return changed under it: released in the same minute',
+                       (seniors(r), gh.edits, recorded()), ([], [], ('done', 0)))
+
+            with scratch():
+                state = ended()
+                remember(returns={sid('j'): record(state)})
+                gh = Pulls().open(state, body=body_of('none', minute(minutes=61)))
+                gh.hooks['view'] = lambda name: gh.pulls[name].update(
+                    body=body_of('none', '2026-12-01T09:00Z'))
+                r = passed(returning(), gh)
+                expect('return senior took the lane: before the second read',
+                       (seniors(r), gh.edits, recorded()), ([], [], ('done', 0)))
+
+            got = []
+            for new_step in ('started', 'releasing'):
+                with scratch():
+                    state = ended()
+                    remember(returns={sid('j'): record(state, new_step, failures=3, minutes=1)})
+                    gh = Pulls().open(state, body=body_of('none', minute(minutes=1)))
+                    gh.hooks['view'] = lambda name: gh.pulls[name].update(
+                        body=body_of('none', '2026-12-01T09:00Z'))
+                    r = passed(returning(), gh)
+                    got.append((gh.edits, recorded(), parts_of(r)))
+            expect('return put back left alone: another time', got, [([], ('done', 3), [])] * 2)
+
+            def without_room(label):
+                """The step with its room taken: a released lane, one to try again and a new
+                end."""
+                with scratch(answered=label != 'credit'):
+                    first = ended('j', 40)
+                    second, third = ended('k', 30, other_pr), ended('l', 20, 'nifeos/r#5')
+                    if label == 'credit':
+                        # old enough that no run shows that the provider answers
+                        for found in (first, second, third):
+                            ran(found['session'][4], minutes=200, **{
+                                key: found[key] for key in (
+                                    'agent', 'owner', 'pull_request', 'worktree', 'branch',
+                                    'base', 'runs', 'summary')})
+                            found['ended'] = ago(minutes=200)
+                    remember(returns={sid('j'): record(first, 'started'),
+                                      sid('k'): record(second)})
+                    hand_off(a)
+                    if label == 'slot':
+                        state_with(rows=3)
+                    if label == 'daily limit':
+                        set_policy(limit=1)
+                    gh = Pulls(first, second, third)
+                    for found in (first, second):
+                        gh.open(found, body=body_of('none', minute(minutes=61)))
+                    r = passed(returning(), gh)
+                    return (seniors(r), [name for name, _text in gh.edits], recorded(),
+                            recorded('k'), recorded('l'), len(gh.queries()))
+
+            expect('return gives back without room',
+                   [without_room(label) for label in ('slot', 'daily limit', 'credit')],
+                   [([], [pr], ('done', 0), ('releasing', 0), None, 1)] * 3)
+
+            with scratch():
+                state = ended()
+                remember(returns={sid('j'): record(state, 'started')})
+                gh = Pulls().open(state, body=body_of('none', minute(minutes=61)))
                 before = read('pass.json')
                 r = passed(returning(), gh, dry=True)
                 expect('return dry run',
@@ -4898,7 +5134,9 @@ def selftest(junior, module):
             entry = {'ended': ago(minutes=30), 'at': ago(minutes=1), 'step': 'done',
                      'failures': 0}
             damaged = ([], {'s': []}, {'s': dict(entry, ended='x')}, {'s': dict(entry, at='x')},
-                       {'s': dict(entry, step='x')}, {'s': dict(entry, failures='0')})
+                       {'s': dict(entry, step='x')}, {'s': dict(entry, failures='0')},
+                       {'s': dict(entry, step='releasing')}, {'s': dict(entry, step='started')},
+                       {'s': dict(entry, step='started', written=ago(minutes=1))})
             for value in damaged:
                 with scratch():
                     remember(returns=value)

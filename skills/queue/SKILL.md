@@ -318,10 +318,12 @@ nobody has taken after ten minutes, and releases and starts as the junior-waiter
 says, with a brief that lets the senior mark ready and arm once the final review is clean on the
 current head, and that refuses both for a pull request labelled `needs-architect` or `needs-bench`
 (nifeos/agent_workflow#489). It starts only a Flash senior, on a lane that a Flash senior specified.
-It holds, with the owner line as it is, a lane whose junior a Claude agent or an unknown one
-launched, a pull request labelled `security`, one with a `STOP sonnet-fallback` line, a junior whose
-worktree is gone, and a pull request on which six seniors started in 24 hours. The next sweep routes
-a held lane.
+It holds, with the owner line as it is, or with the junior's owner written back where a pass had
+released it, a lane whose junior a Claude agent or an unknown one launched, a pull request labelled
+`security`, one with a `STOP sonnet-fallback` line, a junior whose worktree is gone, and a pull
+request on which six seniors started in 24 hours. The next sweep routes a held lane. A lane whose
+returned senior ended without taking it gets the junior's owner back too, and the pass starts no
+other senior for that end.
 
 ## Routing
 

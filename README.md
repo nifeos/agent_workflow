@@ -661,12 +661,12 @@ says so when it is off.
 is a run that outlived its pass, as it should.
 
 A pass starts, within the limits above: the plan and final reviews that wait for a slot; the juniors
-whose hand-offs wait; the starts that the launcher queued; the hourly sweep; and a repository owner
-in each repository that has work. It does not start: the watch runs that a sweep asks for
-(nifeos/agent_workflow#474); the senior that answers a review, which the next sweep starts; a run
-that a reboot or a signal cut short (nifeos/agent_workflow#387); a senior on Claude for a security
-lane, or on Sonnet after a second send-back; and anything that waits on a person's ruling. It merges
-nothing itself: the runs it starts arm pull requests by their own rules.
+whose hand-offs wait; the senior that follows a junior; the starts that the launcher queued; the
+hourly sweep; and a repository owner in each repository that has work. It does not start: the watch
+runs that a sweep asks for (nifeos/agent_workflow#474); the senior that answers a review, which the
+next sweep starts; a run that a reboot or a signal cut short (nifeos/agent_workflow#387); a senior
+on Claude for a security lane, or on Sonnet after a second send-back; and anything that waits on a
+person's ruling. It merges nothing itself: the runs it starts arm pull requests by their own rules.
 
 ## The promoted commit
 
