@@ -595,22 +595,22 @@ orchestrator's state file while no launcher runs; no key means started.
 
 A senior engineer that the launcher started may not start its junior, so it leaves a hand-off record
 on the host. `script/orchestrator pass` does one round and exits. Work that already waits on this
-host starts before new work, in this order: the plan and final reviews that found no slot
-(`script/review_wait next`), the juniors whose hand-offs wait (oldest first), the starts that the
-launcher queued (`script/opencode_junior drain`, once for each), a senior for each junior that ended
-and that nobody took in ten minutes, the hourly sweep when it is due, and then a repository owner in
-each repository that passes the seating tests of `skills/queue/SKILL.md`, while two slots are free
-for each. A sweep is due when the previous one began an hour ago or longer and none runs or is
-queued, and it needs one slot. The two free slots are for the owner and its first lane. A running
-owner that has no lane keeps the second one, in later passes too, and only new owners are held back
-by it. Reviews run on the Claude subscription, so they start whatever the credit word of the fleet's
-provider is. Under `order = "earliest-deadline-first"` a hand-off behind an earlier queued deadline
-waits for a later pass. A pass returns a senior only where a Flash senior specified the lane, and it
-releases the junior's owner first (`script/orchestrator_pass.py`, "THE RETURNS"). A pass calls no
-model and waits for no run. It adds no timer: a person runs it, and nothing here starts, enables or
-installs anything. Like `pause` and `start`, it is refused inside a session the launcher started.
-`script/orchestrator pass --dry-run` prints what a pass would do, starts nothing and is allowed
-there. `script/orchestrator status` also prints the last pass.
+host starts before new work, in this order: the plan and final reviews that found no slot or that a
+sweep queued (`script/review_wait next`), the juniors whose hand-offs wait (oldest first), the
+starts that the launcher queued (`script/opencode_junior drain`, once for each), a senior for each
+junior that ended and that nobody took in ten minutes, the hourly sweep when it is due, and then a
+repository owner in each repository that passes the seating tests of `skills/queue/SKILL.md`, while
+two slots are free for each. A sweep is due when the previous one began an hour ago or longer and
+none runs or is queued, and it needs one slot. The two free slots are for the owner and its first
+lane. A running owner that has no lane keeps the second one, in later passes too, and only new
+owners are held back by it. Reviews run on the Claude subscription, so they start whatever the
+credit word of the fleet's provider is. Under `order = "earliest-deadline-first"` a hand-off behind
+an earlier queued deadline waits for a later pass. A pass returns a senior only where a Flash senior
+specified the lane, and it releases the junior's owner first (`script/orchestrator_pass.py`, "THE
+RETURNS"). A pass calls no model and waits for no run. It adds no timer: a person runs it, and
+nothing here starts, enables or installs anything. Like `pause` and `start`, it is refused inside a
+session the launcher started. `script/orchestrator pass --dry-run` prints what a pass would do,
+starts nothing and is allowed there. `script/orchestrator status` also prints the last pass.
 
 A pass ends without a start when the fleet is paused, when the checkout that holds the launcher is
 on a branch, when it moved the checkout, when its checkout has changes or could not be moved, when
@@ -720,15 +720,16 @@ while `set` replaces the log is not lost. The log's path is passed as `--log <pa
 it), and neither is the sidecar. The commands and every refusal are at the top of
 `script/trial_log`.
 
-The launcher fills a lane's `limit_share` and `api_usd` with `script/trial_cost cells`. `limit_share`
-is the Claude components' observed share of the measured week limit, or the harness's own reading
-when it gives one, which wins; a missing count or an unmeasured week limit reads `missing`, never
-`0`. `api_usd` is opencode's reported cost for every opencode session in the lane (the senior,
-its reviewers and its juniors): `missing` when an opencode session ran without a reported cost, and
-`0.000` when the launcher reports `--api-usd 0` for a lane in which no opencode session ran. The raw
-counts go into the row's `notes` (`senior_tokens=<n>`, `review_model=<MODEL>`,
-`review_tokens=<TOKENS>`) so the analysis can recompute the share and the input-equivalent figures
-when a weight changes.
+The launcher fills a lane's `limit_share` and `api_usd` with `script/trial_cost cells`, and passes
+`--provider` when the senior or a reviewer ran on Flash. `limit_share` is the Claude components'
+observed share of the measured week limit, or the harness's own reading when it gives one, which
+wins; a missing count or an unmeasured week limit reads `missing`, never `0`. `api_usd` is
+opencode's reported cost for every opencode session in the lane (the senior, its reviewers and its
+juniors): `missing` when an opencode session ran without a reported cost, and `0.000` when the
+launcher reports `--api-usd 0` for a lane in which no opencode session ran. The raw counts go into
+the row's `notes` (`senior_tokens=<n>`, `provider=<openrouter|vercel>` for a Flash component,
+`review_model=<MODEL>`, `review_tokens=<TOKENS>`) so the analysis can recompute the share and the
+input-equivalent figures when a weight changes.
 The rule and its assumptions are at the top of `script/trial_cost`.
 
 ## Stalled lanes
