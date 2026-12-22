@@ -93,6 +93,11 @@ repository owner rules it provisionally (`agents/repo-owner.md`, "Asks").
 The review is of the ask itself, by a role other than its author, so a review that ran before the
 ask existed does not count. A fresh `pull-request-reviewer` reviews an ask the owner wrote.
 
+A crate's review package has its own test, [clearing a
+package](https://github.com/nifeos/record/blob/main/notes/crate-reviews.md#clearing-a-package). A
+package it clears, and the repository for a move already ruled, are not asked again, although
+creating a repository is an outward step.
+
 The ask comment stands alone on the item in one fixed form and opens with `Ask:`:
 
 ```markdown
