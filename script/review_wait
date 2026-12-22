@@ -626,6 +626,8 @@ def selftest_queue(check, home):
     future = '2999-01-01T00:00:00Z'
     review_body = '# Plan review of o/r#1\n\nLooks right.'
     reviewed = {'comments': [{'createdAt': future, 'body': review_body, 'url': 'https://r/1'}]}
+    pull_review = {'id': 1, 'html_url': 'https://github.com/o/r/pull/1#pullrequestreview-1',
+                   'body': review_body, 'state': 'COMMENTED', 'submitted_at': future}
     parents = [ids.mint(ids.default_ledger(), None, 'claude-code', agent_type='senior-engineer')
                for _ in range(3)]
     owners = [launcher.owner_of(ids, parent) for parent in parents]
@@ -880,7 +882,10 @@ def selftest_queue(check, home):
         # 10: a pull request that is not open, or answered, is dropped with no start.
         for label, pr_state, data, cause in (
                 ('merged', 'MERGED', {}, 'merged'), ('closed', 'CLOSED', {}, 'closed'),
-                ('answered', 'OPEN', reviewed, 'answered https://r/1')):
+                ('answered', 'OPEN', reviewed, 'answered https://r/1'),
+                ('answered by a pull request review', 'OPEN',
+                 {'reviews': [pull_review], 'comments': []},
+                 f'answered {pull_review["html_url"]}')):
             queue_one()
             states.append(pr_state)
             states_of_review.append(data)
@@ -1012,6 +1017,12 @@ def selftest_queue(check, home):
         check('16: a shepherd that cannot start is no failure', (code, events(out), entries()),
               (0, [f'event {pr} review-landed https://r/1',
                    'review_wait: shepherd not started: no more processes'], []))
+        queue_one()
+        replies.append(done)
+        states_of_review.extend([{}, {'reviews': [pull_review], 'comments': []}])
+        code, out, _err = call('carry', pr)
+        check('16: a pull request review lands', (code, events(out), entries()),
+              (0, [f'event {pr} review-landed {pull_review["html_url"]}'], []))
 
         # 17: a second refused run takes the new `requested` and keeps the place.
         for text in ('review it\n', 'review it again\n'):
