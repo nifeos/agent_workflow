@@ -9,7 +9,9 @@ each two-character sequence `\\n` (backslash, n) replaced by a newline, flushes 
 once; it neither starts a grandchild nor writes the pid file.
 
 When $FAKE_OPENCODE_RUN is set, `run` first runs it with `sh -c`, as a junior's tool call would,
-with $FAKE_OPENCODE_SESSION set to the session, then waits up to 30 seconds for the file $FAKE_OPENCODE_RUN_DONE to exist, and goes on as above.
+with $FAKE_OPENCODE_SESSION set to the session and $FAKE_OPENCODE_PROMPT to the last argument of
+`run`, the prompt, then waits up to 30 seconds for the file $FAKE_OPENCODE_RUN_DONE to exist, and
+goes on as above.
 
 `session export <id>`, when $FAKE_OPENCODE_EXPORT is set, writes a padded export of the session to
 stdout: all of it when stdout is a regular file, and only its first 262,144 bytes when it is not,
@@ -58,7 +60,8 @@ print(json.dumps({'type': 'step_start', 'sessionID': session}), flush=True)
 command = os.environ.get('FAKE_OPENCODE_RUN')
 if command is not None:
     subprocess.run(['sh', '-c', command], check=False,
-                   env=dict(os.environ, FAKE_OPENCODE_SESSION=session))
+                   env=dict(os.environ, FAKE_OPENCODE_SESSION=session,
+                            FAKE_OPENCODE_PROMPT=sys.argv[-1]))
     for _ in range(600):
         if os.path.exists(os.environ['FAKE_OPENCODE_RUN_DONE']):
             break
