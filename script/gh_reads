@@ -1,0 +1,449 @@
+#!/usr/bin/env python3
+"""Explain and measure the reads that go with a read-only App token (`script/gh_reads.py`).
+
+    script/gh_reads allowances
+    script/gh_reads explain -- <gh arguments>
+    script/gh_reads --selftest
+
+`allowances` prints three lines, `login`, `github-reads@nifeos` and `github-reads@partsfoundry`,
+each `<name> core <used>/<limit> resets <HH:MM>Z graphql <used>/<limit> resets <HH:MM>Z`, read
+from GitHub's `rate_limit`, which costs nothing. One that cannot be read prints `<name> unread`.
+
+`explain` prints `app` when the rule would send the call with an App's token and `login` when it
+would not. It judges the arguments alone: at run time an environment variable or a terminal can
+still keep a call with the login.
+
+EXITS. 0 on success; 1 when an allowance is unread or `--selftest` finds a failure; 2 on a usage
+fault.
+
+`--selftest` runs every check against a stand-in `gh` in a temporary folder, with the token mint
+replaced in process. It makes no request.
+"""
+
+import datetime
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import types
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, HERE)
+
+import gh_reads
+import role_permissions
+
+
+def _allowance(name, repository):
+    """One `allowances` line, or `<name> unread`. `repository` is `None` for the login."""
+    try:
+        environment = dict(os.environ)
+        if repository is not None:
+            import installation_tokens
+            environment["GH_TOKEN"] = installation_tokens.mint(gh_reads.ROLE, repository).value
+        done = subprocess.run(
+            [gh_reads.real_gh(), "api", "--hostname", "github.com", "rate_limit"],
+            env=environment, stdin=subprocess.DEVNULL, capture_output=True, check=True,
+            timeout=60)
+        resources = json.loads(done.stdout)["resources"]
+        parts = [name]
+        for kind in ("core", "graphql"):
+            row = resources[kind]
+            reset = datetime.datetime.fromtimestamp(row["reset"], datetime.timezone.utc)
+            parts.append(f"{kind} {int(row['used'])}/{int(row['limit'])} "
+                         f"resets {reset:%H:%M}Z")
+        return " ".join(parts)
+    except Exception:  # noqa: BLE001 - any failure is an unread allowance, and prints no token
+        return f"{name} unread"
+
+
+def allowances():
+    rows = [("login", None)]
+    rows += [(f"{gh_reads.ROLE}@{repository.split('/')[0]}", repository)
+             for repository in gh_reads.REPOSITORIES]
+    status = 0
+    for name, repository in rows:
+        line = _allowance(name, repository)
+        print(line)
+        if line.endswith(" unread"):
+            status = 1
+    return status
+
+
+# The self-test.
+
+# Each token is this and the organization. The stand-in knows the prefix alone, so that no file
+# holds a whole token unless the code under test wrote it.
+PREFIX = "tok-selftest-"
+
+STAND_IN = r'''
+import base64, json, os, sys
+
+value = os.environ.get("GH_TOKEN")
+kind = None
+if value is not None:
+    kind = value[len("PREFIX"):] if value.startswith("PREFIX") else "other"
+with open(os.environ["STAND_IN_LOG"], "a") as log:
+    log.write(json.dumps({"arguments": sys.argv[1:], "token": kind}) + "\n")
+plan = json.loads(os.environ.get("STAND_IN_PLAN", "{}"))
+plan = plan.get("login" if kind in (None, "other") else "app", {})
+sys.stdout.buffer.write(base64.b64decode(plan.get("out", "")))
+sys.stderr.buffer.write(base64.b64decode(plan.get("err", "")))
+if plan.get("leak") == "out":
+    sys.stdout.write(value)
+if plan.get("leak") == "err":
+    sys.stderr.write(value)
+sys.exit(plan.get("exit", 0))
+'''.replace("PREFIX", PREFIX)
+
+READ = ["pr", "view", "1", "--json", "title"]
+WRITE = ["issue", "comment", "1", "--body", "text"]
+
+
+def _plan(**branches):
+    """The stand-in's plan: `app` and `login`, each with `out`, `err`, `exit` and `leak`."""
+    import base64
+    return json.dumps({
+        branch: {key: base64.b64encode(value).decode() if isinstance(value, bytes) else value
+                 for key, value in answer.items()}
+        for branch, answer in branches.items()})
+
+
+class _Harness:
+    """A temporary folder with the stand-in `gh`, and `gh_reads.run` in a forked process."""
+
+    def __init__(self, directory):
+        self.directory = directory
+        self.bin = os.path.join(directory, "bin")
+        self.temporary = os.path.join(directory, "tmp")
+        os.mkdir(self.bin)
+        os.mkdir(self.temporary)
+        path = os.path.join(self.bin, "gh")
+        with open(path, "w") as handle:
+            handle.write(f"#!{sys.executable}\n{STAND_IN}")
+        os.chmod(path, 0o755)
+        self.count = 0
+
+    def run(self, arguments, plan=None, environment=None, mint="works", closed=False):
+        """`(status, stdout, stderr, calls)` of `gh_reads.run(arguments)`.
+
+        `mint` is `works`, `raises` or `no import`. `closed` gives stdout a pipe nobody reads.
+        """
+        self.count += 1
+        base = os.path.join(self.directory, f"run{self.count}")
+        log, out, err = base + ".log", base + ".out", base + ".err"
+        child = os.fork()
+        if child == 0:
+            status = 70
+            try:
+                descriptor = os.open(err, os.O_WRONLY | os.O_CREAT, 0o600)
+                os.dup2(descriptor, 2)
+                if closed:
+                    reader, descriptor = os.pipe()
+                    os.close(reader)
+                else:
+                    descriptor = os.open(out, os.O_WRONLY | os.O_CREAT, 0o600)
+                os.dup2(descriptor, 1)
+                sys.stdout = os.fdopen(1, "w", closefd=False)
+                sys.stderr = os.fdopen(2, "w", closefd=False)
+                os.environ.clear()
+                os.environ.update({"PATH": self.bin, "STAND_IN_LOG": log,
+                                   "STAND_IN_PLAN": plan or "{}", **(environment or {})})
+                tempfile.tempdir = self.temporary
+
+                def minted(role, repository):
+                    if mint == "raises" or role != gh_reads.ROLE:
+                        raise RuntimeError("no token")
+                    return types.SimpleNamespace(value=PREFIX + repository.split("/")[0])
+
+                module = types.ModuleType("installation_tokens")
+                module.mint = minted
+                sys.modules["installation_tokens"] = None if mint == "no import" else module
+                status = gh_reads.run(arguments)
+                sys.stderr.flush()
+            except BaseException as error:  # noqa: BLE001 - the parent reads it from stderr
+                os.write(2, f"{type(error).__name__}: {error}".encode())
+            finally:
+                os._exit(status)
+        _child, waited = os.waitpid(child, 0)
+        status = os.waitstatus_to_exitcode(waited)
+        return status, _contents(out), _contents(err), _calls(log)
+
+
+def _contents(path):
+    if not os.path.exists(path):
+        return b""
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
+def _calls(log):
+    return [json.loads(line) for line in _contents(log).splitlines()]
+
+
+def _tokens(calls):
+    return [call["token"] for call in calls]
+
+
+def _moves_cases():
+    """`(arguments, expected)` for `gh_reads.moves`."""
+    yes, no = [], []
+    add = lambda cases, *texts: cases.extend(text.split() for text in texts)
+    # Test 2: each row of the table, one accepted form and one refused.
+    add(yes, "issue view 1", "issue view 1 -R o/n --json title,body --jq .title",
+        "pr view", "pr view 1 --repo=o/n -t {{.title}} --json=title",
+        "pr view 1 --json comments --jq .comments", "issue view 1 --json reviews -q .reviews",
+        "issue list -L 5 -s all -A someone -a someone --state=open --limit 3",
+        "pr list --limit 5 --state open -H branch -B main --head=b --base=main -L 1",
+        "pr checks 1 --required --json name", "pr diff 1 --name-only --patch --color never",
+        "run view 1 -j 2 -a 1 --log --log-failed --exit-status -v --verbose --job=2",
+        "run list -w ci -b main -c abc -e push -s success -u someone --limit 3",
+        "label list -R o/n --limit 3")
+    add(no, "issue view 1 2", "issue view 1 --comments", "pr view 1 --web",
+        "pr view 1 --json comments", "pr view 1 --json=title,latestReviews",
+        "pr view 1 --json reviews", "pr view 1 --json", "pr view 1 --jq=", "pr view 1 -q.title",
+        "issue list extra", "issue list -l bug", "issue list --label=bug", "issue list -m v1",
+        "issue list --search text", "pr list -A someone", "pr list -a someone",
+        "pr list --search text", "pr checks 1 --watch", "pr checks 1 --required=true",
+        "pr checks 1 2", "pr diff 1 --json title", "pr diff 1 --web", "run view 1 2",
+        "run view 1 --web", "run list 1", "run list --all", "label list --search text",
+        "label list extra", "issue view 1 -R x.ghe.com/o/n", "pr view 1 -R github.com/o/n",
+        "pr list --repo=https://github.com/o/n", "repo view", "pr edit 1", "pr merge 1",
+        "issue comment 1", "issue create", "auth token", "search issues text", "pr",
+        "-R o/n pr view 1")
+    # Test 1: each word, in a call that would move without it.
+    for word in ("viewer", "authorAssociation", "author_association", "@me", "membersWithRole",
+                 "organization(", "user (", "search(", "repositoryOwner", "Collaborator",
+                 "releases", "rateLimit", "blockedBy", "blocked_by", "blocking",
+                 "closingIssuesReferences", "env", "$ENV", "env.GH_TOKEN"):
+        no.append(["pr", "view", "1", "--json", "title", "--jq", word])
+    add(no, "pr view 1 --json blockedBy", "pr view 1 --json closingIssuesReferences",
+        "api repos/o/n/issues/1/dependencies/blocked_by --jq .", "issue list -a @me",
+        "api repos/o/n/issues --jq env.GH_TOKEN", "api repos/o/n/issues -q $ENV",
+        "api repos/o/n/issues --jq env", "pr view 1 --json title -q env.GH_TOKEN",
+        "pr view 1 --json title -q $ENV", "pr view 1 --json title --jq env")
+    add(yes, "api repos/o/n/issues --jq .environment_url")
+    # Test 3, REST.
+    for name in ("issues", "pulls", "commits", "contents", "git", "branches", "tags", "compare",
+                 "labels", "milestones", "readme", "check-runs", "check-suites", "rules",
+                 "statuses", "actions/runs", "actions/jobs", "actions/workflows",
+                 "actions/artifacts"):
+        yes.append(["api", f"repos/o/n/{name}", "--jq", "."])
+        no.append(["api", f"repos/o/n/{name}-other", "--jq", "."])
+    add(yes, "api /repos/o/n/issues/1 -q .title",
+        "api repos/o/n/issues?state=all --paginate --slurp --silent --jq .",
+        "api repos/o/n/issues -X GET -f state=all --jq .",
+        "api repos/o/n/issues --method=GET -F per_page=1 --jq .",
+        "api repos/o/n/pulls -H Accept:x --header=Accept:x --cache 1h -p x --preview x"
+        " -t x --template x -X GET --raw-field a=b --field c=d --method GET --jq=.")
+    add(no, "api repos/o/n/issues", "api repos/o/n --jq .", "api orgs/o/members --jq .",
+        "api user --jq .", "api rate_limit --jq .",
+        "api repos/o/n/collaborators/x/permission --jq .",
+        "api repos/o/n/issues/../../../user --jq .",
+        "api https://api.github.com/repos/o/n/issues --jq .",
+        "api repos/{owner}/{repo}/issues --jq .", "api repos/o/n/issues repos/o/n/pulls --jq .",
+        "api --jq .", "api repos/o/n/issues -X POST --jq .", "api repos/o/n/issues -XPOST --jq .",
+        "api repos/o/n/issues --method=PATCH --jq .", "api repos/o/n/issues -f a=b --jq .",
+        "api repos/o/n/issues --input file --jq .", "api repos/o/n/issues -i --jq .",
+        "api repos/o/n/issues --include --jq .", "api repos/o/n/issues --verbose --jq .",
+        "api repos/o/n/issues --paginate=true --jq .",
+        "api repos/o/n/issues --hostname x.ghe.com --jq .",
+        "api repos/o/n/issues -X GET -F a=@file --jq .")
+    add(no, "api repos/o/n/pulls -XGET --jq .")
+    # Test 3, GraphQL.
+    query = lambda text, *more: ["api", "graphql", "-f", "query=" + text, *more]
+    yes += [query("query { repository { id } }"), query("\n  query Q {\n  a\n}\n"),
+            query("{ a }", "-X", "POST", "-F", "number=1", "--jq", ".data")]
+    no += [query("mutation { a }"), query("subscription { a }"), query("query { a } mutation"),
+           query("fragment x on Y { a }"), query("{ a }", "-X", "GET"),
+           query("{ a }", "-f", "query={ b }"), query("{ a }", "-F", "body=@file"),
+           ["api", "graphql", "-F", "query=@file"], ["api", "graphql"],
+           ["api", "/graphql", "-f", "query={ a }"], query("{ viewer { login } }"), []]
+    return [(case, True) for case in yes] + [(case, False) for case in no]
+
+
+def check_moves(_harness):
+    cases = _moves_cases()
+    if len(cases) < 40:
+        return f"only {len(cases)} cases"
+    wrong = [f"{arguments!r} is {not expected}" for arguments, expected in cases
+             if gh_reads.moves(arguments) is not expected]
+    return "; ".join(wrong[:5]) or None
+
+
+def check_read(harness):
+    answer = {"out": b"\xff\x00 out\n", "err": b"\xfe err\n"}
+    status, out, err, calls = harness.run(READ, _plan(app=answer))
+    if (status, out, err) != (0, answer["out"], answer["err"]):
+        return f"the caller got {(status, out, err)!r}"
+    if len(calls) != 1 or calls[0]["arguments"] != READ:
+        return f"the calls are {calls!r}"
+    if calls[0]["token"] not in ("nifeos", "partsfoundry"):
+        return f"the read ran with {calls[0]['token']!r}"
+    status, _out, err, _calls_ = harness.run(READ, _plan(app={"out": b"x"}), closed=True)
+    if (status, err) != (141, b""):
+        return f"a closed stdout gave {status} and {err!r}"
+    return None
+
+
+def check_login(harness):
+    for arguments, environment, token in (
+            (WRITE, {}, None), (READ, {"GH_TOKEN": "mine"}, "other"),
+            (READ, {"GH_DEBUG": "api"}, None), (READ, {"GH_HOST": "github.com"}, None)):
+        status, out, _err, calls = harness.run(
+            arguments, _plan(login={"out": b"login\n"}), environment)
+        if (status, out) != (0, b"login\n") or _tokens(calls) != [token]:
+            return f"{arguments!r} with {environment!r}: {status}, {out!r}, {calls!r}"
+    return None
+
+
+def check_rate_limit(harness):
+    for refusal in (b"API Rate Limit exceeded\n", b"gh: HTTP 429\n"):
+        status, out, err, calls = harness.run(
+            READ, _plan(app={"exit": 1, "out": b"app", "err": refusal}, login={"out": b"login"}))
+        tokens = _tokens(calls)
+        if sorted(tokens[:2]) != ["nifeos", "partsfoundry"] or tokens[2:] != [None]:
+            return f"the runs had {tokens!r}"
+        if (status, out, err) != (0, b"login", b""):
+            return f"the caller got {(status, out, err)!r}"
+    return None
+
+
+def check_not_found(harness):
+    status, out, err, calls = harness.run(READ, _plan(
+        app={"exit": 1, "out": b"app", "err": b"gh: Not Found (HTTP 404)\n"},
+        login={"exit": 4, "out": b"login out", "err": b"login err"}))
+    if len(calls) != 2 or calls[1]["token"] is not None:
+        return f"the calls are {calls!r}"
+    if (status, out, err) != (4, b"login out", b"login err"):
+        return f"the caller got {(status, out, err)!r}"
+    return None
+
+
+def check_no_mint(harness):
+    for mint in ("raises", "no import"):
+        for arguments in (READ, WRITE):
+            status, out, err, calls = harness.run(
+                arguments, _plan(login={"out": b"login"}), mint=mint)
+            if (status, out, err) != (0, b"login", b"") or _tokens(calls) != [None]:
+                return f"{mint}, {arguments!r}: {(status, out, err)!r}, {calls!r}"
+    return None
+
+
+def check_session_paths(harness):
+    """The program as a process, with two `session_path` folders and a link to one before `gh`."""
+    program = os.path.join(HERE, "session_path", "gh")
+    other = os.path.join(harness.directory, "other", "script")
+    os.makedirs(os.path.join(other, "session_path"))
+    shutil.copy(program, os.path.join(other, "session_path", "gh"))
+    shutil.copy(os.path.join(HERE, "gh_reads.py"), other)
+    linked = os.path.join(harness.directory, "linked")
+    os.mkdir(linked)
+    os.symlink(program, os.path.join(linked, "gh"))
+    folders = [linked, os.path.dirname(program), os.path.join(other, "session_path"), harness.bin]
+    log = os.path.join(harness.directory, "program.log")
+    process = subprocess.Popen(
+        [program, "issue", "comment", "1"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, start_new_session=True,
+        env={"PATH": os.pathsep.join(folders), "STAND_IN_LOG": log,
+             "INSTALLATION_TOKEN_CONFIG": os.path.join(harness.directory, "absent.toml")})
+    try:
+        _out, err = process.communicate(timeout=10)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.communicate()
+        return "no answer in 10 s: the programs call each other"
+    calls = _calls(log)
+    if process.returncode != 0 or calls != [{"arguments": ["issue", "comment", "1"],
+                                             "token": None}]:
+        return f"exit {process.returncode}, {err!r}, {calls!r}"
+    return None
+
+
+def check_token_stays(harness):
+    status, out, err, calls = harness.run(READ, _plan(app={"out": b"answer"}))
+    if status != 0 or out != b"answer":
+        return f"the read gave {(status, out, err)!r}"
+    for where, plan in (("out", {"leak": "out"}), ("err", {"leak": "err"}),
+                        ("a refusal", {"leak": "err", "exit": 1, "err": b"rate limit "})):
+        status, out, err, calls = harness.run(
+            READ, _plan(app=plan, login={"out": b"login"}))
+        if (status, out, err) != (0, b"login", b"") or len(calls) != 2:
+            return f"a token on {where}: {(status, out, err)!r}, {calls!r}"
+    if os.listdir(harness.temporary):
+        return f"files left behind: {os.listdir(harness.temporary)!r}"
+    for folder, _folders, names in os.walk(harness.directory):
+        for name in names:
+            data = _contents(os.path.join(folder, name))
+            if any((PREFIX + owner).encode() in data for owner in ("nifeos", "partsfoundry")):
+                return f"{name} holds a token"
+    return None
+
+
+def check_row(_harness):
+    role = role_permissions.load().get(gh_reads.ROLE)
+    if role is None or not role.permissions:
+        return "no row"
+    if set(role.permissions.values()) != {"read"} or role.workflows_on_request:
+        return f"the row holds {role.permissions!r}"
+    return None
+
+
+def check_association(harness):
+    for body in (b'{"author_association":"CONTRIBUTOR"}', b'{"authorAssociation":"MEMBER"}'):
+        status, out, err, calls = harness.run(
+            READ, _plan(app={"out": body}, login={"out": b"login"}))
+        if (status, out, err) != (0, b"login", b"") or len(calls) != 2:
+            return f"{body!r}: {(status, out, err)!r}, {calls!r}"
+    return None
+
+
+CHECKS = (
+    ("1 moves", check_moves),
+    ("2 a read", check_read),
+    ("3 the login's calls", check_login),
+    ("4 rate limit", check_rate_limit),
+    ("5 not found", check_not_found),
+    ("6 no mint", check_no_mint),
+    ("7 session paths", check_session_paths),
+    ("8 the token stays", check_token_stays),
+    ("9 the row", check_row),
+    ("10 association", check_association),
+)
+
+
+def selftest():
+    failures = 0
+    for name, function in CHECKS:
+        with tempfile.TemporaryDirectory() as directory:
+            try:
+                detail = function(_Harness(os.path.realpath(directory)))
+            except Exception as error:  # noqa: BLE001 - a selftest reports any failure
+                detail = f"{type(error).__name__}: {error}"
+        if detail:
+            print(f"FAIL {name}: {detail}")
+            failures += 1
+        else:
+            print(f"ok {name}")
+        sys.stdout.flush()
+    return 1 if failures else 0
+
+
+def main(argv):
+    if argv[1:] == ["--selftest"]:
+        return selftest()
+    if argv[1:] == ["allowances"]:
+        return allowances()
+    if argv[1:3] == ["explain", "--"]:
+        print("app" if gh_reads.moves(argv[3:]) else "login")
+        return 0
+    print(__doc__.split("\n\n")[1], file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

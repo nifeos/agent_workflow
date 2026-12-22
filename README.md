@@ -40,7 +40,7 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
 `script/installation_token --selftest`, `script/app_installations --selftest`,
 `script/sandbox --selftest`, `script/ownership_table --selftest`,
-`script/visible_text --selftest`, `script/owners --selftest`,
+`script/visible_text --selftest`, `script/owners --selftest`, `script/gh_reads --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
 duplicate action or a missing owner definition is a red run.
@@ -191,6 +191,12 @@ credential-helper protocol with that cached token, for one role on one repositor
 configuration is local to your machine,
 shaped like `script/installation_token.example.toml`; `script/installation_token apps` prints the
 permissions each App must hold.
+
+The `github-reads` row belongs to a program, not to an agent, and holds `read` alone.
+`script/session_path/gh` is a `gh` that sends the reads named by `script/gh_reads.py` with that
+row's token, so that they spend the `agents` App's hourly allowance, and everything else with the
+login. A read that fails with the token is run again with the login. `script/gh_reads allowances`
+prints what each has used. No session uses the program yet.
 
 `script/permission_probe` measures each row on `calef/agent-workflow-permission-canary` with
 Actions tokens narrowed by each job's `permissions:` block. `script/permission_probe workflow`
