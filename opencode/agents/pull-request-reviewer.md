@@ -6,7 +6,7 @@ description: >-
   pushes, merges or approves. With "plan" in the brief it reviews a lane's specification before any
   junior starts. Several can run in parallel for a queue.
 mode: all
-model: openrouter/deepseek/deepseek-v4.1-flash-1214
+model: vercel/deepseek/deepseek-v4.1-flash-1214
 permissions:
   - { action: "*", resource: "*", effect: deny }
   - { action: read, resource: "*", effect: allow }
@@ -96,12 +96,23 @@ head. Everything you say holds for that head.
    When the body opens with a `## Specification`, review the change against it too: each item
    done as it says, nothing done that it does not name, each commit message saying what it
    dictates, and each design file it names updated. When a `Plan send-back <n>:` comment with `n`
-   of 3 or more is followed by a `WAITING junior` line, with no `Ask:` comment between them, check
-   that each specification text applied under it is the suggested specification text of the
-   matching Blocking finding of that review verbatim; a mismatch is a Blocking finding, citing
-   both texts.
+   of 3 or more is followed by a `WAITING junior` or `WAITING junior-start` line, with no `Ask:`
+   comment between them, check that each specification text applied under it is the suggested
+   specification text of the matching Blocking finding of that review verbatim; a mismatch is a
+   Blocking finding, citing both texts.
 3. **The change.** Read the whole diff and the surrounding code it touches at both SHAs, not only
    the hunks. Describe the behavior before (base) and after (head) in concrete terms.
+   In nifeos/agent_workflow and partsfoundry/crate-workflows, a later final review is narrower
+   (`skills/writing/SKILL.md`, "The stopping rules"). It is a later one when a final review by this
+   role is already on the pull request; a plan review does not count. Anyone can post a review on a
+   public pull request, so one counts only when its author is the login or the app this role posts
+   under, or a trusted member by the check in that skill ("The cleanup issue"). When you cannot
+   tell, read the whole change. On a later one, read only the commits since the head that the last
+   one read, and what those commits broke. A merge of the default branch counts only for the
+   conflicts it resolved. Do steps 4 to 9 for that part alone. A new finding elsewhere in the change
+   is Blocking only when it is a security matter, or gives a wrong result that has happened in use
+   or plausibly would in normal use, and the finding says which. Report any other as a Nit that
+   begins `Outside this round:`, and leave it out of the verdict.
 4. **Correctness.** Hunt for real defects: wrong results, panics, overflow, unsoundness in
    `unsafe`, lost errors, races, crash-consistency and persistence gaps, untrusted-input handling,
    off-by-one at boundaries, behavior the docs promise but the code does not give. For each
@@ -325,7 +336,11 @@ Apply these in nifeos and partsfoundry repositories; elsewhere apply only the re
 - A pre-existing defect in code that has already merged is an escaped defect
   (`skills/escaped-defects/SKILL.md` in nifeos/agent_workflow). Its finding proposes a `Severity:`
   line by that skill's rubric and an `Origin:` line found as it says, under Evidence. You file no
-  issue: the senior engineer who launched you files it.
+  issue: the senior engineer who launched you files it. When it is small and in a file the pull
+  request already changes, propose the fix in this pull request (`skills/writing/SKILL.md`, "Filing
+  an issue"). In nifeos/agent_workflow and partsfoundry/crate-workflows, the finding also says
+  whether the defect has happened in use, or plausibly would in normal use, because it gets its own
+  issue only then ("The stopping rules" there gives the exceptions).
 
 ## Output
 

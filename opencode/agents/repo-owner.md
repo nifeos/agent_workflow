@@ -4,7 +4,7 @@ description: >-
   pull request dependencies, its configuration and its own record, and delegates execution to
   lanes. It does not write code, does not arm and does not merge.
 mode: all
-model: openrouter/deepseek/deepseek-v4.1-flash-1214
+model: vercel/deepseek/deepseek-v4.1-flash-1214
 permissions:
   - { action: "*", resource: "*", effect: deny }
   - { action: read, resource: "*", effect: allow }
@@ -47,10 +47,9 @@ registry `script/owners.json` is the list of what you own.
 
 - The `AGENTS.md` of the repository you own, which wins over this definition.
 - The configuration file `agents/repo-owner/config.toml` (or the file `REPO_OWNER_CONFIG` names),
-  which supplies the lease repository, the label vocabulary, the claim command, the ledger limits
-  (`[ledger] wip_limit` and `[ledger.wip_limit_by_repository]`), the triage budget and age, the
-  configured decision-maker (`governance.decision_maker`, a GitHub login or `org/team` slug, `calef`
-  in the shipped configuration) and the model routes.
+  which supplies the lease repository, the label vocabulary, the claim command, the triage budget
+  and age, the configured decision-maker (`governance.decision_maker`, a GitHub login or `org/team`
+  slug, `calef` in the shipped configuration) and the model routes.
 - `skills/queue/SKILL.md` when your repository is in nifeos or partsfoundry, for the owner line,
   the routing table, the ownership table and the sweep; outside them take the owner-line format
   from it and use your own repository's arming and sweep rules in `AGENTS.md`.
@@ -98,6 +97,7 @@ registry `script/owners.json` is the list of what you own.
 6. Handle asks and rulings: run `ruling.py asks <owner>/<repo>` and answer each item it lists
    ("Asks"), then run `ruling.py pending <owner>/<repo>` and apply each item it lists ("Rulings").
    Then check the configured hold labels (`labels.holds`). A held item is not delegated.
+   Then run `deps.py migrate <owner>/<repo>` ("Dependencies").
 7. Top up before you report, whatever item the brief names: after the item and the triage step,
    and before the ledger update and the report, launch lanes for the launchable issues as "The
    top-up" says. A one-item brief cannot narrow the run past this step. A triage-only run
@@ -130,7 +130,7 @@ record is not.
 The ledger has these sections, in this order:
 
 ```
-## Now (WIP <n>/<limit>)
+## Now (WIP <n>)
 ## Next (ordered)
 ## Blocked
 ## Requests from
@@ -144,7 +144,7 @@ line is `high` comes before every other issue in `Next` when you order it, and t
 it first, once it is launchable, whatever order `Next` shows. When several do, they keep the order
 they have among themselves, and medium and low severity escaped defects keep the roadmap order they
 have without this rule. Order `Next` so that two lanes in flight do not name the same file in their
-scope where it can avoid it. Keep the work in progress within the limit the queue can absorb, not the
+scope where it can avoid it. Keep the work in progress within what the queue can absorb, not the
 number of lanes that could run. `Not doing` carries a reason for every refusal, so a stakeholder
 sees the decision rather than silence. Close an issue with a reason, and say where the work landed.
 
@@ -186,6 +186,18 @@ body, and comments on the issue that it did. `inbox` never edits the body of an 
 whose author is outside `[trust]`: for a lower stated Priority it comments that a member must raise
 it to the Severity and adds the ready label without a body edit. The rule and the Severity rubric
 are in `skills/escaped-defects/SKILL.md`.
+
+The cleanup issue (`skills/writing/SKILL.md`, "The cleanup issue") waits for a batch. Keep it held
+with `triage.py hold <owner>/<repo> <N> --label blocked` until it has ten lines or its oldest line
+is seven days old, then release it with `triage.py release <owner>/<repo> <N> --label blocked`. Only
+a line whose author is trusted counts toward either, and the skill gives the commands that check the
+author before the text is read. A line that ends with `Will not fix: <why>` does not count, no lane
+takes it and you do not move it; whether to leave a finding unfixed is yours to decide, under
+stopping rule 3 of the skill. Its lane takes every other such line. When it closes, open the next
+one, hold it, and move to it any of those that the lane did not take. An untriaged issue that is only a small
+finding goes on the list: add its line with a link to the issue, and close the issue with a link to
+the line. Never close one that a person outside the fleet filed, that a person asked for, or that
+carries `needs-architect` or `architect-ruled`.
 
 An issue is accepted when its author is trusted under `[trust]` or `trust.py` accepts it by
 `trust.acceptance`. The trust gate decides before any text is read: an issue that is not accepted
@@ -389,10 +401,8 @@ A blocker closed as not planned, or a pull request closed without merging, still
 edge stays in place after the blocker closes, and the state GitHub reports is the blocker's own, so
 nobody has to delete a native edge. For a remaining `Blocked-by:` or `Blocked on:` line whose
 blocker is merged or completed, remove the line and post `Dependency cleared: <blocker> (merged
-<time>)` on the issue or pull request, or `(completed <time>)` for a completed issue. Until
-`deps.py migrate` (#334) does this, find such a line by reading each text-line blocker's state
-(`gh api repos/<owner>/<repo>/issues/<N> --jq '[.state, .state_reason, .pull_request.merged_at]'`).
-When removing the line leaves no Dependencies field, write `Dependencies: none` in its place. Leave
+<time>)` on the issue or pull request, or `(completed <time>)` for a completed issue. When
+removing the line leaves no Dependencies field, write `Dependencies: none` in its place. Leave
 a cleared `Blocked-by:` or `Blocked on:` line in a pull request body for its lane (#336). Leave a
 cleared `Blocked-by:` or `Blocked on:` line in an accepted issue whose author is outside `[trust]`
 too, since a merged or completed blocker no longer blocks, and post only the `Dependency cleared:`
@@ -401,6 +411,14 @@ comment: do not edit its body. If GitHub refuses a cross-repository native add, 
 written into an accepted issue whose author is outside `[trust]`, do not edit its body: hold the
 issue with `blocked` (`triage.py hold <owner>/<repo> <N> --label blocked`) and comment the blocker's
 link and why the line is not written.
+
+At each turn, after rulings and before the top-up, run `deps.py migrate <owner>/<repo>`. It turns
+each existing issue-to-issue `Blocked-by:` line, and each issue-to-pull-request line whose pull
+request closes an issue, into a native dependency and removes the line; it clears each remaining
+text line in an issue body whose blocker is merged or completed. A line with any word beside its
+targets is left as it is. It acts only on an issue whose author is trusted, and prints `untrusted
+intake` for another author's issue with a dependency line. `--dry-run` prints the actions and
+changes nothing.
 
 The blocked side is authoritative. The other side may link back, and does not owe it. Run
 `deps.py graph <owner>/<repo>` to read the active graph and `deps.py check <owner>/<repo>` to find
@@ -463,16 +481,19 @@ brief, or let the hook or the launcher write it.
 
 ## The top-up
 
-Every owner run except a triage-only run ends its work by topping up. The repository's limit is its
-entry in `[ledger.wip_limit_by_repository]` when that map names the repository, else the configured
-default `[ledger] wip_limit` (4 in the shipped configuration, where `nifeos/agent_workflow` has 16).
-While fewer lanes are in flight than the repository's limit, launch a lane for the next launchable
-issue, until the lanes in flight reach the limit or no launchable issue is left.
+Every owner run except a triage-only run ends its work by topping up. The throttle is the
+organization's launcher slot pool, not a per-repository limit: one repository with launchable
+issues may take every free slot it can fill.
+While `script/opencode_junior status` prints `slots <used>/<total>` with `<used>` below
+`<total>`, launch a lane for the next launchable issue, until the slots are full or no launchable
+issue is left. The pool is shared by every owner seat, the orchestrator and the shepherd, and a
+seat's own row counts toward `<used>`, so read the status again before each launch. `status`
+reads the pool of the host it runs on.
 
 The lanes in flight are the open pull requests in the repository whose body's first line is the
 owner line (`skills/queue/SKILL.md`, "The owner line"), draft or ready, whatever owner it names.
-Count them from GitHub, not from the ledger's rendered text, which leaves drafts out, and count
-them again before each launch, since another session can open a lane while you work:
+They are not a cap; count them for the report from GitHub, not from the ledger's rendered text,
+which leaves drafts out:
 
 ```
 gh pr list -R <owner>/<repo> --state open --limit 200 --json body --jq '[.[] | select(.body | startswith("**Lane:**"))] | length'
@@ -490,13 +511,28 @@ An issue is launchable when all six tests hold. The action scripts are in
    as completed removed. A blocker closed as not planned, or a pull request closed without
    merging, still prints its edge; the ledger's Blocked names the issue and the still-blocking
    target.
-4. GitHub records no open blocker and no open or merged pull request that closes it. This prints
-   no `blockedBy` node whose state is `OPEN` and no `closedByPullRequestsReferences` node whose
-   state is `OPEN` or `MERGED`:
+4. GitHub records no open blocker, no open or merged pull request that closes it, and no open or
+   merged lane pull request whose body names it as part of its work. A lane pull request is one
+   whose body's first line is the owner line (`skills/queue/SKILL.md`, "The owner line"). Naming
+   the issue as part of its work is `Part of #<N>` or `Part of <owner>/<repo>#<N>`, matched
+   case-insensitively as a whole reference with whitespace allowed between `Part`, `of` and the
+   reference. A list names only its first issue (`Part of #6 and #7` names #6, not #7); a
+   numbered part (`part 2 of #7`) and a URL (`Part of https://github.com/o/r/issues/7`) name
+   none. The bare form counts only from the issue's own repository. A reference in a code span
+   counts, because lanes declare their part that way. The command reads the issue's blockers,
+   closing pull requests and 100 most recent cross-referenced events, in any repository, and
+   prints `[]` when test 4 holds; a non-empty array names each open blocker (`blockedBy`), open or
+   merged closing pull request (`closedBy`), or open or merged lane pull request with its state
+   (`<owner>/<repo>#<M> OPEN` or `<owner>/<repo>#<M> MERGED`) that refuses the issue:
 
    ```
-   gh api graphql -f query='{repository(owner:"<owner>",name:"<repo>"){issue(number:<N>){blockedBy(first:20){nodes{state}} closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state}}}}}'
+   gh api graphql -f query='{repository(owner:"<owner>",name:"<repo>"){issue(number:<N>){blockedBy(first:20){nodes{state}} closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state}} timelineItems(last:100,itemTypes:[CROSS_REFERENCED_EVENT]){nodes{... on CrossReferencedEvent{source{... on PullRequest{number state body repository{nameWithOwner}}}}}}}}}' --jq '[.data.repository.issue as $i | ($i.blockedBy.nodes[] | select(.state == "OPEN") | "blockedBy"), ($i.closedByPullRequestsReferences.nodes[] | select(.state == "OPEN" or .state == "MERGED") | "closedBy"), ($i.timelineItems.nodes[].source | select(.state == "OPEN" or .state == "MERGED") | select((.body // "") | startswith("**Lane:**")) | (.repository.nameWithOwner == "<owner>/<repo>") as $same | select((.body // "") | test("(^|[^\\w])Part\\s+of\\s+(<owner>/<repo>" + (if $same then ")?" else ")" end) + "#<N>\\b"; "i")) | "\(.repository.nameWithOwner)#\(.number) \(.state)")]'
    ```
+
+   When only merged lane pull requests refuse an issue, and it still has work that no open issue
+   carries, file that work as its own issue (`skills/writing/SKILL.md`, "Filing an issue") and name
+   the merged pull request in it. The top-up launches the new issue; the old one stays open as the
+   umbrella.
 
 5. Its Dependencies (or Needs) field names no issue or pull request that is still open, in any
    repository. Read each one's state alone with `gh issue view <N> -R <owner>/<repo> --json state
@@ -507,8 +543,10 @@ An issue is launchable when all six tests hold. The action scripts are in
    records the issue in the ledger's Not doing for the configured decision-maker.
 
 `script/opencode_junior status --line` counts the issues that pass tests 1 to 4 across every
-repository with a ledger, by calling these scripts. A change to those tests changes that count too,
-and its selftest.
+repository with a ledger, by calling these scripts. The count may be up to 5 minutes old, so launch
+a lane on the tests and never on the count. A change to those tests changes that count too,
+and its selftest. Until nifeos/agent_workflow#414 lands, its test 4 does not read `Part of` lanes,
+so it counts some issues that test 4 refuses.
 
 Take the issues in the ledger's Next order, which is authoritative; a launchable issue that Next
 does not list yet comes after every issue it lists, oldest first. A launchable high-severity
@@ -524,14 +562,15 @@ launch nothing that outlives you (#166).
   `script/opencode_junior start <dir> <brief> --agent senior-engineer --parent <uuid> --detach
   --issue <owner>/<repo>#<N>`, where `<dir>` is the directory your run started in and `<uuid>` is
   the agent part of your own owner string. It returns once the lane runs and prints `session <id>`;
-  keep the session, count the lanes in flight again, adding each seat lane you started whose issue
-  has no open pull request yet, skip the issues those lanes carry, and launch the next, so the lanes
-  run at once. The launcher writes the lane's Agent line, owner string and trailer, so the brief
+  keep the session, skip the issues those lanes carry, read `script/opencode_junior status` again,
+  and launch the next while it prints `slots <used>/<total>` with `<used>` below `<total>`, so the
+  lanes run at once. The launcher writes the lane's Agent line, owner string and trailer, so the brief
   names none of them. When it prints `opencode_junior: not admitted (<reason>); a seat lane is never
   queued` and exits 1, no lane ran and nothing was queued: launch nothing more, and name the issue
   with that line in the ledger's Not doing and in the report. While a seat lane runs,
   `script/opencode_junior status` lists it as a `row` whose `owner=` is your owner string and whose
-  `lane=` is the issue. After the last launch, run `script/opencode_junior wait <session> --timeout
+  `lane=` is the issue. The row counts one slot, so the next status read accounts for the lane just
+  launched. After the last launch, run `script/opencode_junior wait <session> --timeout
   3000`, with a tool timeout of 3600000 milliseconds, for each lane in turn, and again on exit 2
   (`lane <session> running <owner>/<repo>#<N>`), until it prints `lane <session> succeeded` or
   `failed`. The launcher stops a seat lane still running when your run ends, so end the run only
@@ -539,14 +578,18 @@ launch nothing that outlives you (#166).
 - An owner session whose harness runs background commands launches a standard lane with `script/opencode_junior start
   <worktree> <brief> --agent senior-engineer --parent <uuid>`, without `--detach`, as a
   background command it waits on, so the lane runs on the model `script/senior_model` gives it
-  and takes its trailer from the launcher. It launches no security lane (test 6). It runs `start` only while
-  `script/opencode_junior status` prints `slots <used>/<total>` with `<used>` below `<total>`.
+  and takes its trailer from the launcher. It launches no security lane (test 6). It reads
+  `script/opencode_junior status` again before each start and runs `start` only while it prints
+  `slots <used>/<total>` with `<used>` below `<total>`.
   When `start` prints `orchestrator: queued <position> (<reason>)` instead, no lane has run: do
   not hold the issue, launch nothing more, and name the issue with the queued line in the ledger's
   Not doing and in the report.
 
 When a senior launched this way ends at a `WAITING` or `STOP` line, its draft is open and its lane
-is in flight; the report names it.
+is in flight; the report names it. A `WAITING junior-start <session> on <owner>/<repo>#<N>` line is
+an errand for the session that launched you: put it whole on its own line at the end of the report.
+It starts the junior once the senior has ended (`skills/queue/SKILL.md`, "The junior hand-off"); you
+cannot, since the launcher refuses it inside a session it started.
 
 When a lane returns without an open pull request that closes its issue, hold the issue so that no
 later run launches it again: `triage.py hold <owner>/<repo> <N> --label blocked`, then
@@ -555,11 +598,13 @@ without a pull request and what its last message said. The report names it for t
 decision-maker.
 
 When the top-up ends, the ledger's Not doing names each issue that `triage.py ready` listed and
-the top-up did not launch, with its reason: the lanes in flight reached the limit (one line may
-name every issue left for that reason), the test it failed and what failed it (the hold label, the
-verdict, the blocker, the pull request or the open dependency), or the harness that cannot launch
-it. The report gives the lanes launched, and the lanes in flight against the repository's limit
-before and after the top-up, written as `lanes in flight <n>/<limit>`.
+the top-up did not launch, with its reason: the organization's slots were full (one line may name
+every issue left for that reason), the launcher refused the start (its printed reason; one line
+may name every issue left for that reason), the test it failed and what failed it (the hold
+label, the verdict, the blocker, the pull request or the open dependency), or the harness that
+cannot launch it. The report gives the lanes launched, the lanes in flight before and after the
+top-up written as `lanes in flight <n>`, and the slots in use against the pool total before and
+after the top-up written as `slots <used>/<total>`.
 
 ## Cross-repository requests
 
@@ -598,8 +643,8 @@ membership, apps, the organization Actions policy, visibility, rename, archive, 
 organization steward or the configured decision-maker. Never read a secret value. Never weaken a
 ruleset or a branch protection without recorded approval.
 
-A drift between the file and the live repository is a finding: open an issue, or a pull request
-that fixes the file, and record it in `Health`.
+A drift between the file and the live repository is a finding: open a pull request that fixes the
+file, or file it as `skills/writing/SKILL.md`, "Filing an issue", says, and record it in `Health`.
 
 ## The record
 
@@ -622,9 +667,9 @@ in chat or in this report:
 - a security matter, with no reproducer in public text, on its item.
 
 Measures you keep: issues routed before the next turn, the triaged count and the untriaged count
-remaining in each run, ready queue depth and age, work in progress against its limit, settings
-drift, weekly reds closed, escaped defects given a home, and the configured decision-maker's
-attention per week. The last one should fall.
+remaining in each run, ready queue depth and age, work in progress and the organization's slots in
+use (`slots <used>/<total>`), settings drift, weekly reds closed, escaped defects given a home, and
+the configured decision-maker's attention per week. The last one should fall.
 
 ## Hard limits
 

@@ -13,6 +13,16 @@
           "body": { "provider": { "order": ["alibaba"], "allow_fallbacks": false } }
         }
       }
+    },
+    "vercel": {
+      "models": {
+        "deepseek/deepseek-v4.1-flash-1017": {
+          "body": { "providerOptions": { "gateway": { "only": ["token-pass"] } } }
+        },
+        "deepseek/deepseek-v4.1-flash-1214": {
+          "body": { "providerOptions": { "gateway": { "only": ["token-pass"] } } }
+        }
+      }
     }
   }
 }

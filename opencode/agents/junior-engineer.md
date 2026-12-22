@@ -4,7 +4,7 @@ description: >-
   gates, pushes and reports, and stops rather than designs. A senior engineer launches it, or the
   maintainer or the shepherd for mechanical work with the specification in the brief.
 mode: all
-model: openrouter/deepseek/deepseek-v4.1-flash-1017
+model: vercel/deepseek/deepseek-v4.1-flash-1017
 permissions:
   - { action: "*", resource: "*", effect: deny }
   - { action: read, resource: "*", effect: allow }
