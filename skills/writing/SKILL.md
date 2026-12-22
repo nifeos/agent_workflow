@@ -72,12 +72,12 @@ issue that carries all six is labelled ready for a lane, and one that lacks any 
 - Priority is `high`, `medium` or `low`, the priority vocabulary of every nifeos and partsfoundry
   repository. A reason may follow it after a semicolon: `high; #169 reads only through it`.
 - An issue it waits on is a native dependency: add it with
-  `gh issue edit <N> --add-blocked-by https://github.com/<owner>/<repo>/issues/<M>` (or `<M>`
-  alone for an issue in the same repository) when filing, or the owner adds it while triaging.
-  Write no `Blocked-by:` line for an issue it waits on, except a `Blocked-by: <owner>/<repo>#<N>`
-  line when GitHub refuses a cross-repository native add. An issue that waits on a pull request is
-  blocked natively by the issue that pull request closes; it keeps a `Blocked-by: <owner>/<repo>#<N>`
-  line only when the pull request closes no issue. A pull request that waits on anything carries a
+  `gh issue edit <N> --add-blocked-by https://github.com/<owner>/<repo>/issues/<M>` (or `<M>` alone
+  for an issue in the same repository) when filing, or the owner adds it while triaging. Write no
+  `Blocked-by:` line for an issue it waits on, except a `Blocked-by: <owner>/<repo>#<N>` line when
+  GitHub refuses a cross-repository native add. An issue that waits on a pull request is blocked
+  natively by the issue that pull request closes; it keeps a `Blocked-by: <owner>/<repo>#<N>` line
+  only when the pull request closes no other issue. A pull request that waits on anything carries a
   `Blocked-by: <owner>/<repo>#<N>` line in its body (`deps.py` also reads `Blocked on:`), since
   GitHub has no native form (nifeos/record §201 (one roadmap until a citation has to cross, and the
   blocked side declares the dependency)).
