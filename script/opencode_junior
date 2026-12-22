@@ -8,6 +8,9 @@
                                  [--detach (--pull-request OWNER/REPO#N | --repository OWNER/REPO |
                                            --issue OWNER/REPO#N)]
                                  [--rank N]
+    script/opencode_junior start <worktree> <brief-file> --parent <uuid|none> --agent shepherd
+                                 --detach [--model PROVIDER/MODEL] [--title TITLE]
+                                 [--timeout SECONDS]
     script/opencode_junior continue <worktree> <session> <message-file> [--model PROVIDER/MODEL]
                                  [--timeout SECONDS] [--line] [--detach]
     script/opencode_junior wait <session> [--timeout SECONDS] [--line]
@@ -26,12 +29,28 @@ names the session, the exit code, the log, the tokens, the cost and the junior's
 report). `continue` sends the same junior another message, as SendMessage continues a Claude Code
 agent. Nothing in the machine's global opencode configuration changes: the launcher runs opencode
 with `OPENCODE_CONFIG_DIR` at this repository's `opencode/`, which holds the model pins, the
-agents this repository runs under opencode and the `rule_hook` plugin.
+agents this repository runs under opencode and the `rule_hook` plugin. It removes
+`OPENCODE_CONFIG_CONTENT` from the environment of every opencode run it starts: the orchestrator's
+own session is started with that variable naming its default agent, its shells pass it on, and a
+run it started would otherwise load the orchestrator as its default.
 
 The opencode binary is `$OPENCODE_BIN` when set, else `opencode` on `PATH`, else
 `~/.opencode/bin/opencode`; none found is exit 1 with `opencode_junior: opencode not found`.
 The Claude Code binary is `$CLAUDE_BIN` when set, else `claude` on `PATH`, else
 `~/.local/bin/claude`; none found is exit 1 with a message naming the three.
+
+On a host where a person has turned following on (`script/stable_worktree on`), every run that
+`start`, `continue`, `drain` or `junior-start` begins uses the launcher, the roles, the
+configuration and the rule hook of the promoted commit. After the arguments are parsed and the gate
+is open, and before a brief or a message is read, the launcher asks `script/stable_worktree` for
+that commit's worktree (`follow_stable`) and, when it is not already running from one, `exec`s the
+worktree's `script/opencode_junior` under `python3 -I` with the same arguments, keeping its process
+ID and working directory. A worktree that cannot be used refuses with exit 1 and starts nothing; a
+read of GitHub that fails does not. A session the launcher started reads no GitHub and follows the
+commit already recorded. Where following is off, a start does none of this. A `repo-owner` or
+`shepherd` start whose launcher runs from a worktree runs in that worktree, whatever directory it
+names, since those two work in a checkout of this repository and in nothing else; its lane and
+default title keep the base name of the directory named.
 
 `start` runs, in the worktree, with stdin from /dev/null and `PWD` set to the worktree:
 `opencode run --standalone --agent <role> --format json --session <minted id> --title <title>
@@ -77,7 +96,10 @@ start time, since the time a session started says nothing about whether opencode
 export whose `time` is missing or unreadable resumes (nifeos/agent_workflow#61). The directory is
 `info.directory` as opencode 2.2.0 writes it, or `info.location.directory` from an older export; an
 export that names neither is accepted, since the session is still resumable and opencode's
-`--session` would otherwise start a new junior with no brief. It refuses, with
+`--session` would otherwise start a new junior with no brief. Before it needs that directory, it
+hands it to `keep` in `script/stable_worktree`: when it is the worktree of an older promoted commit,
+the one the session began in, that worktree is held, and made again when it is gone, since a session
+can be continued only in the directory it began in. It refuses, with
 `opencode_junior: bad session '<session>'`, a session that is not `ses_` and 26 letters or digits,
 since the session names its lock file. Then it runs the same command as
 `start` with `--session <session>` and the message text, and no `--title`. The message opens with
@@ -145,7 +167,8 @@ the summary text. Beside it, the launcher holds an exclusive `flock` on `<sessio
 whole life, as FreeBSD's `pidfile(3)` does, and writes its own output to `<session>.launcher`. A
 lock that can be taken means the launcher is gone, whatever became of its pid. `start --detach`
 needs `--pull-request <owner>/<repo>#<N>`, `--repository <owner>/<repo>` or
-`--issue <owner>/<repo>#<N>`. `continue --detach`
+`--issue <owner>/<repo>#<N>`, except with `--agent shepherd`: a detached sweep names none of the
+three, and its state holds null for each. `continue --detach`
 needs a session that a detached `start` made and whose launcher is gone; a `--model` it is
 given is recorded, and without one it keeps the session's model. A session the launcher started
 cannot start another, nor run or detach one: `start`, `continue`, `drain`, `junior-start` and
@@ -182,7 +205,8 @@ that ran in the foreground has no state file, so any pull request passes. It pri
 `sessions/<session>.hand-off`, with the brief copied to `<session>.hand-off.md`; one session has one
 record at a time. `junior-start <session>`, run outside every launched session, takes the record
 (renamed to `<session>.hand-off.starting` meanwhile) and runs `start --session --detach` or
-`continue --detach` with what it holds, and prints what that prints. A first start passes the
+`continue --detach` with what it holds, and prints what that prints. It follows the promoted commit
+as they do. A first start passes the
 admission, credit and disk limits of `start`, except that it is never queued; a fix passes none, as
 `continue` does today. It refuses, and the record waits as before, while the session that wrote it
 still runs, when no slot is free, when the pull request cannot be read, is not open or no longer
@@ -217,10 +241,15 @@ queued request whose deadline is at or before the new one's records the request 
 queued, as below. An admitted row is released when the run
 ends; a detached start leaves the row to the child, which registers its own pid and releases it. A
 foreground run prints the same summary as before. `drain` starts the queued request the policy's
-order names (`next_index` in `script/orchestrator.py`) in the same way and prints
+order names (`next_index` in `script/orchestrator.py`) in the same way (a queued request holds the
+directory its caller named, and a `repo-owner` or `shepherd` one moves to the worktree of the
+launcher that drains it) and prints
 `orchestrator: queue empty` or `orchestrator: queued <position> (<reason>)` when there is nothing to
 start. Under `earliest-deadline-first` a request's deadline is the time it was queued plus its rank
-times the policy's `minutes_per_rank` (default 60). `status` prints the slots used, every row with
+times the policy's `minutes_per_rank` (default 60). `status` prints the slots used, then the line
+of `script/stable_worktree` for the commit new sessions run (`commit <sha> from=<checkout|stable>
+behind=<n>`, and more from `stable`), or `commit unknown problem=<the reason as a JSON string>`
+when it cannot tell, with the exit code unchanged, then every row with
 its session's start directory as `dir=<path>` (the last field), its role as `agent=<role>`
 (`unknown` when neither its state file nor the ledger names one of `ROLES`), what it works on as
 `target=<target>` (`pull_request`, else `issue`, else `repository`, else `-`), and whether its
@@ -337,13 +366,17 @@ of the junior's last message is `Outcome: done` and opencode exited 0, `stopped`
 `Outcome: stopped`, and `failed` otherwise. A seat's is
 `repo-owner <session> <outcome> <owner>/<repo>`, and its outcome is `succeeded` when opencode
 exited 0 and `failed` otherwise. A seat lane's is `lane <session> <outcome> <owner>/<repo>#<N>`,
-with the seat's outcomes. A state that reads running while its lock is free counts as
-`failed`, with `exit launcher gone`. After the first line the brief gives the pull request's URL,
+with the seat's outcomes. A sweep's, for a state that names none of a pull request, an issue or a
+repository, is `sweep <session> <succeeded|failed>`, with the seat's outcomes; its brief has no
+target line, begins its session line `Sweep:`, heads the last message `The sweep's last message:`
+and ends by saying that no senior returns to it. A state that reads running while its lock is
+free counts as `failed`, with `exit launcher gone`. After the first line the brief gives the pull request's URL,
 the worktree, the branch, the junior's session, owner, model, run and exit, the commits
 `<base>..<head>`, the launcher's summary lines, the junior's last message, and one line saying what
 the senior it wakes does. At the timeout it prints `junior <session> running <owner>/<repo>#<N>`,
 or `repo-owner <session> running <owner>/<repo>` for a seat, `lane <session> running
-<owner>/<repo>#<N>` for a seat lane, and exits 2. `wait` changes nothing.
+<owner>/<repo>#<N>` for a seat lane, or `sweep <session> running` for a sweep, and exits 2. `wait`
+changes nothing.
 
 `--line` on `start`, `continue` (both foreground) and `wait` prints one result line instead of the
 whole return brief or summary: `role session word target exit=<code> · <text>`. The role is the
@@ -358,8 +391,9 @@ collapsed. The whole line is cut to 200 characters, `...` replacing what does no
 the last message's lines that begin `WAITING `, `STOP ` or `MAINTAINER ` (after leading whitespace),
 each cut the same way, in message order. `--line` is refused with `--detach`, and a start that
 `drain` starts later keeps it. Without `--line` the output is unchanged, byte for byte. A session
-that waits on many runs (the orchestrator, nifeos/agent_workflow#315) runs `wait` and a foreground
-`start` with `--line`, so the whole brief stays out of its context.
+that waits on many runs (the orchestrator, nifeos/agent_workflow#315) takes `--line` only on `wait`,
+and only for a seat, a sweep or a watch run, so their whole briefs stay out of its context. Its
+`wait` on a junior takes no `--line`, because that whole output is the next senior's brief.
 
 `agent` writes `opencode/agents/<role>.md` for every role in `ROLES`: the source's
 `description`, opencode's frontmatter (mode, model, an ordered permissions list whose first rule
@@ -478,6 +512,11 @@ stand-in for opencode to report its own exit code, and runs `fake_opencode` with
 leaves an orphan that exits at once, which must be gone while the run still lasts; on every system
 that run must report opencode's own exit code, 3. On Linux it also runs `run_junior` in process with
 opencode's exit status left uncollected for 1.5 s, and the run must still report 3.
+
+It also runs the following of the promoted commit over stand-ins for `enter`, `keep`, `line` and
+`execv`: which commands ask, a paused fleet, the arguments of the `exec`, its failures, where each
+role's start runs (queued and drained too), the continued session that is kept, and the second line
+of `status`.
 
 Exit 0 on success, 2 when `wait` times out, `continue` cannot find the session under the worktree
 or the fleet is paused, and 1 on bad usage or any failure.
@@ -618,6 +657,11 @@ PS_PATHS = ('/bin/ps', '/usr/bin/ps')
 LAUNCHER_COMMANDS = ('start', 'continue', 'drain', 'junior-start')
 AGENT_ID_PATH = os.path.join(ROOT, 'script', 'agent_id')
 ORCHESTRATOR_PATH = os.path.join(ROOT, 'script', 'orchestrator.py')
+STABLE_WORKTREE_PATH = os.path.join(ROOT, 'script', 'stable_worktree')
+# The commands that start or continue a run, so that they follow the promoted commit.
+FOLLOWS = ('start', 'continue', 'drain', 'junior-start')
+# The roles that work in a checkout of this repository and in nothing else.
+CHECKOUT_ROLES = ('repo-owner', 'shepherd')
 REPO_CONFIG_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'config.toml')
 REPO_CONFIG_LOADER = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'config.py')
 LEDGER_OWNERS = ('nifeos', 'partsfoundry')
@@ -744,6 +788,7 @@ HAND_OFF_KEYS = frozenset(('session', 'owner', 'kind', 'worktree', 'pull_request
 OWNER_LINE = re.compile(r'\A\*\*Lane:\*\*[^\n]*\*\*Owner:\*\* `([^`\n]+)`')
 PASSED_PREFIXES = ('WAITING ', 'STOP ', 'MAINTAINER ')
 SEAT_ROLE = 'repo-owner'
+SWEEP_ROLE = 'shepherd'
 SEAT_OWNER = 'repo-owner:{repository}'
 LANE_ROLES = ('senior-engineer', 'lane')
 REVIEW_ROLE = 'pull-request-reviewer'
@@ -1260,6 +1305,7 @@ def with_session_path(path, folder=None):
 
 def opencode_env(worktree):
     env = dict(os.environ)
+    env.pop('OPENCODE_CONFIG_CONTENT', None)
     env['OPENCODE_CONFIG_DIR'] = CONFIG_DIR
     env['OPENCODE_JUNIOR_LAUNCHED'] = '1'
     env['PWD'] = os.path.abspath(worktree)
@@ -2060,6 +2106,47 @@ def load_orchestrator(path=ORCHESTRATOR_PATH):
     return module
 
 
+def load_stable_worktree(path=STABLE_WORKTREE_PATH):
+    """script/stable_worktree as a module, without a `__pycache__` in the checkout."""
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader('stable_worktree', path)
+        spec = importlib.util.spec_from_loader('stable_worktree', loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    except Exception as err:
+        raise Failure(f'cannot load {path}: {err}')
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
+def follow_stable(argv):
+    """Run this command from the promoted commit's worktree, where a person turned that on: ask
+    `script/stable_worktree` for it and `exec` its launcher with the same arguments, else return.
+    The gate comes first, so that a paused fleet reads nothing from GitHub."""
+    refuse_gate()
+    stable = load_stable_worktree()
+    try:
+        path = stable.enter(ROOT, inside_lane_session())
+    except stable.Error as err:
+        raise Failure(str(err))
+    if path is None:
+        return
+    # The worktree's launcher compares OPENCODE_BIN with its own STAND_IN.
+    if os.environ.get('OPENCODE_BIN') == STAND_IN:
+        os.environ['OPENCODE_BIN'] = os.path.join(path, 'script', 'fixtures', 'opencode_junior',
+                                                  'fake_opencode')
+    launcher = os.path.join(path, 'script', 'opencode_junior')
+    sys.stdout.flush()
+    sys.stderr.flush()
+    try:
+        os.execv(sys.executable, [sys.executable, '-I', launcher, *argv[1:]])
+    except (OSError, ValueError) as err:
+        raise Failure(f'cannot run {launcher}: {err}')
+
+
 def refuse_gate():
     """Refuse a start while the fleet is paused: `GateClosed` is a `Refusal`, any other `Error` a
     `Failure`. `script/orchestrator` holds the gate in the orchestrator's state file."""
@@ -2214,7 +2301,6 @@ def run_start(args, admitted=None):
     reviewer_of = getattr(args, 'reviewer_of', None)
     handed_off = getattr(args, 'handed_off', False)
     rank = getattr(args, 'rank', None)
-    need_directory(args.worktree)
     brief = read_text(args.brief, 'brief')
     ids = load_agent_id()
     if args.session:
@@ -2225,6 +2311,16 @@ def run_start(args, admitted=None):
     role = primary_role(args.agent) if args.agent else AGENT
     if args.session:
         role = session_role(ids, args.session)
+    # the directory the caller named: what is queued, and what the lane and title are named after
+    named = args.worktree
+    if role in CHECKOUT_ROLES:
+        stable = load_stable_worktree()
+        try:
+            if stable.is_worktree(stable.state_folder(), os.path.realpath(ROOT)):
+                args.worktree = ROOT
+        except stable.Error as err:
+            raise Failure(str(err))
+    need_directory(args.worktree)
     model = args.model or role_model(role)
     refuse_model(model, role)
     if args.detach and model in CLAUDE_CODE_MODELS:
@@ -2251,7 +2347,7 @@ def run_start(args, admitted=None):
                 if remaining is not None and remaining < policy['reserve_usd']:
                     raise Failure(f'remaining credit {remaining:.2f} USD is under reserve '
                                   f'{policy["reserve_usd"]:.2f} USD')
-            request = {'worktree': os.path.abspath(args.worktree),
+            request = {'worktree': os.path.abspath(named),
                        'brief': os.path.abspath(args.brief),
                        'model': args.model, 'title': args.title, 'timeout': args.timeout,
                        'session': session, 'detach': args.detach,
@@ -2264,7 +2360,7 @@ def run_start(args, admitted=None):
             elif repository:
                 lane = repository
             else:
-                lane = os.path.basename(os.path.realpath(args.worktree))
+                lane = os.path.basename(os.path.realpath(named))
             # A reviewer is never queued, so a queued request does not hold it back.
             admitting = dict(policy, order=orchestrator.ORDER) if role == REVIEW_ROLE else policy
             decision = orchestrator.admit(
@@ -2292,7 +2388,7 @@ def run_start(args, admitted=None):
     if not args.session:
         agent = mint_junior(ids, session, parent, model, role)
     host = local_host()
-    title = args.title or f'junior {os.path.basename(os.path.abspath(args.worktree))}'
+    title = args.title or f'junior {os.path.basename(os.path.abspath(named))}'
     message = '\n'.join([ids.brief_line(agent, parent),
                          *launcher_notes(role, host, agent, line, model)])
     run_args = ['--session', session, '--title', title, *model_args(args.model),
@@ -2696,6 +2792,11 @@ def run_status(args, count=None, now=None):
         return 'yes' if orchestrator.is_alive(row['pid']) else 'no'
 
     print(f"slots {len(state['rows'])}/{policy['slots']}")
+    stable = load_stable_worktree()
+    try:
+        print(stable.line(ROOT))
+    except stable.Error as err:
+        print(f'commit unknown problem={json.dumps(str(err))}')
     for row in state['rows']:
         print(f"row {row['session']} owner={row['owner']} lane={row['lane']} "
               f"started={row['started']} heartbeat={row['heartbeat']} pid={row['pid']} "
@@ -2815,6 +2916,11 @@ def run_continue(args):
     if args.model is not None:
         trailer(args.model)
     binary = find_binary()
+    stable = load_stable_worktree()
+    try:
+        stable.keep(ROOT, args.worktree)
+    except stable.Error as err:
+        raise Failure(str(err))
     need_directory(args.worktree)
     message = continue_message(model, read_text(args.message, 'message'), role)
     info = export_session(binary, args.session, args.worktree)
@@ -3108,6 +3214,9 @@ INSTRUCTIONS = {
 }
 
 
+SWEEP_INSTRUCTION = 'A sweep ended. No senior returns to it; its report is the last message above.'
+
+
 def last_message(state):
     text = state.get('summary')
     if not isinstance(text, str) or '\n\n' not in text:
@@ -3131,6 +3240,7 @@ def return_brief(state, head):
         return value if value else 'unknown'
 
     repository = state.get('repository')
+    sweep = not (repository or state.get('issue') or state.get('pull_request'))
     if repository:
         word = 'succeeded' if state['status'] != 'running' and state['exit'] == 0 else 'failed'
         first = f"repo-owner {state['session']} {word} {repository}"
@@ -3143,6 +3253,11 @@ def return_brief(state, head):
         target = f'Issue: https://github.com/{owner}/{repo}/issues/{number}'
         instruction = LANE_INSTRUCTION.format(seat=state.get('seat_session'),
                                               issue=state['issue'])
+    elif sweep:
+        word = 'succeeded' if state['status'] != 'running' and state['exit'] == 0 else 'failed'
+        first = f"sweep {state['session']} {word}"
+        target = None
+        instruction = SWEEP_INSTRUCTION
     else:
         owner, repo, number = re.fullmatch(PULL_REQUEST_FORM, state['pull_request']).groups()
         word = outcome(state)
@@ -3150,10 +3265,11 @@ def return_brief(state, head):
         target = f'Pull request: https://github.com/{owner}/{repo}/pull/{number}'
         instruction = INSTRUCTIONS[word].format(
             worktree=state['worktree'], base=show(state['base']), head=show(head))
-    lines = [first, '', target,
+    lines = [first, '', *([target] if target else []),
              f"Worktree: {state['worktree']}",
              f"Branch: {show(state['branch'])}",
-             f"{'Seat' if repository else 'Lane' if state.get('issue') else 'Junior'}: session {state['session']}, owner "
+             f"{'Seat' if repository else 'Lane' if state.get('issue') else 'Sweep' if sweep else 'Junior'}: "
+             f"session {state['session']}, owner "
              f"{state['owner']}, model {state['model']}, "
              f"run {state['runs']}, exit {'none' if state['exit'] is None else state['exit']}",
              f"Commits: {show(state['base'])}..{show(head)}"]
@@ -3166,6 +3282,7 @@ def return_brief(state, head):
         lines += ['Launcher summary:'] + head_lines
     header = ("The seat's last message:" if repository
               else "The lane's last message:" if state.get('issue')
+              else "The sweep's last message:" if sweep
               else "The junior's last message:")
     lines += ['', header, '', last_message(state).rstrip('\n') or '(none)', '', instruction]
     return '\n'.join(lines) + '\n'
@@ -3269,8 +3386,10 @@ def run_wait(args):
                 print(f'repo-owner {args.session} running {state["repository"]}')
             elif state.get('issue'):
                 print(f'lane {args.session} running {state["issue"]}')
-            else:
+            elif state.get('pull_request'):
                 print(f'junior {args.session} running {state["pull_request"]}')
+            else:
+                print(f'sweep {args.session} running')
             return 2
         time.sleep(min(WAIT_POLL, remaining))
 
@@ -3545,8 +3664,9 @@ def parse(argv):
         raise Failure('drain is refused inside a lane session: a session the launcher started '
                       'cannot start another')
     if (command == 'start' and ns.detach and ns.pull_request is None and ns.repository is None
-            and ns.issue is None):
-        raise Failure('--detach needs --pull-request, --repository or --issue')
+            and ns.issue is None and ns.agent != SWEEP_ROLE):
+        raise Failure('--detach needs --pull-request, --repository or --issue, except with '
+                      '--agent shepherd')
     if (command in ('junior-start', 'withdraw')
             and not re.fullmatch(SESSION_FORM, ns.session)):
         raise Failure(f'bad session {ns.session!r}')
@@ -3577,6 +3697,8 @@ def main(argv):
     try:
         configure_models()
         command, ns = parse(argv[1:])
+        if command in FOLLOWS:
+            follow_stable(argv)
         if command == 'start':
             return run_start(ns)
         if command == 'continue':
@@ -3842,6 +3964,42 @@ def selftest_detach(expect):
                 expect('start line', (r.returncode,
                                       re.sub(r'^(\S+) \S+ ', r'\1 <s> ', r.stdout, count=1)),
                        (0, expected))
+
+                sweep_start = ('start', tmp, brief, '--parent', 'none', '--agent', SWEEP_ROLE,
+                               '--detach')
+                r = run(*sweep_start, FAKE_OPENCODE_SAY='Result: swept')
+                swept = session_of_text(r.stdout)
+                r2 = run('wait', swept or 'ses_bad', '--timeout', '30')
+                state = read_state(session_path(swept, '.json')) if swept else None
+                state = state or {}
+                expect('sweep state names no target',
+                       (r.returncode, state.get('agent'),
+                        [state.get(key, 'absent')
+                         for key in ('pull_request', 'repository', 'issue')],
+                        r2.returncode, r2.stdout.split('\n')[0]),
+                       (0, SWEEP_ROLE, [None, None, None], 0, f'sweep {swept} succeeded'))
+                r = run('wait', swept or 'ses_bad', '--timeout', '30', '--line')
+                expect('sweep line names no target', (r.returncode, r.stdout),
+                       (0, f'shepherd {swept} ended - exit=0 \u00b7 swept\n'))
+
+                sweep_pid_file = os.path.join(tmp, 'sweep.pid')
+                r = run(*sweep_start, FAKE_OPENCODE_PID_FILE=sweep_pid_file)
+                running = session_of_text(r.stdout)
+                try:
+                    r2 = run('wait', running or 'ses_bad', '--timeout', '0')
+                    expect('sweep wait running', (r.returncode, r2.returncode, r2.stdout),
+                           (0, 2, f'sweep {running} running\n'))
+                finally:
+                    # the launcher is this case's own; SIGTERM makes it end its stand-in too
+                    if running and launcher_running(running):
+                        for _ in range(200):
+                            if os.path.exists(sweep_pid_file):
+                                break
+                            time.sleep(0.05)
+                        state = read_state(session_path(running, '.json'))
+                        with contextlib.suppress(ProcessLookupError, PermissionError):
+                            os.kill(state['launcher_pid'], signal.SIGTERM)
+                        run('wait', running, '--timeout', '30')
 
                 wrong = os.path.join(tmp, 'wrong-directory')
                 os.makedirs(wrong, exist_ok=True)
@@ -7292,6 +7450,252 @@ def selftest_claude(expect):
                 os.environ[name] = value
 
 
+def selftest_stable(expect):
+    """Following the promoted commit (S1 to S8), with stand-ins for `enter`, `keep`, `line` and
+    `execv`, a scratch state folder and no real opencode."""
+    orchestrator = load_orchestrator()
+    stable = load_stable_worktree()
+    calls = {'enter': [], 'keep': [], 'execv': [], 'ran': []}
+    answers = {'enter': None, 'line': 'commit c from=stable behind=0', 'execv': None}
+    real = dict(globals())
+    real_execv = os.execv
+    names = ('XDG_STATE_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR', 'OPENCODE_BIN')
+    saved = {name: os.environ.get(name) for name in names}
+
+    class Execed(Exception):
+        pass
+
+    def enter(root, nested, env=None):
+        calls['enter'].append(root)
+        if isinstance(answers['enter'], Exception):
+            raise answers['enter']
+        return answers['enter']
+
+    def keep(root, directory, env=None):
+        calls['keep'].append(directory)
+        os.makedirs(directory, exist_ok=True)
+
+    def line(root, env=None):
+        if isinstance(answers['line'], Exception):
+            raise answers['line']
+        return answers['line']
+
+    def execv(program, words):
+        calls['execv'].append((program, words))
+        raise answers['execv'] or Execed()
+
+    def launch(*words):
+        """`(exit code or 'execed', stdout, stderr)` of `main` over `words`."""
+        for found in calls.values():
+            found.clear()
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = main(['opencode_junior', *words])
+            except Execed:
+                code = 'execed'
+            except Exception as error:  # so that the case that meets it is named
+                code = f'raised {type(error).__name__}: {error}'
+        return code, out.getvalue(), err.getvalue()
+
+    try:
+        with tempfile.TemporaryDirectory() as work:
+            work = os.path.realpath(work)
+            policy = os.path.join(work, 'policy.toml')
+
+            def write_policy(slots):
+                with open(policy, 'w', encoding='utf-8') as f:
+                    f.write('[host]\nslots = %d\nper_owner = 1024\ndisk_floor_gb = 0\n'
+                            'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
+                            '[queue]\norder = "oldest-waiting-first"\n' % slots)
+
+            write_policy(1024)
+            os.environ['XDG_STATE_HOME'] = os.path.join(work, 'state')
+            os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
+            os.environ['OPENCODE_BIN'] = STAND_IN
+            # Some cases name another program, and then a self-test run inside a launched session
+            # would find that launcher above it and be refused.
+            globals()['inside_lane_session'] = lambda *args, **kwargs: False
+            brief = os.path.join(work, 'brief.md')
+            with open(brief, 'w', encoding='utf-8') as f:
+                f.write('do the thing')
+            stable.enter, stable.keep, stable.line = enter, keep, line
+            globals()['load_stable_worktree'] = lambda: stable
+            os.execv = execv
+
+            session = 'ses_' + 'e' * 26
+            commands = {
+                'start': (work, brief, '--parent', 'none'),
+                'continue': (work, session, brief),
+                'drain': (),
+                'junior-start': (session,),
+                'mint': ('--parent', 'none'),
+                'wait': (session,),
+                'agent': (),
+                'check': (),
+                'status': (),
+                'hand-off': (work, brief, '--session', session, '--pull-request', 'o/r#1'),
+                'withdraw': (session,)}
+            runners = ('run_start', 'run_continue', 'run_drain', 'run_junior_start', 'run_mint',
+                       'run_wait', 'run_agent', 'run_check', 'run_status', 'run_hand_off',
+                       'run_withdraw')
+
+            def ran(*args, **kwargs):
+                calls['ran'].append(True)
+                return 0
+
+            globals().update({name: ran for name in runners})
+            got = {}
+            for command, words in commands.items():
+                launch(command, *words)
+                got[command] = len(calls['enter'])
+            expect('S1 enter is called for the commands that follow and no other', got,
+                   {command: int(command in ('start', 'continue', 'drain', 'junior-start'))
+                    for command in commands})
+
+            orchestrator.set_gate('paused')
+            code, _out, _err = launch('drain')
+            expect('S2 a paused fleet reads nothing',
+                   (code, calls['enter'], calls['ran']), (2, [], []))
+            orchestrator.set_gate('started')
+
+            code, _out, _err = launch('drain')
+            expect('S3 with no worktree the command runs here',
+                   (code, calls['execv'], calls['ran']), (0, [], [True]))
+
+            tree = os.path.join(work, 'tree')
+            answers['enter'] = tree
+            words = ('continue', work, session, brief, '--timeout', '5')
+            for label, binary, want in (
+                    ('the stand-in', STAND_IN,
+                     os.path.join(tree, 'script', 'fixtures', 'opencode_junior',
+                                  'fake_opencode')),
+                    ('another program', '/elsewhere/opencode', '/elsewhere/opencode')):
+                os.environ['OPENCODE_BIN'] = binary
+                code, _out, _err = launch(*words)
+                expect(f'S4 execv of the worktree\'s launcher, {label}',
+                       (code, calls['execv'], os.environ['OPENCODE_BIN'], calls['ran']),
+                       ('execed', [(sys.executable,
+                                    [sys.executable, '-I',
+                                     os.path.join(tree, 'script', 'opencode_junior'), *words])],
+                        want, []))
+
+            answers['enter'] = stable.Error('the state is damaged')
+            code, _out, err = launch('drain')
+            expect('S5 an Error of enter starts nothing',
+                   (code, 'the state is damaged' in err, calls['execv'], calls['ran']),
+                   (1, True, [], []))
+            answers['enter'], answers['execv'] = tree, OSError('no such interpreter')
+            code, _out, err = launch('drain')
+            expect('S5 an OSError of execv starts nothing',
+                   (code, 'no such interpreter' in err, calls['ran']), (1, True, []))
+            answers['enter'], answers['execv'] = None, None
+            globals().update({name: real[name] for name in runners})
+
+            # S6: where a start runs, and what its lane and title are named after
+            os.environ['OPENCODE_BIN'] = STAND_IN
+            state_path = orchestrator.default_state_path()
+            folder = stable.state_folder()
+            first, second = (os.path.join(folder, digit * 40) for digit in 'ab')
+            outside = os.path.join(work, 'outside')
+            checkout = os.path.join(work, 'checkout')
+            for path in (first, second, outside, checkout):
+                os.makedirs(path)
+            started = []
+
+            def run_junior(binary, worktree, run_args, timeout, role):
+                rows = orchestrator.snapshot(state_path)['rows']
+                row = next(r for r in rows if r['session'] == run_args[1])
+                started.append((worktree, row['lane'], run_args[3]))
+                return '', 0, 0
+
+            globals().update({'run_junior': run_junior, 'find_binary': lambda: 'opencode'})
+            for root, inside in ((first, True), (outside, False)):
+                globals()['ROOT'] = root
+                for role in ('repo-owner', 'shepherd', 'senior-engineer'):
+                    started.clear()
+                    code, _out, err = launch('start', checkout, brief, '--parent', 'none',
+                                             '--agent', role)
+                    where = root if inside and role != 'senior-engineer' else checkout
+                    expect(f'S6 {role}, {"in" if inside else "outside"} a worktree ({err})',
+                           (code, started), (0, [(where, 'checkout', 'junior checkout')]))
+
+            def queue_start():
+                """Queue a repo-owner start from the first worktree: the directory requested."""
+                write_policy(1)
+                orchestrator.save_state(state_path, {
+                    'rows': [{'session': 'ses_seed', 'owner': 'none', 'lane': 'seed',
+                              'started': utc_now(), 'heartbeat': utc_now(), 'pid': os.getpid()}],
+                    'queue': [], 'last_prune': None})
+                globals()['ROOT'] = first
+                launch('start', checkout, brief, '--parent', 'none', '--agent', 'repo-owner')
+                requested = [entry['args']['worktree']
+                             for entry in orchestrator.load_state(state_path)['queue']]
+                state = orchestrator.load_state(state_path)
+                state['rows'] = []
+                orchestrator.save_state(state_path, state)
+                return requested
+
+            for label, root, gone_too, where in (
+                    ('in another worktree', second, (), second),
+                    ('in a worktree, the directory named removed', second, (checkout,), second),
+                    ('outside one, the first worktree removed', outside, (first,), checkout)):
+                for path in (first, checkout):
+                    os.makedirs(path, exist_ok=True)
+                expect(f'S6 a queued start holds the directory named, {label}', queue_start(),
+                       [checkout])
+                for path in gone_too:
+                    os.rmdir(path)
+                globals()['ROOT'] = root
+                started.clear()
+                code, _out, err = launch('drain')
+                expect(f'S6 drained {label} ({err})',
+                       (code, [(w, title) for w, _lane, title in started]),
+                       (0, [(where, 'junior checkout')]))
+            globals()['ROOT'] = real['ROOT']
+            write_policy(1024)
+
+            # S7: a continued session's directory is kept before it is needed
+            def export_session(binary, session, cwd):
+                return {'id': session, 'directory': cwd}
+
+            globals().update({'export_session': export_session,
+                              'check_hand_off': lambda record, session: None,
+                              'detach': lambda path, state, work: 0})
+            globals()['run_junior'] = lambda *a, **k: ('', 0, 0)
+            gone_tree = os.path.join(work, 'gone')
+            code, _out, err = launch('continue', gone_tree, session, brief)
+            expect(f'S7 continue keeps the directory first ({err})', (code, calls['keep']),
+                   (0, [gone_tree]))
+            gone_tree = os.path.join(work, 'gone-hand-off')
+            os.makedirs(os.path.dirname(session_path(session, '.json')), exist_ok=True)
+            write_state(session_path(session, '.json'), {'runs': 1, 'worktree': gone_tree})
+            write_state(session_path(session, HAND_OFF), {
+                'kind': 'continue', 'worktree': gone_tree, 'text': brief, 'timeout': 5,
+                'pull_request': 'o/r#1'})
+            code, _out, err = launch('junior-start', session)
+            expect(f'S7 junior-start of a fix keeps the directory first ({err})',
+                   (code, calls['keep']), (0, [gone_tree]))
+            os.unlink(session_path(session, '.json'))
+
+            # S8: the second line of status
+            code, out, err = launch('status')
+            expect(f'S8 status prints the line second ({err})', (code, out.split('\n')[1]),
+                   (0, answers['line']))
+            answers['line'] = stable.Error('a "damaged" state')
+            code, out, err = launch('status')
+            expect(f'S8 status says it cannot tell ({err})', (code, out.split('\n')[1:2]),
+                   (0, ['commit unknown problem="a \\"damaged\\" state"']))
+    finally:
+        os.execv = real_execv
+        globals().update(real)
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
 def selftest():
     """The self-test, with the agent ledger, the orchestrator state and policy, the config and the
     cache in a scratch directory."""
@@ -7691,6 +8095,24 @@ def selftest_cases():
     detach_ns = parse(['start', '/w', 'b', '--parent', 'none', '--detach', '--pull-request',
                        'o/r#1'])[1]
     expect('parse detach', (detach_ns.detach, detach_ns.pull_request), (True, 'o/r#1'))
+    sweep_argv = ['start', '/w', 'b', '--parent', 'none', '--agent', 'shepherd', '--detach']
+    try:
+        sweep_ns = parse(sweep_argv)[1]
+        got = (sweep_ns.detach, sweep_ns.pull_request, sweep_ns.repository, sweep_ns.issue)
+    except Failure as err:
+        got = str(err)
+    expect('parse sweep detaches', got, (True, None, None, None))
+    launched = os.environ.get('OPENCODE_JUNIOR_LAUNCHED')
+    os.environ['OPENCODE_JUNIOR_LAUNCHED'] = '1'
+    try:
+        expect('sweep start inside a session refused', raises(lambda: parse(sweep_argv)),
+               '--detach is refused inside a lane session: the detached launcher dies with this '
+               'tool call; launch the child from the session that started this one')
+    finally:
+        if launched is None:
+            del os.environ['OPENCODE_JUNIOR_LAUNCHED']
+        else:
+            os.environ['OPENCODE_JUNIOR_LAUNCHED'] = launched
     try:
         repository_ns = parse(['start', '/w', 'b', '--parent', 'none', '--agent', 'repo-owner',
                                '--repository', 'o/r', '--rank', '2', '--detach'])[1]
@@ -7716,7 +8138,11 @@ def selftest_cases():
               'o/r#1'],
              '--repository names the repository; drop --pull-request'),
             ('parse detach needs a target', ['--detach'],
-             '--detach needs --pull-request, --repository or --issue'),
+             '--detach needs --pull-request, --repository or --issue, except with --agent '
+             'shepherd'),
+            ('parse detach needs a target', ['--agent', 'technical-writer', '--detach'],
+             '--detach needs --pull-request, --repository or --issue, except with --agent '
+             'shepherd'),
             ('parse old seat option refused', ['--agent', 'repo-owner', '--seat', 'o/r'],
              'bad option --seat')):
         expect(label, raises(lambda: parse(['start', '/w', 'b', '--parent', 'none'] + argv)),
@@ -7786,6 +8212,18 @@ def selftest_cases():
                                                       'Launcher summary: none', '',
                                                       "The junior's last message:", '', '(none)'],
                                  'Branch: unknown' in lines), (True, True, True))
+
+    failed_sweep = dict(state, pull_request=None, repository=None, issue=None, agent=SWEEP_ROLE,
+                        exit=1)
+    try:
+        lines = return_brief(failed_sweep, '2222222').split('\n')
+        got = (lines[0], lines[2], any(line.startswith('Pull request:') for line in lines),
+               any(line.startswith('Sweep: session') for line in lines),
+               "The sweep's last message:" in lines, lines[-2])
+    except TypeError as err:
+        got = str(err)
+    expect('sweep return brief failed', got,
+           (f'sweep {S} failed', 'Worktree: /w', False, True, True, SWEEP_INSTRUCTION))
 
     ids = load_agent_id()
     ledger = ids.default_ledger()
@@ -8080,10 +8518,23 @@ def selftest_cases():
     selftest_reap(expect)
     selftest_orchestrator(expect)
     selftest_models(expect)
+    selftest_stable(expect)
     expect('env PWD', opencode_env('/some/dir')['PWD'], '/some/dir')
     expect('env PWD absolute', os.path.isabs(opencode_env('rel')['PWD']), True)
     expect('env marks a launched session',
            opencode_env('/some/dir').get('OPENCODE_JUNIOR_LAUNCHED'), '1')
+    content = os.environ.get('OPENCODE_CONFIG_CONTENT')
+    os.environ['OPENCODE_CONFIG_CONTENT'] = '{"default_agent":"orchestrator"}'
+    try:
+        made = opencode_env('/some/dir')
+    finally:
+        if content is None:
+            del os.environ['OPENCODE_CONFIG_CONTENT']
+        else:
+            os.environ['OPENCODE_CONFIG_CONTENT'] = content
+    expect('config content dropped',
+           ('OPENCODE_CONFIG_CONTENT' in made, made.get('OPENCODE_CONFIG_DIR')),
+           (False, CONFIG_DIR))
 
     folder = os.path.join(ROOT, 'script', 'session_path')
     program = os.path.join(folder, 'gh')
