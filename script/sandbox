@@ -1410,11 +1410,12 @@ def selftest():
         check("case 10", _case_environment)
         check("case 11", _case_private_paths)
         check("case 12", _case_verdicts)
+        check("case 13", _case_temporary_alias)
     finally:
         shutil.rmtree(temporary, ignore_errors=True)
     if failures:
         return 1
-    print("sandbox selftest: 12 cases pass")
+    print("sandbox selftest: 13 cases pass")
     return 0
 
 
@@ -2023,6 +2024,34 @@ def _case_refusals(temporary):
                 name.startswith(signal_session + "-")
                 for name in os.listdir(environment_dir)):
             return "a signalled start left its environment file"
+    return None
+
+
+def _case_temporary_alias(temporary):
+    """A resolved path that is a second TEMPORARY_TREES entry, as /private/tmp is on macOS."""
+    global TEMPORARY_TREES
+    home, root, private = _make_home(temporary)
+    alias = os.path.join(home, "private-tmp")
+    os.makedirs(alias, exist_ok=True)
+    saved = TEMPORARY_TREES
+    try:
+        TEMPORARY_TREES = frozenset((*saved, alias))
+        try:
+            check_read_only(alias, home=home, root=root, private=private)
+        except Refusal as refusal:
+            if "system tree" not in str(refusal):
+                return f"the temporary alias was refused for the wrong reason: {refusal}"
+        else:
+            return "the temporary alias was accepted"
+        try:
+            _passwd_home(alias)
+        except Refusal as refusal:
+            if "system tree" not in str(refusal):
+                return f"_passwd_home refused the temporary alias for the wrong reason: {refusal}"
+        else:
+            return "_passwd_home accepted the temporary alias"
+    finally:
+        TEMPORARY_TREES = saved
     return None
 
 

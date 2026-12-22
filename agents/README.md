@@ -35,7 +35,7 @@ DeepSeek V4.1 Flash 1214, the stronger snapshot, because a bad specification, ju
 costs a whole lane and they spend few tokens. A lane's class picks its senior's model as
 `script/senior_model`'s docstring says, including the four-condition security test: every senior
 lane that is not security work runs on Flash 1214 under opencode (`standard`), and a security
-lane's senior runs on Claude Opus 5.5, under Claude Code (`opus`). A Flash lane's plan and final
+lane's senior runs on Claude Opus, under Claude Code (`opus`). A Flash lane's plan and final
 reviews are as `agents/senior-engineer.md` step 5 says. `script/lane_tokens` measures the cost;
 opencode is billed per token through OpenRouter, and the Claude scales cost too much. #42 first
 routed the senior roles to Claude Opus 5.5 and the junior roles to DeepSeek V4.1 Flash 1017; the
@@ -85,9 +85,13 @@ models, since neither runs under opencode.
 Start a primary role from its worktree with
 `OPENCODE_CONFIG_DIR=<checkout>/opencode opencode run --agent <name>`, where `<checkout>` is this
 repository on `main`; that directory is how the definitions and the rule hook load, and the
-machine's global opencode configuration stays as it is. A role starts its children with the
-`subagent` tool, and a senior starts a junior through `script/opencode_junior`, which supplies the
-owner ledger, the brief notes and the timeout.
+machine's global opencode configuration stays as it is. A role starts a child it runs as its own
+subagent with opencode's `subagent` tool, such as a shepherd starting a standard lane's senior. A
+launcher-started seat starts its standard lanes with `script/opencode_junior start <dir> <brief>
+--agent senior-engineer --parent <uuid> --detach --issue <owner>/<repo>#<N>`, and a repository
+owner its ordinary lanes with `--pull-request <owner>/<repo>#<N>` in place of `--issue`; a senior
+starts its junior through `script/opencode_junior`, which supplies the owner ledger, the brief
+notes and the timeout, and its `pull-request-reviewer` through `script/review_wait run`.
 
 In the senior-model trial (#168), whoever launches a senior lane calls `script/senior_model <class>`
 with `standard` or `security`; no argument is refused. The security test and the Sonnet fallback
