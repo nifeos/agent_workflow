@@ -59,10 +59,15 @@ the body lands in git history; every nifeos repository uses the same setting.
 
 `script/rehearsal` runs the fleet's own scripts together in one temporary directory, with no model
 and no network, and fails when an issue does not get from filed to merged or when a slot or a lease
-is left behind. `script/rehearsal --list` prints its scenarios; the one today is
-`filed-to-merged`. A run prints `rehearsal <scenario>: pass (<seconds> s)` or `FAIL` with each
-failed expectation, and its exit status is 0 only when every scenario passes. `jq` must be on
-`PATH`.
+is left behind. `script/rehearsal --list` prints its scenarios:
+
+- `filed-to-merged`: one seat takes an issue filed and an issue triaged to merged pull requests.
+- `slots-refilled`: the lanes of two repositories fill the slot pool, two of them end, and the
+  lanes of a third repository fill it again while a lane of the second still runs. It fails when
+  seat lanes cannot run at once, are not counted, or stop with another seat.
+
+A run prints `rehearsal <scenario>: pass (<seconds> s)` or `FAIL` with each failed expectation, and
+its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
 
 What runs for real: `script/opencode_junior` with its orchestrator state and queue,
 `script/agent_id`, the repo-owner scripts `lease.py`, `triage.py`, `ledger.py`, `trust.py` and
