@@ -801,6 +801,7 @@ def selftest():
         28: 'Blocked-by: #30\n',
         29: 'Blocked-by: #31\n',
         32: 'Blocked-by: #11, #10\n',
+        33: '- Blocked on: #12, #13.\n',
     }
     migration_native = {7: 'https://github.com/o/r/issues/2',
                         25: 'https://github.com/o/r/issues/11'}
@@ -923,7 +924,9 @@ def selftest():
         'o/r#28 cleared x/y#5',
         'o/r#29 cleared x/y#5',
         'o/r#32 native o/r#11',
-        'migrate: 9 native, 5 cleared, 5 kept',
+        'o/r#33 cleared o/r#12',
+        'o/r#33 kept o/r#13',
+        'migrate: 9 native, 6 cleared, 6 kept',
     ]
     migration_adds = [
         (1, 'https://github.com/o/r/issues/2'),
@@ -955,6 +958,7 @@ def selftest():
         (27, 'Dependencies: none\n'),
         (29, 'Dependencies: none\n'),
         (32, 'Dependencies: o/r#11 (native)\n'),
+        (33, '- Blocked on: o/r#13\n'),
     ]
     cleared_comment = 'Dependency cleared: o/r#12 (merged 2026-12-21T00:31:39Z)'
     code, lines, refused_errors = run_migration()
@@ -973,7 +977,8 @@ def selftest():
     cases.append(('migrate comments', migration_comments,
                   [(4, cleared_comment), (21, cleared_comment),
                    (27, 'Dependency cleared: x/y#5 (completed 2026-12-21T00:01:02Z)'),
-                   (29, 'Dependency cleared: x/y#5 (completed 2026-12-21T00:01:02Z)')]))
+                   (29, 'Dependency cleared: x/y#5 (completed 2026-12-21T00:01:02Z)'),
+                   (33, cleared_comment)]))
     cases.append(('migrate keeps Dependencies field',
                   triage.missing_fields(new_bodies.get(9)), []))
     cases.append(('migrate leaves pull requests alone',
@@ -981,7 +986,7 @@ def selftest():
                    any('o/r#8' in line for line in lines),
                    8 in rereads), (False, False, False)))
     cases.append(('migrate re-reads only items with writes', rereads,
-                  [1, 3, 4, 6, 7, 9, 16, 18, 19, 21, 25, 26, 27, 28, 29, 32]))
+                  [1, 3, 4, 6, 7, 9, 16, 18, 19, 21, 25, 26, 27, 28, 29, 32, 33]))
     cases.append(('migrate skips an untrusted author',
                   (any(args[2] == '20' for args, _ in writes), 20 in rereads,
                    'o/r#20 untrusted intake' in lines,
@@ -1029,10 +1034,12 @@ def selftest():
         'o/r#28 native x/y#5',
         'o/r#29 native x/y#5',
         'o/r#32 native o/r#11',
-        'migrate: 15 native, 2 cleared, 2 kept',
+        'o/r#33 cleared o/r#12',
+        'o/r#33 kept o/r#13',
+        'migrate: 15 native, 3 cleared, 3 kept',
     ]))
     cases.append(('migrate dry run re-reads the same items', dry_rereads,
-                  [1, 3, 4, 6, 7, 9, 16, 18, 19, 21, 25, 26, 27, 28, 29, 32]))
+                  [1, 3, 4, 6, 7, 9, 16, 18, 19, 21, 25, 26, 27, 28, 29, 32, 33]))
     bad = 0
     for label, got, want in cases:
         if got != want:
