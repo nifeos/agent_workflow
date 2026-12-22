@@ -16,7 +16,10 @@ expression instead.
 State: `$REHEARSAL_GITHUB`, one JSON object with `repositories`, `members` and `refused`. A label
 made through the REST API is in its repository's `made_labels`, name to node ID, and
 `label_count` counts the IDs given out. A scenario that follows `stable` keeps `deployments`, oldest
-first, each a `commit` and a `task`. Every call holds an exclusive `flock` on
+first, each a `commit` and a `task`. A pull request that has been reviewed or commented on keeps
+`comments` and `reviews`, oldest first, in GitHub's REST shape; their times (`created_at` and
+`submitted_at`) are the real UTC time, since `script/review_wait` counts only what is dated at or
+after the start of the reviewer. Every call holds an exclusive `flock` on
 `$REHEARSAL_GITHUB.lock`, and a write is atomic (`os.replace`).
 
 BUGS. The state is the scenario's, not GitHub's: only what `script/rehearsal` writes exists, and a
@@ -25,6 +28,7 @@ the host's version cannot read fails here as it would there. No cross-reference 
 the `Part of` matcher of test 4 is run but not tested.
 """
 
+import datetime
 import fcntl
 import hashlib
 import json
@@ -39,7 +43,7 @@ STATE = os.environ['REHEARSAL_GITHUB']
 LOCK = STATE + '.lock'
 
 # triage.ISSUES_QUERY in agents/repo-owner/scripts/triage.py
-ISSUES_QUERY = '5f8aff9696d8c66a5da6fd1072917d9e8d59bdf95a30c95ace9aa0e00396cfbd'
+ISSUES_QUERY = '7577208041a143b70e0ad6600007e8ad5c05fa04339b3b0320f00d7288f63bbe'
 # TEST_FOUR_QUERY in script/opencode_junior
 TEST_FOUR_QUERY = '594f98384b8adf7e2f7fbd8fdcf8beceeb1047157d34636ca9c17e368902eff6'
 # QUERY in script/pr_wait
@@ -335,6 +339,52 @@ def deployments(state, text):
     return {'data': {'repository': {'deployments': {'nodes': nodes[::-1]}}}}
 
 
+def pull_request_item(state, name, number):
+    _repo, found = item(state, name, number)
+    if found['kind'] != 'pull_request':
+        raise Unmatched(f'{name}#{found["number"]} is not a pull request')
+    return found
+
+
+def add_entry(github, found, kind, name, anchor, stamp, body, **fields):
+    """Add to the `comments` or `reviews` of the pull request `found`, and give the entry."""
+    entries = found.setdefault(kind, [])
+    entry = {stamp: datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+             'body': body,
+             'html_url': f'https://github.com/{name}/pull/{found["number"]}'
+                         f'#{anchor}-{len(entries) + 1}',
+             'user': {'login': 'calef', 'type': 'User'}, **fields}
+    entries.append(entry)
+    save_state(github)
+    return entry
+
+
+def post_review(state, words):
+    """`api repos/<o>/<r>/pulls/<N>/reviews` with its three `-f` fields, in their order."""
+    match = re.fullmatch(r'repos/([^/?]+/[^/?]+)/pulls/([0-9]+)/reviews', words[0])
+    commit = re.fullmatch(r'commit_id=([0-9a-f]{40})', words[2])
+    if (not match or not commit or words[1::2] != ['-f', '-f', '-f']
+            or words[4] != 'event=COMMENT' or not words[6].startswith('body=')):
+        raise Unmatched('review call')
+    name = match.group(1)
+    found = pull_request_item(state, name, int(match.group(2)))
+    return add_entry(state, found, 'reviews', name, 'pullrequestreview', 'submitted_at',
+                     words[6][len('body='):], commit_id=commit.group(1), state='COMMENTED')
+
+
+def rest_list(state, words, jq):
+    """The two REST lists that `script/review_wait` reads, each as a list of one page."""
+    if len(words) != 1 or jq is not None:
+        raise Unmatched('api --paginate --slurp call')
+    match = re.fullmatch(r'repos/([^/?]+/[^/?]+)/(issues|pulls)/([0-9]+)/(comments|reviews)',
+                         words[0])
+    if not match or (match.group(2), match.group(4)) not in (('issues', 'comments'),
+                                                            ('pulls', 'reviews')):
+        raise Unmatched('api ' + words[0])
+    found = pull_request_item(state, match.group(1), int(match.group(3)))
+    return [found.get(match.group(4), [])]
+
+
 def api(state, words):
     jq = None
     if words.count('--jq') == 1:
@@ -347,6 +397,8 @@ def api(state, words):
         return emit(deployments(state, sys.stdin.read()))
     if words[:1] == ['graphql']:
         return emit(graphql(state, words[1:], jq), jq)
+    if words[:2] == ['--paginate', '--slurp']:
+        return emit(rest_list(state, words[2:], jq))
     if words[:1] == ['--paginate']:
         if len(words) != 2 or jq is None:
             raise Unmatched('api --paginate call')
@@ -357,6 +409,8 @@ def api(state, words):
         if org not in state['members']:
             raise Unmatched(f'unknown organization {org}')
         return emit([{'login': login} for login in state['members'][org]], jq)
+    if len(words) == 7 and words[0].endswith('/reviews') and jq is None:
+        return emit(post_review(state, words))
     match = re.fullmatch(r'repos/([^/?]+/[^/?]+)/labels', words[0] if words else '')
     if match:
         if (len(words) != 7 or words[1] != '-f' or not words[2].startswith('name=')
@@ -416,12 +470,15 @@ def search_issues(state, words):
 def issue(state, words):
     if words[:1] == ['list']:
         if len(words) != 9 or words[1] != '-R' or words[3] != '--state' or words[4] != 'open' \
-                or words[5] != '--json' or words[6] != 'number,body,blockedBy' \
+                or words[5] != '--json' or words[6] != 'number,body,blockedBy,author,labels' \
                 or words[7] != '--limit' or words[8] != '1000':
             raise Unmatched('issue list call')
         name = words[2]
         repo = repository(state, name)
+        # deps.py reads the author and labels too: its trust gate withholds an unaccepted item.
         return emit([{'number': one['number'], 'body': one['body'],
+                      'author': {'login': one['author'], 'is_bot': False},
+                      'labels': [{'name': label} for label in one['labels']],
                       'blockedBy': {'nodes': [
                           {'url': 'https://github.com/' + ref.replace('#', '/issues/')}
                           for ref in one.get('blocked_by', [])]}}
@@ -491,6 +548,28 @@ def pr(state, words):
         save_state(state)
         print(f'https://github.com/{name}/pull/{number}')
         return 0
+    if words[:1] == ['view']:
+        if (len(words) < 6 or words[2] != '-R'
+                or words[4:] not in (['--json', 'state'], ['--json', 'body', '--jq', '.body'])):
+            raise Unmatched('pr view call')
+        found = pull_request_item(state, words[3], int(words[1]))
+        if words[5] == 'state':
+            return emit({'state': found['state']})
+        return emit({'body': found['body']}, '.body')
+    if words[:1] in (['comment'], ['edit']):
+        if len(words) != 6 or words[2] != '-R' or words[4] != '--body-file':
+            raise Unmatched(f'pr {words[0]} call')
+        name = words[3]
+        found = pull_request_item(state, name, int(words[1]))
+        with open(words[5], encoding='utf-8') as f:
+            body = f.read()
+        if words[0] == 'comment':
+            entry = add_entry(state, found, 'comments', name, 'issuecomment', 'created_at', body)
+            print(entry['html_url'])
+            return 0
+        found['body'] = body
+        save_state(state)
+        return 0
     if words[:1] == ['ready']:
         if len(words) != 4 or words[2] != '-R':
             raise Unmatched('pr ready call')
@@ -532,8 +611,11 @@ def pr(state, words):
         repo = repository(state, name)
         pulls = [one for one in repo['items']
                  if one['kind'] == 'pull_request' and is_open(one)]
-        if fields == 'number,body' and limit == '1000':
-            return emit([{'number': one['number'], 'body': one['body']} for one in pulls])
+        if fields == 'number,body,author,labels' and limit == '1000':
+            return emit([{'number': one['number'], 'body': one['body'],
+                          'author': {'login': one['author'], 'is_bot': False},
+                          'labels': [{'name': label} for label in one['labels']]}
+                         for one in pulls])
         if fields == 'number,title,isDraft,labels,body' and limit == '200':
             return emit([{'number': one['number'], 'title': one['title'],
                           'isDraft': one['is_draft'],

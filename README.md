@@ -68,29 +68,37 @@ is left behind. `script/rehearsal --list` prints its scenarios:
 - `stable-followed`: the fleet follows a promotion and a rollback, over a scratch repository of
   this checkout's tracked files. It fails when a seat or its lane does not run from the worktree of
   the commit that was promoted when it started, or a run that is going does not keep its own.
+- `reviewer-refused`: a lane whose final reviewer is refused because every slot is taken is carried
+  to merge by the queued review, the shepherd it wakes and the returning senior, and a repo-owner
+  seat queued before the review starts only after it. It fails when a refused review is lost, when
+  nobody is woken by a review that landed, or when a queued seat takes the slot of a waiting review.
 
 A run prints `rehearsal <scenario>: pass (<seconds> s)` or `FAIL` with each failed expectation, and
 its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
 
 What runs for real: `script/opencode_junior` with its orchestrator state and queue,
 `script/agent_id`, the repo-owner scripts `lease.py`, `triage.py`, `ledger.py`, `trust.py` and
-`deps.py`, and `script/pr_wait`. Each runs as a process under a scratch home, state folder and
-cache, so no token or configuration of the host reaches it. The scenarios are in `script/rehearsal`
-and the role scripts are in `script/fixtures/rehearsal/`.
+`deps.py`, `script/pr_wait` and `script/review_wait`. Each runs as a process under a scratch home,
+state folder and cache, so no token or configuration of the host reaches it. The scenarios are in
+`script/rehearsal` and the role scripts are in `script/fixtures/rehearsal/`.
 
-What is stood in for: opencode is `script/fixtures/opencode_junior/fake_opencode`; the model's
-decisions are the shell scripts `owner.sh` and `senior.sh`, which run the commands their
-definitions give; and `gh` is `script/fixtures/rehearsal/gh`, which keeps one JSON file of state
-and answers only the calls the scenario makes. Any other call, any unknown GraphQL query and any
-unknown repository or number is refused and fails the scenario, so a new call in a script is never
-answered with an empty success. `owner.sh` and `senior.sh` mark each command they take from a
-definition with `# from <file>: <text>`, and a scenario fails before it runs when that text is no
-longer in the file.
+What is stood in for: opencode is `script/fixtures/opencode_junior/fake_opencode`; Claude Code is
+`script/fixtures/rehearsal/claude`; the model's decisions are the shell scripts `owner.sh`,
+`senior.sh`, `shepherd.sh` and `returning.sh`, which run the commands their definitions give; and
+`gh` is `script/fixtures/rehearsal/gh`, which keeps one JSON file of state and answers only the
+calls the scenario makes. Any other call, any unknown GraphQL query and any unknown repository or
+number is refused and fails the scenario, so a new call in a script is never answered with an empty
+success. Each of those shell scripts, and `claude`, marks each command it takes from a definition
+with `# from <file>: <text>`, and a scenario fails before it runs when that text is no longer in the
+file.
 
-What it cannot show: whether a model follows its definition. No junior and no reviewer runs, so
-the hand-off and the review waits are not rehearsed; `read.py`, `ruling.py` and `deps.py migrate`
-are not run; and the stand-in knows only what is written in it, so a change in GitHub's own answers
-is not seen.
+What it cannot show: whether a model follows its definition. No junior runs, so the hand-off is not
+rehearsed. `script/orchestrator pass` is not run, since it refuses to run inside a session the
+launcher started and a scenario must pass there; `reviewer-refused` runs `script/review_wait next`
+and `script/opencode_junior drain` in its place. Its returning senior is a child process of the
+shepherd's script, since the stand-in for opencode has no `subagent` tool. `read.py`, `ruling.py`
+and `deps.py migrate` are not run; and the stand-in knows only what is written in it, so a change in
+GitHub's own answers is not seen.
 
 ## Model routing
 
@@ -587,19 +595,20 @@ orchestrator's state file while no launcher runs; no key means started.
 
 A senior engineer that the launcher started may not start its junior, so it leaves a hand-off record
 on the host. `script/orchestrator pass` does one round and exits. Work that already waits on this
-host starts before new work, in this order: the plan and final reviews that found no slot
-(`script/review_wait next`), the juniors whose hand-offs wait (oldest first), the starts that the
-launcher queued (`script/opencode_junior drain`, once for each), and then a repository owner in each
-repository that passes the seating tests of `skills/queue/SKILL.md`, while two slots are free for
-each. The two free slots are for the owner and its first lane. A running owner that has no lane
-keeps the second one, in later passes too, and only new owners are held back by it. Reviews run on
-the Claude subscription, so they start whatever the credit word of the fleet's provider is. Under
+host starts before new work, in this order: the plan and final reviews that found no slot or that a
+sweep queued (`script/review_wait next`), the juniors whose hand-offs wait (oldest first), the
+starts that the launcher queued (`script/opencode_junior drain`, once for each), the hourly sweep
+when it is due, and then a repository owner in each repository that passes the seating tests of
+`skills/queue/SKILL.md`, while two slots are free for each. A sweep is due when the previous one
+began an hour ago or longer and none runs or is queued, and it needs one slot. The two free slots
+are for the owner and its first lane. A running owner that has no lane keeps the second one, in
+later passes too, and only new owners are held back by it. Reviews run on the Claude subscription,
+so they start whatever the credit word of the fleet's provider is. Under
 `order = "earliest-deadline-first"` a hand-off behind an earlier queued deadline waits for a later
-pass. A pass calls no model and waits for no run. It adds no
-timer: a person runs it, and nothing here starts, enables or installs anything. Like `pause` and
-`start`, it is refused inside a session the launcher started. `script/orchestrator pass --dry-run`
-prints what a pass would do, starts nothing and is allowed there. `script/orchestrator status` also
-prints the last pass.
+pass. A pass calls no model and waits for no run. It adds no timer: a person runs it, and nothing
+here starts, enables or installs anything. Like `pause` and `start`, it is refused inside a session the
+launcher started. `script/orchestrator pass --dry-run` prints what a pass would do, starts nothing
+and is allowed there. `script/orchestrator status` also prints the last pass.
 
 A pass ends without a start when the fleet is paused, when the checkout that holds the launcher is
 on a branch, when it moved the checkout, when its checkout has changes or could not be moved, when
@@ -709,15 +718,16 @@ while `set` replaces the log is not lost. The log's path is passed as `--log <pa
 it), and neither is the sidecar. The commands and every refusal are at the top of
 `script/trial_log`.
 
-The launcher fills a lane's `limit_share` and `api_usd` with `script/trial_cost cells`. `limit_share`
-is the Claude components' observed share of the measured week limit, or the harness's own reading
-when it gives one, which wins; a missing count or an unmeasured week limit reads `missing`, never
-`0`. `api_usd` is opencode's reported cost for every opencode session in the lane (the senior,
-its reviewers and its juniors): `missing` when an opencode session ran without a reported cost, and
-`0.000` when the launcher reports `--api-usd 0` for a lane in which no opencode session ran. The raw
-counts go into the row's `notes` (`senior_tokens=<n>`, `review_model=<MODEL>`,
-`review_tokens=<TOKENS>`) so the analysis can recompute the share and the input-equivalent figures
-when a weight changes.
+The launcher fills a lane's `limit_share` and `api_usd` with `script/trial_cost cells`, and passes
+`--provider` when the senior or a reviewer ran on Flash. `limit_share` is the Claude components'
+observed share of the measured week limit, or the harness's own reading when it gives one, which
+wins; a missing count or an unmeasured week limit reads `missing`, never `0`. `api_usd` is
+opencode's reported cost for every opencode session in the lane (the senior, its reviewers and its
+juniors): `missing` when an opencode session ran without a reported cost, and `0.000` when the
+launcher reports `--api-usd 0` for a lane in which no opencode session ran. The raw counts go into
+the row's `notes` (`senior_tokens=<n>`, `provider=<openrouter|vercel>` for a Flash component,
+`review_model=<MODEL>`, `review_tokens=<TOKENS>`) so the analysis can recompute the share and the
+input-equivalent figures when a weight changes.
 The rule and its assumptions are at the top of `script/trial_cost`.
 
 ## Stalled lanes
@@ -727,9 +737,10 @@ stalled: the owner line names an owner or its newest waiting line is an unanswer
 or `final-review ` wait, neither the head commit nor the body has changed for 20 minutes
 (`--minutes N`), no check is running on the head, and there is no merge-queue entry. It prints
 one line each, with the owner, the minutes idle, a route and its cause, and the last `WAITING`
-reason, and exits 1 when it lists any. The shepherd's hourly sweep runs it (`skills/queue/SKILL.md`),
-and acts on each line's route (`agents/shepherd.md`, "Stalled lanes"); a listing alone never
-releases an owner line. Private repositories are left out.
+reason, and exits 1 when it lists any. Only a trusted author's `WAITING` line counts. The
+shepherd's hourly sweep runs it (`skills/queue/SKILL.md`), and acts on each line's route
+(`agents/shepherd.md`, "Stalled lanes"); a listing alone never releases an owner line. Private
+repositories are left out.
 
 The route comes from the state of the owner, and of each owner string its `WAITING` reason names,
 as `script/owner_state show` gives it on this machine ("Owner state"): `leave` while one of them
@@ -1042,8 +1053,9 @@ Limits:
 `.github/workflows/needs-architect-gate.yml` runs `agents/repo-owner/scripts/ruling.py gate` on the
 item. It keeps the label when the newest `Ask:` by someone who can write to the repository carries
 a valid `Fails the two-way test:` line, and otherwise replaces it with `blocked` and says so in a
-comment. `ruling.py asks <owner>/<repo>` lists the asks that wait on the repository's owner, and the
-labelled items whose reason the owner audits.
+comment. In both cases it removes an `architect-ruled` left from an earlier ruling. `ruling.py asks
+<owner>/<repo>` lists the asks that wait on the repository's owner, and the labelled items
+whose reason the owner audits.
 
 ## Dependency reviews
 
