@@ -1596,7 +1596,7 @@ def check_app_jobs():
     want = ["repo-owner", "senior-engineer", "senior-engineer+workflows", "lane",
             "lane+workflows", "junior-engineer", "junior-engineer+workflows",
             "technical-writer", "bench-operator", "pull-request-reviewer", "shepherd",
-            "intake"]
+            "intake", "github-reads"]
     if got != want:
         return f"app jobs are {got!r}"
     return None
@@ -1646,8 +1646,8 @@ def check_app_setup():
         if code != 0 or out != "probe setup revoke status=204\n":
             return f"app-setup exits {code} and prints {out!r}"
         n = stub.count()
-        if n != 49:
-            return f"app-setup sent {n} requests, want 49"
+        if n != 53:
+            return f"app-setup sent {n} requests, want 53"
         if any(entry != "Bearer app-token-value-1" for entry in stub.authorizations):
             return "a request did not carry the minted token"
         return None

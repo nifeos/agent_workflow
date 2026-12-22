@@ -4,7 +4,8 @@
     roles = role_permissions.load()
 
 `script/role_permissions.toml` holds one row per agent definition: the GitHub App permissions its
-token carries (nifeos/agent_workflow#158). Keys and values are App permission names and levels,
+token carries (nifeos/agent_workflow#158). The `github-reads` row is the exception: it belongs to a
+program, `script/gh_reads.py`, not to an agent. Keys and values are App permission names and levels,
 `read` or `write`; `metadata: read` is implied for every token and never written.
 
 `validate` returns one problem string per fault, empty when the table is clean. `load` raises
