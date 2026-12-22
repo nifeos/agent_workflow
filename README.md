@@ -41,13 +41,14 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/installation_token --selftest`, `script/app_installations --selftest`,
 `script/sandbox --selftest`, `script/ownership_table --selftest`,
 `script/visible_text --selftest`, `script/owners --selftest`, `script/stable --selftest`,
+`script/stable_worktree --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
 duplicate action or a missing owner definition is a red run.
-CI also runs `script/opencode_junior --selftest`, `script/trial_log --selftest` and
-`script/owner_state --selftest` on macOS, where a detached junior's double fork, `setsid` and lock
-must behave as on Linux, `fcntl.flock` must behave as it does there, and so must the `ps` output
-`script/owner_state` reads. `script/stranger_run --selftest` checks the stranger runner's verdicts
+CI also runs `script/opencode_junior --selftest`, `script/trial_log --selftest`,
+`script/owner_state --selftest` and `script/stable_worktree --selftest` on macOS, where a detached
+junior's double fork, `setsid` and lock must behave as on Linux, `fcntl.flock` must behave as it
+does there (across an `exec` too), and so must the `ps` output `script/owner_state` reads. `script/stranger_run --selftest` checks the stranger runner's verdicts
 without starting a container. A pull request merges with a merge commit whose message is the pull
 request's title and body, so the specification at the top of the body lands in git history; every
 nifeos repository uses the same setting.
@@ -538,7 +539,8 @@ state file while no launcher runs; no key means started.
 the commit of the newest successful deployment to the environment `stable`; there is no tag. Only a
 commit on `main`'s first-parent line whose check `rehearsal` (added by nifeos/agent_workflow#449)
 has passed is promoted, and `script/stable` records each promotion and rollback. The fleet does not
-follow `stable` yet: that is part 4 of nifeos/agent_workflow#446.
+follow `stable` yet: that is part 4 of nifeos/agent_workflow#446. `script/stable_worktree` keeps a
+worktree of that commit; nothing calls it yet.
 
 A rollback stops automatic promotion, because the next merge to `main` would otherwise bring back
 what was just rolled back. Promoting a commit by name lifts the hold. To roll back, to promote and

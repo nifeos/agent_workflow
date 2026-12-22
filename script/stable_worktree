@@ -1,0 +1,1161 @@
+#!/usr/bin/env python3
+"""Keep a worktree of the commit the fleet runs, and move the orchestrator's checkout to it.
+
+    script/stable_worktree on
+    script/stable_worktree off
+    script/stable_worktree move
+    script/stable_worktree status
+    script/stable_worktree --selftest
+
+The fleet follows `stable` (see `script/stable`) only on a host where a person turned it on. The
+switch is `state.json` in the folder `stable/` beside the orchestrator's state file; no file means
+off. There too are `lock`, under which every change is made, one worktree named `<commit>` for each
+commit that is run, and `<commit>.lock`, which each of its launchers holds shared for as long as it
+lives. Its modification time is when the worktree was last taken.
+
+A refresh reads the record, checks that the current commit is on `main`'s first-parent line, makes
+sure of its worktree, and only then records it. A read that fails keeps the last good commit,
+records why as `problem` and says so on stderr. A start is refused only when the state file is
+damaged or the recorded commit's own worktree cannot be made fit to use. A worktree that somebody
+changed is put back, and the change is kept as `<commit>.<time>.patch` in the folder.
+
+`enter(root, nested, env=None)` returns the worktree the caller must run from, or None to go on
+where it is; only a start that is not nested reads GitHub. `line(root)` is the first line of
+`status` and reads nothing from the network. Both raise `Error` alone.
+
+`on` turns it on after one good refresh, and only once the commit's own launcher knows this script.
+`off` removes the state; worktrees stay until `move` cleans them. `move` is the orchestrator's: it
+fetches, refreshes, removes each worktree that is not current, not held and not taken for 24 hours,
+and checks its own checkout out at the recorded commit, or at `origin/main` while off. It prints
+`not moved: <why>` and exits 1 when that checkout is one of the worktrees, is on a branch, has
+changes or has a live run in it. `status` prints the commit and each worktree. `on`, `off` and
+`move` are refused inside a session the launcher started. Exit 0 done, 1 an error or not moved, 2
+bad usage or a refusal. `--selftest` runs over a scratch repository with a stand-in for `gh`.
+
+BUGS. `stable`'s commit may be older than this script. Its launcher then does not know about
+worktrees, which is safe: it runs where it stands. But an orchestrator whose checkout moved there
+reads an older step 0. The worktrees belong to the clone whose launcher made them; deleting that
+clone breaks them. A foreground `continue` writes no row, so `move` cannot see one that runs in the
+checkout, as step 0 cannot today. While on, part 4b leaves no session there except one started
+before. Two refreshes at once can record the older answer, until the next start. A process that is
+not a launcher takes no lock, so a shell left open in a worktree does not keep it. A session can
+change the state file, as it can the orchestrator's.
+
+Name: provisional, minted 2026-12-22 (UTC) by lane/446-stable-worktree, with its commands on, off,
+move and status.
+"""
+
+import contextlib
+import datetime
+import fcntl
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+if __name__ == '__main__' and not sys.flags.isolated:
+    # Re-run under -I, so PYTHONPATH, PYTHONHOME, a sitecustomize module and the user's site
+    # directory cannot replace any code the guard runs.
+    try:
+        os.execv(sys.executable,
+                 [sys.executable, '-I', os.path.abspath(__file__), *sys.argv[1:]])
+    except (OSError, ValueError) as err:
+        sys.exit(f'stable_worktree: cannot re-run under python3 -I: {err}')
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+PATHS = {name: os.path.join(ROOT, 'script', filename) for name, filename in (
+    ('stable', 'stable'), ('orchestrator', 'orchestrator.py'), ('junior', 'opencode_junior'))}
+# The exceptions of the loaded modules that become `Error`.
+KINDS = (('stable', 'Failed'), ('junior', 'Failure'), ('orchestrator', 'Error'))
+COMMANDS = ('on', 'off', 'move', 'status')
+ON_GUARD = ('stable_worktree: only a person changes which commit the fleet runs; this is a session '
+            'the launcher started')
+MOVE_GUARD = 'stable_worktree: only the orchestrator moves its checkout'
+COMMIT = re.compile(r'[0-9a-f]{40}')
+MAIN = 'refs/remotes/origin/main'
+TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
+KEEP_SECONDS = 24 * 60 * 60
+REASON = 'the fleet runs it (script/stable_worktree)'
+
+_MODULES = {}
+_HELD = []  # the descriptors of the shared locks, open until the process ends
+
+
+class Error(Exception):
+    """What `enter`, `line` and the commands raise."""
+
+
+def load(name):
+    """A script of this checkout as a module, read once, with no `__pycache__` left behind."""
+    if name not in _MODULES:
+        path = PATHS[name]
+        saved = sys.dont_write_bytecode
+        sys.dont_write_bytecode = True
+        try:
+            loader = importlib.machinery.SourceFileLoader('stable_worktree_' + name, path)
+            spec = importlib.util.spec_from_loader(loader.name, loader)
+            module = importlib.util.module_from_spec(spec)
+            loader.exec_module(module)
+        except Exception as err:
+            raise Error(f'cannot load {path}: {err}')
+        finally:
+            sys.dont_write_bytecode = saved
+        _MODULES[name] = module
+    return _MODULES[name]
+
+
+@contextlib.contextmanager
+def converted():
+    """Raise what a loaded module or the system raised as `Error`."""
+    try:
+        yield
+    except (OSError, UnicodeError) as err:
+        raise Error(str(err)) from None
+    except Exception as err:
+        if isinstance(err, tuple(getattr(_MODULES[name], kind)
+                                 for name, kind in KINDS if name in _MODULES)):
+            raise Error(str(err)) from None
+        raise
+
+
+def utc_now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime(TIME_FORMAT)
+
+
+def first_line(text):
+    return (text.strip().splitlines() or ['no output'])[0]
+
+
+def git(path, where, *args):
+    """What `git -C where` prints; a failure is an `Error` that names `path`."""
+    stable = load('stable')
+    try:
+        run = stable.git(where, *args)
+    except stable.Failed as err:
+        raise Error(f'{path}: {err}')
+    if run.returncode != 0:
+        raise Error(f'{path}: git {" ".join(args[:2])}: {first_line(run.stderr)}')
+    return run.stdout
+
+
+# ---- the state ---------------------------------------------------------------------------------
+
+def state_folder(env=None):
+    path = load('orchestrator').default_state_path(env)
+    return os.path.realpath(os.path.join(os.path.dirname(path), 'stable'))
+
+
+def is_time(value):
+    try:
+        datetime.datetime.strptime(value, TIME_FORMAT)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def read_state(folder):
+    """The state, None when off; an `Error` that names the file when it is damaged."""
+    path = os.path.join(folder, 'state.json')
+    try:
+        with open(path, encoding='utf-8') as f:
+            state = json.load(f)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as err:
+        raise Error(f'{path}: cannot read the state: {err}')
+    if not (isinstance(state, dict) and set(state) == {'since', 'commit', 'read', 'problem'}
+            and is_time(state['since']) and is_time(state['read'])
+            and isinstance(state['commit'], str) and COMMIT.fullmatch(state['commit'])
+            and isinstance(state['problem'], (str, type(None)))):
+        raise Error(f'{path}: the state is damaged; script/stable_worktree off removes it')
+    return state
+
+
+def write_state(folder, state):
+    handle, temporary = tempfile.mkstemp(dir=folder, prefix='.state-', suffix='.tmp')
+    try:
+        os.chmod(handle, 0o600)
+        with os.fdopen(handle, 'w', encoding='utf-8') as f:
+            f.write(json.dumps(state, sort_keys=True, indent=2) + '\n')
+        os.replace(temporary, os.path.join(folder, 'state.json'))
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
+
+
+@contextlib.contextmanager
+def locked(folder):
+    """Hold the folder's exclusive lock, making the folder when it is not there."""
+    os.makedirs(os.path.dirname(folder), mode=0o700, exist_ok=True)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    handle = os.open(os.path.join(folder, 'lock'), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(handle)
+
+
+def lock_path(folder, commit):
+    return os.path.join(folder, commit + '.lock')
+
+
+def open_lock(folder, commit):
+    return os.open(lock_path(folder, commit), os.O_RDWR | os.O_CREAT, 0o600)
+
+
+def hold(folder, commit):
+    """Take the worktree's shared lock, kept through `exec` and forks until the process ends."""
+    handle = open_lock(folder, commit)
+    fcntl.flock(handle, fcntl.LOCK_SH)
+    os.utime(handle)
+    os.set_inheritable(handle, True)
+    _HELD.append(handle)
+
+
+def is_worktree(folder, path):
+    return os.path.dirname(path) == folder and COMMIT.fullmatch(os.path.basename(path)) is not None
+
+
+def worktrees(folder):
+    try:
+        names = sorted(os.listdir(folder))
+    except FileNotFoundError:
+        return []
+    return [name for name in names
+            if COMMIT.fullmatch(name) and os.path.isdir(os.path.join(folder, name))]
+
+
+# ---- the worktrees -----------------------------------------------------------------------------
+
+def ensure_worktree(root, folder, commit):
+    """Make the worktree of `commit`, or put a changed one back. Called under `lock`."""
+    path = os.path.join(folder, commit)
+    if not os.path.lexists(path):
+        stable = load('stable')
+        with contextlib.suppress(stable.Failed):
+            stable.git(root, 'worktree', 'unlock', path)
+        git(path, root, 'worktree', 'add', '--quiet', '--force', '--detach', '--lock',
+            '--reason', REASON, path, commit)
+        handle = open_lock(folder, commit)
+        os.utime(handle)
+        os.close(handle)
+        return
+    try:
+        found = git(path, path, 'rev-parse', '--show-toplevel', 'HEAD').splitlines()
+    except Error:
+        raise Error(f'{path} is not a worktree')
+    if len(found) != 2 or found[0] != path:
+        raise Error(f'{path} is not a worktree')
+    changed = git(path, path, 'status', '--porcelain', '--untracked-files=no')
+    if found[1] == commit and not changed:
+        return
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    patch = os.path.join(folder, f'{commit}.{stamp}.patch')
+    git(path, path, 'diff', '--binary', f'--output={patch}', commit)
+    git(path, path, 'checkout', '--quiet', '--force', '--detach', commit)
+    print(f'stable_worktree: {path} was changed and is put back; the change is in {patch}',
+          file=sys.stderr)
+
+
+def wanted(root):
+    """The record's current commit, when it is on `main`'s first-parent line."""
+    stable = load('stable')
+    stack, _held = stable.replay(stable.read_record(stable.DEFAULT_REPO))
+    if not stack:
+        raise Error('the record is empty')
+    commit = stack[-1]
+    if isinstance(commit, str) and COMMIT.fullmatch(commit):
+        run = stable.git(root, 'rev-list', '--first-parent', MAIN)
+        if run.returncode == 0 and commit in run.stdout.split():
+            return commit
+        if commit in stable.main_line(root):
+            return commit
+    raise Error(f"{stable.printable(str(commit))} is not on main's line")
+
+
+def refresh(root, folder):
+    """Record the commit new sessions run; a failure records why and keeps the last good one."""
+    failures = (Error, OSError, ValueError, load('stable').Failed)
+    commit, problem = None, None
+    try:
+        commit = wanted(root)
+    except failures as err:
+        problem = str(err)
+    with locked(folder):
+        state = read_state(folder)
+        if state is None:
+            return
+        if problem is None:
+            try:
+                ensure_worktree(root, folder, commit)
+                state.update(commit=commit, read=utc_now(), problem=None)
+            except failures as err:
+                problem = str(err)
+        if problem is not None:
+            state['problem'] = problem
+            print(f"stable_worktree: {problem}; new sessions run {state['commit']}",
+                  file=sys.stderr)
+        write_state(folder, state)
+
+
+def clean(root, folder):
+    """Remove each worktree that nobody needs; a failure is reported and fails nothing."""
+    if not os.path.isdir(folder):
+        return
+    with locked(folder):
+        state = read_state(folder)
+        for commit in worktrees(folder):
+            path = os.path.join(folder, commit)
+            if path == root or (state is not None and commit == state['commit']):
+                continue
+            try:
+                remove_idle(folder, commit)
+            except (Error, OSError, load('stable').Failed) as err:
+                print(f'stable_worktree: {path} stays: {err}', file=sys.stderr)
+
+
+def remove_idle(folder, commit):
+    """Remove the worktree of `commit` when nobody holds it and nobody took it for a day."""
+    path = os.path.join(folder, commit)
+    handle = open_lock(folder, commit)  # a missing lock file is made, and so taken now
+    try:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        if time.time() - os.fstat(handle).st_mtime < KEEP_SECONDS:
+            return
+        common = os.path.join(path, git(path, path, 'rev-parse', '--git-common-dir').strip())
+        stable = load('stable')
+        there = f'--git-dir={common}'
+        stable.git(folder, there, 'worktree', 'unlock', path)
+        run = stable.git(folder, there, 'worktree', 'remove', path)
+        if run.returncode != 0:
+            git(path, folder, there, 'worktree', 'lock', '--reason', REASON, path)
+            raise Error(first_line(run.stderr))
+        os.unlink(lock_path(folder, commit))
+    finally:
+        os.close(handle)
+
+
+# ---- what the launcher calls -------------------------------------------------------------------
+
+def enter(root, nested, env=None):
+    """The worktree the caller must run from, or None to go on where it is."""
+    with converted():
+        folder = state_folder(env)
+        if read_state(folder) is None:
+            return None
+        root = os.path.realpath(root)
+        if is_worktree(folder, root):
+            with locked(folder):
+                hold(folder, os.path.basename(root))
+            return None
+        if not nested:
+            refresh(root, folder)
+        with locked(folder):
+            state = read_state(folder)
+            if state is None:
+                return None
+            commit = state['commit']
+            ensure_worktree(root, folder, commit)
+            hold(folder, commit)
+            return os.path.join(folder, commit)
+
+
+def line(root, env=None):
+    """The commit new sessions run, as the first line of `status`."""
+    with converted():
+        state = read_state(state_folder(env))
+        commit = (state['commit'] if state is not None
+                  else git(root, root, 'rev-parse', 'HEAD').strip())
+        run = load('stable').git(root, 'rev-list', '--count', f'{commit}..{MAIN}')
+        behind = run.stdout.strip() if run.returncode == 0 else 'unknown'
+        if state is None:
+            return f'commit {commit} from=checkout behind={behind}'
+        problem = 'none' if state['problem'] is None else json.dumps(state['problem'])
+        return (f"commit {commit} from=stable behind={behind} read={state['read']} "
+                f'problem={problem}')
+
+
+# ---- the commands ------------------------------------------------------------------------------
+
+def inside(env, table, pid):
+    """Whether this process is a session the launcher started, judged without `OPENCODE_BIN`."""
+    return load('junior').inside_lane_session(
+        {name: value for name, value in env.items() if name != 'OPENCODE_BIN'}, table, pid)
+
+
+def command_status(env):
+    print(line(ROOT, env))
+    folder = state_folder(env)
+    if not worktrees(folder):
+        return 0
+    with locked(folder):
+        state = read_state(folder)
+        for commit in worktrees(folder):
+            word, taken = 'idle', time.time()
+            with contextlib.suppress(FileNotFoundError):
+                handle = os.open(lock_path(folder, commit), os.O_RDWR)
+                try:
+                    taken = os.fstat(handle).st_mtime
+                    try:
+                        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        word = 'in use'
+                finally:
+                    os.close(handle)
+            if state is not None and commit == state['commit']:
+                word = 'current'
+            when = datetime.datetime.fromtimestamp(taken, datetime.timezone.utc)
+            print(f'worktree {commit} {word} taken={when.strftime(TIME_FORMAT)}')
+    return 0
+
+
+def command_on(env):
+    folder = state_folder(env)
+    root = os.path.realpath(ROOT)
+    if read_state(folder) is not None:
+        refresh(root, folder)
+        return command_status(env)
+    if any(character.isspace() for character in folder):
+        raise Error("the state folder's path has a space in it")
+    commit = wanted(root)
+    launcher = load('stable').git(root, 'show', f'{commit}:script/opencode_junior')
+    if launcher.returncode != 0 or 'stable_worktree' not in launcher.stdout:
+        raise Error(f'{commit} does not follow stable yet')
+    with locked(folder):
+        ensure_worktree(root, folder, commit)
+        now = utc_now()
+        write_state(folder, {'since': now, 'commit': commit, 'read': now, 'problem': None})
+    return command_status(env)
+
+
+def command_off(env):
+    folder = state_folder(env)
+    path = os.path.join(folder, 'state.json')
+    if os.path.lexists(path):
+        with locked(folder), contextlib.suppress(FileNotFoundError):
+            os.unlink(path)
+    print('off')
+    return 0
+
+
+def staying(root, folder, env):
+    """Why the checkout at `root` must not move, or None."""
+    if is_worktree(folder, root):
+        return 'it is one of the worktrees'
+    branch = load('stable').git(root, 'symbolic-ref', '--quiet', '--short', 'HEAD')
+    if branch.returncode == 0:
+        return f'it is on branch {branch.stdout.strip()}'
+    if git(root, root, 'status', '--porcelain', '--untracked-files=no'):
+        return 'it has changes'
+    orchestrator = load('orchestrator')
+    try:
+        for row in orchestrator.snapshot(orchestrator.default_state_path(env))['rows']:
+            directory = row.get('dir')
+            if (orchestrator.is_alive(row.get('pid')) and isinstance(directory, str)
+                    and os.path.realpath(directory) == root):
+                return f"{row.get('session')} runs in it"
+    except (orchestrator.Error, OSError, AttributeError, TypeError) as err:
+        return str(err)
+    return None
+
+
+def command_move(env):
+    folder = state_folder(env)
+    root = os.path.realpath(ROOT)
+    try:
+        git(root, root, 'fetch', '--quiet', 'origin')
+    except Error as err:
+        print(f'stable_worktree: {err}', file=sys.stderr)
+    if read_state(folder) is not None:
+        refresh(root, folder)
+    state = read_state(folder)
+    target = (state['commit'] if state is not None
+              else git(root, root, 'rev-parse', '--verify', f'{MAIN}^{{commit}}').strip())
+    clean(root, folder)
+    why = staying(root, folder, env)
+    if why is not None:
+        print(f'not moved: {why}')
+        return 1
+    head = git(root, root, 'rev-parse', 'HEAD').strip()
+    if head == target:
+        print(f'already at {target}')
+    else:
+        git(root, root, 'checkout', '--quiet', '--detach', target)
+        print(f'moved {head} to {target}')
+    print(line(root, env))
+    return 0
+
+
+def run(command, env=None, table=None, pid=None):
+    """Carry out `command`, with the paths read from the environment; its exit code."""
+    env = os.environ if env is None else env
+    try:
+        with converted():
+            if command in ('on', 'off', 'move') and inside(env, table, pid):
+                print(MOVE_GUARD if command == 'move' else ON_GUARD, file=sys.stderr)
+                return 2
+            return {'on': command_on, 'off': command_off, 'move': command_move,
+                    'status': command_status}[command](env)
+    except Error as err:
+        print(f'stable_worktree: {err}', file=sys.stderr)
+        return 1
+
+
+USAGE = __doc__.split('\n\n')[1]
+
+
+def main(argv):
+    if argv[1:] == ['--selftest']:
+        return selftest()
+    if len(argv) == 2 and argv[1] in COMMANDS:
+        return run(argv[1])
+    print(USAGE, file=sys.stderr)
+    return 2
+
+
+# ---- the self-test -----------------------------------------------------------------------------
+
+# A table with no launcher in it, and the same table under a launcher; pid 50 is the caller, and
+# only the rows are read, so no real process is needed.
+ALONE = {50: (1, ['sh', 'selftest']), 1: (0, ['/sbin/init'])}
+LAUNCHED = {50: (1, ['sh', 'selftest']),
+            1: (0, ['python3', 'script/opencode_junior', 'start', '/w', '/b'])}
+
+# A second process: it enters, starts a child of its own, then `exec`s and waits for its stdin.
+ENTERS = """
+import importlib.machinery, importlib.util, os, subprocess, sys
+sys.dont_write_bytecode = True
+loader = importlib.machinery.SourceFileLoader('entering', sys.argv[1])
+module = importlib.util.module_from_spec(importlib.util.spec_from_loader('entering', loader))
+loader.exec_module(module)
+
+def refuse(*args):
+    raise AssertionError('a nested start read GitHub')
+
+module.load('stable').run_gh = refuse
+module.enter(sys.argv[2], True)
+waits = ('import os, sys, time\\n'
+         'end = time.time() + 30\\n'
+         'while not os.path.exists(sys.argv[1]) and time.time() < end:\\n'
+         '    time.sleep(0.02)\\n')
+child = subprocess.Popen([sys.executable, '-I', '-c', waits, sys.argv[3]],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+print(child.pid, flush=True)
+os.execv(sys.executable, [sys.executable, '-I', '-c',
+                          "import sys; print('execed', flush=True); sys.stdin.read()"])
+"""
+
+HOLDS = ('import fcntl, os, sys\n'
+         'fcntl.flock(os.open(sys.argv[1], os.O_RDWR), fcntl.LOCK_SH)\n'
+         "print('held', flush=True)\n"
+         'sys.stdin.read()\n')
+
+
+def expect(label, got, want):
+    if got != want:
+        raise AssertionError(f'{label}: got {got!r}, want {want!r}')
+
+
+def release():
+    while _HELD:
+        os.close(_HELD.pop())
+
+
+def put(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'wb') as f:
+        f.write(data)
+
+
+def get(path):
+    with open(path, 'rb') as f:
+        return f.read()
+
+
+class World:
+    """A scratch origin and clone, a scratch state folder and a stand-in for `gh`.
+
+    `main` is A B C D; only A's launcher does not know this script. S is on a side branch.
+    """
+
+    def __init__(self, directory):
+        self.directory = directory
+        self.clone = os.path.join(directory, 'clone')
+        self.work = os.path.join(directory, 'work')
+        self.env = {'XDG_STATE_HOME': os.path.join(directory, 'state')}
+        os.environ['XDG_STATE_HOME'] = self.env['XDG_STATE_HOME']
+        self.records, self.fault, self.calls, self.waiting = [], None, 0, None
+        load('stable').run_gh = self.gh
+        origin = os.path.join(directory, 'origin.git')
+        self.git(directory, 'init', '--quiet', '--bare', '--initial-branch=main', origin)
+        self.git(directory, 'init', '--quiet', '--initial-branch=main', self.work)
+        self.git(self.work, 'remote', 'add', 'origin', origin)
+        self.commits = {}
+        self.commit('A', 'script/opencode_junior', b'# the old launcher\n')
+        put(os.path.join(self.work, 'notes'), b'one\ntwo\n')
+        self.commit('B', 'script/opencode_junior', b'# calls script/stable_worktree\n')
+        self.commit('C', 'c', b'c\n')
+        self.commit('D', 'd', b'd\n')
+        self.git(self.work, 'push', '--quiet', 'origin', 'main')
+        self.git(self.work, 'checkout', '--quiet', '-b', 'side', self.commits['B'])
+        self.commit('S', 's', b's\n')
+        self.git(self.work, 'push', '--quiet', 'origin', 'side')
+        self.git(self.work, 'checkout', '--quiet', 'main')
+        self.git(directory, 'clone', '--quiet', origin, self.clone)
+        self.folder = state_folder(self.env)
+        self.state_path = os.path.join(self.folder, 'state.json')
+
+    def git(self, where, *args):
+        return git(where, where, *args).strip()
+
+    def commit(self, letter, name, data):
+        put(os.path.join(self.work, name), data)
+        self.git(self.work, 'add', '--all')
+        self.git(self.work, 'commit', '--quiet', '-m', letter)
+        self.commits[letter] = self.git(self.work, 'rev-parse', 'HEAD')
+
+    def gh(self, args, body=None):
+        if args != ['api', 'graphql', '--input', '-']:
+            raise AssertionError(f'the stand-in does not know this call: {args}')
+        self.calls += 1
+        if self.waiting is not None:
+            asked, answer = self.waiting
+            asked.set()
+            answer.wait(60)
+        if self.fault == 'exit':
+            return 1, '', 'gh: Bad Gateway (HTTP 502)\n'
+        if self.fault == 'errors':
+            return 0, json.dumps({'errors': [{'message': 'no permission'}]}), ''
+        nodes = [{'databaseId': number, 'commitOid': commit, 'task': task, 'payload': '{}',
+                  'createdAt': '2026-01-01T00:00:00Z', 'creator': {'login': 'someone'},
+                  'statuses': {'nodes': [{'state': 'SUCCESS'}]}}
+                 for number, (commit, task) in enumerate(self.records, 1)]
+        data = {'repository': {'deployments': {'nodes': nodes[::-1]}}}
+        return 0, json.dumps({'data': data}), ''
+
+    def promote(self, letter, task='promote'):
+        self.records.append((self.commits.get(letter, letter), task))
+
+    def run(self, command, table=ALONE, env=None, root=None):
+        """`run(command, ...)` with its output kept: `(code, stdout, stderr)`."""
+        global ROOT
+        saved, ROOT = ROOT, root or self.clone
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = run(command, env=dict(self.env, **(env or {})), table=table, pid=50)
+        finally:
+            ROOT = saved
+        return code, out.getvalue(), err.getvalue()
+
+    def on(self, letter='B'):
+        self.promote(letter)
+        code, _out, err = self.run('on')
+        expect(f'on ({err.strip()})', code, 0)
+
+    def enter(self, root=None, nested=False):
+        """`(what enter returned, stderr)`."""
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            found = enter(root or self.clone, nested, self.env)
+        return found, err.getvalue()
+
+    def enters(self, label, letter, **options):
+        found, err = self.enter(**options)
+        expect(f'{label} ({err.strip()})', found, self.tree(letter))
+        return err
+
+    def tree(self, letter):
+        return os.path.join(self.folder, self.commits[letter])
+
+    def state(self):
+        if not os.path.exists(self.state_path):
+            raise AssertionError('there is no state.json')
+        return json.loads(get(self.state_path))
+
+    def head(self, where):
+        return self.git(where, 'rev-parse', 'HEAD')
+
+    def detach(self, letter):
+        self.git(self.clone, 'checkout', '--quiet', '--detach', self.commits[letter])
+
+    def locked_entry(self, path):
+        for entry in self.git(self.clone, 'worktree', 'list', '--porcelain').split('\n\n'):
+            lines = entry.split('\n')
+            if lines[0] == f'worktree {path}':
+                return any(found.startswith('locked') for found in lines)
+        return None
+
+    def held(self, letter):
+        handle = os.open(lock_path(self.folder, self.commits[letter]), os.O_RDWR)
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        finally:
+            os.close(handle)
+        return False
+
+    def age(self, letter, hours):
+        then = time.time() - hours * 3600
+        os.utime(lock_path(self.folder, self.commits[letter]), (then, then))
+
+
+def case_off(w):
+    w.promote('B')
+    expect('enter', w.enter()[0], None)
+    expect('the folder', os.path.exists(w.folder), False)
+
+
+def case_on_refused(w):
+    commits = w.commits
+    spaced = os.path.join(w.directory, 'a b')
+    for label, records, env, text in (
+            ('empty', [], {}, 'the record is empty'),
+            ('off the line', [(commits['S'], 'promote')], {},
+             f"{commits['S']} is not on main's line"),
+            ('old launcher', [(commits['A'], 'promote')], {},
+             f"{commits['A']} does not follow stable yet"),
+            ('a space', [(commits['B'], 'promote')], {'XDG_STATE_HOME': spaced},
+             "the state folder's path has a space in it")):
+        w.records = records
+        code, _out, err = w.run('on', env=env)
+        expect(label, (code, err), (1, f'stable_worktree: {text}\n'))
+        folder = state_folder(dict(w.env, **env))
+        expect(f'{label}: no state', os.path.exists(os.path.join(folder, 'state.json')), False)
+
+
+def case_on(w):
+    w.on()
+    state, tree = w.state(), w.tree('B')
+    expect('state', (state['commit'], state['problem'], state['since'] == state['read']),
+           (w.commits['B'], None, True))
+    expect('mode', os.stat(w.state_path).st_mode & 0o777, 0o600)
+    expect('head', w.head(tree), w.commits['B'])
+    expect('detached', load('stable').git(tree, 'symbolic-ref', '-q', 'HEAD').returncode, 1)
+    expect('locked', w.locked_entry(tree), True)
+    old = dict(state, since='2020-01-01T00:00:00Z', read='2020-01-01T00:00:00Z')
+    put(w.state_path, json.dumps(old).encode())
+    expect('on again', w.run('on')[0], 0)
+    again = w.state()
+    expect('only read changes', (again['read'] != old['read'], dict(again, read=old['read'])),
+           (True, old))
+
+
+def case_enter(w):
+    w.on()
+    for label, root, want in (('from the clone', w.clone, w.tree('B')),
+                              ('from the worktree', w.tree('B'), None)):
+        release()
+        expect(f'{label}: free before', w.held('B'), False)
+        expect(label, w.enter(root=root)[0], want)
+        expect(f'{label}: held', w.held('B'), True)
+
+
+def case_promotion(w):
+    w.on()
+    w.promote('C')
+    w.enters('promotion', 'C')
+    expect('the old one stays', os.path.isdir(w.tree('B')), True)
+    w.promote('B', 'rollback')
+    w.enters('rollback', 'B')
+
+
+def case_nested(w):
+    w.on()
+    w.promote('C')
+    calls = w.calls
+    w.enters('nested', 'B', nested=True)
+    expect('the stand-in', w.calls, calls)
+
+
+def case_failed_reads(w):
+    w.on()
+    commits = w.commits
+    good = list(w.records)
+    read = '2020-01-01T00:00:00Z'
+    put(w.state_path, json.dumps(dict(w.state(), read=read)).encode())
+    for label, fault, records, text in (
+            ('exit 1', 'exit', good, 'Bad Gateway'),
+            ('errors', 'errors', good, 'answered errors'),
+            ('empty', None, [], 'the record is empty'),
+            ('off the line', None, [(commits['S'], 'promote')], "is not on main's line")):
+        w.fault, w.records = fault, records
+        err = w.enters(label, 'B')
+        state = w.state()
+        expect(f'{label}: kept', (state['commit'], state['read']), (commits['B'], read))
+        expect(f'{label}: problem', (text in state['problem'], text in err,
+                                     f"new sessions run {commits['B']}" in err),
+               (True, True, True))
+        w.fault, w.records = None, list(good)
+        w.enters(f'{label}: the next read', 'B')
+        expect(f'{label}: cleared', w.state()['problem'], None)
+        read = '2020-01-01T00:00:00Z'
+        put(w.state_path, json.dumps(dict(w.state(), read=read)).encode())
+    put(w.tree('C'), b'in the way\n')
+    w.promote('C')
+    w.enters('a file at the new path', 'B')
+    state = w.state()
+    expect('a file at the new path: state',
+           (state['commit'], state['read'], w.tree('C') in state['problem']),
+           (commits['B'], read, True))
+    w.records = list(good)
+    for label, spoil in (('a plain file', lambda p: put(p, b'x\n')), ('no .git', os.mkdir)):
+        if os.path.isdir(w.tree('B')):
+            shutil.rmtree(w.tree('B'))
+        else:
+            os.unlink(w.tree('B'))
+        spoil(w.tree('B'))
+        try:
+            w.enter()
+            raised = 'no error'
+        except Error as err:
+            raised = str(err)
+        expect(f'the recorded path holds {label}: {raised}', w.tree('B') in raised, True)
+
+
+def case_fetched(w):
+    w.on()
+    w.commit('E', 'e', b'e\n')
+    w.git(w.work, 'push', '--quiet', 'origin', 'main')
+    w.promote('E')
+    w.enters('a commit the clone lacks', 'E')
+    expect('head', w.head(w.tree('E')), w.commits['E'])
+
+
+def case_put_back(w):
+    w.on()
+    tree, commit = w.tree('B'), w.commits['B']
+    notes = os.path.join(tree, 'notes')
+
+    def patches():
+        return [os.path.join(w.folder, name) for name in os.listdir(w.folder)
+                if name.startswith(commit + '.') and name.endswith('.patch')]
+
+    changed = b'one\r\ntwo \xff\r\n'
+    put(notes, changed)
+    err = w.enters('a changed file', 'B')
+    expect('put back', get(notes), b'one\ntwo\n')
+    found = patches()
+    expect('one patch, named', (len(found), found[0] in err), (1, True))
+    w.git(tree, 'apply', '--whitespace=nowarn', found[0])  # a warning would quote 0xff
+    expect('the patch gives it back', get(notes), changed)
+    w.git(tree, 'checkout', '--quiet', '--force', 'HEAD')
+    os.unlink(found[0])
+    put(notes, b'committed on top\n')
+    w.git(tree, 'commit', '--quiet', '-am', 'on top')
+    w.enters('a commit on top', 'B')
+    expect('head', w.head(tree), commit)
+    found = patches()
+    expect('the patch holds it', (len(found), b'+committed on top' in get(found[0])), (1, True))
+    shutil.rmtree(tree)
+    w.enters('a deleted worktree', 'B')
+    expect('made again', (w.head(tree), get(notes), w.locked_entry(tree)),
+           (commit, b'one\ntwo\n', True))
+
+
+def case_cleaning(w):
+    w.on()
+    w.promote('C')
+    w.enters('promotion', 'C')
+    release()
+    w.detach('D')
+    old = w.tree('B')
+
+    def move(label):
+        code, _out, err = w.run('move')
+        expect(f'{label} ({err.strip()})', code, 0)
+        return err
+
+    holder = subprocess.Popen([sys.executable, '-I', '-c', HOLDS,
+                               lock_path(w.folder, w.commits['B'])],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        expect('the holder', holder.stdout.readline(), b'held\n')
+        w.age('B', 48)
+        move('held')
+        expect('a held one stays', os.path.isdir(old), True)
+    finally:
+        holder.communicate()
+    w.age('B', 1)
+    w.age('C', 48)
+    move('an hour old')
+    expect('an hour old stays', os.path.isdir(old), True)
+    os.unlink(lock_path(w.folder, w.commits['B']))
+    move('no lock file')
+    expect('with no lock file it stays and gets one',
+           (os.path.isdir(old), os.path.exists(lock_path(w.folder, w.commits['B']))),
+           (True, True))
+    w.age('B', 48)
+    move('two days old')
+    expect('two days old goes',
+           (os.path.exists(old), os.path.exists(lock_path(w.folder, w.commits['B'])),
+            w.locked_entry(old)), (False, False, None))
+    expect('the current one stays', os.path.isdir(w.tree('C')), True)
+    w.promote('B', 'rollback')
+    w.enters('made again', 'B')
+    w.promote('C')
+    w.enters('current again', 'C')
+    release()
+    put(os.path.join(old, 'untracked'), b'x\n')
+    w.age('B', 48)
+    err = move('an untracked file')
+    expect('it stays, locked and named',
+           (os.path.isdir(old), w.locked_entry(old), f'{old} stays' in err), (True, True, True))
+
+
+def case_exec(w):
+    w.on()
+    release()
+    flag = os.path.join(w.directory, 'done')
+    process = subprocess.Popen([sys.executable, '-I', '-c', ENTERS, os.path.realpath(__file__),
+                                w.clone, flag], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        child = int(process.stdout.readline() or 0)
+        expect('it execed', process.stdout.readline(), b'execed\n')
+        expect('held after exec', w.held('B'), True)
+        process.communicate()
+        os.kill(child, 0)  # signal 0 only asks: the child must still be there
+        expect('the child does not hold it', w.held('B'), False)
+    finally:
+        put(flag, b'')
+        process.communicate()
+
+
+def case_move(w):
+    w.on()
+    release()
+
+    def moves(label, code, head, root=None):
+        got, out, err = w.run('move', root=root)
+        expect(f'{label} ({out.strip()} {err.strip()})', (got, w.head(root or w.clone)),
+               (code, w.commits[head]))
+        return out, err
+
+    def stays(label, why, head='A', root=None):
+        out, _err = moves(label, 1, head, root=root)
+        expect(f'{label}: why', out.startswith(f'not moved: {why}'), True)
+
+    w.detach('A')
+    out, _err = moves('on', 0, 'B')
+    expect('moved',
+           out.split('\n')[0], f"moved {w.commits['A']} to {w.commits['B']}")
+    expect('then the status line', out.split('\n')[1].startswith(
+        f"commit {w.commits['B']} from=stable "), True)
+    out, _err = moves('again', 0, 'B')
+    expect('already', out.split('\n')[0], f"already at {w.commits['B']}")
+    w.git(w.clone, 'checkout', '--quiet', '-B', 'lane/x', w.commits['A'])
+    stays('on a branch', 'it is on branch lane/x')
+    w.detach('A')
+    put(os.path.join(w.clone, 'script', 'opencode_junior'), b'changed\n')
+    stays('changes', 'it has changes')
+    w.git(w.clone, 'checkout', '--quiet', '--force', 'HEAD')
+    orchestrator = load('orchestrator')
+    path = orchestrator.default_state_path(w.env)
+    row = {'session': 'ses_live', 'pid': os.getpid(), 'dir': w.clone}
+    orchestrator.save_state(path, {'rows': [row], 'queue': [], 'last_prune': None})
+    stays('a live row', 'ses_live runs in it')
+    put(path, b'{')
+    stays('a damaged orchestrator state', f'{path}: not JSON')
+    orchestrator.save_state(path, {'rows': [dict(row, pid=0)], 'queue': [], 'last_prune': None})
+    moves('a dead row', 0, 'B')
+    w.promote('C')
+    w.enters('promotion', 'C')
+    release()
+    w.age('B', 48)
+    stays('an idle worktree', 'it is one of the worktrees', head='B', root=w.tree('B'))
+    expect('it is still there', os.path.isdir(w.tree('B')), True)
+    w.detach('A')
+    w.git(w.clone, 'remote', 'set-url', 'origin', os.path.join(w.directory, 'absent'))
+    _out, err = moves('a failed fetch', 0, 'C')
+    expect('reported', 'git fetch' in err, True)
+    w.git(w.clone, 'remote', 'set-url', 'origin', os.path.join(w.directory, 'origin.git'))
+    expect('off', w.run('off')[:2], (0, 'off\n'))
+    w.detach('A')
+    moves('off', 0, 'D')
+
+
+def case_refused(w):
+    w.promote('B')
+    w.detach('A')
+    signals = (('a launched environment', {'env': {'OPENCODE_JUNIOR_LAUNCHED': '1'}}),
+               ('a launcher above', {'table': LAUNCHED}))
+
+    def refused(label):
+        for name, options in signals:
+            for command in ('on', 'off', 'move'):
+                expect(f'{label}: {command} under {name}', w.run(command, **options)[0], 2)
+
+    refused('off')
+    expect('nothing made', os.path.exists(w.folder), False)
+    w.on()
+    before = get(w.state_path)
+    w.promote('C')
+    refused('on')
+    expect('nothing written', (get(w.state_path) == before, w.head(w.clone)),
+           (True, w.commits['A']))
+
+
+def case_damaged(w):
+    w.on()
+    good = w.state()
+    for label, data in (('not JSON', b'{'),
+                        ('a key missing',
+                         json.dumps({k: v for k, v in good.items() if k != 'read'}).encode()),
+                        ('a short commit',
+                         json.dumps(dict(good, commit=good['commit'][:7])).encode())):
+        put(w.state_path, data)
+        try:
+            w.enter()
+            raised = 'no error'
+        except Error as err:
+            raised = str(err)
+        expect(f'{label}: enter: {raised}', w.state_path in raised, True)
+        for command in ('status', 'move', 'on'):
+            code, _out, err = w.run(command)
+            expect(f'{label}: {command}', (code, w.state_path in err), (1, True))
+        expect(f'{label}: off', (w.run('off')[0], os.path.exists(w.state_path)), (0, False))
+        put(w.state_path, json.dumps(good).encode())
+
+
+def case_status(w):
+    w.detach('C')
+    expect('off', w.run('status')[:2],
+           (0, f"commit {w.commits['C']} from=checkout behind=1\n"))
+    w.on()
+    w.promote('C')
+    w.enters('promotion', 'C')
+    release()
+    hold(w.folder, w.commits['B'])
+    w.promote('D')
+    w.enters('promotion', 'D')
+
+    def lines():
+        code, out, err = w.run('status')
+        expect(f'status ({err.strip()})', code, 0)
+        found = out.rstrip('\n').split('\n')
+        return found[0], {text.split(' ')[1]: text.split(' taken=')[0].split(' ', 2)[2]
+                          for text in found[1:]}
+
+    first, trees = lines()
+    expect('on', first, f"commit {w.commits['D']} from=stable behind=0 "
+                        f"read={w.state()['read']} problem=none")
+    expect('worktrees', trees, {w.commits['B']: 'in use', w.commits['C']: 'idle',
+                                w.commits['D']: 'current'})
+    os.unlink(lock_path(w.folder, w.commits['C']))
+    put(w.state_path, json.dumps(dict(w.state(), problem='a "b"')).encode())
+    first, trees = lines()
+    expect('problem', first.endswith(' problem="a \\"b\\""'), True)
+    expect('no lock file', (trees[w.commits['C']],
+                            os.path.exists(lock_path(w.folder, w.commits['C']))),
+           ('idle', False))
+
+
+def case_symlink(w):
+    real = os.path.join(w.directory, 'real')
+    link = os.path.join(w.directory, 'link')
+    os.mkdir(real)
+    os.symlink(real, link)
+    w.env['XDG_STATE_HOME'] = os.environ['XDG_STATE_HOME'] = link
+    w.folder = os.path.join(real, 'agent_workflow', 'stable')
+    w.state_path = os.path.join(w.folder, 'state.json')
+    w.on()
+    expect('head', w.head(w.tree('B')), w.commits['B'])
+    release()
+    w.enters('from the clone', 'B')
+    release()
+    through = os.path.join(link, 'agent_workflow', 'stable', w.commits['B'])
+    expect('from the worktree', w.enter(root=through)[0], None)
+    expect('held', w.held('B'), True)
+    release()
+    w.detach('A')
+    expect('move', (w.run('move')[0], w.head(w.clone)), (0, w.commits['B']))
+    code, out, _err = w.run('move', root=through)
+    expect('move in a worktree', (code, out), (1, 'not moved: it is one of the worktrees\n'))
+
+
+def case_slow_read(w):
+    w.on()
+    asked, answer = threading.Event(), threading.Event()
+    w.waiting = (asked, answer)
+    found = {}
+
+    def start(name, nested):
+        thread = threading.Thread(
+            target=lambda: found.update({name: enter(w.clone, nested, w.env)}), daemon=True)
+        thread.start()
+        return thread
+
+    top = start('top', False)
+    try:
+        expect('the read began', asked.wait(10), True)
+        nested = start('nested', True)
+        nested.join(10)
+        blocked = nested.is_alive()
+    finally:
+        answer.set()
+    top.join(30)
+    nested.join(30)
+    expect('a nested start waits for no read', blocked, False)
+    expect('both', found, {'top': w.tree('B'), 'nested': w.tree('B')})
+
+
+CASES = (case_off, case_on_refused, case_on, case_enter, case_promotion, case_nested,
+         case_failed_reads, case_fetched, case_put_back, case_cleaning, case_exec, case_move,
+         case_refused, case_damaged, case_status, case_symlink, case_slow_read)
+
+
+def selftest():
+    """Every case over its own scratch repository and state folder, with no network."""
+    saved = dict(os.environ)
+    stable = load('stable')
+    real_gh = stable.run_gh
+    for name in (*stable.GIT_REDIRECTS, 'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
+                 'OPENCODE_BIN'):
+        os.environ.pop(name, None)
+    os.environ.update({'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1'})
+    for who in ('AUTHOR', 'COMMITTER'):
+        os.environ[f'GIT_{who}_NAME'] = 'selftest'
+        os.environ[f'GIT_{who}_EMAIL'] = 'selftest@example.invalid'
+    failures = []
+    try:
+        for number, case in enumerate(CASES, 1):
+            with tempfile.TemporaryDirectory() as directory:
+                directory = os.path.realpath(directory)
+                os.environ.update({'HOME': directory,
+                                   'XDG_CACHE_HOME': os.path.join(directory, 'cache'),
+                                   'AGENT_WORKFLOW_ORCHESTRATOR':
+                                       os.path.join(directory, 'policy.toml')})
+                try:
+                    case(World(directory))
+                except Exception as error:
+                    failures.append(f'stable_worktree selftest: case {number} '
+                                    f'({case.__name__}): {error}')
+                finally:
+                    release()
+    finally:
+        stable.run_gh = real_gh
+        os.environ.clear()
+        os.environ.update(saved)
+    if failures:
+        print('\n'.join(failures), file=sys.stderr)
+        return 1
+    print(f'stable_worktree selftest: {len(CASES)} cases pass')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))
