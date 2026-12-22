@@ -292,11 +292,12 @@ take the lane, as `skills/queue/SKILL.md` says, before any edit.
 - **`final-review <review URL> <owner>/<repo>#<N>`.** Read the specification and the review at
   the URL; answer every finding by sending each code fix back to the same junior as step 5 of
   "Return" says, or by editing the specification. When the review finds that an applied text does
-  not match the plan review's text verbatim, as step 8 says, put the plan on the pull request as
-  an ask (`skills/writing/SKILL.md`, "Asking for a ruling"), release the owner line (`none`, with
-  the time) and end. When it is clean as step 8 defines, finish as step 9 says and record the lane
-  (below). When a fix went to the junior, end with `WAITING junior <session> on <owner>/<repo>#<N>`
-  as step 5 says.
+  not match the plan review's text verbatim, as step 8 says, send no fix to the junior: put the
+  plan on the pull request as an ask (`skills/writing/SKILL.md`, "Asking for a ruling") that names
+  that finding and every other open one with what you would do about it, release the owner line
+  (`none`, with the time) and end. When it is clean as step 8 defines, finish as step 9 says and
+  record the lane (below). When a fix went to the junior, end with `WAITING junior <session> on
+  <owner>/<repo>#<N>` as step 5 says.
 
 ## Answer a stop
 
