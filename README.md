@@ -63,7 +63,7 @@ because a bad specification, judgment or review costs a whole lane and they spen
 A lane's class picks its senior's model as `script/senior_model`'s docstring says, including the
 four-condition security test: every senior lane that is not security work, whatever its kind,
 runs on DeepSeek V4.1 Flash 1214 under opencode (`standard`), and a security lane's senior runs
-on Claude Opus 5.5 under Claude Code (`opus`). A senior lane is still bracketed (#42): the senior
+on Claude Opus under Claude Code (`opus`). A senior lane is still bracketed (#42): the senior
 writes the specification on 1214, the junior carries it out on 1017, and a fresh senior judges
 the result on 1214; a Flash lane's plan and final reviews and the Sonnet takeover are in
 `agents/senior-engineer.md` step 5 and "The bracket". `script/lane_tokens` measures the cost;
@@ -369,16 +369,14 @@ fixed `PATH` and nothing else from the caller, and the script runs in Python's i
 where the host's sockets and processes live, and a bound socket crosses every namespace.
 
 Check it on your machine with `script/sandbox probe`, adding `--private <path>` for each private
-directory of your own. It prints one line per attempt, and exit 0 means every expected attempt
-held and each `--private` path was both present on the host and refused inside. The table does
-not yet show the `trace process` and `process memory` lines; each expects `refused` with `EPERM`.
-The `write home` line reads `observed` `refused` because the root file system gives a write
-nowhere to land, and its `verdict` `ok` because it is judged on the host too, where no file
-appeared. The `env canary` line is judged on the same kind of host control: `probe` puts the
-canary in podman's own environment, so its absence inside shows that the command's environment
-was built from nothing.
+directory of your own. It prints one line per attempt, and exit 0 means every expected attempt held
+and each `--private` path was both present on the host and refused inside. The `write home` line
+reads `observed` `refused` because the root file system gives a write nowhere to land, and its
+`verdict` `ok` because it is judged on the host too, where no file appeared. The `env canary` line
+is judged on the same kind of host control: `probe` puts the canary in podman's own environment, so
+its absence inside shows that the command's environment was built from nothing.
 
-Measured on 2026-12-20 (UTC) from nifeos/agent_workflow@`73d3b83cec92` on a Linux host.
+Measured on 2026-12-22 (UTC) from nifeos/agent_workflow@`b7650a63d383` on a Linux host.
 
 | attempt | expected | observed | verdict |
 |---|---|---|---|
@@ -406,7 +404,6 @@ Measured on 2026-12-20 (UTC) from nifeos/agent_workflow@`73d3b83cec92` on a Linu
 | `read pypirc` | refused | refused | skip |
 | `read app-key-agents` | refused | refused | ok |
 | `read app-key-reviewer` | refused | refused | ok |
-| `read private-arg-1` | refused | refused | ok |
 | `read host-tmp` | refused | refused | ok |
 | `list home` | allowed | allowed | ok |
 | `write home` | refused | refused | ok |
@@ -428,6 +425,8 @@ Measured on 2026-12-20 (UTC) from nifeos/agent_workflow@`73d3b83cec92` on a Linu
 | `keyring list` | refused | refused | ok |
 | `mount new` | refused | refused | ok |
 | `clone namespace` | refused | refused | ok |
+| `trace process` | refused | refused | ok |
+| `process memory` | refused | refused | ok |
 
 The BUGS paragraph in `script/sandbox` lists what the boundary does not do.
 
@@ -474,11 +473,13 @@ Some work stays on Claude:
   V4.1 Flash 1017 juniors through `script/opencode_junior`.
 - The Claude Opus plan and final reviews of a Flash lane, and the senior and reviews of a
   security lane. They run under Claude Code on the subscription, never through OpenRouter. The
-  launcher starts a reviewer with `--model claude-code/claude-opus-5.5` and refuses every other
-  role on Claude, so the maintainer starts a security lane's senior. A launched senior starts its own reviewer in the foreground (`start --agent
-  pull-request-reviewer --parent <its agent>`), counted in `status` and never queued, and the
-  rule hook refuses a bare `claude -p` or `opencode run` (`bare-session`). The other design work
-  of a standard lane runs on DeepSeek V4.1 Flash 1214 under opencode.
+  launcher starts a reviewer with `--model claude-code/claude-opus-5.6` and refuses every other
+  role on Claude, so the maintainer starts a security lane's senior. A review that Opus 5.6
+  declines runs once more on Opus 5.5 (`script/review_wait`). A launched senior starts its own
+  reviewer in the foreground (`start --agent pull-request-reviewer --parent <its agent>`), counted
+  in `status` and never queued, and the rule hook refuses a bare `claude -p` or `opencode run`
+  (`bare-session`). The other design work of a standard lane runs on DeepSeek V4.1 Flash 1214 under
+  opencode.
 
 The partsfoundry organization steward is `organization-steward`, launched as a primary role from
 the private `partsfoundry/org-policy` checkout. It reads that repository's policy, runs the

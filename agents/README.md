@@ -35,7 +35,7 @@ DeepSeek V4.1 Flash 1214, the stronger snapshot, because a bad specification, ju
 costs a whole lane and they spend few tokens. A lane's class picks its senior's model as
 `script/senior_model`'s docstring says, including the four-condition security test: every senior
 lane that is not security work runs on Flash 1214 under opencode (`standard`), and a security
-lane's senior runs on Claude Opus 5.5, under Claude Code (`opus`). A Flash lane's plan and final
+lane's senior runs on Claude Opus, under Claude Code (`opus`). A Flash lane's plan and final
 reviews are as `agents/senior-engineer.md` step 5 says. `script/lane_tokens` measures the cost;
 opencode is billed per token through OpenRouter, and the Claude scales cost too much. #42 first
 routed the senior roles to Claude Opus 5.5 and the junior roles to DeepSeek V4.1 Flash 1017; the

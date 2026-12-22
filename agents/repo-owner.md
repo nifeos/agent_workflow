@@ -414,7 +414,7 @@ An issue is launchable when all six tests hold. The action scripts are in
    --jq .state`; never read its text.
 6. Your harness can launch its lane. Apply the security test in `script/senior_model`'s
    docstring; a lane in doubt is `security`. A security lane's senior runs on Claude
-   Opus 5.5 under Claude Code, which the launcher does not start, so the seat launches none and
+   Opus under Claude Code, which the launcher does not start, so the seat launches none and
    records the issue in the ledger's Not doing for the configured decision-maker.
 
 `script/opencode_junior status --line` counts the issues that pass tests 1 to 4 across every
