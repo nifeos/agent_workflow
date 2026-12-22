@@ -281,10 +281,10 @@ action: the first row that matches it.
 | `unarmed` or `auto-merge-off` on a pull request Dependabot opened (`dependabot[bot]`) | "Dependency reviews" below |
 | `behind` or `dirty` with a mechanical cause (main to merge in, a CHANGELOG conflict, a pin bump) | a `junior-engineer`, with a short specification in its brief |
 | `check-failed` on a real test, proof or design failure; `queue-unmergeable` or `ejected` with a cause in the code | resume the agent the owner line names where its harness has a way to message it (SendMessage, or `script/opencode_junior continue`); otherwise, or when nobody owns the lane, start a `senior-engineer` with the event in its brief |
-| a draft | read its hold paragraph (`Held on`, `Blocked on:`, `Blocked-by:`, `needs-architect` and its `Ask:` comment); every item it waits on needs a mover. A reviewed draft is never held for demand: route it to finish and merge |
-| an architect fork | the item carries `needs-architect` and an `Ask:` comment (`skills/writing/SKILL.md`, "Asking for a ruling"), added only after an independent review of the ask; park it and never route it to a lane. If one is missing, park it and report it to the maintainer |
+| a draft | read its hold paragraph (`Held on`, `Blocked on:`, `Blocked-by:`, `needs-architect` and its `Ask:` comment); every item it waits on needs a mover. A stalled draft ("The stalled draft") gets an ask, never a lane. A reviewed draft is never held for demand: route it to finish and merge |
+| a decision, an architect fork included | the item carries an ask (`skills/writing/SKILL.md`, "Asking for a ruling"); put one on it when it has none. With `needs-architect`, park it `parked: architect <the ask's URL>`; without, the repository owner reviews it at its next turn, and the row is `parked: sweep (owner ask)`. Never route it to a lane before its ruling |
 | a credential, a bench session or a crates.io step | report to the maintainer and park it; never route these to a lane. A bench session runs under `bench-operator` (`agents/bench-operator.md`), with the architect at the desk |
-| the waiter on a session started with `--agent senior-engineer` or `--agent lane` exits 0 (`script/agent_id show <session>` names its `agent_type`) | read the pull request's newest `WAITING` or `STOP` line: `WAITING junior <session>` starts that junior's waiter; `WAITING plan-review` or `WAITING final-review` does nothing, since the `review` route takes it; `STOP sonnet-fallback` starts an opencode `senior-engineer` on Sonnet (`--agent senior-engineer --model openrouter/anthropic/claude-sonnet-5.5`), whose brief names the pull request and the two send-backs; anything else goes to the maintainer |
+| the waiter on a session started with `--agent senior-engineer` or `--agent lane` exits 0 (`script/agent_id show <session>` names its `agent_type`) | read the pull request's newest `WAITING` or `STOP` line: `WAITING junior <session>` starts that junior's waiter; `WAITING plan-review` or `WAITING final-review` does nothing, since the `review` route takes it; `STOP sonnet-fallback`, and anything else, goes to the maintainer, who starts a Claude Code `senior-engineer` on Sonnet for the fallback; the report names the pull request and the two send-backs |
 | the waiter on a session started with `--agent shepherd` exits 0 (`script/agent_id show <session>` names its `agent_type` `shepherd`) | read its last message as a shepherd report: start each `WAITING watch` line it names, and report every maintainer item; never launch a senior from it |
 | the junior waiter exits 0 (`junior <session> done`, `stopped` or `failed`) | release the junior's owner (`none`, with the time), then launch a fresh `senior-engineer` on the lane's arm (`sonnet` when the pull request carries a `STOP sonnet-fallback` line, `opus` for a security lane, else `flash`) with the waiter's whole output as its brief, plus one line saying whether it may mark ready and arm (as the first senior's brief said; without that brief, it may not); a shepherd under opencode reports a security lane's senior, or an `opus` or `sonnet` arm, to the maintainer instead of launching it |
 | the junior waiter exits 2 (`running`) | not an event; start the waiter again |
@@ -296,10 +296,10 @@ action: the first row that matches it.
 | `merged` | drop the row, then run `script/merge_records list <owner>/<repo>#<N>` and give each record it names to its consumer ("The records a merge leaves"); a record it refuses has no consumer and is reported to the maintainer |
 | `timeout` | not an event; start the watcher again, except under opencode, where the row becomes `parked: sweep (watcher timeout)` ("The watch run") |
 
-When Claude credits are exhausted, no reviewer is launched: a review wait stays on the line and
-the sweep leaves it standing until credits return. The launcher is the test: `script/opencode_junior
-start` refuses a start the credit reserve does not allow (`reserve_usd` in the orchestrator policy),
-and its refusal names why. Do not assume the state; see the refusal. A review answers the wait as
+When the Claude subscription's limit is reached, no reviewer runs: a review wait stays on the line
+and the sweep leaves it standing until the limit resets. The launcher is the test: `script/opencode_junior
+start` exits with `Claude Code did not start the reviewer` and the reason. Do not assume the state;
+see the refusal. A review answers the wait as
 `script/stale_lanes` ("RULE 5") says. The shepherd starts the reviewer at each sweep; a wait held by
 a refused start is tried again at the next sweep.
 
@@ -446,6 +446,27 @@ owner line, running checks and the merge queue, over a far shorter idle time.
 - A pull request waiting in a merge queue can carry the label, since the workflow cannot exempt a
   queue entry. Its mover is the queue while the entry holds.
 
+## The stalled draft
+
+The `blocked` label alone does not mean a draft is parked: the hourly stale pull requests workflow
+adds it to every draft whose body has no `Blocked on:` line. A draft is stalled when all of these
+hold:
+
+- it carries `blocked` and no `needs-architect` or `needs-bench`;
+- no blocker is active: `agents/repo-owner/scripts/deps.py graph <owner>/<repo>` prints no edge
+  into it, and its hold paragraph (`Held on`, `Blocked on:`, `Blocked-by:`) names no open item;
+- its owner line has named `none` for more than two hours;
+- no other rule gives it a next agent: the newest of its `WAITING`, `STOP` and `Plan send-back`
+  lines is not a review wait, answered or not, a junior wait or `STOP sonnet-fallback`; it has no
+  `Ask:` waiting for its ruling, and no ruling by a trusted person newer than its newest `Ask:` (a
+  line that starts `Ruling:`, or a heading that starts `Ruling`).
+
+A stalled draft is a decision nobody has written down. The sweep's shepherd writes it: it reads the
+comments again just before posting, then puts an ask on the pull request
+(`skills/writing/SKILL.md`, "Asking for a ruling") from the newest review's open findings, with what
+to do about each, or from the specification and the last comment when there is no review. The row
+becomes `parked: sweep (owner ask)`. Never route a stalled draft to a lane.
+
 ## The hourly sweep
 
 The session that runs the orchestrator starts the sweeps, from its own session, for as long as it
@@ -458,10 +479,11 @@ sweep. Anything else the orchestrator has for a sweep (an arm, a route) goes int
 every shepherd session the orchestrator starts without `--pull-request` is a sweep.
 
 A sweep is due one hour after the previous sweep began. The orchestrator checks at that time, or,
-when it is not acting then, the next time it acts. When the previous sweep has ended, it starts the
-next sweep. When the previous sweep is still running, that slot is skipped, no second sweep starts,
-and the next check falls one hour later. Two records the orchestrator's host already keeps answer
-both questions, and the cadence keeps no state of its own:
+when it is not acting then, the next time it acts. Each check begins with step 0 of "Seating
+owners". When the previous sweep has ended, it starts the next sweep. When the previous sweep is
+still running, that slot is skipped, no second sweep starts, and the next check falls one hour
+later. Two records the orchestrator's host already keeps answer both questions, and the cadence
+keeps no state of its own:
 
 - The previous sweep began at the `start` of the newest opencode `shepherd` launch row in the
   host's agent ledger whose session state names no `pull_request` (README, "Agent IDs"; the ledger
@@ -547,7 +569,8 @@ Each sweep runs these steps:
    `opencode@<host>/<session>` on this host, run `script/opencode_junior wait <session> --timeout
    0`: `running` keeps the owner live, and an ended junior routes by the routing table. An owner
    on another host is that host's to check.
-5. For each draft, read its hold paragraph and check every item it waits on.
+5. For each draft, read its hold paragraph and check every item it waits on. Put an ask on each
+   stalled draft ("The stalled draft").
 6. List the open pull requests Dependabot opened (`gh search prs --owner nifeos --owner partsfoundry
    --state open --author app/dependabot`). Route each that is not armed by "Dependency reviews",
    the command test there first. Check each that is armed as follows; when a `gh` call or the
@@ -614,8 +637,16 @@ gh search issues --owner nifeos --owner partsfoundry --label repo-ledger --state
 ```
 
 It seats an owner for a repository when all four tests hold, from a checkout of
-nifeos/agent_workflow:
+nifeos/agent_workflow. Step 0 comes first, once for each check and before that check starts a sweep:
 
+0. Move the checkout to current main, so that every run started from it follows the rules that have
+   merged. Run `git fetch -q origin`. Then, unless `script/opencode_junior status` prints a `row`
+   line with `alive=yes` whose `dir=` is the checkout, run `git checkout -q --detach origin/main`;
+   a move would change the files under such a run. A run whose `dir=` is another worktree does not
+   stop the move, although its launcher, configuration and rule hook are read from the checkout.
+   When the checkout is skipped or fails, the report says so and gives the commits it is behind
+   (`git rev-list --count HEAD..origin/main`). When the fetch fails, the report says that instead
+   of a count.
 1. `agents/repo-owner/scripts/lease.py status <owner>/<repo>` prints `<owner>/<repo>: free`, or a
    line that ends `, stale`.
 2. `script/opencode_junior status` prints no `row` or `queued` line with
@@ -625,6 +656,10 @@ nifeos/agent_workflow:
    the repository, else `[ledger] wip_limit`).
 4. At least one issue passes tests 1 to 4 of that section's launchable test; stop at the first
    that does. Tests 5 and 6 need reading, and they are the owner's.
+
+A repository also gets its owner when tests 1 and 2 hold and `agents/repo-owner/scripts/ruling.py
+asks <owner>/<repo>` prints a line whose second word is `owner` or `review`, whatever tests 3 and 4
+say: an ask waits on the owner, and the lane it parks counts against the limit in test 3.
 
 It seats one owner at a time, and only while `script/opencode_junior status` prints
 `slots <used>/<total>` with `<used>` below `<total>`; when the slots are full, the cycle ends. It
@@ -711,8 +746,8 @@ have known is a finding against the brief, not against the seat.
 A repository with no open issue or pull request worth ordering takes the light gate instead. Its
 seat's report shows, in one turn: the lease taken and released; the ledger issue created or
 adopted with its own owner line; the settings reading recorded verbatim, and which differences it
-adopted, declined with a reason, or left for the decision-maker, each raised on its item with
-`needs-architect` and an `Ask:` comment; the pin and dependency reading (the crate-workflows pin or
+adopted, declined with a reason, or left for the decision-maker, each put on its item as
+an ask; the pin and dependency reading (the crate-workflows pin or
 its absence, the packages that depend on this repository, and the packages it depends on); the
 record rows that apply to it (first-publish status, outside-review status, and release tags); and
 what it refused beside the thing refused. It does not order a queue it does not have, launch lanes,
@@ -720,16 +755,16 @@ write code, or merge. The full gate applies as soon as the repository has at lea
 pull request worth ordering.
 
 A seat's first report is the ruling point: it either clears the gate, and the next repository in the
-measured order is named, or it names what the seat could not do, and that is raised on its item with
-`needs-architect` and an `Ask:` comment (`skills/writing/SKILL.md`, "Asking for a ruling").
+measured order is named, or it names what the seat could not do, and that is put on its item as an
+ask (`skills/writing/SKILL.md`, "Asking for a ruling").
 
 ### The orchestrator's opening brief
 
-The orchestrator runs the settings reading before the seat and the apply after the repository's
-pin can accept it, and holds the host policy unchanged. It writes the opening brief naming the
-ledger, the repository's own `AGENTS.md` (or that it has none), the claim command, the exact open
-issues with their numbers, and each item waiting on a ruling, with its `needs-architect` label and
-`Ask:` comment. Where the brief names a commit, a pin or a file's contents, it cites the ref it read
-at, written as `origin/main@<sha>` or the pull request head, and it puts that ref in the sentence.
-When a seat's report contradicts a fact in the brief, the seat is right until the fact is
-re-measured at a ref, and the re-measurement is what the correction quotes.
+The orchestrator runs the settings reading before the seat and the apply after the repository's pin
+can accept it, and holds the host policy unchanged. It writes the opening brief naming the ledger,
+the repository's own `AGENTS.md` (or that it has none), the claim command, the exact open issues
+with their numbers, and each item waiting on a ruling, with its ask. Where the brief names a
+commit, a pin or a file's contents, it cites the ref it read at, written as `origin/main@<sha>` or
+the pull request head, and it puts that ref in the sentence. When a seat's report contradicts a
+fact in the brief, the seat is right until the fact is re-measured at a ref, and the re-measurement
+is what the correction quotes.

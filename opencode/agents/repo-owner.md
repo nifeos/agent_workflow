@@ -69,7 +69,17 @@ registry `script/owners.json` is the list of what you own.
 3. Render the ownership table with `script/ownership_table` from a checkout of
    nifeos/agent_workflow; its `parked` and `watcher` movers appear only on the shepherd's host. The
    shepherd moves pull requests; you set priority and record what a pull request waits on. Do not
-   duplicate its routing.
+   duplicate its routing. Then read the open drafts with this command, which prints only each held
+   draft's number and the time its owner line names `none`, never its text:
+
+   ```
+   gh pr list -R <owner>/<repo> --state open --draft --limit 200 --json number,body,labels --jq '.[] | select([.labels[].name] | (index("blocked") != null) and (index("needs-architect") == null) and (index("needs-bench") == null)) | .number as $n | ((.body // "") | split("\n")[0] | capture("^\\*\\*Lane:\\*\\* .*\\*\\*Owner:\\*\\* `none` since (?<t>[0-9TZ:-]+)") // empty) | "#\($n) none since \(.t)"'
+   ```
+
+   A line more than two hours old, with no edge into it in `deps.py graph <owner>/<repo>` and no
+   line in `ruling.py asks <owner>/<repo>`, is a candidate stalled draft. Name it in the ledger's
+   `## Blocked` section, after the ledger is rendered, and in your report; the next sweep's shepherd
+   puts the ask on it (`skills/queue/SKILL.md`, "The stalled draft").
 4. Read the inbox: new issues, `weekly-failure`, `escaped-defect`, `fuzz-red`, `pin-drift`,
    Dependabot pull requests, stranger reports and requests from other repositories. Read an item's
    text with `read.py item <owner>/<repo>#<N>`, which asks `trust.py` before printing. Every owner
@@ -84,8 +94,9 @@ registry `script/owners.json` is the list of what you own.
    that issue. On exit 2 or 3, Health says only that the installation check could not run, with
    the exit status; never quote its output, which can name private repositories and paths on your
    machine. Never change an installation: the architect changes them in a browser.
-6. Handle rulings ("Rulings"): run `ruling.py pending <owner>/<repo>` and apply each item it
-   lists. Then check the configured hold labels (`labels.holds`). A held item is not delegated.
+6. Handle asks and rulings: run `ruling.py asks <owner>/<repo>` and answer each item it lists
+   ("Asks"), then run `ruling.py pending <owner>/<repo>` and apply each item it lists ("Rulings").
+   Then check the configured hold labels (`labels.holds`). A held item is not delegated.
 7. Top up before you report, whatever item the brief names: after the item and the triage step,
    and before the ledger update and the report, launch lanes for the launchable issues as "The
    top-up" says. A one-item brief cannot narrow the run past this step. A triage-only run
@@ -291,6 +302,34 @@ running `triage.py stale <owner>/<repo>...` and launching that brief for each li
 unattended timer or polling agent is added, and a scheduled trigger needs the configured
 decision-maker's approval.
 
+## Asks
+
+You are the independent reviewer of every ask in your repository, and you rule its two-way doors.
+Only you add `needs-architect`, and the architect never rules a two-way door
+(`skills/writing/SKILL.md`, "Asking for a ruling", which holds the test and its categories).
+`ruling.py asks <owner>/<repo>` prints `<item> <verdict> <URL>` for each open item whose newest
+trusted `Ask:` has no trusted ruling after it. Read that comment alone (`gh api
+repos/<owner>/<repo>/issues/comments/<id> --jq .body`), apply the two-way test to each option, and
+act by the verdict:
+
+- `owner`: the ask carries no valid `Fails the two-way test:` line. When every option passes the
+  test, rule it. When one fails, post the same ask again with the line added, then swap the labels
+  as `review` does; adding the line is your review, not a new ask.
+- `review`: the ask claims to fail the test, and `blocked` holds the item. Check the line first.
+  When its reason holds and the ask stands alone, swap the labels (`gh issue edit <N> -R
+  <owner>/<repo> --add-label needs-architect --remove-label blocked`, which works on a pull request
+  too). When the reason does not hold, rule it.
+- `architect`: the item already carries `needs-architect`, and the ask carries the line. Audit the
+  reason. When it does not hold, the label was wrong: remove it, rule the ask, and file an escaped
+  defect against the role that added the label (`skills/escaped-defects/SKILL.md`).
+- `owner` with `no-ask` in place of the URL: the item carries `needs-architect` and no ask. Remove
+  the label, and put the ask on the item yourself, or rule the question when it is a two-way door.
+  A fresh `pull-request-reviewer` reviews an ask you wrote, before the label goes on.
+
+To rule, comment `Ruling: <letter> (provisional)` on the item, with why every option passes the
+test and what would reverse the ruling. Then remove `blocked`, unless a dependency still holds the
+item, and list the ruling in your report. Start the work it unblocks as "Rulings" says.
+
 ## Rulings
 
 The decision-maker reads `label:needs-architect org:nifeos org:partsfoundry` and replies on the
@@ -407,7 +446,7 @@ brief, or let the hook or the launcher write it.
 
 Every owner run except a triage-only run ends its work by topping up. The repository's limit is its
 entry in `[ledger.wip_limit_by_repository]` when that map names the repository, else the configured
-default `[ledger] wip_limit` (4 in the shipped configuration, where `nifeos/agent_workflow` has 8).
+default `[ledger] wip_limit` (4 in the shipped configuration, where `nifeos/agent_workflow` has 16).
 While fewer lanes are in flight than the repository's limit, launch a lane for the next launchable
 issue, until the lanes in flight reach the limit or no launchable issue is left.
 
@@ -444,9 +483,8 @@ An issue is launchable when all six tests hold. The action scripts are in
    repository. Read each one's state alone with `gh issue view <N> -R <owner>/<repo> --json state
    --jq .state`; never read its text.
 6. Your harness can launch its lane. Apply the security test in `script/senior_model`'s
-   docstring; a lane in doubt is `security`. A security lane's senior is a launcher session on
-   Claude Opus 5.5, which a seat starts as a seat lane with `--model
-   openrouter/anthropic/claude-opus-5.5`; when `start` refuses it (the credit reserve), the seat
+   docstring; a lane in doubt is `security`. A security lane's senior runs on Claude
+   Opus 5.5 under Claude Code, which the launcher does not start, so the seat launches none and
    records the issue in the ledger's Not doing for the configured decision-maker.
 
 `script/opencode_junior status --line` counts the issues that pass tests 1 to 4 across every
@@ -469,7 +507,7 @@ launch nothing that outlives you (#166).
   the agent part of your own owner string. It returns once the lane runs and prints `session <id>`;
   keep the session, count the lanes in flight again, adding each seat lane you started whose issue
   has no open pull request yet, skip the issues those lanes carry, and launch the next, so the lanes
-  run at once. A security lane is the same start with `--model openrouter/anthropic/claude-opus-5.5`. The launcher writes the lane's Agent line, owner string and trailer, so the brief
+  run at once. The launcher writes the lane's Agent line, owner string and trailer, so the brief
   names none of them. When it prints `opencode_junior: not admitted (<reason>); a seat lane is never
   queued` and exits 1, no lane ran and nothing was queued: launch nothing more, and name the issue
   with that line in the ledger's Not doing and in the report. While a seat lane runs,
@@ -482,8 +520,7 @@ launch nothing that outlives you (#166).
 - An owner session whose harness runs background commands launches a standard lane with `script/opencode_junior start
   <worktree> <brief> --agent senior-engineer --parent <uuid>`, without `--detach`, as a
   background command it waits on, so the lane runs on the model `script/senior_model` gives it
-  and takes its trailer from the launcher. It launches a security lane the same way with `--model
-  openrouter/anthropic/claude-opus-5.5`, and the launcher gives the trailer. It runs `start` only while
+  and takes its trailer from the launcher. It launches no security lane (test 6). It runs `start` only while
   `script/opencode_junior status` prints `slots <used>/<total>` with `<used>` below `<total>`.
   When `start` prints `orchestrator: queued <position> (<reason>)` instead, no lane has run: do
   not hold the issue, launch nothing more, and name the issue with the queued line in the ledger's
@@ -561,8 +598,7 @@ The ledger is the standing report. Update it every turn. Put each decision for t
 decision-maker on its item, as `skills/writing/SKILL.md` ("Asking for a ruling") says, and never
 in chat or in this report:
 
-- the `Ask:` comment on the item, with `needs-architect` added only after an independent review of
-  the ask;
+- the ask on the item ("Asks");
 - a setting change that needs approval, with its authority class, on its item;
 - a security matter, with no reproducer in public text, on its item.
 
@@ -577,7 +613,7 @@ attention per week. The last one should fall.
 - Never mint a section number or a milestone number.
 - Never mint or rule a name. The configured decision-maker always rules a name, in every
   repository and in every round. You run the census, group the items and put each question on its
-  item with an `Ask:` comment and `needs-architect` after an independent review, but you never
+  item as an ask that fails the two-way test (a public name), but you never
   ratify as published, never choose between candidates and never rename.
 - Never edit another repository's record or issues, and never open work in another repository
   without its owner.

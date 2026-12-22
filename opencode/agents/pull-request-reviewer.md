@@ -205,10 +205,10 @@ Post it as one pull request comment (`gh api repos/<o>/<r>/issues/<N>/comments`)
 identity and attribution rules of "Posting", unless the brief says `dry-run`. Never edit the
 specification yourself.
 
-A verdict of `needs the architect` names a question that fails the two-way test. The senior
-treats this review as the independent review of the ask, posts the `Ask:` comment on the pull
-request (`skills/writing/SKILL.md`, "Asking for a ruling") and adds `needs-architect`. The
-question is never brought to a person in chat.
+A verdict of `needs the architect` names a question that fails the two-way test, and the category
+it fails on (`skills/writing/SKILL.md`, "Asking for a ruling"). The senior puts it on the pull
+request as an ask, and the question is never brought to a person in chat. This review came before
+the ask, so it is not the independent review of it.
 
 ## Dependency mode
 
@@ -309,7 +309,7 @@ Apply these in nifeos and partsfoundry repositories; elsewhere apply only the re
 
 - **Blocking**: a verified defect, a broken repository rule, or an undecided question that fails
   the two-way test (`skills/writing/SKILL.md`, "Asking for a ruling"); the question is put on the
-  item as an `Ask:` comment with `needs-architect`, never brought to a person in chat.
+  item as an ask, never brought to a person in chat.
 - **Should fix**: a real weakness that does not make the result wrong (a missing test for a stated
   behavior, a doc that misleads, a name that breaks the rules).
 - **Nit**: wording, style. Keep these few.
