@@ -31,14 +31,6 @@ ready_description = "Assessed, ordered and claimable unless a hold label says ot
 # Empty when the organization has no claim command; omitting this key keeps the default.
 command = "script/claim"
 
-[ledger]
-# The default WIP limit for a repository without an entry in wip_limit_by_repository.
-wip_limit = 4
-# Provisional: nifeos/agent_workflow may fill every launcher slot, until
-# nifeos/agent_workflow#312 replaces this limit.
-[ledger.wip_limit_by_repository]
-"nifeos/agent_workflow" = 16
-
 [triage]
 # At most this many untriaged issues one owner run acts on, oldest first.
 budget = 10

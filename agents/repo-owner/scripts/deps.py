@@ -303,10 +303,6 @@ def selftest():
         'claim': {
             'command': 'script/claim',
         },
-        'ledger': {
-            'wip_limit': 4,
-            'wip_limit_by_repository': {'nifeos/agent_workflow': 16},
-        },
         'triage': {'budget': 10, 'age_hours': 24},
         'governance': {
             'decision_maker': 'calef',
@@ -479,16 +475,16 @@ def selftest():
     with tempfile.TemporaryDirectory() as tmp:
         override_path = os.path.join(tmp, 'override.toml')
         with open(override_path, 'w', encoding='utf-8') as f:
-            f.write('[ledger]\nwip_limit = 9\n')
+            f.write('[triage]\nbudget = 9\n')
         alt = config.load(env={'REPO_OWNER_CONFIG': override_path})
-        cases.append(('override wip limit', alt['ledger']['wip_limit'], 9))
+        cases.append(('override triage budget', alt['triage']['budget'], 9))
         missing = os.path.join(tmp, 'missing.toml')
         cases.append(('missing config refused',
                       missing in (error_of(lambda: config.load(
                           env={'REPO_OWNER_CONFIG': missing})) or ''), True))
         malformed = os.path.join(tmp, 'malformed.toml')
         with open(malformed, 'w', encoding='utf-8') as f:
-            f.write('[ledger]\nwip_limit = [\n')
+            f.write('[triage]\nbudget = [\n')
         cases.append(('malformed config refused',
                       malformed in (error_of(lambda: config.load(
                           env={'REPO_OWNER_CONFIG': malformed})) or ''), True))
