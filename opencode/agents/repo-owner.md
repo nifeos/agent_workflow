@@ -504,7 +504,8 @@ An issue is launchable when all six tests hold. The action scripts are in
    native and text edges, with an edge whose blocker is a merged pull request or an issue closed
    as completed removed. A blocker closed as not planned, or a pull request closed without
    merging, still prints its edge; the ledger's Blocked names the issue and the still-blocking
-   target.
+   target. An `<owner>/<repo>#<N> untrusted intake` line refuses the issue too: its edges were
+   not read.
 4. GitHub records no open blocker and no open or merged pull request that closes it. This prints
    no `blockedBy` node whose state is `OPEN` and no `closedByPullRequestsReferences` node whose
    state is `OPEN` or `MERGED`:
