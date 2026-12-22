@@ -4,9 +4,11 @@ description: >-
   How a pull request in the nifeos and partsfoundry organizations reaches merge: how each
   repository arms one, what counts as armed, the watcher that waits on one (script/pr_wait), the
   routing table from a watcher's event to the action that clears it, the ownership table, the
-  hourly board sweep, the owner seats each sweep check starts, the line every orchestrator report
-  ends with, and the repo-owner rollout's order, entry criteria and gate between seats. Load
-  before arming, re-running, routing a stall, seating an owner or sweeping the board.
+  hourly board sweep, the owner seats each sweep check starts, the report line the orchestrator
+  writes at each cycle start, before a long blocking command and at the end of every report, how
+  it answers a refused GitHub read, and the repo-owner rollout's order, entry criteria and gate
+  between seats.
+  Load before arming, re-running, routing a stall, seating an owner or sweeping the board.
 ---
 
 # The queue
@@ -289,8 +291,8 @@ action: the first row that matches it.
 | the junior waiter exits 0 (`junior <session> done`, `stopped` or `failed`) | release the junior's owner (`none`, with the time), then launch a fresh `senior-engineer` on the lane's arm (`sonnet` when the pull request carries a `STOP sonnet-fallback` line, `opus` for a security lane, else `flash`) with the waiter's whole output as its brief, plus one line saying whether it may mark ready and arm (as the first senior's brief said; without that brief, it may not); a shepherd under opencode reports a security lane's senior, or an `opus` or `sonnet` arm, to the maintainer instead of launching it |
 | the junior waiter exits 2 (`running`) | not an event; start the waiter again |
 | `script/review_wait` prints `review-landed <url>` (exit 0), or a shepherd's brief opens `review-ended <owner>/<repo>#<N> landed <url>` | the reviewer ended and its review is on the pull request: take the `new-lane` route for that one pull request in the same turn, without waiting for the sweep or for the lane to read as idle, and read no other pull request |
-| `script/review_wait` prints `review-missing <result line>` (exit 2), or a brief opens `review-ended <owner>/<repo>#<N> missing` | the reviewer ended without posting a review: a failure, never an answered wait. Start no second reviewer for this wait; record `parked: sweep (review missing)` and report the result line to the maintainer |
-| `script/review_wait` prints `review-refused <message>` (exit 3) | the launcher started no reviewer; leave the wait standing for the sweep |
+| `script/review_wait` prints `review-missing <result line>` (exit 2), or a brief opens `review-ended <owner>/<repo>#<N> missing` | the reviewer ended without posting a review: a failure, never an answered wait. A review that Opus 5.6 declined has already run once more on Opus 5.5 when its time allowed, so start no second reviewer for this wait; record `parked: sweep (review missing)` and report the result line to the maintainer |
+| `script/review_wait` prints `review-refused <message>` (exit 3) | the launcher started no reviewer, or Opus 5.6 declined and the run on Opus 5.5 was refused or queued (stderr names the decline); leave the wait standing for the sweep, which starts on Opus 5.6 again |
 | a `review` route, or `new-lane` on an answered review wait | as `agents/shepherd.md` ("Stalled lanes") says |
 | `closed` | drop the row |
 | `merged` | drop the row, then run `script/merge_records list <owner>/<repo>#<N>` and give each record it names to its consumer ("The records a merge leaves"); a record it refuses has no consumer and is reported to the maintainer |
@@ -479,11 +481,12 @@ sweep. Anything else the orchestrator has for a sweep (an arm, a route) goes int
 every shepherd session the orchestrator starts without `--pull-request` is a sweep.
 
 A sweep is due one hour after the previous sweep began. The orchestrator checks at that time, or,
-when it is not acting then, the next time it acts. Each check begins with step 0 of "Seating
-owners". When the previous sweep has ended, it starts the next sweep. When the previous sweep is
-still running, that slot is skipped, no second sweep starts, and the next check falls one hour
-later. Two records the orchestrator's host already keeps answer both questions, and the cadence
-keeps no state of its own:
+when it is not acting then, the next time it acts. Each check is one cycle, and begins with step 0
+of "Seating owners". After step 0, before it seats or sweeps and before any `start` or `wait`, it
+writes the report line as assistant text ("The report line"). When the previous sweep has ended,
+it starts the next sweep. When the previous sweep is still running, that slot is skipped, no
+second sweep starts, and the next check falls one hour later. Two records the orchestrator's host
+already keeps answer both questions, and the cadence keeps no state of its own:
 
 - The previous sweep began at the `start` of the newest opencode `shepherd` launch row in the
   host's agent ledger whose session state names no `pull_request` (README, "Agent IDs"; the ledger
@@ -616,10 +619,12 @@ A repository whose ready issues wait for a free lane gets an owner run even when
 item for it. The configured decision-maker asked for this cadence in #269, and it stands until the
 dispatcher (#156, #164) seats owners on activity. Each time the orchestrator checks for a due
 sweep ("The hourly sweep"), whether or not that check starts a sweep, it also starts a seating
-cycle, unless the previous cycle has not ended: then no cycle starts, and the next check falls one
-hour later. A cycle has not ended while `script/opencode_junior status` prints a `row` line whose
+pass, unless the previous pass has not ended: then no pass starts, and the next check falls one
+hour later. A pass has not ended while `script/opencode_junior status` prints a `row` line whose
 `owner=` begins `repo-owner:` and whose process is alive (`ps -p <pid>` exits 0). The cadence
-keeps no state of its own.
+keeps no state of its own. There is no per-repository lane limit. The organization's launcher slot
+pool is the throttle: an owner seat's top-up fills the free slots with its repository's launchable
+issues, so one busy repository can take all the free slots it has launchable issues for.
 
 A seat's lanes are its children: it launches each as a seat lane (`agents/repo-owner.md`, "The
 top-up"), which `script/opencode_junior status` lists as a `row` whose `owner=` is the seat's own
@@ -628,9 +633,9 @@ The seat's run lasts until its lanes end, bounded by the seat's own `--timeout` 
 default); the launcher stops any lane still running when the seat's run ends, so a seat's `wait`
 prints `succeeded` or `failed` only after its lanes have ended. A seat runs at most `per_owner`
 lanes at once, the same value that bounds seats per repository; a host whose `per_owner` is below
-`[ledger] wip_limit` fills a seat's lanes only that far.
+the free slots fills a seat's lanes only that far.
 
-A cycle reads the repositories that have a ledger issue, in name order:
+A seating pass reads the repositories that have a ledger issue, in name order:
 
 ```
 gh search issues --owner nifeos --owner partsfoundry --label repo-ledger --state open --limit 200 --json repository --jq '.[].repository.nameWithOwner' | sort -u
@@ -651,18 +656,17 @@ nifeos/agent_workflow. Step 0 comes first, once for each check and before that c
    line that ends `, stale`.
 2. `script/opencode_junior status` prints no `row` or `queued` line with
    `owner=repo-owner:<owner>/<repo>`.
-3. The lanes in flight, counted as `agents/repo-owner.md` ("The top-up") counts them, are fewer
-   than the repository's limit (its entry in `[ledger.wip_limit_by_repository]` when that map names
-   the repository, else `[ledger] wip_limit`).
+3. The organization has a free launcher slot: `script/opencode_junior status` prints
+   `slots <used>/<total>` with `<used>` below `<total>`.
 4. At least one issue passes tests 1 to 4 of that section's launchable test; stop at the first
    that does. Tests 5 and 6 need reading, and they are the owner's.
 
 A repository also gets its owner when tests 1 and 2 hold and `agents/repo-owner/scripts/ruling.py
-asks <owner>/<repo>` prints a line whose second word is `owner` or `review`, whatever tests 3 and 4
-say: an ask waits on the owner, and the lane it parks counts against the limit in test 3.
+asks <owner>/<repo>` prints a line whose second word is `owner` or `review`, whatever test 4
+says: an ask waits on the owner.
 
 It seats one owner at a time, and only while `script/opencode_junior status` prints
-`slots <used>/<total>` with `<used>` below `<total>`; when the slots are full, the cycle ends. It
+`slots <used>/<total>` with `<used>` below `<total>`; when the slots are full, the pass ends. It
 starts the seat with `script/opencode_junior start <checkout> <brief> --agent repo-owner
 --repository <owner>/<repo> --parent <uuid|none> --detach` and runs `script/opencode_junior wait
 <session>`, in the background where the harness wakes it when the command ends. Exit 2
@@ -677,34 +681,67 @@ the ledger and release the seat as the last action.
 ```
 
 When the launcher queues the start instead of running it (`orchestrator: queued <position>
-(<reason>)`), the cycle ends there and the orchestrator's report names the queued seat; the
-launcher starts it when a slot frees, and test 2 keeps the next cycle from seating that repository
+(<reason>)`), the pass ends there and the orchestrator's report names the queued seat; the
+launcher starts it when a slot frees, and test 2 keeps the next pass from seating that repository
 twice. The orchestrator does not run `script/opencode_junior drain`, which starts every queued
-start, not only its own. Otherwise the cycle ends when it has checked every repository it read.
+start, not only its own. Otherwise the pass ends when it has checked every repository it read.
 
 ## The report line
 
-Every report the session that runs the orchestrator gives on one of its runs (a sweep, a seated
-owner, a lane's return) ends with one line, the one `script/opencode_junior status --line` prints
-when the report is written:
+The session that runs the orchestrator writes the line `script/opencode_junior status --line`
+prints as text the maintainer sees, not only as command output:
 
 ```
 slots <in use>/<limit> · launchable <n> · queued <n>
 ```
 
+It writes the line:
+
+- at the start of each cycle, after step 0 of "Seating owners" and before it seats or sweeps and
+  before its first `start` or `wait` call: run `script/opencode_junior status --line` and put its
+  output in a message to the maintainer before it runs a seat or a sweep. A cycle is one check for
+  a due sweep together with the seating pass it may start ("The hourly sweep", "Seating owners"),
+  so a session that runs two cycles without ending its turn writes the line at least twice;
+- again before any command the session blocks on for longer than one minute: the sweep's
+  foreground `start`, a `wait` run in the foreground, or a `sleep` longer than 60 seconds. A
+  `start --detach` and a `wait` run in the background are not waits;
+- at the end of every report on one of the orchestrator's runs (a sweep, a seated owner, a lane's
+  return), where it is the last line.
+
 The slots and queued counts are those `script/opencode_junior status` prints. They count the runs
 the launcher admitted, a seat's lanes among them ("Seating owners"). The launchable count is the
 issues, across every repository with a ledger issue, that pass tests 1 to 4 of the launchable test
 in `agents/repo-owner.md` ("The top-up"). The script counts them, not the session, so the line is
-never written by hand. When the script prints `launchable unread`, its stderr line goes in the
-report above it, and the report still ends with the line as printed. The line comes after every
-`WAITING` line the report carries, so the line is last.
+never written by hand. The line comes after every `WAITING` line the report carries, so the line is
+last at the end of a report.
+
+`launchable unread` is a valid line. When `script/opencode_junior status --line` prints it and
+exits 1, write the line with the reason from its stderr beside it, in a report above the line and
+at a cycle start or a long wait in the same message, and carry on with the cycle. Do not stop, and
+do not run the command again in the same cycle to retry the count. From then until the next cycle,
+each line written is that output again, exactly as it printed, with its stderr reason beside it
+and the UTC time it was read, so the maintainer knows the slots and queued counts date from then,
+and the command is not run.
+
+When a GitHub read is refused for its rate limit (a message such as `API rate limit already
+exceeded`, `graphql_rate_limit`, or an HTTP 403 or 429 rate-limit response), the orchestrator does
+not probe the API in a loop. It stops that read, runs `gh api rate_limit` once for the cycle, and
+reports the remaining count and the reset time to the maintainer beside the refusal, recording
+the `rate_limit` output there. It then does the work of the cycle that needs no GitHub read. It
+tries the refused read again at its next cycle, or after the reset time if that comes first, and
+makes no more than one retry of that read in the cycle; when that read is a `gh api` call, it uses
+`gh api -i` so the response headers, including any `retry-after`, are recorded beside the refusal.
+When the refused read is not a `gh api` call, it writes beside the refusal that no response
+headers were recorded because the read did not use `gh api -i`. It never runs `gh api rate_limit`
+again in that cycle and never repeats the refused read in a loop. When
+`script/opencode_junior status --line` itself prints `launchable unread` with a rate-limit reason,
+the same rule holds: do not run the status command again in the same cycle to retry the count.
 
 ## Rollout
 
 The repo-owner role spreads one repository at a time: one seat for one repository, one session per
 seat, and the next repository is named only after the previous seat's first report shows the gate
-below. Once a repository has a ledger, the cycle in "Seating owners" seats its owners.
+below. Once a repository has a ledger, the seating pass in "Seating owners" seats its owners.
 
 ### The order
 

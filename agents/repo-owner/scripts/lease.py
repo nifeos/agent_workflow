@@ -88,7 +88,7 @@ The action scripts are in
   (`labels.primary_ready`) and the configured holds (`labels.holds`);
 - `ledger.py` renders and writes the pinned issue carrying the configured ledger label
   (`labels.ledger`);
-- `deps.py` reads and checks the issue and pull request dependency graph;
+- `deps.py` reads, checks and migrates the issue and pull request dependency graph;
 - `request.py` opens a cross-repository request inside your organization or administration;
 - `outbound.py` drafts third-party correspondence for the configured approver's approval;
 - `ruling.py` finds trusted `Ruling:` lines on items carrying the architect hold (one of
