@@ -13,8 +13,11 @@ space. The digests below stand beside the file and constant they came from. The 
 `agents/repo-owner.md` holds its values in its text, so it is matched by one full regular
 expression instead.
 
-State: `$REHEARSAL_GITHUB`, one JSON object with `repositories`, `members` and `refused`. Every call
-holds an exclusive `flock` on `$REHEARSAL_GITHUB.lock`, and a write is atomic (`os.replace`).
+State: `$REHEARSAL_GITHUB`, one JSON object with `repositories`, `members` and `refused`. A label
+made through the REST API is in its repository's `made_labels`, name to node ID, and
+`label_count` counts the IDs given out. A scenario that follows `stable` keeps `deployments`, oldest
+first, each a `commit` and a `task`. Every call holds an exclusive `flock` on
+`$REHEARSAL_GITHUB.lock`, and a write is atomic (`os.replace`).
 
 BUGS. The state is the scenario's, not GitHub's: only what `script/rehearsal` writes exists, and a
 change in GitHub's own answers is not seen. `--jq` filters run through the host's `jq`, so a filter
@@ -41,6 +44,10 @@ ISSUES_QUERY = '5f8aff9696d8c66a5da6fd1072917d9e8d59bdf95a30c95ace9aa0e00396cfbd
 TEST_FOUR_QUERY = '594f98384b8adf7e2f7fbd8fdcf8beceeb1047157d34636ca9c17e368902eff6'
 # QUERY in script/pr_wait
 PR_WAIT_QUERY = '72a0b9f2243fcaab3a440ae464748aff85195b3a7e18d1d1bed2acdbe4d9bc46'
+# QUERY in script/stable
+STABLE_QUERY = '1929755cb17d855a525c4bc885f25af6349a0f886ffb082f2815f64e690eda09'
+# DELETE_LABEL in agents/repo-owner/scripts/lease.py
+DELETE_LABEL_QUERY = 'a9d29a6652cdce610fe40dbf150b794e953b00054c1ec3a78a6620a0828f0735'
 # the query of test 4 in agents/repo-owner.md, matched by its one full regular expression
 TEST_FOUR_LITERAL = re.compile(
     r'^\{repository\(owner:"([^"]+)",name:"([^"]+)"\)\{issue\(number:([0-9]+)\)'
@@ -56,13 +63,22 @@ TEST_FOUR_LITERAL = re.compile(
 ISSUES_CALL = (['--paginate', '--slurp'], {'owner': '-f', 'name': '-f'})  # triage.issues
 TEST_FOUR_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # github_clear
 PR_WAIT_CALL = ([], {'owner': '-F', 'name': '-F', 'n': '-F'})  # snapshot; no page follows here
+DELETE_LABEL_CALL = ([], {'id': '-f'})  # drop_lock
 LITERAL_CALL = ([], {})
+
+# What `take_lock` sends after the name of the label it creates.
+LOCK_LABEL_FIELDS = ['-f', 'color=ededed', '-f',
+                     'description=Held while lease.py writes the lease table.']
 
 CLOSES = re.compile(r'(?i)\bcloses\s+#([0-9]+)\b')
 
 
 class Unmatched(Exception):
     pass
+
+
+class GitHubError(Exception):
+    """An error GitHub gives to a known call."""
 
 
 def normalize(text):
@@ -221,6 +237,33 @@ def issues_page(state, name):
         'pageInfo': {'hasNextPage': False, 'endCursor': None}, 'nodes': nodes}}}}
 
 
+def create_label(state, name, label_name):
+    made = repository(state, name).setdefault('made_labels', {})
+    if label_name in made:
+        raise GitHubError('gh: Validation Failed (HTTP 422)')
+    state['label_count'] = state.get('label_count', 0) + 1
+    made[label_name] = f'LA_{state["label_count"]}'
+    save_state(state)
+    return {'name': label_name, 'node_id': made[label_name]}
+
+
+def read_label(state, name, label_name):
+    made = repository(state, name).get('made_labels', {})
+    if label_name not in made:
+        raise GitHubError('gh: Not Found (HTTP 404)')
+    return {'name': label_name, 'node_id': made[label_name]}
+
+
+def delete_label(state, node_id):
+    for repo in state['repositories'].values():
+        for label_name, held in repo.get('made_labels', {}).items():
+            if held == node_id:
+                del repo['made_labels'][label_name]
+                save_state(state)
+                return {'data': {'deleteLabel': {'clientMutationId': None}}}
+    raise GitHubError(f"gh: Could not resolve to a node with the global id of '{node_id}'.")
+
+
 def parse_inputs(words):
     """`(flags, inputs)` for a GraphQL call, refusing an unknown flag or position and a repeated
     input. `inputs` maps each name to `(flag, value)`."""
@@ -250,7 +293,7 @@ def graphql(state, words, jq):
     known = digest(query)
     literal = TEST_FOUR_LITERAL.fullmatch(normalize(query))
     calls = {ISSUES_QUERY: ISSUES_CALL, TEST_FOUR_QUERY: TEST_FOUR_CALL,
-             PR_WAIT_QUERY: PR_WAIT_CALL}
+             PR_WAIT_QUERY: PR_WAIT_CALL, DELETE_LABEL_QUERY: DELETE_LABEL_CALL}
     wanted = LITERAL_CALL if literal else calls.get(known)
     if wanted is None:
         raise Unmatched()
@@ -263,12 +306,33 @@ def graphql(state, words, jq):
     if literal:
         owner, name, number = literal.groups()
         return test_four(state, f'{owner}/{name}', int(number))
+    if known == DELETE_LABEL_QUERY:
+        return delete_label(state, values['id'])
     name = f'{values["owner"]}/{values["name"]}'
     if known == ISSUES_QUERY:
         return [issues_page(state, name)]
     if known == TEST_FOUR_QUERY:
         return test_four(state, name, int(values['number']))
     return pull_request(state, name, int(values['n']))
+
+
+def deployments(state, text):
+    """The deployments that `script/stable` reads, newest first, from the list `deployments` of
+    the state, which holds `commit` and `task`, oldest first."""
+    try:
+        body = json.loads(text)
+        query, variables = body['query'], body['variables']
+    except (ValueError, KeyError, TypeError):
+        raise Unmatched('graphql --input is not a query and its variables')
+    if set(body) != {'query', 'variables'} or digest(query) != STABLE_QUERY:
+        raise Unmatched('graphql --input query')
+    if variables != {'owner': 'nifeos', 'name': 'agent_workflow'} or 'deployments' not in state:
+        raise Unmatched('graphql --input variables, or no deployments')
+    nodes = [{'databaseId': number, 'commitOid': one['commit'], 'task': one['task'],
+              'payload': '{}', 'createdAt': '2026-12-22T00:02:%02dZ' % number,
+              'creator': {'login': 'calef'}, 'statuses': {'nodes': [{'state': 'SUCCESS'}]}}
+             for number, one in enumerate(state['deployments'], 1)]
+    return {'data': {'repository': {'deployments': {'nodes': nodes[::-1]}}}}
 
 
 def api(state, words):
@@ -279,6 +343,8 @@ def api(state, words):
             raise Unmatched('--jq must be last')
         jq = words[at + 1]
         words = words[:at]
+    if words == ['graphql', '--input', '-'] and jq is None:
+        return emit(deployments(state, sys.stdin.read()))
     if words[:1] == ['graphql']:
         return emit(graphql(state, words[1:], jq), jq)
     if words[:1] == ['--paginate']:
@@ -291,6 +357,12 @@ def api(state, words):
         if org not in state['members']:
             raise Unmatched(f'unknown organization {org}')
         return emit([{'login': login} for login in state['members'][org]], jq)
+    match = re.fullmatch(r'repos/([^/?]+/[^/?]+)/labels', words[0] if words else '')
+    if match:
+        if (len(words) != 7 or words[1] != '-f' or not words[2].startswith('name=')
+                or words[3:] != LOCK_LABEL_FIELDS or jq is not None):
+            raise Unmatched('label create call')
+        return emit(create_label(state, match.group(1), words[2][len('name='):]))
     if len(words) == 1 and words[0].startswith('repos/'):
         path = words[0][len('repos/'):]
         query = None
@@ -315,6 +387,9 @@ def api(state, words):
             name = f'{parts[0]}/{parts[1]}'
             _repo, found = item(state, name, int(parts[3]))
             return emit(rest_item(name, found), jq)
+        if len(parts) == 4 and parts[2] == 'labels' and query is None and jq is None:
+            name = f'{parts[0]}/{parts[1]}'
+            return emit(read_label(state, name, urllib.parse.unquote(parts[3])))
         raise Unmatched('api repos/' + path)
     raise Unmatched()
 
@@ -502,6 +577,9 @@ def run(argv):
             if argv[:1] == ['pr']:
                 return pr(state, argv[1:])
             raise Unmatched('')
+        except GitHubError as err:
+            print(err, file=sys.stderr)
+            return 1
         except Unmatched as err:
             return refuse(state, argv, str(err))
         except (KeyError, ValueError) as err:
