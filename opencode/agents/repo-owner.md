@@ -383,7 +383,7 @@ brief, or let the hook or the launcher write it.
 
 Every owner run except a triage-only run ends its work by topping up. The repository's limit is its
 entry in `[ledger.wip_limit_by_repository]` when that map names the repository, else the configured
-default `[ledger] wip_limit` (4 in the shipped configuration, where `nifeos/agent_workflow` has 8).
+default `[ledger] wip_limit` (4 in the shipped configuration, where `nifeos/agent_workflow` has 16).
 While fewer lanes are in flight than the repository's limit, launch a lane for the next launchable
 issue, until the lanes in flight reach the limit or no launchable issue is left.
 
