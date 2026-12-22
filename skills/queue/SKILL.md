@@ -335,7 +335,7 @@ action: the first row that matches it.
 | the junior waiter exits 2 (`running`) | not an event; start the waiter again |
 | `script/review_wait` prints `review-landed <url>` (exit 0), or a shepherd's brief opens `review-ended <owner>/<repo>#<N> landed <url>` | the reviewer ended and its review is on the pull request: take the `new-lane` route for that one pull request in the same turn, without waiting for the sweep or for the lane to read as idle, and read no other pull request |
 | `script/review_wait` prints `review-missing <result line>` (exit 2), or a brief opens `review-ended <owner>/<repo>#<N> missing` | the reviewer ended without posting a review: a failure, never an answered wait. A review that Opus 5.6 declined has already run once more on Opus 5.5 when its time allowed, so start no second reviewer for this wait; record `parked: sweep (review missing)` and report the result line to the maintainer |
-| `script/review_wait` prints `review-refused <message>` (exit 3) | the launcher started no reviewer, or Opus 5.6 declined and the run on Opus 5.5 was refused (stderr names the decline); leave the wait standing for the sweep, which starts on Opus 5.6 again |
+| `script/review_wait` prints `review-refused <message>` (exit 3) | the launcher started no reviewer, or Opus 5.6 declined and the run on Opus 5.5 was refused (stderr names the decline); leave the wait standing for the sweep, which starts on Opus 5.6 again. A message that begins `parked:` comes from `add`: a reviewer ended without posting a review under 24 hours ago and nothing was queued, so leave the row as it is, with its time, and report the line |
 | `script/review_wait` prints `review-queued <position> (<reason>)` or `review-queued running` (exit 4) | the review waits on this host, or runs already, and starts without you. A shepherd wakes when a queued one ends; one that already runs in someone's own foreground run is acted on by its starter. Start no other reviewer, and leave the wait standing |
 | a `junior-start` route, or a `hand-off` line in `script/opencode_junior status` | "The junior hand-off" |
 | a `review` route, or `new-lane` on an answered review wait | as `agents/shepherd.md` ("Stalled lanes") says |
@@ -348,10 +348,11 @@ and the sweep leaves it standing until the limit resets. The launcher is the tes
 start` exits with `Claude Code did not start the reviewer` and the reason. Do not assume the state;
 see the refusal. A review answers the wait as
 `script/stale_lanes` ("RULE 5") says. Only a review by a member of a trusted organization or by the
-reviewer's App counts; any other leaves the wait standing. The shepherd starts the reviewer at each
-sweep. A start refused for a slot waits in the review queue, and one refused for another reason
-waits for the sweep, which tries it again. `script/orchestrator pass` runs `script/review_wait next`
-first, and the session that runs the orchestrator runs it at each check, before it seats or sweeps.
+reviewer's App counts; any other leaves the wait standing. The shepherd puts the reviewer on the
+review queue at each sweep, and `next` starts it. A start refused for a slot waits in the review
+queue, and one refused for another reason waits for the sweep, which tries it again.
+`script/orchestrator pass` runs `script/review_wait next` first. The session that runs the
+orchestrator runs it at each check, before it seats or sweeps, and once more when a sweep ends.
 
 A `WAITING`, `STOP` or `Plan send-back` line on a pull request counts only from a trusted author: a
 member of nifeos or partsfoundry, or the agents' App, `nifeos-agents[bot]`. Read the author with the
@@ -365,7 +366,9 @@ mover between them. A starter that is not the shepherd (a top-level session) add
 <checkout> --parent <uuid>`, which starts one detached shepherd run for that pull request with the
 brief `review-ended <owner>/<repo>#<N> landed <url>` or `... missing`; a shepherd run started so
 routes that pull request alone, by the `review-landed` and `review-missing` rows above. The
-sweep stays the backstop for a session that died before it could act.
+sweep stays the backstop for a session that died before it could act. A caller that does not wait
+takes the other way, `script/review_wait add <owner>/<repo>#<N> plan|final <worktree> --parent
+<uuid>`, which puts the review on the review queue and starts nothing.
 
 ## Dependency reviews
 
@@ -525,7 +528,13 @@ becomes `parked: sweep (owner ask)`. Never route a stalled draft to a lane.
 ## The hourly sweep
 
 The session that runs the orchestrator starts the sweeps, from its own session, for as long as it
-runs; no timer, service or scheduled job starts them. Each sweep is one shepherd session, started
+runs. `script/orchestrator pass` starts a due sweep too, as the orchestrator's session does and by
+the same two records below. A person turns on the timer that runs passes with
+`script/orchestrator timer on`; no agent does. While `script/orchestrator status` says `timer on`,
+the orchestrator's session starts no sweep, no seat and no queued start of its own, since the passes
+do. It still writes the report line, and it runs the waiter for each sweep that
+`script/orchestrator status` lists and starts the watch runs that the report names, until a pass
+does that (nifeos/agent_workflow#474). Each sweep is one shepherd session, started
 from a checkout of nifeos/agent_workflow with `script/opencode_junior start <checkout> <brief>
 --agent shepherd --parent <uuid|none> --detach`, whose brief says `sweep the board`. A `watch` run
 is the other kind of shepherd session ("The watch run"). Both start detached; a watch run names its
@@ -579,14 +588,14 @@ already keeps answer both questions, and the cadence keeps no state of its own:
   whole run and releases it when the run ends, so no row, or a row whose pid is gone, means the
   sweep has ended.
 
-A sweep start that prints `orchestrator: queued <position> (<reason>)` has not started: it writes
-no shepherd ledger row, so the previous sweep stays the one these records name. The orchestrator
+A sweep start that prints `orchestrator: queued <position> (<reason>)` has not started: it writes no
+shepherd ledger row, so the previous sweep stays the one these records name. The orchestrator
 reports the printed line to the maintainer. While `script/opencode_junior status` prints a `queued`
-line whose `owner=` is the orchestrator's own owner string (`<harness>@<host>/<uuid>`, or `none`
-when it has no UUID), the orchestrator starts no new sweep: at each act it runs
-`script/opencode_junior drain` instead and reports the queued line to the maintainer. The queued
-request stays in the launcher's queue until drain starts it, and then its ledger row begins that
-sweep.
+line whose `owner=` is the orchestrator's own owner string (`<harness>@<host>/<uuid>`) or `none`,
+which a sweep that a pass left in the queue has, the orchestrator starts no new sweep: at each act
+it runs `script/opencode_junior drain` instead and reports the queued line to the maintainer. The
+queued request stays in the launcher's queue until drain starts it, and then its ledger row begins
+that sweep.
 
 Each sweep runs these steps:
 
@@ -620,7 +629,9 @@ Each sweep runs these steps:
    them, or that names no owner string after `by`, is routed as step 9 says and its local
    annotation is replaced or cleared with `script/ownership_table set ...` or `clear ...`. A
    `parked: sweep` row, with or without a reason after it in parentheses, is routed the same way
-   and its local annotation updated. Check too that its owner is live (`script/owner_state show
+   and its local annotation updated. A row `parked: sweep (review missing)` under 24 hours old
+   keeps its time, and a row `parked: sweep (review landed)` is handled as `agents/shepherd.md`
+   ("Stalled lanes") says. Check too that its owner is live (`script/owner_state show
    <owner>`); release an owner only on a `new-lane` route (step 2). For an owner
    `opencode@<host>/<session>` on this host, run `script/opencode_junior wait <session> --timeout
    0`: `running` keeps the owner live, and an ended junior routes by the routing table. An owner
@@ -660,7 +671,7 @@ Each sweep runs these steps:
    a `WAITING watch <owner>/<repo>#<N>` line in the report, as "The watch run" says. A row whose
    local state holds `parked: sweep (watch queued)` while `script/opencode_junior status` prints a
    `queued` line whose `owner=` is its launcher's owner string keeps its row and gets no line.
-   Nothing waits for the next sweep.
+   Nothing waits for the next sweep. A review on the review queue is a mover that needs no row.
 10. Update the local state for every annotation the sweep changed, run `script/ownership_table` to
     render the table (the table is not written to any issue), and report one line: open, armed,
     with a lane, parked, and what moved. Under opencode, end the report with the `WAITING watch`

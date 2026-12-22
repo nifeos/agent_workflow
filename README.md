@@ -590,24 +590,26 @@ person runs `pause` and `start`: both are refused inside a session the launcher 
 `status` is allowed there, since it changes nothing. A damaged gate, which refuses every start and
 every command of `script/orchestrator`, is repaired by removing the `gate` key from the
 orchestrator's state file while no launcher runs; no key means started.
+`script/orchestrator timer off` is the one command that a damaged gate does not refuse.
 
 ### One pass
 
 A senior engineer that the launcher started may not start its junior, so it leaves a hand-off record
 on the host. `script/orchestrator pass` does one round and exits. Work that already waits on this
-host starts before new work, in this order: the plan and final reviews that found no slot
-(`script/review_wait next`), the juniors whose hand-offs wait (oldest first), the starts that the
-launcher queued (`script/opencode_junior drain`, once for each), and then a repository owner in each
-repository that passes the seating tests of `skills/queue/SKILL.md`, while two slots are free for
-each. The two free slots are for the owner and its first lane. A running owner that has no lane
-keeps the second one, in later passes too, and only new owners are held back by it. Reviews run on
-the Claude subscription, so they start whatever the credit word of the fleet's provider is. Under
+host starts before new work, in this order: the plan and final reviews that found no slot or that a
+sweep queued (`script/review_wait next`), the juniors whose hand-offs wait (oldest first), the
+starts that the launcher queued (`script/opencode_junior drain`, once for each), the hourly sweep
+when it is due, and then a repository owner in each repository that passes the seating tests of
+`skills/queue/SKILL.md`, while two slots are free for each. A sweep is due when the previous one
+began an hour ago or longer and none runs or is queued, and it needs one slot. The two free slots
+are for the owner and its first lane. A running owner that has no lane keeps the second one, in
+later passes too, and only new owners are held back by it. Reviews run on the Claude subscription,
+so they start whatever the credit word of the fleet's provider is. Under
 `order = "earliest-deadline-first"` a hand-off behind an earlier queued deadline waits for a later
-pass. A pass calls no model and waits for no run. It adds no
-timer: a person runs it, and nothing here starts, enables or installs anything. Like `pause` and
-`start`, it is refused inside a session the launcher started. `script/orchestrator pass --dry-run`
-prints what a pass would do, starts nothing and is allowed there. `script/orchestrator status` also
-prints the last pass.
+pass. A pass calls no model and waits for no run. A person runs it, or the timer below, once a
+person has turned that on. Like `pause` and `start`, it is refused inside a session the launcher
+started. `script/orchestrator pass --dry-run` prints what a pass would do, starts nothing and is
+allowed there. `script/orchestrator status` also prints the last pass.
 
 A pass ends without a start when the fleet is paused, when the checkout that holds the launcher is
 on a branch, when it moved the checkout, when its checkout has changes or could not be moved, when
@@ -635,6 +637,34 @@ roughly 165 starts that the 24 hours before it was chosen would have made, with 
 65 owner seats on one host. A launcher from a checkout older than the one that added `[pass]`
 refuses a policy file that holds it ("unknown section"), so add the section only after the checkout
 that the fleet runs from has it. The names `pass` and `starts_per_day` are provisional.
+
+### The timer
+
+`script/orchestrator timer on` makes this host run a pass every 5 minutes, and `script/orchestrator
+timer off` ends that. Only a person runs them: both are refused inside a session the launcher
+started. Run `timer on` from the checkout that the fleet runs from, in a shell where `gh`, `git`,
+opencode and Claude Code work, since it writes that checkout and that shell's `PATH` into two
+systemd user units, `agent-workflow-pass.service` and `agent-workflow-pass.timer`. A run gets no
+other variable of that shell; put one that it needs into `~/.config/environment.d/`. Run `timer on`
+again when the checkout, the `PATH` or the unit files change.
+
+`timer off` stops new passes. It ends no pass and no run that is going, and it leaves the unit
+files. `script/orchestrator pause` stops every new start at once, by hand or by a pass, and leaves
+the timer: each pass ends as `paused` until `start`. Without `loginctl enable-linger`, passes run
+only while the user is logged in, and the last logout ends every run that a pass started; `timer on`
+says so when it is off.
+
+`script/orchestrator status` shows `timer on` or `timer off` and the last pass. `journalctl --user
+-u agent-workflow-pass.service` has what each pass printed. The line `Found left-over process` there
+is a run that outlived its pass, as it should.
+
+A pass starts, within the limits above: the plan and final reviews that wait for a slot; the juniors
+whose hand-offs wait; the starts that the launcher queued; the hourly sweep; and a repository owner
+in each repository that has work. It does not start: the watch runs that a sweep asks for
+(nifeos/agent_workflow#474); the senior that answers a review, which the next sweep starts; a run
+that a reboot or a signal cut short (nifeos/agent_workflow#387); a senior on Claude for a security
+lane, or on Sonnet after a second send-back; and anything that waits on a person's ruling. It merges
+nothing itself: the runs it starts arm pull requests by their own rules.
 
 ## The promoted commit
 
@@ -717,15 +747,16 @@ while `set` replaces the log is not lost. The log's path is passed as `--log <pa
 it), and neither is the sidecar. The commands and every refusal are at the top of
 `script/trial_log`.
 
-The launcher fills a lane's `limit_share` and `api_usd` with `script/trial_cost cells`. `limit_share`
-is the Claude components' observed share of the measured week limit, or the harness's own reading
-when it gives one, which wins; a missing count or an unmeasured week limit reads `missing`, never
-`0`. `api_usd` is opencode's reported cost for every opencode session in the lane (the senior,
-its reviewers and its juniors): `missing` when an opencode session ran without a reported cost, and
-`0.000` when the launcher reports `--api-usd 0` for a lane in which no opencode session ran. The raw
-counts go into the row's `notes` (`senior_tokens=<n>`, `review_model=<MODEL>`,
-`review_tokens=<TOKENS>`) so the analysis can recompute the share and the input-equivalent figures
-when a weight changes.
+The launcher fills a lane's `limit_share` and `api_usd` with `script/trial_cost cells`, and passes
+`--provider` when the senior or a reviewer ran on Flash. `limit_share` is the Claude components'
+observed share of the measured week limit, or the harness's own reading when it gives one, which
+wins; a missing count or an unmeasured week limit reads `missing`, never `0`. `api_usd` is
+opencode's reported cost for every opencode session in the lane (the senior, its reviewers and its
+juniors): `missing` when an opencode session ran without a reported cost, and `0.000` when the
+launcher reports `--api-usd 0` for a lane in which no opencode session ran. The raw counts go into
+the row's `notes` (`senior_tokens=<n>`, `provider=<openrouter|vercel>` for a Flash component,
+`review_model=<MODEL>`, `review_tokens=<TOKENS>`) so the analysis can recompute the share and the
+input-equivalent figures when a weight changes.
 The rule and its assumptions are at the top of `script/trial_cost`.
 
 ## Stalled lanes
@@ -1046,8 +1077,9 @@ Limits:
 `.github/workflows/needs-architect-gate.yml` runs `agents/repo-owner/scripts/ruling.py gate` on the
 item. It keeps the label when the newest `Ask:` by someone who can write to the repository carries
 a valid `Fails the two-way test:` line, and otherwise replaces it with `blocked` and says so in a
-comment. `ruling.py asks <owner>/<repo>` lists the asks that wait on the repository's owner, and the
-labelled items whose reason the owner audits.
+comment. In both cases it removes an `architect-ruled` left from an earlier ruling. `ruling.py asks
+<owner>/<repo>` lists the asks that wait on the repository's owner, and the labelled items
+whose reason the owner audits.
 
 ## Dependency reviews
 

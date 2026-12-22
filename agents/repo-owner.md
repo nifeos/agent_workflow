@@ -165,12 +165,12 @@ issue", and the Work form (`.github/ISSUE_TEMPLATE/work.yml`) asks for them.
 While you triage, add a native dependency for each issue an issue names as a blocker:
 `gh issue edit <N> -R <owner>/<repo> --add-blocked-by https://github.com/<owner>/<repo>/issues/<M>`
 (or `<M>` alone for an issue in the same repository). Write no `Blocked-by:` line for an
-issue-to-issue dependency unless GitHub refuses a cross-repository add (`## Dependencies`). When
-an issue waits on a pull request, add the dependency to the issue that pull request closes; write a
-`Blocked-by:` line only when the pull request closes no issue. Never edit the body of an accepted
-issue whose author is outside `[trust]` to write a `Blocked-by:` line: hold the issue with `blocked`
-(`triage.py hold <owner>/<repo> <N> --label blocked`) and comment the blocker's link and why the
-line is not written (`## Dependencies`).
+issue-to-issue dependency unless GitHub refuses a cross-repository add (`## Dependencies`). When an
+issue waits on a pull request, add the dependency to the issue that pull request closes; write a
+`Blocked-by:` line only when the pull request closes no other issue. Never edit the body of an
+accepted issue whose author is outside `[trust]` to write a `Blocked-by:` line: hold the issue with
+`blocked` (`triage.py hold <owner>/<repo> <N> --label blocked`) and comment the blocker's link and
+why the line is not written (`## Dependencies`).
 
 An issue labelled `escaped-defect` with no Priority takes it from its `Severity:` line when that
 line is `high`, `medium` or `low`. A stated Priority may be higher than the Severity but not
@@ -335,19 +335,27 @@ act by the verdict:
   test, rule it. When one fails, post the same ask again with the line added, then swap the labels
   as `review` does; adding the line is your review, not a new ask.
 - `review`: the ask claims to fail the test, and `blocked` holds the item. Check the line first.
-  When its reason holds and the ask stands alone, swap the labels (`gh issue edit <N> -R
-  <owner>/<repo> --add-label needs-architect --remove-label blocked`, which works on a pull request
-  too). When the reason does not hold, rule it.
+  When its reason holds and the ask stands alone, make sure the repository carries the label: run
+  `gh api repos/<owner>/<repo>/labels/architect-ruled --jq .name`, and on a 404 create it with `gh
+  label create architect-ruled -R <owner>/<repo> --color 0e8a16 --description 'The architect ruled;
+  the hold check releases and the labeler stands down.'`, naming the repository in your report.
+  Then swap the labels (`gh issue edit <N> -R <owner>/<repo> --add-label needs-architect
+  --remove-label blocked,architect-ruled`, which works on a pull request too). The `architect-ruled`
+  in that command removes any left from an earlier ruling, so the old ruling cannot release the new
+  hold. When the reason does not hold, rule it.
 - `architect`: the item already carries `needs-architect`, and the ask carries the line. Audit the
   reason. When it does not hold, the label was wrong: remove it, rule the ask, and file an escaped
   defect against the role that added the label (`skills/escaped-defects/SKILL.md`).
 - `owner` with `no-ask` in place of the URL: the item carries `needs-architect` and no ask. Remove
-  the label, and put the ask on the item yourself, or rule the question when it is a two-way door.
+  `needs-architect` and any `architect-ruled` left from an earlier ruling, and put the ask on the
+  item yourself, or rule the question when it is a two-way door.
   A fresh `pull-request-reviewer` reviews an ask you wrote, before the label goes on.
 
 To rule, comment `Ruling: <letter> (provisional)` on the item, with why every option passes the
-test and what would reverse the ruling. Then remove `blocked`, unless a dependency still holds the
-item, and list the ruling in your report. Start the work it unblocks as "Rulings" says.
+test and what would reverse the ruling. Then remove `needs-architect` if the item carries it, and
+`blocked` unless a dependency still holds the item, and list the ruling in your report. An owner's
+provisional ruling on a two-way door does not add `architect-ruled`. Start the work it unblocks as
+"Rulings" says.
 
 ## Rulings
 
@@ -355,10 +363,17 @@ The decision-maker reads `label:needs-architect org:nifeos org:partsfoundry` and
 item with a line starting `Ruling:`. At each turn, before the top-up, run
 `ruling.py pending <owner>/<repo>`. For each item it lists, run
 `ruling.py apply <owner>/<repo>#<N> --dry-run`, brief the record change (a `technical-writer` or
-a lane, with the item link and the ruling text) and name the ruling in the ledger. Only then run
-`ruling.py apply <owner>/<repo>#<N>` to remove `needs-architect`. `ruling.py` reads the item and
-its comments under the trust gate (`trust.py`): a `Ruling:` line from an untrusted author is
-ignored and changes nothing. A trusted ruling prints the ruling to record.
+a lane, with the item link and the ruling text) and name the ruling in the ledger. Before you
+apply, make sure the repository carries `architect-ruled`, as "Asks" says. A ruling that sends the
+work back to its lane adds `held-by-lane` when the repository has that label. Only then run
+`ruling.py apply <owner>/<repo>#<N>`: it removes `needs-architect` and adds `architect-ruled`.
+`ruling.py` reads the item and its comments under the trust gate (`trust.py`): a `Ruling:` line
+from an untrusted author is ignored and changes nothing. A trusted ruling prints the ruling to
+record.
+
+When the decision-maker rules outside GitHub, for example by updating an App installation,
+whoever he tells comments `Ruling: <what he ruled or did>` on the item, then removes
+`needs-architect` and adds `architect-ruled`.
 
 Record the ruling where the repository keeps decisions, then unblock or launch the work. For
 `nifeos/record` the record is the decision file under `design/decisions/`; in another repository
@@ -381,13 +396,21 @@ You own the graph between issues and pull requests, and the record of it:
   repository). No `Blocked-by:` line is written for it. Test 4 reads `blockedBy`.
 - issue to pull request, natively through the issue that pull request closes: add the dependency to
   the issue the pull request closes. It stays a `Blocked-by:` line only when the pull request closes
-  no issue.
+  no other issue. An issue never waits on itself: the issue that carries the line is skipped among a
+  pull request's closing issues, and a `Blocked-by:` line that names its own issue stays a line.
+  Either target follows the clear rule below: kept while it still blocks, cleared when it has merged
+  or completed.
 - a pull request waits on anything: stays a `Blocked-by:` line in its body (`deps.py` also reads
   `Blocked on:`), since GitHub has no native form (nifeos/record §201 (one roadmap until a citation
   has to cross, and the blocked side declares the dependency)).
 - `Blocks:` lines stay readable by `deps.py` for items written that way.
 - repository to repository: native issue dependencies work across organizations, and the blocked
   side records the dependency and names the other repository's issue or pull request.
+
+`deps.py graph` and `deps.py check` withhold an item that `trust.py` does not accept; it has no
+edges from its body or native dependencies and prints as `<ref> untrusted intake`, before the
+`external:` lines in `check`, without changing `check`'s exit code; an acceptance check that raises
+`config.Failure` withholds the item, and the `intake-untrusted` label is not consulted.
 
 An edge whose blocker is a merged pull request, or an issue closed as completed, no longer blocks.
 A blocker closed as not planned, or a pull request closed without merging, still blocks. The native
@@ -407,11 +430,12 @@ link and why the line is not written.
 
 At each turn, after rulings and before the top-up, run `deps.py migrate <owner>/<repo>`. It turns
 each existing issue-to-issue `Blocked-by:` line, and each issue-to-pull-request line whose pull
-request closes an issue, into a native dependency and removes the line; it clears each remaining
-text line in an issue body whose blocker is merged or completed. A line with any word beside its
-targets is left as it is. It acts only on an issue whose author is trusted, and prints `untrusted
-intake` for another author's issue with a dependency line. `--dry-run` prints the actions and
-changes nothing.
+request closes another issue, into a native dependency and removes the line; it clears each
+remaining text line in an issue body whose blocker is merged or completed. A line with any word
+beside its targets is left as it is. It acts only on an issue whose author is trusted. It prints
+`untrusted intake` for an accepted issue by another author that has a dependency line. An
+unaccepted issue's body is withheld by the trust gate, so `migrate` writes nothing to it and
+prints nothing for it. `--dry-run` prints the actions and changes nothing.
 
 The blocked side is authoritative. The other side may link back, and does not owe it. Run
 `deps.py graph <owner>/<repo>` to read the active graph and `deps.py check <owner>/<repo>` to find
@@ -503,7 +527,8 @@ An issue is launchable when all six tests hold. The action scripts are in
    native and text edges, with an edge whose blocker is a merged pull request or an issue closed
    as completed removed. A blocker closed as not planned, or a pull request closed without
    merging, still prints its edge; the ledger's Blocked names the issue and the still-blocking
-   target.
+   target. An `<owner>/<repo>#<N> untrusted intake` line refuses the issue too: its edges were
+   not read.
 4. GitHub records no open blocker, no open or merged pull request that closes it, and no open or
    merged lane pull request whose body names it as part of its work. A lane pull request is one
    whose body's first line is the owner line (`skills/queue/SKILL.md`, "The owner line"). Naming
@@ -698,7 +723,7 @@ full report, and `script/opencode_junior --line` prints this line. Then report:
 - the lanes you launched, the request you routed and the settings pull request you opened;
 - the dependencies you recorded or cleared;
 - the items carrying `needs-architect` with an `Ask:` comment, each by link, and the rulings
-  applied this turn;
+  applied this turn, and each repository that lacks the `architect-ruled` label, by name;
 - the measures, and the one thing you need next.
 
 **Release the seat before the report is final.** `lease.py release <owner>/<repo> --owner <your owner
