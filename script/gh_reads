@@ -9,6 +9,10 @@
 each `<name> core <used>/<limit> resets <HH:MM>Z graphql <used>/<limit> resets <HH:MM>Z`, read
 from GitHub's `rate_limit`, which costs nothing. One that cannot be read prints `<name> unread`.
 
+The count can be far too low: GitHub keeps more than one count for a login or an App, and
+`rate_limit` shows one of them (seen on 2026-12-22: 178 there, and 439 in the headers of the
+login's own reads). The `X-Ratelimit-Used` header of several reads is the better measure.
+
 `explain` prints `app` when the rule would send the call with an App's token and `login` when it
 would not. It judges the arguments alone: at run time an environment variable or a terminal can
 still keep a call with the login.
