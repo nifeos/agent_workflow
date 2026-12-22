@@ -135,8 +135,9 @@ BUGS). An owner string in a WAITING reason is read only from the reason's last W
 review with an empty body, such as a reply to an inline thread, or with a null `submittedAt` is
 skipped, so the review that answers a wait needs its own body; only the last 20 reviews are read,
 and a newer reply can push the opening review out of that window. The member lists are read with
-the session's own login. When that login cannot see an organization's members, the script exits 2
-and lists nothing.
+the session's own login. When a read fails or names no member, the script exits 2 and lists
+nothing; a login that sees only some of the members gives a smaller list with no error, and the
+lines of the members it cannot see are ignored.
 """
 
 import contextlib
