@@ -246,19 +246,27 @@ act by the verdict:
   test, rule it. When one fails, post the same ask again with the line added, then swap the labels
   as `review` does; adding the line is your review, not a new ask.
 - `review`: the ask claims to fail the test, and `blocked` holds the item. Check the line first.
-  When its reason holds and the ask stands alone, swap the labels (`gh issue edit <N> -R
-  <owner>/<repo> --add-label needs-architect --remove-label blocked`, which works on a pull request
-  too). When the reason does not hold, rule it.
+  When its reason holds and the ask stands alone, make sure the repository carries the label: run
+  `gh api repos/<owner>/<repo>/labels/architect-ruled --jq .name`, and on a 404 create it with `gh
+  label create architect-ruled -R <owner>/<repo> --color 0e8a16 --description 'The architect ruled;
+  the hold check releases and the labeler stands down.'`, naming the repository in your report.
+  Then swap the labels (`gh issue edit <N> -R <owner>/<repo> --add-label needs-architect
+  --remove-label blocked,architect-ruled`, which works on a pull request too). The `architect-ruled`
+  in that command removes any left from an earlier ruling, so the old ruling cannot release the new
+  hold. When the reason does not hold, rule it.
 - `architect`: the item already carries `needs-architect`, and the ask carries the line. Audit the
   reason. When it does not hold, the label was wrong: remove it, rule the ask, and file an escaped
   defect against the role that added the label (`skills/escaped-defects/SKILL.md`).
 - `owner` with `no-ask` in place of the URL: the item carries `needs-architect` and no ask. Remove
-  the label, and put the ask on the item yourself, or rule the question when it is a two-way door.
+  `needs-architect` and any `architect-ruled` left from an earlier ruling, and put the ask on the
+  item yourself, or rule the question when it is a two-way door.
   A fresh `pull-request-reviewer` reviews an ask you wrote, before the label goes on.
 
 To rule, comment `Ruling: <letter> (provisional)` on the item, with why every option passes the
-test and what would reverse the ruling. Then remove `blocked`, unless a dependency still holds the
-item, and list the ruling in your report. Start the work it unblocks as "Rulings" says.
+test and what would reverse the ruling. Then remove `needs-architect` if the item carries it, and
+`blocked` unless a dependency still holds the item, and list the ruling in your report. An owner's
+provisional ruling on a two-way door does not add `architect-ruled`. Start the work it unblocks as
+"Rulings" says.
 
 ## Rulings
 
@@ -266,10 +274,21 @@ The decision-maker reads `label:needs-architect org:nifeos org:partsfoundry` and
 item with a line starting `Ruling:`. At each turn, before the top-up, run
 `ruling.py pending <owner>/<repo>`. For each item it lists, run
 `ruling.py apply <owner>/<repo>#<N> --dry-run`, brief the record change (a `technical-writer` or
-a lane, with the item link and the ruling text) and name the ruling in the ledger. Only then run
-`ruling.py apply <owner>/<repo>#<N>` to remove `needs-architect`. `ruling.py` reads the item and
-its comments under the trust gate (`trust.py`): a `Ruling:` line from an untrusted author is
-ignored and changes nothing. A trusted ruling prints the ruling to record.
+a lane, with the item link and the ruling text) and name the ruling in the ledger. Before you
+apply, make sure the repository carries the label: run `gh api
+repos/<owner>/<repo>/labels/architect-ruled --jq .name`, and on a 404 create it with `gh label
+create architect-ruled -R <owner>/<repo> --color 0e8a16 --description 'The architect ruled; the
+hold check releases and the labeler stands down.'`. A repository that lacks the label is named in
+your report, and you create the label there as "Asks" says. Only then run `ruling.py apply
+<owner>/<repo>#<N>`: it removes `needs-architect` and adds `architect-ruled`. A ruling that sends
+the work back to its lane adds `held-by-lane` before `ruling.py apply` when the repository has
+that label. `ruling.py` reads the item and its comments under the trust gate (`trust.py`): a
+`Ruling:` line from an untrusted author is ignored and changes nothing. A trusted ruling prints
+the ruling to record.
+
+When the decision-maker rules outside GitHub, for example by updating an App installation,
+whoever he tells comments `Ruling: <what he ruled or did>` on the item, then removes
+`needs-architect` and adds `architect-ruled`.
 
 Record the ruling where the repository keeps decisions, then unblock or launch the work. For
 `nifeos/record` the record is the decision file under `design/decisions/`; in another repository
@@ -571,7 +590,7 @@ full report, and `script/opencode_junior --line` prints this line. Then report:
 - the lanes you launched, the request you routed and the settings pull request you opened;
 - the dependencies you recorded or cleared;
 - the items carrying `needs-architect` with an `Ask:` comment, each by link, and the rulings
-  applied this turn;
+  applied this turn, and each repository that lacks the `architect-ruled` label, by name;
 - the measures, and the one thing you need next.
 
 **Release the seat before the report is final.** `lease.py release <owner>/<repo> --owner <your owner
