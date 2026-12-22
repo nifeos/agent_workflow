@@ -32,24 +32,65 @@ that an agent sets `model`, and that no Markdown file holds a contraction or an 
 on every pull request, and a pull request merges only when it passes. `script/lint` also runs
 `script/hooks/refuse-rule-breaks --selftest`, `script/lane_measures --selftest`,
 `script/starting_context --selftest`, `script/opencode_junior --selftest`,
-`script/opencode_junior check`, `script/agent_id --selftest`, `script/senior_model --selftest`,
+`script/opencode_junior check`, `script/orchestrator --selftest`, `script/agent_id --selftest`,
+`script/senior_model --selftest`,
 `script/stale_lanes --selftest`, `script/review_wait --selftest`, `script/trial_log --selftest`, `script/owner_state --selftest`,
 `script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
 `script/installation_token --selftest`, `script/app_installations --selftest`,
 `script/sandbox --selftest`, `script/ownership_table --selftest`,
-`script/visible_text --selftest`, `script/owners --selftest`,
+`script/visible_text --selftest`, `script/owners --selftest`, `script/gh_reads --selftest`,
+`script/stable --selftest`, `script/stable_worktree --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
 duplicate action or a missing owner definition is a red run.
-CI also runs `script/opencode_junior --selftest`, `script/trial_log --selftest` and
-`script/owner_state --selftest` on macOS, where a detached junior's double fork, `setsid` and lock
-must behave as on Linux, `fcntl.flock` must behave as it does there, and so must the `ps` output
-`script/owner_state` reads. `script/stranger_run --selftest` checks the stranger runner's verdicts
-without starting a container. A pull request merges with a merge commit whose message is the pull
-request's title and body, so the specification at the top of the body lands in git history; every
-nifeos repository uses the same setting.
+CI also runs `script/opencode_junior --selftest`, `script/trial_log --selftest`,
+`script/owner_state --selftest` and `script/stable_worktree --selftest` on macOS, where a detached
+junior's double fork, `setsid` and lock must behave as on Linux, `fcntl.flock` must behave as it
+does there (across an `exec` too), and so must the `ps` output `script/owner_state` reads.
+`script/stranger_run --selftest` checks the stranger runner's verdicts without starting a container.
+A separate job, `rehearsal`, runs `script/rehearsal` on every pull request, every merge-group check
+and every push to `main`; "The rehearsal" below says what it covers. A pull request merges with a
+merge commit whose message is the pull request's title and body, so the specification at the top of
+the body lands in git history; every nifeos repository uses the same setting.
+
+## The rehearsal
+
+`script/rehearsal` runs the fleet's own scripts together in one temporary directory, with no model
+and no network, and fails when an issue does not get from filed to merged or when a slot or a lease
+is left behind. `script/rehearsal --list` prints its scenarios:
+
+- `filed-to-merged`: one seat takes an issue filed and an issue triaged to merged pull requests.
+- `slots-refilled`: the lanes of two repositories fill the slot pool, two of them end, and the
+  lanes of a third repository fill it again while a lane of the second still runs. It fails when
+  seat lanes cannot run at once, are not counted, or stop with another seat.
+- `stable-followed`: the fleet follows a promotion and a rollback, over a scratch repository of
+  this checkout's tracked files. It fails when a seat or its lane does not run from the worktree of
+  the commit that was promoted when it started, or a run that is going does not keep its own.
+
+A run prints `rehearsal <scenario>: pass (<seconds> s)` or `FAIL` with each failed expectation, and
+its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
+
+What runs for real: `script/opencode_junior` with its orchestrator state and queue,
+`script/agent_id`, the repo-owner scripts `lease.py`, `triage.py`, `ledger.py`, `trust.py` and
+`deps.py`, and `script/pr_wait`. Each runs as a process under a scratch home, state folder and
+cache, so no token or configuration of the host reaches it. The scenarios are in `script/rehearsal`
+and the role scripts are in `script/fixtures/rehearsal/`.
+
+What is stood in for: opencode is `script/fixtures/opencode_junior/fake_opencode`; the model's
+decisions are the shell scripts `owner.sh` and `senior.sh`, which run the commands their
+definitions give; and `gh` is `script/fixtures/rehearsal/gh`, which keeps one JSON file of state
+and answers only the calls the scenario makes. Any other call, any unknown GraphQL query and any
+unknown repository or number is refused and fails the scenario, so a new call in a script is never
+answered with an empty success. `owner.sh` and `senior.sh` mark each command they take from a
+definition with `# from <file>: <text>`, and a scenario fails before it runs when that text is no
+longer in the file.
+
+What it cannot show: whether a model follows its definition. No junior and no reviewer runs, so
+the hand-off and the review waits are not rehearsed; `read.py`, `ruling.py` and `deps.py migrate`
+are not run; and the stand-in knows only what is written in it, so a change in GitHub's own answers
+is not seen.
 
 ## Model routing
 
@@ -177,10 +218,11 @@ force-push and branch deletion are also refused on the server by a ruleset.
 Every agent role's token carries the role's row from `script/role_permissions.toml` on one
 repository. The table's keys and values are GitHub App permission names and levels;
 `metadata: read` is implied for every token and never written. No role holds `administration`,
-`environments`, `secrets`, `variables` or `repository_hooks`: `script/role_permissions.py` refuses
-a row that does, so the operations workflows are the only path to those permissions. `workflows`
-is not written in a row either; a role gets it only when its launcher passes `--workflows` for a
-brief that names a workflow file.
+`deployments`, `environments`, `secrets`, `variables` or `repository_hooks`:
+`script/role_permissions.py` refuses a row that does, so the operations workflows are the only path
+to those permissions, except `deployments`, which only the job of `.github/workflows/stable.yml`
+holds. `workflows` is not written in a row either; a role gets it only when its launcher passes
+`--workflows` for a brief that names a workflow file.
 
 Each row names the App that mints its token in `app`: `agents` for every row but
 `pull-request-reviewer`, which names `reviewer`. `script/installation_token` mints a row's token for
@@ -190,6 +232,13 @@ credential-helper protocol with that cached token, for one role on one repositor
 configuration is local to your machine,
 shaped like `script/installation_token.example.toml`; `script/installation_token apps` prints the
 permissions each App must hold.
+
+The `github-reads` row belongs to a program, not to an agent, and holds `read` alone.
+`script/session_path/gh` is a `gh` that sends the reads named by `script/gh_reads.py` with that
+row's token, so that they spend the `agents` App's hourly allowance, and everything else with the
+login. A read that fails with the token is run again with the login. `script/gh_reads allowances`
+prints what each has used. The launcher puts that program first on the `PATH` of each session it
+starts; the orchestrator's own session, which a person starts, is not covered.
 
 `script/permission_probe` measures each row on `calef/agent-workflow-permission-canary` with
 Actions tokens narrowed by each job's `permissions:` block. `script/permission_probe workflow`
@@ -434,7 +483,10 @@ The BUGS paragraph in `script/sandbox` lists what the boundary does not do.
 A senior lane is split in time, so that no senior agent supervises a long implementation loop (#42).
 The specifying senior writes the specification and has it plan-reviewed. It then mints the junior's
 identity (`script/opencode_junior mint`), takes the lane for the junior's owner string, starts a
-DeepSeek V4.1 Flash 1017 junior detached (`start --detach`) and ends. The junior carries out the
+DeepSeek V4.1 Flash 1017 junior detached (`start --detach`) and ends. A senior that the launcher
+itself started cannot start one, so it records the start with `script/opencode_junior hand-off`, and
+the session outside runs `script/opencode_junior junior-start <session>` (`skills/queue/SKILL.md`,
+"The junior hand-off"). The junior carries out the
 whole specification, gates and pushes included, and ends with an `Outcome:` line. The agent that launched
 the senior runs `script/opencode_junior wait`. When the junior ends, that agent releases the
 junior's owner and launches a fresh senior with the waiter's output: the returning senior on
@@ -476,9 +528,9 @@ Some work stays on Claude:
   role on Claude, so the maintainer starts a security lane's senior. A review that Opus 5.6
   declines runs once more on Opus 5.5 (`script/review_wait`). A launched senior starts its own
   reviewer in the foreground (`start --agent pull-request-reviewer --parent <its agent>`), counted
-  in `status` and never queued, and the rule hook refuses a bare `claude -p` or `opencode run`
-  (`bare-session`). The other design work of a standard lane runs on DeepSeek V4.1 Flash 1214 under
-  opencode.
+  in `status`; a refused one waits in the host's review list (`script/review_wait`), and the rule
+  hook refuses a bare `claude -p` or `opencode run` (`bare-session`). The other design work of a
+  standard lane runs on DeepSeek V4.1 Flash 1214 under opencode.
 
 The partsfoundry organization steward is `organization-steward`, launched as a primary role from
 the private `partsfoundry/org-policy` checkout. It reads that repository's policy, runs the
@@ -501,18 +553,104 @@ its caller only where the launcher's shell call is not in its own process namesp
 The orchestrator is the primary opencode agent `.opencode/agents/orchestrator.md`. It seats
 repository owners and starts sweeps as `skills/queue/SKILL.md` says. Start it from a checkout of
 this repository that nothing else works in, since each check for a due sweep moves that checkout to
-current main:
+the commit the fleet runs:
 
 ```
-opencode mini --standalone --agent orchestrator
+OPENCODE_CONFIG_CONTENT='{"default_agent":"orchestrator"}' opencode --standalone
 ```
 
-Do not set `OPENCODE_CONFIG_DIR` for it: that loads the rule hook plugin, which records the session
-as a launched one, and the launcher then refuses every start the orchestrator makes. opencode takes
-`--agent` on `mini` and `run`, not on the bare command. `--standalone` gives the session a private
-server, so it does not depend on the environment a background service started with. The definition
-is written by hand, outside `ROLES` and `ROUTES`, so `script/opencode_junior check` does not read
-it. It names DeepSeek V4.1 Flash 1214, the model of the other roles that decide.
+Run it from inside that checkout, and check that the line under the input box names Orchestrator
+before sending a prompt: from any other folder opencode finds no such agent and opens on Build
+without an error. Do not set `OPENCODE_CONFIG_DIR` for it: that loads the rule hook plugin, which
+records the session as a launched one, and the launcher then refuses every start the orchestrator
+makes. The bare `opencode` command opens the full interface and takes no `--agent`, so the variable
+names the default agent; the launcher drops the variable from every run it starts. `--standalone`
+gives the session a private server, so it does not depend on the environment a background service
+started with. The definition is written by hand, outside `ROLES` and `ROUTES`, so
+`script/opencode_junior check` does not read it. The definition names DeepSeek V4.1 Flash 1017, the
+maintainer's choice for this session.
+
+### Pausing the fleet
+
+To power cycle its host, a person runs `script/orchestrator pause` first. A pause refuses every new
+start on this host, `start`, `continue`, `junior-start` and `drain` alike, with exit 2 and the line
+`the fleet is paused since <time>; a person runs script/orchestrator start`. Runs already going
+finish by themselves, and `script/orchestrator status` shows when none is left. `start` allows
+starts again. The state survives a reboot, and a refused start is not queued, so a pause builds no
+backlog that begins at once. A pause does not end the maintainer's own interactive sessions. Only a
+person runs `pause` and `start`: both are refused inside a session the launcher started, and
+`status` is allowed there, since it changes nothing. A damaged gate, which refuses every start and
+every command of `script/orchestrator`, is repaired by removing the `gate` key from the
+orchestrator's state file while no launcher runs; no key means started.
+
+### One pass
+
+A senior engineer that the launcher started may not start its junior, so it leaves a hand-off record
+on the host. `script/orchestrator pass` does one round and exits. Work that already waits on this
+host starts before new work, in this order: the plan and final reviews that found no slot
+(`script/review_wait next`), the juniors whose hand-offs wait (oldest first), the starts that the
+launcher queued (`script/opencode_junior drain`, once for each), and then a repository owner in each
+repository that passes the seating tests of `skills/queue/SKILL.md`, while two slots are free for
+each. The two free slots are for the owner and its first lane. A running owner that has no lane
+keeps the second one, in later passes too, and only new owners are held back by it. Reviews run on
+the Claude subscription, so they start whatever the credit word of the fleet's provider is. Under
+`order = "earliest-deadline-first"` a hand-off behind an earlier queued deadline waits for a later
+pass. A pass calls no model and waits for no run. It adds no
+timer: a person runs it, and nothing here starts, enables or installs anything. Like `pause` and
+`start`, it is refused inside a session the launcher started. `script/orchestrator pass --dry-run`
+prints what a pass would do, starts nothing and is allowed there. `script/orchestrator status` also
+prints the last pass.
+
+A pass ends without a start when the fleet is paused, when the checkout that holds the launcher is
+on a branch, when it moved the checkout, when its checkout has changes or could not be moved, when
+no slot is free, when the daily limit is used up, when the last runs do not show that the provider
+answers (after the waiting reviews), or when GitHub's hourly allowance is low.
+`script/orchestrator_pass.py` states each limit and what each refusal of `junior-start` and `drain`
+does to a pass, and every pass adds one line to `pass.log`, beside the orchestrator's state file.
+
+An idle pass costs 1 REST request and 1 GraphQL point, and once an hour 1 search request; at a pass
+every 5 minutes that is 288 of each a day. It also costs one `git fetch`, and, where following
+`stable` is on, one more GraphQL request to read the record. The full check of a repository runs at
+most once in 15 minutes, and once an hour when nothing changes there, and costs a few requests for
+its issues and asks and more for each blocker, ready issue, held issue and open pull request it
+reads. A repository rests 30 minutes after a pass tried to seat it or its seat ended, and 120
+minutes after a seat that failed or started no lane, because the seating tests do not see the whole
+launchable test. A pass first runs `script/stable_worktree move`, and one that moved the checkout
+ends there, so the next runs the new code. Where following `stable` is off, no new owner starts
+while a session holds a checkout that is behind; waiting reviews, hand-offs and queued starts still
+do.
+
+The policy may hold `[pass]` with `starts_per_day`, 200 when absent; 0 means that a pass starts
+nothing. It counts only the starts that passes make, not what a started run starts in turn and not a
+start a person makes, so it stops a loop that runs away and is not a budget. 200 is above the
+roughly 165 starts that the 24 hours before it was chosen would have made, with 99 senior runs and
+65 owner seats on one host. A launcher from a checkout older than the one that added `[pass]`
+refuses a policy file that holds it ("unknown section"), so add the section only after the checkout
+that the fleet runs from has it. The names `pass` and `starts_per_day` are provisional.
+
+## The promoted commit
+
+`stable` names the commit of this repository that the fleet should run. The commit `stable` names is
+the commit of the newest successful deployment to the environment `stable`; there is no tag. Only a
+commit on `main`'s first-parent line whose check `rehearsal` (added by nifeos/agent_workflow#449)
+has passed is promoted, and `script/stable` records each promotion and rollback.
+
+A host follows `stable` only after a person turns it on there with `script/stable_worktree on`, and
+`script/stable_worktree off` turns it off again; `script/stable_worktree status` shows the commit
+and each worktree. While it is on, every start follows `stable` wherever the launcher is run from,
+a lane's own worktree of this repository included: the run uses the launcher, the roles, the
+configuration and the rule hook of the promoted commit, from that commit's own worktree. A run that
+is going keeps its own commit.
+
+A rollback stops automatic promotion, because the next merge to `main` would otherwise bring back
+what was just rolled back. Promoting a commit by name lifts the hold. To roll back, to promote and
+to read the record:
+
+```
+gh workflow run stable.yml -R nifeos/agent_workflow -f action=rollback -f reason='<why>'
+gh workflow run stable.yml -R nifeos/agent_workflow -f action=promote -f commit=<commit>
+script/stable show
+```
 
 ## Lane measures
 
@@ -597,13 +735,15 @@ The route comes from the state of the owner, and of each owner string its `WAITI
 as `script/owner_state show` gives it on this machine ("Owner state"): `leave` while one of them
 is running, `resume` for an owner idle in the caller's own session, `new-lane` for an owner that
 has ended with nothing it waits on still running, `review` for an owner `none` whose newest wait
-is an unanswered `plan-review` or `final-review` wait, and `maintainer` for everything else,
-including an owner running for longer than `--running-minutes` (default 180), since an end event
-can be lost. An answered review wait prints `answered` before `waiting` and routes `new-lane`.
-The rules are at the top of the script.
+is an unanswered `plan-review` or `final-review` wait, `junior-start` for an owner that is the
+junior of a hand-off waiting on this machine, and `maintainer` for everything else, including an
+owner running for longer than `--running-minutes` (default 180), since an end event can be lost. An
+answered review wait prints `answered` before `waiting` and routes `new-lane`. The rules are at the
+top of the script.
 
-It runs one GraphQL search, about 2 points per 50 pull requests, reads the owner state from this
-machine's files, and changes nothing.
+It runs one GraphQL search, about 2 points per 50 pull requests, and at most one member-list read
+for each trusted organization, reads the owner state from this machine's files, and changes
+nothing.
 
 ## The ownership table
 
