@@ -52,9 +52,15 @@ One fixed in an open pull request is named in that pull request's body, with the
 and `Origin:`.
 
 A count by the label therefore finds the `high` and `medium` defects, and the `low` ones filed
-before this rule. To count every defect by origin, add the lines that these two searches find:
-`gh search issues --owner nifeos --owner partsfoundry --match comments 'Severity: low' Origin` and
-`gh search prs --owner nifeos --owner partsfoundry --match body 'Severity: low' Origin`.
+before this rule. These two searches give candidates for the rest, not a count:
+
+```sh
+gh search issues --limit 1000 --owner nifeos --owner partsfoundry --match comments 'Severity: low' Origin
+gh search prs --limit 1000 --owner nifeos --owner partsfoundry --match body 'Severity: low' Origin
+```
+
+Read each result, and count a defect once, only when it has the two lines in the form
+above and no labelled issue of its own. A line moved to the next cleanup issue is still one defect.
 
 Severity sets the floor for Priority: an escaped defect with no Priority takes its Priority from
 the `Severity:` line, and a stated Priority may be higher but not lower.
@@ -109,13 +115,15 @@ write `Origin: unknown (<why, in one clause>)`.
   evidence, and its senior engineer files it.
 - A pull request reviewer files nothing: its finding marks the defect pre-existing and proposes
   the `Severity:` and `Origin:` lines, and the senior engineer who launched it files it.
-- A lane that fixes an escaped defect reads the issue first. When the label, the `Severity:` line
+- A lane that fixes an escaped defect that has its own issue reads the issue first. When the label, the `Severity:` line
   or the `Origin:` line is missing, or a line is not in the form above, it adds them or rewrites
   the line in that form before its first commit: the label with
   `gh issue edit <N> --add-label escaped-defect`, the lines by editing the body from
-  `gh issue view <N> --json body --jq .body`. A fix of a `high` or `medium`
-  defect with no issue opens one first. The fix's pull request body says `Fixes
-  <owner>/<repo>#<N>`.
+  `gh issue view <N> --json body --jq .body`. A fix of a `high` or `medium` defect with no issue
+  opens one first. The fix's pull request body says `Fixes <owner>/<repo>#<N>`.
+- A lane that fixes a `low` one with no issue of its own, from the cleanup issue or in its open pull
+  request, writes the two lines in its pull request body, and completes them there when the cleanup
+  line lacks one. It opens no issue for it and does not label the cleanup issue.
 - The exception is an accepted issue whose author is outside `[trust]`
   (`agents/repo-owner/config.toml`), one for which
   `agents/repo-owner/scripts/trust.py check <owner>/<repo>#<N>` prints `accepted` and not
