@@ -16,9 +16,11 @@ session to `wait` on; this script is the one place the exit and the pull request
 
 1. It takes the time `T` before it starts the launcher, runs the launcher with the arguments after
    `--` (which must start with `start` and name `--agent pull-request-reviewer`), and waits.
-2. When the launcher returns it reads the pull request once (`gh pr view --json comments,reviews`)
-   and looks for a comment or review that opens a review (`script/stale_lanes` `opens_review`) and
-   is dated `T` or later. It posts nothing and changes nothing.
+2. When the launcher returns it reads the pull request once: its comments with `gh pr view <N> -R
+   <owner>/<repo> --json comments`, and its reviews with `gh api --paginate --slurp
+   repos/<owner>/<repo>/pulls/<N>/reviews`, since a review from `gh pr view --json reviews` has no
+   URL. It looks for a comment or review that opens a review (`script/stale_lanes` `opens_review`)
+   and is dated `T` or later. It posts nothing and changes nothing.
 3. A run whose result line ends ` · declined by <model>; fallback <model>`, both ids `claude-code/`
    ones, and that left no review, exited other than 0, and has at least `LEAST_SECONDS` of its
    timeout left, runs once more on the fallback. The second run gets a copy of the brief ending,
@@ -111,10 +113,20 @@ def run_launcher(args):
 def fetch_pull_request(pr):
     owner, repo, number = PULL_REQUEST.fullmatch(pr).groups()
     run = subprocess.run(['gh', 'pr', 'view', number, '-R', f'{owner}/{repo}', '--json',
-                          'comments,reviews'], capture_output=True, text=True)
+                          'comments'], capture_output=True, text=True)
     if run.returncode != 0:
         raise Failure(f'review_wait: gh could not read {pr}: {run.stderr.strip()}')
-    return json.loads(run.stdout)
+    view = json.loads(run.stdout)
+    run = subprocess.run(['gh', 'api', '--paginate', '--slurp',
+                          f'repos/{owner}/{repo}/pulls/{number}/reviews'],
+                         capture_output=True, text=True)
+    if run.returncode != 0:
+        raise Failure(f'review_wait: gh could not read {pr}: {run.stderr.strip()}')
+    pages = json.loads(run.stdout)
+    if not isinstance(pages, list) or any(not isinstance(page, list) for page in pages):
+        raise Failure(f'review_wait: gh could not read the reviews of {pr}')
+    reviews = [review for page in pages for review in page]
+    return {'comments': view.get('comments') or [], 'reviews': reviews}
 
 
 def start_shepherd(checkout, parent, pr, brief):
@@ -133,8 +145,8 @@ def newest_review(data, since):
         found.append((comment.get('createdAt') or '', comment.get('body') or '',
                       comment.get('url') or ''))
     for review in data.get('reviews') or []:
-        found.append((review.get('submittedAt') or '', review.get('body') or '',
-                      review.get('url') or ''))
+        found.append((review.get('submitted_at') or '', review.get('body') or '',
+                      review.get('html_url') or ''))
     landed = [item for item in found if item[0] >= since and opens_review(item[1])]
     return max(landed)[2] or '-' if landed else None
 
@@ -146,7 +158,7 @@ def one_line(text, limit=300):
 
 def says_declined(data, since, line):
     """True when a comment or review dated `since` or later holds `line`."""
-    for kind, stamp in (('comments', 'createdAt'), ('reviews', 'submittedAt')):
+    for kind, stamp in (('comments', 'createdAt'), ('reviews', 'submitted_at')):
         for item in data.get(kind) or []:
             if (item.get(stamp) or '') >= since and line in (item.get('body') or ''):
                 return True
@@ -323,6 +335,11 @@ def selftest():
                  '--line']
     future = '2999-01-01T00:00:00Z'
     review_body = '# Plan review of nifeos/nife#9\n\nLooks right.'
+
+    def review_of(submitted, body, url):
+        return {'id': 1, 'html_url': url, 'body': body, 'state': 'COMMENTED',
+                'submitted_at': submitted}
+
     wake = ('/checkout', 'u')
     declined_56 = (f'pull-request-reviewer {session} failed {pr} exit=1 · declined by '
                    'claude-code/claude-opus-5.6; fallback claude-code/claude-opus-5.5\n')
@@ -351,18 +368,19 @@ def selftest():
     try:
         # Reviewer exit, then the shepherd start for that pull request, in that order, with no
         # sweep (no stale_lanes listing, no second read) between.
-        posted['data'] = {'reviews': [{'submittedAt': future, 'body': review_body,
-                                       'url': 'https://example/r/1'}], 'comments': []}
+        url = 'https://github.com/nifeos/nife/pull/9#pullrequestreview-6451490223'
+        posted['data'] = {'reviews': [review_of(future, review_body, url)], 'comments': []}
         ran.clear()
         code, line = review(pr, arguments, wake)
-        check('landed exit and line', (code, line), (0, f'event {pr} review-landed '
-                                                       'https://example/r/1'))
+        check('landed exit and line', (code, line),
+              (0, f'event {pr} review-landed {url}'))
+        check('landed URL is not a dash', line.endswith(' -'), False)
         check('order: launcher, read, shepherd', [step[0] for step in ran],
               ['launcher', 'read', 'shepherd'])
         start = ran[-1][1]
         check('shepherd start', (start[0], start[3:], ran[-1][2]),
               ('start', ['--agent', 'shepherd', '--parent', 'u', '--detach', '--pull-request', pr],
-               f'review-ended {pr} landed https://example/r/1\n'))
+               f'review-ended {pr} landed {url}\n'))
 
         # A review posted as a comment counts too.
         posted['data'] = {'comments': [{'createdAt': future, 'body': review_body,
@@ -380,14 +398,14 @@ def selftest():
         check('missing wakes shepherd', ran[-1][2], f'review-ended {pr} missing\n')
 
         # A review from an earlier round does not answer this one.
-        posted['data'] = {'reviews': [{'submittedAt': '2020-01-01T00:00:00Z',
-                                       'body': review_body, 'url': 'old'}], 'comments': []}
+        posted['data'] = {'reviews': [review_of('2020-01-01T00:00:00Z', review_body, 'old')],
+                          'comments': []}
         check('older review', review(pr, arguments)[0], 2)
 
         # A failed reviewer run that still posted a review has landed.
         reply['launcher'] = (1, f'pull-request-reviewer {session} failed {pr} exit=1 · error\n')
-        posted['data'] = {'reviews': [{'submittedAt': future, 'body': review_body,
-                                       'url': 'https://example/r/3'}], 'comments': []}
+        posted['data'] = {'reviews': [review_of(future, review_body, 'https://example/r/3')],
+                          'comments': []}
         check('failed run that posted', review(pr, arguments)[0], 0)
 
         # A refused start leaves the wait standing: no read of the pull request, no shepherd.
@@ -408,10 +426,10 @@ def selftest():
                     '--model', 'claude-code/claude-opus-5.6', '--line', '--timeout', '3000']
             landed = f'pull-request-reviewer {session} done {pr} exit=0 · reviewed\n'
             said_body = review_body + '\n\n' + declined_line
-            says_it = {'reviews': [{'submittedAt': future, 'body': said_body,
-                                    'url': 'https://example/r/9'}], 'comments': []}
-            lacks_it = {'reviews': [{'submittedAt': future, 'body': review_body,
-                                     'url': 'https://example/r/9'}], 'comments': []}
+            says_it = {'reviews': [review_of(future, said_body, 'https://example/r/9')],
+                       'comments': []}
+            lacks_it = {'reviews': [review_of(future, review_body, 'https://example/r/9')],
+                        'comments': []}
 
             (code, line), said = planned([(1, declined_56), (0, landed)], [{}, says_it], args)
             check('declined then landed: line',
@@ -434,8 +452,7 @@ def selftest():
             check('a review that lacks the line: does not say',
                   f'review_wait: the review does not say: {declined_line}' in said, True)
 
-            older = {'reviews': [{'submittedAt': future, 'body': review_body,
-                                  'url': 'https://example/r/10'}],
+            older = {'reviews': [review_of(future, review_body, 'https://example/r/10')],
                      'comments': [{'createdAt': '2020-01-01T00:00:00Z', 'body': said_body,
                                    'url': 'old'}]}
             (code, line), said = planned([(1, declined_56), (0, landed)], [{}, older], args)
@@ -507,6 +524,49 @@ def selftest():
             check('a queued second run', code, 3)
             check('a queued second run keeps the copy', os.path.exists(copy_path), True)
             os.unlink(copy_path)
+
+        # The saved real read: comments from `gh pr view`, reviews from the REST endpoint, whose
+        # pages are joined; a failed or odd REST answer is a Failure.
+        comment = {'createdAt': future, 'body': review_body, 'url': 'https://example/c/1'}
+        first = review_of(future, review_body, 'https://example/r/11')
+        second = review_of(future, review_body, 'https://example/r/12')
+        commands = []
+        real_run = subprocess.run
+
+        def completed(stdout, returncode=0, stderr=''):
+            return subprocess.CompletedProcess([], returncode, stdout, stderr)
+
+        def attempt(replies):
+            commands.clear()
+
+            def fake_run(cmd, **_kwargs):
+                commands.append(list(cmd))
+                return replies[len(commands) - 1]
+
+            subprocess.run = fake_run
+            try:
+                return real[1](pr), list(commands)
+            except Failure as e:
+                return e, list(commands)
+
+        try:
+            value, seen = attempt([completed(json.dumps({'comments': [comment]})),
+                                   completed(json.dumps([[first], [second]]))])
+            check('fetch_pull_request: commands', seen,
+                  [['gh', 'pr', 'view', '9', '-R', 'nifeos/nife', '--json', 'comments'],
+                   ['gh', 'api', '--paginate', '--slurp', 'repos/nifeos/nife/pulls/9/reviews']])
+            check('fetch_pull_request: value', value,
+                  {'comments': [comment], 'reviews': [first, second]})
+            failed, _seen = attempt([completed(json.dumps({'comments': [comment]})),
+                                     completed('', returncode=1, stderr='gh: no answer')])
+            check('fetch_pull_request: a failed REST read is a Failure',
+                  isinstance(failed, Failure), True)
+            odd, _seen = attempt([completed(json.dumps({'comments': [comment]})),
+                                  completed(json.dumps({'message': 'x'}))])
+            check('fetch_pull_request: a REST read that is not pages is a Failure',
+                  isinstance(odd, Failure), True)
+        finally:
+            subprocess.run = real_run
 
         # The wrapper starts only a reviewer.
         for odd in (['start', '/w', '/b', '--agent', 'shepherd'], ['wait', session]):
