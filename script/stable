@@ -33,9 +33,9 @@ commit: at least one run of it by GitHub Actions, each of them completed with su
 
 # ROLLBACK AND SHOW
 
-`rollback` goes to the last commit of the stack below the current one that is on `main`'s line, and
-holds automatic promotion until a commit is promoted by name. It reads no check, since the target
-was promoted once. `--reason` is 1 to 300 printable characters.
+`rollback` goes to the last commit of the stack below the current one that is on `main`'s line and
+is not the current commit, and holds automatic promotion until a commit is promoted by name. It
+reads no check, since the target was promoted once. `--reason` is 1 to 300 printable characters.
 
 Recording creates a deployment and then gives it the status `success`; nothing has changed until
 the second call succeeds. `show` prints `stable <sha>` (or `stable none`), the hold when there is
@@ -310,7 +310,8 @@ def promote(repo, env, root, name, automatic):
 def rollback(repo, env, root, reason):
     line = main_line(root)
     stack, _ = replay(read_record(repo))
-    target = next((commit for commit in reversed(stack[:-1]) if commit in line), None)
+    target = next((commit for commit in reversed(stack[:-1])
+                   if commit in line and commit != stack[-1]), None)
     if target is None:
         raise Refused("no earlier promoted commit on main's line to roll back to")
     record(repo, env, target, "rollback", reason=reason)
@@ -704,6 +705,16 @@ def case_current_off_the_line(world):
     world.promote("D")
     world.rollback()
     world.is_current("C")
+    del world.fake.deployments[:]
+    for letter in "BCSC":
+        world.fake.add(commits[letter])
+    world.rollback()
+    world.is_current("B")
+    del world.fake.deployments[:]
+    for letter in "CSC":
+        world.fake.add(commits[letter])
+    world.rollback(want=3)
+    expect("records", world.count(), 3)
     del world.fake.deployments[:]
     world.fake.add(commits["S"])
     world.promote("D")
