@@ -234,7 +234,8 @@ The `github-reads` row belongs to a program, not to an agent, and holds `read` a
 `script/session_path/gh` is a `gh` that sends the reads named by `script/gh_reads.py` with that
 row's token, so that they spend the `agents` App's hourly allowance, and everything else with the
 login. A read that fails with the token is run again with the login. `script/gh_reads allowances`
-prints what each has used. No session uses the program yet.
+prints what each has used. The launcher puts that program first on the `PATH` of each session it
+starts; the orchestrator's own session, which a person starts, is not covered.
 
 `script/permission_probe` measures each row on `calef/agent-workflow-permission-canary` with
 Actions tokens narrowed by each job's `permissions:` block. `script/permission_probe workflow`
