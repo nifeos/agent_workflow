@@ -7,8 +7,7 @@ calls no model and waits for no run. It starts, in this order, the plan and fina
 wait, the junior hand-offs that wait (oldest first), the starts that the launcher queued, and then
 a repository owner in each repository that passes the seating tests of `skills/queue/SKILL.md`
 ("Seating owners"), within the limits below. It adds no timer: a person runs
-`script/orchestrator pass`, and nothing here starts, enables or installs anything. A pass does not
-move its checkout yet (nifeos/agent_workflow#462).
+`script/orchestrator pass`, and nothing here starts, enables or installs anything.
 
 THE FILES, in the folder of the orchestrator's state file, created 0600. `pass.lock` is held by
 the one pass that runs. `pass.json` holds `hand_offs`, per session `at`, the time of its last
@@ -28,11 +27,17 @@ and leaves it otherwise.
 THE STEPS, in order. A step that ends the pass writes its line and exits 0. Take the lock, or
 print that a pass is running. End when the fleet is paused (`paused`). End when the checkout that
 holds the launcher is on a branch (`on-branch`) or cannot be read (`checkout-unread`), since a run
-would start with that branch's launcher, roles and hook; a dry run reports either and goes on. End
-when no slot is free (`slots-full`). When no review, hand-off or queued start waits and the free
-slots less those spoken for are under `SEAT_SLOTS`, end without a read of GitHub (`seat-slots`).
-End on the daily limit (`daily-limit`, `[pass] starts_per_day`). End on `credit-<word>` when the
-word allows nothing and no review waits: reviews run on the Claude subscription, so the word of the
+would start with that branch's launcher, roles and hook; a dry run reports either and goes on.
+Run `script/stable_worktree move`. End when it moved the checkout (`checkout-moved`, since this
+process has the old code), did not end in time (`move-timeout`), found changes (`checkout-changed`)
+or a branch (`on-branch`), or failed (`move-failed`); `already at` and any other `not moved` go on.
+When a session runs in the checkout and `status` says `from=checkout` and behind, no new seat starts
+and the pass ends with `checkout-behind`. After a move that goes on, the state is read again, and a
+fleet paused meanwhile ends the pass (`paused`).
+End when no slot is free (`slots-full`). When no review, hand-off or queued start waits and the free
+slots less those spoken for are under `SEAT_SLOTS`, end without a read of GitHub (`seat-slots`). End
+on the daily limit (`daily-limit`, `[pass] starts_per_day`). End on `credit-<word>` when the word
+allows nothing and no review waits: reviews run on the Claude subscription, so the word of the
 fleet's provider does not stop them. End when GitHub's hourly GraphQL or REST allowance is under
 `GITHUB_FLOOR` (`github-low`) or cannot be read (`github-failed`).
 
@@ -83,8 +88,9 @@ THE CREDIT. No command reads the allowance of the provider the fleet runs on
 session states on this host; `credit_word` gives the rule. A timeout counts as a refusal because
 opencode waits without an error at the provider's five-hour limit.
 
-A DRY RUN takes no lock, runs no `review_wait`, `junior-start`, `drain` or `start`, assumes that
-each start succeeds and writes no file of the pass; reading the state may create the launcher's own
+A DRY RUN does not fetch or move its checkout, so it can name a seat that a real pass would hold
+back. It takes no lock, runs no `review_wait`, `junior-start`, `drain` or `start`, assumes that each
+start succeeds and writes no file of the pass; reading the state may create the launcher's own
 `orchestrator.json.lock`. It prints `would start review <pull request>`, `would start junior
 <session> <pull request>`, `would start queued <owner> <lane>`, `would seat <repository>
 (<reference>)` and, for each repository it drops, `skip <repository> <reason>`.
@@ -99,7 +105,11 @@ pass. A repository whose reads keep failing ends one pass in each `REST_MINUTES`
 `github_clear` does not read `Part of` lanes until nifeos/agent_workflow#414 lands, so a repository
 whose ready issues are all held that way gets a seat that starts nothing, and then rests
 `IDLE_REST_MINUTES`. A dry run names each waiting review that fits the slots, and does not apply
-`per_owner` to them, so a pass can start fewer.
+`per_owner` to them, so a pass can start fewer. While following `stable` is off, a sweep, a watch
+run or a queued seat that always overlaps the next holds back every new seat, and each pass says
+`checkout-behind`. A `move` that is stopped or fails during its checkout can leave changed files
+and `.git/index.lock`; each later pass ends with `checkout-changed` or `move-failed` until a person
+puts the checkout right.
 
 Name: provisional, `orchestrator_pass`, its constants and `pass.lock`, `pass.json` and `pass.log`,
 minted 2026-12-22 (UTC) by lane/388-orchestrator-pass; `SEAT_SLOTS`, `REST_MINUTES`,
@@ -107,7 +117,9 @@ minted 2026-12-22 (UTC) by lane/388-orchestrator-pass; `SEAT_SLOTS`, `REST_MINUT
 `READ_SECONDS`, `PROBE_SIZE`, `SEAT_BRIEF`, `pass-briefs/` and the keys `repositories`, `seats`
 and `checked` of `pass.json`, minted 2026-12-22 (UTC) by lane/458-orchestrator-seats;
 `spawn_command`, `drain-<pid>-<n>.log`, `REVIEW_STARTED_LINE` and `REVIEW_DROPPED_LINE`, minted
-2026-12-22 (UTC) by lane/451-pass-order.
+2026-12-22 (UTC) by lane/451-pass-order; `Round.move`, `Round.held_back` and the words
+`checkout-moved`, `checkout-behind`, `checkout-changed`, `move-timeout`, `move-warned`,
+`move-failed` and `not-moved`, minted 2026-12-22 (UTC) by lane/462-pass-moves.
 """
 
 import contextlib
@@ -134,10 +146,11 @@ REFUSAL_MINUTES = 30
 # points or requests that must be left in each of GitHub's hourly GraphQL and REST allowances, which
 # the whole fleet shares
 GITHUB_FLOOR = 1000
-# how long one `junior-start` may take: it reads one pull request and detaches. `review_wait next`
-# and the `drain` of a detached start get as long
+# how long one `junior-start` may take: it reads one pull request and detaches. `review_wait next`,
+# the `drain` of a detached start and each command of `stable_worktree` get as long
 START_SECONDS = 300
-# how long it may take to end after SIGINT: it puts its record back on the way out
+# how long it may take to end after SIGINT: it puts its record back on the way out.
+# `stable_worktree` gets as long
 STOP_SECONDS = 30
 # slots a seat needs: its own and one for a lane, or seats would fill every slot and their lanes
 # would have none; `Round.held` keeps the second one while a running seat has no lane
@@ -498,6 +511,8 @@ class Round:
         self.notes = []
         self.tally = {}
         self.interruptible = False
+        # whether a session keeps the checkout behind, so that no new seat starts
+        self.held_back = False
 
     # -- pass.json and pass.log --
 
@@ -596,6 +611,14 @@ class Round:
             if not self.dry:
                 return self.finish(word)
             self.notes.append(word)
+        if not self.dry:
+            word = self.move()
+            if word is not None:
+                return self.finish(word)
+            # a move can take minutes, in which runs end and a person can pause the fleet
+            state = self.module.snapshot()
+            if self.module.gate(state)[0] == self.module.PAUSED:
+                return self.finish('paused')
         records = self.junior.hand_offs()
         left = {record.get('session') for record in
                 records + self.junior.hand_offs(self.junior.HAND_OFF_STARTING)
@@ -607,8 +630,8 @@ class Round:
         if free <= 0:
             return self.end(records, 'slots-full')
         if (not reviews and not records and not state['queue']
-                and free - self.held(state) < SEAT_SLOTS):
-            return self.end(records, 'seat-slots')
+                and (self.held_back or free - self.held(state) < SEAT_SLOTS)):
+            return self.end(records, 'checkout-behind' if self.held_back else 'seat-slots')
         limit = policy['starts_per_day']
         if len(self.memory['starts']) >= limit:
             return self.end(records, 'daily-limit')
@@ -636,9 +659,53 @@ class Round:
             stop = queue_stop or stop
         if stop is not None and stop[0] in STOPS:
             return self.finish()
+        if self.held_back:
+            return self.finish('checkout-behind')
         # a dry run leaves in the state what it said it would start, which is off `free` already
         held = self.held(self.module.snapshot()) - self.foretold
         return self.finish(self.seats(free - held, limit, allowed))
+
+    def move(self):
+        """Move the checkout with `script/stable_worktree move`: the word that ends the pass, or
+        None. It sets `held_back` when a session keeps the checkout behind."""
+        script = os.path.join(self.checkout, 'script', 'stable_worktree')
+
+        def ask(command):
+            return self.command([sys.executable, script, command], START_SECONDS, STOP_SECONDS)
+
+        self.allow_interrupt()
+        code, out, err, timed_out = ask('move')
+        if timed_out:
+            return 'move-timeout'
+        first = out.split('\n', 1)[0]
+        prefix = 'stable_worktree: '
+        session = None
+        moved = re.fullmatch(r'moved ([0-9a-f]{40}) to ([0-9a-f]{40})', first)
+        if code == 0 and moved:
+            return f'checkout-moved {moved[1][:12]} {moved[2][:12]}'
+        if code == 1 and first.startswith('not moved: '):
+            why = first.removeprefix('not moved: ')
+            if why.startswith('it is on branch '):
+                return 'on-branch'
+            if why == 'it has changes':
+                return 'checkout-changed'
+            session = re.fullmatch(r'.+ runs in it', why)
+            self.notes.append(f'not-moved ({why[:LINE_LIMIT]})')
+        elif not (code == 0 and re.fullmatch(r'already at [0-9a-f]{40}', first)):
+            lines = err.strip().splitlines()
+            said = lines[-1].removeprefix(prefix) if lines else f'exit {code}'
+            return f'move-failed ({said[:LINE_LIMIT]})'
+        warned = [line for line in err.split('\n') if line.startswith(prefix)]
+        if warned:
+            self.notes.append(f'move-warned ({warned[-1].removeprefix(prefix)[:LINE_LIMIT]})')
+        if session:
+            # `status` reads nothing from the network; an answer that is not this holds nothing
+            code, out, _err, timed_out = ask('status')
+            found = re.match(
+                r'commit [0-9a-f]{40} from=(checkout|stable) behind=([0-9]+|unknown)\b', out)
+            self.held_back = (not timed_out and code == 0 and found is not None
+                              and found[1] == 'checkout' and found[2] != '0')
+        return None
 
     def live(self, state):
         return sum(1 for row in state['rows'] if self.module.is_alive(row.get('pid')))
@@ -1242,6 +1309,8 @@ def selftest(junior, module):
     and for the commands that run `review_wait next`, `junior-start`, `withdraw`, `drain` and
     `start`, and a fixed clock; no network and no opencode. The stand-ins for `next` and `drain`
     change the scratch state as those commands do. Returns `(cases, failures)`."""
+    import importlib.machinery
+    import importlib.util
     import itertools
     import shutil
     import time
@@ -1387,8 +1456,15 @@ def selftest(junior, module):
             self.answers = answers or {}
             self.calls = []
             self.spawned = []
+            # the calls of `stable_worktree`, apart, so that `calls` holds those of the launcher
+            self.moves = []
 
         def __call__(self, argv, seconds, stop_seconds):
+            if os.path.basename(argv[1]) == 'stable_worktree':
+                self.moves.append(argv)
+                said = {'move': f'already at {"0" * 40}\n',
+                        'status': f'commit {"0" * 40} from=checkout behind=0\n'}[argv[2]]
+                return self.answers.get((argv[2],), lambda _a: (0, said, '', False))(argv)
             self.calls.append(argv)
             default = {'junior-start': started, 'start': seat_started, 'next': next_review}.get(
                 argv[2], lambda _a: (0, '', '', False))
@@ -1539,7 +1615,8 @@ def selftest(junior, module):
     with tempfile.TemporaryDirectory() as checkouts:
         def git(*words):
             env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
-            subprocess.run(['git', *words], env=env, check=True, capture_output=True)
+            return subprocess.run(['git', *words], env=env, check=True, capture_output=True,
+                                  text=True).stdout.strip()
 
         detached = os.path.join(checkouts, 'detached')
         branch = os.path.join(checkouts, 'branch')
@@ -2875,6 +2952,188 @@ def selftest(junior, module):
                        [limit_of(f'[pass]\nstarts_per_day = {value}\n')
                         for value in ('-1', 'true', '"5"')],
                        ['starts_per_day must be an integer at least 0'] * 3)
+
+            stable_script = os.path.join(detached, 'script', 'stable_worktree')
+
+            def answer(out='', err='', code=0, timed_out=False):
+                return lambda _argv: (code, out, err, timed_out)
+
+            runs_in_it = answer('not moved: ses_x runs in it\n', code=1)
+
+            def status_says(rest):
+                return answer(f'commit {"0" * 40} {rest}\n')
+
+            def moving(moved, status=None, queue=(), waits=True):
+                """A pass in a world with one repository that qualifies."""
+                with scratch():
+                    state_with(queue=list(queue))
+                    if waits:
+                        hand_off(a)
+                    answers = {('move',): moved}
+                    if status is not None:
+                        answers[('status',)] = status
+                    return once(Commands(answers), Allowance(world=World(*one)))
+
+            def warned(result):
+                return [part for part in result.parts if part.startswith(('move-', 'not-moved'))]
+
+            r = moving(answer(f'already at {"0" * 40}\n'))
+            expect('pass move already at',
+                   (r.commands.made()[:1], r.commands.moves, warned(r), seats_of(r)),
+                   ([('junior-start', a)], [[sys.executable, stable_script, 'move']], [], one))
+
+            r = moving(answer(f'moved {"1" * 40} to {"2" * 40}\n'))
+            expect('pass move ends it when the checkout moved',
+                   (r.code, r.commands.calls, r.gh.calls, r.parts[-1]),
+                   (0, [], [], f'checkout-moved {"1" * 12} {"2" * 12}'))
+
+            r = moving(answer('not moved: it is on branch x\n', code=1))
+            expect('pass move on a branch', (r.commands.calls, r.parts[-1]), ([], 'on-branch'))
+
+            behind = status_says('from=checkout behind=3')
+            r = moving(runs_in_it, behind, queue=[queued_entry('p')])
+            expect('pass move holds the seats',
+                   (r.commands.made(), seats_of(r), r.parts[-1],
+                    'not-moved (ses_x runs in it)' in r.parts, len(r.commands.moves)),
+                   ([('junior-start', a), ('drain',)], [], 'checkout-behind', True, 2))
+
+            r = moving(runs_in_it, behind, waits=False)
+            expect('pass move holds the seats with nothing waiting',
+                   (r.commands.calls, r.gh.calls, r.parts[-1]), ([], [], 'checkout-behind'))
+
+            got = []
+            for status in (status_says('from=checkout behind=0'),
+                           status_says('from=stable behind=3 read=2026-12-01T00:00:00Z '
+                                       'problem=none'),
+                           answer(err='stable_worktree: x\n', code=1),
+                           answer(f'commit {"0" * 40} from=checkout behind=3\n', timed_out=True),
+                           status_says('from=checkout behind=unknown')):
+                r = moving(runs_in_it, status)
+                got.append((seats_of(r), 'checkout-behind' in r.parts))
+            expect('pass move holds only a checkout that is behind', got,
+                   [(one, False)] * 4 + [([], True)])
+
+            got = []
+            for moved in (answer('not moved: it has changes\n', code=1),
+                          answer(err='x\nstable_worktree: boom\n', code=1),
+                          answer(code=2)):
+                r = moving(moved)
+                got.append((r.commands.calls, r.gh.calls, r.parts[-1]))
+            expect('pass move ends it on changes and failures', got,
+                   [([], [], 'checkout-changed'), ([], [], 'move-failed (boom)'),
+                    ([], [], 'move-failed (exit 2)')])
+
+            r = moving(answer('not moved: it is one of the worktrees\n', code=1))
+            expect('pass move goes on when not moved for another reason',
+                   (r.commands.made()[:1], warned(r)),
+                   ([('junior-start', a)], ['not-moved (it is one of the worktrees)']))
+
+            failed_fetch = 'stable_worktree: git fetch: boom\n'
+            got = []
+            for out, code in ((f'already at {"0" * 40}\n', 0),
+                              ('not moved: ses_x runs in it\n', 1)):
+                r = moving(answer(out, failed_fetch, code))
+                got.append((r.commands.made()[:1], warned(r)))
+            expect('pass move warns', got,
+                   [([('junior-start', a)], ['move-warned (git fetch: boom)']),
+                    ([('junior-start', a)], ['not-moved (ses_x runs in it)',
+                                           'move-warned (git fetch: boom)'])])
+
+            r = moving(answer(code=-2, timed_out=True))
+            expect('pass move time limit', (r.commands.calls, r.gh.calls, r.parts[-1]),
+                   ([], [], 'move-timeout'))
+
+            got = []
+            for options in ({'paused': True}, {'checkout': branch}, {'dry': True}):
+                with scratch():
+                    if options.pop('paused', False):
+                        state_with(gate={'state': 'paused', 'since': ago(hours=1)})
+                    hand_off(a)
+                    got.append(once(**options).commands.moves)
+            expect('pass move not run when paused, on a branch or dry', got, [[], [], []])
+
+            got = []
+            for before, meanwhile in (
+                    ({'rows': 4}, {}),
+                    ({}, {'gate': {'state': 'paused', 'since': ago(minutes=1)}})):
+                with scratch():
+                    state_with(**before)
+                    hand_off(a)
+
+                    def slow_move(argv, meanwhile=meanwhile):
+                        state_with(**meanwhile)
+                        return answer(f'already at {"0" * 40}\n')(argv)
+
+                    r = once(Commands({('move',): slow_move}))
+                    got.append((r.commands.made()[:1], r.parts[-1] == 'paused'))
+            expect('pass move reads the state again', got,
+                   [([('junior-start', a)], False), ([], True)])
+
+            def real_worktree():
+                """This checkout's `script/stable_worktree`, with no `__pycache__` left."""
+                path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'stable_worktree')
+                saved_bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+                try:
+                    loader = importlib.machinery.SourceFileLoader('pass_stable_worktree', path)
+                    loaded = importlib.util.module_from_spec(
+                        importlib.util.spec_from_loader(loader.name, loader))
+                    loader.exec_module(loaded)
+                finally:
+                    sys.dont_write_bytecode = saved_bytecode
+                return loaded
+
+            with scratch() as home:
+                origin = os.path.join(home, 'origin.git')
+                work = os.path.join(home, 'work')
+                clone = os.path.join(home, 'clone')
+
+                def commit():
+                    git('-C', work, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c',
+                        'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'x')
+                    git('-C', work, 'push', '-q', 'origin', 'main')
+                    return git('-C', work, 'rev-parse', 'HEAD')
+
+                git('init', '-q', '--bare', '-b', 'main', origin)
+                git('init', '-q', '-b', 'main', work)
+                git('-C', work, 'remote', 'add', 'origin', origin)
+                commit()
+                git('clone', '-q', origin, clone)
+                git('-C', clone, 'checkout', '-q', '--detach')
+                worktree = real_worktree()
+                worktree.ROOT = clone
+
+                def real_command(given):
+                    out, err = io.StringIO(), io.StringIO()
+                    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                        code = worktree.run(
+                            given[2], env={'XDG_STATE_HOME': os.environ['XDG_STATE_HOME']},
+                            table=worktree.ALONE, pid=50)
+                    return code, out.getvalue(), err.getvalue(), False
+
+                def real_pass():
+                    hand_off(a)
+                    return once(Commands({('move',): real_command, ('status',): real_command}),
+                                Allowance(world=World(*one)), checkout=clone)
+
+                r = real_pass()
+                expect('pass real move goes on', (r.commands.made()[:1], warned(r)),
+                       ([('junior-start', a)], []))
+                head = commit()
+                before = git('-C', clone, 'rev-parse', 'HEAD')
+                r = real_pass()
+                expect('pass real move moves',
+                       (r.parts[-1], git('-C', clone, 'rev-parse', 'HEAD')),
+                       (f'checkout-moved {before[:12]} {head[:12]}', head))
+                commit()
+                state_with()
+                state = module.snapshot()
+                state['rows'].append({'session': 'ses_live', 'owner': 'o', 'lane': 'l',
+                                      'pid': os.getpid(), 'dir': clone})
+                module.save_state(module.default_state_path(), state)
+                r = real_pass()
+                expect('pass real move held by a session',
+                       (warned(r), r.parts[-1], seats_of(r)),
+                       (['not-moved (ses_live runs in it)'], 'checkout-behind', []))
         finally:
             signal.signal(signal.SIGINT, interrupt)
             for name, value in saved.items():
