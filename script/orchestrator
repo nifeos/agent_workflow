@@ -39,15 +39,15 @@ request>` and a last line that begins `dry-run`; it starts nothing and writes no
 The policy's `[pass]` `starts_per_day` (200 when absent) limits the starts that passes make.
 
 Only a person changes the fleet's state. `pause`, `start` and `pass` are refused inside a session
-the launcher started, before anything is read or written, with `orchestrator: only a person changes the
-fleet's state; this is a session the launcher started` on stderr and exit 2. The test is the
-launcher's `inside_lane_session`, run with `OPENCODE_BIN` left out of the environment, because
-there the self-test's stand-in would open the gate; no option and no variable selects the process
-table. `status` and `pass --dry-run` are allowed there, since they change nothing. Any other argument list prints the
-usage on stderr and exits 2, and an `Error` or a `Failure` prints `orchestrator: <message>` on
-stderr and exits 1. `--selftest` runs the command in process over a scratch `XDG_STATE_HOME`,
-`XDG_CACHE_HOME` and `AGENT_WORKFLOW_ORCHESTRATOR`, with no network, and prints `orchestrator
-selftest: <n> cases pass`, the cases of `script/orchestrator_pass.py` among them.
+the launcher started, before anything is read or written, with `orchestrator: only a person changes
+the fleet's state; this is a session the launcher started` on stderr and exit 2. The test is the
+launcher's `inside_lane_session`, run with `OPENCODE_BIN` left out of the environment, because there
+the self-test's stand-in would open the gate; no option and no variable selects the process table.
+`status` and `pass --dry-run` are allowed there, since they change nothing. Any other argument list
+prints the usage on stderr and exits 2, and an `Error` or a `Failure` prints `orchestrator:
+<message>` on stderr and exits 1. `--selftest` runs the command in process over a scratch
+`XDG_STATE_HOME`, `XDG_CACHE_HOME` and `AGENT_WORKFLOW_ORCHESTRATOR`, with no network, and prints
+`orchestrator selftest: <n> cases pass`, the cases of `script/orchestrator_pass.py` among them.
 
 BUGS. A launcher from a checkout older than this change does not read the gate, so it starts while
 the fleet is paused. A person who works inside a launched session is refused too, since the launcher
