@@ -262,8 +262,8 @@ def ensure_worktree(root, folder, commit):
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     patch = os.path.join(folder, f'{commit}.{stamp}.patch')
     # Whatever git is configured to do, the patch must be one that `git apply` takes.
-    git(path, path, 'diff', '--binary', '--no-ext-diff', '--no-textconv', '--src-prefix=a/',
-        '--dst-prefix=b/', f'--output={patch}', commit)
+    git(path, path, 'diff', '--binary', '--no-color', '--no-ext-diff', '--no-textconv',
+        '--src-prefix=a/', '--dst-prefix=b/', f'--output={patch}', commit)
     git(path, path, 'checkout', '--quiet', '--force', '--detach', commit)
     print(f'stable_worktree: {path} was changed and is put back; the change is in {patch}',
           file=sys.stderr)
@@ -852,6 +852,7 @@ def case_put_back(w):
     os.chmod(external, 0o755)
     w.git(w.clone, 'config', 'diff.noprefix', 'true')
     w.git(w.clone, 'config', 'diff.external', external)
+    w.git(w.clone, 'config', 'color.diff', 'always')
     changed = b'one\r\ntwo \xff\r\n'
     put(notes, changed)
     err = w.enters('a changed file', 'B')
