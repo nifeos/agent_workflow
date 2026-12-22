@@ -691,14 +691,14 @@ gh search issues --owner nifeos --owner partsfoundry --label repo-ledger --state
 It seats an owner for a repository when all four tests hold, from a checkout of
 nifeos/agent_workflow. Step 0 comes first, once for each check and before that check starts a sweep:
 
-0. Move the checkout to current main, so that every run started from it follows the rules that have
-   merged. Run `git fetch -q origin`. Then, unless `script/opencode_junior status` prints a `row`
-   line with `alive=yes` whose `dir=` is the checkout, run `git checkout -q --detach origin/main`;
-   a move would change the files under such a run. A run whose `dir=` is another worktree does not
-   stop the move, although its launcher, configuration and rule hook are read from the checkout.
-   When the checkout is skipped or fails, the report says so and gives the commits it is behind
-   (`git rev-list --count HEAD..origin/main`). When the fetch fails, the report says that instead
-   of a count.
+0. Move the checkout to the commit the fleet runs, so that every run started from it follows the
+   rules that have merged and passed the rehearsal. Run `script/stable_worktree move` and put what
+   it prints in the report. It fetches, then checks the checkout out at the promoted commit, or at
+   current main on a host where following `stable` is off. When it prints `not moved: <why>`, the
+   checkout stays where it is, and the report gives that line and the `commit` line of
+   `script/opencode_junior status`, which says how far behind main the runs are. When it exits 1
+   with only a line that begins `stable_worktree:`, the report gives that line for the maintainer.
+   The pass goes on, and a start that is refused for the same reason ends it.
 1. `agents/repo-owner/scripts/lease.py status <owner>/<repo>` prints `<owner>/<repo>: free`, or a
    line that ends `, stale`.
 2. `script/opencode_junior status` prints no `row` or `queued` line with

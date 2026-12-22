@@ -14,7 +14,7 @@ and a refused GitHub read), and the skill holds them in full; where the two diff
 wins.
 
 - A cycle is one check for a due sweep together with the seating pass it may start. Each check
-  begins with step 0 of "Seating owners", which puts your checkout on current main. After that
+  begins with step 0 of "Seating owners", which puts your checkout on the commit the fleet runs. After that
   step, before you seat or sweep and before any `start` or `wait` call, run
   `script/opencode_junior status --line` and write its output as assistant text to the maintainer,
   not only in command output. Before any command you block on for longer than one minute (a
