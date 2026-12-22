@@ -260,13 +260,12 @@ queue, then `reviews waiting <n>` (always, 0 included), the number of reviews th
 host's review list (`script/review_wait`), and one line for each entry of it, the waiting ones
 first, `review <owner>/<repo>#<N> state=<waiting|running> owner=<owner> requested=<time>
 failures=<n>`, without the brief; then the hand-offs, the policy source, the unfinished count and
-the budget, reading
-the state under the lock without reclaiming or writing it. An admitted row records that directory
-in `dir`; a row without one reads its session's state file, else opencode's export, else
-`unknown`. `continue` takes no slot. The disk floor runs the policy's `prune_command` once before
-refusing and prints the dry run's held list (every whitespace-bounded `--remove` deleted, never an
-added `--force`) when that does not free enough; the credit fallback sums the launcher's own
-session state `cost` lines. The example policy is `orchestrator.example.toml`.
+the budget, reading the state under the lock without reclaiming or writing it. An admitted row
+records that directory in `dir`; a row without one reads its session's state file, else opencode's
+export, else `unknown`. `continue` takes no slot. The disk floor runs the policy's `prune_command`
+once before refusing and prints the dry run's held list (every whitespace-bounded `--remove`
+deleted, never an added `--force`) when that does not free enough; the credit fallback sums the
+launcher's own session state `cost` lines. The example policy is `orchestrator.example.toml`.
 
 `start` refuses a new lane while the unfinished pull requests are at the policy's `unfinished_limit`
 (default 24). A new lane is a start whose role is `senior-engineer` or `lane` and that names no

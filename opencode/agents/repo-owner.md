@@ -575,12 +575,12 @@ launch nothing that outlives you (#166).
   (`lane <session> running <owner>/<repo>#<N>`), until it prints `lane <session> succeeded` or
   `failed`. The launcher stops a seat lane still running when your run ends, so end the run only
   after every lane's wait has printed that line.
-- An owner session whose harness runs background commands launches a standard lane with `script/opencode_junior start
-  <worktree> <brief> --agent senior-engineer --parent <uuid> --issue <owner>/<repo>#<N>`,
-  without `--detach`, as a background command it waits on, so the lane runs on the model
-  `script/senior_model` gives it and takes its trailer from the launcher. It launches no security lane (test 6). It reads
-  `script/opencode_junior status` again before each start and runs `start` only while it prints
-  `slots <used>/<total>` with `<used>` below `<total>`.
+- An owner session whose harness runs background commands launches a standard lane with
+  `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent <uuid> --issue
+  <owner>/<repo>#<N>`, without `--detach`, as a background command it waits on, so the lane runs on
+  the model `script/senior_model` gives it and takes its trailer from the launcher. It launches no
+  security lane (test 6). It reads `script/opencode_junior status` again before each start and runs
+  `start` only while it prints `slots <used>/<total>` with `<used>` below `<total>`.
   When `start` prints `orchestrator: queued <position> (<reason>)` instead, no lane has run: do
   not hold the issue, launch nothing more, and name the issue with the queued line in the ledger's
   Not doing and in the report.
