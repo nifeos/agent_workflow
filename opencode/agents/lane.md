@@ -122,11 +122,11 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    limit is reached, the wait stands (`skills/queue/SKILL.md`, "Routing"). A plan review whose verdict is `hand off after the
    blocking items` is a send-back; `needs the architect` is not one. The senior answering a
    send-back posts `Plan send-back <n>: <review URL>` on the pull request, where `n` is the
-   lane's count of send-backs across its whole life, starting at 1; on `n = 2` it also posts
-   `STOP sonnet-fallback`, releases the owner line (`none`, with the time) and stops. A Sonnet
-   senior that took over posts the lane's next number on its own send-backs. On `n = 3` or
-   more the senior posts no `STOP sonnet-fallback`. It hands off to a junior as step 6 says when
-   all of these hold:
+   lane's count of send-backs across its whole life, starting at 1; on `n = 2` a Flash senior also
+   posts `STOP sonnet-fallback`, releases the owner line (`none`, with the time) and stops; any
+   other senior goes on as after `n = 1`. A Sonnet senior that took over posts the lane's next
+   number on its own send-backs. On `n = 3` or more the senior posts no `STOP sonnet-fallback`.
+   It hands off to a junior as step 6 says when all of these hold:
    - every Blocking finding of that review carries suggested specification text, and the review
      says it tested that text, naming what it ran (a scratch clone, a gate, or a proof's output);
    - the senior applies that text verbatim and answers every other finding in the specification;
@@ -301,12 +301,12 @@ take the lane, as `skills/queue/SKILL.md` says, before any edit.
 - **`plan-review <review URL> <owner>/<repo>#<N>`.** Read the specification in the pull request
   body and the review at the URL, and answer every finding by editing the specification in place.
   A verdict of `hand off after the blocking items` is a send-back: do as step 5 says (post
-  `Plan send-back <n>: <review URL>` on the pull request); on `n = 2`, also post
-  `STOP sonnet-fallback`, release the owner line (`none`, with the time) and stop; on `n = 3` or
+  `Plan send-back <n>: <review URL>` on the pull request); on `n = 2`, a Flash senior also posts
+  `STOP sonnet-fallback`, releases the owner line (`none`, with the time) and stops; on `n = 3` or
   more, hand off to a junior as step 6 says when the conditions of step 5 hold, and otherwise put
-  the plan on the pull request as an ask, as step 5 says, and end. After `n = 1`, post
-  `WAITING plan-review on <owner>/<repo>#<N>` as the last line of a comment, release the owner
-  line (`none`, with the time) and end your turn. On `hand off as is`, hand off to a junior as
+  the plan on the pull request as an ask, as step 5 says, and end. After `n = 1`, or `n = 2` for
+  any other senior, post `WAITING plan-review on <owner>/<repo>#<N>` as the last line of a
+  comment, release the owner line (`none`, with the time) and end your turn. On `hand off as is`, hand off to a junior as
   step 6 says. On `needs the architect`, put the review's question on the pull request as an
   ask (`skills/writing/SKILL.md`, "Asking for a ruling"), release the owner line (`none`, with the
   time) and end reporting the wait: the review came before the ask, so it is not a review of it.
