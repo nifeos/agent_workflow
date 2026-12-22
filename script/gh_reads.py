@@ -18,10 +18,12 @@ False. A call that stays runs exactly as it does today, so the safe answer is al
    blockers (one in a repository the App cannot see may be left out, and a blocked issue would look
    ready) and closing references. `env` is there because a `--jq` filter can read the environment,
    and so could print the token.
-2. `gh <noun> <verb>`: the pair and each flag are in `COMMANDS`. A `-R` or `--repo` value is
-   `<owner>/<name>` with no host, so the token goes to no other host. A JSON list that carries the
-   association needs a `--jq` filter. `--comments`, `--search`, a label, a milestone and a pull
-   request's author or assignee stay, because `gh` prints the association or answers with a search.
+2. `gh <noun> <verb>`: the pair and each flag are in `COMMANDS`. The one other argument a view,
+   check or diff may take is a number in ASCII digits: a URL could name another host, and a branch
+   name is rare. A `-R` or `--repo` value is `<owner>/<name>` with no host, so the token goes to no
+   other host. A JSON list that carries the association needs a `--jq` filter. `--comments`,
+   `--search`, a label, a milestone and a pull request's author or assignee stay, because `gh`
+   prints the association or answers with a search.
 3. `gh api`: one endpoint and known flags only. REST is a `GET` with a `--jq` filter under a
    repository's data; a raw answer, `{owner}` placeholders and `..` stay. GraphQL is one `query`
    with no `mutation` or `subscription`. No field's value is read from a file.
@@ -68,7 +70,7 @@ WHO_ASKS = re.compile(
     r"|\bsearch\s*\(|repositoryOwner|collaborator|releases|rateLimit|blocked_?by|blocking"
     r"|closingIssuesReferences|\benv\b", re.IGNORECASE)
 
-# Test 2: (noun, verb) to (flags that take a value, flags that do not, other arguments allowed).
+# Test 2: (noun, verb) to (flags that take a value, flags that do not, numbers allowed).
 REPOSITORY_FLAGS = frozenset({"-R", "--repo"})
 FILTER_FLAGS = frozenset({"-q", "--jq"})
 COMMON = REPOSITORY_FLAGS | FILTER_FLAGS | {"--json", "-t", "--template"}
@@ -93,6 +95,8 @@ COMMANDS = {
 }
 # `<owner>/<name>` and nothing more: a third part would be a host.
 OWNER_NAME = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+# An issue, pull request or run by number; never a URL or a branch.
+NUMBER = re.compile(r"[0-9]+")
 # The JSON fields whose entries carry the author's association.
 ASSOCIATED = frozenset({"comments", "reviews", "latestReviews"})
 
@@ -149,7 +153,7 @@ def _moves_command(arguments):
     if parsed is None:
         return False
     flags, others = parsed
-    if len(others) > most:
+    if len(others) > most or not all(NUMBER.fullmatch(other) for other in others):
         return False
     if any(name in REPOSITORY_FLAGS and not OWNER_NAME.fullmatch(value) for name, value in flags):
         return False

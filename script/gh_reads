@@ -214,7 +214,9 @@ def _moves_cases():
         "label list extra", "issue view 1 -R x.ghe.com/o/n", "pr view 1 -R github.com/o/n",
         "pr list --repo=https://github.com/o/n", "repo view", "pr edit 1", "pr merge 1",
         "issue comment 1", "issue create", "auth token", "search issues text", "pr",
-        "-R o/n pr view 1")
+        "-R o/n pr view 1", "pr view https://x.ghe.com/o/n/pull/1",
+        "pr view https://github.com/o/n/pull/1", "issue view https://github.com/o/n/issues/1",
+        "pr view some-branch")
     # Test 1: each word, in a call that would move without it.
     for word in ("viewer", "authorAssociation", "author_association", "@me", "membersWithRole",
                  "organization(", "user (", "search(", "repositoryOwner", "Collaborator",
