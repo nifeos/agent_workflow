@@ -12,3 +12,13 @@ order = "oldest-waiting-first"
 
 # Under order = "earliest-deadline-first", each rank adds this many minutes to a request's deadline.
 minutes_per_rank = 60
+
+# How many runs `script/orchestrator pass` may start in 24 hours; 0 means that a pass starts
+# nothing, and 200 is used when the key is absent. It counts only the starts that passes make, not
+# what a started run starts in turn and not a start a person makes, so it stops a loop that runs
+# away and is not a budget. 200 is above the about 165 starts that the 24 hours before it was chosen
+# would have made: 99 senior runs and 65 owner seats on one host. A launcher from a checkout older
+# than this section refuses a file that has it ("unknown section"), so add it only after the checkout
+# that the fleet runs from has it.
+[pass]
+starts_per_day = 200
