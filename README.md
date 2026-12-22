@@ -519,9 +519,9 @@ Some work stays on Claude:
   role on Claude, so the maintainer starts a security lane's senior. A review that Opus 5.6
   declines runs once more on Opus 5.5 (`script/review_wait`). A launched senior starts its own
   reviewer in the foreground (`start --agent pull-request-reviewer --parent <its agent>`), counted
-  in `status` and never queued, and the rule hook refuses a bare `claude -p` or `opencode run`
-  (`bare-session`). The other design work of a standard lane runs on DeepSeek V4.1 Flash 1214 under
-  opencode.
+  in `status`; a refused one waits in the host's review list (`script/review_wait`), and the rule
+  hook refuses a bare `claude -p` or `opencode run` (`bare-session`). The other design work of a
+  standard lane runs on DeepSeek V4.1 Flash 1214 under opencode.
 
 The partsfoundry organization steward is `organization-steward`, launched as a primary role from
 the private `partsfoundry/org-policy` checkout. It reads that repository's policy, runs the
