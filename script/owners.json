@@ -199,5 +199,10 @@
     "script": "script/visible_text",
     "owner": "repo-owner",
     "description": "Reduce issue, pull request and comment text to what a person sees on GitHub."
+  },
+  "canary": {
+    "script": "script/canary",
+    "owner": "senior-engineer",
+    "description": "Run the fleet once on one seeded repository, inside limits, and report what it used."
   }
 }
