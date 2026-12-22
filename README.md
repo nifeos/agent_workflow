@@ -434,7 +434,10 @@ The BUGS paragraph in `script/sandbox` lists what the boundary does not do.
 A senior lane is split in time, so that no senior agent supervises a long implementation loop (#42).
 The specifying senior writes the specification and has it plan-reviewed. It then mints the junior's
 identity (`script/opencode_junior mint`), takes the lane for the junior's owner string, starts a
-DeepSeek V4.1 Flash 1017 junior detached (`start --detach`) and ends. The junior carries out the
+DeepSeek V4.1 Flash 1017 junior detached (`start --detach`) and ends. A senior that the launcher
+itself started cannot start one, so it records the start with `script/opencode_junior hand-off`, and
+the session outside runs `script/opencode_junior junior-start <session>` (`skills/queue/SKILL.md`,
+"The junior hand-off"). The junior carries out the
 whole specification, gates and pushes included, and ends with an `Outcome:` line. The agent that launched
 the senior runs `script/opencode_junior wait`. When the junior ends, that agent releases the
 junior's owner and launches a fresh senior with the waiter's output: the returning senior on
@@ -597,10 +600,11 @@ The route comes from the state of the owner, and of each owner string its `WAITI
 as `script/owner_state show` gives it on this machine ("Owner state"): `leave` while one of them
 is running, `resume` for an owner idle in the caller's own session, `new-lane` for an owner that
 has ended with nothing it waits on still running, `review` for an owner `none` whose newest wait
-is an unanswered `plan-review` or `final-review` wait, and `maintainer` for everything else,
-including an owner running for longer than `--running-minutes` (default 180), since an end event
-can be lost. An answered review wait prints `answered` before `waiting` and routes `new-lane`.
-The rules are at the top of the script.
+is an unanswered `plan-review` or `final-review` wait, `junior-start` for an owner that is the
+junior of a hand-off waiting on this machine, and `maintainer` for everything else, including an
+owner running for longer than `--running-minutes` (default 180), since an end event can be lost. An
+answered review wait prints `answered` before `waiting` and routes `new-lane`. The rules are at the
+top of the script.
 
 It runs one GraphQL search, about 2 points per 50 pull requests, reads the owner state from this
 machine's files, and changes nothing.

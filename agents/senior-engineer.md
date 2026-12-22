@@ -154,6 +154,15 @@ not code: the one edit you make yourself is a pull request's body or a comment.
      `WAITING junior <session> on <owner>/<repo>#<N>` and end with it. Whoever launched you runs the
      waiter, and a fresh senior returns at the junior's end (`skills/queue/SKILL.md`, "The junior
      waiter"). If `start --detach` fails, take the lane back for your own owner string and stop.
+   - When `script/opencode_junior` started you, or started the session whose `subagent` call you
+     are, it refuses that `start`: a junior you started would die with that session. Hand it off
+     instead, as the last step before the comment: run
+     `script/opencode_junior hand-off <worktree> <brief-file> --session <session> --pull-request
+     <owner>/<repo>#<N>`. It keeps a copy of the brief and prints `WAITING junior-start <session> on
+     <owner>/<repo>#<N>`. Post a comment whose last line is that line, end with it, and do nothing
+     more in the worktree. A session outside yours starts the junior once you have ended
+     (`skills/queue/SKILL.md`, "The junior hand-off"). If `hand-off` is refused, take the lane back
+     for your own owner string and stop.
 
    A bracketed lane runs one junior at a time. Stay with the junior instead (supervised) only when
    your brief says so, or on the fallback. To supervise, run `start` without `--detach` as a
@@ -266,7 +275,12 @@ session: the brief carries everything the junior said.
    <worktree> <session> <message-file> --detach`, with `--model
    vercel/deepseek/deepseek-v4.1-flash-1017` when the junior began on `openrouter`, post a comment
    whose last line is `WAITING junior <session> on <owner>/<repo>#<N>` and end with it. Code review
-   answers go back the same way.
+   answers go back the same way. When `script/opencode_junior` started you, or started the session
+   whose `subagent` call you are, run `script/opencode_junior hand-off <worktree> <message-file>
+   --session <session> --pull-request <owner>/<repo>#<N>` in place of `continue`, and post and end
+   with the `WAITING junior-start` line it prints, as step 6 of "Work" says. `hand-off` takes no
+   `--model`, so when the junior began on `openrouter`, mint a new one and hand off what is left.
+   This holds wherever this definition says `continue ... --detach`.
 6. With nothing to send back, continue at step 8; record the lane (below) only when step 9
    finishes in the same turn.
 

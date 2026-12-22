@@ -557,7 +557,10 @@ launch nothing that outlives you (#166).
   Not doing and in the report.
 
 When a senior launched this way ends at a `WAITING` or `STOP` line, its draft is open and its lane
-is in flight; the report names it.
+is in flight; the report names it. A `WAITING junior-start <session> on <owner>/<repo>#<N>` line is
+an errand for the session that launched you: put it whole on its own line at the end of the report.
+It starts the junior once the senior has ended (`skills/queue/SKILL.md`, "The junior hand-off"); you
+cannot, since the launcher refuses it inside a session it started.
 
 When a lane returns without an open pull request that closes its issue, hold the issue so that no
 later run launches it again: `triage.py hold <owner>/<repo> <N> --label blocked`, then
