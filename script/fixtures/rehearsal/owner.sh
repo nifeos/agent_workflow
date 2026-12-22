@@ -59,7 +59,9 @@ while read -r N; do
         refuse 3 "deps.py graph prints an edge into it"
     fi
 
-    # from agents/repo-owner.md: gh api graphql -f query=
+    # from agents/repo-owner.md: gh api graphql -f
+    # query='{repository(owner:"<owner>",name:"<repo>"){issue(number:<N>){blockedBy(first:20){nodes{state}}
+    # closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state}}}}}'
     gh api graphql -f "query={repository(owner:\"nifeos\",name:\"example\"){issue(number:$N){blockedBy(first:20){nodes{state}} closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state}}}}}" \
         > "$OUT/test4-$N" 2>&1
     # rehearsal: test 4 is checked, not only run
@@ -74,7 +76,7 @@ while read -r N; do
     "$JUNIOR" status > "$OUT/status-before-$N" 2>&1
 
     # from agents/repo-owner.md: script/opencode_junior start <dir> <brief> --agent
-    # senior-engineer --parent <uuid> --detach
+    # senior-engineer --parent <uuid> --detach --issue <owner>/<repo>#<N>
     FAKE_OPENCODE_RUN="sh $FIXTURES/senior.sh $N" \
     FAKE_OPENCODE_RUN_DONE="$OUT/senior-$N.done" \
     FAKE_OPENCODE_SAY=done \
@@ -91,11 +93,13 @@ touch "$REHEARSAL_DIR/lanes.go"
 
 while read -r N; do
     # from agents/repo-owner.md: script/opencode_junior wait <session> --timeout
+    # 3000
     "$JUNIOR" wait "$(cat "$OUT/lane-$N.session")" --timeout 60 > "$OUT/wait-$N" 2>&1
 done < "$OUT/ready-numbers"
 
-# from agents/repo-owner.md: ledger.py render <owner>/<repo> --owner
+# from agents/repo-owner.md: ledger.py render <owner>/<repo> --owner <your owner string>
+# --write
 "$SCRIPTS/ledger.py" render "$REPO" --owner "$OWNER" --write > "$OUT/ledger" 2>&1
 
-# from agents/repo-owner.md: lease.py release <owner>/<repo> --owner
+# from agents/repo-owner.md: lease.py release <owner>/<repo> --owner <your owner string>
 "$SCRIPTS/lease.py" release "$REPO" --owner "$OWNER" > "$OUT/lease-release" 2>&1

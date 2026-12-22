@@ -18,10 +18,12 @@ scripts when it failed. Exit 0 when every scenario passes, 1 when one fails, 2 o
 `jq` is not on `PATH` it exits 1 and says so.
 
 Each role script carries a comment `# from <file>: <text>` before a command it takes from a
-definition in that file, and `# rehearsal: <why>` before a step no definition gives. Before any
-process runs, the scenario checks that every `<text>` is still in its file, with runs of white
-space in both made one space, and fails with `<script>: <file> no longer holds: <text>` when it is
-not; a changed definition then fails the rehearsal instead of passing a command nobody runs.
+definition in that file, and `# rehearsal: <why>` before a step no definition gives. A `<text>`
+goes on over the comment lines that follow it, up to the next line that is not a comment or that
+begins `# from` or `# rehearsal:`. Before any process runs, the scenario checks that every `<text>`
+is still in its file, with runs of white space in both made one space, and fails with
+`<script>: <file> no longer holds: <text>` when it is not; a changed definition then fails the
+rehearsal instead of passing a command nobody runs.
 
 BUGS.
 - No junior and no reviewer runs in `filed-to-merged`, so the hand-off and the review waits are not
@@ -178,10 +180,19 @@ def definition_problems():
             problems.append(f'{os.path.basename(path)}: cannot read: {err}')
             continue
         found = []
+        continuing = False
         for line in lines:
             match = pattern.match(line)
+            comment = line.strip()
             if match:
                 found.append((match.group(1).strip(), match.group(2).strip()))
+                continuing = True
+            elif (continuing and comment.startswith('#')
+                  and not re.match(r'# (from\b|rehearsal:)', comment)):
+                source, text = found[-1]
+                found[-1] = (source, f'{text} {comment[1:].strip()}')
+            else:
+                continuing = False
         if not found:
             problems.append(f'{os.path.basename(path)}: no `# from` line')
             continue
@@ -303,6 +314,8 @@ def filed_to_merged(scenario, tmp, out, env):
                     'slots 0/4 \u00b7 launchable 1 \u00b7 queued 0')
 
     # from skills/queue/SKILL.md: gh search issues --owner nifeos --owner partsfoundry
+    # --label repo-ledger --state open --limit 200 --json repository
+    # --jq '.[].repository.nameWithOwner' | sort -u
     search = run(['gh', 'search', 'issues', '--owner', 'nifeos', '--owner', 'partsfoundry',
                   '--label', 'repo-ledger', '--state', 'open', '--limit', '200',
                   '--json', 'repository', '--jq', '.[].repository.nameWithOwner'], env)
@@ -422,6 +435,9 @@ def filed_to_merged(scenario, tmp, out, env):
                     first_line(final_line.stdout), STATUS_LINE_EMPTY)
 
     state = load_json(env['REHEARSAL_GITHUB'])
+    ledger = [one['body'] for one in example_items(state) if one['number'] == 1]
+    scenario.expect('the ledger of nifeos/example says `- open issues: 0` after the run',
+                    bool(ledger) and '- open issues: 0' in ledger[0].splitlines(), True)
     scenario.expect('refused is empty', state['refused'], [])
 
 
