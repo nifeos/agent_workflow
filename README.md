@@ -595,18 +595,23 @@ prints what a pass would do, starts nothing and is allowed there. `script/orches
 prints the last pass.
 
 A pass ends without a start when the fleet is paused, when the checkout that holds the launcher is
-on a branch, when no slot is free, when the daily limit is used up, when the last runs do not show
-that the provider answers (after the waiting reviews), or when GitHub's hourly allowance is low.
+on a branch, when it moved the checkout, when its checkout has changes or could not be moved, when
+no slot is free, when the daily limit is used up, when the last runs do not show that the provider
+answers (after the waiting reviews), or when GitHub's hourly allowance is low.
 `script/orchestrator_pass.py` states each limit and what each refusal of `junior-start` and `drain`
 does to a pass, and every pass adds one line to `pass.log`, beside the orchestrator's state file.
 
 An idle pass costs 1 REST request and 1 GraphQL point, and once an hour 1 search request; at a pass
-every 5 minutes that is 288 of each a day. The full check of a repository runs at most once in 15
-minutes, and once an hour when nothing changes there, and costs a few requests for its issues and
-asks and more for each blocker, ready issue, held issue and open pull request it reads. A repository
-rests 30 minutes after a pass tried to seat it or its seat ended, and 120 minutes after a seat that
-failed or started no lane, because the seating tests do not see the whole launchable test. A pass
-does not move its checkout yet (nifeos/agent_workflow#462).
+every 5 minutes that is 288 of each a day. It also costs one `git fetch`, and, where following
+`stable` is on, one more GraphQL request to read the record. The full check of a repository runs at
+most once in 15 minutes, and once an hour when nothing changes there, and costs a few requests for
+its issues and asks and more for each blocker, ready issue, held issue and open pull request it
+reads. A repository rests 30 minutes after a pass tried to seat it or its seat ended, and 120
+minutes after a seat that failed or started no lane, because the seating tests do not see the whole
+launchable test. A pass first runs `script/stable_worktree move`, and one that moved the checkout
+ends there, so the next runs the new code. Where following `stable` is off, no new owner starts
+while a session holds a checkout that is behind; waiting reviews, hand-offs and queued starts still
+do.
 
 The policy may hold `[pass]` with `starts_per_day`, 200 when absent; 0 means that a pass starts
 nothing. It counts only the starts that passes make, not what a started run starts in turn and not a
@@ -623,7 +628,7 @@ the commit of the newest successful deployment to the environment `stable`; ther
 commit on `main`'s first-parent line whose check `rehearsal` (added by nifeos/agent_workflow#449)
 has passed is promoted, and `script/stable` records each promotion and rollback. The fleet does not
 follow `stable` yet: that is part 4 of nifeos/agent_workflow#446. `script/stable_worktree` keeps a
-worktree of that commit; nothing calls it yet.
+worktree of that commit; a pass of `script/orchestrator` moves its checkout with it.
 
 A rollback stops automatic promotion, because the next merge to `main` would otherwise bring back
 what was just rolled back. Promoting a commit by name lifts the hold. To roll back, to promote and
