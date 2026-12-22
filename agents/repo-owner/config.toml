@@ -74,16 +74,26 @@ pull_request_reads_per_run = 20
 # The opencode routes. `script/senior_model` picks a senior's model by the lane's class (its
 # docstring states the security test); `agents/senior-engineer.md` step 5 states the reviews.
 [models.routes]
-repo-owner = "openrouter/deepseek/deepseek-v4.1-flash-1214"
-senior-engineer = "openrouter/deepseek/deepseek-v4.1-flash-1214"
-lane = "openrouter/deepseek/deepseek-v4.1-flash-1214"
-pull-request-reviewer = "openrouter/deepseek/deepseek-v4.1-flash-1214"
-junior-engineer = "openrouter/deepseek/deepseek-v4.1-flash-1017"
-research-gatherer = "openrouter/deepseek/deepseek-v4.1-flash-1017"
-shepherd = "openrouter/deepseek/deepseek-v4.1-flash-1017"
-technical-writer = "openrouter/deepseek/deepseek-v4.1-flash-1017"
-organization-steward = "openrouter/deepseek/deepseek-v4.1-flash-1017"
+repo-owner = "vercel/deepseek/deepseek-v4.1-flash-1214"
+senior-engineer = "vercel/deepseek/deepseek-v4.1-flash-1214"
+lane = "vercel/deepseek/deepseek-v4.1-flash-1214"
+pull-request-reviewer = "vercel/deepseek/deepseek-v4.1-flash-1214"
+junior-engineer = "vercel/deepseek/deepseek-v4.1-flash-1017"
+research-gatherer = "vercel/deepseek/deepseek-v4.1-flash-1017"
+shepherd = "vercel/deepseek/deepseek-v4.1-flash-1017"
+technical-writer = "vercel/deepseek/deepseek-v4.1-flash-1017"
+organization-steward = "vercel/deepseek/deepseek-v4.1-flash-1017"
 
+[models.trailers."vercel/deepseek/deepseek-v4.1-flash-1214"]
+name = "DeepSeek V4.1 Flash"
+address = "noreply@deepseek.com"
+
+[models.trailers."vercel/deepseek/deepseek-v4.1-flash-1017"]
+name = "DeepSeek V4.1 Flash"
+address = "noreply@deepseek.com"
+
+# The provider the routes named before nifeos/agent_workflow#429: these rows let an older session
+# still be read, and continued with `--model`.
 [models.trailers."openrouter/deepseek/deepseek-v4.1-flash-1214"]
 name = "DeepSeek V4.1 Flash"
 address = "noreply@deepseek.com"

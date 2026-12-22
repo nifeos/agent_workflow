@@ -4,7 +4,7 @@ description: >-
   pull request dependencies, its configuration and its own record, and delegates execution to
   lanes. It does not write code, does not arm and does not merge.
 mode: all
-model: openrouter/deepseek/deepseek-v4.1-flash-1214
+model: vercel/deepseek/deepseek-v4.1-flash-1214
 permissions:
   - { action: "*", resource: "*", effect: deny }
   - { action: read, resource: "*", effect: allow }

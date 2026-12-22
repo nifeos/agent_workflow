@@ -59,7 +59,7 @@ pin, and the refusal says to name the snapshot in the row. A brief whose first l
 Agent line is refused: the launcher alone writes it. The title defaults to
 `junior <basename of worktree>`; with a title, opencode calls no title model.
 `--model` is passed only when given; the default is the junior's route in `ROUTES`
-(`openrouter/deepseek/deepseek-v4.1-flash-1017`). It never passes `--auto`: the agent's
+(`vercel/deepseek/deepseek-v4.1-flash-1017`). It never passes `--auto`: the agent's
 permissions deny every tool they do not allow, so nothing asks.
 
 `continue` first runs `opencode session export <session>` in the worktree and refuses, with exit 2
@@ -253,8 +253,8 @@ senior and `per_owner` bounds it. It is never queued: a refusal prints `opencode
 admitted (<reason>); a reviewer started inside a lane session is never queued` and exits 1. A
 reviewer starts nothing itself, since it is not a senior. Models: `--model
 claude-code/claude-opus-5.6` runs the reviewer under Claude Code, in the foreground, and every
-Claude model through OpenRouter is refused, as is a Claude Code model for any other role: the
-maintainer starts a Claude senior from a Claude Code session. A Claude Code start runs this
+Claude model through OpenRouter or Vercel is refused, as is a Claude Code model for any other role:
+the maintainer starts a Claude senior from a Claude Code session. A Claude Code start runs this
 checkout's `agents/<role>.md` through `--agents`, the prompt on standard input, `--permission-mode
 dontAsk` and `--allowedTools` set to that definition's tools, so it gains nothing the definition
 does not list and needs nothing installed in the home directory; it skips the OpenRouter credit
@@ -320,23 +320,23 @@ its allow list. Each role is pinned to its model in `ROUTES`, the routing table,
 row there is refused, never given another role's model.
 
 `ROUTES` follows nifeos/agent_workflow#42. The execution and support roles run on DeepSeek V4.1
-Flash 1017 (`openrouter/deepseek/deepseek-v4.1-flash-1017`), the cheaper snapshot, because they
-spend most of the tokens: `junior-engineer`, `research-gatherer`, `shepherd`, `technical-writer`
-and `organization-steward` for implementation, gates, CI fixes, conflict merges, pin bumps,
-mechanical sweeps, research gathering, routing, prose and the partsfoundry organization steward.
-The decision roles run on DeepSeek V4.1 Flash 1214
-(`openrouter/deepseek/deepseek-v4.1-flash-1214`), the stronger snapshot, because a bad
-specification, judgment or review costs a whole lane and they spend few tokens: `senior-engineer`,
-`lane` and `pull-request-reviewer` for design, specification, plan and code review, and judging
-finished work. A senior lane is still bracketed: a senior writes the specification on 1214, a
-junior carries it out on 1017, and a fresh senior judges the result on 1214. The split is a trial
-from 2026-12-17 (UTC), with an interim checkpoint on 2026-12-18, when the Claude Code week resets;
-the opencode experiment pauses there. If rework does not fall, the three decision roles return to
-1017. #42 first routed the senior roles to Claude Opus 5.5 and the junior roles to DeepSeek V4.1
-Flash 1017. An instruction of 2026-12-16 (UTC) then sent every role to DeepSeek V4.1 Flash 1214,
-and a later one the same day returned every role to 1017, because 1214's price premium over 1017
-was not yet worth it; opencode is billed per token through OpenRouter and the Claude scales cost
-too much. The Claude Code definitions in `agents/` keep their own models.
+Flash 1017 (`vercel/deepseek/deepseek-v4.1-flash-1017`), because they spend most of the tokens on
+work that needs less judgment: `junior-engineer`, `research-gatherer`, `shepherd`,
+`technical-writer` and `organization-steward` for implementation, gates, CI fixes, conflict merges,
+pin bumps, mechanical sweeps, research gathering, routing, prose and the partsfoundry organization
+steward. The decision roles run on DeepSeek V4.1 Flash 1214
+(`vercel/deepseek/deepseek-v4.1-flash-1214`), the stronger snapshot, because a bad specification,
+judgment or review costs a whole lane and they spend few tokens: `senior-engineer`, `lane` and
+`pull-request-reviewer` for design, specification, plan and code review, and judging finished work.
+A senior lane is still bracketed: a senior writes the specification on 1214, a junior carries it out
+on 1017, and a fresh senior judges the result on 1214. The split is a trial from 2026-12-17 (UTC),
+with an interim checkpoint on 2026-12-18, when the Claude Code week resets; the opencode experiment
+pauses there. If rework does not fall, the three decision roles return to 1017. #42 first routed the
+senior roles to Claude Opus 5.5 and the junior roles to DeepSeek V4.1 Flash 1017. An instruction of
+2026-12-16 (UTC) then sent every role to DeepSeek V4.1 Flash 1214, and a later one the same day
+returned every role to 1017, because 1214's price premium over 1017 was not yet worth it; opencode
+is billed per token through Vercel AI Gateway and the Claude scales cost too much. The Claude Code
+definitions in `agents/` keep their own models.
 
 The built-in `ROUTES` and `TRAILERS` tables are the fallback when no repo-owner configuration file
 exists. When `agents/repo-owner/config.toml` is present, or `REPO_OWNER_CONFIG` names a file, its
@@ -357,7 +357,9 @@ while the policy is read-only.
 
 `check` exits 1 with one line per problem when a generated agent is not what `agent` would write,
 when `ROUTES` has no model for a role or names an unknown role, when `opencode/opencode.json` does
-not pin a routed model to exactly one provider with `allow_fallbacks` false, does not set
+not pin a routed model to exactly one host with no fallback, in the form its provider reads
+(`providerOptions.gateway.only` for `vercel`, `provider.order` with `allow_fallbacks` false for
+`openrouter`), does not set
 `experimental.subagent_depth` to 2 (a role launched as a subagent must be able to launch one), or
 when `TRAILERS` has no row for a routed model or its row cannot name the snapshot that runs, or when
 "The bracket" table in `agents/senior-engineer.md` names a role or a model other than the one
@@ -430,7 +432,9 @@ Name: provisional, minted 2026-12-13 (UTC) in nifeos/agent_workflow#37.
 
 BUGS. `opencode run` with stdin left open hangs at start with no output, so the launcher gives it
 /dev/null. `--model` other than the default runs without a pinned provider unless
-`opencode/opencode.json` pins it. `continue` does not check that the session belongs to that
+`opencode/opencode.json` pins it. The cost line is opencode's own sum at the Vercel gateway's list
+price for the model, not at the pinned host's price or its peak hours, so it can overstate the
+spend. `continue` does not check that the session belongs to that
 worktree beyond the export's directory. The last message is the last text event, so a junior that
 ends on a tool error reports its previous text. The brief or message is one command-line argument,
 so the operating system's limit on one argument bounds its size. opencode 2.2.0 takes the
@@ -565,14 +569,15 @@ def ps_path():
     return PS_PATHS[0]
 
 # The workhorse model for the execution and support roles (nifeos/agent_workflow#42): DeepSeek
-# V4.1 Flash 1017, the cheaper snapshot, for the roles that spend most of the tokens. The name
+# V4.1 Flash 1017, for the roles that spend most of the tokens on work that needs less judgment. On
+# the hosts pinned in opencode/opencode.json it is not the cheaper of the two. The name
 # FLASH is provisional: it was the workhorse while OPUS bracketed a senior lane.
-FLASH = 'openrouter/deepseek/deepseek-v4.1-flash-1017'
+FLASH = 'vercel/deepseek/deepseek-v4.1-flash-1017'
 # The stronger snapshot, DeepSeek V4.1 Flash 1214, for the decision roles: a specification, a
 # judgment or a review that goes wrong costs a whole lane, and those roles spend few tokens. The
 # architect's trial of 2026-12-17 (UTC) has an interim checkpoint on 2026-12-18, when the Claude
 # Code week resets.
-FLASH_STRONG = 'openrouter/deepseek/deepseek-v4.1-flash-1214'
+FLASH_STRONG = 'vercel/deepseek/deepseek-v4.1-flash-1214'
 # The Claude model a reviewer runs under Claude Code (maintainer, 2026-12-21 UTC): the launcher
 # starts it through the `claude` program, never through OpenRouter, whose guardrail blocks Claude on
 # purpose. No role is routed to it: a lane that needs one names it with `--model`.
@@ -599,6 +604,17 @@ CLAUDE_SETTINGS = {'switchModelsOnFlag': False}
 # writes a trailer it cannot pin.
 NO_SNAPSHOT = 'none'
 BUILTIN_TRAILERS = {
+    'vercel/deepseek/deepseek-v4.1-flash-1017': {
+        'name': 'DeepSeek V4.1 Flash',
+        'address': 'noreply@deepseek.com',
+    },
+    'vercel/deepseek/deepseek-v4.1-flash-1214': {
+        'name': 'DeepSeek V4.1 Flash',
+        'address': 'noreply@deepseek.com',
+    },
+    # The provider the routes named before nifeos/agent_workflow#429: these rows let an older
+    # session still be read, and opencode/opencode.json keeps its pins. `continue` runs a detached
+    # session on the model its state names, so `--model vercel/...` is what moves one.
     'openrouter/deepseek/deepseek-v4.1-flash-1017': {
         'name': 'DeepSeek V4.1 Flash',
         'address': 'noreply@deepseek.com',
@@ -675,12 +691,12 @@ ROLES = {
 }
 
 # The routing table (nifeos/agent_workflow#42): the model each role starts on. The execution and
-# support roles run on DeepSeek V4.1 Flash 1017, the cheaper snapshot, because they spend most of
-# the tokens; the decision roles run on DeepSeek V4.1 Flash 1214, the stronger snapshot, because a
-# bad specification, judgment or review costs a whole lane and they spend few tokens. The split is
-# the architect's trial from 2026-12-17 (UTC), with a checkpoint on 2026-12-18 when the Claude Code
-# week resets. A role absent here, a routed model absent from TRAILERS, or one opencode.json does
-# not pin is refused, never replaced by a default.
+# support roles run on DeepSeek V4.1 Flash 1017, because they spend most of the tokens on work that
+# needs less judgment; the decision roles run on DeepSeek V4.1 Flash 1214, the stronger snapshot,
+# because a bad specification, judgment or review costs a whole lane and they spend few tokens. The
+# split is the architect's trial from 2026-12-17 (UTC), with a checkpoint on 2026-12-18 when the
+# Claude Code week resets. A role absent here, a routed model absent from TRAILERS, or one
+# opencode.json does not pin is refused, never replaced by a default.
 BUILTIN_ROUTES = {
     'junior-engineer': FLASH,
     'research-gatherer': FLASH,
@@ -728,11 +744,11 @@ def role_model(role, routes=None):
 
 
 def refuse_model(model, role):
-    """Refuse a model this launcher does not run for `role`: Claude through OpenRouter, and Claude
+    """Refuse a model this launcher does not run for `role`: Claude through a gateway, and Claude
     under Claude Code for any role but a reviewer. Called before admission, so a refusal leaves no
     row and no queue entry."""
-    if model.startswith('openrouter/anthropic/'):
-        raise Failure('Claude does not run through OpenRouter; start a reviewer with --model '
+    if model.startswith(('openrouter/anthropic/', 'vercel/anthropic/')):
+        raise Failure('Claude runs only under Claude Code; start a reviewer with --model '
                       + CLAUDE_OPUS)
     if model in CLAUDE_CODE_MODELS and role != REVIEW_ROLE:
         raise Failure('only a pull-request-reviewer runs on Claude through this launcher; the '
@@ -884,6 +900,31 @@ def bracket_problems(text=None, routes=None):
     return problems
 
 
+def one_name(value):
+    """Whether `value` is a list of exactly one nonempty name."""
+    return (isinstance(value, list) and len(value) == 1 and isinstance(value[0], str)
+            and value[0] != '')
+
+
+def pinned(provider, body):
+    """Whether a model's request `body` pins it to one host in the form its provider reads:
+    OpenRouter takes `provider`, one `order` with `allow_fallbacks` false; the Vercel gateway takes
+    `providerOptions.gateway`, one `only` and nothing else there or beside it, since `order` still
+    falls back and `models` runs another model. The gateway ignores OpenRouter's form, so neither
+    stands for the other, and a provider with no form here is never pinned."""
+    try:
+        if provider == 'openrouter':
+            rules = body['provider']
+            return one_name(rules['order']) and rules['allow_fallbacks'] is False
+        if provider == 'vercel':
+            rules = body['providerOptions']['gateway']
+            return (set(body) == {'providerOptions'} and set(body['providerOptions']) == {'gateway'}
+                    and set(rules) == {'only'} and one_name(rules['only']))
+    except (KeyError, TypeError):
+        pass
+    return False
+
+
 def config_problems(config, models=None):
     """The problems of the shared opencode configuration: each route's pin and the depth."""
     problems = []
@@ -898,19 +939,13 @@ def config_problems(config, models=None):
         depth = experimental.get('subagent_depth') if isinstance(experimental, dict) else None
     for model in sorted(set(ROUTES.values() if models is None else models)):
         provider, _, name = model.partition('/')
-        pinned = False
-        if isinstance(body, dict):
-            try:
-                rules = body['providers'][provider]['models'][name]['body']['provider']
-                order = rules['order']
-                pinned = (isinstance(order, list) and len(order) == 1
-                          and isinstance(order[0], str) and order[0] != ''
-                          and rules['allow_fallbacks'] is False)
-            except (KeyError, TypeError):
-                pinned = False
-        if not pinned:
+        try:
+            request = body['providers'][provider]['models'][name]['body']
+        except (KeyError, TypeError):
+            request = None
+        if not pinned(provider, request):
             problems.append(f'opencode_junior: opencode/opencode.json does not pin {model} to '
-                            'one provider with allow_fallbacks false')
+                            'one host with no fallback')
     if depth != 2:
         problems.append('opencode_junior: opencode/opencode.json does not set '
                         'experimental.subagent_depth to 2')
@@ -5854,12 +5889,17 @@ def selftest_claude(expect):
                 ('opus through OpenRouter',
                  launcher('start', tmp, brief, '--model',
                           'openrouter/anthropic/claude-opus-5.5', '--parent', 'none'),
-                 'Claude does not run through OpenRouter; start a reviewer with --model '
+                 'Claude runs only under Claude Code; start a reviewer with --model '
                  'claude-code/claude-opus-5.6'),
                 ('sonnet through OpenRouter',
                  launcher('start', tmp, brief, '--model',
                           'openrouter/anthropic/claude-sonnet-5.5', '--parent', 'none'),
-                 'Claude does not run through OpenRouter; start a reviewer with --model '
+                 'Claude runs only under Claude Code; start a reviewer with --model '
+                 'claude-code/claude-opus-5.6'),
+                ('opus through Vercel',
+                 launcher('start', tmp, brief, '--model',
+                          'vercel/anthropic/claude-opus-5.6', '--parent', 'none'),
+                 'Claude runs only under Claude Code; start a reviewer with --model '
                  'claude-code/claude-opus-5.6'),
                 ('a Claude senior',
                  launcher('start', tmp, brief, '--agent', 'senior-engineer', '--model',
@@ -5878,7 +5918,7 @@ def selftest_claude(expect):
                 ('continue on OpenRouter',
                  launcher('continue', tmp, openrouter_session, message, '--model',
                           'openrouter/anthropic/claude-opus-5.5'),
-                 'Claude does not run through OpenRouter; start a reviewer with --model '
+                 'Claude runs only under Claude Code; start a reviewer with --model '
                  'claude-code/claude-opus-5.6'),
                 ('continue a Claude Code session',
                  launcher('continue', tmp, claude_session, message),
@@ -6144,9 +6184,27 @@ def selftest_cases():
                    for line in check_problems(source, target, config, routes=unknown_route)),
                True)
         expect('a route with no configuration pin is refused',
-               any('does not pin openrouter/x/unknown to one provider with allow_fallbacks '
-                   'false' in line for line in config_problems(config, ['openrouter/x/unknown'])),
+               any('does not pin openrouter/x/unknown to one host with no fallback'
+                   in line for line in config_problems(config, ['openrouter/x/unknown'])),
                True)
+        def gateway(**rules):
+            return {'providerOptions': {'gateway': rules}}
+        routed = {'provider': {'order': ['a'], 'allow_fallbacks': False}}
+        expect('each provider is pinned in its own form',
+               (pinned('vercel', gateway(only=['a'])), pinned('openrouter', routed)), (True, True))
+        expect('no other form is a pin',
+               [pinned(*case) for case in (
+                   ('vercel', routed), ('vercel', gateway(order=['a'])),
+                   ('vercel', gateway(only=[])), ('vercel', gateway(only=['a', 'b'])),
+                   ('vercel', gateway(only='a')), ('vercel', gateway(only=[''])),
+                   ('vercel', gateway(only=['a'], models=['x/other'])),
+                   ('vercel', dict(gateway(only=['a']), model='x/other')),
+                   ('vercel', {'providerOptions': {'gateway': {'only': ['a']}, 'x': {}}}),
+                   ('vercel', {'providerOptions': None}), ('vercel', {}), ('vercel', None),
+                   ('openrouter', gateway(only=['a'])),
+                   ('openrouter', {'provider': {'order': ['a'], 'allow_fallbacks': True}}),
+                   ('other', gateway(only=['a'])), ('other', routed))],
+               [False] * 16)
         saved_route = ROUTES['shepherd']
         ROUTES['shepherd'] = 'openrouter/x/unknown'
         try:
