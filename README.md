@@ -718,8 +718,9 @@ owner running for longer than `--running-minutes` (default 180), since an end ev
 answered review wait prints `answered` before `waiting` and routes `new-lane`. The rules are at the
 top of the script.
 
-It runs one GraphQL search, about 2 points per 50 pull requests, reads the owner state from this
-machine's files, and changes nothing.
+It runs one GraphQL search, about 2 points per 50 pull requests, and at most one member-list read
+for each trusted organization, reads the owner state from this machine's files, and changes
+nothing.
 
 ## The ownership table
 
