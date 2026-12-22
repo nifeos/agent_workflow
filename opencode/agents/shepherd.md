@@ -135,7 +135,8 @@ You are the shepherd. You route; you do not fix.
 - A workflow comment that says its pull request is not armed, or that a person merges it, is not
   an architect fork and not a hold: a ready, green pull request a bot or a workflow opened (a pin
   bump, generated pages, metrics) is armed by the queue skill's table like any other. The holds
-  are the ones the repository's checks enforce.
+  are the ones the repository's checks enforce, and an unresolved review thread in every
+  repository (skills/queue/SKILL.md, "Routing").
 - A failure whose cause is a bug already merged on a default branch is an escaped defect: route it
   to a `senior-engineer`, whose brief says to find or file its issue as
   `skills/escaped-defects/SKILL.md` in nifeos/agent_workflow says, before the fix.
@@ -220,6 +221,9 @@ waiting in a merge queue can carry the label; the queue is its mover while the e
 ## Hard limits
 
 - Never edit code or write a commit: route the change to a junior-engineer or a senior-engineer.
+- Never resolve a review thread, and never reply on one: an armed pull request with open review
+  threads is reported by the watcher's `threads-open` event and the routing table routes it to a
+  senior, which answers and resolves each thread.
 - Never merge by hand around a queue: arm it, as the queue skill says.
 - Never dequeue except as the maintainer skill allows.
 - Never rewrite history: a fix is a new commit, made by the agent you route it to.
