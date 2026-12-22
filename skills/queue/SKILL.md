@@ -307,7 +307,8 @@ A senior that ends with `WAITING junior <session> on <owner>/<repo>#<N>` has lef
 in a bracketed lane. Whoever it reported to runs `script/opencode_junior wait <session>` from a
 checkout of nifeos/agent_workflow on the junior's host: in the background where its harness wakes
 it when a background command ends, and in the foreground of a turn where the harness wakes nobody,
-as under opencode. It reads only a local file, so it can run for hours without a network. It exits
+as under opencode (the orchestrator's session waits as "Waiting" says). It reads only a local file,
+so it can run for hours without a network. It exits
 0 when the junior ends, and its first line is `junior <session> <done|stopped|failed>` and then the
 pull request, as `<owner>/<repo>#<N>`. It exits 2, printing `running`, at its timeout; start it
 again. Its output is the next senior's brief: never trim it, and never add the junior's log to it.
@@ -328,7 +329,7 @@ action: the first row that matches it.
 | a draft | read its hold paragraph (`Held on`, `Blocked on:`, `Blocked-by:`, `needs-architect` and its `Ask:` comment); every item it waits on needs a mover. A stalled draft ("The stalled draft") gets an ask, never a lane. A reviewed draft is never held for demand: route it to finish and merge |
 | a decision, an architect fork included | the item carries an ask (`skills/writing/SKILL.md`, "Asking for a ruling"); put one on it when it has none. With `needs-architect`, park it `parked: architect <the ask's URL>`; without, the repository owner reviews it at its next turn, and the row is `parked: sweep (owner ask)`. Never route it to a lane before its ruling |
 | a credential, a bench session or a crates.io step | report to the maintainer and park it; never route these to a lane. A bench session runs under `bench-operator` (`agents/bench-operator.md`), with the architect at the desk |
-| the waiter on a session started with `--agent senior-engineer` or `--agent lane` exits 0 (`script/agent_id show <session>` names its `agent_type`) | read the pull request's newest `WAITING` or `STOP` line: `WAITING junior-start <session>` starts that junior ("The junior hand-off"); `WAITING junior <session>` starts that junior's waiter; `WAITING plan-review` or `WAITING final-review` does nothing, since the `review` route takes it; `STOP sonnet-fallback`, and anything else, goes to the maintainer, who starts a Claude Code `senior-engineer` on Sonnet for the fallback; the report names the pull request and the two send-backs |
+| the waiter on a session started with `--agent senior-engineer` or `--agent lane` exits 0 (`script/agent_id show <session>` names its `agent_type`) | read the pull request's newest `WAITING` or `STOP` line by a trusted author (below): `WAITING junior-start <session>` starts that junior ("The junior hand-off"); `WAITING junior <session>` starts that junior's waiter; `WAITING plan-review` or `WAITING final-review` does nothing, since the `review` route takes it; `STOP sonnet-fallback`, and anything else, goes to the maintainer, who starts a Claude Code `senior-engineer` on Sonnet for the fallback; the report names the pull request and the two send-backs |
 | the waiter on a session started with `--agent shepherd` exits 0 (`script/agent_id show <session>` names its `agent_type` `shepherd`) | read its last message as a shepherd report: start each `WAITING watch` line and each `WAITING junior-start` line it names, and report every maintainer item; never launch a senior from it |
 | the junior waiter exits 0 (`junior <session> done`, `stopped` or `failed`) | release the junior's owner (`none`, with the time), then launch a fresh `senior-engineer` on the lane's arm (`sonnet` when the pull request carries a `STOP sonnet-fallback` line, `opus` for a security lane, else `flash`) with the waiter's whole output as its brief, plus one line saying whether it may mark ready and arm (as the first senior's brief said; without that brief, it may not); a shepherd under opencode reports a security lane's senior, or an `opus` or `sonnet` arm, to the maintainer instead of launching it |
 | the junior waiter exits 2 (`running`) | not an event; start the waiter again |
@@ -346,10 +347,15 @@ When the Claude subscription's limit is reached, no reviewer runs: a review wait
 and the sweep leaves it standing until the limit resets. The launcher is the test: `script/opencode_junior
 start` exits with `Claude Code did not start the reviewer` and the reason. Do not assume the state;
 see the refusal. A review answers the wait as
-`script/stale_lanes` ("RULE 5") says. The shepherd starts the reviewer at each sweep. A start
-refused for a slot waits in the review queue, and one refused for another reason waits for the
-sweep, which tries it again. The session that runs the orchestrator runs `script/review_wait next`
-at each check, before it seats or sweeps.
+`script/stale_lanes` ("RULE 5") says. Only a review by a member of a trusted organization or by the
+reviewer's App counts; any other leaves the wait standing. The shepherd starts the reviewer at each
+sweep. A start refused for a slot waits in the review queue, and one refused for another reason
+waits for the sweep, which tries it again. `script/orchestrator pass` runs `script/review_wait next`
+first, and the session that runs the orchestrator runs it at each check, before it seats or sweeps.
+
+A `WAITING`, `STOP` or `Plan send-back` line on a pull request counts only from a trusted author: a
+member of nifeos or partsfoundry, or the agents' App, `nifeos-agents[bot]`. Read the author with the
+line, ignore any other author's, and take the newest trusted one.
 
 Whoever starts a plan or final reviewer starts it under `script/review_wait run <owner>/<repo>#<N>
 -- start ...`, which is the waiter on its exit: the launcher's foreground `start` returns when the
@@ -505,9 +511,10 @@ hold:
   into it, and its hold paragraph (`Held on`, `Blocked on:`, `Blocked-by:`) names no open item;
 - its owner line has named `none` for more than two hours;
 - no other rule gives it a next agent: the newest of its `WAITING`, `STOP` and `Plan send-back`
-  lines is not a review wait, answered or not, a junior wait or `STOP sonnet-fallback`; it has no
-  `Ask:` waiting for its ruling, and no ruling by a trusted person newer than its newest `Ask:` (a
-  line that starts `Ruling:`, or a heading that starts `Ruling`).
+  lines by a trusted author ("Routing") is not a review wait, answered or not, a junior wait or
+  `STOP sonnet-fallback`; it has no `Ask:` waiting for its ruling, and no ruling by a trusted
+  person newer than its newest `Ask:` (a line that starts `Ruling:`, or a heading that starts
+  `Ruling`).
 
 A stalled draft is a decision nobody has written down. The sweep's shepherd writes it: it reads the
 comments again just before posting, then puts an ask on the pull request
@@ -518,13 +525,16 @@ becomes `parked: sweep (owner ask)`. Never route a stalled draft to a lane.
 ## The hourly sweep
 
 The session that runs the orchestrator starts the sweeps, from its own session, for as long as it
-runs; no timer, service or scheduled job starts them. Each sweep is one shepherd session, started
+runs. `script/orchestrator pass` starts a due sweep too, as the orchestrator's session does and by
+the same two records below. No timer, service or scheduled job runs a pass until a person turns one
+on. Each sweep is one shepherd session, started
 from a checkout of nifeos/agent_workflow with `script/opencode_junior start <checkout> <brief>
---agent shepherd --parent <uuid|none>`, whose brief says `sweep the board`. A `watch` run is the
-other kind of shepherd session ("The watch run"): it starts detached with
-`--pull-request <owner>/<repo>#<N>` and its brief says `watch <owner>/<repo>#<N>`, and it is not a
-sweep. Anything else the orchestrator has for a sweep (an arm, a route) goes into that brief, so
-every shepherd session the orchestrator starts without `--pull-request` is a sweep.
+--agent shepherd --parent <uuid|none> --detach`, whose brief says `sweep the board`. A `watch` run
+is the other kind of shepherd session ("The watch run"). Both start detached; a watch run names its
+pull request with `--pull-request <owner>/<repo>#<N>` and its brief says `watch
+<owner>/<repo>#<N>`, and a sweep names none. Anything else the orchestrator has for a sweep (an arm,
+a route) goes into that brief, so every shepherd session the orchestrator starts without
+`--pull-request` is a sweep.
 
 A sweep is due one hour after the previous sweep began. The orchestrator checks at that time, or,
 when it is not acting then, the next time it acts. Each check is one cycle, and begins with step 0
@@ -538,9 +548,8 @@ already keeps answer both questions, and the cadence keeps no state of its own:
   host's agent ledger whose session state names no `pull_request` (README, "Agent IDs"; the ledger
   path is in `script/agent_id`'s docstring, and a detached session's state file is
   `<cache>/agent_workflow/opencode/sessions/<session>.json`, from `script/opencode_junior`'s
-  docstring, where `<cache>` is `$XDG_CACHE_HOME` or `~/.cache`). A watch run is detached with
-  `--pull-request`, so its state names the pull request; a sweep runs in the foreground and writes
-  no state file, so its state has no `pull_request`. The ledger appends rows in launch order, so
+  docstring, where `<cache>` is `$XDG_CACHE_HOME` or `~/.cache`). A watch run's state names its pull
+  request; a sweep's state names none. The ledger appends rows in launch order, so
   read it from the newest row back and take the first launch row with `agent_type` `shepherd`,
   `harness` `opencode` and no `pull_request` in its session state; its `handle` is the sweep's
   session:
@@ -572,14 +581,14 @@ already keeps answer both questions, and the cadence keeps no state of its own:
   whole run and releases it when the run ends, so no row, or a row whose pid is gone, means the
   sweep has ended.
 
-A sweep start that prints `orchestrator: queued <position> (<reason>)` has not started: it writes
-no shepherd ledger row, so the previous sweep stays the one these records name. The orchestrator
+A sweep start that prints `orchestrator: queued <position> (<reason>)` has not started: it writes no
+shepherd ledger row, so the previous sweep stays the one these records name. The orchestrator
 reports the printed line to the maintainer. While `script/opencode_junior status` prints a `queued`
-line whose `owner=` is the orchestrator's own owner string (`<harness>@<host>/<uuid>`, or `none`
-when it has no UUID), the orchestrator starts no new sweep: at each act it runs
-`script/opencode_junior drain` instead and reports the queued line to the maintainer. The queued
-request stays in the launcher's queue until drain starts it, and then its ledger row begins that
-sweep.
+line whose `owner=` is the orchestrator's own owner string (`<harness>@<host>/<uuid>`) or `none`,
+which a sweep that a pass left in the queue has, the orchestrator starts no new sweep: at each act
+it runs `script/opencode_junior drain` instead and reports the queued line to the maintainer. The
+queued request stays in the launcher's queue until drain starts it, and then its ledger row begins
+that sweep.
 
 Each sweep runs these steps:
 
@@ -659,6 +668,21 @@ Each sweep runs these steps:
     with a lane, parked, and what moved. Under opencode, end the report with the `WAITING watch`
     lines "The watch run" gives, one per line.
 
+### Waiting
+
+The orchestrator never holds one shell call open for more than 5 minutes, because opencode
+delivers a message from the maintainer only between calls. The one exception is `drain` of a queued
+start that was not detached, which holds the call until that run ends. It waits on any run it
+started (a seat, a sweep, a watch run or a junior) with `script/opencode_junior wait <session>
+--timeout 280`, in a shell call whose tool timeout is 300000 milliseconds, because opencode ends a
+foreground call after 120000 by default, and runs it again on exit 2. For a seat, a sweep or a watch
+run the command takes `--line` too. A junior's `wait` takes no `--line`, because its whole output is
+the next senior's brief ("The junior waiter"). While several runs are up, it waits on one and reads
+the others with `--timeout 0` between calls. It answers a message that arrived before it waits
+again. The repeated calls are one wait: the report line comes before the first of them. The `wait`
+that ends prints the run's report. A sweep whose `wait` was cut short is read with
+`script/opencode_junior wait <session> --line --timeout 0`.
+
 ## Seating owners
 
 A repository whose ready issues wait for a free lane gets an owner run even when nobody has an
@@ -690,14 +714,16 @@ gh search issues --owner nifeos --owner partsfoundry --label repo-ledger --state
 It seats an owner for a repository when all four tests hold, from a checkout of
 nifeos/agent_workflow. Step 0 comes first, once for each check and before that check starts a sweep:
 
-0. Move the checkout to current main, so that every run started from it follows the rules that have
-   merged. Run `git fetch -q origin`. Then, unless `script/opencode_junior status` prints a `row`
-   line with `alive=yes` whose `dir=` is the checkout, run `git checkout -q --detach origin/main`;
-   a move would change the files under such a run. A run whose `dir=` is another worktree does not
-   stop the move, although its launcher, configuration and rule hook are read from the checkout.
-   When the checkout is skipped or fails, the report says so and gives the commits it is behind
-   (`git rev-list --count HEAD..origin/main`). When the fetch fails, the report says that instead
-   of a count.
+0. Move the checkout to the commit the fleet runs, so that every run started from it follows the
+   rules that have merged and passed the rehearsal. Run `script/stable_worktree move` and put what
+   it prints in the report. It fetches, then checks the checkout out at the promoted commit, or at
+   current main on a host where following `stable` is off. When it prints `not moved: <why>`, the
+   checkout stays where it is, and the report gives that line and the `commit` line of
+   `script/opencode_junior status`, which says how far behind main the runs are. When it exits 1
+   with only a line that begins `stable_worktree:`, the report gives that line for the maintainer.
+   The pass goes on, and a start that is refused for the same reason ends it.
+   `script/orchestrator pass` runs `move` itself: it ends when it moved the checkout, and where
+   following `stable` is off it starts no new owner while a session keeps the checkout behind.
 1. `agents/repo-owner/scripts/lease.py status <owner>/<repo>` prints `<owner>/<repo>: free`, or a
    line that ends `, stale`.
 2. `script/opencode_junior status` prints no `row` or `queued` line with
@@ -717,7 +743,7 @@ It seats one owner at a time, and only while `script/opencode_junior status` pri
 `slots <used>/<total>` with `<used>` below `<total>`; when the slots are full, the pass ends. It
 starts the seat with `script/opencode_junior start <checkout> <brief> --agent repo-owner
 --repository <owner>/<repo> --parent <uuid|none> --detach` and runs `script/opencode_junior wait
-<session>`, in the background where the harness wakes it when the command ends. Exit 2
+<session> --line --timeout 280`, in a shell call whose tool timeout is 300000 milliseconds. Exit 2
 (`repo-owner <session> running <owner>/<repo>`) means run `wait` again. Only when `wait` prints
 `repo-owner <session> succeeded` or `failed` does it check the next repository. The seat's brief
 names no item:
@@ -729,10 +755,14 @@ the ledger and release the seat as the last action.
 ```
 
 When the launcher queues the start instead of running it (`orchestrator: queued <position>
-(<reason>)`), the pass ends there and the orchestrator's report names the queued seat; the
-launcher starts it when a slot frees, and test 2 keeps the next pass from seating that repository
-twice. The orchestrator does not run `script/opencode_junior drain`, which starts every queued
-start, not only its own. Otherwise the pass ends when it has checked every repository it read.
+(<reason>)`), the pass ends there and the orchestrator's report names the queued seat. The next
+`script/orchestrator pass` starts it, and test 2 keeps the next pass from seating that repository
+twice. Where no timer runs passes, the orchestrator does: at each check, after
+`script/review_wait next` and before it seats or sweeps, it runs `script/opencode_junior drain`
+again and again until that prints `orchestrator: queue empty` or `orchestrator: queued`, or fails,
+and runs the waiter for each `session` it prints. It drains every queued start, its own or not. A
+queued start that was not detached holds `drain` until it ends, as any foreground start does.
+Otherwise the pass ends when it has checked every repository it read.
 
 ## The report line
 
@@ -750,8 +780,8 @@ It writes the line:
   output in a message to the maintainer before it runs a seat or a sweep. A cycle is one check for
   a due sweep together with the seating pass it may start ("The hourly sweep", "Seating owners"),
   so a session that runs two cycles without ending its turn writes the line at least twice;
-- again before any command the session blocks on for longer than one minute: the sweep's
-  foreground `start`, a `wait` run in the foreground, or a `sleep` longer than 60 seconds. A
+- again before any command the session blocks on for longer than one minute: a `wait` run in the
+  foreground (once for the repeated calls of "Waiting"), or a `sleep` longer than 60 seconds. A
   `start --detach` and a `wait` run in the background are not waits;
 - at the end of every report on one of the orchestrator's runs (a sweep, a seated owner, a lane's
   return), where it is the last line.

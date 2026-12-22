@@ -20,7 +20,10 @@ state held no gate, which is already started, and nothing was written; with a qu
 empty it then prints `queued <n>; script/opencode_junior drain starts the next one`, since a pause
 keeps the queue and starts nothing from it. `status` prints the gate as `started`, `started since
 <since>` or `paused since <since>`; then what `script/opencode_junior status --line` prints, its
-stderr with it, through `run_status`; then `run <session> <minutes>m owner=<owner> lane=<lane>` for
+stderr with it, through `run_status`; then when the next sweep of a pass is due, as `next sweep due
+<time>` or `next sweep due now`, or why that cannot be said, as `next sweep: <word>` with the word
+`sweep-runs`, `sweep-queued` or `sweep-unread`, or `next sweep: unread` for an agent ledger that
+cannot be read; then `run <session> <minutes>m owner=<owner> lane=<lane>` for
 each run going, the minutes whole and never below zero, `-` in place of them when the age cannot be
 read. A run with no row takes its owner and its start time from its session's state file, and its
 lane from that state's `pull_request`, else its `issue`, with `-` for a value it does not have; its
@@ -28,18 +31,25 @@ age is read only while that state says `running`, since a foreground `continue` 
 run's start time there.
 
 After the gate line, `status` also prints `last pass <the last line of pass.log>`, or `last pass
-none`. It never opens `pass.json`, so a damaged one does not stop it.
+none`. It never opens `pass.json`, so a damaged one does not stop it, and it does not see the rest
+after a start that failed: it can say `next sweep due now` while a pass says `sweep-rests`.
 
-`pass` does one round and exits: it starts the juniors whose hand-offs wait on this host, oldest
-first, within the limits of `script/orchestrator_pass.py`, which says each step, its limits and its
-files. It then starts a repository owner in each repository that passes the seating tests of
-`skills/queue/SKILL.md`. It calls no model and waits for no run. It prints one line for each record,
-`junior <session> <pull request>` or `skip <session> <reason>`, one line `seat <session>
+`pass` does one round and exits. It first moves its checkout with `script/stable_worktree move`, and
+ends there when it moved it. Then it starts the waiting reviews, the juniors whose hand-offs wait on
+this host, oldest first, and the starts that the launcher queued, within the limits of
+`script/orchestrator_pass.py`, which says each step, its limits and its files. It then starts a
+repository owner in each repository that passes the seating tests of `skills/queue/SKILL.md`. It
+calls no model and waits for no run. It prints `review <pull request>` for each review it starts,
+one line for each record, `junior <session> <pull request>` or `skip <session> <reason>`, `queued
+<session> <lane>` or `queued foreground <lane>` for each queued start, `sweep <session>` for the
+sweep that was due, one line `seat <session>
 <repository>` for each owner it starts, and then the line it adds to `pass.log`. `pass --dry-run`
-prints what a pass would do, as `would start junior <session> <pull request>`, `would seat
-<repository> (<reference>)`, `skip <repository> <reason>` and a last line that begins `dry-run`; it
-starts nothing and writes no file of the pass.
-The policy's `[pass]` `starts_per_day` (200 when absent) limits the starts that passes make.
+prints what a pass would do, as `would start review <pull request>`, `would start junior <session>
+<pull request>`, `would start queued <owner> <lane>`, `would sweep` or `skip sweep <word>`, `would
+seat <repository> (<reference>)`, `skip
+<repository> <reason>` and a last line that begins `dry-run`; it starts nothing and writes no file
+of the pass. The policy's `[pass]` `starts_per_day` (200 when absent) limits the starts that passes
+make.
 
 Only a person changes the fleet's state. `pause`, `start` and `pass` are refused inside a session
 the launcher started, before anything is read or written, with `orchestrator: only a person changes
@@ -222,11 +232,27 @@ def command_start(module):
 
 
 def command_status(junior, module, count=None):
-    """Print the gate, the last pass, the launcher's status line, and each run going."""
+    """Print the gate, the last pass, the launcher's status line, when the next sweep is due, and
+    each run going."""
     state = module.snapshot()
     print(state_line(module, state))
     print(f'last pass {load_pass().last_pass(junior, module) or "none"}')
     junior.run_status(junior.parse(['status', '--line'])[1], count=count)
+    passes = load_pass()
+    now = datetime.datetime.now(datetime.timezone.utc)
+    try:
+        # no `pass.json`: a damaged one must not stop `status`
+        word = passes.sweep_word(junior, module, state, {'sweep': {}}, now)
+        if word is None:
+            print('next sweep due now')
+        elif word == 'sweep-later':
+            began = passes.parse_time(passes.previous_sweep(junior)[0]['start'])
+            due = began + datetime.timedelta(minutes=passes.SWEEP_MINUTES)
+            print(f'next sweep due {passes.stamp(due)}')
+        else:
+            print(f'next sweep: {word}')
+    except junior.Failure:
+        print('next sweep: unread')
     for session, row in going(module, state):
         print(run_line(session, row))
     return 0
@@ -278,7 +304,8 @@ def main(argv):
 def selftest():
     """The command over a scratch state, cache and policy directory, with no network."""
     names = ('XDG_STATE_HOME', 'XDG_CACHE_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
-             'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID', 'OPENCODE_BIN')
+             'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID', 'OPENCODE_BIN',
+             'AGENT_WORKFLOW_LEDGER')
     saved = {name: os.environ.get(name) for name in names}
     _junior, module = modules()
     failures = []
@@ -302,7 +329,8 @@ def selftest():
             os.environ['XDG_STATE_HOME'] = os.path.join(home, 'state')
             os.environ['XDG_CACHE_HOME'] = os.path.join(home, 'cache')
             os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
-            for name in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID', 'OPENCODE_BIN'):
+            for name in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID', 'OPENCODE_BIN',
+                         'AGENT_WORKFLOW_LEDGER'):
                 os.environ.pop(name, None)
             yield home
 
@@ -480,6 +508,42 @@ def selftest():
                     f.write(text)
             told = say('status', count=lambda: 0, **person)
             expect('status last pass', (told[0], told[1].split('\n')[1]), (0, 'last pass two'))
+
+        with scratch():
+            ids = _junior.load_agent_id()
+            path = module.default_state_path()
+            write(path, empty())
+            previous = 'ses_' + 'd' * 26
+
+            def next_line():
+                """The exit code and the line that follows the launcher's status line."""
+                told = say('status', count=lambda: 0, **person)
+                lines = told[1].split('\n')
+                return (told[0], lines[3] if len(lines) > 3 else None)
+
+            never = next_line()
+            began = minutes_ago(10)
+            ids.append_row(ids.default_ledger(), {
+                'row': 'launch', 'agent': ids.uuid7(), 'parent': None, 'harness': 'opencode',
+                'handle': previous, 'model': None, 'agent_type': 'shepherd', 'host': 'h',
+                'start': began, 'tool_use_id': None})
+            due = (datetime.datetime.strptime(began, TIME_FORMAT)
+                   + datetime.timedelta(minutes=60)).strftime(TIME_FORMAT)
+            later = next_line()
+            write(path, empty(rows=[row(previous, os.getpid(), 'o', 'l')]))
+            runs = next_line()
+            write(path, empty())
+            with open(os.path.join(os.path.dirname(path), 'pass.json'), 'w',
+                      encoding='utf-8') as f:
+                f.write('{')
+            damaged = next_line()
+            os.unlink(ids.default_ledger())
+            os.makedirs(ids.default_ledger())
+            unreadable = next_line()
+            expect('status next sweep', (never, later, runs, damaged, unreadable),
+                   ((0, 'next sweep due now'), (0, f'next sweep due {due}'),
+                    (0, 'next sweep: sweep-runs'), (0, f'next sweep due {due}'),
+                    (0, 'next sweep: unread')))
 
         with scratch():
             folder = sessions_folder()
