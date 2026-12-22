@@ -105,7 +105,7 @@ DEFAULTS = {
     },
     'ledger': {
         'wip_limit': 4,
-        'wip_limit_by_repository': {'nifeos/agent_workflow': 8},
+        'wip_limit_by_repository': {'nifeos/agent_workflow': 16},
     },
     'triage': {
         'budget': 10,
@@ -420,10 +420,10 @@ def selftest():
     cases = [
         ('shipped default wip limit', shipped['ledger']['wip_limit'], 4),
         ('shipped agent_workflow limit',
-         wip_limit_for(shipped, 'nifeos/agent_workflow'), 8),
+         wip_limit_for(shipped, 'nifeos/agent_workflow'), 16),
         ('shipped other repository limit', wip_limit_for(shipped, 'nifeos/nife'), 4),
         ('shipped mixed-case repository lookup',
-         wip_limit_for(shipped, 'NifeOS/agent_workflow'), 8),
+         wip_limit_for(shipped, 'NifeOS/agent_workflow'), 16),
     ]
     with tempfile.TemporaryDirectory() as tmp:
         override_path = os.path.join(tmp, 'override.toml')

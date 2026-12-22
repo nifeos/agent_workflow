@@ -509,7 +509,7 @@ def selftest():
         ('default ready', labels['ready'], ('triaged', 'agent-ready')),
         ('default wip limit', wip_limit, 4),
         ('shipped agent_workflow limit',
-         config.wip_limit_for(settings, 'nifeos/agent_workflow'), 8),
+         config.wip_limit_for(settings, 'nifeos/agent_workflow'), 16),
     ]
 
     # 201 untriaged issues over three pages: the oldest must still be read.
