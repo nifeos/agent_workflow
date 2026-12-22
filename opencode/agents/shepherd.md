@@ -207,8 +207,9 @@ session, since `here` means that session. Act on each line by its route:
 
 An owner string `opencode@<this host>/<session>` is an opencode run, a bracketed junior or a
 shepherd. Run `script/opencode_junior wait <session> --timeout 0`: `running` keeps the owner live,
-and an ended run routes by the routing table, which releases its owner and launches the senior the
-waiter's brief calls for. An owner on another host is that host's to check.
+and an ended run routes by the row for its role in the routing table. Only a junior's row releases
+its owner and launches the senior that the waiter's brief calls for. An owner on another host is
+that host's to check.
 
 Never release an owner line on a listing alone. A parked pull request has its owner released when
 it is parked (`skills/queue/SKILL.md`, "The owner line").
