@@ -259,7 +259,8 @@ process lives as `alive=<yes|no>`, by the check the next admission's `reclaim_st
 queue, then `reviews waiting <n>` (always, 0 included), the number of reviews that wait in the
 host's review list (`script/review_wait`), and one line for each entry of it, the waiting ones
 first, `review <owner>/<repo>#<N> state=<waiting|running> owner=<owner> requested=<time>
-failures=<n>`, without the brief; then the hand-offs, the policy source and the budget, reading
+failures=<n>`, without the brief; then the hand-offs, the policy source, the unfinished count and
+the budget, reading
 the state under the lock without reclaiming or writing it. An admitted row records that directory
 in `dir`; a row without one reads its session's state file, else opencode's export, else
 `unknown`. `continue` takes no slot. The disk floor runs the policy's `prune_command` once before
@@ -282,7 +283,10 @@ with neither, no exception can apply. The refusal is exit 2 and one line,
 entry or lease. A queued start is checked again when `drain` lets it go: a refused one is dropped,
 with `opencode_junior: dropped the queued start of <lane>: <the refusal>` on stderr, and `drain`
 goes on to the next entry in the same call, so that the entry does not hold the ones behind it. The
-issue stays open for a later start.
+issue stays open for a later start. Each count that is read is kept in `unfinished.json` beside the
+orchestrator's state file, and `status` prints it after the `policy` line, with no read of its own:
+`unfinished <count>/<limit> read=<time> exempt=<list>`, or `unfinished unread/<limit> read=none`
+when no count is kept.
 
 `status --line` prints only `slots <in use>/<limit> · launchable <n> · queued <n>`. The slots and
 queue counts are those `status` prints. The launchable count is the issues that pass tests 1 to 4
@@ -2348,6 +2352,26 @@ def owner_of(ids, parent):
     return f"{record['harness']}@{record['host']}/{parent}"
 
 
+def unfinished_path(orchestrator):
+    """`unfinished.json`, beside the orchestrator's state file."""
+    return os.path.join(os.path.dirname(orchestrator.default_state_path()), 'unfinished.json')
+
+
+def read_unfinished(path):
+    """The kept count of unfinished pull requests, `{"count", "read"}`, or None when the file is
+    absent or malformed."""
+    try:
+        with open(path, encoding='utf-8') as f:
+            record = json.load(f)
+        parse_utc(record['read'])
+        count = record['count']
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+        return None
+    return record
+
+
 def refuse_new_lane(orchestrator, issue):
     """Refuse a new lane for `issue` (or one that names none) with `Capped` at the limit on
     unfinished pull requests, or when they cannot be counted. An exempt issue reads nothing.
@@ -2378,6 +2402,10 @@ def refuse_new_lane(orchestrator, issue):
     except Exception as err:
         reason = ' '.join(str(err).split())[:200]
         raise Capped(f'cannot count the unfinished pull requests ({reason}), {refused}')
+    try:
+        write_launchable(unfinished_path(orchestrator), {'count': count, 'read': utc_now()})
+    except OSError as err:
+        print(f'opencode_junior: unfinished count not kept: {err}', file=sys.stderr)
     if not start:
         raise Capped(f'{count} unfinished pull requests, {refused}')
 
@@ -2924,6 +2952,9 @@ def run_status(args, count=None, now=None):
           f"disk_floor_gb={policy['disk_floor_gb']} reserve_usd={policy['reserve_usd']} "
           f"prune_command={json.dumps(policy['prune_command'])} order={policy['order']} "
           f"minutes_per_rank={policy['minutes_per_rank']}")
+    kept = read_unfinished(unfinished_path(orchestrator)) or {'count': 'unread', 'read': 'none'}
+    print(f"unfinished {kept['count']}/{policy['unfinished_limit']} read={kept['read']} "
+          f"exempt={json.dumps(policy['unfinished_exempt'])}")
     if remaining is not None:
         print(f"budget {remaining:.2f} USD reserve={policy['reserve_usd']:.2f} USD")
     else:
@@ -7142,6 +7173,43 @@ def selftest_orchestrator(expect):
                 expect('cap 16 a lane role may name its target in the foreground', by_role,
                        {'senior-engineer': (None, None), 'lane': (None, None),
                         AGENT: refusals, SEAT_ROLE: refusals})
+
+                path = capped('cap-kept', 24, exempt=('o/r',))
+                kept = os.path.join(os.path.dirname(path), 'unfinished.json')
+                unfinished(0, fail='api')
+
+                def shown():
+                    return [line for line in status_of(path)[1]
+                            if line.startswith('unfinished ')]
+
+                absent = shown()
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(kept, 'w', encoding='utf-8') as f:
+                    f.write('{"count": true, "read": "2026-12-22T20:00:00Z"}')
+                unread = 'unfinished unread/24 read=none exempt=["o/r"]'
+                expect('cap 15 status with no kept count reads nothing',
+                       (absent, shown(), gh_calls), ([unread], [unread], []))
+                capped('cap-kept', 24)
+                unfinished(2)
+                called(lambda: run_start(lane_args(issue='o/r#7')))
+                with open(kept, 'rb') as f:
+                    before_bytes = f.read()
+                unfinished(0, fail='api')
+                called(lambda: run_start(lane_args(issue='o/r#7')))
+                with open(kept, 'rb') as f:
+                    after_bytes = f.read()
+                line = shown()[0]
+                expect('cap 15 the count that was read is kept and an unreadable one is not',
+                       (line.startswith('unfinished 2/24 read=2'), line.endswith(' exempt=[]'),
+                        after_bytes == before_bytes, gh_calls[1:]), (True, True, True, []))
+                os.remove(kept)
+                os.mkdir(kept)
+                unfinished(0)
+                code, refusal, recorded, out, err = called(
+                    lambda: run_start(lane_args(issue='o/r#7')))
+                expect('cap 15 a count that cannot be kept does not stop the start',
+                       (refusal, len(recorded), 'unfinished count not kept:' in err),
+                       (None, 1, True))
             finally:
                 globals().update({'gh_read': real_gh_read, 'detach': real_detach,
                                   'git_out': real_git_out})
