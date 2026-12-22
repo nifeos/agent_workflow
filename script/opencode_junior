@@ -4591,7 +4591,8 @@ def selftest_hand_off(expect):
             expect('hand-off 10 a start that fails leaves the hand-off waiting',
                    (r.returncode, r.stderr.split('\n')[0],
                     [record['session'] for record in hand_offs()]),
-                   (1, f'opencode_junior: {tree} is not a directory', [junior]))
+                   (1, f'opencode_junior: {os.path.realpath(tree)} is not a directory',
+                    [junior]))
             os.rename(tree + '.away', tree)
             refused = []
             for who, how in (('claude-code@h/other', 'OPEN'), (owner, 'CLOSED')):
