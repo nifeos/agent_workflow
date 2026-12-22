@@ -7,17 +7,42 @@ THE POLICY. `POLICY_ENV` (`AGENT_WORKFLOW_ORCHESTRATOR`) names an explicit TOML 
 variable is unset, the policy is `$XDG_CONFIG_HOME/agent_workflow/orchestrator.toml`, with
 `~/.config` when `XDG_CONFIG_HOME` is unset or empty. A policy that is absent falls back to
 `DEFAULTS` and says so once on stderr. A found file overlays `DEFAULTS` key by key; an unknown
-section or key, or a value of the wrong type or range, is refused. The seven keys are `slots`,
-`per_owner`, `disk_floor_gb`, `reserve_usd`, `prune_command`, `order` and `minutes_per_rank`;
-`load_policy` adds `source`, the path it read or `built-in-defaults`.
+section or key, or a value of the wrong type or range, is refused. The eight keys are `slots`,
+`per_owner`, `disk_floor_gb`, `reserve_usd`, `prune_command`, `order`, `minutes_per_rank` and
+`starts_per_day`; `load_policy` adds `source`, the path it read or `built-in-defaults`.
+
+`[pass]` `starts_per_day` is read by `script/orchestrator pass` alone, is an integer at least 0
+(0 means that a pass starts nothing) and is 200 when absent, from `PASS_DEFAULTS`. It counts the
+starts that passes make in the last 24 hours. It does not count what a started run starts in turn,
+nor a start that a person makes, so it stops a loop that runs away and is not a budget. It is 200
+because the 24 hours before it was chosen had 99 senior runs and 65 owner seats on one host, about
+165 starts that passes would make. A launcher from a checkout older than the one that added
+`[pass]` refuses a policy file that holds it (`unknown section`), so a person adds the section only
+after the checkout that the fleet runs from has this key. The names `starts_per_day` and `[pass]`
+are provisional.
+
+Name: provisional, `starts_per_day`, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass.
 
 THE STATE. `default_state_path()` is `$XDG_STATE_HOME/agent_workflow/orchestrator.json`, else
 `~/.local/state/agent_workflow/orchestrator.json`. Every read-modify-write holds an exclusive
 `fcntl.flock` on `orchestrator.json.lock` beside it. The directory is created 0700 and the files
 0600; `save_state` writes atomically through a temporary file and `os.replace`. The state is
-`{"rows": [...], "queue": [...], "last_prune": null-or-object}`. A row is `{"session", "owner",
-"lane", "started", "heartbeat", "pid"}`; a queue entry is `{"requested", "owner", "lane", "args"}`,
-where `args` holds what a `start` needs to run again.
+`{"rows": [...], "queue": [...], "last_prune": null-or-object}`. `gate` is absent until it is
+first set, and an object after that; a null one refuses, as THE GATE says. `reviews` is absent
+until it is first written, and a list after that, as THE REVIEWS says; an entry of it has
+`failed_at` once a run of it has failed. A row is
+`{"session", "owner", "lane", "started", "heartbeat", "pid"}`; a queue entry is `{"requested",
+"owner", "lane", "args"}`, where `args` holds what a `start` needs to run again.
+
+THE GATE. `gate(state)` reads the state's `gate`: no key is `(STARTED, None)`, the fleet started.
+The value must be an object whose `state` is `STARTED` or `PAUSED` and whose `since` is a
+string, and anything else raises `Error`, so a damaged or newer state refuses. `refuse_closed`
+raises `GateClosed` unless the fleet is started, naming the command a person runs to open it.
+`require_open(path)` reads a snapshot of `path` and refuses it. `set_gate(word, path)` writes
+`{"state": word, "since": utc_now()}` under the lock and returns `(word, since, changed)`, keeping
+the time and writing nothing when the state already names that word. `admit` and `drain` refuse a
+closed gate right after they load the state, before they reclaim, queue or save anything, so a start
+refused while the fleet is paused is not queued.
 
 ADMISSION AND THE QUEUE. `admit` reclaims rows whose launch pid is gone, then admits when a
 slot and the requester's `per_owner` cap allow and, under `order = "earliest-deadline-first"`,
@@ -36,6 +61,32 @@ deadline never moves, so no request starves, and ranks keep their order however 
 grows. `register_pid` and `release` set and remove a row; `continue` resumes a session and
 takes no slot.
 
+THE REVIEWS. `reviews` holds the plan and final reviews that found no slot, apart from `queue`:
+`drain` and `next_index` never read it, and `admit` does not change. `script/review_wait` writes it.
+An entry is a dict: `pull_request` (`<owner>/<repo>#<N>`, unique in the list), `worktree`
+(absolute), `parent` and `owner` (the agent that asked and its owner string), `model` and `timeout`
+(the start's `--model` and `--timeout`), `brief` (the brief's text, at most `REVIEW_BRIEF_BYTES` in
+UTF-8), `requested` (when this review was last asked for), `queued` (when the pull request first
+entered the list, which sets the order), `accepted` (true once the launcher has answered
+`not admitted` for it), `pid` and `held` (the process that runs it and since when, both null while
+it waits), `failures` and, after a failed run, `failed_at` (when it failed). An entry is held while
+its `pid` is alive and `held` is less than its `timeout` plus `REVIEW_GRACE_SECONDS` ago, the time
+bound so that a reused pid cannot hold it for ever. One that is not held and is accepted waits.
+`hold_review` takes an entry for a direct run, `return_review` puts it back and `drop_review`
+removes it. `start_reviews` removes the damaged and the never accepted, counts a failure for a
+holder that is gone, and starts the waiting entries, oldest first, while `slots` and `per_owner`
+allow, counting the live rows and what it has started. An entry is removed at `REVIEW_TRIES`
+failures.
+
+A failed review rests `REVIEW_REST_MINUTES` before its next try (`review_rests`), so that a Claude
+limit or a GitHub outage does not use all its tries in minutes. `startable_reviews` gives those
+that wait and do not rest, and `start_reviews` starts only these. A holder that is gone sets no
+`failed_at`, so a review that a reboot cut short starts again at once, and `hold_review` does not
+look at the rest, so a direct run may start a resting review.
+
+Name: provisional, `REVIEW_REST_MINUTES`, `review_rests`, `startable_reviews` and `failed_at`,
+minted 2026-12-22 (UTC) by lane/451-pass-order.
+
 THE DISK. `disk_free_gb` measures the state file's directory. Below `disk_floor_gb`, a configured
 `prune_command` runs once and the disk is measured again. If it is now above the floor, admission
 continues. If not, the dry run is derived by deleting every whitespace-bounded `--remove` token,
@@ -49,8 +100,8 @@ key it returns `(None, measured_cost())` silently. `measured_cost` sums the `cos
 the launcher's own session state files, the smallest fallback available (`script/trial_cost` reads
 no agent ledger). A failed read prints `credit unread` and the measured cost, and never refuses.
 `start` and `drain` refuse a remaining credit under `reserve_usd`; `status` only reports it. The
-routes run on `vercel`, whose balance this does not read (nifeos/agent_workflow#429), so leave the
-key unset: with it set, an empty OpenRouter balance refuses every start.
+routes run on Vercel's Token Pass, whose allowance this does not read (nifeos/agent_workflow#429),
+so leave the key unset: with it set, an empty OpenRouter balance refuses every start.
 
 A `bool` is not a number here. Times are UTC `%Y-%m-%dT%H:%M:%SZ`. GB is 1024 cubed bytes.
 
@@ -83,20 +134,40 @@ DEFAULTS = {
     'order': 'oldest-waiting-first',
     'minutes_per_rank': 60,
 }
+# The keys only `script/orchestrator pass` reads, apart from DEFAULTS, which the launcher's
+# self-test compares.
+PASS_DEFAULTS = {'starts_per_day': 200}
 SECTIONS = {
     'host': ('slots', 'per_owner', 'disk_floor_gb', 'reserve_usd'),
     'remediate': ('prune_command',),
     'queue': ('order', 'minutes_per_rank'),
+    'pass': ('starts_per_day',),
 }
 ORDER = 'oldest-waiting-first'
 DEADLINE_ORDER = 'earliest-deadline-first'
 ORDERS = (ORDER, DEADLINE_ORDER)
 EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
 LATEST = datetime.datetime.max.replace(tzinfo=datetime.timezone.utc)
+STARTED = 'started'
+PAUSED = 'paused'
+GATES = (STARTED, PAUSED)
+# A review's brief is kept in the state, so it has a cap.
+REVIEW_BRIEF_BYTES = 20000
+# How long past its timeout a review is held by a live pid.
+REVIEW_GRACE_SECONDS = 600
+# The failed runs after which a waiting review is removed.
+REVIEW_TRIES = 3
+# How long a failed review rests: three tries then take five hours, the length of the
+# subscription's shorter limit.
+REVIEW_REST_MINUTES = 150
 
 
 class Error(Exception):
     """A refusal the launcher turns into its own `Failure` at the call site."""
+
+
+class GateClosed(Error):
+    """A start refused because the fleet is paused."""
 
 
 # ---- the policy --------------------------------------------------------------------------------
@@ -150,6 +221,9 @@ def _check_value(path, key, value):
     elif key == 'minutes_per_rank':
         if not _is_int(value) or value < 1:
             raise Error(f'{path}: minutes_per_rank must be an integer at least 1')
+    elif key == 'starts_per_day':
+        if not _is_int(value) or value < 0:
+            raise Error(f'{path}: starts_per_day must be an integer at least 0')
 
 
 def _overlay(path, document, values):
@@ -166,15 +240,16 @@ def _overlay(path, document, values):
 
 
 def load_policy(env=None, announce=True):
-    """The flat policy: the seven keys and `source`. A missing default file falls back to DEFAULTS
-    and says so on stderr; an explicit file that is missing or bad is an Error."""
+    """The flat policy: the eight keys and `source`. A missing default file falls back to
+    DEFAULTS and PASS_DEFAULTS and says so on stderr; an explicit file that is missing or bad is an
+    Error."""
     env = os.environ if env is None else env
     explicit = env.get(POLICY_ENV)
     path = policy_path(env)
     if not os.path.exists(path):
         if explicit:
             raise Error(f'{path}: no such policy file')
-        values = dict(DEFAULTS)
+        values = {**DEFAULTS, **PASS_DEFAULTS}
         values['source'] = 'built-in-defaults'
         if announce:
             print(_defaults_line(DEFAULTS), file=sys.stderr)
@@ -186,7 +261,7 @@ def load_policy(env=None, announce=True):
         raise Error(f'{path}: cannot read: {err.strerror}')
     except (tomllib.TOMLDecodeError, ValueError) as err:
         raise Error(f'{path}: cannot parse: {err}')
-    values = dict(DEFAULTS)
+    values = {**DEFAULTS, **PASS_DEFAULTS}
     _overlay(path, document, values)
     values['source'] = path
     return values
@@ -266,6 +341,47 @@ def snapshot(path=None):
     path = default_state_path() if path is None else path
     with locked(path):
         return load_state(path)
+
+
+def gate(state):
+    """The state's gate: `(word, since)`, and `(STARTED, None)` when it names none."""
+    if 'gate' not in state:
+        return STARTED, None
+    value = state['gate']
+    if (isinstance(value, dict) and value.get('state') in GATES
+            and isinstance(value.get('since'), str)):
+        return value['state'], value['since']
+    raise Error(f'the state names no known gate: {json.dumps(value)}')
+
+
+def refuse_closed(state):
+    """Raise `GateClosed` unless the fleet is started, naming the command that opens it."""
+    word, since = gate(state)
+    if word == STARTED:
+        return
+    raise GateClosed(f'the fleet is paused since {since}; a person runs script/orchestrator start')
+
+
+def require_open(path=None):
+    """Refuse a snapshot of `path` when the fleet is paused; a damaged gate is an `Error`."""
+    refuse_closed(snapshot(path))
+
+
+def set_gate(word, path=None):
+    """Set the state's gate to `word`; return `(word, since, changed)`.
+
+    The word the state already names keeps its `since` and writes nothing. A damaged gate raises,
+    for every word.
+    """
+    path = default_state_path() if path is None else path
+    with locked(path):
+        state = load_state(path)
+        old_word, old_since = gate(state)
+        if old_word == word:
+            return old_word, old_since, False
+        state['gate'] = {'state': word, 'since': utc_now()}
+        save_state(path, state)
+        return word, state['gate']['since'], True
 
 
 def is_alive(pid):
@@ -422,6 +538,7 @@ def admit(policy, path, request, session, owner, lane, pid, measure=disk_free_gb
     """
     with locked(path):
         state = load_state(path)
+        refuse_closed(state)
         reclaim_stale(state, out=out)
         rows = state['rows']
         slots = policy['slots']
@@ -486,6 +603,7 @@ def drain(policy, path, make_session, measure=disk_free_gb, run_shell=run_shell,
     """Start the queued request `next_index` names when the slot table and the owner cap allow."""
     with locked(path):
         state = load_state(path)
+        refuse_closed(state)
         reclaim_stale(state, out=out)
         if not state['queue']:
             save_state(path, state)
@@ -519,6 +637,198 @@ def drain(policy, path, make_session, measure=disk_free_gb, run_shell=run_shell,
         state['rows'].append(_row(session, entry['owner'], lane, os.getpid()))
         save_state(path, state)
         return {'started': True, 'request': entry, 'session': session}
+
+
+# ---- the waiting reviews -----------------------------------------------------------------------
+
+def reviews(state):
+    """The state's list of reviews, `[]` when it has none."""
+    value = state.get('reviews', [])
+    if not isinstance(value, list) or not all(isinstance(entry, dict) for entry in value):
+        raise Error('the state\'s reviews are not a list of objects')
+    return value
+
+
+def review_held(entry, alive=is_alive):
+    """Whether a live process holds `entry`, within the time its run can take."""
+    timeout = entry.get('timeout')
+    if not _is_int(timeout) or not alive(entry.get('pid')):
+        return False
+    try:
+        since = datetime.datetime.strptime(entry.get('held'), '%Y-%m-%dT%H:%M:%SZ').replace(
+            tzinfo=datetime.timezone.utc)
+    except (TypeError, ValueError):
+        return False
+    age = datetime.datetime.now(datetime.timezone.utc) - since
+    return age.total_seconds() < timeout + REVIEW_GRACE_SECONDS
+
+
+def waiting_reviews(state):
+    """The accepted entries that no process holds, the first queued first."""
+    waiting = [entry for entry in reviews(state)
+               if not review_held(entry) and entry.get('accepted') is True]
+    return sorted(waiting, key=lambda entry: str(entry.get('queued')))
+
+
+def review_rests(entry, now=None):
+    """Whether `entry` failed under `REVIEW_REST_MINUTES` before `now`, an aware time that is the
+    present one when None. A `failed_at` that does not parse or is in the future does not rest."""
+    try:
+        failed = datetime.datetime.strptime(entry.get('failed_at'), '%Y-%m-%dT%H:%M:%SZ').replace(
+            tzinfo=datetime.timezone.utc)
+    except (TypeError, ValueError):
+        return False
+    if now is None:
+        now = datetime.datetime.now(datetime.timezone.utc)
+    rest = datetime.timedelta(minutes=REVIEW_REST_MINUTES)
+    return datetime.timedelta() <= now - failed < rest
+
+
+def startable_reviews(state):
+    """The waiting reviews that do not rest after a failure, the first queued first."""
+    return [entry for entry in waiting_reviews(state) if not review_rests(entry)]
+
+
+def _failures(entry):
+    value = entry.get('failures')
+    return value if _is_int(value) and value >= 0 else 0
+
+
+def _same_review(entries, pull_request):
+    return [entry for entry in entries if entry.get('pull_request') == pull_request]
+
+
+def hold_review(entry, pid, path=None):
+    """Take `entry` for a direct run by `pid`: `running` when another holds that pull request's
+    review, `waiting` when it was waiting already, and `new` when it was added."""
+    path = default_state_path() if path is None else path
+    with locked(path):
+        state = load_state(path)
+        entries = reviews(state)
+        found = _same_review(entries, entry['pull_request'])
+        if any(review_held(other) for other in found):
+            return 'running'
+        waiting = [other for other in found if other.get('accepted') is True]
+        if waiting:
+            waiting[0].update(pid=pid, held=utc_now())
+            word = 'waiting'
+        else:
+            entries = [other for other in entries if other not in found]
+            entries.append(dict(entry, accepted=False, pid=pid, held=utc_now()))
+            word = 'new'
+        state['reviews'] = entries
+        save_state(path, state)
+        return word
+
+
+def return_review(pull_request, pid, failed=False, entry=None, path=None):
+    """Make the review that `pid` holds wait again, and give its position among those that wait,
+    or None when it is gone. `entry` replaces it as an accepted one that keeps its place."""
+    path = default_state_path() if path is None else path
+    with locked(path):
+        state = load_state(path)
+        entries = reviews(state)
+        for index, held in enumerate(entries):
+            if held.get('pull_request') == pull_request and held.get('pid') == pid:
+                break
+        else:
+            return None
+        if entry is not None:
+            new = dict(entry, accepted=True)
+            if isinstance(held.get('queued'), str):
+                new['queued'] = held['queued']
+            if _is_int(held.get('failures')) and held['failures'] >= 0:
+                new['failures'] = held['failures']
+            if isinstance(held.get('failed_at'), str):
+                new['failed_at'] = held['failed_at']
+            held = entries[index] = new
+        held.update(pid=None, held=None)
+        if failed:
+            held['failures'] = _failures(held) + 1
+            held['failed_at'] = utc_now()
+            if held['failures'] >= REVIEW_TRIES:
+                del entries[index]
+        state['reviews'] = entries
+        save_state(path, state)
+        for position, waiting in enumerate(waiting_reviews(state), 1):
+            if waiting.get('pull_request') == pull_request:
+                return position
+        return None
+
+
+def drop_review(pull_request, pid, path=None):
+    """Remove the review that `pid` holds; none, no write."""
+    path = default_state_path() if path is None else path
+    with locked(path):
+        state = load_state(path)
+        entries = reviews(state)
+        kept = [entry for entry in entries
+                if not (entry.get('pull_request') == pull_request and entry.get('pid') == pid)]
+        if len(kept) != len(entries):
+            state['reviews'] = kept
+            save_state(path, state)
+
+
+def start_reviews(policy, spawn, path=None):
+    """Start the waiting reviews that fit, with `spawn(pull_request)`, which gives a pid.
+
+    Returns `(started, dropped, waiting, reason)`: the pull requests started, `(pull request,
+    cause)` for each entry removed, how many still wait, and why one of them did not start.
+    """
+    path = default_state_path() if path is None else path
+    with locked(path):
+        state = load_state(path)
+        refuse_closed(state)
+        dropped = []
+        kept = []
+        for entry in reviews(state):
+            name = entry.get('pull_request')
+            strings = ('pull_request', 'owner', 'requested', 'queued')
+            if (not all(isinstance(entry.get(key), str) for key in strings)
+                    or not _is_int(entry.get('failures')) or entry['failures'] < 0):
+                dropped.append((name if isinstance(name, str) else '-', 'a damaged entry'))
+                continue
+            if not review_held(entry):
+                if entry.get('accepted') is not True:
+                    dropped.append((name, 'never accepted'))
+                    continue
+                if entry.get('pid') is not None:
+                    entry.update(pid=None, held=None, failures=entry['failures'] + 1)
+                    if entry['failures'] >= REVIEW_TRIES:
+                        dropped.append((name, f'{entry["failures"]} failures'))
+                        continue
+            kept.append(entry)
+        if 'reviews' in state:
+            state['reviews'] = kept
+        rows = [row for row in state['rows'] if is_alive(row.get('pid'))]
+        slots = policy['slots']
+        per_owner = policy['per_owner']
+        waiting = waiting_reviews(state)
+        startable = startable_reviews(state)
+        started = []
+        owners = []
+        reason = None
+        for entry in startable:
+            if len(rows) + len(started) >= slots:
+                reason = f'slots full {len(rows) + len(started)}/{slots}'
+                break
+            owner = entry['owner']
+            count = _count_owner(rows, owner) + owners.count(owner)
+            if count >= per_owner:
+                reason = f'per_owner cap {count}/{per_owner} for {owner}'
+                continue
+            try:
+                pid = spawn(entry['pull_request'])
+            except OSError as err:
+                reason = f'spawn failed: {err}'
+                break
+            entry.update(pid=pid, held=utc_now())
+            started.append(entry['pull_request'])
+            owners.append(owner)
+        if reason is None and len(startable) < len(waiting):
+            reason = 'resting after a failure'
+        save_state(path, state)
+        return started, dropped, len(waiting) - len(started), reason
 
 
 # ---- the money ---------------------------------------------------------------------------------
