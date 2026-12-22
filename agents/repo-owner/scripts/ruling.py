@@ -48,8 +48,9 @@ outsider never holds write permission.
 `Ruling:` line from an untrusted author is ignored and changes nothing, and no untrusted text is
 printed or returned. Membership is read once per run. A comment whose body starts with `Ask:`
 never rules: the ask comment is the question, and a ruling quoted inside it is not an answer to it.
-A trusted `Ruling:` line whose text contains `(provisional)` is the repository owner's provisional
-ruling on a two-way door, so `pending` and `apply` do not read it and it adds no `architect-ruled`.
+A trusted `Ruling:` line that carries a provisional mark, `(provisional)` or `<letter>,
+provisional (<date>)`, is the repository owner's provisional ruling on a two-way door, so `pending`
+and `apply` do not read it and it adds no `architect-ruled`.
 
 Exit 0 on success, 1 when GitHub or the configuration fails, 2 on bad usage.
 
@@ -63,8 +64,9 @@ as a heading, so an item that keeps `needs-architect` after one is listed by nei
 `asks`. The gate and `asks` test different author sets, for the reason above. A label added by a
 workflow's own `GITHUB_TOKEN` starts no workflow, so the gate does not see it, and `asks` does. The
 gate checks that a reason is stated, not that it is true: the owner's audit does that. A ruling by
-the architect whose `Ruling:` line contains `(provisional)` is read as the owner's, so the item
-keeps `needs-architect` until a `Ruling:` line without the mark is posted.
+the architect whose `Ruling:` line carries a provisional mark (`(provisional)` or `<letter>,
+provisional (<date>)`) is read as the owner's, so the item keeps `needs-architect` until a
+`Ruling:` line without the mark is posted.
 """
 
 import contextlib
@@ -84,7 +86,8 @@ HOLD = 'blocked'
 RULED = 'architect-ruled'
 RULING = re.compile(r'^Ruling:[ \t]*(.+?)[ \t]*$', re.M)
 ASK_RULED = re.compile(r'^(?:Ruling:[ \t]*\S|#+[ \t]+Ruling\b)', re.M)
-PROVISIONAL = re.compile(r'\(provisional\)', re.I)
+PROVISIONAL = re.compile(
+    r'\(provisional[ \t]*[),;:]|,[ \t]+provisional[ \t]*(?:[(.,;:]|$)', re.I)
 FAILS = re.compile(
     r'^Fails the two-way test:[ \t]*(one-way door|security and trust|money|outward step'
     r'|public name|standing approval)[;:.,][ \t]+\S', re.M | re.I)
@@ -127,9 +130,9 @@ def find_ruling(comments, trusted, since):
     A comment counts only when its author is a trusted human member and its `created_at` is
     strictly after `since`, or always when `since` is None. Its first `Ruling:` line with text
     after the colon is the ruling, stripped, so a line of whitespace or a carriage return is not
-    one. A ruling whose text contains `(provisional)` is the owner's provisional ruling on a
-    two-way door and is not read. A comment whose body starts with `Ask:` never rules, and an
-    untrusted comment is never read."""
+    one. A ruling that carries a provisional mark, `(provisional)` or `<letter>, provisional
+    (<date>)`, is the owner's provisional ruling on a two-way door and is not read. A comment
+    whose body starts with `Ask:` never rules, and an untrusted comment is never read."""
     found = None
     for comment in comments:
         if not isinstance(comment, dict):
@@ -576,7 +579,10 @@ def selftest():
     add('o/r', 13, [LABEL], events=[[event('labeled', '2027-01-05T00:00:00Z', LABEL)]],
         comments=[[comment(113, '2027-01-05T01:00:00Z',
                            'Ruling: A (provisional), correcting the earlier ruling.')]])
-    listing('o/r', LABEL, [31, 10, 7, 9, 11, 12, 13])
+    add('o/r', 14, [LABEL], events=[[event('labeled', '2027-01-05T00:00:00Z', LABEL)]],
+        comments=[[comment(114, '2027-01-05T01:00:00Z',
+                           'Ruling: A, provisional (2027-01-05 UTC). Keep it.')]])
+    listing('o/r', LABEL, [31, 10, 7, 9, 11, 12, 13, 14])
 
     u41 = 'https://github.com/o/asks/issues/41#issuecomment-410'
     u42 = 'https://github.com/o/asks/issues/42#issuecomment-420'
@@ -822,6 +828,12 @@ def selftest():
                 (11, 12, 13), provisional):
             cases.append((name, (found[0], found[1], found[4]),
                           (0, f'o/r#{number} unchanged: no trusted ruling\n', ())))
+
+        rc, out, err, made_calls, made_writes = run_main(['apply', 'o/r#14'])
+        cases.append((
+            'a provisional ruling written with a comma adds nothing',
+            (rc, out, made_writes),
+            (0, 'o/r#14 unchanged: no trusted ruling\n', ())))
 
         rc, out, err, made_calls, made_writes = run_main(['apply', 'o/r#8'])
         cases.append((
