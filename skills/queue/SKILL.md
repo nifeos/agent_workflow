@@ -632,7 +632,8 @@ owner string and whose `lane=` is the issue, and which `slots` and `per_owner` c
 The seat's run lasts until its lanes end, bounded by the seat's own `--timeout` (7200 seconds by
 default); the launcher stops any lane still running when the seat's run ends, so a seat's `wait`
 prints `succeeded` or `failed` only after its lanes have ended. A seat runs at most `per_owner`
-lanes at once, the same value that bounds seats per repository.
+lanes at once, the same value that bounds seats per repository; a host whose `per_owner` is below
+the free slots fills a seat's lanes only that far.
 
 A seating pass reads the repositories that have a ledger issue, in name order:
 

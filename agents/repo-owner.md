@@ -377,10 +377,10 @@ Every owner run except a triage-only run ends its work by topping up. The thrott
 organization's launcher slot pool, not a per-repository limit: one repository with launchable
 issues may take every free slot it can fill.
 While `script/opencode_junior status` prints `slots <used>/<total>` with `<used>` below
-`<total>`, launch a lane for the next launchable issue, until the slots are full or no
-launchable issue is left. The pool is shared by every owner seat, the orchestrator and the
-shepherd, and a seat's own row counts toward `<used>`, so read the status again before each
-launch.
+`<total>`, launch a lane for the next launchable issue, until the slots are full or no launchable
+issue is left. The pool is shared by every owner seat, the orchestrator and the shepherd, and a
+seat's own row counts toward `<used>`, so read the status again before each launch. `status`
+reads the pool of the host it runs on.
 
 The lanes in flight are the open pull requests in the repository whose body's first line is the
 owner line (`skills/queue/SKILL.md`, "The owner line"), draft or ready, whatever owner it names.
@@ -471,11 +471,12 @@ decision-maker.
 
 When the top-up ends, the ledger's Not doing names each issue that `triage.py ready` listed and
 the top-up did not launch, with its reason: the organization's slots were full (one line may name
-every issue left for that reason), the test it failed and what failed it (the hold label, the
-verdict, the blocker, the pull request or the open dependency), or the harness that cannot launch
-it. The report gives the lanes launched, the lanes in flight before and after the top-up written as
-`lanes in flight <n>`, and the slots in use against the pool total before and after the top-up
-written as `slots <used>/<total>`.
+every issue left for that reason), the launcher refused the start (its printed reason; one line
+may name every issue left for that reason), the test it failed and what failed it (the hold
+label, the verdict, the blocker, the pull request or the open dependency), or the harness that
+cannot launch it. The report gives the lanes launched, the lanes in flight before and after the
+top-up written as `lanes in flight <n>`, and the slots in use against the pool total before and
+after the top-up written as `slots <used>/<total>`.
 
 ## Cross-repository requests
 
