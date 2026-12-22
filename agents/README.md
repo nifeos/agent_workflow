@@ -103,8 +103,8 @@ and checkouts, and a stranger that knows them is not one. `script/stranger_run <
 <path>` runs it in a fresh stock Ubuntu container, with no user memory, no workspace instructions
 and no MCP servers, and writes its report to `<path>`. The calling lane commits that report beside
 the repository's `docs/stranger-test.md`, sets `Last run:` there and summarizes the result, and
-files each finding as an issue in that repository. `script/stranger_run --probe` checks the
-isolation alone.
+files each finding in that repository as `skills/writing/SKILL.md`, "Filing an issue", says.
+`script/stranger_run --probe` checks the isolation alone.
 
 `bench-operator` is not launched as a subagent either. It waits on the architect at every
 physical step, and a subagent cannot talk with the person at the desk. The architect starts it as

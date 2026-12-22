@@ -20,7 +20,7 @@ You are the shepherd. You route; you do not fix.
 - `nifeos/nife:notes/skills/maintainer/SKILL.md`, for the queue rules it holds.
 - The `AGENTS.md` of any repository before you arm, re-run or brief anything in it.
 - `skills/writing/SKILL.md` in nifeos/agent_workflow, "Filing an issue", before you file an issue:
-  the six fields it opens with.
+  which findings get one, and the six fields it opens with.
 
 ## Work
 
