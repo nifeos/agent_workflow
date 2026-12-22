@@ -7,7 +7,8 @@
     triage.py hold <owner>/<repo> <N> --label L
     triage.py release <owner>/<repo> <N> --label L
     triage.py inbox <owner>/<repo> [--dry-run] triage the inbox within the configured budget
-    triage.py missing <owner>/<repo>           incomplete trusted issues not yet commented on
+    triage.py missing <owner>/<repo>           incomplete issues from trusted authors, not yet
+                                               commented on
     triage.py stale <owner>/<repo> [<owner>/<repo>...]
                                                print repositories with a stale untriaged issue
     triage.py --selftest
@@ -28,6 +29,11 @@ configuration (`claim.command`); this script reads and labels, and does not clai
 call per issue. The configured claim command refuses such an issue, so a stale ready line is a
 report to check.
 
+`list` and `ready` print an issue's title only when its author is trusted or `trust.py` accepts it.
+An issue that is not accepted is printed as `#<number> untrusted intake`, with no title, body or
+comment. The `intake-untrusted` label is never consulted: an accepted issue that still carries it is
+printed normally.
+
 Every command reads every open issue, oldest first, by paging through the repository's open issues
 in creation order (`issues`), so a repository with more open issues than one page loses none of
 them.
@@ -36,9 +42,11 @@ them.
 supplies `budget`, at most this many untriaged issues one run acts on, oldest first, and
 `age_hours`, the age past which an untriaged issue is stale for `stale`; the shipped values remain
 10 and 24, and both are integers at least 1. `inbox` reads the untriaged issues oldest first and
-stops after the configured budget. An issue whose author is not trusted under `[trust]` is printed
-as `#<number> untrusted intake` and is neither labelled nor commented on, and it does not count
-against the budget. An issue with the six labelled fields, Customer, Driver, Scope or What,
+stops after the configured budget. An issue is acted on when its author is trusted under `[trust]`
+or `trust.py` accepts it (`trust.acceptance`); an issue that is not accepted is printed as
+`#<number> untrusted intake`, with no title, body or comment, is neither labelled nor commented on,
+and does not count against the budget. An acceptance check that raises `config.Failure` withholds
+the issue. An issue with the six labelled fields, Customer, Driver, Scope or What,
 Acceptance, Dependencies or Needs or a non-empty `Blocked-by:` or `Blocked by:` line, and Priority,
 bold or plain and case-insensitive, each with non-empty text after the colon or written as an issue
 form renders it (a `### <name>` heading whose section, up to the next heading, holds text other than
@@ -48,33 +56,47 @@ comma and a space, and no ready label. An incomplete issue already carrying a `T
 comment from a trusted author is skipped; once its fields are added, by its author or its owner, a
 later run labels it, comment or not. An issue labelled `escaped-defect` with no Priority takes it
 from its `Severity:` line (`high`, `medium` or `low`), and a stated Priority may be higher but not
-lower. `inbox` raises a lower stated Priority to the Severity, edits the Priority field in the body,
-and comments that it raised it. `inbox --dry-run` prints the same lines and changes nothing.
+lower. `inbox` raises a lower stated Priority to the Severity and comments that it raised it; it
+edits the Priority field in the body for a trusted author, and for an author outside `[trust]` it
+comments `PRIORITY_NEEDS_MEMBER_COMMENT` instead and adds the ready label without a body edit.
+An accepted issue whose author is outside `[trust]` is never body-edited: `inbox` comments
+`Triage: missing <names>.` for its missing fields, posts `PRIORITY_NEEDS_MEMBER_COMMENT` instead of
+raising its Priority, and labels it ready. `inbox --dry-run` prints the same lines and changes
+nothing.
 `inbox` prints one line for each acted or untrusted issue and a final line `inbox: triaged <n>,
 missing <n>, untriaged remaining <n>`.
 
 `missing` reads as `inbox` does and changes nothing. It prints `#<number> missing: <names>` for each
-untriaged issue from a trusted author that lacks a field and carries no trusted `Triage: missing`
-comment, oldest first, at most the configured budget. The owner fills those issues' fields from what
-they already say before `inbox` runs (`agents/repo-owner.md`, "Triage").
+untriaged incomplete issue from a trusted author, not yet commented on, oldest first, at most the
+configured budget. An issue that is not accepted prints `#<number> untrusted intake` before the
+budget check and does not count against it. An accepted issue whose author is outside `[trust]` is
+skipped silently, without a missing line or an `untrusted intake` line, and does not count against
+the budget, because the owner fills only issues authored by a trusted author and must not edit its
+body. The owner fills those issues' fields from what they already say before `inbox` runs
+(`agents/repo-owner.md`, "Triage").
 
-`inbox` acts on trusted authors only and loads trust with `trust.load_trust(settings, run=gh)`. A
-`Triage: missing` comment counts only when its author is trusted, and comment authors are checked
-as given, never rewritten as a bot. It stays inside #162's restrictive rule: an outside issue is
-not labelled or commented on, and only a trusted author's `Triage: missing` comment counts;
-widening that rule to accepted outside issues is #162's to set.
+`inbox`, `missing`, `stale`, `list` and `ready` load trust once with
+`trust.load_trust(settings, run=gh)`, and each acts on an issue, or prints its title, only when the
+author is trusted or `trust.py` accepts it. An acceptance check that raises `config.Failure`
+withholds the issue, and an unaccepted issue is never labelled, commented on or printed with its
+title. The `intake-untrusted` label never decides withholding. A `Triage: missing` comment counts
+only when its author is trusted, and comment authors are checked as given, never rewritten as a bot.
+Never edit the body of an accepted issue whose author is outside `[trust]`: any body edit to an
+accepted issue, by its author or its owner, voids its acceptance until a member reapplies the
+accepted label. `inbox` comments instead of editing such an issue's Priority, and `missing` does
+not list it to fill.
 
 `stale` is the trigger command. For each listed repository, `triage.py stale <owner>/<repo>
 [<owner>/<repo>...]` prints `<owner>/<repo>#<number> <hours>h`, with no title, when the oldest
-untriaged issue from a trusted author, not waiting on its author, is older than `age_hours`
+untriaged accepted issue, not waiting on its author, is older than `age_hours`
 (strictly greater), in the order given. It prints nothing for a repository with no such issue older
-than `age_hours`: every untriaged issue is fresh, untrusted or waiting on its author, or there is
+than `age_hours`: every untriaged issue is fresh, not accepted or waiting on its author, or there is
 none. Waiting on its author means the issue is incomplete and already carries a trusted
 `Triage: missing` comment; a complete issue carrying such a comment is not waiting, and is
 reported, as `inbox` labels it.
 
-`stale` calls `now()` once, loads trust once with `trust.load_trust(settings, run=gh)`, acts on
-trusted authors only, and prints no title.
+`stale` calls `now()` once, loads trust once with `trust.load_trust(settings, run=gh)`, reports only
+accepted issues, and prints no title.
 
 `stale` is the trigger command and adds no timer or polling agent.
 
@@ -129,6 +151,11 @@ PRIORITIES = ('low', 'medium', 'high')
 ESCAPED_DEFECT_LABEL = 'escaped-defect'
 PRIORITY_RAISED_COMMENT = ("Priority raised from {stated} to {severity}: an escaped defect's "
                            'Priority is at least its Severity.')
+PRIORITY_NEEDS_MEMBER_COMMENT = (
+    "Priority {stated} is below its Severity {severity}: an escaped defect's Priority is at "
+    "least its Severity. A member must raise it, because this issue's author is outside [trust] "
+    "and editing its body voids its acceptance. The member must then reapply the accepted "
+    "label.")
 PRIORITY_FIELD = re.compile(r'(\s*(?:\*\*)?priority(?:\*\*)?:\s*(?:\*\*)?\s*)([A-Za-z]+)',
                             re.IGNORECASE)
 WORK_FORM = os.path.normpath(os.path.join(
@@ -399,21 +426,55 @@ def form_body(elements, values):
         for element in elements) + '\n'
 
 
-def issue_author_trusted(issue, trusted):
-    author = issue.get('author') or {}
+def author_login(author):
+    """The login to pass to `trust.author_trusted`, with a bot written as `<name>[bot]`.
+
+    A GraphQL bot whose login is `app/<name>` becomes `<name>[bot]`, a bot login without the suffix
+    gets it, an already suffixed bot login is unchanged, and no author returns None."""
+    if not author:
+        return None
     login = author.get('login')
-    if author.get('is_bot') and isinstance(login, str) and login.startswith('app/'):
-        return trust.author_trusted(login[4:] + '[bot]', trusted)
-    return trust.author_trusted(login, trusted)
+    bot = author.get('is_bot') or author.get('__typename') == 'Bot'
+    if not bot or not isinstance(login, str):
+        return login
+    if login.startswith('app/'):
+        login = login[4:]
+    if not login.endswith('[bot]'):
+        login = login + '[bot]'
+    return login
+
+
+def issue_author_trusted(issue, trusted):
+    return trust.author_trusted(author_login(issue.get('author')), trusted)
+
+
+def issue_accepted(repo, issue, trusted, run=gh):
+    """True when the author is trusted or `trust.acceptance` accepts the issue."""
+    login = author_login(issue.get('author'))
+    if trust.author_trusted(login, trusted):
+        return True
+    item = {
+        'number': issue['number'],
+        'author': login,
+        'author_type': 'Bot' if (issue.get('author') or {}).get('is_bot') else 'User',
+        'labels': sorted(names(issue)),
+        'pull_request': False,
+    }
+    try:
+        verdict = trust.acceptance(repo, item, trusted, run=run)
+    except Failure:
+        return False
+    return isinstance(verdict, trust.Verdict) and verdict.accepted
 
 
 def has_triage_comment(issue, trusted):
     for comment in issue.get('comments', []):
+        login = (comment.get('author') or {}).get('login')
+        if not trust.author_trusted(login, trusted):
+            continue
         body = comment.get('body')
         if isinstance(body, str) and body.startswith(TRIAGE_MISSING_PREFIX):
-            login = (comment.get('author') or {}).get('login')
-            if trust.author_trusted(login, trusted):
-                return True
+            return True
     return False
 
 
@@ -426,9 +487,9 @@ def created_at(issue):
         raise Failure(f"issue #{issue.get('number')}: bad createdAt {value!r}")
 
 
-def oldest_untriaged(items, labels, trusted):
+def oldest_untriaged(repo, items, labels, trusted):
     kept = [issue for issue in untriaged(items, labels)
-            if issue_author_trusted(issue, trusted)
+            if issue_accepted(repo, issue, trusted)
             and (not missing_fields(issue.get('body'), names(issue))
                  or not has_triage_comment(issue, trusted))]
     if not kept:
@@ -441,7 +502,7 @@ def now():
 
 
 def stale_line(repo, items, labels, age_hours, current, trusted):
-    oldest = oldest_untriaged(items, labels, trusted)
+    oldest = oldest_untriaged(repo, items, labels, trusted)
     if oldest is None:
         return None
     age = current - created_at(oldest)
@@ -483,7 +544,7 @@ def inbox(repo, settings, dry_run=False):
         if acted >= budget:
             break
         number = issue['number']
-        if not issue_author_trusted(issue, trusted):
+        if not issue_accepted(repo, issue, trusted):
             print(f'#{number} untrusted intake')
             continue
         absent = missing_fields(issue.get('body'), names(issue))
@@ -494,10 +555,15 @@ def inbox(repo, settings, dry_run=False):
                 raised = priority_raise(issue)
                 if raised is not None:
                     stated, severity = raised
-                    gh('issue', 'edit', str(number), '-R', repo, '--body-file', '-',
-                       input_text=replace_priority(issue.get('body') or '', severity))
-                    gh('issue', 'comment', str(number), '-R', repo, '--body',
-                       PRIORITY_RAISED_COMMENT.format(stated=stated, severity=severity))
+                    if issue_author_trusted(issue, trusted):
+                        gh('issue', 'edit', str(number), '-R', repo, '--body-file', '-',
+                           input_text=replace_priority(issue.get('body') or '', severity))
+                        gh('issue', 'comment', str(number), '-R', repo, '--body',
+                           PRIORITY_RAISED_COMMENT.format(stated=stated, severity=severity))
+                    else:
+                        gh('issue', 'comment', str(number), '-R', repo, '--body',
+                           PRIORITY_NEEDS_MEMBER_COMMENT.format(stated=stated,
+                                                                severity=severity))
                 primary = apply_ready_label(repo, number, labels)
             print(f'#{number} triaged: {primary}')
             triaged += 1
@@ -518,7 +584,8 @@ def inbox(repo, settings, dry_run=False):
 
 
 def missing(repo, settings):
-    """Print the incomplete trusted issues not yet commented on, oldest first, and change nothing."""
+    """Print the incomplete issues from trusted authors, not yet commented on, oldest first,
+    and change nothing."""
     labels = settings['labels']
     budget = settings['triage']['budget']
     trusted = trust.load_trust(settings, run=gh)
@@ -526,10 +593,13 @@ def missing(repo, settings):
                      key=lambda i: (i.get('createdAt') or '', i['number']))
     shown = 0
     for issue in pending:
-        if shown >= budget:
-            break
+        if not issue_accepted(repo, issue, trusted):
+            print(f"#{issue['number']} untrusted intake")
+            continue
         if not issue_author_trusted(issue, trusted):
             continue
+        if shown >= budget:
+            break
         absent = missing_fields(issue.get('body'), names(issue))
         if not absent or has_triage_comment(issue, trusted):
             continue
@@ -593,13 +663,21 @@ def main(argv):
         if args.command == 'missing':
             return missing(args.repo, settings)
         if args.command == 'list':
+            trusted = trust.load_trust(settings, run=gh)
             for issue in untriaged(issues(args.repo), labels):
+                if not issue_accepted(args.repo, issue, trusted):
+                    print(f"#{issue['number']} untrusted intake")
+                    continue
                 state = classify(issue, labels)
                 holds = f" [{', '.join(state['holds'])}]" if state['holds'] else ''
                 print(f"#{issue['number']} {issue['title']}{holds}")
             return 0
         if args.command == 'ready':
+            trusted = trust.load_trust(settings, run=gh)
             for issue in ready(issues(args.repo), labels):
+                if not issue_accepted(args.repo, issue, trusted):
+                    print(f"#{issue['number']} untrusted intake")
+                    continue
                 print(f"#{issue['number']} {issue['title']}")
             return 0
         if args.number is None:
@@ -626,6 +704,7 @@ def main(argv):
 
 def selftest():
     real_gh = gh
+    real_acceptance = trust.acceptance
     settings = config.load(env={})
     labels = settings['labels']
     items = [
@@ -928,6 +1007,20 @@ def selftest():
                        '**Dependencies:** none\n')
         saved_gh = globals()['gh']
         saved_config = os.environ.pop(config.ENV, None)
+        projections = []
+        accepted_numbers = set()
+        failing_numbers = set()
+
+        def fake_acceptance(repository, item, trust_state, run=None):
+            projections.append(item)
+            if item['number'] in failing_numbers:
+                raise Failure('acceptance unreadable')
+            if item['number'] in accepted_numbers:
+                return trust.Verdict(True, trust.ACCEPTED)
+            return trust.Verdict(False, trust.NO_ACCEPTANCE)
+
+        saved_acceptance = trust.acceptance
+        trust.acceptance = fake_acceptance
         try:
             fixture_a = [
                 issue(30, '2026-12-18T00:00:00Z', all_fields),
@@ -964,6 +1057,47 @@ def selftest():
                  ['#30 triaged: triaged', '#31 missing: Acceptance, Priority',
                   'inbox: triaged 1, missing 1, untriaged remaining 1']),
             ]
+
+            fixture_s = [
+                issue(1, '2026-12-18T00:00:00Z', all_fields, title='fresh'),
+                issue(2, '2026-12-18T01:00:00Z', all_fields, title='SECRET-TITLE',
+                      author={'login': 'stranger'}),
+                issue(3, '2026-12-18T02:00:00Z', all_fields, title='ACCEPTED-TITLE',
+                      author={'login': 'stranger'},
+                      label_names=('intake-accepted', 'intake-untrusted')),
+                issue(4, '2026-12-18T03:00:00Z', all_fields, title='REFUSED-TITLE',
+                      author={'login': 'stranger'}, label_names=('intake-accepted',)),
+            ]
+            accepted_numbers.add(3)
+            fake, recorded = fake_inbox(fixture_s)
+            rc, out, _ = run_main(['list', 'o/r'], fake)
+            cases.append(
+                ('list withholds untrusted and prints accepted outside issues',
+                 (rc, out.splitlines(), 'SECRET-TITLE' in out, 'REFUSED-TITLE' in out),
+                 (0, ['#1 fresh', '#2 untrusted intake', '#3 ACCEPTED-TITLE',
+                      '#4 untrusted intake'], False, False)))
+            accepted_numbers.clear()
+
+            fixture_sr = [
+                issue(1, '2026-12-18T00:00:00Z', all_fields, title='fresh',
+                      label_names=('triaged',)),
+                issue(2, '2026-12-18T01:00:00Z', all_fields, title='SECRET-TITLE',
+                      author={'login': 'stranger'}, label_names=('triaged',)),
+                issue(3, '2026-12-18T02:00:00Z', all_fields, title='ACCEPTED-TITLE',
+                      author={'login': 'stranger'},
+                      label_names=('triaged', 'intake-accepted', 'intake-untrusted')),
+                issue(4, '2026-12-18T03:00:00Z', all_fields, title='REFUSED-TITLE',
+                      author={'login': 'stranger'}, label_names=('triaged', 'intake-accepted')),
+            ]
+            accepted_numbers.add(3)
+            fake, recorded = fake_inbox(fixture_sr)
+            rc, out, _ = run_main(['ready', 'o/r'], fake)
+            cases.append(
+                ('ready withholds untrusted and prints accepted outside issues',
+                 (rc, out.splitlines(), 'SECRET-TITLE' in out, 'REFUSED-TITLE' in out),
+                 (0, ['#1 fresh', '#2 untrusted intake', '#3 ACCEPTED-TITLE',
+                      '#4 untrusted intake'], False, False)))
+            accepted_numbers.clear()
 
             def fake_paged(*args, input_text=None):
                 return json.dumps(issue_pages(
@@ -1107,6 +1241,70 @@ def selftest():
                  True),
             ]
 
+            fixture_u = [
+                issue(97, '2026-12-19T00:00:00Z', all_fields,
+                      author={'login': 'stranger'},
+                      label_names=('intake-accepted', 'intake-untrusted')),
+            ]
+            accepted_numbers.add(97)
+            fake, recorded = fake_inbox(fixture_u)
+            rc, out, _ = run_main(['inbox', 'o/r'], fake)
+            cases.append(
+                ('inbox accepts an outside issue by verdict despite untrusted-intake label',
+                 (called(recorded, 'issue', 'edit', '97', '-R', 'o/r',
+                         '--add-label', 'triaged'),
+                  [line for line in out.splitlines() if 'untrusted intake' in line],
+                  '#97 triaged: triaged' in out.splitlines()),
+                 (True, [], True)))
+            accepted_numbers.clear()
+
+            fixture_w = [
+                issue(98, '2026-12-19T00:00:00Z', all_fields,
+                      author={'login': 'stranger'}, label_names=('intake-accepted',)),
+            ]
+            fake, recorded = fake_inbox(fixture_w)
+            rc, out, _ = run_main(['inbox', 'o/r'], fake)
+            cases.append(
+                ('inbox refuses an outside issue with accepted label when the verdict refuses',
+                 ([call for call in recorded
+                   if call[2:3] == ('98',)
+                   and call[:2] in (('issue', 'edit'), ('issue', 'comment'))],
+                  out.splitlines()),
+                 ([], ['#98 untrusted intake',
+                       'inbox: triaged 0, missing 0, untriaged remaining 1'])))
+
+            projections.clear()
+            outside = issue(99, '2026-12-19T00:00:00Z', all_fields,
+                            author={'login': 'stranger'},
+                            label_names=('intake-accepted',))
+            fake, recorded = fake_inbox([outside])
+            projection_trust = trust.load_trust(settings, run=fake)
+            outside_accepted = issue_accepted('o/r', outside, projection_trust)
+            bot_login = author_login({'login': 'app/github-actions', 'is_bot': True})
+            cases.append(
+                ('triage passes the exact trust projection',
+                 (outside_accepted, projections[:], bot_login),
+                 (False,
+                  [{'number': 99, 'author': 'stranger', 'author_type': 'User',
+                    'labels': ['intake-accepted'], 'pull_request': False}],
+                  'github-actions[bot]')))
+
+            fixture_x = [
+                issue(101, '2026-12-19T00:00:00Z', all_fields,
+                      author={'login': 'stranger'}, label_names=('intake-accepted',)),
+            ]
+            failing_numbers.add(101)
+            fake, recorded = fake_inbox(fixture_x)
+            rc, out, _ = run_main(['inbox', 'o/r'], fake)
+            cases.append(
+                ('triage withholds on an acceptance failure',
+                 ([call for call in recorded
+                   if call[2:3] == ('101',)
+                   and call[:2] in (('issue', 'edit'), ('issue', 'comment'))],
+                  '#101 untrusted intake' in out.splitlines()),
+                 ([], True)))
+            failing_numbers.clear()
+
             fixture_e = [
                 issue(52, '2026-12-19T00:00:00Z', all_fields,
                       comments=[comment('Triage: missing Priority.')]),
@@ -1198,6 +1396,60 @@ def selftest():
                  (True, True, True, ['#81 triaged: triaged',
                                      'inbox: triaged 1, missing 0, untriaged remaining 0'])))
 
+            fixture_oa = [
+                issue(110, '2026-12-19T00:00:00Z',
+                      escaped_prefix.format(severity='high') + '**Priority:** low\n',
+                      author={'login': 'stranger'},
+                      label_names=('intake-accepted', 'escaped-defect')),
+            ]
+            accepted_numbers.add(110)
+            fake, recorded = fake_inbox(fixture_oa)
+            rc, out, _ = run_main(['inbox', 'o/r'], fake)
+            cases.append(
+                ('inbox does not edit the body of an accepted outside issue',
+                 (called(recorded, 'issue', 'edit', '110', '-R', 'o/r',
+                         '--add-label', 'triaged'),
+                  called(recorded, 'issue', 'comment', '110', '-R', 'o/r', '--body',
+                         PRIORITY_NEEDS_MEMBER_COMMENT.format(stated='low',
+                                                              severity='high')),
+                  not any('--body-file' in call for call in recorded),
+                  out.splitlines()),
+                 (True, True, True,
+                  ['#110 triaged: triaged',
+                   'inbox: triaged 1, missing 0, untriaged remaining 0'])))
+            accepted_numbers.clear()
+
+            fixture_ob = [
+                issue(111, '2026-12-19T00:00:00Z', half_fields,
+                      author={'login': 'stranger'}, label_names=('intake-accepted',)),
+            ]
+            accepted_numbers.add(111)
+            fake, recorded = fake_inbox(fixture_ob)
+            rc, out, _ = run_main(['inbox', 'o/r'], fake)
+            cases.append(
+                ('inbox comments Triage: missing on an accepted outside issue',
+                 (called(recorded, 'issue', 'comment', '111', '-R', 'o/r', '--body',
+                         'Triage: missing Acceptance, Priority.'),
+                  not any('--body-file' in call for call in recorded),
+                  out.splitlines()),
+                 (True, True,
+                  ['#111 missing: Acceptance, Priority',
+                   'inbox: triaged 0, missing 1, untriaged remaining 1'])))
+            accepted_numbers.clear()
+
+            fixture_oc = [
+                issue(112, '2026-12-18T00:00:00Z', half_fields,
+                      author={'login': 'stranger'}, label_names=('intake-accepted',)),
+                issue(113, '2026-12-19T00:00:00Z', half_fields),
+            ]
+            accepted_numbers.add(112)
+            fake, recorded = fake_inbox(fixture_oc)
+            rc, out, _ = run_main(['missing', 'o/r'], fake, budget_one)
+            cases.append(
+                ('missing skips an accepted outside issue', out.splitlines(),
+                 ['#113 missing: Acceptance, Priority']))
+            accepted_numbers.clear()
+
             fixture_r = [
                 issue(82, '2026-12-18T00:00:00Z', all_fields),
                 issue(83, '2026-12-18T01:00:00Z', half_fields),
@@ -1232,7 +1484,7 @@ def selftest():
             cases.append(
                 ('missing lists trusted incomplete uncommented issues',
                  (rc, out.splitlines()),
-                 (0, ['#63 missing: Acceptance, Priority',
+                 (0, ['#60 untrusted intake', '#63 missing: Acceptance, Priority',
                       '#64 missing: Customer, Driver, Scope, Acceptance, Dependencies, '
                       'Priority'])))
             cases.append(
@@ -1242,7 +1494,7 @@ def selftest():
             fake, recorded = fake_inbox(fixture_m)
             rc, out, _ = run_main(['missing', 'o/r'], fake, budget_one)
             cases.append(('missing stops at the budget', (rc, out.splitlines()),
-                          (0, ['#63 missing: Acceptance, Priority'])))
+                          (0, ['#60 untrusted intake', '#63 missing: Acceptance, Priority'])))
             fake, recorded = fake_inbox(fixture_m)
             rc, out, err = run_main(['missing', 'o/r', '4'], fake)
             cases.append(('missing refuses an issue number', rc, 2))
@@ -1311,6 +1563,13 @@ def selftest():
                 'o/paged': (
                     [issue(96, '2026-12-19T23:00:00Z', '', title='fresh on page one'),
                      issue(95, '2026-12-18T00:00:00Z', '', title='old on page two')], 1),
+                'o/outside': [
+                    issue(49, '2026-12-18T00:00:00Z', '', title='refused outside',
+                          author={'login': 'outsider'}),
+                    issue(50, '2026-12-18T00:00:00Z', '', title='accepted outside',
+                          author={'login': 'outsider'},
+                          label_names=('intake-accepted',)),
+                ],
             }
             stale_calls = []
 
@@ -1352,13 +1611,22 @@ def selftest():
                 cases.append(
                     ('stale reads an old issue past the first page', (rc, out),
                      (0, 'o/paged#95 48h\n')))
+                accepted_numbers.add(50)
+                rc, out, _ = run_main(['stale', 'o/outside'], fake_stale)
+                accepted_numbers.clear()
+                cases.append(
+                    ('stale reports an accepted outside issue', (rc, out),
+                     (0, 'o/outside#50 48h\n')))
             finally:
                 globals()['now'] = saved_now
         finally:
             globals()['gh'] = saved_gh
+            trust.acceptance = saved_acceptance
             if saved_config is not None:
                 os.environ[config.ENV] = saved_config
     cases.append(('stale restores gh', globals()['gh'] is real_gh, True))
+    cases.append(('selftest restores trust acceptance',
+                  trust.acceptance is real_acceptance, True))
     bad = 0
     for label, got, want in cases:
         if got != want:
