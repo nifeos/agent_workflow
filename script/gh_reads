@@ -9,6 +9,10 @@
 each `<name> core <used>/<limit> resets <HH:MM>Z graphql <used>/<limit> resets <HH:MM>Z`, read
 from GitHub's `rate_limit`, which costs nothing. One that cannot be read prints `<name> unread`.
 
+The count can be far too low: GitHub keeps more than one count for a login or an App, and
+`rate_limit` shows one of them (seen on 2026-12-22: 178 there, and 439 in the headers of the
+login's own reads). The `X-Ratelimit-Used` header of several reads is the better measure.
+
 `explain` prints `app` when the rule would send the call with an App's token and `login` when it
 would not. It judges the arguments alone: at run time an environment variable or a terminal can
 still keep a call with the login.
@@ -201,8 +205,8 @@ def _moves_cases():
     yes, no = [], []
     add = lambda cases, *texts: cases.extend(text.split() for text in texts)
     # Test 2: each row of the table, one accepted form and one refused.
-    add(yes, "issue view 1", "issue view 1 -R o/n --json title,body --jq .title",
-        "pr view", "pr view 1 --repo=o/n -t {{.title}} --json=title",
+    add(yes, "issue view 1 --json state", "issue view 1 -R o/n --json title,body --jq .title",
+        "pr view --json title", "pr view 1 --repo=o/n -t {{.title}} --json=title",
         "pr view 1 --json comments --jq .comments", "issue view 1 --json reviews -q .reviews",
         "issue list -L 5 -s all -A someone -a someone --state=open --limit 3",
         "pr list --limit 5 --state open -H branch -B main --head=b --base=main -L 1",
@@ -210,33 +214,41 @@ def _moves_cases():
         "run view 1 -j 2 -a 1 --log --log-failed --exit-status -v --verbose --job=2",
         "run list -w ci -b main -c abc -e push -s success -u someone --limit 3",
         "label list -R o/n --limit 3")
-    add(no, "issue view 1 2", "issue view 1 --comments", "pr view 1 --web",
+    add(no, "issue view 1", "issue view 1 -R o/n", "pr view", "pr view 1 --jq .title",
+        "issue view 1 2 --json title", "issue view 1 --comments --json title",
+        "pr view 1 --web --json title",
         "pr view 1 --json comments", "pr view 1 --json=title,latestReviews",
-        "pr view 1 --json reviews", "pr view 1 --json", "pr view 1 --jq=", "pr view 1 -q.title",
+        "pr view 1 --json reviews", "pr view 1 --json", "pr view 1 --jq= --json title",
+        "pr view 1 -q.title --json title",
         "issue list extra", "issue list -l bug", "issue list --label=bug", "issue list -m v1",
         "issue list --search text", "pr list -A someone", "pr list -a someone",
         "pr list --search text", "pr checks 1 --watch", "pr checks 1 --required=true",
         "pr checks 1 2", "pr diff 1 --json title", "pr diff 1 --web", "run view 1 2",
         "run view 1 --web", "run list 1", "run list --all", "label list --search text",
-        "label list extra", "issue view 1 -R x.ghe.com/o/n", "pr view 1 -R github.com/o/n",
+        "label list extra", "issue view 1 -R x.ghe.com/o/n --json title",
+        "pr view 1 -R github.com/o/n --json title",
         "pr list --repo=https://github.com/o/n", "repo view", "pr edit 1", "pr merge 1",
         "issue comment 1", "issue create", "auth token", "search issues text", "pr",
-        "-R o/n pr view 1", "pr view https://x.ghe.com/o/n/pull/1",
-        "pr view https://github.com/o/n/pull/1", "issue view https://github.com/o/n/issues/1",
-        "pr view some-branch")
+        "-R o/n pr view 1 --json title", "pr view https://x.ghe.com/o/n/pull/1 --json title",
+        "pr view https://github.com/o/n/pull/1 --json title",
+        "issue view https://github.com/o/n/issues/1 --json title",
+        "pr view some-branch --json title")
     # Test 1: each word, in a call that would move without it.
     for word in ("viewer", "authorAssociation", "author_association", "@me", "membersWithRole",
                  "organization(", "user (", "search(", "repositoryOwner", "Collaborator",
                  "releases", "rateLimit", "blockedBy", "blocked_by", "blocking",
-                 "closingIssuesReferences", "env", "$ENV", "env.GH_TOKEN"):
+                 "closingIssuesReferences", "closedByPullRequestsReferences", "parent", "env",
+                 "$ENV", "env.GH_TOKEN"):
         no.append(["pr", "view", "1", "--json", "title", "--jq", word])
     add(no, "pr view 1 --json blockedBy", "pr view 1 --json closingIssuesReferences",
         "api repos/o/n/issues/1/dependencies/blocked_by --jq .", "issue list -a @me",
         "api repos/o/n/issues --jq env.GH_TOKEN", "api repos/o/n/issues -q $ENV",
         "api repos/o/n/issues --jq env", "pr view 1 --json title -q env.GH_TOKEN",
         "api repos/o/n/issues/1/sub_issues --jq .", "pr view 1 --json projectItems",
-        "pr view 1 --json title -q $ENV", "pr view 1 --json title --jq env")
-    add(yes, "api repos/o/n/issues --jq .environment_url")
+        "pr view 1 --json title -q $ENV", "pr view 1 --json title --jq env",
+        "issue view 1 --json closedByPullRequestsReferences")
+    add(yes, "api repos/o/n/issues --jq .environment_url",
+        "api repos/o/n/commits/abc --jq .parents[].sha")
     # Test 3, REST.
     for name in ("issues", "pulls", "commits", "contents", "git", "branches", "tags", "compare",
                  "labels", "milestones", "readme", "check-runs", "check-suites", "rules",
@@ -272,7 +284,8 @@ def _moves_cases():
            query("fragment x on Y { a }"), query("{ a }", "-X", "GET"),
            query("{ a }", "-f", "query={ b }"), query("{ a }", "-F", "body=@file"),
            ["api", "graphql", "-F", "query=@file"], ["api", "graphql"],
-           ["api", "/graphql", "-f", "query={ a }"], query("{ viewer { login } }"), []]
+           ["api", "/graphql", "-f", "query={ a }"], query("{ viewer { login } }"),
+           query("{ repository { issue(number: 1) { parent { number } } } }"), []]
     return [(case, True) for case in yes] + [(case, False) for case in no]
 
 
