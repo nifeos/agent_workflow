@@ -86,18 +86,18 @@ You are the shepherd. You route; you do not fix.
   `senior-engineer` (or resume the owning one) for real failures: a standard lane's Flash senior
   starts with `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent
   <uuid> --detach --pull-request <owner>/<repo>#<N>`, and the launcher runs its waiter
-  (`script/opencode_junior wait <session>`); a security lane's senior runs on Claude Opus 5.5
+  (`script/opencode_junior wait <session>`); a security lane's senior runs on Claude Opus
   under Claude Code (`script/senior_model`; its docstring states the security test), and the
   maintainer starts it. Each brief links
   the pull request and states the event. A brief that has the agent claim says to set
   `NIFE_CLAIM_MODEL` to that agent's own model: `'DeepSeek V4.1 Flash 1214
   <noreply@deepseek.com>'` for an opencode senior, `'DeepSeek V4.1 Flash 1017
-  <noreply@deepseek.com>'` for an opencode junior, `'Claude Sonnet 5.5 <noreply@anthropic.com>'`
-  for a Sonnet junior or senior, and `'Claude Opus 5.5 <noreply@anthropic.com>'` for an Opus
-  senior. Under opencode, launch a standard lane's senior with the `subagent` tool (its
-  definition runs either way) and give a child's brief the whole trailer too, since no launcher note
-  supplies it; a security lane's senior, or an `opus` or `sonnet` arm, is not launched: report it to
-  the maintainer. A junior through `script/opencode_junior` takes its trailer from the launcher.
+  <noreply@deepseek.com>'` for an opencode junior, and, for a Claude agent, the name and address
+  of the trailer its harness gives it. Under opencode, launch a standard lane's senior with the
+  `subagent` tool (its definition runs either way) and give a child's brief the whole trailer too,
+  since no launcher note supplies it; a security lane's senior, or an `opus` or `sonnet` arm, is
+  not launched: report it to the maintainer. A junior through `script/opencode_junior` takes its
+  trailer from the launcher.
 - A waiter that exits 0 for a session started with `--agent senior-engineer` or `--agent lane`
   follows the senior-waiter row of `skills/queue/SKILL.md` ("Routing"), not the junior-waiter row.
 - When a senior ends with `WAITING junior <session> on <target>`, start the junior waiter,
@@ -144,11 +144,11 @@ session, since `here` means that session. Act on each line by its route:
   `script/agent_id show <its UUID>` prints. When SendMessage cannot reach it (an agent that
   another agent launched), report it to the maintainer, whose session holds it.
 - `review`: the owner is `none` and the newest waiting line is an unanswered `plan-review` or
-  `final-review` wait. Start a `pull-request-reviewer` on Claude Opus 5.5 through the launcher,
+  `final-review` wait. Start a `pull-request-reviewer` on Claude Opus through the launcher,
   from a checkout of nifeos/agent_workflow, in one foreground shell call whose tool timeout is
   3600000 ms, and let `script/review_wait` be its waiter: `script/review_wait run
   <owner>/<repo>#<N> -- start <worktree> <brief-file> --agent pull-request-reviewer --parent <your
-  uuid> --model claude-code/claude-opus-5.5 --line --timeout 3000`, where the brief
+  uuid> --model claude-code/claude-opus-5.6 --line --timeout 3000`, where the brief
   gives `plan` for a `plan-review` wait and the pull request's URL for a `final-review` wait. A
   shepherd that the launcher started may run it in the foreground only (the launcher refuses
   `--detach` there), `--parent` must be your own agent, and you pass no `--wake`: you are the
@@ -156,7 +156,8 @@ session, since `here` means that session. Act on each line by its route:
   runs, and the call returns when it ends, so the lane's owner line stays `none` throughout. Read
   the one line it prints and act on it in the same turn, with no sweep between:
   `review-landed <url>` is an answered review wait, so take the `new-lane` route below for this
-  pull request at once; `review-missing` is a failure, so release nothing, start no second
+  pull request at once, and when `review_wait` also prints that the review does not say it ran on
+  the fallback, put the line it prints on the pull request yourself; `review-missing` is a failure, so release nothing, start no second
   reviewer for this wait, park the row `parked: sweep (review missing)` and report the line to the
   maintainer; `review-refused` (no slot, or Claude Code did not start it, `skills/queue/SKILL.md`,
   "Routing") leaves the wait standing for the next sweep. A brief whose first line is

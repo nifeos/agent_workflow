@@ -72,7 +72,7 @@ A serious defect, in the senior-model trial (nifeos/agent_workflow#168), is a `h
    commit with its trailer:
    `gh pr view <N> -R <owner>/<repo> --json commits --jq '[.commits[] | select(.messageHeadline | test("^[Cc]laim[: ]"))] | last | .messageHeadline, .messageBody'`,
    and read the commit whose headline begins `Claim ` or `claim:`. Write the model as the trailer
-   names it, such as `Claude Opus 5.5`. A pull request with no claim commit, a person's or a
+   names it, such as `Claude Opus 5.6`. A pull request with no claim commit, a person's or a
    bot's, is `senior: none`. A claim commit whose trailer names no model (`Claude Code` alone, or
    no trailer) is `senior: unknown`; the maintainer may fill it in from the private trial log. A
    lane a junior claimed for mechanical work names that junior's model.
