@@ -40,7 +40,8 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
 `script/installation_token --selftest`, `script/app_installations --selftest`,
 `script/sandbox --selftest`, `script/ownership_table --selftest`,
-`script/visible_text --selftest`, `script/owners --selftest`,
+`script/visible_text --selftest`, `script/owners --selftest`, `script/gh_reads --selftest`,
+`script/stable --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
 duplicate action or a missing owner definition is a red run.
@@ -48,9 +49,40 @@ CI also runs `script/opencode_junior --selftest`, `script/trial_log --selftest` 
 `script/owner_state --selftest` on macOS, where a detached junior's double fork, `setsid` and lock
 must behave as on Linux, `fcntl.flock` must behave as it does there, and so must the `ps` output
 `script/owner_state` reads. `script/stranger_run --selftest` checks the stranger runner's verdicts
-without starting a container. A pull request merges with a merge commit whose message is the pull
+without starting a container. A separate job, `rehearsal`, runs `script/rehearsal` on every pull
+request, every merge-group check and every push to `main`; "The rehearsal" below says what it
+covers. A pull request merges with a merge commit whose message is the pull
 request's title and body, so the specification at the top of the body lands in git history; every
 nifeos repository uses the same setting.
+
+## The rehearsal
+
+`script/rehearsal` runs the fleet's own scripts together in one temporary directory, with no model
+and no network, and fails when an issue does not get from filed to merged or when a slot or a lease
+is left behind. `script/rehearsal --list` prints its scenarios; the one today is
+`filed-to-merged`. A run prints `rehearsal <scenario>: pass (<seconds> s)` or `FAIL` with each
+failed expectation, and its exit status is 0 only when every scenario passes. `jq` must be on
+`PATH`.
+
+What runs for real: `script/opencode_junior` with its orchestrator state and queue,
+`script/agent_id`, the repo-owner scripts `lease.py`, `triage.py`, `ledger.py`, `trust.py` and
+`deps.py`, and `script/pr_wait`. Each runs as a process under a scratch home, state folder and
+cache, so no token or configuration of the host reaches it. The scenarios are in `script/rehearsal`
+and the role scripts are in `script/fixtures/rehearsal/`.
+
+What is stood in for: opencode is `script/fixtures/opencode_junior/fake_opencode`; the model's
+decisions are the shell scripts `owner.sh` and `senior.sh`, which run the commands their
+definitions give; and `gh` is `script/fixtures/rehearsal/gh`, which keeps one JSON file of state
+and answers only the calls the scenario makes. Any other call, any unknown GraphQL query and any
+unknown repository or number is refused and fails the scenario, so a new call in a script is never
+answered with an empty success. `owner.sh` and `senior.sh` mark each command they take from a
+definition with `# from <file>: <text>`, and a scenario fails before it runs when that text is no
+longer in the file.
+
+What it cannot show: whether a model follows its definition. No junior and no reviewer runs, so
+the hand-off and the review waits are not rehearsed; `read.py`, `ruling.py` and `deps.py migrate`
+are not run; and the stand-in knows only what is written in it, so a change in GitHub's own answers
+is not seen.
 
 ## Model routing
 
@@ -178,10 +210,11 @@ force-push and branch deletion are also refused on the server by a ruleset.
 Every agent role's token carries the role's row from `script/role_permissions.toml` on one
 repository. The table's keys and values are GitHub App permission names and levels;
 `metadata: read` is implied for every token and never written. No role holds `administration`,
-`environments`, `secrets`, `variables` or `repository_hooks`: `script/role_permissions.py` refuses
-a row that does, so the operations workflows are the only path to those permissions. `workflows`
-is not written in a row either; a role gets it only when its launcher passes `--workflows` for a
-brief that names a workflow file.
+`deployments`, `environments`, `secrets`, `variables` or `repository_hooks`:
+`script/role_permissions.py` refuses a row that does, so the operations workflows are the only path
+to those permissions, except `deployments`, which only the job of `.github/workflows/stable.yml`
+holds. `workflows` is not written in a row either; a role gets it only when its launcher passes
+`--workflows` for a brief that names a workflow file.
 
 Each row names the App that mints its token in `app`: `agents` for every row but
 `pull-request-reviewer`, which names `reviewer`. `script/installation_token` mints a row's token for
@@ -191,6 +224,12 @@ credential-helper protocol with that cached token, for one role on one repositor
 configuration is local to your machine,
 shaped like `script/installation_token.example.toml`; `script/installation_token apps` prints the
 permissions each App must hold.
+
+The `github-reads` row belongs to a program, not to an agent, and holds `read` alone.
+`script/session_path/gh` is a `gh` that sends the reads named by `script/gh_reads.py` with that
+row's token, so that they spend the `agents` App's hourly allowance, and everything else with the
+login. A read that fails with the token is run again with the login. `script/gh_reads allowances`
+prints what each has used. No session uses the program yet.
 
 `script/permission_probe` measures each row on `calef/agent-workflow-permission-canary` with
 Actions tokens narrowed by each job's `permissions:` block. `script/permission_probe workflow`
@@ -530,6 +569,24 @@ sessions. Only a person runs `pause` and `start`: both are refused inside a sess
 started, and `status` is allowed there, since it changes nothing. A damaged gate, which refuses
 every start and all three commands, is repaired by removing the `gate` key from the orchestrator's
 state file while no launcher runs; no key means started.
+
+## The promoted commit
+
+`stable` names the commit of this repository that the fleet should run. The commit `stable` names is
+the commit of the newest successful deployment to the environment `stable`; there is no tag. Only a
+commit on `main`'s first-parent line whose check `rehearsal` (added by nifeos/agent_workflow#449)
+has passed is promoted, and `script/stable` records each promotion and rollback. The fleet does not
+follow `stable` yet: that is part 4 of nifeos/agent_workflow#446.
+
+A rollback stops automatic promotion, because the next merge to `main` would otherwise bring back
+what was just rolled back. Promoting a commit by name lifts the hold. To roll back, to promote and
+to read the record:
+
+```
+gh workflow run stable.yml -R nifeos/agent_workflow -f action=rollback -f reason='<why>'
+gh workflow run stable.yml -R nifeos/agent_workflow -f action=promote -f commit=<commit>
+script/stable show
+```
 
 ## Lane measures
 
