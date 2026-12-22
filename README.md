@@ -590,6 +590,7 @@ person runs `pause` and `start`: both are refused inside a session the launcher 
 `status` is allowed there, since it changes nothing. A damaged gate, which refuses every start and
 every command of `script/orchestrator`, is repaired by removing the `gate` key from the
 orchestrator's state file while no launcher runs; no key means started.
+`script/orchestrator timer off` is the one command that a damaged gate does not refuse.
 
 ### One pass
 
@@ -605,10 +606,10 @@ are for the owner and its first lane. A running owner that has no lane keeps the
 later passes too, and only new owners are held back by it. Reviews run on the Claude subscription,
 so they start whatever the credit word of the fleet's provider is. Under
 `order = "earliest-deadline-first"` a hand-off behind an earlier queued deadline waits for a later
-pass. A pass calls no model and waits for no run. It adds no timer: a person runs it, and nothing
-here starts, enables or installs anything. Like `pause` and `start`, it is refused inside a session the
-launcher started. `script/orchestrator pass --dry-run` prints what a pass would do, starts nothing
-and is allowed there. `script/orchestrator status` also prints the last pass.
+pass. A pass calls no model and waits for no run. A person runs it, or the timer below, once a
+person has turned that on. Like `pause` and `start`, it is refused inside a session the launcher
+started. `script/orchestrator pass --dry-run` prints what a pass would do, starts nothing and is
+allowed there. `script/orchestrator status` also prints the last pass.
 
 A pass ends without a start when the fleet is paused, when the checkout that holds the launcher is
 on a branch, when it moved the checkout, when its checkout has changes or could not be moved, when
@@ -636,6 +637,34 @@ roughly 165 starts that the 24 hours before it was chosen would have made, with 
 65 owner seats on one host. A launcher from a checkout older than the one that added `[pass]`
 refuses a policy file that holds it ("unknown section"), so add the section only after the checkout
 that the fleet runs from has it. The names `pass` and `starts_per_day` are provisional.
+
+### The timer
+
+`script/orchestrator timer on` makes this host run a pass every 5 minutes, and `script/orchestrator
+timer off` ends that. Only a person runs them: both are refused inside a session the launcher
+started. Run `timer on` from the checkout that the fleet runs from, in a shell where `gh`, `git`,
+opencode and Claude Code work, since it writes that checkout and that shell's `PATH` into two
+systemd user units, `agent-workflow-pass.service` and `agent-workflow-pass.timer`. A run gets no
+other variable of that shell; put one that it needs into `~/.config/environment.d/`. Run `timer on`
+again when the checkout, the `PATH` or the unit files change.
+
+`timer off` stops new passes. It ends no pass and no run that is going, and it leaves the unit
+files. `script/orchestrator pause` stops every new start at once, by hand or by a pass, and leaves
+the timer: each pass ends as `paused` until `start`. Without `loginctl enable-linger`, passes run
+only while the user is logged in, and the last logout ends every run that a pass started; `timer on`
+says so when it is off.
+
+`script/orchestrator status` shows `timer on` or `timer off` and the last pass. `journalctl --user
+-u agent-workflow-pass.service` has what each pass printed. The line `Found left-over process` there
+is a run that outlived its pass, as it should.
+
+A pass starts, within the limits above: the plan and final reviews that wait for a slot; the juniors
+whose hand-offs wait; the starts that the launcher queued; the hourly sweep; and a repository owner
+in each repository that has work. It does not start: the watch runs that a sweep asks for
+(nifeos/agent_workflow#474); the senior that answers a review, which the next sweep starts; a run
+that a reboot or a signal cut short (nifeos/agent_workflow#387); a senior on Claude for a security
+lane, or on Sonnet after a second send-back; and anything that waits on a person's ruling. It merges
+nothing itself: the runs it starts arm pull requests by their own rules.
 
 ## The promoted commit
 
@@ -817,8 +846,9 @@ asking the maintainer (#71). It prints one line per owner string: `running` (a t
 run is in progress), `idle` (its turn has ended and its session lives, so that session can resume
 it), `ended` (its session's process is gone, or its opencode run is over) or `unknown` (another
 machine, no state for it, or a process it cannot check). A Claude Code owner's line adds the age,
-`<minutes>m since <time>`, and ` here` when the session is the caller's own. An owner that names
-a UUID is found through the agent ledger ("Agent IDs"). The rules are at the top of the script.
+`<minutes>m since <time>`, and ` here` when the session is the caller's own; an opencode owner read
+from its session's last record adds the age too. An owner that names a UUID is found through the
+agent ledger ("Agent IDs"). The rules are at the top of the script.
 
 Under Claude Code, `script/owner_state hook` keeps one small file per agent and per top-level
 session: whether a turn is running, when that last changed, and which `claude` process (its pid and
@@ -831,7 +861,11 @@ starts fires both too. The files live in the user's state directory
 default), never in a repository, and hold no prompt, brief or path.
 
 Under opencode, `script/opencode_junior` holds a lock on the junior's session for the whole of
-each run, detached or not, and `script/owner_state` tests it.
+each run, detached or not, and `script/owner_state` tests it. When there is no lock file, it reads
+the last record of the session in opencode's store (`$OPENCODE_DB`, else
+`~/.local/share/opencode/opencode.db`), read-only, in one transaction: an `idle` record with no
+`job.background` row naming the session, no pending `session_inbox` row for it and no `job` table in
+the store reads `ended` with the record's time, and anything else stays `unknown`.
 
 Wire the hook once per machine in `~/.claude/settings.json`. Add one entry to each event's array
 below, beside any entry already there: the rule hook's own `SessionStart` and `PostToolUse`
@@ -1048,8 +1082,9 @@ Limits:
 `.github/workflows/needs-architect-gate.yml` runs `agents/repo-owner/scripts/ruling.py gate` on the
 item. It keeps the label when the newest `Ask:` by someone who can write to the repository carries
 a valid `Fails the two-way test:` line, and otherwise replaces it with `blocked` and says so in a
-comment. `ruling.py asks <owner>/<repo>` lists the asks that wait on the repository's owner, and the
-labelled items whose reason the owner audits.
+comment. In both cases it removes an `architect-ruled` left from an earlier ruling. `ruling.py asks
+<owner>/<repo>` lists the asks that wait on the repository's owner, and the labelled items
+whose reason the owner audits.
 
 ## Dependency reviews
 

@@ -55,36 +55,28 @@ A finding is small when no result, permission or merge is wrong because of it: a
 wording, an untested branch, a message that could be clearer. When you cannot tell, it is not small.
 New work, such as a feature or a design, is not a finding: it gets its own issue.
 
-An issue in a nifeos or partsfoundry repository opens with six labelled lines, each with text
-after its colon. The repository's owner triages on them (`agents/repo-owner.md`, "Triage"): an
-issue that carries all six is labelled ready for a lane, and one that lacks any gets a
-`Triage: missing` comment naming them, and waits. Copy the block and fill every line:
+File an issue with the repository's issue form; the body is that form's `### <label>` sections, in
+order. The repository's owner triages on the fields the form asks for (`agents/repo-owner.md`,
+"Triage"): an issue that carries every field gets the ready label, and one that lacks any gets a
+`Triage: missing` comment naming the missing fields, and waits.
 
-```markdown
-**Customer:** <who needs it: a person, a project or a role>
-**Driver:** <what calls it, or what it saves, in one sentence>
-**Scope:** <the work, bounded so that a lane can finish it>
-**Acceptance:** <how the repository's owner judges it done>
-**Dependencies:** <none, or what it waits on>
-**Priority:** <high, medium or low>
-```
-
-- Priority is `high`, `medium` or `low`, the priority vocabulary of every nifeos and partsfoundry
-  repository. A reason may follow it after a semicolon: `high; #169 reads only through it`.
+- On GitHub's new-issue page the repository's forms are offered directly. From a command line,
+  read `.github/ISSUE_TEMPLATE/work.yml` in the repository that owns the issue, and write its
+  fields into the body as `### <label>` sections, in the form's order, each with text. An escaped
+  defect uses `.github/ISSUE_TEMPLATE/escaped-defect.yml` instead
+  (`skills/escaped-defects/SKILL.md`). When the repository that owns the issue has no such form,
+  read it from nifeos/agent_workflow's `.github/ISSUE_TEMPLATE/` and write its sections the same
+  way.
 - An issue it waits on is a native dependency: add it with
-  `gh issue edit <N> --add-blocked-by https://github.com/<owner>/<repo>/issues/<M>` (or `<M>`
-  alone for an issue in the same repository) when filing, or the owner adds it while triaging.
-  Write no `Blocked-by:` line for an issue it waits on, except a `Blocked-by: <owner>/<repo>#<N>`
-  line when GitHub refuses a cross-repository native add. An issue that waits on a pull request is
-  blocked natively by the issue that pull request closes; it keeps a `Blocked-by: <owner>/<repo>#<N>`
-  line only when the pull request closes no issue. A pull request that waits on anything carries a
+  `gh issue edit <N> --add-blocked-by https://github.com/<owner>/<repo>/issues/<M>` (or `<M>` alone
+  for an issue in the same repository) when filing, or the owner adds it while triaging. Write no
+  `Blocked-by:` line for an issue it waits on, except a `Blocked-by: <owner>/<repo>#<N>` line when
+  GitHub refuses a cross-repository native add. An issue that waits on a pull request is blocked
+  natively by the issue that pull request closes; it keeps a `Blocked-by: <owner>/<repo>#<N>` line
+  only when the pull request closes no other issue. A pull request that waits on anything carries a
   `Blocked-by: <owner>/<repo>#<N>` line in its body (`deps.py` also reads `Blocked on:`), since
   GitHub has no native form (nifeos/record §201 (one roadmap until a citation has to cross, and the
   blocked side declares the dependency)).
-- What the issue says beyond the six (what is wrong, the change) follows the block. An escaped
-  defect's `Severity:` and `Origin:` lines go above it (`skills/escaped-defects/SKILL.md`).
-- On GitHub's new-issue page, the Work form asks for the same six, each required, and triage
-  reads what it renders.
 
 An agent that files an issue records its agent ID, the UUIDv7 from the `Agent:` line of its brief,
 on a line `Agent ID: <uuid>` in the issue body, so the repository owner can complete the fields when
@@ -114,8 +106,8 @@ crates keep the standard above without them. None of them narrows work that a pe
 
 Each repository has at most one open cleanup issue, titled `Cleanup: small findings`. Find it with
 `gh issue list -R <owner>/<repo> --search 'in:title "Cleanup: small findings"'`. When none is open,
-open it with the six fields, Priority `low`. When two are open, the one with the lower number
-stands, and the owner moves the other's lines to it and closes the other.
+open it with the Work form's fields, Priority `low`. When two are open, the one with the lower
+number stands, and the owner moves the other's lines to it and closes the other.
 
 Add a finding as a comment that holds one checklist line, with the file, what is wrong and the
 change. A comment, not an edit of the body, so that two agents that write at once lose nothing:
@@ -124,7 +116,7 @@ change. A comment, not an edit of the body, so that two agents that write at onc
 - [ ] `<path>`: <what is wrong>; <the change>. Agent ID: <uuid>
 ```
 
-The line of an escaped defect ends with its `Severity:` and `Origin:`
+The line of an escaped defect ends with its Severity and Origin lines
 (`skills/escaped-defects/SKILL.md`).
 
 Anyone can comment on a public issue, so a line counts, and is taken, only when its author is
@@ -165,7 +157,8 @@ repository owner rules it provisionally (`agents/repo-owner.md`, "Asks").
    `needs-architect`.
 2. The repository owner reviews the ask at its next turn. It checks the `Fails the two-way test:`
    line first. When the line is missing or its reason does not hold, the owner rules the ask. When
-   the reason holds, the owner replaces `blocked` with `needs-architect`.
+   the reason holds, the owner replaces `blocked` with `needs-architect`, and removes any
+   `architect-ruled` left from an earlier ruling so it cannot release the new hold.
 
 The review is of the ask itself, by a role other than its author, so a review that ran before the
 ask existed does not count. A fresh `pull-request-reviewer` reviews an ask the owner wrote.
@@ -206,6 +199,13 @@ The decision-maker replies on the item with a line that starts `Ruling:`. The re
 handles it under the trust gate: a `Ruling:` line from an untrusted author is ignored. When a
 ruling needs discussion, the decision-maker may open a short session on that one item, discuss it,
 post the ruling on the item and exit. That is optional and not the main path.
+
+A ruling swaps the labels on the item: `needs-architect` comes off and `architect-ruled` goes on.
+A new `needs-architect` ask removes an `architect-ruled` left from an earlier ruling, so the old
+ruling cannot release the new hold. An owner's provisional ruling on a two-way door does not add
+`architect-ruled`. When the decision-maker rules outside GitHub, whoever he tells comments
+`Ruling: <what he ruled or did>` on the item, then removes `needs-architect` and adds
+`architect-ruled`.
 
 ## Gates before a push
 

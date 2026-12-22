@@ -529,8 +529,12 @@ becomes `parked: sweep (owner ask)`. Never route a stalled draft to a lane.
 
 The session that runs the orchestrator starts the sweeps, from its own session, for as long as it
 runs. `script/orchestrator pass` starts a due sweep too, as the orchestrator's session does and by
-the same two records below. No timer, service or scheduled job runs a pass until a person turns one
-on. Each sweep is one shepherd session, started
+the same two records below. A person turns on the timer that runs passes with
+`script/orchestrator timer on`; no agent does. While `script/orchestrator status` says `timer on`,
+the orchestrator's session starts no sweep, no seat and no queued start of its own, since the passes
+do. It still writes the report line, and it runs the waiter for each sweep that
+`script/orchestrator status` lists and starts the watch runs that the report names, until a pass
+does that (nifeos/agent_workflow#474). Each sweep is one shepherd session, started
 from a checkout of nifeos/agent_workflow with `script/opencode_junior start <checkout> <brief>
 --agent shepherd --parent <uuid|none> --detach`, whose brief says `sweep the board`. A `watch` run
 is the other kind of shepherd session ("The watch run"). Both start detached; a watch run names its
@@ -697,9 +701,10 @@ sweep ("The hourly sweep"), whether or not that check starts a sweep, it also st
 pass, unless the previous pass has not ended: then no pass starts, and the next check falls one
 hour later. A pass has not ended while `script/opencode_junior status` prints a `row` line whose
 `owner=` begins `repo-owner:` and whose process is alive (`ps -p <pid>` exits 0). The cadence
-keeps no state of its own. There is no per-repository lane limit. The organization's launcher slot
-pool is the throttle: an owner seat's top-up fills the free slots with its repository's launchable
-issues, so one busy repository can take all the free slots it has launchable issues for.
+keeps no state of its own. There is no per-repository lane limit. The throttle is the
+organization's launcher slot pool and the launcher's cap on unfinished pull requests: an owner
+seat's top-up fills the free slots with its repository's launchable issues, so one busy repository
+can take all the free slots it has launchable issues for.
 
 A seat's lanes are its children: it launches each as a seat lane (`agents/repo-owner.md`, "The
 top-up"), which `script/opencode_junior status` lists as a `row` whose `owner=` is the seat's own
