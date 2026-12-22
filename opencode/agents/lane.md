@@ -306,8 +306,8 @@ take the lane, as `skills/queue/SKILL.md` says, before any edit.
   more, hand off to a junior as step 6 says when the conditions of step 5 hold, and otherwise put
   the plan on the pull request as an ask, as step 5 says, and end. After `n = 1`, or `n = 2` for
   any other senior, post `WAITING plan-review on <owner>/<repo>#<N>` as the last line of a
-  comment, release the owner line (`none`, with the time) and end your turn. On `hand off as is`, hand off to a junior as
-  step 6 says. On `needs the architect`, put the review's question on the pull request as an
+  comment, release the owner line (`none`, with the time) and end your turn. On `hand off as is`,
+  hand off to a junior as step 6 says. On `needs the architect`, put the review's question on the pull request as an
   ask (`skills/writing/SKILL.md`, "Asking for a ruling"), release the owner line (`none`, with the
   time) and end reporting the wait: the review came before the ask, so it is not a review of it.
 - **`final-review <review URL> <owner>/<repo>#<N>`.** Read the specification and the review at
