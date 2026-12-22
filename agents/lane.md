@@ -70,19 +70,21 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    A fresh `pull-request-reviewer` does each, never a fork, and each has one rule: answer every
    finding, or say on the pull request why not, then record the review.
    For a Flash lane, or a Sonnet senior that took one over, both reviews are by a
-   `pull-request-reviewer` on Claude Opus 5.5, whatever the scope. Every other review is by the
+   `pull-request-reviewer` on Claude Opus, whatever the scope. Every other review is by the
    same reviewer on the same model. A reviewer on its routed model, Flash 1214, is not a plan or
-   final review, so every start names `--model claude-code/claude-opus-5.5`,
+   final review, so every start names `--model claude-code/claude-opus-5.6`,
    which runs the reviewer under Claude Code. You start
    the reviewer yourself through the launcher, the one way an agent starts a session: from a
    checkout of nifeos/agent_workflow, in one foreground shell call whose tool timeout is 3600000 ms,
    run `script/review_wait run <owner>/<repo>#<N> -- start <worktree> <brief-file> --agent
-   pull-request-reviewer --parent <your uuid> --model claude-code/claude-opus-5.5 --line
+   pull-request-reviewer --parent <your uuid> --model claude-code/claude-opus-5.6 --line
    --timeout 3000`, which is the launcher's start with a waiter on the reviewer's exit. It prints
    `review-landed <url>` when a review is on the pull request, `review-missing` when the reviewer
    ended without posting one (a failure: report it and start no second reviewer for that wait) and
-   `review-refused` when the launcher started none. The brief is `plan` or `final` with the pull
-   request's URL. The launcher counts the reviewer in
+   `review-refused` when the launcher started none. A review that Opus 5.6 declines it starts once
+   more itself, on Opus 5.5, and that review says so; when `review_wait` prints that it does not
+   say so, put the line it prints on the pull request yourself. The brief is `plan` or `final`
+   with the pull request's URL. The launcher counts the reviewer in
    `status` under your owner string, never queues it, and refuses it unless you are a
    `senior-engineer` or `lane` that it started and `--parent` is your own agent. A bare `claude -p`
    or `opencode run` is refused by the rule hook (`refuse-rule-breaks`, `bare-session`).
@@ -210,7 +212,7 @@ Under opencode the specifying senior and the fresh senior that judges run on
 `openrouter/deepseek/deepseek-v4.1-flash-1214`, the stronger snapshot, and the junior carries the
 work out on `openrouter/deepseek/deepseek-v4.1-flash-1017`, the cheaper one. Claude runs under
 Claude Code, never through OpenRouter: the launcher starts a reviewer with `--model
-claude-code/claude-opus-5.5` and refuses any other role on Claude. A Claude senior is a Claude Code
+claude-code/claude-opus-5.6` and refuses any other role on Claude. A Claude senior is a Claude Code
 session that the maintainer starts. The judge is a
 new launch of this definition, not the senior that specified: the specifying senior ends at the
 handoff (step 6), and the returning senior starts from the waiter's brief ("Return").
@@ -218,7 +220,7 @@ handoff (step 6), and the returning senior starts from the waiter's brief ("Retu
 The lane's class picks its senior's model: `script/senior_model <class>` picks it, and its
 docstring states the four-condition security test. Every senior lane that is not security work,
 whatever its kind, runs on DeepSeek V4.1 Flash 1214 under opencode; a security lane runs on
-Claude Opus 5.5 under Claude Code, which no opencode session starts: it is reported to the
+Claude Opus under Claude Code, which no opencode session starts: it is reported to the
 maintainer. A standard senior
 starts with `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent
 <uuid> --detach --pull-request <owner>/<repo>#<N>` (or `--agent lane`), and the launcher runs
