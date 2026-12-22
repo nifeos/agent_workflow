@@ -35,7 +35,7 @@ session to `wait` on; this script is the one place the exit and the pull request
 |---|---|---|
 | 0 | `event <pr> review-landed <url>` | the reviewer ended and a review is on the pull request: the lane's `new-lane` route applies now, with no sweep between |
 | 2 | `event <pr> review-missing <launcher result line>` | the reviewer ran and ended without posting a review: routed as a failure, never as an answered wait |
-| 3 | `event <pr> review-refused <launcher message>` | the launcher did not start a reviewer (no slot, Claude Code did not start it, a refused form): the wait stays standing |
+| 3 | `event <pr> review-refused <launcher message>` | the launcher did not start a reviewer (no slot, Claude Code did not start it, a refused form), or the first run declined and the launcher refused or queued the second (stderr names the decline): the wait stays standing |
 | 1 | a message on stderr | bad usage, or GitHub did not answer |
 
 5. With `--wake <checkout> --parent <uuid>`, exit 0 and exit 2 also start one shepherd run for that
@@ -83,15 +83,19 @@ class Failure(Exception):
     """A message for stderr, exit 1."""
 
 
-def load_stale_lanes():
+def load_script(name):
     # stale_lanes' selftest fails when script/__pycache__ exists, so never write bytecode there.
     sys.dont_write_bytecode = True
-    path = os.path.join(ROOT, 'script', 'stale_lanes')
-    loader = importlib.machinery.SourceFileLoader('stale_lanes', path)
-    spec = importlib.util.spec_from_loader('stale_lanes', loader)
+    path = os.path.join(ROOT, 'script', name)
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    spec = importlib.util.spec_from_loader(name, loader)
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
     return module
+
+
+def load_stale_lanes():
+    return load_script('stale_lanes')
 
 
 def utc_now():
@@ -155,9 +159,10 @@ def fallback_args(launcher_args, line, elapsed):
     `line` is the first run's result line, and `elapsed` the seconds since the first run began.
     None when the line is no decline, when the arguments name no `--model` or `--timeout`, when an
     option is where the worktree or the brief must be, when the declined model is not the one the
-    arguments name (a reviewer's last message can hold any text), or when less than
-    `LEAST_SECONDS` of the timeout is left. The second run gets a copy of the brief ending with
-    `DECLINED_NOTE`; its caller removes the copy."""
+    arguments name, or the fallback is not the one the launcher's `CLAUDE_FALLBACKS` gives that
+    model (a reviewer's last message can hold any text), when the brief cannot be read, or when
+    less than `LEAST_SECONDS` of the timeout is left. The second run gets a copy of the brief
+    ending with `DECLINED_NOTE`; its caller removes the copy."""
     found = DECLINED.search(line)
     if found is None:
         return None
@@ -174,14 +179,19 @@ def fallback_args(launcher_args, line, elapsed):
         return None
     if launcher_args[model_at + 1] != model:
         return None
+    if load_script('opencode_junior').CLAUDE_FALLBACKS.get(model) != fallback:
+        return None
     try:
         left = int(launcher_args[timeout_at + 1]) - int(elapsed)
     except ValueError:
         return None
     if left < LEAST_SECONDS:
         return None
-    with open(launcher_args[2], encoding='utf-8') as f:
-        text = f.read()
+    try:
+        with open(launcher_args[2], encoding='utf-8') as f:
+            text = f.read()
+    except OSError:
+        return None
     note = DECLINED_NOTE.format(model=model, fallback=fallback)
     with tempfile.NamedTemporaryFile('w', suffix='.md', delete=False) as copy:
         copy.write(text + ('' if text.endswith('\n') else '\n') + '\n' + note + '\n')
@@ -461,11 +471,20 @@ def selftest():
                            'claude-code/claude-opus-5.5; fallback claude-code/claude-opus-5.6\n')
             openrouter = (f'pull-request-reviewer {session} failed {pr} exit=1 · declined by '
                           'claude-code/claude-opus-5.6; fallback openrouter/x/y\n')
+            other_fallback = (f'pull-request-reviewer {session} failed {pr} exit=1 · declined by '
+                              'claude-code/claude-opus-5.6; fallback claude-code/other\n')
+            own_fallback = (f'pull-request-reviewer {session} failed {pr} exit=1 · declined by '
+                            'claude-code/claude-opus-5.6; fallback claude-code/claude-opus-5.6\n')
+            gone = list(args)
+            gone[2] = os.path.join(tmp, 'gone.md')
             for label, first_reply, case_args in (
                     ('a timeout of 59', (1, declined_56), short),
                     ('an exit of 0', (0, declined_56), args),
                     ('an OpenRouter fallback', (1, openrouter), args),
                     ('another model declined', (1, other_model), args),
+                    ('a fallback the launcher does not give', (1, other_fallback), args),
+                    ('the declined model as its own fallback', (1, own_fallback), args),
+                    ('a brief that is gone', (1, declined_56), gone),
                     ('no --timeout', (1, declined_56), no_timeout),
                     ('options before the worktree and the brief', (1, declined_56), moved)):
                 (case_code, _line), _said = planned([first_reply], [{}], case_args)
