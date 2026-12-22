@@ -528,8 +528,8 @@ allows starts again. The state survives a reboot, and a refused start is not que
 builds no backlog that begins at once. A pause does not end the maintainer's own interactive
 sessions. Only a person runs `pause` and `start`: both are refused inside a session the launcher
 started, and `status` is allowed there, since it changes nothing. A damaged gate, which refuses
-every start and both commands, is repaired by removing the `gate` key from the orchestrator's state
-file while no launcher runs; no key means started. No agent file changes.
+every start and all three commands, is repaired by removing the `gate` key from the orchestrator's
+state file while no launcher runs; no key means started.
 
 ## Lane measures
 

@@ -291,6 +291,11 @@ def selftest():
         return {'session': session, 'owner': owner, 'lane': lane, 'started': started,
                 'heartbeat': started, 'pid': pid}
 
+    def minutes_ago(minutes):
+        """A UTC time `minutes` whole minutes before now."""
+        return (datetime.datetime.now(datetime.timezone.utc)
+                - datetime.timedelta(minutes=minutes)).strftime(TIME_FORMAT)
+
     # A table with no launcher in it, and the same table under a launcher; pid 50 is the caller,
     # and `launcher_ancestor` reads only the rows, so no real process is needed.
     alone = {50: (1, ['sh', 'orchestrator-selftest']), 1: (0, ['/sbin/init'])}
@@ -336,12 +341,25 @@ def selftest():
             write(path, saved_state)
             kept = json.loads(json.dumps(saved_state))
             pause = say('pause', **person)
-            say('start', **person)
+            started = say('start', **person)
             got = module.load_state(path)
             expect('a saved row and queue survive pause and start byte for byte apart from gate',
-                   (pause[1].split('\n')[1], {key: value for key, value in got.items()
-                                              if key != 'gate'}),
-                   ('1 runs still going', kept))
+                   (pause[1].split('\n')[1], started[0], started[1].split('\n')[1],
+                    {key: value for key, value in got.items() if key != 'gate'}),
+                   ('1 runs still going', 0,
+                    'queued 1; script/opencode_junior drain starts the next one', kept))
+
+        with scratch():
+            path = module.default_state_path()
+            write(path, empty())
+            with open(path, 'rb') as f:
+                before_bytes = f.read()
+            started = say('start', **person)
+            with open(path, 'rb') as f:
+                after_bytes = f.read()
+            expect('start with no gate says started and writes nothing',
+                   (started[0], started[1], after_bytes == before_bytes),
+                   (0, 'started\n', True))
 
         for label, value in (('an unknown word', {'state': 'holding', 'since': 'x'}),
                              ('a missing since', {'state': 'paused'}),
@@ -417,20 +435,30 @@ def selftest():
                                      'pull_request': 'o/r#7'})
                 held = say('pause', **person)
                 listed = say('status', count=lambda: 0, **person)
+                _junior.write_state(_junior.session_path(session, '.json'),
+                                    {'session': session, 'owner': 'opencode@h/a',
+                                     'status': 'running', 'started': minutes_ago(125),
+                                     'pull_request': 'o/r#7'})
+                ran = say('status', count=lambda: 0, **person)
             finally:
                 os.close(handle)
             free = say('pause', **person)
+            running = [line for line in ran[1].split('\n') if line.startswith('run ')]
             expect('a run with no row counts',
                    (held[1].split('\n')[1],
                     [line for line in listed[1].split('\n') if line.startswith('run ')],
-                    free[1].split('\n')[1]),
+                    free[1].split('\n')[1],
+                    running[0].split(' ')[2] in ('125m', '126m') if running else False,
+                    running[0].endswith('owner=opencode@h/a lane=o/r#7') if running else False),
                    ('1 runs still going',
-                    [f'run {session} - owner=opencode@h/a lane=o/r#7'], '0 runs still going'))
+                    [f'run {session} - owner=opencode@h/a lane=o/r#7'], '0 runs still going',
+                    True, True))
 
         with scratch():
             path = module.default_state_path()
             live, gone = 'ses_' + 'b' * 26, 'ses_' + 'c' * 26
-            write(path, empty(rows=[row(live, os.getpid(), 'opencode@h/l', 'lane-l'),
+            write(path, empty(rows=[row(live, os.getpid(), 'opencode@h/l', 'lane-l',
+                                        started=minutes_ago(125)),
                                     row(gone, 0, 'opencode@h/g', 'lane-g')]))
             listed = say('status', count=lambda: 0, **person)
             runs = [line for line in listed[1].split('\n') if line.startswith('run ')]
@@ -441,11 +469,12 @@ def selftest():
             unreadable = say('status', count=unread, **person)
             expect('status with one live row and one dead one lists the live one alone',
                    ([line.split(' ')[1] for line in runs],
+                    runs[0].split(' ')[2] in ('125m', '126m') if runs else False,
                     runs[0].endswith('owner=opencode@h/l lane=lane-l') if runs else False,
                     unreadable[0],
                     'launchable unread' in unreadable[1].split('\n')[1],
                     unreadable[2].strip()),
-                   ([live], True, 0, True,
+                   ([live], True, True, 0, True,
                     'opencode_junior: launchable unread: RuntimeError: no network'))
     finally:
         for name, value in saved.items():

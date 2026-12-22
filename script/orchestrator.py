@@ -15,7 +15,8 @@ THE STATE. `default_state_path()` is `$XDG_STATE_HOME/agent_workflow/orchestrato
 `~/.local/state/agent_workflow/orchestrator.json`. Every read-modify-write holds an exclusive
 `fcntl.flock` on `orchestrator.json.lock` beside it. The directory is created 0700 and the files
 0600; `save_state` writes atomically through a temporary file and `os.replace`. The state is
-`{"rows": [...], "queue": [...], "last_prune": null-or-object, "gate": null-or-object}`. A row is
+`{"rows": [...], "queue": [...], "last_prune": null-or-object}`. `gate` is absent until it is
+first set, and an object after that; a null one refuses, as THE GATE says. A row is
 `{"session", "owner", "lane", "started", "heartbeat", "pid"}`; a queue entry is `{"requested",
 "owner", "lane", "args"}`, where `args` holds what a `start` needs to run again.
 
