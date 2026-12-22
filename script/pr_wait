@@ -587,6 +587,12 @@ def selftest():
         ('a required check running', [run('lint', None, 'IN_PROGRESS', None)], ['lint'], False),
         ('a required check failed', [run('lint', 'FAILURE')], ['lint'], False),
         ('a required check cancelled', [run('lint', 'CANCELLED')], ['lint'], False),
+        ('a required check passed when run again',
+         [run('lint', 'SUCCESS', started='2026-12-22T02:55:00Z'), run('lint', 'FAILURE')],
+         ['lint'], True),
+        ('a required check failed when run again',
+         [run('lint', 'FAILURE', started='2026-12-22T02:55:00Z'), run('lint', 'SUCCESS')],
+         ['lint'], False),
     ]
     for label, nodes, required, want in greens:
         got = required_checks_green(nodes, required)
