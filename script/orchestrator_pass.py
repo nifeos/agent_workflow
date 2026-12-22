@@ -64,10 +64,9 @@ repository it drops, `skip <repository> <reason>`.
 BUGS. A record that is `hand-off-starting` is counted and never touched; a person looks at it. A
 pass starts no junior waiter and runs no `drain`, so a seat that the launcher queued waits until
 someone runs `drain`. A repository whose reads keep failing ends one pass in each `REST_MINUTES`.
-Seats that start close together can lose a lease row, because `lease.py` rewrites the whole table
-without a lock. `github_clear` does not read `Part of` lanes until nifeos/agent_workflow#414 lands,
-so a repository whose ready issues are all held that way gets a seat that starts nothing, and then
-rests `IDLE_REST_MINUTES`.
+`github_clear` does not read `Part of` lanes until nifeos/agent_workflow#414 lands, so a repository
+whose ready issues are all held that way gets a seat that starts nothing, and then rests
+`IDLE_REST_MINUTES`.
 
 Name: provisional, `orchestrator_pass`, its constants and `pass.lock`, `pass.json` and `pass.log`,
 minted 2026-12-22 (UTC) by lane/388-orchestrator-pass; `SEAT_SLOTS`, `REST_MINUTES`,
