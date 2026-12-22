@@ -76,17 +76,20 @@ meets the same refusal. A stop in `STOPS` of the hand-offs ends the pass here to
 THE RETURNS. A pass does what the junior-waiter row of "Routing" says, for the lanes that row lets
 it start, after the queued starts and before the sweep; it calls no model and waits for nothing. It
 takes, oldest end first, each session of a `junior-engineer` that ended between `RETURN_MINUTES` and
-`RETURN_HOURS` ago, whose pull request belongs to a ledger owner, that `returns` does not mark
-done, and that nothing else on this host moves: no other live session and no queue entry or hand-off
-names the pull request, and the launcher of the junior's parent does not run. While a sweep runs, it
-waits (`return-waits (sweep)`). One query reads every candidate's pull request. A pull request that
-is closed or merged ends the matter; so does a body with no owner line (`return-held (no owner
-line)`), or an owner that is no longer the junior's, save `none` where this pass released it and no
-senior has started since. A pass starts only a Flash senior on a lane that a Flash senior specified,
-and holds the others, leaving the line, as `return-held <pull request> (<why>)`: `claude lane`,
-`unknown parent`, `security` (the label, or 100 labels), `sonnet fallback` (a comment line `STOP
-sonnet-fallback`, or over 100 comments), `no worktree` and `over the limit` (`RETURN_LIMIT` senior
-starts on the pull request in 24 hours).
+`RETURN_HOURS` ago, whose pull request belongs to a ledger owner, that `returns` does not mark done,
+and that nothing else on this host moves: no live session, the junior's own included, and no queue
+entry or hand-off names the pull request, and the launcher of the junior's parent does not run.
+While a sweep runs, it waits (`return-waits (sweep)`). One query reads every candidate's pull
+request. A pull request that is closed or merged ends the matter; so does a body with no owner line
+(`return-held (no owner line)`), or an owner that is no longer the junior's, save `none` where this
+pass released it and no senior has started since. A pass starts only a Flash senior on a lane that a
+Flash senior specified, and holds the others, leaving the line, as `return-held <pull request>
+(<why>)`: `claude lane`, `unknown parent`, `security` (the label, or 100 labels), `sonnet fallback`
+(a comment line `STOP sonnet-fallback`, or over 100 comments), `no worktree` and `over the limit`
+(`RETURN_LIMIT` senior starts on the pull request in 24 hours). Where the pass has released that end
+already (a `releasing` record, the line `none`), the hold writes the junior's owner back in the same
+pass, as giving up does below, and then counts `return-held`; when that edit fails, the record stays
+`releasing` for the next pass.
 
 For each other one, while a slot, the daily limit and the credit allow, the pass takes the brief
 from `script/opencode_junior wait <session> --timeout 0` and adds a last line that lets the senior
@@ -152,10 +155,13 @@ BUGS. A record that is `hand-off-starting` is counted and never touched; a perso
 edit that somebody else makes to the body of a pull request between the read and the write of a
 return is lost. No repository has the label `security` yet, so a security lane is told apart only by
 its junior's Claude parent; one wrongly launched on Flash gets a Flash senior again. A junior whose
-launcher was killed still reads `running`, and a pass leaves it for the sweep. The log of a `drain`
-that outlived its pass stays until someone removes it. A sweep that a pass starts, or that was
-queued, is detached, so `script/opencode_junior wait <session>` reads its report, but nobody starts
-the watch runs it names until the next sweep, unless someone reads it. Under
+launcher was killed still reads `running`, and a pass leaves it for the sweep. A pull request that
+GitHub does not know fails the one read, and with it every return, until that end is `RETURN_HOURS`
+old, and the sweep finds those lanes until then. A released lane whose junior's state file goes, or
+whose junior runs again without taking the line, keeps the owner `none` until a person sees it. The
+log of a `drain` that outlived its pass stays until someone removes it. A sweep that a pass starts,
+or that was queued, is detached, so `script/opencode_junior wait <session>` reads its report, but
+nobody starts the watch runs it names until the next sweep, unless someone reads it. Under
 `earliest-deadline-first` the deadline decides between hand-offs and queued starts, so a hand-off
 behind an earlier deadline waits for a later pass. A repository whose reads keep failing ends one
 pass in each `REST_MINUTES`. `github_clear` does not read `Part of` lanes until
@@ -179,11 +185,11 @@ minted 2026-12-22 (UTC) by lane/462-pass-moves; `SWEEP_MINUTES`, `previous_sweep
 `Round.sweep`, `Round.begin`, `pass-briefs/sweep.md`, the key `sweep` of `pass.json` and the words
 `sweep-queued`, `sweep-runs`, `sweep-unread`, `sweep-later`, `sweep-rests` and
 `sweep-ledger-unread`, provisional, minted 2026-12-22 (UTC) by lane/388-pass-sweep;
-`RETURN_MINUTES`, `RETURN_HOURS`, `RETURN_LIMIT`, `RETURN_TRIES`, `RETURN_MAY_ARM`, `RETURN_MAY_NOT_ARM`, `RETURN_HOLD_LABELS`, `SINCE`,
-`sweep_runs`, `ended_juniors`, `Round.returns`, `pass-briefs/return--<session>.md`, the key
-`returns` of `pass.json` and the words `return`, `return-waits`, `return-held`, `return-failed`,
-`return-queued`, `return-timeout`, `return-given-up` and `return-ledger-unread`, provisional, minted
-2026-12-22 (UTC) by lane/388-pass-returns.
+`RETURN_MINUTES`, `RETURN_HOURS`, `RETURN_LIMIT`, `RETURN_TRIES`, `RETURN_MAY_ARM`,
+`RETURN_MAY_NOT_ARM`, `RETURN_HOLD_LABELS`, `SINCE`, `sweep_runs`, `ended_juniors`, `Round.returns`,
+`pass-briefs/return--<session>.md`, the key `returns` of `pass.json` and the words `return`,
+`return-waits`, `return-held`, `return-failed`, `return-queued`, `return-timeout`, `return-given-up`
+and `return-ledger-unread`, provisional, minted 2026-12-22 (UTC) by lane/388-pass-returns.
 """
 
 import contextlib
@@ -715,7 +721,8 @@ def ended_juniors(junior, module, state, memory, now):
         pull_request = each['pull_request']
         if pull_request in named:
             return True
-        if any(other.get('pull_request') == pull_request and other.get('session') != each['session']
+        # the junior's own launcher too: a foreground `continue` leaves its state `ended`
+        if any(other.get('pull_request') == pull_request
                and isinstance(other.get('session'), str)
                and junior.launcher_running(other['session']) for other in states):
             return True
@@ -1352,7 +1359,13 @@ class Round:
             return None
         why = self.why_held(found, answer, ids, records)
         if why is not None:
-            self.done(found)
+            # a line that this pass left at `none` would be lost to every sweep
+            if named[1] == 'none' and not self.dry:
+                self.give_up(found)
+                if return_entry(self.memory, found)['step'] != 'done':
+                    return None
+            else:
+                self.done(found)
             self.skip_return(pull_request, why)
             self.notes.append(f'return-held {pull_request} ({why})')
             return None
@@ -4265,8 +4278,9 @@ def selftest(junior, module):
                     blocked(queue_of(pr)),
                     blocked(lambda: hand_off(a, pull_request=pr)),
                     blocked(starting_of(pr)),
-                    blocked(lambda: None, lock=parent_of('j'))],
-                   [(0, 0, [])] * 5)
+                    blocked(lambda: None, lock=parent_of('j')),
+                    blocked(lambda: None, lock=sid('j'))],
+                   [(0, 0, [])] * 6)
             expect('return lane runs',
                    [blocked(lambda: None, lock=previous),
                     blocked(queued_beside_a_sweep, lock=previous)],
@@ -4276,9 +4290,8 @@ def selftest(junior, module):
                     blocked(queue_of(other_pr))[:2],
                     blocked(lambda: hand_off(a, pull_request=other_pr))[:2],
                     blocked(starting_of(other_pr))[:2],
-                    blocked(lambda: ran('l', pull_request=pr))[:2],
-                    blocked(lambda: None, lock=sid('j'))[:2]],
-                   [(1, 1)] * 6)
+                    blocked(lambda: ran('l', pull_request=pr))[:2]],
+                   [(1, 1)] * 5)
 
             def holds(pull=None, parent=None, rows=True, seniors_before=(), **fields):
                 """One ended junior under one reason to hold: the reason counted, the starts,
@@ -4434,6 +4447,46 @@ def selftest(junior, module):
                 expect('return already taken: a released end',
                        (r.commands.calls, gh.views(), recorded()), ([], [], ('done', 0)))
 
+            def held_release(pull=None, owner='none', fails=False, dry=False, **fields):
+                """A `releasing` record under a hold: per pass the senior starts, the owners
+                written, the record and the counts. With `fails` the first edit is refused."""
+                with scratch():
+                    state = ended(**fields)
+                    remember(returns={sid('j'): record(state)})
+                    line = state['owner'] if owner == 'junior' else owner
+                    gh = Pulls().open(state, **dict(pull or {}, body=body_of(line)))
+                    if fails:
+                        gh.hooks['before edit'] = refusing
+                    got = []
+                    for minutes in (0, 1) if fails else (0,):
+                        r = passed(returning(), gh, dry=dry, at=later(minutes))
+                        owners = [text.split('`')[3:4] == [state['owner']]
+                                  for _name, text in gh.edits]
+                        got.append((len(seniors(r)), owners, recorded(), parts_of(r)))
+                        gh.hooks.pop('before edit', None)
+                    return got
+
+            def refusing(_name):
+                raise junior.Failure('gh refused')
+
+            def given_back(why):
+                return (0, [True], ('done', 0),
+                        [f'return-given-up {pr}', f'return-held {pr} ({why})'])
+
+            security = {'labels': ['security']}
+            expect('return held after a release',
+                   [held_release(security), held_release(worktree='/no/such/folder'),
+                    held_release({'comments': [stopped_line]})],
+                   [[given_back('security')], [given_back('no worktree')],
+                    [given_back('sonnet fallback')]])
+            expect('return held after a release', held_release(security, fails=True),
+                   [(0, [], ('releasing', 0), [f'return-failed 1 ({pr})']),
+                    given_back('security')])
+            expect('return held after a release',
+                   [held_release(security, owner='junior'), held_release(security, dry=True)],
+                   [[(0, [], ('done', 0), [f'return-held {pr} (security)'])],
+                    [(0, [], ('releasing', 0), [f'return-held {pr} (security)'])]])
+
             class Cut(BaseException):
                 """A pass that ends at the edit."""
 
@@ -4512,9 +4565,6 @@ def selftest(junior, module):
                     r = passed(returning(start=answer), Pulls(state, world=World(*one)))
                     got.append((len(starts_of(r)), recorded()))
             expect('return start refused', got, [(1, ('releasing', 1))] * 2)
-
-            def refusing(_name):
-                raise junior.Failure('gh refused')
 
             got = []
             for hook in ('view', 'before edit'):
