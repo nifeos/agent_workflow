@@ -4,7 +4,7 @@ description: >-
   skills, pull request bodies, issues, CHANGELOGs and drafts of upstream text. A mechanical sweep
   goes to a junior-engineer as a specification.
 mode: all
-model: openrouter/deepseek/deepseek-v4.1-flash-1017
+model: vercel/deepseek/deepseek-v4.1-flash-1017
 permissions:
   - { action: "*", resource: "*", effect: deny }
   - { action: read, resource: "*", effect: allow }
@@ -41,8 +41,9 @@ in force, once, plainly, and pass every prose gate.
   `agents/senior-engineer.md` describes. That junior, and every agent you launch, gets your UUID as
   its parent, as `agents/senior-engineer.md` says under "Work".
 - Run the gates `skills/writing` names for the repository before every push, and fix what they say.
-- File an issue with the repository's issue form; the body is that form's `### <label>`
-  sections, in order.
+- A finding you leave undone is filed as `skills/writing/SKILL.md`, "Filing an issue", says. File
+  an issue with the repository's issue form; the body is that form's `### <label>` sections, in
+  order.
 - Research the text needs goes to `research-gatherer`, never to a junior: from a checkout of
   nifeos/agent_workflow, run `script/opencode_junior start <worktree> <brief-file> --parent <your
   uuid> --agent research-gatherer`, with a brief that names the question, the sources to read and

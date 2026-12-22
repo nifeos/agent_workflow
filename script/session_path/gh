@@ -1,0 +1,14 @@
+#!/usr/bin/python3 -I
+"""`gh` for a session: reads go with a read-only App token. See `script/gh_reads.py`."""
+
+import sys
+
+sys.dont_write_bytecode = True
+
+import os
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+
+import gh_reads
+
+sys.exit(gh_reads.run(sys.argv[1:]))
