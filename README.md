@@ -564,15 +564,19 @@ this repository that nothing else works in, since each check for a due sweep mov
 the commit the fleet runs:
 
 ```
-opencode mini --standalone --agent orchestrator
+OPENCODE_CONFIG_CONTENT='{"default_agent":"orchestrator"}' opencode --standalone
 ```
 
-Do not set `OPENCODE_CONFIG_DIR` for it: that loads the rule hook plugin, which records the session
-as a launched one, and the launcher then refuses every start the orchestrator makes. opencode takes
-`--agent` on `mini` and `run`, not on the bare command. `--standalone` gives the session a private
-server, so it does not depend on the environment a background service started with. The definition
-is written by hand, outside `ROLES` and `ROUTES`, so `script/opencode_junior check` does not read
-it. It names DeepSeek V4.1 Flash 1214, the model of the other roles that decide.
+Run it from inside that checkout, and check that the line under the input box names Orchestrator
+before sending a prompt: from any other folder opencode finds no such agent and opens on Build
+without an error. Do not set `OPENCODE_CONFIG_DIR` for it: that loads the rule hook plugin, which
+records the session as a launched one, and the launcher then refuses every start the orchestrator
+makes. The bare `opencode` command opens the full interface and takes no `--agent`, so the variable
+names the default agent; the launcher drops the variable from every run it starts. `--standalone`
+gives the session a private server, so it does not depend on the environment a background service
+started with. The definition is written by hand, outside `ROLES` and `ROUTES`, so
+`script/opencode_junior check` does not read it. The definition names DeepSeek V4.1 Flash 1017, the
+maintainer's choice for this session.
 
 ### Pausing the fleet
 
