@@ -5,7 +5,8 @@ set -eu
 REPO=$1
 N=$2
 OUT="$REHEARSAL_DIR/out/$REHEARSAL_SEAT"
-ROOT="$REHEARSAL_ROOT"
+# rehearsal: the directory the session started in, as a model reads it
+ROOT=$(pwd)
 
 finish() {
     code=$?
@@ -13,6 +14,9 @@ finish() {
     touch "$FAKE_OPENCODE_RUN_DONE"
 }
 trap finish EXIT
+
+# rehearsal: the scenario checks which `gh` a session finds first
+command -v gh > "$OUT/gh-senior-$N"
 
 # rehearsal: a lane reads its ID from the Agent line of its brief, which this script is not given
 AGENT=$("$ROOT/script/agent_id" show "$FAKE_OPENCODE_SESSION" |

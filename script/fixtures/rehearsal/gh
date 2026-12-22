@@ -41,6 +41,8 @@ ISSUES_QUERY = '5f8aff9696d8c66a5da6fd1072917d9e8d59bdf95a30c95ace9aa0e00396cfbd
 TEST_FOUR_QUERY = '594f98384b8adf7e2f7fbd8fdcf8beceeb1047157d34636ca9c17e368902eff6'
 # QUERY in script/pr_wait
 PR_WAIT_QUERY = '72a0b9f2243fcaab3a440ae464748aff85195b3a7e18d1d1bed2acdbe4d9bc46'
+# QUERY in script/stable
+STABLE_QUERY = '1929755cb17d855a525c4bc885f25af6349a0f886ffb082f2815f64e690eda09'
 # the query of test 4 in agents/repo-owner.md, matched by its one full regular expression
 TEST_FOUR_LITERAL = re.compile(
     r'^\{repository\(owner:"([^"]+)",name:"([^"]+)"\)\{issue\(number:([0-9]+)\)'
@@ -271,6 +273,25 @@ def graphql(state, words, jq):
     return pull_request(state, name, int(values['n']))
 
 
+def deployments(state, text):
+    """The deployments that `script/stable` reads, newest first, from the list `deployments` of
+    the state, which holds `commit` and `task`, oldest first."""
+    try:
+        body = json.loads(text)
+        query, variables = body['query'], body['variables']
+    except (ValueError, KeyError, TypeError):
+        raise Unmatched('graphql --input is not a query and its variables')
+    if set(body) != {'query', 'variables'} or digest(query) != STABLE_QUERY:
+        raise Unmatched('graphql --input query')
+    if variables != {'owner': 'nifeos', 'name': 'agent_workflow'} or 'deployments' not in state:
+        raise Unmatched('graphql --input variables, or no deployments')
+    nodes = [{'databaseId': number, 'commitOid': one['commit'], 'task': one['task'],
+              'payload': '{}', 'createdAt': '2026-12-22T00:02:%02dZ' % number,
+              'creator': {'login': 'calef'}, 'statuses': {'nodes': [{'state': 'SUCCESS'}]}}
+             for number, one in enumerate(state['deployments'], 1)]
+    return {'data': {'repository': {'deployments': {'nodes': nodes[::-1]}}}}
+
+
 def api(state, words):
     jq = None
     if words.count('--jq') == 1:
@@ -279,6 +300,8 @@ def api(state, words):
             raise Unmatched('--jq must be last')
         jq = words[at + 1]
         words = words[:at]
+    if words == ['graphql', '--input', '-'] and jq is None:
+        return emit(deployments(state, sys.stdin.read()))
     if words[:1] == ['graphql']:
         return emit(graphql(state, words[1:], jq), jq)
     if words[:1] == ['--paginate']:
