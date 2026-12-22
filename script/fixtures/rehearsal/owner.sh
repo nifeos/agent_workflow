@@ -22,8 +22,10 @@ refuse() {
     exit 1
 }
 
+# rehearsal: a seat reads its ID from the Agent line of its brief, which this script is not given
 AGENT=$("$ROOT/script/agent_id" show "$FAKE_OPENCODE_SESSION" |
     awk '$1 == "agent" { print $2; exit }')
+# from skills/queue/SKILL.md: hostname -s
 HOST=$(hostname -s | tr 'A-Z' 'a-z')
 OWNER="opencode@$HOST/$AGENT"
 echo "$OWNER" > "$OUT/owner"
@@ -43,6 +45,7 @@ echo "$AGENT" > "$OUT/seat-agent"
 
 # from agents/repo-owner.md: triage.py ready <owner>/<repo>
 "$SCRIPTS/triage.py" ready "$REPO" > "$OUT/triage-ready" 2>&1
+# rehearsal: a model reads the numbers off the list; a script has to cut them out
 awk '{ sub(/^#/, "", $1); print $1 }' "$OUT/triage-ready" > "$OUT/ready-numbers"
 
 while read -r N; do
@@ -89,6 +92,7 @@ done < "$OUT/ready-numbers"
 
 # from agents/repo-owner.md: script/opencode_junior status
 "$JUNIOR" status > "$OUT/both-lanes" 2>&1
+# rehearsal: lets the lanes go on once both are counted; no definition holds a lane back
 touch "$REHEARSAL_DIR/lanes.go"
 
 while read -r N; do

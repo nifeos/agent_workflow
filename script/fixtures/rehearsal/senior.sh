@@ -22,12 +22,15 @@ while [ ! -e "$REHEARSAL_DIR/lanes.go" ]; do
     sleep 0.1
 done
 
+# rehearsal: a lane reads its ID from the Agent line of its brief, which this script is not given
 AGENT=$("$ROOT/script/agent_id" show "$FAKE_OPENCODE_SESSION" |
     awk '$1 == "agent" { print $2; exit }')
+# from skills/queue/SKILL.md: hostname -s
 HOST=$(hostname -s | tr 'A-Z' 'a-z')
 OWNER="opencode@$HOST/$AGENT"
 BRANCH="rehearsal-nifeos-example-$N"
 BODY="$OUT/senior-$N.body"
+# from skills/queue/SKILL.md: **Lane:** `<branch>` · **Owner:** `<owner>` since <UTC time>
 {
     printf '**Lane:** `%s` · **Owner:** `%s` since %s\n\n' \
         "$BRANCH" "$OWNER" "$(date -u +%Y-%m-%dT%H:%MZ)"

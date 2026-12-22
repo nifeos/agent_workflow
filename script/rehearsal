@@ -357,6 +357,7 @@ def filed_to_merged(scenario, tmp, out, env):
     scenario.expect('two pull requests were opened, one for each lane', len(pulls), 2)
     for pull in pulls:
         target = f'nifeos/example#{pull["number"]}'
+        # from skills/queue/SKILL.md: script/pr_wait <owner>/<repo>#<N> --timeout 3000
         merged = run([PR_WAIT, target, '--timeout', '10'], env)
         scenario.write(out, f'pr-wait-{pull["number"]}', merged.stdout + merged.stderr)
         scenario.expect(f'pr_wait reports {target} merged',
@@ -423,8 +424,8 @@ def filed_to_merged(scenario, tmp, out, env):
     scenario.expect('the lease is free after the seat', first_line(final_lease.stdout),
                     'nifeos/example: free')
 
-    # nifeos/agent_workflow#448 keeps the launchable count there for 5 minutes, and the scenario
-    # must read a new one.
+    # rehearsal: nifeos/agent_workflow#448 keeps the launchable count there for 5 minutes, and the
+    # scenario must read a new one.
     with contextlib.suppress(FileNotFoundError):
         os.remove(os.path.join(env['XDG_STATE_HOME'], 'agent_workflow', 'launchable.json'))
 

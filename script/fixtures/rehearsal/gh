@@ -3,10 +3,10 @@
 
 It answers only the calls the role scripts and the scenario make, matched on the whole argument
 list: a REST query string by its exact set of parameters and values, a GraphQL call by its exact
-flags and input names, each once, and `search issues` as one list in one order. Any other call, any other flag or JSON field, and any unknown repository, number or GraphQL
-digest, is recorded in the state's `refused` list and exits 1 with
-`rehearsal gh: no answer for: <arguments>` on stderr, followed by ` (<reason>)` when it knows
-one. It never answers an unknown call with an empty result.
+flags and input names, each once, and `search issues` as one list in one order. Any other call,
+any other flag or JSON field, and any unknown repository, number or GraphQL digest, is recorded in
+the state's `refused` list and exits 1 with `rehearsal gh: no answer for: <arguments>` on stderr,
+followed by ` (<reason>)` when it knows one. It never answers an unknown call with an empty result.
 
 A GraphQL query is matched on the SHA-256 of its text with every run of white space made one
 space. The digests below stand beside the file and constant they came from. The query of test 4 in
