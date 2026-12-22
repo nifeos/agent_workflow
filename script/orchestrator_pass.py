@@ -15,7 +15,7 @@ failure (an entry with no record left is dropped); `starts`, the times of the la
 starts; `repositories`, the list of repositories with a ledger, as `at` and `names`, or empty;
 `seats`, per repository `at`, the time a pass last tried to seat it or failed to read it; and
 `checked`, per repository `at` and `activity`, written when the full check found no work. The last
-two drop every name that is not in the list. It is written through a temporary file and
+two drop every name that is not in a list that has names. It is written through a temporary file and
 `os.replace`. `pass.log` has one line for each pass. A `pass.json` that cannot be parsed refuses
 the pass, because the count of starts is unknown. A pass that holds the lock and fails writes
 `<time> pass: failed <error>` there and exits 1. The folder `pass-briefs/` (0700) holds one brief
@@ -727,11 +727,11 @@ class Round:
             return word
         scripts = self.read(self.load_scripts)
         names = self.repositories(scripts.settings)
+        if not names:
+            return None
         for key in ('seats', 'checked'):
             self.memory[key] = {name: entry for name, entry in self.memory[key].items()
                                 if name in names}
-        if not names:
-            return None
         leased = self.leased(scripts, names)
         probed = self.probe(scripts, names)
         trusted = []
@@ -769,7 +769,8 @@ class Round:
         return None
 
     def repositories(self, settings):
-        """The repositories with a ledger, from `pass.json` while it is fresh."""
+        """The repositories with a ledger, from `pass.json` while it is fresh. An empty answer is
+        not kept, so it costs one pass and not an hour."""
         kept = self.memory['repositories']
         if (kept and self.clock() - parse_time(kept['at'])
                 < datetime.timedelta(minutes=REPOSITORIES_MINUTES)):
@@ -779,6 +780,8 @@ class Round:
         for name in names:
             if not REPOSITORY_NAME.fullmatch(name):
                 raise ReadFailed(f'not a repository name: {name!r}'[:LINE_LIMIT])
+        if not names:
+            return names
         self.memory['repositories'] = {'at': stamp(self.clock()), 'names': names}
         return names
 
@@ -1998,6 +2001,20 @@ def selftest(junior, module):
                     once(gh=gh, at=later(minutes))
                     counts.append(len(gh.searches()))
                 expect('pass repositories kept an hour', counts, [1, 1, 2])
+
+            with scratch():
+                old = {'repositories': {'at': ago(minutes=REPOSITORIES_MINUTES + 1),
+                                        'names': ['o/r']},
+                       'seats': {'o/r': {'at': ago(hours=3)}},
+                       'checked': {'o/r': {'at': ago(hours=2), 'activity': '-'}}}
+                remember(**old)
+                empty = once(gh=Allowance(world=World()))
+                kept = {key: memory()[key] for key in old}
+                gh = Allowance(world=World(*one))
+                r = once(gh=gh, at=later(1))
+                expect('pass empty list is not kept',
+                       (seats_of(empty), kept, len(gh.searches()), seats_of(r)),
+                       ([], old, 1, one))
 
             with scratch():
                 world = quiet()
