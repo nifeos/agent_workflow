@@ -170,7 +170,10 @@ While you triage, add a native dependency for each issue an issue names as a blo
 (or `<M>` alone for an issue in the same repository). Write no `Blocked-by:` line for an
 issue-to-issue dependency unless GitHub refuses a cross-repository add (`## Dependencies`). When
 an issue waits on a pull request, add the dependency to the issue that pull request closes; write a
-`Blocked-by:` line only when the pull request closes no issue.
+`Blocked-by:` line only when the pull request closes no issue. Never edit the body of an accepted
+issue whose author is outside `[trust]` to write a `Blocked-by:` line: hold the issue with `blocked`
+(`triage.py hold <owner>/<repo> <N> --label blocked`) and comment the blocker's link and why the
+line is not written (`## Dependencies`).
 
 An issue labelled `escaped-defect` with no Priority takes it from its `Severity:` line when that
 line is `high`, `medium` or `low`. A stated Priority may be higher than the Severity but not
@@ -331,9 +334,14 @@ blocker is merged or completed, remove the line and post `Dependency cleared: <b
 `deps.py migrate` (#334) does this, find such a line by reading each text-line blocker's state
 (`gh api repos/<owner>/<repo>/issues/<N> --jq '[.state, .state_reason, .pull_request.merged_at]'`).
 When removing the line leaves no Dependencies field, write `Dependencies: none` in its place. Leave
-a cleared `Blocked-by:` or `Blocked on:` line in a pull request body for its lane (#336). If GitHub
-refuses a cross-repository native add, write a `Blocked-by:` line instead; it clears under the same
-rule.
+a cleared `Blocked-by:` or `Blocked on:` line in a pull request body for its lane (#336). Leave a
+cleared `Blocked-by:` or `Blocked on:` line in an accepted issue whose author is outside `[trust]`
+too, since a merged or completed blocker no longer blocks, and post only the `Dependency cleared:`
+comment: do not edit its body. If GitHub refuses a cross-repository native add, write a
+`Blocked-by:` line instead; it clears under the same rule. Where a new `Blocked-by:` line would be
+written into an accepted issue whose author is outside `[trust]`, do not edit its body: hold the
+issue with `blocked` (`triage.py hold <owner>/<repo> <N> --label blocked`) and comment the blocker's
+link and why the line is not written.
 
 The blocked side is authoritative. The other side may link back, and does not owe it. Run
 `deps.py graph <owner>/<repo>` to read the active graph and `deps.py check <owner>/<repo>` to find
