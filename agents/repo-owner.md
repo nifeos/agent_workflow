@@ -503,20 +503,27 @@ An issue is launchable when all six tests hold. The action scripts are in
    merging, still prints its edge; the ledger's Blocked names the issue and the still-blocking
    target.
 4. GitHub records no open blocker, no open or merged pull request that closes it, and no open or
-   merged lane pull request whose body names it as part of its work, with `Part of #<N>` or
-   `Part of <owner>/<repo>#<N>`. A lane pull request is one whose body's first line is the owner
-   line (`skills/queue/SKILL.md`, "The owner line"). Naming the issue as part of its work is
-   `Part of #<N>` or `Part of <owner>/<repo>#<N>`, matched case-insensitively as a whole reference
-   with whitespace allowed between `Part`, `of` and the reference; a list (`Part of #6 and #7`),
-   a numbered part (`part 2 of #7`) and a URL (`Part of https://github.com/o/r/issues/7`) do not
-   match. The command reads the issue's blockers, closing pull requests and 100 most recent
-   cross-referenced events, in any repository, and prints `[]` when test 4 holds; a non-empty
-   array names each open blocker (`blockedBy`), open or merged closing pull request (`closedBy`),
-   or open or merged lane pull request (`<owner>/<repo>#<M>`) that refuses the issue:
+   merged lane pull request whose body names it as part of its work. A lane pull request is one
+   whose body's first line is the owner line (`skills/queue/SKILL.md`, "The owner line"). Naming
+   the issue as part of its work is `Part of #<N>` or `Part of <owner>/<repo>#<N>`, matched
+   case-insensitively as a whole reference with whitespace allowed between `Part`, `of` and the
+   reference. A list names only its first issue (`Part of #6 and #7` names #6, not #7); a
+   numbered part (`part 2 of #7`) and a URL (`Part of https://github.com/o/r/issues/7`) name
+   none. The bare form counts only from the issue's own repository, and a reference opening a
+   code span does not count. The command reads the issue's blockers, closing pull requests and
+   100 most recent cross-referenced events, in any repository, and prints `[]` when test 4 holds;
+   a non-empty array names each open blocker (`blockedBy`), open or merged closing pull request
+   (`closedBy`), or open or merged lane pull request with its state (`<owner>/<repo>#<M> OPEN` or
+   `<owner>/<repo>#<M> MERGED`) that refuses the issue:
 
    ```
-   gh api graphql -f query='{repository(owner:"<owner>",name:"<repo>"){issue(number:<N>){blockedBy(first:20){nodes{state}} closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state}} timelineItems(last:100,itemTypes:[CROSS_REFERENCED_EVENT]){nodes{... on CrossReferencedEvent{source{... on PullRequest{number state body repository{nameWithOwner}}}}}}}}}' --jq '[.data.repository.issue as $i | ($i.blockedBy.nodes[] | select(.state == "OPEN") | "blockedBy"), ($i.closedByPullRequestsReferences.nodes[] | select(.state == "OPEN" or .state == "MERGED") | "closedBy"), ($i.timelineItems.nodes[].source | select(.state == "OPEN" or .state == "MERGED") | select((.body // "") | startswith("**Lane:**")) | select((.body // "") | test("\\bPart\\s+of\\s+(<owner>/<repo>)?#<N>\\b"; "i")) | "\(.repository.nameWithOwner)#\(.number)")]'
+   gh api graphql -f query='{repository(owner:"<owner>",name:"<repo>"){issue(number:<N>){blockedBy(first:20){nodes{state}} closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state}} timelineItems(last:100,itemTypes:[CROSS_REFERENCED_EVENT]){nodes{... on CrossReferencedEvent{source{... on PullRequest{number state body repository{nameWithOwner}}}}}}}}}' --jq '[.data.repository.issue as $i | ($i.blockedBy.nodes[] | select(.state == "OPEN") | "blockedBy"), ($i.closedByPullRequestsReferences.nodes[] | select(.state == "OPEN" or .state == "MERGED") | "closedBy"), ($i.timelineItems.nodes[].source | select(.state == "OPEN" or .state == "MERGED") | select((.body // "") | startswith("**Lane:**")) | (.repository.nameWithOwner == "<owner>/<repo>") as $same | select((.body // "") | test("(^|[^`\\w])Part\\s+of\\s+(<owner>/<repo>" + (if $same then ")?" else ")" end) + "#<N>\\b"; "i")) | "\(.repository.nameWithOwner)#\(.number) \(.state)")]'
    ```
+
+   When only merged lane pull requests refuse an issue, and it still has work that no open issue
+   carries, file that work as its own issue (`skills/writing/SKILL.md`, "Filing an issue") and name
+   the merged pull request in it. The top-up launches the new issue; the old one stays open as the
+   umbrella.
 
 5. Its Dependencies (or Needs) field names no issue or pull request that is still open, in any
    repository. Read each one's state alone with `gh issue view <N> -R <owner>/<repo> --json state
