@@ -3,7 +3,8 @@
 #
 # Keys and values are GitHub App permission names and levels (`read` or `write`). `metadata: read`
 # is implied for every token and never written. `script/role_permissions.py` refuses a row holding
-# a forbidden permission: administration, environments, secrets, variables or repository_hooks.
+# a forbidden permission: administration, deployments, environments, secrets, variables or
+# repository_hooks.
 # `workflows` comes only through `workflows_on_request`, and `token = false` mints no token at all.
 # `app` names the GitHub App that mints the row's token: `agents` (the default) or `reviewer`.
 #
