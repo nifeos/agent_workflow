@@ -56,6 +56,10 @@ bots = ["dependabot[bot]", "github-actions[bot]", "nife-smelter[bot]", "partsfou
 # `script/review_wait`), beside the members of the organizations. Such a login is trusted for
 # nothing else, and a login in `bots` posts no review, so it does not count as a reviewer.
 review_bots = ["nifeos-reviewer[bot]"]
+# Bot logins whose `WAITING` line counts as a lane's wait (`script/stale_lanes`), beside the members
+# of the organizations. Such a login is trusted for nothing else. It holds the App that mints the
+# tokens of the roles that post a wait (`script/role_permissions.toml`).
+wait_bots = ["nifeos-agents[bot]"]
 # A human member applies this label to accept an outside issue. It counts only when the timeline's
 # labeled event names a human member (type User, no performed_via_github_app) and falls after
 # acceptance_not_before. An outside pull request is accepted instead by a human member's review of

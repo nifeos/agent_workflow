@@ -570,6 +570,7 @@ def selftest():
             'bots': ('dependabot[bot]', 'github-actions[bot]', 'nife-smelter[bot]',
                      'partsfoundry-smelter[bot]'),
             'review_bots': ('nifeos-reviewer[bot]',),
+            'wait_bots': ('nifeos-agents[bot]',),
             'accepted_label': 'intake-accepted',
             'acceptance_not_before': '',
             'untrusted_role': 'intake',
