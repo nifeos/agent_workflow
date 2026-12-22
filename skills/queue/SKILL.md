@@ -576,14 +576,14 @@ already keeps answer both questions, and the cadence keeps no state of its own:
   whole run and releases it when the run ends, so no row, or a row whose pid is gone, means the
   sweep has ended.
 
-A sweep start that prints `orchestrator: queued <position> (<reason>)` has not started: it writes
-no shepherd ledger row, so the previous sweep stays the one these records name. The orchestrator
+A sweep start that prints `orchestrator: queued <position> (<reason>)` has not started: it writes no
+shepherd ledger row, so the previous sweep stays the one these records name. The orchestrator
 reports the printed line to the maintainer. While `script/opencode_junior status` prints a `queued`
-line whose `owner=` is the orchestrator's own owner string (`<harness>@<host>/<uuid>`, or `none`
-when it has no UUID), the orchestrator starts no new sweep: at each act it runs
-`script/opencode_junior drain` instead and reports the queued line to the maintainer. The queued
-request stays in the launcher's queue until drain starts it, and then its ledger row begins that
-sweep.
+line whose `owner=` is the orchestrator's own owner string (`<harness>@<host>/<uuid>`) or `none`,
+which a sweep that a pass left in the queue has, the orchestrator starts no new sweep: at each act
+it runs `script/opencode_junior drain` instead and reports the queued line to the maintainer. The
+queued request stays in the launcher's queue until drain starts it, and then its ledger row begins
+that sweep.
 
 Each sweep runs these steps:
 

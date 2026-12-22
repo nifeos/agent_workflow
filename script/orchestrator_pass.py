@@ -9,39 +9,40 @@ that is due, and then a repository owner in each repository that passes the seat
 `skills/queue/SKILL.md` ("Seating owners"), within the limits below. It adds no timer: a person runs
 `script/orchestrator pass`, and nothing here starts, enables or installs anything.
 
-THE FILES, in the folder of the orchestrator's state file, created 0600. `pass.lock` is held by
-the one pass that runs. `pass.json` holds `hand_offs`, per session `at`, the time of its last
-failure (an entry with no record left is dropped); `starts`, the times of the last 24 hours'
-starts; `sweep`, `at`, the time a pass last tried to start a sweep, or empty; `repositories`, the list of repositories with a ledger, as `at` and `names`, or empty;
-`seats`, per repository `at`, the time a pass last tried to seat it or failed to read it; and
-`checked`, per repository `at` and `activity`, written when the full check found no work. The last
-two drop every name that is not in a list that has names. It is written through a temporary file and
-`os.replace`. `pass.log` has one line for each pass. A `pass.json` that cannot be parsed refuses
-the pass, because the count of starts is unknown. A pass that holds the lock and fails writes
-`<time> pass: failed <error>` there and exits 1. The folder `pass-briefs/` (0700) holds one brief
-for each repository a pass seated, `<owner>--<repository>.md` (0600), and `sweep.md` (0600) for
-the sweeps; each stays, because a queued start keeps its path and reads it later. `drain-<pid>-<n>.log` (0600) holds the output of the
+THE FILES, in the folder of the orchestrator's state file, created 0600. `pass.lock` is held by the
+one pass that runs. `pass.json` holds `hand_offs`, per session `at`, the time of its last failure
+(an entry with no record left is dropped); `starts`, the times of the last 24 hours' starts;
+`sweep`, `at`, the time a pass last tried to start a sweep, or empty; `repositories`, the list of
+repositories with a ledger, as `at` and `names`, or empty; `seats`, per repository `at`, the time a
+pass last tried to seat it or failed to read it; and `checked`, per repository `at` and `activity`,
+written when the full check found no work. The last two drop every name that is not in a list that
+has names. It is written through a temporary file and `os.replace`. `pass.log` has one line for each
+pass. A `pass.json` that cannot be parsed refuses the pass, because the count of starts is unknown.
+A pass that holds the lock and fails writes `<time> pass: failed <error>` there and exits 1. The
+folder `pass-briefs/` (0700) holds one brief for each repository a pass seated,
+`<owner>--<repository>.md` (0600), and `sweep.md` (0600) for the sweeps; each stays, because a
+queued start keeps its path and reads it later. `drain-<pid>-<n>.log` (0600) holds the output of the
 `n`th `drain` of the pass whose process is `<pid>`. The pass removes it when the command has ended,
 and leaves it otherwise.
 
-THE STEPS, in order. A step that ends the pass writes its line and exits 0. Take the lock, or
-print that a pass is running. End when the fleet is paused (`paused`). End when the checkout that
-holds the launcher is on a branch (`on-branch`) or cannot be read (`checkout-unread`), since a run
-would start with that branch's launcher, roles and hook; a dry run reports either and goes on.
-Run `script/stable_worktree move`. End when it moved the checkout (`checkout-moved`, since this
-process has the old code), did not end in time (`move-timeout`), found changes (`checkout-changed`)
-or a branch (`on-branch`), or failed (`move-failed`); `already at` and any other `not moved` go on.
-When a session runs in the checkout and `status` says `from=checkout` and behind, no sweep and no
-new seat starts and the pass ends with `checkout-behind`. After a move that goes on, the state is read again, and a
-fleet paused meanwhile ends the pass (`paused`).
-End when no slot is free (`slots-full`). When no review, hand-off or queued start waits and the free
-slots less those spoken for are under `SEAT_SLOTS`, end without a read of GitHub (`seat-slots`),
-unless a sweep is due; where the checkout is held back, end (`checkout-behind`) whether or not one
-is. A ledger that cannot be read fails the pass before anything starts. End
-on the daily limit (`daily-limit`, `[pass] starts_per_day`). End on `credit-<word>` when the word
-allows nothing and no review waits: reviews run on the Claude subscription, so the word of the
-fleet's provider does not stop them. End when GitHub's hourly GraphQL or REST allowance is under
-`GITHUB_FLOOR` (`github-low`) or cannot be read (`github-failed`).
+THE STEPS, in order. A step that ends the pass writes its line and exits 0. Take the lock, or print
+that a pass is running. End when the fleet is paused (`paused`). End when the checkout that holds
+the launcher is on a branch (`on-branch`) or cannot be read (`checkout-unread`), since a run would
+start with that branch's launcher, roles and hook; a dry run reports either and goes on. Run
+`script/stable_worktree move`. End when it moved the checkout (`checkout-moved`, since this process
+has the old code), did not end in time (`move-timeout`), found changes (`checkout-changed`) or a
+branch (`on-branch`), or failed (`move-failed`); `already at` and any other `not moved` go on. When
+a session runs in the checkout and `status` says `from=checkout` and behind, no sweep and no new
+seat starts and the pass ends with `checkout-behind`. After a move that goes on, the state is read
+again, and a fleet paused meanwhile ends the pass (`paused`). End when no slot is free
+(`slots-full`). When no review, hand-off or queued start waits and the free slots less those spoken
+for are under `SEAT_SLOTS`, end without a read of GitHub (`seat-slots`), unless a sweep is due;
+where the checkout is held back, end (`checkout-behind`) whether or not one is. A ledger that cannot
+be read fails the pass before anything starts. End on the daily limit (`daily-limit`, `[pass]
+starts_per_day`). End on `credit-<word>` when the word allows nothing and no review waits: reviews
+run on the Claude subscription, so the word of the fleet's provider does not stop them. End when
+GitHub's hourly GraphQL or REST allowance is under `GITHUB_FLOOR` (`github-low`) or cannot be read
+(`github-failed`).
 
 THE REVIEWS. When a review waits and does not rest after a failure, run `script/review_wait next`
 once. It takes no count of its own, so when fewer starts are left in the day than it could make,
@@ -116,18 +117,18 @@ start succeeds and writes no file of the pass; reading the state may create the 
 BUGS. A record that is `hand-off-starting` is counted and never touched; a person looks at it. A
 pass starts no waiter, so the sweep finds a run it started from the queue when that run ends. The
 log of a `drain` that outlived its pass stays until someone removes it. A sweep that a pass starts,
-or that was queued, is detached, so `script/opencode_junior wait <session>` reads its report, but nobody starts the watch runs it
-names until the next sweep, unless someone reads it. Under `earliest-deadline-first` the deadline
-decides between hand-offs and queued starts, so a hand-off behind an earlier deadline waits for a
-later pass. A repository whose reads keep failing ends one pass in each `REST_MINUTES`.
-`github_clear` does not read `Part of` lanes until nifeos/agent_workflow#414 lands, so a repository
-whose ready issues are all held that way gets a seat that starts nothing, and then rests
-`IDLE_REST_MINUTES`. A dry run names each waiting review that fits the slots, and does not apply
-`per_owner` to them, so a pass can start fewer. While following `stable` is off, a sweep, a watch
-run or a queued seat that always overlaps the next holds back every new seat, and each pass says
-`checkout-behind`. A `move` that is stopped or fails during its checkout can leave changed files and
-`.git/index.lock`; each later pass ends with `checkout-changed` or `move-failed` until a person puts
-the checkout right.
+or that was queued, is detached, so `script/opencode_junior wait <session>` reads its report, but
+nobody starts the watch runs it names until the next sweep, unless someone reads it. Under
+`earliest-deadline-first` the deadline decides between hand-offs and queued starts, so a hand-off
+behind an earlier deadline waits for a later pass. A repository whose reads keep failing ends one
+pass in each `REST_MINUTES`. `github_clear` does not read `Part of` lanes until
+nifeos/agent_workflow#414 lands, so a repository whose ready issues are all held that way gets a
+seat that starts nothing, and then rests `IDLE_REST_MINUTES`. A dry run names each waiting review
+that fits the slots, and does not apply `per_owner` to them, so a pass can start fewer. While
+following `stable` is off, a sweep, a watch run or a queued seat that always overlaps the next holds
+back every new seat, and each pass says `checkout-behind`. A `move` that is stopped or fails during
+its checkout can leave changed files and `.git/index.lock`; each later pass ends with
+`checkout-changed` or `move-failed` until a person puts the checkout right.
 
 Name: provisional, `orchestrator_pass`, its constants and `pass.lock`, `pass.json` and `pass.log`,
 minted 2026-12-22 (UTC) by lane/388-orchestrator-pass; `SEAT_SLOTS`, `REST_MINUTES`,
@@ -3466,6 +3467,27 @@ def selftest(junior, module):
             expect('sweep dry run', got,
                    [(['would sweep'], [], True, False),
                     (['skip sweep sweep-rests'], [], True, False)])
+
+            with scratch(swept=None):
+                state_with(rows=3)
+                hand_off(a)
+                r = once(sweep_commands())
+                expect('sweep needs a slot', r.commands.made(), [('junior-start', a)])
+
+            with scratch(swept=None):
+                r = once(sweep_commands(refuse('nope')), Allowance(world=World(*one)))
+                expect('sweep refused ends the pass', r.commands.calls, [sweep_argv()])
+
+            with scratch(answered=False, swept=None):
+                r = once(sweep_commands(), Allowance(world=World(*one)))
+                expect('sweep takes the credit', r.commands.calls, [sweep_argv()])
+
+            with scratch(swept=None):
+                entry = queued_entry()
+                entry['args'].update(agent='shepherd', pull_request='o/r#7')
+                state_with(queue=[entry])
+                expect('sweep due beside a queued watch run',
+                       'would sweep' in once(dry=True).lines, True)
         finally:
             signal.signal(signal.SIGINT, interrupt)
             for name, value in saved.items():
