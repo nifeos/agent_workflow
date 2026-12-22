@@ -96,12 +96,12 @@ is not seen.
 
 `script/canary` seats one repository owner in one repository, with the real launcher and real
 models, counts everything that seat causes, and stops it when a limit is passed: the sessions, the
-Flash tokens, the Opus tokens or the minutes. It has its own state and cache, so it counts only its
-own runs and closing its gate stops no run of the fleet. It checks the limits only, not that an
-issue was merged.
+Opus sessions, the Flash tokens, the Flash dollars, the Opus tokens or the minutes. It has its own
+state and cache, so it counts only its own runs and closing its gate stops no run of the fleet. It
+checks the limits only, not that an issue was merged.
 
-It is not set up to run: the repository and the limits in `script/canary.toml` are unset, and until
-a person sets them `script/canary run` refuses and names each missing one.
+No repository is set in `script/canary.toml`, so `script/canary run` refuses. Each live run needs
+calef's word.
 
 - `script/canary run` runs one canary and prints its report.
 - `script/canary stop` stops what a canary that was killed left running.
