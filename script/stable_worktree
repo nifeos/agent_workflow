@@ -20,8 +20,12 @@ damaged or the recorded commit's own worktree cannot be made fit to use. A workt
 changed is put back, and the change is kept as `<commit>.<time>.patch` in the folder.
 
 `enter(root, nested, env=None)` returns the worktree the caller must run from, or None to go on
-where it is; only a start that is not nested reads GitHub. `line(root)` is the first line of
-`status` and reads nothing from the network. Both raise `Error` alone.
+where it is; only a start that is not nested reads GitHub. `keep(root, directory, env=None)` is
+for a session that goes on in `directory`: when that is one of the worktrees, it is held, and made
+again at its commit when it is gone and the commit is on `main`'s first-parent line; a worktree
+that is there is not changed, and the state file is not read, so it works after `off`.
+`line(root)` is the first line of `status` and reads nothing from the network. All three raise
+`Error` alone.
 
 `on` turns it on after one good refresh, and only once the commit's own launcher knows this script.
 `off` removes the state; worktrees stay until `move` cleans them. `move` is the orchestrator's: it
@@ -37,8 +41,9 @@ BUGS. `stable`'s commit may be older than this script. Its launcher then does no
 worktrees, which is safe: it runs where it stands. But an orchestrator whose checkout moved there
 reads an older step 0. The worktrees belong to the clone whose launcher made them; deleting that
 clone breaks them. A foreground `continue` writes no row, so `move` cannot see one that runs in the
-checkout, as step 0 cannot today. While on, part 4b leaves no session there except one started
-before. Two refreshes at once can record the older answer, until the next start. A process that is
+checkout, as step 0 cannot today. While on, no start leaves a session in the checkout; only one
+started before is there. When a launcher is killed and its session lives on, nothing holds the
+worktree, and `move` can remove it 24 hours after it was last taken. Two refreshes at once can record the older answer, until the next start. A process that is
 not a launcher takes no lock, so a shell left open in a worktree does not keep it. A session can
 change the state file, as it can the orchestrator's.
 
@@ -270,13 +275,10 @@ def ensure_worktree(root, folder, commit):
           file=sys.stderr)
 
 
-def wanted(root):
-    """The record's current commit, when it is on `main`'s first-parent line."""
+def main_commit(root, commit):
+    """`commit`, when it is on `main`'s first-parent line; a fetch only when the clone's `main`
+    does not hold it."""
     stable = load('stable')
-    stack, _held = stable.replay(stable.read_record(stable.DEFAULT_REPO))
-    if not stack:
-        raise Error('the record is empty')
-    commit = stack[-1]
     if isinstance(commit, str) and COMMIT.fullmatch(commit):
         run = stable.git(root, 'rev-list', '--first-parent', MAIN)
         if run.returncode == 0 and commit in run.stdout.split():
@@ -284,6 +286,15 @@ def wanted(root):
         if commit in stable.main_line(root):
             return commit
     raise Error(f"{stable.printable(str(commit))} is not on main's line")
+
+
+def wanted(root):
+    """The record's current commit, when it is on `main`'s first-parent line."""
+    stable = load('stable')
+    stack, _held = stable.replay(stable.read_record(stable.DEFAULT_REPO))
+    if not stack:
+        raise Error('the record is empty')
+    return main_commit(root, stack[-1])
 
 
 def refresh(root, folder):
@@ -394,6 +405,21 @@ def enter(root, nested, env=None):
             ensure_worktree(root, folder, commit)
             hold(folder, commit)
             return os.path.join(folder, commit)
+
+
+def keep(root, directory, env=None):
+    """Hold the worktree that `directory` is, for a session that goes on in it; make it first
+    when it is gone. Any other directory is left alone."""
+    with converted():
+        folder = state_folder(env)
+        directory = os.path.realpath(directory)
+        if not is_worktree(folder, directory):
+            return
+        commit = os.path.basename(directory)
+        with locked(folder):
+            if not os.path.lexists(directory):
+                ensure_worktree(root, folder, main_commit(root, commit))
+            hold(folder, commit)
 
 
 def line(root, env=None):
@@ -1166,9 +1192,61 @@ def case_slow_read(w):
     expect('both', found, {'top': w.tree('B'), 'nested': w.tree('B')})
 
 
+def case_keep(w):
+    w.on()
+    w.promote('C')
+    w.enters('promotion', 'C')
+    release()
+    w.detach('D')
+    old = w.tree('B')
+
+    def kept(directory):
+        """What `keep` raised, or None."""
+        try:
+            keep(w.clone, directory, w.env)
+        except Error as err:
+            return str(err)
+        return None
+
+    expect('another directory', (kept(w.clone), w.held('B'), w.held('C')), (None, False, False))
+    w.age('B', 48)
+    expect('an older one', (kept(old), w.held('B')), (None, True))
+    w.age('B', 48)  # the lock alone must keep it
+    expect('move while kept', (w.run('move')[0], os.path.isdir(old)), (0, True))
+    release()
+    w.age('B', 48)
+    expect('move after it', (w.run('move')[0], os.path.exists(old)), (0, False))
+    expect('a missing one', (kept(old), os.path.isdir(old)), (None, True))
+    expect('made at its commit and held',
+           (w.head(old), w.held('B'), w.locked_entry(old)), (w.commits['B'], True, True))
+    release()
+    off = w.tree('S')
+    expect('off the line', (kept(off), os.path.exists(off)),
+           (f"{w.commits['S']} is not on main's line", False))
+    notes = os.path.join(old, 'notes')
+    put(notes, b'the session\'s own work\n')
+    expect('a changed file', (kept(old), get(notes)), (None, b'the session\'s own work\n'))
+    release()
+    expect('off', w.run('off')[0], 0)
+    expect('after off', (kept(old), w.held('B')), (None, True))
+    release()
+    handle = os.open(os.path.join(w.folder, 'lock'), os.O_RDWR)
+    raised = []
+    thread = threading.Thread(target=lambda: raised.append(kept(old)), daemon=True)
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        thread.start()
+        thread.join(1)
+        expect('it waits for the lock', thread.is_alive(), True)
+    finally:
+        os.close(handle)
+    thread.join(30)
+    expect('then it holds', (thread.is_alive(), raised, w.held('B')), (False, [None], True))
+
+
 CASES = (case_off, case_on_refused, case_on, case_enter, case_promotion, case_nested,
          case_failed_reads, case_fetched, case_put_back, case_cleaning, case_exec, case_move,
-         case_refused, case_damaged, case_status, case_symlink, case_slow_read)
+         case_refused, case_damaged, case_status, case_symlink, case_slow_read, case_keep)
 
 
 def selftest():
