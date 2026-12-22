@@ -1,5 +1,5 @@
 name: Escaped defect
-description: A bug in code that has already merged to the repository's default branch, with its Severity, Origin and the work form's fields.
+description: A bug in code that has already merged to the repository's default branch, with its Severity, Origin and the Work form's fields.
 labels: ["escaped-defect"]
 body:
   - type: markdown

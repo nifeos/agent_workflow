@@ -32,7 +32,9 @@ repository's escaped-defect issue form (`.github/ISSUE_TEMPLATE/escaped-defect.y
 is that form's `### <label>` sections, in order. The form carries the `escaped-defect` label,
 the Severity dropdown, the Origin field and the Work form's fields. When the repository that
 owns the issue has no such form, read it from nifeos/agent_workflow's
-`.github/ISSUE_TEMPLATE/` and write its sections the same way.
+`.github/ISSUE_TEMPLATE/` and write its sections the same way. The label applies only on
+GitHub's new-issue page: from a command line, file with
+`gh issue create --label escaped-defect --body-file <file>`.
 
 Severity sets the floor for Priority: an escaped defect with no Priority takes its Priority from
 its Severity, and a stated Priority may be higher but not lower.
@@ -82,8 +84,8 @@ settle it, put `unknown (<why, in one clause>)` in the Origin field.
 
 ## Who files, and who completes
 
-- Whoever finds the bug files the issue, with the escaped-defect form, in the repository that
-  owns the code.
+- Whoever finds the bug files the issue, with the escaped-defect form and its label, in the
+  repository that owns the code.
 - A junior engineer files nothing: it names the bug in its report, with the file, the line and
   the evidence, and its senior engineer files it.
 - A pull request reviewer files nothing: its finding marks the defect pre-existing and proposes
