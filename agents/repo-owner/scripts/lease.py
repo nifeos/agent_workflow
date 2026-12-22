@@ -38,7 +38,9 @@ Exit 0 on success, 1 when a live lease is held by another owner or the call fail
 `--selftest` runs the parser, the decisions and the lock over stand-ins with no network call.
 
 BUGS. A person, or a copy of `lease.py` without the lock, that edits the table takes no lock. A
-`gh` call that was cut off may still be applied by GitHub later.
+`gh` call that was cut off may still be applied by GitHub later. A host that is suspended between
+the check of `LOCK_WRITE_SECONDS` and the edit, or during the edit, can still put back an older
+table.
 
 Name: provisional, the label `<lease label>-lock`, `take_lock`, `drop_lock`, `change`,
 `CALL_SECONDS` and the `LOCK_` constants.
@@ -147,9 +149,17 @@ LOCK_WRITE_SECONDS = 30
 LOCK_POLL_SECONDS = 1.0
 DELETE_LABEL = 'mutation($id:ID!){deleteLabel(input:{id:$id}){clientMutationId}}'
 
-# the self-test replaces the clock through these names
-monotonic = time.monotonic
+# the self-test replaces `sleep` and `monotonic` through these names
 sleep = time.sleep
+
+
+def monotonic():
+    """The clock of the lock, for holder and waiters: it counts the time a host is suspended.
+
+    `time.monotonic` stops then, on Linux and on macOS, so a holder that slept would write back a
+    table it read long ago. CLOCK_BOOTTIME counts that time on Linux, CLOCK_MONOTONIC on macOS.
+    """
+    return time.clock_gettime(getattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC))
 
 
 def now():
@@ -289,11 +299,17 @@ def take_lock(lease):
     repo, name = lease['repository'], lease['label'] + '-lock'
     began = monotonic()
     seen_id, seen_at = None, began
+    refused, shown, was_free = None, False, False
 
     def give_up_when_late():
         if monotonic() - began >= LOCK_WAIT_SECONDS:
+            if not shown:
+                raise refused
             raise Failure(f'another writer holds the lease table (label {name} in {repo}); '
                           'run it again')
+
+    def pause():
+        sleep(LOCK_POLL_SECONDS + random.uniform(0, LOCK_POLL_SECONDS))
 
     while True:
         taken_at = monotonic()
@@ -304,6 +320,7 @@ def take_lock(lease):
         except Failure as err:
             if 'HTTP 422' not in str(err):
                 raise
+            refused = err
         give_up_when_late()
         while True:
             try:
@@ -311,7 +328,11 @@ def take_lock(lease):
             except Failure as err:
                 if 'HTTP 404' not in str(err):
                     raise
+                if was_free:
+                    pause()
+                was_free = True
                 break
+            shown, was_free = True, False
             node_id = json.loads(out)['node_id']
             if node_id != seen_id:
                 seen_id, seen_at = node_id, monotonic()
@@ -321,7 +342,7 @@ def take_lock(lease):
                 seen_id = None
                 break
             give_up_when_late()
-            sleep(LOCK_POLL_SECONDS + random.uniform(0, LOCK_POLL_SECONDS))
+            pause()
 
 
 def drop_lock(node_id):
@@ -577,13 +598,13 @@ def lock_cases():
          all(f'held by {winner} ' in message for code, message in results if code)),
         ([0, 1, 1, 1, 1], [int(winner.split()[1])] if winner else [], True)))
 
-    def alone(hub, clock):
+    def alone(hub, clock, repo='o/r', owner='me'):
         """`acquire` by one writer on a fake clock: `(code, message, stderr)`."""
         err = io.StringIO()
         with replaced(gh=hub, monotonic=clock.monotonic, sleep=clock.sleep), \
                 contextlib.redirect_stderr(err):
             try:
-                code, message = change(lease, 'acquire', 'o/r', 'me', 240)
+                code, message = change(lease, 'acquire', repo, owner, 240)
             except Failure as failure:
                 code, message = 1, str(failure)
         return code, message, err.getvalue()
@@ -649,6 +670,40 @@ def lock_cases():
         'a holder that is too slow writes nothing',
         (code, 'held the lock too long' in message, calls_of(hub, 'issue', 'edit'), hub.labels),
         (1, True, [], {})))
+
+    hub, first, second, other = hub_with(), Clock(), Clock(), []
+
+    def suspended_after_read(*args, input_text=None):
+        out = hub(*args, input_text=input_text)
+        if '/issues?' in args[-1] and not other:
+            first.seconds += 3600
+            other.append(alone(hub, second, 'o/second', 'second')[0])
+        return out
+
+    code, message, _ = alone(suspended_after_read, first)
+    cases.append((
+        'a holder that was suspended does not undo the next write',
+        (code, 'held the lock too long' in message, other, sorted(rows_of(hub))),
+        (1, True, [0], ['o/second'])))
+    cases.append(('the clock counts a suspended host',
+                  abs(monotonic() - time.clock_gettime(
+                      getattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC))) < 1, True))
+
+    def creates_of(hub):
+        return [call for call in calls_of(hub, 'api') if call[1].endswith('/labels')]
+
+    def refused_create(args):
+        if args[0] == 'api' and args[1].endswith('/labels'):
+            # the second text ends a wait that would not end by itself
+            raise Failure('gh: Validation Failed (HTTP 422)' if len(creates_of(hub)) < 200
+                          else 'too many creates')
+
+    hub = hub_with()
+    hub.hook = refused_create
+    code, message, _ = alone(hub, Clock())
+    cases.append(('a 422 with no holder is the message of a wait that ends',
+                  (code, message, len(creates_of(hub)) <= 100, rows_of(hub)),
+                  (1, 'gh: Validation Failed (HTTP 422)', True, {})))
 
     def failed_edit(args):
         if args[:2] == ('issue', 'edit'):
