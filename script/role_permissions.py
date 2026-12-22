@@ -19,8 +19,9 @@ an `app` on a row with `token = false`; a row key other than `permissions`,
 on a role whose file exists is not a fault, so #160 can land in either order.
 
 `FORBIDDEN` lives in code and not in the table so that a row cannot relax it: administration,
-environments, secrets, variables and repository hooks are reachable only through the operations
-workflows (part 4).
+deployments, environments, secrets, variables and repository hooks are reachable only through the
+operations workflows (part 4), except `deployments`, which only the job of
+`.github/workflows/stable.yml` holds.
 
 BUGS. `KNOWN` covers the app permissions this table uses and the obvious neighbours, not every
 permission GitHub mints; a newly documented permission is added here or refused as unknown, which
@@ -43,7 +44,7 @@ KNOWN = frozenset({
 })
 
 FORBIDDEN = frozenset({
-    "administration", "environments", "secrets", "variables", "repository_hooks",
+    "administration", "deployments", "environments", "secrets", "variables", "repository_hooks",
 })
 
 ACTIONS_KEYS = {

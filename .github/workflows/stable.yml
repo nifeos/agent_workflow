@@ -1,0 +1,67 @@
+# Moves `stable`, the commit of main the fleet should run (script/stable). A successful rehearsal of
+# a push to main promotes its commit; a person rolls back, or promotes by name, with:
+#
+#   gh workflow run stable.yml -R nifeos/agent_workflow -f action=rollback -f reason='<why>'
+#   gh workflow run stable.yml -R nifeos/agent_workflow -f action=promote -f commit=<commit>
+name: stable
+
+on:
+  workflow_run:
+    workflows: [rehearsal]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Promote a commit, or roll back to the one promoted before
+        type: choice
+        options: [promote, rollback]
+        required: true
+      commit:
+        description: The commit to promote (promote only)
+      reason:
+        description: Why the fleet rolls back (rollback only)
+
+permissions: {}
+
+# A rollback must never be dropped because a later merge queued a promotion, so every run waits its
+# turn: with the default queue a new run cancels the one that is waiting.
+concurrency:
+  group: stable
+  queue: max
+
+jobs:
+  stable:
+    if: >-
+      github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+      && github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+      deployments: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: promote the rehearsed commit
+        if: github.event_name == 'workflow_run'
+        env:
+          COMMIT: ${{ github.event.workflow_run.head_sha }}
+        run: python3 script/stable promote "$COMMIT" --automatic
+      - name: promote by name
+        if: inputs.action == 'promote'
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: python3 script/stable promote "$COMMIT"
+      - name: roll back
+        if: inputs.action == 'rollback'
+        env:
+          REASON: ${{ inputs.reason }}
+        run: python3 script/stable rollback --reason "$REASON"
