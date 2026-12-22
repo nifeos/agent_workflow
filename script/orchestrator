@@ -462,6 +462,8 @@ def selftest():
                                     row(gone, 0, 'opencode@h/g', 'lane-g')]))
             listed = say('status', count=lambda: 0, **person)
             runs = [line for line in listed[1].split('\n') if line.startswith('run ')]
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(_junior.launchable_path(module))
 
             def unread():
                 raise RuntimeError('no network')
@@ -476,6 +478,27 @@ def selftest():
                     unreadable[2].strip()),
                    ([live], True, True, 0, True,
                     'opencode_junior: launchable unread: RuntimeError: no network'))
+
+        with scratch():
+            path = module.default_state_path()
+            write(path, empty())
+            kept_count = say('status', count=lambda: 0, **person)
+            kept = _junior.launchable_path(module)
+            late = minutes_ago(6)
+            _junior.write_launchable(kept, {'count': 0, 'read': late, 'tried': late,
+                                            'problem': None})
+
+            def unread():
+                raise RuntimeError('no network')
+
+            older = say('status', count=unread, **person)
+            expect('status prints an older count when a refresh is refused',
+                   (kept_count[0], older[0],
+                    'launchable 0 (6 min old)' in older[1].split('\n')[1],
+                    older[2].strip()),
+                   (0, 0, True,
+                    'opencode_junior: launchable count not refreshed: '
+                    'RuntimeError: no network'))
     finally:
         for name, value in saved.items():
             if value is None:
