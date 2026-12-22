@@ -210,8 +210,8 @@ untrusted comment does not count, and a UUID that is not on an `Agent ID:` line 
 cited `senior` ID) never counts. An issue from the host account that carries a trusted `Triage:
 missing` comment and whose body names its filer is not waiting on its author. The body names its
 filer only by a sentence that begins `Filed by` and ends `(<owner>/<repo>#<N>).`, anywhere in the
-body, or by a line that begins ``Found on lane `lane/<name>` ``; a pull request in an `Origin:`,
-`Blocked-by:` or `Dependencies:` line, or cited anywhere else, is never the filer:
+body, or by a line that begins ``Found on lane `lane/<name>` ``; a pull request in an `Origin`,
+`Blocked-by` or `Dependencies` line, or cited anywhere else, is never the filer:
 
 - when the `Filed by` sentence names a pull request (`<owner>/<repo>#<N>`), that is the item; when
   the `Found on lane` line names a lane branch, find the pull request with `gh pr list -R
