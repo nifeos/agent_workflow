@@ -26,7 +26,9 @@ False. A call that stays runs exactly as it does today, so the safe answer is al
    name is rare. A `-R` or `--repo` value is `<owner>/<name>` with no host, so the token goes to no
    other host. A JSON list that carries the association needs a `--jq` filter. `--comments`,
    `--search`, a label, a milestone and a pull request's author or assignee stay, because `gh`
-   prints the association or answers with a search.
+   prints the association or answers with a search. An `issue view` or a `pr view` with no `--json`
+   stays, because `gh` then prints the parent, the sub-issues, the blockers and the projects, which
+   rule 1 keeps with the login when a call names them.
 3. `gh api`: one endpoint and known flags only. REST is a `GET` with a `--jq` filter under a
    repository's data; a raw answer, `{owner}` placeholders and `..` stay. GraphQL is one `query`
    with no `mutation` or `subscription`. No field's value is read from a file.
@@ -46,7 +48,9 @@ it. A read that fails for a true reason (`gh pr checks` with a failed check) run
 stays with the login. A login shell that puts the real `gh` first again goes past the program (not
 measured on macOS), and so does a full path. The orchestrator's own session, which a person starts,
 is not covered. The session could always mint these tokens (`installation_tokens.py`, BUGS), so this
-adds no reach. The names `gh_reads`, `session_path` and `github-reads` are provisional.
+adds no reach. The first read after a token runs out also mints one and takes longer (1.65 to
+2.15 s, against 0.54 to 0.59 s with the login), so a caller with a short limit may give up on it.
+The names `gh_reads`, `session_path` and `github-reads` are provisional.
 """
 
 import os
@@ -163,6 +167,9 @@ def _moves_command(arguments):
         return False
     if any(name in REPOSITORY_FLAGS and not OWNER_NAME.fullmatch(value) for name, value in flags):
         return False
+    if arguments[1] == "view" and arguments[0] in ("issue", "pr"):
+        if not any(name == "--json" for name, _value in flags):
+            return False
     associated = any(name == "--json" and ASSOCIATED & {part.strip() for part in value.split(",")}
                      for name, value in flags)
     return not associated or any(name in FILTER_FLAGS for name, _value in flags)
