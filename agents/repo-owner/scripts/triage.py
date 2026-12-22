@@ -7,7 +7,8 @@
     triage.py hold <owner>/<repo> <N> --label L
     triage.py release <owner>/<repo> <N> --label L
     triage.py inbox <owner>/<repo> [--dry-run] triage the inbox within the configured budget
-    triage.py missing <owner>/<repo>           incomplete accepted issues not yet commented on
+    triage.py missing <owner>/<repo>           incomplete issues from trusted authors, not yet
+                                               commented on
     triage.py stale <owner>/<repo> [<owner>/<repo>...]
                                                print repositories with a stale untriaged issue
     triage.py --selftest
@@ -66,13 +67,13 @@ nothing.
 missing <n>, untriaged remaining <n>`.
 
 `missing` reads as `inbox` does and changes nothing. It prints `#<number> missing: <names>` for each
-untriaged issue that is accepted from a trusted author and lacks a field and carries no trusted
-`Triage: missing` comment, oldest first, at most the configured budget. An issue that is not
-accepted prints `#<number> untrusted intake` before the budget check and does not count against it.
-An accepted issue whose author is outside `[trust]` is skipped silently, without a missing line or
-an `untrusted intake` line, and does not count against the budget, because the owner fills only
-issues authored by a trusted author and must not edit its body. The owner fills those issues'
-fields from what they already say before `inbox` runs (`agents/repo-owner.md`, "Triage").
+untriaged incomplete issue from a trusted author, not yet commented on, oldest first, at most the
+configured budget. An issue that is not accepted prints `#<number> untrusted intake` before the
+budget check and does not count against it. An accepted issue whose author is outside `[trust]` is
+skipped silently, without a missing line or an `untrusted intake` line, and does not count against
+the budget, because the owner fills only issues authored by a trusted author and must not edit its
+body. The owner fills those issues' fields from what they already say before `inbox` runs
+(`agents/repo-owner.md`, "Triage").
 
 `inbox`, `missing`, `stale`, `list` and `ready` load trust once with
 `trust.load_trust(settings, run=gh)`, and each acts on an issue, or prints its title, only when the
@@ -153,7 +154,8 @@ PRIORITY_RAISED_COMMENT = ("Priority raised from {stated} to {severity}: an esca
 PRIORITY_NEEDS_MEMBER_COMMENT = (
     "Priority {stated} is below its Severity {severity}: an escaped defect's Priority is at "
     "least its Severity. A member must raise it, because this issue's author is outside [trust] "
-    "and editing its body voids its acceptance.")
+    "and editing its body voids its acceptance. The member must then reapply the accepted "
+    "label.")
 PRIORITY_FIELD = re.compile(r'(\s*(?:\*\*)?priority(?:\*\*)?:\s*(?:\*\*)?\s*)([A-Za-z]+)',
                             re.IGNORECASE)
 WORK_FORM = os.path.normpath(os.path.join(
@@ -582,7 +584,8 @@ def inbox(repo, settings, dry_run=False):
 
 
 def missing(repo, settings):
-    """Print the incomplete issues not yet commented on, oldest first, and change nothing."""
+    """Print the incomplete issues from trusted authors, not yet commented on, oldest first,
+    and change nothing."""
     labels = settings['labels']
     budget = settings['triage']['budget']
     trusted = trust.load_trust(settings, run=gh)
