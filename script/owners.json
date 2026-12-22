@@ -70,6 +70,11 @@
     "owner": "pull-request-reviewer",
     "description": "Print and read the verdict line of a dependency review."
   },
+  "gh_reads": {
+    "script": "script/gh_reads",
+    "owner": "repo-owner",
+    "description": "Say whether a gh call would go with a read-only App token, and read the login's and the App's hourly allowances."
+  },
   "installation_token": {
     "script": "script/installation_token",
     "owner": "repo-owner",
