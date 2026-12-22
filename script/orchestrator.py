@@ -48,7 +48,9 @@ THE CREDIT. `credit_state` reads OpenRouter's `GET /api/v1/credits` and `GET /ap
 key it returns `(None, measured_cost())` silently. `measured_cost` sums the `cost <value>` lines of
 the launcher's own session state files, the smallest fallback available (`script/trial_cost` reads
 no agent ledger). A failed read prints `credit unread` and the measured cost, and never refuses.
-`start` and `drain` refuse a remaining credit under `reserve_usd`; `status` only reports it.
+`start` and `drain` refuse a remaining credit under `reserve_usd`; `status` only reports it. The
+routes run on `vercel`, whose balance this does not read (nifeos/agent_workflow#429), so leave the
+key unset: with it set, an empty OpenRouter balance refuses every start.
 
 A `bool` is not a number here. Times are UTC `%Y-%m-%dT%H:%M:%SZ`. GB is 1024 cubed bytes.
 

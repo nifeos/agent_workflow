@@ -224,13 +224,12 @@ check` reads the table below and fails when it and the routing table disagree.
 | judge | `senior-engineer`, a fresh launch | `vercel/deepseek/deepseek-v4.1-flash-1214` |
 
 Under opencode the specifying senior and the fresh senior that judges run on
-`vercel/deepseek/deepseek-v4.1-flash-1214`, the stronger snapshot, and the junior carries the
-work out on `vercel/deepseek/deepseek-v4.1-flash-1017`, the cheaper one. Claude runs under
-Claude Code, never through OpenRouter: the launcher starts a reviewer with `--model
-claude-code/claude-opus-5.6` and refuses any other role on Claude. A Claude senior is a Claude Code
-session that the maintainer starts. The judge is a
-new launch of this definition, not the senior that specified: the specifying senior ends at the
-handoff (step 6), and the returning senior starts from the waiter's brief ("Return").
+`vercel/deepseek/deepseek-v4.1-flash-1214`, the stronger snapshot, and the junior carries the work
+out on `vercel/deepseek/deepseek-v4.1-flash-1017`. Claude runs under Claude Code, never through a
+gateway: the launcher starts a reviewer with `--model claude-code/claude-opus-5.6` and refuses
+any other role on Claude. A Claude senior is a Claude Code session that the maintainer starts. The
+judge is a new launch of this definition, not the senior that specified: the specifying senior ends
+at the handoff (step 6), and the returning senior starts from the waiter's brief ("Return").
 
 The lane's class picks its senior's model: `script/senior_model <class>` picks it, and its
 docstring states the four-condition security test. Every senior lane that is not security work,
@@ -264,8 +263,10 @@ session: the brief carries everything the junior said.
    checks.
 5. Send each fix back to the same junior. Write the fix as a message file. Take the lane again for
    the junior's owner string (the brief's `Junior:` line). Run `script/opencode_junior continue
-   <worktree> <session> <message-file> --detach`, post a comment whose last line is `WAITING junior
-   <session> on <owner>/<repo>#<N>` and end with it. Code review answers go back the same way.
+   <worktree> <session> <message-file> --detach`, with `--model
+   vercel/deepseek/deepseek-v4.1-flash-1017` when the junior began on `openrouter`, post a comment
+   whose last line is `WAITING junior <session> on <owner>/<repo>#<N>` and end with it. Code review
+   answers go back the same way.
 6. With nothing to send back, continue at step 8; record the lane (below) only when step 9
    finishes in the same turn.
 

@@ -28,18 +28,18 @@ one, and its definition is generated from `research-gatherer.md`.
 
 ## Model routing
 
-`script/opencode_junior` holds the routing table, `ROUTES`, and writes each route into the
-generated definition of its role (#42). The execution and support roles run on DeepSeek V4.1 Flash
-1017, the cheaper snapshot, because they spend most of the tokens; the decision roles run on
+`script/opencode_junior` holds the routing table, `ROUTES`, and writes each route into the generated
+definition of its role (#42). The execution and support roles run on DeepSeek V4.1 Flash 1017,
+because they spend most of the tokens on work that needs less judgment; the decision roles run on
 DeepSeek V4.1 Flash 1214, the stronger snapshot, because a bad specification, judgment or review
 costs a whole lane and they spend few tokens. A lane's class picks its senior's model as
 `script/senior_model`'s docstring says, including the four-condition security test: every senior
-lane that is not security work runs on Flash 1214 under opencode (`standard`), and a security
-lane's senior runs on Claude Opus, under Claude Code (`opus`). A Flash lane's plan and final
-reviews are as `agents/senior-engineer.md` step 5 says. `script/lane_tokens` measures the cost;
-opencode is billed per token through Vercel AI Gateway, and the Claude scales cost too much. #42
-first routed the senior roles to Claude Opus 5.5 and the junior roles to DeepSeek V4.1 Flash 1017;
-the Claude Code definitions keep their own models.
+lane that is not security work runs on Flash 1214 under opencode (`standard`), and a security lane's
+senior runs on Claude Opus, under Claude Code (`opus`). A Flash lane's plan and final reviews are as
+`agents/senior-engineer.md` step 5 says. `script/lane_tokens` measures the cost; opencode is billed
+per token through Vercel AI Gateway, and the Claude scales cost too much. #42 first routed the
+senior roles to Claude Opus 5.5 and the junior roles to DeepSeek V4.1 Flash 1017; the Claude Code
+definitions keep their own models.
 
 | role | opencode model | what it does |
 |---|---|---|
