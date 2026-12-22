@@ -16,7 +16,10 @@ expression instead.
 State: `$REHEARSAL_GITHUB`, one JSON object with `repositories`, `members` and `refused`. A label
 made through the REST API is in its repository's `made_labels`, name to node ID, and
 `label_count` counts the IDs given out. A scenario that follows `stable` keeps `deployments`, oldest
-first, each a `commit` and a `task`. Every call holds an exclusive `flock` on
+first, each a `commit` and a `task`. A pull request that has been reviewed or commented on keeps
+`comments` and `reviews`, oldest first, in GitHub's REST shape; their times (`created_at` and
+`submitted_at`) are the real UTC time, since `script/review_wait` counts only what is dated at or
+after the start of the reviewer. Every call holds an exclusive `flock` on
 `$REHEARSAL_GITHUB.lock`, and a write is atomic (`os.replace`).
 
 BUGS. The state is the scenario's, not GitHub's: only what `script/rehearsal` writes exists, and a
@@ -25,6 +28,7 @@ the host's version cannot read fails here as it would there. No cross-reference 
 the `Part of` matcher of test 4 is run but not tested.
 """
 
+import datetime
 import fcntl
 import hashlib
 import json
@@ -335,6 +339,52 @@ def deployments(state, text):
     return {'data': {'repository': {'deployments': {'nodes': nodes[::-1]}}}}
 
 
+def pull_request_item(state, name, number):
+    _repo, found = item(state, name, number)
+    if found['kind'] != 'pull_request':
+        raise Unmatched(f'{name}#{found["number"]} is not a pull request')
+    return found
+
+
+def add_entry(state, found, kind, name, anchor, stamp, body, **fields):
+    """Add to the `comments` or `reviews` of the pull request `found`, and give the entry."""
+    entries = found.setdefault(kind, [])
+    entry = {stamp: datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+             'body': body,
+             'html_url': f'https://github.com/{name}/pull/{found["number"]}'
+                         f'#{anchor}-{len(entries) + 1}',
+             'user': {'login': 'calef', 'type': 'User'}, **fields}
+    entries.append(entry)
+    save_state(state)
+    return entry
+
+
+def post_review(state, words):
+    """`api repos/<o>/<r>/pulls/<N>/reviews` with its three `-f` fields, in their order."""
+    match = re.fullmatch(r'repos/([^/?]+/[^/?]+)/pulls/([0-9]+)/reviews', words[0])
+    commit = re.fullmatch(r'commit_id=([0-9a-f]{40})', words[2])
+    if (not match or not commit or words[1::2] != ['-f', '-f', '-f']
+            or words[4] != 'event=COMMENT' or not words[6].startswith('body=')):
+        raise Unmatched('review call')
+    name = match.group(1)
+    found = pull_request_item(state, name, int(match.group(2)))
+    return add_entry(state, found, 'reviews', name, 'pullrequestreview', 'submitted_at',
+                     words[6][len('body='):], commit_id=commit.group(1), state='COMMENTED')
+
+
+def rest_list(state, words, jq):
+    """The two REST lists that `script/review_wait` reads, each as a list of one page."""
+    if len(words) != 1 or jq is not None:
+        raise Unmatched('api --paginate --slurp call')
+    match = re.fullmatch(r'repos/([^/?]+/[^/?]+)/(issues|pulls)/([0-9]+)/(comments|reviews)',
+                         words[0])
+    if not match or (match.group(2), match.group(4)) not in (('issues', 'comments'),
+                                                            ('pulls', 'reviews')):
+        raise Unmatched('api ' + words[0])
+    found = pull_request_item(state, match.group(1), int(match.group(3)))
+    return [found.get(match.group(4), [])]
+
+
 def api(state, words):
     jq = None
     if words.count('--jq') == 1:
@@ -347,6 +397,8 @@ def api(state, words):
         return emit(deployments(state, sys.stdin.read()))
     if words[:1] == ['graphql']:
         return emit(graphql(state, words[1:], jq), jq)
+    if words[:2] == ['--paginate', '--slurp']:
+        return emit(rest_list(state, words[2:], jq))
     if words[:1] == ['--paginate']:
         if len(words) != 2 or jq is None:
             raise Unmatched('api --paginate call')
@@ -357,6 +409,8 @@ def api(state, words):
         if org not in state['members']:
             raise Unmatched(f'unknown organization {org}')
         return emit([{'login': login} for login in state['members'][org]], jq)
+    if len(words) == 7 and words[0].endswith('/reviews') and jq is None:
+        return emit(post_review(state, words))
     match = re.fullmatch(r'repos/([^/?]+/[^/?]+)/labels', words[0] if words else '')
     if match:
         if (len(words) != 7 or words[1] != '-f' or not words[2].startswith('name=')
@@ -490,6 +544,28 @@ def pr(state, words):
         })
         save_state(state)
         print(f'https://github.com/{name}/pull/{number}')
+        return 0
+    if words[:1] == ['view']:
+        if (len(words) < 6 or words[2] != '-R'
+                or words[4:] not in (['--json', 'state'], ['--json', 'body', '--jq', '.body'])):
+            raise Unmatched('pr view call')
+        found = pull_request_item(state, words[3], int(words[1]))
+        if words[5] == 'state':
+            return emit({'state': found['state']})
+        return emit({'body': found['body']}, '.body')
+    if words[:1] in (['comment'], ['edit']):
+        if len(words) != 6 or words[2] != '-R' or words[4] != '--body-file':
+            raise Unmatched(f'pr {words[0]} call')
+        name = words[3]
+        found = pull_request_item(state, name, int(words[1]))
+        with open(words[5], encoding='utf-8') as f:
+            body = f.read()
+        if words[0] == 'comment':
+            entry = add_entry(state, found, 'comments', name, 'issuecomment', 'created_at', body)
+            print(entry['html_url'])
+            return 0
+        found['body'] = body
+        save_state(state)
         return 0
     if words[:1] == ['ready']:
         if len(words) != 4 or words[2] != '-R':
