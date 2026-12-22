@@ -37,7 +37,8 @@ lane/451-finish-first (nifeos/agent_workflow#451).
    not the attribution the reviewer's definition forbids. The copy is removed when the run returns
    or raises. A review that landed without that line is still `review-landed`, and this script
    says on stderr `review_wait: the review does not say: <the line>`, so whoever started the wait
-   puts it on the pull request. The brief of item 5 then has that message as a second line.
+   puts it on the pull request. The brief of item 5 then has that message as a second line. The
+   line counts only from an author whose review counts.
 4. It prints one line and exits:
 
 | exit | line | meaning |
@@ -120,6 +121,9 @@ and `REVIEW_TRIES` of them remove it. A failed review rests `REVIEW_REST_MINUTES
   launcher refuses and `carry` returns without a failure.
 - While the subscription's limit is reached, three tries drop the entry, which takes five hours
   with the rest after each failure, and the wait is the sweep's.
+- The launcher's check of who may start a reviewer, which `add` makes too, goes by the process
+  that asks. An agent that runs inside a senior's own process, such as its subagent, counts as
+  that senior, as `script/opencode_junior` says of a seat.
 """
 import contextlib
 import datetime
@@ -267,6 +271,15 @@ def start_shepherd(checkout, parent, pr, brief):
                          '--detach', '--pull-request', pr])
 
 
+def author_counts(user):
+    """True when `review_author_trusted` in `script/stale_lanes` accepts `user`, a REST `user` or
+    None. A `Failure` when the trusted reviewers cannot be read."""
+    try:
+        return load_stale_lanes().review_author_trusted(user)
+    except RuntimeError as error:
+        raise Failure(f'review_wait: {error}')
+
+
 def newest_review(data, since):
     """The URL (`-` when empty) of the newest review or comment that opens a review, is dated
     `since` or later, and is by an author `review_author_trusted` in `script/stale_lanes` accepts;
@@ -282,11 +295,7 @@ def newest_review(data, since):
     landed = [item for item in found
               if item[0] >= since and stale_lanes.opens_review(item[1])]
     for _, _, url, user in sorted(landed, key=lambda item: item[:3], reverse=True):
-        try:
-            trusted = stale_lanes.review_author_trusted(user)
-        except RuntimeError as error:
-            raise Failure(f'review_wait: {error}')
-        if trusted:
+        if author_counts(user):
             return url or '-'
     return None
 
@@ -297,10 +306,12 @@ def one_line(text, limit=300):
 
 
 def says_declined(data, since, line):
-    """True when a comment or review dated `since` or later holds `line`."""
+    """True when a comment or review dated `since` or later, by an author whose review counts
+    (`author_counts`), holds `line`."""
     for kind, stamp in (('comments', 'created_at'), ('reviews', 'submitted_at')):
         for item in data.get(kind) or []:
-            if (item.get(stamp) or '') >= since and line in (item.get('body') or ''):
+            if (item.get(stamp) or '') >= since and line in (item.get('body') or '') \
+                    and author_counts(item.get('user')):
                 return True
     return False
 
@@ -1735,6 +1746,14 @@ def selftest_cases(home):
             check('a review that lacks the line: landed', code, 0)
             check('a review that lacks the line: does not say',
                   f'review_wait: the review does not say: {declined_line}' in said, True)
+
+            for label, user, unsaid in (('a stranger', stranger, True),
+                                        ('the reviewer App', app, False)):
+                beside = {'reviews': lacks_it['reviews'],
+                          'comments': [comment_of(future, declined_line, 'c', user)]}
+                (code, line), said = planned([(1, declined_56), (0, landed)], [{}, beside], args)
+                check(f'the line in a comment by {label}: does not say',
+                      (code, 'does not say' in said), (0, unsaid))
 
             older = {'reviews': [review_of(future, review_body, 'https://example/r/10')],
                      'comments': [comment_of('2020-01-01T00:00:00Z', said_body, 'old')]}
