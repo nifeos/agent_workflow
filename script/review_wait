@@ -81,6 +81,8 @@ and `REVIEW_TRIES` of them remove it. `next` and `carry` refuse inside a launche
 - `carry` runs from the checkout `next` ran in, which can move under it.
 - Where a harness gives each shell call its own process namespace, `carry` dies with the call, and
   the next `next` finds the dead pid and tries again.
+- A `run` or `carry` that is killed leaves its launcher child running, and the next `next` can
+  start a second reviewer beside it.
 - A `next` that runs before the last one's reviewers hold rows can start one too many, which the
   launcher refuses and `carry` returns without a failure.
 - While the subscription's limit is reached, three tries drop the entry, and the wait is the
