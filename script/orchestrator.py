@@ -71,17 +71,19 @@ deadline never moves, so no request starves, and ranks keep their order however 
 grows. `register_pid` and `release` set and remove a row; `continue` resumes a session and
 takes no slot.
 
-THE REVIEWS. `reviews` holds the plan and final reviews that found no slot, apart from `queue`:
-`drain` and `next_index` never read it, and `admit` does not change. `script/review_wait` writes it.
+THE REVIEWS. `reviews` holds the plan and final reviews that wait, apart from `queue`: those that
+found no slot and those that `script/review_wait add` queued. `drain` and `next_index` never read
+it, and `admit` does not change. `script/review_wait` writes it.
 An entry is a dict: `pull_request` (`<owner>/<repo>#<N>`, unique in the list), `worktree`
 (absolute), `parent` and `owner` (the agent that asked and its owner string), `model` and `timeout`
 (the start's `--model` and `--timeout`), `brief` (the brief's text, at most `REVIEW_BRIEF_BYTES` in
 UTF-8), `requested` (when this review was last asked for), `queued` (when the pull request first
-entered the list, which sets the order), `accepted` (true once the launcher has answered
-`not admitted` for it), `pid` and `held` (the process that runs it and since when, both null while
-it waits), `failures` and, after a failed run, `failed_at` (when it failed). An entry is held while
-its `pid` is alive and `held` is less than its `timeout` plus `REVIEW_GRACE_SECONDS` ago, the time
-bound so that a reused pid cannot hold it for ever. One that is not held and is accepted waits.
+entered the list, which sets the order), `accepted` (true once a start that found no slot (the
+launcher answered `not admitted`) or `add` has put it there), `pid` and `held` (the process that
+runs it and since when, both null while it waits), `failures` and, after a failed run, `failed_at`
+(when it failed). An entry is held while its `pid` is alive and `held` is less than its `timeout`
+plus `REVIEW_GRACE_SECONDS` ago, the time bound so that a reused pid cannot hold it for ever. One
+that is not held and is accepted waits.
 `hold_review` takes an entry for a direct run, `return_review` puts it back and `drop_review`
 removes it. `start_reviews` removes the damaged and the never accepted, counts a failure for a
 holder that is gone, and starts the waiting entries, oldest first, while `slots` and `per_owner`
