@@ -22,8 +22,9 @@ It prints one line per stalled pull request, the longest idle first (then by `<o
     <owner>/<repo>#<N> <owner string> idle <minutes>m <route> (<cause>) waiting <reason>
     <owner>/<repo>#<N> <owner string> idle <minutes>m <route> (<cause>) answered waiting <reason>
 
-`<route>` is one of `leave`, `resume`, `new-lane` and `maintainer`, picked by "THE ROUTES" below
-from the state of the owner and of each owner string its `WAITING` reason names.
+`<route>` is one of `leave`, `resume`, `junior-start`, `review`, `new-lane` and `maintainer`, picked
+by "THE ROUTES" below from the state of the owner and of each owner string its `WAITING` reason
+names.
 
 `<reason>` is the text after `WAITING ` on the last line that states one (below) in the newest of
 its last five comments and last 20 reviews, read together in time order, that states one, else in
@@ -62,6 +63,12 @@ matches gives the route and the cause printed in parentheses:
 10. the owner is `idle`, not `here`: `maintainer`, `owner idle in another session`;
 11. otherwise, the owner is `unknown`: `maintainer`, `owner unknown`.
 
+Between rules 4 and 5, a pull request whose owner is the junior of a hand-off that waits on this
+machine for that same pull request is `junior-start`, `hand-off <session> waits`: a session outside
+every launched one runs `script/opencode_junior junior-start <session>`. The record that
+`script/opencode_junior hand-off` keeps on this machine decides, with the owner line; no comment
+makes this route or takes it away.
+
 A top-level session is an owner whose agent part, or the handle `script/owner_state`'s
 `resolve_ledger` gives for its UUID, starts with `session-`. Within rules 1, 4 and 8 the first
 waited agent in reason order that matches is named.
@@ -89,6 +96,8 @@ Name: provisional, minted 2026-12-13 (UTC) by lane/stale-lanes (#64). The routes
 --running-minutes: provisional, minted 2026-12-14 (UTC) by lane/owner-routing (#78). REVIEW_WAITS,
 review_wait, REVIEW_HEADERS, opens_review, timed_events, waiting_state and
 the `review` route word: provisional, minted 2026-12-19 (UTC) by lane/senior-routing (#176).
+load_beside, live_hand_offs and the `junior-start` route word: provisional, minted 2026-12-22 (UTC)
+by lane/178-junior-start (#178).
 
 # THE API CONTRACT
 
@@ -129,6 +138,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from unittest import mock
 
 ORGS = ('nifeos', 'partsfoundry')
 DEFAULT_MINUTES = 20
@@ -314,13 +324,15 @@ def parse_state_line(owner, line):
     return (matched.group(2), minutes, bool(matched.group(5)))
 
 
-def route(owner, owner_state, waited, running_minutes, reason=None, answered=False):
+def route(owner, owner_state, waited, running_minutes, reason=None, answered=False,
+          hand_off=None):
     """`(route, cause)` for one owner, by the rules of "THE ROUTES".
 
     `owner_state` is `(state, minutes, here, top_level)`; `waited` a list of
     `(owner string, (state, minutes, here, top_level))` in reason order; `reason` the cut waiting
     reason, which rule 5 reads for a review wait; `answered` the boolean from `waiting_state`,
-    which keeps an answered review wait from being routed to a reviewer.
+    which keeps an answered review wait from being routed to a reviewer; `hand_off` is the
+    session whose hand-off waits for this owner and pull request, or None.
     """
     state, minutes, here, top_level = owner_state
     for name, (wstate, wminutes, _, _) in waited:
@@ -334,6 +346,8 @@ def route(owner, owner_state, waited, running_minutes, reason=None, answered=Fal
         if wstate == 'running':
             return ('maintainer',
                     f'waits on {name} running {wminutes}m, past {running_minutes}m')
+    if hand_off is not None:
+        return ('junior-start', f'hand-off {hand_off} waits')
     kind = review_wait(reason)
     if owner == 'none' and kind is not None and not answered:
         return ('review', f'waiting {kind}')
@@ -433,7 +447,7 @@ def format_line(stalled):
     return line
 
 
-def collect(fetch, now, minutes, states, running_minutes):
+def collect(fetch, now, minutes, states, running_minutes, hand_offs=dict):
     """Every stalled tuple from all pages `fetch` serves, sorted by `(-idle, target)`.
 
     `fetch(after)` takes a cursor (None for the first page) and returns the `data` object of one
@@ -446,7 +460,8 @@ def collect(fetch, now, minutes, states, running_minutes):
     dict from owner string to `(state, minutes, here, top_level)`; a missing key reads
     `('unknown', None, False, False)`. Each result becomes
     `(target, owner, idle, reason, route, cause, answered)`, the reason and the answered flag
-    passed to `route` for rule 5.
+    passed to `route` for rule 5. `hand_offs()` gives the hand-offs that wait on this
+    machine, a dict from `(owner string, pull request)` to the session.
     """
     stalled = []
     after = None
@@ -472,12 +487,14 @@ def collect(fetch, now, minutes, states, running_minutes):
     owners = sorted({item[1] for item in stalled}
                     | {name for item in stalled for name in item[4]})
     known = states(owners, now)
+    waiting = hand_offs()
     unknown = ('unknown', None, False, False)
     routed = []
     for target, owner, idle, reason, waited, answered in stalled:
         waited_states = [(name, known.get(name, unknown)) for name in waited]
         route_name, cause = route(owner, known.get(owner, unknown), waited_states,
-                                  running_minutes, reason=reason, answered=answered)
+                                  running_minutes, reason=reason, answered=answered,
+                                  hand_off=waiting.get((owner, target)))
         routed.append((target, owner, idle, reason, route_name, cause, answered))
     return sorted(routed, key=lambda item: (-item[2], item[0]))
 
@@ -511,22 +528,41 @@ def live_fetch(after):
 
 
 def load_owner_state():
-    """`script/owner_state` beside this file as a module, with no `__pycache__` left.
+    """`script/owner_state` beside this file as a module (`load_beside`). The self-test replaces it
+    to test the failure path."""
+    return load_beside('owner_state')
+
+
+def load_beside(name):
+    """The script `name` beside this file as a module, with no `__pycache__` left.
 
     It loads the module as `script/owner_state`'s own `load_script` does, a `SourceFileLoader` with
-    `sys.dont_write_bytecode` set for the load. The self-test replaces it to test the failure path.
+    `sys.dont_write_bytecode` set for the load.
     """
-    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'owner_state')
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), name)
     saved = sys.dont_write_bytecode
     sys.dont_write_bytecode = True
     try:
-        loader = importlib.machinery.SourceFileLoader('owner_state', path)
-        spec = importlib.util.spec_from_loader('owner_state', loader)
+        loader = importlib.machinery.SourceFileLoader(name, path)
+        spec = importlib.util.spec_from_loader(name, loader)
         module = importlib.util.module_from_spec(spec)
         loader.exec_module(module)
     finally:
         sys.dont_write_bytecode = saved
     return module
+
+
+def live_hand_offs():
+    """The hand-offs that wait on this machine, from `(owner string, pull request)` to the session.
+    A record that lacks one of the three is skipped. When they cannot be read, one line prints on
+    stderr and the dict is empty, so no line routes `junior-start`."""
+    try:
+        return {(record['owner'], record['pull_request']): record['session']
+                for record in load_beside('opencode_junior').hand_offs()
+                if {'owner', 'pull_request', 'session'} <= set(record)}
+    except Exception as error:
+        print(f'stale_lanes: hand-offs unavailable: {error}', file=sys.stderr)
+        return {}
 
 
 def live_states(owners, now):
@@ -595,7 +631,7 @@ def main(argv):
         index += 2
     try:
         stalled = collect(live_fetch, datetime.datetime.now(datetime.timezone.utc), minutes,
-                          live_states, running_minutes)
+                          live_states, running_minutes, live_hand_offs)
     except (RuntimeError, KeyError, TypeError, ValueError) as error:
         print(f'stale_lanes: GitHub gave no answer: {error}', file=sys.stderr)
         return 2
@@ -1094,6 +1130,43 @@ def selftest():
     check(36, 'a junior wait is not answered by a review',
           assess(junior_wait, now, 20),
           stalled(60, 'junior ses_x on nifeos/nife#1'))
+
+    session = 'ses_' + '0' * 26
+    junior = 'claude-code@anvil/a1'
+    start_wait = f'junior-start {session} on nifeos/nife#1'
+    stranger_wait = comment('WAITING for a friend', '2026-12-13T11:51:00Z')
+    pair = {(junior, 'nifeos/nife#1'): session}
+    starts = f'junior-start (hand-off {session} waits)'
+    ended, unknown = ('ended', None, False, False), ('unknown', None, False, False)
+    for label, waiting, state, others, want in (
+            ('a waiting hand-off', pair, unknown, [], f'{starts} waiting {start_wait}'),
+            ('a waiting hand-off of a fix', pair, ended, [], f'{starts} waiting {start_wait}'),
+            ('a later comment by someone else', pair, ended, [stranger_wait],
+             f'{starts} waiting for a friend'),
+            ('no comment', pair, ended, None, starts),
+            ('a junior that runs', pair, ('running', None, False, False), [],
+             f'leave (owner running) waiting {start_wait}'),
+            ('a comment with no record', {}, unknown, [],
+             f'maintainer (owner unknown) waiting {start_wait}'),
+            ('a hand-off of another owner', {('claude-code@anvil/a2', 'nifeos/nife#1'): session},
+             ended, [], f'new-lane (owner ended) waiting {start_wait}'),
+            ('a hand-off of another pull request', {(junior, 'nifeos/nife#2'): session}, ended, [],
+             f'new-lane (owner ended) waiting {start_wait}')):
+        said = ([] if others is None
+                else [comment('WAITING ' + start_wait, '2026-12-13T11:50:00Z'), *others])
+        page = {'search': {'issueCount': 1, 'nodes': [node(comments={'nodes': said})],
+                           'pageInfo': {'hasNextPage': False}}}
+        check(37, label, [re.sub(r' idle \d+m ', ' ', format_line(item)) for item in collect(
+            lambda after, page=page: page, now, 5,
+            lambda owners, at, state=state: {name: state for name in owners}, 180,
+            lambda waiting=waiting: waiting)],
+            [f'nifeos/nife#1 {junior} {want}'])
+
+    whole = {'owner': junior, 'pull_request': 'nifeos/nife#1', 'session': session}
+    broken = {key: value for key, value in whole.items() if key != 'owner'}
+    launcher = type('Launcher', (), {'hand_offs': staticmethod(lambda: [broken, whole])})
+    with mock.patch.dict(globals(), load_beside=lambda name: launcher):
+        check(37, 'a record that lacks a key hides no other', live_hand_offs(), pair)
 
     bad = 0
     for case, label, got, want in checks:

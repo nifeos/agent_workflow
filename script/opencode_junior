@@ -14,6 +14,10 @@
     script/opencode_junior agent
     script/opencode_junior check
     script/opencode_junior drain
+    script/opencode_junior hand-off <worktree> <brief-file> --session ID
+                                 --pull-request OWNER/REPO#N [--timeout SECONDS]
+    script/opencode_junior junior-start <session>
+    script/opencode_junior withdraw <session>
     script/opencode_junior status [--line]
     script/opencode_junior --selftest
 
@@ -59,7 +63,7 @@ pin, and the refusal says to name the snapshot in the row. A brief whose first l
 Agent line is refused: the launcher alone writes it. The title defaults to
 `junior <basename of worktree>`; with a title, opencode calls no title model.
 `--model` is passed only when given; the default is the junior's route in `ROUTES`
-(`openrouter/deepseek/deepseek-v4.1-flash-1017`). It never passes `--auto`: the agent's
+(`vercel/deepseek/deepseek-v4.1-flash-1017`). It never passes `--auto`: the agent's
 permissions deny every tool they do not allow, so nothing asks.
 
 `continue` first runs `opencode session export <session>` in the worktree and refuses, with exit 2
@@ -144,27 +148,55 @@ needs `--pull-request <owner>/<repo>#<N>`, `--repository <owner>/<repo>` or
 `--issue <owner>/<repo>#<N>`. `continue --detach`
 needs a session that a detached `start` made and whose launcher is gone; a `--model` it is
 given is recorded, and without one it keeps the session's model. A session the launcher started
-cannot start another, nor run or detach one: `start`, `continue`, `drain` and `--detach` are
-refused in any process that belongs to it, because the child would die with the tool call that
-ran it, and a detached launcher with that call's process namespace; launch the child from the
-session that started this one. The exceptions are a seat lane and a lane's reviewer (below). Any one of three signals
-refuses. `OPENCODE_JUNIOR_LAUNCHED=1`,
+cannot start another, nor run or detach one: `start`, `continue`, `drain`, `junior-start` and
+`--detach` are refused in any process that belongs to it, because the child would die with the
+tool call that ran it, and a detached launcher with that call's process namespace; launch the
+child from the session that started this one. The exceptions are a seat lane and a lane's reviewer
+(below). Any one of three signals refuses. `OPENCODE_JUNIOR_LAUNCHED=1`,
 which the launcher writes into opencode's environment and its shells inherit, is the fast path.
 `OPENCODE_SESSION_ID` naming a handle with a launch row in the agent ledger is the second; a
 top-level session the harness started has no row. Both are the caller's environment, which the
 caller can edit, so the rule is the third, process ancestry: the launcher reads the process
 table (`ps -A -ww -o pid= -o ppid= -o args=`) and walks the parent chain from its own process,
 and an ancestor whose arguments are `opencode_junior` (as the first word, or after a `python`
-interpreter and its options) then `start`, `continue` or `drain` is a launcher. The launcher
-reads the table with `/bin/ps` (else `/usr/bin/ps`), never through `PATH`, and before it reads
-its arguments it re-runs itself under `python3 -I`, which ignores `PYTHONPATH`, the other `PYTHON`
-variables, a `sitecustomize` module and the user's site directory. A caller that unsets both
+interpreter and its options) then `start`, `continue`, `drain` or `junior-start` is a launcher. The
+launcher reads the table with `/bin/ps` (else `/usr/bin/ps`), never through `PATH`, and before it
+reads its arguments it re-runs itself under `python3 -I`, which ignores `PYTHONPATH`, the other
+`PYTHON` variables, a `sitecustomize` module and the user's site directory. A caller that unsets both
 variables (`env -u OPENCODE_JUNIOR_LAUNCHED -u OPENCODE_SESSION_ID`) is still refused. A table
 that cannot be read, that does not list the calling process, that lists a pid twice, or whose
 parent for the calling process is not the one the system gives, refuses too. Ancestry is not
 consulted when `OPENCODE_BIN` is exactly the real path (symbolic links resolved) of this checkout's
 `script/fixtures/opencode_junior/fake_opencode`, the self-test's stand-in, which runs no model, so
 the self-test passes inside a junior's own session.
+
+`hand-off` and `junior-start` are how a launched senior's junior starts (#178). `hand-off`, run
+inside a `senior-engineer`, `lane` or `shepherd` session that this launcher started, records the
+start of the junior `--session` names, or the continuation of one that has run, and starts nothing.
+It refuses a worktree that is not on a branch, a brief that begins with an Agent line, a session
+that is not a `junior-engineer` minted under the caller, a junior that still runs or that worked on
+another worktree or pull request, and a pull request that is not the caller's: the one its state
+names, or, for a seat lane, whose state names an issue, one in that issue's repository. A caller
+that ran in the foreground has no state file, so any pull request passes. It prints
+`WAITING junior-start <session> on <owner>/<repo>#<N>`, exit 0. The record is
+`sessions/<session>.hand-off`, with the brief copied to `<session>.hand-off.md`; one session has one
+record at a time. `junior-start <session>`, run outside every launched session, takes the record
+(renamed to `<session>.hand-off.starting` meanwhile) and runs `start --session --detach` or
+`continue --detach` with what it holds, and prints what that prints. A first start passes the
+admission, credit and disk limits of `start`, except that it is never queued; a fix passes none, as
+`continue` does today. It refuses, and the record waits as before, while the session that wrote it
+still runs, when no slot is free, when the pull request cannot be read, is not open or no longer
+names the junior as its owner, and when the record is not one `hand-off` would have written for that
+session. A detached start that fails once its state file is written leaves its report to `wait`.
+`withdraw <session>` removes a record nobody wants started, a cut-short one included, and prints
+`withdrawn <session>`; a launched session withdraws only its own. It does not stop a `junior-start`
+that already runs, so withdraw a `hand-off-starting` record only when none runs for that session.
+Every refusal is exit 1, or 2 when `continue` does not find the session, and the first line on
+stderr says why. The names `hand-off`, `junior-start`
+and `withdraw` are provisional, minted 2026-12-22 (UTC) by lane/178-junior-start. `status` lists each waiting record,
+after the queue, as `hand-off <session> owner=<owner> pull_request=<pr> kind=<start|continue>
+requested=<time> worktree=<path>`, and each taken one that has not finished as `hand-off-starting
+...`.
 
 `start` is the host's one fork point and takes its limits from the orchestrator
 (`script/orchestrator.py`, imported through `load_orchestrator()`). The policy is the TOML file
@@ -253,8 +285,8 @@ senior and `per_owner` bounds it. It is never queued: a refusal prints `opencode
 admitted (<reason>); a reviewer started inside a lane session is never queued` and exits 1. A
 reviewer starts nothing itself, since it is not a senior. Models: `--model
 claude-code/claude-opus-5.6` runs the reviewer under Claude Code, in the foreground, and every
-Claude model through OpenRouter is refused, as is a Claude Code model for any other role: the
-maintainer starts a Claude senior from a Claude Code session. A Claude Code start runs this
+Claude model through OpenRouter or Vercel is refused, as is a Claude Code model for any other role:
+the maintainer starts a Claude senior from a Claude Code session. A Claude Code start runs this
 checkout's `agents/<role>.md` through `--agents`, the prompt on standard input, `--permission-mode
 dontAsk` and `--allowedTools` set to that definition's tools, so it gains nothing the definition
 does not list and needs nothing installed in the home directory; it skips the OpenRouter credit
@@ -320,23 +352,23 @@ its allow list. Each role is pinned to its model in `ROUTES`, the routing table,
 row there is refused, never given another role's model.
 
 `ROUTES` follows nifeos/agent_workflow#42. The execution and support roles run on DeepSeek V4.1
-Flash 1017 (`openrouter/deepseek/deepseek-v4.1-flash-1017`), the cheaper snapshot, because they
-spend most of the tokens: `junior-engineer`, `research-gatherer`, `shepherd`, `technical-writer`
-and `organization-steward` for implementation, gates, CI fixes, conflict merges, pin bumps,
-mechanical sweeps, research gathering, routing, prose and the partsfoundry organization steward.
-The decision roles run on DeepSeek V4.1 Flash 1214
-(`openrouter/deepseek/deepseek-v4.1-flash-1214`), the stronger snapshot, because a bad
-specification, judgment or review costs a whole lane and they spend few tokens: `senior-engineer`,
-`lane` and `pull-request-reviewer` for design, specification, plan and code review, and judging
-finished work. A senior lane is still bracketed: a senior writes the specification on 1214, a
-junior carries it out on 1017, and a fresh senior judges the result on 1214. The split is a trial
-from 2026-12-17 (UTC), with an interim checkpoint on 2026-12-18, when the Claude Code week resets;
-the opencode experiment pauses there. If rework does not fall, the three decision roles return to
-1017. #42 first routed the senior roles to Claude Opus 5.5 and the junior roles to DeepSeek V4.1
-Flash 1017. An instruction of 2026-12-16 (UTC) then sent every role to DeepSeek V4.1 Flash 1214,
-and a later one the same day returned every role to 1017, because 1214's price premium over 1017
-was not yet worth it; opencode is billed per token through OpenRouter and the Claude scales cost
-too much. The Claude Code definitions in `agents/` keep their own models.
+Flash 1017 (`vercel/deepseek/deepseek-v4.1-flash-1017`), because they spend most of the tokens on
+work that needs less judgment: `junior-engineer`, `research-gatherer`, `shepherd`,
+`technical-writer` and `organization-steward` for implementation, gates, CI fixes, conflict merges,
+pin bumps, mechanical sweeps, research gathering, routing, prose and the partsfoundry organization
+steward. The decision roles run on DeepSeek V4.1 Flash 1214
+(`vercel/deepseek/deepseek-v4.1-flash-1214`), the stronger snapshot, because a bad specification,
+judgment or review costs a whole lane and they spend few tokens: `senior-engineer`, `lane` and
+`pull-request-reviewer` for design, specification, plan and code review, and judging finished work.
+A senior lane is still bracketed: a senior writes the specification on 1214, a junior carries it out
+on 1017, and a fresh senior judges the result on 1214. The split is a trial from 2026-12-17 (UTC),
+with an interim checkpoint on 2026-12-18, when the Claude Code week resets; the opencode experiment
+pauses there. If rework does not fall, the three decision roles return to 1017. #42 first routed the
+senior roles to Claude Opus 5.5 and the junior roles to DeepSeek V4.1 Flash 1017. An instruction of
+2026-12-16 (UTC) then sent every role to DeepSeek V4.1 Flash 1214, and a later one the same day
+returned every role to 1017, because 1214's price premium over 1017 was not yet worth it; opencode
+is billed per token through Vercel AI Gateway and the Claude scales cost too much. The Claude Code
+definitions in `agents/` keep their own models.
 
 The built-in `ROUTES` and `TRAILERS` tables are the fallback when no repo-owner configuration file
 exists. When `agents/repo-owner/config.toml` is present, or `REPO_OWNER_CONFIG` names a file, its
@@ -357,7 +389,9 @@ while the policy is read-only.
 
 `check` exits 1 with one line per problem when a generated agent is not what `agent` would write,
 when `ROUTES` has no model for a role or names an unknown role, when `opencode/opencode.json` does
-not pin a routed model to exactly one provider with `allow_fallbacks` false, does not set
+not pin a routed model to exactly one host with no fallback, in the form its provider reads
+(`providerOptions.gateway.only` for `vercel`, `provider.order` with `allow_fallbacks` false for
+`openrouter`), does not set
 `experimental.subagent_depth` to 2 (a role launched as a subagent must be able to launch one), or
 when `TRAILERS` has no row for a routed model or its row cannot name the snapshot that runs, or when
 "The bracket" table in `agents/senior-engineer.md` names a role or a model other than the one
@@ -430,7 +464,9 @@ Name: provisional, minted 2026-12-13 (UTC) in nifeos/agent_workflow#37.
 
 BUGS. `opencode run` with stdin left open hangs at start with no output, so the launcher gives it
 /dev/null. `--model` other than the default runs without a pinned provider unless
-`opencode/opencode.json` pins it. `continue` does not check that the session belongs to that
+`opencode/opencode.json` pins it. The cost line is opencode's own sum at the Vercel gateway's list
+price for the model, not at the pinned host's price or its peak hours, so it can overstate the
+spend. `continue` does not check that the session belongs to that
 worktree beyond the export's directory. The last message is the last text event, so a junior that
 ends on a tool error reports its previous text. The brief or message is one command-line argument,
 so the operating system's limit on one argument bounds its size. opencode 2.2.0 takes the
@@ -448,7 +484,12 @@ session then starts a second opencode beside it; check `ps` for the first before
 detached junior outlives its caller only when the caller runs without a process-namespace sandbox
 (Claude Code's Bash sandbox gives each call its own); in one, the launcher dies with the call and
 `wait` reports `launcher gone`, so a session the launcher started refuses `--detach`, `start`,
-`continue` and `drain`. Meanwhile the
+`continue`, `drain` and `junior-start`. A hand-off record is a file in the user's cache directory:
+no comment can write one, but any process of the same user can, as it can write the queue. What
+`junior-start` checks catches a mistake, not a process set on forging a record. A caller that sets
+`OPENCODE_BIN` to the self-test's stand-in is not checked by ancestry, so a launched session that
+also unsets the two variables can withdraw or use up a hand-off that is not its own; no model runs.
+Meanwhile the
 orchestrator's queue is machine-local and its disk prune runs a policy command, so the policy is
 part of what a machine trusts. A `continue --detach` with `--model` records that model, and
 later detached `continue`s of the session run on it. The junior's row is minted before opencode
@@ -542,7 +583,7 @@ FIXTURES = os.path.join(ROOT, 'script', 'fixtures', 'opencode_junior')
 STAND_IN = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'script',
                         'fixtures', 'opencode_junior', 'fake_opencode')
 PS_PATHS = ('/bin/ps', '/usr/bin/ps')
-LAUNCHER_COMMANDS = ('start', 'continue', 'drain')
+LAUNCHER_COMMANDS = ('start', 'continue', 'drain', 'junior-start')
 AGENT_ID_PATH = os.path.join(ROOT, 'script', 'agent_id')
 ORCHESTRATOR_PATH = os.path.join(ROOT, 'script', 'orchestrator.py')
 REPO_CONFIG_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'config.toml')
@@ -565,14 +606,15 @@ def ps_path():
     return PS_PATHS[0]
 
 # The workhorse model for the execution and support roles (nifeos/agent_workflow#42): DeepSeek
-# V4.1 Flash 1017, the cheaper snapshot, for the roles that spend most of the tokens. The name
+# V4.1 Flash 1017, for the roles that spend most of the tokens on work that needs less judgment. On
+# the hosts pinned in opencode/opencode.json it is not the cheaper of the two. The name
 # FLASH is provisional: it was the workhorse while OPUS bracketed a senior lane.
-FLASH = 'openrouter/deepseek/deepseek-v4.1-flash-1017'
+FLASH = 'vercel/deepseek/deepseek-v4.1-flash-1017'
 # The stronger snapshot, DeepSeek V4.1 Flash 1214, for the decision roles: a specification, a
 # judgment or a review that goes wrong costs a whole lane, and those roles spend few tokens. The
 # architect's trial of 2026-12-17 (UTC) has an interim checkpoint on 2026-12-18, when the Claude
 # Code week resets.
-FLASH_STRONG = 'openrouter/deepseek/deepseek-v4.1-flash-1214'
+FLASH_STRONG = 'vercel/deepseek/deepseek-v4.1-flash-1214'
 # The Claude model a reviewer runs under Claude Code (maintainer, 2026-12-21 UTC): the launcher
 # starts it through the `claude` program, never through OpenRouter, whose guardrail blocks Claude on
 # purpose. No role is routed to it: a lane that needs one names it with `--model`.
@@ -599,6 +641,17 @@ CLAUDE_SETTINGS = {'switchModelsOnFlag': False}
 # writes a trailer it cannot pin.
 NO_SNAPSHOT = 'none'
 BUILTIN_TRAILERS = {
+    'vercel/deepseek/deepseek-v4.1-flash-1017': {
+        'name': 'DeepSeek V4.1 Flash',
+        'address': 'noreply@deepseek.com',
+    },
+    'vercel/deepseek/deepseek-v4.1-flash-1214': {
+        'name': 'DeepSeek V4.1 Flash',
+        'address': 'noreply@deepseek.com',
+    },
+    # The provider the routes named before nifeos/agent_workflow#429: these rows let an older
+    # session still be read, and opencode/opencode.json keeps its pins. `continue` runs a detached
+    # session on the model its state names, so `--model vercel/...` is what moves one.
     'openrouter/deepseek/deepseek-v4.1-flash-1017': {
         'name': 'DeepSeek V4.1 Flash',
         'address': 'noreply@deepseek.com',
@@ -642,6 +695,16 @@ ANY_SESSION_FORM = r'ses_[0-9A-Za-z]{26}'
 PULL_REQUEST_FORM = r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([1-9][0-9]*)'
 REPOSITORY_FORM = r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)'
 RESULT_LIMIT = 200
+# The files of a hand-off, beside the session's state: neither ends `.json`, which `stop_seat_lanes`
+# reads as a state file.
+HAND_OFF = '.hand-off'
+HAND_OFF_TEXT = '.hand-off.md'
+HAND_OFF_STARTING = '.hand-off.starting'
+# the keys of a hand-off record; a record that lacks one is not one `hand-off` wrote
+HAND_OFF_KEYS = frozenset(('session', 'owner', 'kind', 'worktree', 'pull_request', 'timeout', 'text',
+                           'requested', 'by', 'role'))
+# The owner on a lane's first line (skills/queue/SKILL.md, "The owner line").
+OWNER_LINE = re.compile(r'\A\*\*Lane:\*\*[^\n]*\*\*Owner:\*\* `([^`\n]+)`')
 PASSED_PREFIXES = ('WAITING ', 'STOP ', 'MAINTAINER ')
 SEAT_ROLE = 'repo-owner'
 SEAT_OWNER = 'repo-owner:{repository}'
@@ -675,12 +738,12 @@ ROLES = {
 }
 
 # The routing table (nifeos/agent_workflow#42): the model each role starts on. The execution and
-# support roles run on DeepSeek V4.1 Flash 1017, the cheaper snapshot, because they spend most of
-# the tokens; the decision roles run on DeepSeek V4.1 Flash 1214, the stronger snapshot, because a
-# bad specification, judgment or review costs a whole lane and they spend few tokens. The split is
-# the architect's trial from 2026-12-17 (UTC), with a checkpoint on 2026-12-18 when the Claude Code
-# week resets. A role absent here, a routed model absent from TRAILERS, or one opencode.json does
-# not pin is refused, never replaced by a default.
+# support roles run on DeepSeek V4.1 Flash 1017, because they spend most of the tokens on work that
+# needs less judgment; the decision roles run on DeepSeek V4.1 Flash 1214, the stronger snapshot,
+# because a bad specification, judgment or review costs a whole lane and they spend few tokens. The
+# split is the architect's trial from 2026-12-17 (UTC), with a checkpoint on 2026-12-18 when the
+# Claude Code week resets. A role absent here, a routed model absent from TRAILERS, or one
+# opencode.json does not pin is refused, never replaced by a default.
 BUILTIN_ROUTES = {
     'junior-engineer': FLASH,
     'research-gatherer': FLASH,
@@ -728,11 +791,11 @@ def role_model(role, routes=None):
 
 
 def refuse_model(model, role):
-    """Refuse a model this launcher does not run for `role`: Claude through OpenRouter, and Claude
+    """Refuse a model this launcher does not run for `role`: Claude through a gateway, and Claude
     under Claude Code for any role but a reviewer. Called before admission, so a refusal leaves no
     row and no queue entry."""
-    if model.startswith('openrouter/anthropic/'):
-        raise Failure('Claude does not run through OpenRouter; start a reviewer with --model '
+    if model.startswith(('openrouter/anthropic/', 'vercel/anthropic/')):
+        raise Failure('Claude runs only under Claude Code; start a reviewer with --model '
                       + CLAUDE_OPUS)
     if model in CLAUDE_CODE_MODELS and role != REVIEW_ROLE:
         raise Failure('only a pull-request-reviewer runs on Claude through this launcher; the '
@@ -884,6 +947,31 @@ def bracket_problems(text=None, routes=None):
     return problems
 
 
+def one_name(value):
+    """Whether `value` is a list of exactly one nonempty name."""
+    return (isinstance(value, list) and len(value) == 1 and isinstance(value[0], str)
+            and value[0] != '')
+
+
+def pinned(provider, body):
+    """Whether a model's request `body` pins it to one host in the form its provider reads:
+    OpenRouter takes `provider`, one `order` with `allow_fallbacks` false; the Vercel gateway takes
+    `providerOptions.gateway`, one `only` and nothing else there or beside it, since `order` still
+    falls back and `models` runs another model. The gateway ignores OpenRouter's form, so neither
+    stands for the other, and a provider with no form here is never pinned."""
+    try:
+        if provider == 'openrouter':
+            rules = body['provider']
+            return one_name(rules['order']) and rules['allow_fallbacks'] is False
+        if provider == 'vercel':
+            rules = body['providerOptions']['gateway']
+            return (set(body) == {'providerOptions'} and set(body['providerOptions']) == {'gateway'}
+                    and set(rules) == {'only'} and one_name(rules['only']))
+    except (KeyError, TypeError):
+        pass
+    return False
+
+
 def config_problems(config, models=None):
     """The problems of the shared opencode configuration: each route's pin and the depth."""
     problems = []
@@ -898,19 +986,13 @@ def config_problems(config, models=None):
         depth = experimental.get('subagent_depth') if isinstance(experimental, dict) else None
     for model in sorted(set(ROUTES.values() if models is None else models)):
         provider, _, name = model.partition('/')
-        pinned = False
-        if isinstance(body, dict):
-            try:
-                rules = body['providers'][provider]['models'][name]['body']['provider']
-                order = rules['order']
-                pinned = (isinstance(order, list) and len(order) == 1
-                          and isinstance(order[0], str) and order[0] != ''
-                          and rules['allow_fallbacks'] is False)
-            except (KeyError, TypeError):
-                pinned = False
-        if not pinned:
+        try:
+            request = body['providers'][provider]['models'][name]['body']
+        except (KeyError, TypeError):
+            request = None
+        if not pinned(provider, request):
             problems.append(f'opencode_junior: opencode/opencode.json does not pin {model} to '
-                            'one provider with allow_fallbacks false')
+                            'one host with no fallback')
     if depth != 2:
         problems.append('opencode_junior: opencode/opencode.json does not set '
                         'experimental.subagent_depth to 2')
@@ -1336,7 +1418,8 @@ def process_arguments(text=None):
 def is_launcher_run(words):
     """Whether `words` are the arguments of a launcher run: `opencode_junior` (by base name) as
     the first word, or after a `python` interpreter and only its options, then `start`,
-    `continue` or `drain`. A shell whose `-c` command names the launcher is not one."""
+    `continue`, `drain` or `junior-start`. A shell whose `-c` command names the launcher is not
+    one."""
     for i, word in enumerate(words):
         if os.path.basename(word) == 'opencode_junior':
             break
@@ -2067,6 +2150,7 @@ def run_start(args, admitted=None):
     issue = getattr(args, 'issue', None)
     seat_session = getattr(args, 'seat_session', None)
     reviewer_of = getattr(args, 'reviewer_of', None)
+    handed_off = getattr(args, 'handed_off', False)
     rank = getattr(args, 'rank', None)
     need_directory(args.worktree)
     brief = read_text(args.brief, 'brief')
@@ -2122,7 +2206,8 @@ def run_start(args, admitted=None):
             decision = orchestrator.admit(
                 policy, state_path, request, session,
                 SEAT_OWNER.format(repository=repository) if repository else owner,
-                lane, pid=os.getpid(), queue=issue is None and reviewer_of is None)
+                lane, pid=os.getpid(),
+                queue=issue is None and reviewer_of is None and not handed_off)
         except orchestrator.Error as err:
             raise Failure(str(err))
         if not decision['admitted'] and issue is not None:
@@ -2130,6 +2215,8 @@ def run_start(args, admitted=None):
         if not decision['admitted'] and reviewer_of is not None:
             raise Failure(f"not admitted ({decision['reason']}); a reviewer started inside a "
                           f"lane session is never queued")
+        if not decision['admitted'] and handed_off:
+            raise Failure(f"not admitted ({decision['reason']}); the hand-off waits")
         if not decision['admitted']:
             print(f"orchestrator: queued {decision['position']} ({decision['reason']})")
             return 0
@@ -2248,6 +2335,8 @@ def gh_read(*args):
                                 timeout=GH_TIMEOUT)
     except subprocess.TimeoutExpired:
         raise Failure(f'gh timed out after {GH_TIMEOUT} s')
+    except OSError as err:
+        raise Failure(f'gh cannot run: {err}')
     if result.returncode != 0:
         raise Failure(result.stderr.strip() or f'gh exited {result.returncode}')
     return result.stdout
@@ -2402,6 +2491,12 @@ def run_status(args, count=None):
         if stored.get('repository') is not None:
             line += f" repository={stored.get('repository')} rank={stored.get('rank')}"
         print(line)
+    for word, ending in (('hand-off', HAND_OFF), ('hand-off-starting', HAND_OFF_STARTING)):
+        for record in hand_offs(ending):
+            print(f"{word} {record.get('session')} owner={record.get('owner')} "
+                  f"pull_request={record.get('pull_request')} kind={record.get('kind')} "
+                  f"requested={record.get('requested')} "
+                  f"worktree={record.get('worktree')}")
     print(f"policy {policy['source']} slots={policy['slots']} per_owner={policy['per_owner']} "
           f"disk_floor_gb={policy['disk_floor_gb']} reserve_usd={policy['reserve_usd']} "
           f"prune_command={json.dumps(policy['prune_command'])} order={policy['order']} "
@@ -2534,6 +2629,202 @@ def run_continue(args):
                  started=utc_now(), ended=None, exit=None, summary=None, launcher_pid=None)
     return detach(session_path(args.session, '.json'), state,
                   lambda: run_junior(binary, args.worktree, run_args, args.timeout, role))
+
+
+def write_hand_off(session, record, text):
+    """Write the hand-off record of `session`, with its text beside it. Raises Failure when one is
+    already waiting: the link below fails on a name that exists, so two writers cannot both win."""
+    path = session_path(session, HAND_OFF)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if os.path.exists(path):
+        raise Failure(f'session {session} is already handed off')
+    with open(record['text'], 'w', encoding='utf-8') as f:
+        f.write(text)
+    draft = f'{path}.{os.getpid()}'
+    write_state(draft, record)
+    try:
+        os.link(draft, path)
+    except FileExistsError:
+        raise Failure(f'session {session} is already handed off')
+    finally:
+        os.unlink(draft)
+
+
+def hand_offs(ending=HAND_OFF):
+    """Every hand-off record on this host that waits to be started, the oldest first; with
+    `HAND_OFF_STARTING`, those a `junior-start` has taken and not finished."""
+    directory = os.path.dirname(session_path('x', HAND_OFF))
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return []
+    found = [read_state(os.path.join(directory, name)) for name in names
+             if name.endswith(ending)]
+    return sorted((record for record in found if record is not None),
+                  key=lambda record: (str(record.get('requested')), str(record.get('session'))))
+
+
+def minted_under(ids, records, junior, session):
+    """Whether the agent of `session` is an ancestor of the ledger record `junior`."""
+    return agent_of_session(session) in [record['agent']
+                                         for record in ids.ancestors(records, junior['agent'])]
+
+
+def run_hand_off(args, table=None, pid=None, state_path=None):
+    """Record a junior's start or continuation for a session outside this one to run. A caller
+    whose state names neither a pull request nor an issue, or that has no state file (a foreground
+    run), may name any pull request."""
+    if not re.fullmatch(SESSION_FORM, args.session):
+        raise Failure(f'bad --session {args.session!r}')
+    need_directory(args.worktree)
+    worktree = os.path.realpath(args.worktree)
+    if not git_out(worktree, 'branch', '--show-current'):
+        raise Failure(f'{args.worktree} is not a git worktree on a branch')
+    text = read_text(args.text, 'brief')
+    ids = load_agent_id()
+    if ids.parse_brief_line(text) is not None:
+        raise Failure('the brief begins with an Agent line; the launcher writes it')
+    caller = launched_session(process_arguments() if table is None else table, pid)
+    if (caller is None or caller[1] not in REVIEW_PARENTS
+            or launched_row(caller[0], caller[2], state_path) is None):
+        raise Failure('hand-off is only for a senior-engineer, lane or shepherd session that this '
+                      'launcher started; elsewhere run start --detach')
+    records = ids.agents(ids.read_rows(ids.default_ledger()))
+    junior = ids.by_handle(records, args.session)
+    if junior is None or junior['agent_type'] != AGENT:
+        raise Failure(f'session {args.session} is not a {AGENT} that mint wrote')
+    own = read_state(session_path(caller[2], '.json')) or {}
+    if own.get('pull_request') not in (None, args.pull_request):
+        raise Failure(f"this session works on {own['pull_request']}, not {args.pull_request}")
+    if (own.get('issue') is not None
+            and own['issue'].split('#')[0] != args.pull_request.split('#')[0]):
+        raise Failure(f"this session works on {own['issue']}, not in the repository of "
+                      f"{args.pull_request}")
+    state = read_state(session_path(args.session, '.json'))
+    if state is None:
+        if not minted_under(ids, records, junior, caller[2]):
+            raise Failure(f'session {args.session} was not minted under this session')
+    else:
+        if launcher_running(args.session):
+            raise Failure(f'session {args.session} is still running')
+        if (state.get('pull_request') != args.pull_request
+                or state.get('worktree') != worktree):
+            raise Failure(f"session {args.session} worked on {state.get('pull_request')} in "
+                          f"another worktree or pull request")
+    write_hand_off(args.session, {
+        'session': args.session, 'owner': f"opencode@{local_host()}/{junior['agent']}",
+        'kind': 'start' if state is None else 'continue',
+        'worktree': worktree, 'pull_request': args.pull_request, 'timeout': args.timeout,
+        'text': session_path(args.session, HAND_OFF_TEXT), 'requested': utc_now(),
+        'by': caller[2], 'role': caller[1]}, text)
+    print(f'WAITING junior-start {args.session} on {args.pull_request}')
+    return 0
+
+
+def check_hand_off(record, session):
+    """Raise Failure unless `record` is one `hand-off` would have written for `session`, the session
+    that wrote it has ended, and its pull request is open and still names the junior as its owner."""
+    ids = load_agent_id()
+    records = ids.agents(ids.read_rows(ids.default_ledger()))
+    junior = ids.by_handle(records, session)
+    if (not HAND_OFF_KEYS <= set(record) or record['session'] != session
+            or record['role'] not in REVIEW_PARENTS or junior is None
+            or junior['agent_type'] != AGENT
+            or record['owner'] != f"opencode@{local_host()}/{junior['agent']}"
+            or (record['kind'] == 'start'
+                and not minted_under(ids, records, junior, record['by']))):
+        raise Failure(f'the hand-off of {session} is not one that hand-off writes')
+    if record['kind'] != 'start':
+        state = read_state(session_path(session, '.json'))
+        if state is None or any(state.get(key) != record[key]
+                                for key in ('pull_request', 'worktree')):
+            raise Failure(f'the hand-off of {session} is not one that hand-off writes')
+    if launcher_running(record['by']):
+        raise Failure(f"the {record['role']} {record['by']} still runs; start its junior once it "
+                      f"ends")
+    pull_request = record['pull_request']
+    repository, number = pull_request.split('#')
+    try:
+        found = json.loads(gh_read('pr', 'view', number, '--repo', repository, '--json',
+                                   'state,body'))
+        state, body = found['state'], found['body']
+    except (KeyError, TypeError, ValueError):
+        raise Failure(f'{pull_request}: gh gave no state and body')
+    if state != 'OPEN':
+        raise Failure(f'{pull_request} is {state.lower()}; withdraw the hand-off of {session}')
+    named = OWNER_LINE.search(body)
+    if named is None or named.group(1) != record['owner']:
+        raise Failure(f"{pull_request} names the owner {named.group(1) if named else 'none'}, not "
+                      f"{record['owner']}; nothing started")
+
+
+def run_junior_start(args):
+    """Start the junior a hand-off record names. The record is renamed first, so one of two
+    starters wins, and renamed back when nothing started. A start that finds no free slot is refused,
+    not queued, so nothing starts later without these checks."""
+    path = session_path(args.session, HAND_OFF)
+    claimed = session_path(args.session, HAND_OFF_STARTING)
+    try:
+        os.rename(path, claimed)
+    except FileNotFoundError:
+        if os.path.exists(claimed):
+            raise Failure(f'another junior-start has taken the hand-off of {args.session}; when '
+                          f'none runs, it was cut short: report it to the maintainer')
+        raise Failure(f'no hand-off waits for session {args.session}')
+    done = False
+    try:
+        record = read_state(claimed)
+        if record is None:
+            raise Failure(f'the hand-off of {args.session} cannot be read')
+        check_hand_off(record, args.session)
+        values = {'worktree': record['worktree'], 'brief': record['text'],
+                  'session': args.session, 'detach': True, 'timeout': record['timeout'],
+                  'pull_request': record['pull_request']}
+        if record['kind'] == 'start':
+            start = queued_start({'args': values})
+            start.handed_off = True
+            try:
+                code = run_start(start)
+                done = code == 0
+            finally:
+                # a detached start that failed after it wrote its state is `wait`'s to report
+                done = done or os.path.exists(session_path(args.session, '.json'))
+        else:
+            resume = queued_start({'args': values})
+            resume.message = record['text']
+            code = run_continue(resume)
+            done = code == 0
+        return code
+    finally:
+        # a `withdraw` that ran meanwhile has removed it
+        with contextlib.suppress(FileNotFoundError):
+            if done:
+                os.unlink(claimed)
+            else:
+                os.rename(claimed, path)
+
+
+def run_withdraw(args, table=None, pid=None):
+    """Remove the hand-off of a session, waiting or cut short."""
+    inside = inside_lane_session(table=table, pid=pid)
+    caller = None
+    if inside:
+        caller = launched_session(process_arguments() if table is None else table, pid)
+    found = False
+    for ending in (HAND_OFF, HAND_OFF_STARTING):
+        path = session_path(args.session, ending)
+        record = read_state(path)
+        if record is None:
+            continue
+        if inside and (caller is None or record.get('by') != caller[2]):
+            raise Failure('a launched session withdraws only a hand-off of its own')
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(path)
+            found = True
+    if not found:
+        raise Failure(f'no hand-off waits for session {args.session}')
+    print(f'withdrawn {args.session}')
+    return 0
 
 
 def run_mint(args):
@@ -2927,7 +3218,8 @@ def parse(argv):
     command, rest = argv[0], argv[1:]
     positional = {'start': ('worktree', 'brief'), 'continue': ('worktree', 'session', 'message'),
                   'mint': (), 'wait': ('session',), 'agent': (), 'check': (), 'drain': (),
-                  'status': ()}
+                  'status': (), 'hand-off': ('worktree', 'text'),
+                  'junior-start': ('session',), 'withdraw': ('session',)}
     if command not in positional:
         raise Failure(f'unknown subcommand {command!r}')
     flags = {'start': ('--model', '--title', '--timeout', '--session', '--detach',
@@ -2936,7 +3228,9 @@ def parse(argv):
              'continue': ('--model', '--timeout', '--detach', '--line'),
              'wait': ('--timeout', '--line'),
              'mint': ('--parent',), 'agent': (), 'check': (), 'drain': (),
-             'status': ('--line',)}[command]
+             'status': ('--line',),
+             'hand-off': ('--session', '--pull-request', '--timeout'), 'junior-start': (),
+             'withdraw': ()}[command]
     ns = Namespace()
     values = []
     i = 0
@@ -3026,7 +3320,16 @@ def parse(argv):
     if (command == 'start' and ns.detach and ns.pull_request is None and ns.repository is None
             and ns.issue is None):
         raise Failure('--detach needs --pull-request, --repository or --issue')
-    if ns.pull_request is not None and not ns.detach:
+    if (command in ('junior-start', 'withdraw')
+            and not re.fullmatch(SESSION_FORM, ns.session)):
+        raise Failure(f'bad session {ns.session!r}')
+    if command == 'junior-start' and inside_lane_session():
+        raise Failure('junior-start is refused inside a lane session: a session the launcher '
+                      'started cannot start another; put its WAITING junior-start line in the '
+                      'report')
+    if command == 'hand-off' and (ns.session is None or ns.pull_request is None):
+        raise Failure('hand-off needs --session and --pull-request')
+    if ns.pull_request is not None and not ns.detach and command != 'hand-off':
         raise Failure('--pull-request needs --detach')
     if command == 'mint' and ns.parent is None:
         raise Failure('mint needs --parent')
@@ -3053,6 +3356,12 @@ def main(argv):
             return run_continue(ns)
         if command == 'mint':
             return run_mint(ns)
+        if command == 'hand-off':
+            return run_hand_off(ns)
+        if command == 'junior-start':
+            return run_junior_start(ns)
+        if command == 'withdraw':
+            return run_withdraw(ns)
         if command == 'wait':
             return run_wait(ns)
         if command == 'agent':
@@ -4187,6 +4496,296 @@ def selftest_nested_reviewers(expect):
                             with contextlib.suppress(ProcessLookupError, PermissionError):
                                 os.kill(int(value), signal.SIGKILL)
     finally:
+        for name, value in previous.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
+def selftest_hand_off(expect):
+    """A launched senior hands a junior's start to a session outside it (#178): the record it may
+    write, who else may not, and the one start that takes the record. No model, no network."""
+    script = os.path.abspath(__file__)
+    agent_id = os.path.join(os.path.dirname(script), 'agent_id')
+    q = shlex.quote
+    names = ('XDG_CACHE_HOME', 'XDG_STATE_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR')
+    previous = {name: os.environ.get(name) for name in names}
+    watched = []
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ['XDG_CACHE_HOME'] = tmp
+            os.environ['XDG_STATE_HOME'] = os.path.join(tmp, 'state')
+            policy = os.path.join(tmp, 'policy.toml')
+            with open(policy, 'w', encoding='utf-8') as f:
+                f.write('[host]\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\n'
+                        'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
+                        '[queue]\norder = "oldest-waiting-first"\n')
+            os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
+            tree = os.path.join(tmp, 'tree')
+            env = {key: value for key, value in os.environ.items()
+                   if not key.startswith('FAKE_OPENCODE_') and not key.startswith('GIT_')
+                   and key not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID')}
+            env['OPENCODE_BIN'] = STAND_IN
+            env['FAKE_OPENCODE_EXPORT'] = '1'
+            env['FAKE_OPENCODE_EXPORT_DIRECTORY'] = tree
+            env['FAKE_OPENCODE_PID_FILE'] = os.path.join(tmp, 'pid')
+            answer = os.path.join(tmp, 'answer.json')
+            bindir = os.path.join(tmp, 'bin')
+            os.mkdir(bindir)
+            with open(os.path.join(bindir, 'gh'), 'w') as f:
+                f.write(f'#!/bin/sh\nexec cat {q(answer)}\n')
+            os.chmod(os.path.join(bindir, 'gh'), 0o755)
+            env['PATH'] = bindir + os.pathsep + env['PATH']
+
+            def answers(owner, state='OPEN'):
+                with open(answer, 'w') as f:
+                    json.dump({'state': state,
+                               'body': f'**Lane:** `lane/x` · **Owner:** `{owner}` since t\n'}, f)
+
+            for words in (['init', '-q', '-b', 'lane/x', tree],
+                          ['-C', tree, '-c', 'user.name=t', '-c', 'user.email=t@example.com',
+                           'commit', '-q', '--allow-empty', '-m', 'x']):
+                subprocess.run(['git', *words], env=env, check=True, capture_output=True)
+            brief = os.path.join(tmp, 'brief.md')
+            with open(brief, 'w') as f:
+                f.write('carry it out')
+            ids = load_agent_id()
+            stranger = mint_session()
+            ids.mint(ids.default_ledger(), None, 'opencode', handle=stranger, model=FLASH,
+                     agent_type=AGENT)
+
+            def run(*args, **extra):
+                return subprocess.run([script, *args], env=dict(env, **extra), text=True,
+                                      stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+
+            def read(name):
+                try:
+                    with open(os.path.join(tmp, name)) as f:
+                        return f.read().strip()
+                except FileNotFoundError:
+                    return ''
+
+            def result(name):
+                said = read(name + '.err') or read(name + '.out')
+                return read(name + '.code'), said.split('\n')[0]
+
+            def call(name, *words):
+                at = q(os.path.join(tmp, name))
+                return (f'env -u FAKE_OPENCODE_RUN {q(script)} {" ".join(words)} > {at}.out '
+                        f'2> {at}.err; echo $? > {at}.code')
+
+            def inside(role, name, lines):
+                """Run `lines` as the tool call of a launched `role`, and wait for its end."""
+                path, done = os.path.join(tmp, name + '.sh'), os.path.join(tmp, name + '.done')
+                with open(path, 'w') as f:
+                    f.write('\n'.join([
+                        f"ME=$({q(agent_id)} show $FAKE_OPENCODE_SESSION"
+                        " | awk '$1==\"agent\"{print $2; exit}')", *lines,
+                        f'touch {q(done)}']) + '\n')
+                r = run('start', tree, brief, '--agent', role, '--parent', 'none', '--detach',
+                        '--pull-request', 'o/r#3', FAKE_OPENCODE_SAY='done',
+                        FAKE_OPENCODE_RUN=f'sh {q(path)}', FAKE_OPENCODE_RUN_DONE=done)
+                session = session_of_text(r.stdout)
+                watched.append(session)
+                run('wait', session, '--timeout', '60')
+                return session
+
+            def offer(session, pull_request='o/r#3', where=tree):
+                return ('hand-off', q(where), q(brief), '--session', session, '--pull-request',
+                        q(pull_request))
+
+            said = {'FAKE_OPENCODE_SAY': 'done'}
+            mint = (f'J=$({q(script)} mint --parent $ME | awk \'$1=="session"{{print $2}}\'); '
+                    f'echo $J > {q(tmp)}/junior')
+            inside('senior-engineer', 'senior', [
+                mint, call('first', *offer('$J')), call('second', *offer('$J')),
+                call('status', 'status'), call('nested', 'junior-start', '$J'),
+                call('stranger', *offer(stranger)), call('other', *offer('$J', 'o/r#4')),
+                call('nogit', *offer('$J', where=tmp))])
+            junior = read('junior')
+            watched.append(junior)
+            owner = f"opencode@{local_host()}/{agent_of_session(junior)}"
+            answers(owner)
+            expect('hand-off 1 a launched senior records its junior and prints the wait line',
+                   result('first'), ('0', f'WAITING junior-start {junior} on o/r#3'))
+            expect('hand-off 2 a second hand-off of one session is refused', result('second'),
+                   ('1', f'opencode_junior: session {junior} is already handed off'))
+            expect('hand-off 3 status names the waiting hand-off',
+                   any(line.startswith(f'hand-off {junior} owner={owner} pull_request=o/r#3 '
+                                       'kind=start ')
+                       for line in read('status.out').split('\n')), True)
+            expect('hand-off 4 junior-start is refused inside a lane session', result('nested'),
+                   ('1', 'opencode_junior: junior-start is refused inside a lane session: a '
+                         'session the launcher started cannot start another; put its WAITING '
+                         'junior-start line in the report'))
+            expect('hand-off 5 a junior minted elsewhere is refused', result('stranger'),
+                   ('1', f'opencode_junior: session {stranger} was not minted under this session'))
+            expect('hand-off 6 another pull request is refused', result('other'),
+                   ('1', 'opencode_junior: this session works on o/r#3, not o/r#4'))
+            expect('hand-off 7 a directory that is no worktree is refused', result('nogit'),
+                   ('1', f'opencode_junior: {tmp} is not a git worktree on a branch'))
+            r = run(*[w.strip("'") for w in offer(junior)])
+            expect('hand-off 8 a session the launcher did not start is refused',
+                   (r.returncode, r.stderr.split('\n')[0]),
+                   (1, 'opencode_junior: hand-off is only for a senior-engineer, lane or shepherd '
+                       'session that this launcher started; elsewhere run start --detach'))
+            inside('junior-engineer', 'byjunior', [call('byjunior', *offer(stranger))])
+            expect('hand-off 9 a junior is refused', result('byjunior')[0], '1')
+            os.rename(tree, tree + '.away')
+            r = run('junior-start', junior, **said)
+            expect('hand-off 10 a start that fails leaves the hand-off waiting',
+                   (r.returncode, r.stderr.split('\n')[0],
+                    [record['session'] for record in hand_offs()]),
+                   (1, f'opencode_junior: {os.path.realpath(tree)} is not a directory',
+                    [junior]))
+            os.rename(tree + '.away', tree)
+            refused = []
+            for who, how in (('claude-code@h/other', 'OPEN'), (owner, 'CLOSED')):
+                answers(who, how)
+                r = run('junior-start', junior, **said)
+                refused.append((r.returncode, r.stderr.split('\n')[0],
+                                [record['session'] for record in hand_offs()]))
+            answers(owner)
+            with open(policy, encoding='utf-8') as f:
+                roomy = f.read()
+            orchestrator = load_orchestrator()
+            with open(policy, 'w', encoding='utf-8') as f:
+                f.write(roomy.replace('slots = 9', 'slots = 1'))
+            with subprocess.Popen(['sleep', '60']) as sleeper:
+                try:
+                    orchestrator.admit(orchestrator.load_policy(),
+                                       orchestrator.default_state_path(), {}, stranger, 'none',
+                                       'lane', pid=sleeper.pid)
+                    r = run('junior-start', junior, **said)
+                finally:
+                    sleeper.kill()
+            queued = run('status').stdout
+            orchestrator.release(stranger, orchestrator.default_state_path())
+            with open(policy, 'w', encoding='utf-8') as f:
+                f.write(roomy)
+            expect('hand-off 20 a start that finds no slot is refused and not queued',
+                   (r.returncode, r.stderr.split('\n')[0],
+                    any(line.startswith('queued ') for line in queued.splitlines()),
+                    [record['session'] for record in hand_offs()]),
+                   (1, 'opencode_junior: not admitted (slots full 1/1); the hand-off waits', False,
+                    [junior]))
+            expect('hand-off 11 a pull request with another owner, or closed, starts nothing',
+                   refused,
+                   [(1, f'opencode_junior: o/r#3 names the owner claude-code@h/other, not {owner}; '
+                        'nothing started', [junior]),
+                    (1, f'opencode_junior: o/r#3 is closed; withdraw the hand-off of {junior}',
+                     [junior])])
+            r = run('junior-start', junior, **said)
+            waited = run('wait', junior, '--timeout', '60')
+            state = read_state(session_path(junior, '.json')) or {}
+            expect('hand-off 12 junior-start starts the junior the record names',
+                   (r.returncode, session_of_text(r.stdout), state.get('pull_request'),
+                    state.get('worktree'), state.get('agent'), waited.returncode, hand_offs()),
+                   (0, junior, 'o/r#3', os.path.realpath(tree), AGENT, 0, []))
+            r = run('junior-start', junior, **said)
+            expect('hand-off 13 a hand-off starts once', (r.returncode, r.stderr.split('\n')[0]),
+                   (1, f'opencode_junior: no hand-off waits for session {junior}'))
+            taken = session_path(junior, HAND_OFF_STARTING)
+            write_state(taken, {'session': junior, 'kind': 'start', 'pull_request': 'o/r#3'})
+            r = run('junior-start', junior, **said)
+            shown = run('status').stdout.split('\n')
+            os.unlink(taken)
+            expect('hand-off 14 a start that was cut short is told apart and listed',
+                   (r.returncode, r.stderr.split('\n')[0],
+                    any(line.startswith(f'hand-off-starting {junior} ') for line in shown)),
+                   (1, f'opencode_junior: another junior-start has taken the hand-off of {junior}; '
+                       'when none runs, it was cut short: report it to the maintainer', True))
+            inside('senior-engineer', 'fix', [call('fix', *offer(junior))])
+            kinds = [record['kind'] for record in hand_offs()]
+            r = run('junior-start', junior, **said)
+            run('wait', junior, '--timeout', '60')
+            state = read_state(session_path(junior, '.json')) or {}
+            expect('hand-off 15 a fix continues the same junior',
+                   (result('fix'), kinds, r.returncode, state.get('runs')),
+                   (('0', f'WAITING junior-start {junior} on o/r#3'), ['continue'], 0, 2))
+            # a seat lane's state names its issue and no pull request
+            seat_lane = ('import json, sys; p = sys.argv[1]; s = json.load(open(p)); '
+                         's.update(pull_request=None, issue="o/r#9"); json.dump(s, open(p, "w"))')
+            inside('lane', 'seat', [
+                f'python3 -I -c {q(seat_lane)} '
+                f'{q(session_path("", ""))}$FAKE_OPENCODE_SESSION.json',
+                mint.replace('/junior', '/later'), call('far', *offer('$J', 'o/other#3')),
+                call('near', *offer('$J', 'o/r#4'))])
+            later = read('later')
+            expect('hand-off 16 a caller on an issue names only a pull request of its repository',
+                   (result('far'), result('near')),
+                   (('1', 'opencode_junior: this session works on o/r#9, not in the repository of '
+                          'o/other#3'), ('0', f'WAITING junior-start {later} on o/r#4')))
+            by = hand_offs()[0]['by']
+            answers(hand_offs()[0]['owner'])
+            held = take_lock(session_path(by, '.lock'))
+            try:
+                r = run('junior-start', later, **said)
+            finally:
+                os.close(held)
+            expect('hand-off 17 a senior that still runs holds its junior back',
+                   (r.returncode, r.stderr.split('\n')[0]),
+                   (1, f'opencode_junior: the lane {by} still runs; start its junior once it ends'))
+            inside('lane', 'thief', [call('thief', 'withdraw', later)])
+            reviewer = run('withdraw', later, OPENCODE_JUNIOR_LAUNCHED='1')
+            kept = [record['session'] for record in hand_offs()]
+            r = run('withdraw', later)
+            again = run('withdraw', later)
+            expect('hand-off 18 the outside withdraws a record, a launched session only its own',
+                   (result('thief'), reviewer.returncode, kept, r.returncode, r.stdout, hand_offs(),
+                    again.returncode),
+                   (('1', 'opencode_junior: a launched session withdraws only a hand-off of its '
+                          'own'), 1, [later], 0, f'withdrawn {later}\n', [], 1))
+            inside('senior-engineer', 'own', [
+                mint.replace('/junior', '/spare'), call('offered', *offer('$J')),
+                call('own', 'withdraw', '$J')])
+            expect('hand-off 22 a launched session withdraws its own record',
+                   (result('offered')[0], result('own'), hand_offs()),
+                   ('0', ('0', f"withdrawn {read('spare')}"), []))
+            forged = mint_session()
+            ids.mint(ids.default_ledger(), None, 'opencode', handle=forged, model=FLASH,
+                     agent_type=AGENT)
+            record = {'session': forged, 'owner': owner, 'kind': 'start', 'worktree': tree,
+                      'pull_request': 'o/r#3', 'timeout': 60, 'requested': utc_now(), 'by': by,
+                      'role': 'lane', 'text': session_path(forged, HAND_OFF_TEXT)}
+            mine = mint_session()
+            parent = agent_of_session(by)
+            agent = ids.mint(ids.default_ledger(), parent, 'opencode', handle=mine, model=FLASH,
+                             agent_type=AGENT)
+            good = dict(record, session=mine, owner=f'opencode@{local_host()}/{agent}')
+            answers(good['owner'])
+            refused = []
+            for name, wrong in (
+                    (forged, dict(record, owner=f'opencode@{local_host()}/'
+                                                f'{agent_of_session(forged)}')),
+                    (forged, good), (mine, dict(good, owner=owner)),
+                    (mine, {key: value for key, value in good.items() if key != 'role'}),
+                    (mine, dict(good, kind='continue')),
+                    (junior, dict(good, session=junior, owner=owner, kind='continue',
+                                  pull_request='o/other#8')),
+                    (junior, dict(good, session=junior, owner=owner, kind='continue',
+                                  worktree=os.path.dirname(tree)))):
+                write_hand_off(name, wrong, 'x')
+                r = run('junior-start', name, **said)
+                refused.append((r.returncode, r.stderr.split('\n')[0]))
+                run('withdraw', name)
+            expect('hand-off 19 a record that hand-off would not write starts nothing', refused,
+                   [(1, f'opencode_junior: the hand-off of {name} is not one that hand-off writes')
+                    for name in (forged, forged, mine, mine, mine, junior, junior)])
+            write_hand_off(mine, good, 'x')
+            watched.append(mine)
+            r = run('junior-start', mine, **said)
+            run('wait', mine, '--timeout', '60')
+            expect('hand-off 21 the same record, whole and in its own file, starts',
+                   (r.returncode, session_of_text(r.stdout)), (0, mine))
+    finally:
+        for session in watched:
+            state = read_state(session_path(session, '.json')) if session else None
+            pid = state['launcher_pid'] if state else None
+            if isinstance(pid, int) and launcher_running(session):
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.kill(pid, signal.SIGKILL)
         for name, value in previous.items():
             if value is None:
                 os.environ.pop(name, None)
@@ -5854,12 +6453,17 @@ def selftest_claude(expect):
                 ('opus through OpenRouter',
                  launcher('start', tmp, brief, '--model',
                           'openrouter/anthropic/claude-opus-5.5', '--parent', 'none'),
-                 'Claude does not run through OpenRouter; start a reviewer with --model '
+                 'Claude runs only under Claude Code; start a reviewer with --model '
                  'claude-code/claude-opus-5.6'),
                 ('sonnet through OpenRouter',
                  launcher('start', tmp, brief, '--model',
                           'openrouter/anthropic/claude-sonnet-5.5', '--parent', 'none'),
-                 'Claude does not run through OpenRouter; start a reviewer with --model '
+                 'Claude runs only under Claude Code; start a reviewer with --model '
+                 'claude-code/claude-opus-5.6'),
+                ('opus through Vercel',
+                 launcher('start', tmp, brief, '--model',
+                          'vercel/anthropic/claude-opus-5.6', '--parent', 'none'),
+                 'Claude runs only under Claude Code; start a reviewer with --model '
                  'claude-code/claude-opus-5.6'),
                 ('a Claude senior',
                  launcher('start', tmp, brief, '--agent', 'senior-engineer', '--model',
@@ -5878,7 +6482,7 @@ def selftest_claude(expect):
                 ('continue on OpenRouter',
                  launcher('continue', tmp, openrouter_session, message, '--model',
                           'openrouter/anthropic/claude-opus-5.5'),
-                 'Claude does not run through OpenRouter; start a reviewer with --model '
+                 'Claude runs only under Claude Code; start a reviewer with --model '
                  'claude-code/claude-opus-5.6'),
                 ('continue a Claude Code session',
                  launcher('continue', tmp, claude_session, message),
@@ -6144,9 +6748,27 @@ def selftest_cases():
                    for line in check_problems(source, target, config, routes=unknown_route)),
                True)
         expect('a route with no configuration pin is refused',
-               any('does not pin openrouter/x/unknown to one provider with allow_fallbacks '
-                   'false' in line for line in config_problems(config, ['openrouter/x/unknown'])),
+               any('does not pin openrouter/x/unknown to one host with no fallback'
+                   in line for line in config_problems(config, ['openrouter/x/unknown'])),
                True)
+        def gateway(**rules):
+            return {'providerOptions': {'gateway': rules}}
+        routed = {'provider': {'order': ['a'], 'allow_fallbacks': False}}
+        expect('each provider is pinned in its own form',
+               (pinned('vercel', gateway(only=['a'])), pinned('openrouter', routed)), (True, True))
+        expect('no other form is a pin',
+               [pinned(*case) for case in (
+                   ('vercel', routed), ('vercel', gateway(order=['a'])),
+                   ('vercel', gateway(only=[])), ('vercel', gateway(only=['a', 'b'])),
+                   ('vercel', gateway(only='a')), ('vercel', gateway(only=[''])),
+                   ('vercel', gateway(only=['a'], models=['x/other'])),
+                   ('vercel', dict(gateway(only=['a']), model='x/other')),
+                   ('vercel', {'providerOptions': {'gateway': {'only': ['a']}, 'x': {}}}),
+                   ('vercel', {'providerOptions': None}), ('vercel', {}), ('vercel', None),
+                   ('openrouter', gateway(only=['a'])),
+                   ('openrouter', {'provider': {'order': ['a'], 'allow_fallbacks': True}}),
+                   ('other', gateway(only=['a'])), ('other', routed))],
+               [False] * 16)
         saved_route = ROUTES['shepherd']
         ROUTES['shepherd'] = 'openrouter/x/unknown'
         try:
@@ -6658,6 +7280,7 @@ def selftest_cases():
     selftest_detach(expect)
     selftest_seat_lanes(expect)
     selftest_nested_reviewers(expect)
+    selftest_hand_off(expect)
     selftest_claude(expect)
     selftest_reap(expect)
     selftest_orchestrator(expect)

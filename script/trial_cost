@@ -15,20 +15,21 @@ trial log"), one line of `COLUMN=VALUE` words for `script/trial_log set`:
 and with `--json` the same figures as an object, for the analysis. Nothing here writes the log:
 `script/trial_log` holds the lock and every refusal.
 
-OBSERVED COST. Both cells are observed costs, never retail prices. `--model` is the senior's arm:
-`opus` or `sonnet`, a Claude subscription component, or `flash`, billed through OpenRouter. Every
-arm passes each review it ran as `--reviewer`, so the same cells carry the senior and its reviewers:
-`opus`, `sonnet` and `flash`.
+OBSERVED COST. Both cells are observed, never worked out here from a price. `--model` is the
+senior's arm: `opus` or `sonnet`, a Claude subscription component, or `flash`, billed per token
+under opencode. Every arm passes each review it ran as `--reviewer`, so the same cells carry the
+senior and its reviewers: `opus`, `sonnet` and `flash`.
 
 Claude's cost is its observed share of the $200-a-month subscription's usage limit, recorded as
 `limit_share`. Its dollar value is that share times the subscription's weekly price, which is a
 setting used by the analysis (about $46 a week, from $200 a month times 12 divided by 52, about
 $0.46 per percent of a week's limit), never a number in this script. Retail Claude prices are never
-used and never recorded as spend. `--api-usd` is OpenRouter's reported cost for every opencode
-session in the lane, the sum of the `cost` lines the launcher saw for the Flash senior, any reviewer
-on Flash, and every junior run under opencode; it is never a retail estimate. A lane in
-which no opencode session ran is recorded with `--api-usd 0` and prints `api_usd=0.000`; a lane in
-which an opencode session ran without a reported cost prints `api_usd=missing`.
+used and never recorded as spend. `--api-usd` is opencode's reported cost for every opencode session
+in the lane, at its provider's list price (`script/opencode_junior`, BUGS): the sum of the `cost`
+lines the launcher saw for the Flash senior, any reviewer on Flash, and every junior run under
+opencode. This script applies no price to it. A lane in which no opencode session ran is recorded
+with `--api-usd 0` and prints `api_usd=0.000`; a lane in which an opencode session ran without a
+reported cost prints `api_usd=missing`.
 
 `--week-limit` is one week's subscription limit in input-equivalent tokens, measured and never
 assumed: the launcher runs `script/lane_tokens report --since <the week's start> --json`, weights
@@ -36,7 +37,7 @@ the four Claude counts it gives the way that script does, and divides that total
 the limit the harness's usage page reports used at the same moment. `--limit-share PCT` is the
 harness's own reading of the lane's share of the week, from its usage page before the lane starts
 and after it ends, and it wins over the computed share. A Flash lane whose reviewers are Opus counts
-those reviewers in its share; a lane whose only components are OpenRouter-billed (a Flash senior,
+those reviewers in its share; a lane whose only components run under opencode (a Flash senior,
 and Flash reviewers) has `claude_equivalent` 0.0 and prints `limit_share=0.0` when the
 week limit was measured.
 
@@ -56,10 +57,10 @@ A MISSING FIGURE IS `missing`. `api_usd` is `--api-usd` when given, `0` for a la
 opencode session ran; without `--api-usd` it reads `missing` whenever a component count is present,
 because the script cannot know whether a junior ran an opencode session, and with no component count
 at all it reads `missing` as today, as does `limit_share` unless the harness's reading is given.
-Neither cell is ever written as a retail estimate, and no cell is ever written as `0` for an absent
-quantity, because a zero asserts a measurement that was not made. A share over 100 is printed as it
-stands, never capped, with one line on stderr: a count above the week's limit is either a lane that
-crossed a week boundary or a mistyped figure, and the analysis has to see which number it is.
+`api_usd` is opencode's figure at list price, as given, and no cell is ever written as `0` for an
+absent quantity, because a zero asserts a measurement that was not made. A share over 100 is printed
+as it stands, never capped, with one line on stderr: a count above the week's limit is either a lane
+that crossed a week boundary or a mistyped figure, and the analysis has to see which number it is.
 
 The raw counts are kept beside the cells in the row's `notes` cell, so the analysis can recompute
 the share and the input-equivalent figures when a weight changes: `notes+=senior_tokens=<n>` when a
@@ -74,11 +75,13 @@ usage on stderr.
 BUGS. The observed dollars hold only where the launcher reports them: `--api-usd` carries every
 opencode session (senior, reviewers and juniors), and an omitted reported cost reads `missing`,
 never an estimate and never `0.000`. A Claude share is the harness's reading of the whole week, so
-other work inside the lane's window is counted in it. The Flash ratios and `TOTAL_WEIGHT`
-come from OpenRouter's model list at 2026-12-19; a later change leaves older `input_equivalent`
-values to be recomputed from the raw token notes. The mix behind `TOTAL_WEIGHT` is an assumption, so
-a bare-total `input_equivalent` is approximate while a split is exact. Only the named models are
-priced, and another model is refused rather than guessed.
+other work inside the lane's window is counted in it. The Flash ratios and `TOTAL_WEIGHT` come from
+OpenRouter's model list at 2026-12-19; a later change leaves older `input_equivalent` values to be
+recomputed from the raw token notes. They do not describe a session on `vercel`, whose pinned hosts
+list output at 4.0 and cache read at 0.02 of the input price, so its `input_equivalent` is
+overstated. The mix behind `TOTAL_WEIGHT` is an assumption, so a bare-total `input_equivalent` is
+approximate while a split is exact. Only the named models are priced, and another model is refused
+rather than guessed.
 
 Name: provisional, minted 2026-12-16 (UTC) by lane/87-limit-share (#87).
 """
@@ -368,7 +371,7 @@ def selftest():
                                     "--api-usd", "0.10", "--week-limit", "100000000"],
        "limit_share=3.0 api_usd=0.100 notes+=senior_tokens=10000000 notes+=review_model=opus "
        "notes+=review_tokens=2500000 notes+=review_model=flash notes+=review_tokens=2000000\n")
-    ok("an OpenRouter reviewer with no reported cost", ["cells", "--model", "sonnet",
+    ok("an opencode reviewer with no reported cost", ["cells", "--model", "sonnet",
                                                         "--tokens", "10000000", "--reviewer",
                                                         "flash:1000000", "--week-limit",
                                                         "100000000"],
