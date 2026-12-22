@@ -601,10 +601,11 @@ The route comes from the state of the owner, and of each owner string its `WAITI
 as `script/owner_state show` gives it on this machine ("Owner state"): `leave` while one of them
 is running, `resume` for an owner idle in the caller's own session, `new-lane` for an owner that
 has ended with nothing it waits on still running, `review` for an owner `none` whose newest wait
-is an unanswered `plan-review` or `final-review` wait, and `maintainer` for everything else,
-including an owner running for longer than `--running-minutes` (default 180), since an end event
-can be lost. An answered review wait prints `answered` before `waiting` and routes `new-lane`.
-The rules are at the top of the script.
+is an unanswered `plan-review` or `final-review` wait, `junior-start` for an owner that is the
+junior of a hand-off waiting on this machine, and `maintainer` for everything else, including an
+owner running for longer than `--running-minutes` (default 180), since an end event can be lost. An
+answered review wait prints `answered` before `waiting` and routes `new-lane`. The rules are at the
+top of the script.
 
 It runs one GraphQL search, about 2 points per 50 pull requests, reads the owner state from this
 machine's files, and changes nothing.

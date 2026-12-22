@@ -191,7 +191,8 @@ session. A detached start that fails once its state file is written leaves its r
 `withdraw <session>` removes a record nobody wants started, a cut-short one included, and prints
 `withdrawn <session>`; a launched session withdraws only its own. It does not stop a `junior-start`
 that already runs, so withdraw a `hand-off-starting` record only when none runs for that session.
-Every refusal is exit 1, and the first line on stderr says why. The names `hand-off`, `junior-start`
+Every refusal is exit 1, or 2 when `continue` does not find the session, and the first line on
+stderr says why. The names `hand-off`, `junior-start`
 and `withdraw` are provisional, minted 2026-12-22 (UTC) by lane/178-junior-start. `status` lists each waiting record,
 after the queue, as `hand-off <session> owner=<owner> pull_request=<pr> kind=<start|continue>
 requested=<time> worktree=<path>`, and each taken one that has not finished as `hand-off-starting
@@ -481,7 +482,10 @@ detached junior outlives its caller only when the caller runs without a process-
 `wait` reports `launcher gone`, so a session the launcher started refuses `--detach`, `start`,
 `continue`, `drain` and `junior-start`. A hand-off record is a file in the user's cache directory:
 no comment can write one, but any process of the same user can, as it can write the queue. What
-`junior-start` checks catches a mistake, not a process set on forging a record. Meanwhile the
+`junior-start` checks catches a mistake, not a process set on forging a record. A caller that sets
+`OPENCODE_BIN` to the self-test's stand-in is not checked by ancestry, so a launched session that
+also unsets the two variables can withdraw or use up a hand-off that is not its own; no model runs.
+Meanwhile the
 orchestrator's queue is machine-local and its disk prune runs a policy command, so the policy is
 part of what a machine trusts. A `continue --detach` with `--model` records that model, and
 later detached `continue`s of the session run on it. The junior's row is minted before opencode
@@ -2296,6 +2300,8 @@ def gh_read(*args):
                                 timeout=GH_TIMEOUT)
     except subprocess.TimeoutExpired:
         raise Failure(f'gh timed out after {GH_TIMEOUT} s')
+    except OSError as err:
+        raise Failure(f'gh cannot run: {err}')
     if result.returncode != 0:
         raise Failure(result.stderr.strip() or f'gh exited {result.returncode}')
     return result.stdout
@@ -2693,6 +2699,11 @@ def check_hand_off(record, session):
             or (record['kind'] == 'start'
                 and not minted_under(ids, records, junior, record['by']))):
         raise Failure(f'the hand-off of {session} is not one that hand-off writes')
+    if record['kind'] != 'start':
+        state = read_state(session_path(session, '.json'))
+        if state is None or any(state.get(key) != record[key]
+                                for key in ('pull_request', 'worktree')):
+            raise Failure(f'the hand-off of {session} is not one that hand-off writes')
     if launcher_running(record['by']):
         raise Failure(f"the {record['role']} {record['by']} still runs; start its junior once it "
                       f"ends")
@@ -4714,14 +4725,17 @@ def selftest_hand_off(expect):
                     (forged, dict(record, owner=f'opencode@{local_host()}/'
                                                 f'{agent_of_session(forged)}')),
                     (forged, good), (mine, dict(good, owner=owner)),
-                    (mine, {key: value for key, value in good.items() if key != 'role'})):
+                    (mine, {key: value for key, value in good.items() if key != 'role'}),
+                    (mine, dict(good, kind='continue')),
+                    (junior, dict(good, session=junior, owner=owner, kind='continue',
+                                  pull_request='o/other#8'))):
                 write_hand_off(name, wrong, 'x')
                 r = run('junior-start', name, **said)
                 refused.append((r.returncode, r.stderr.split('\n')[0]))
                 run('withdraw', name)
             expect('hand-off 19 a record that hand-off would not write starts nothing', refused,
                    [(1, f'opencode_junior: the hand-off of {name} is not one that hand-off writes')
-                    for name in (forged, forged, mine, mine)])
+                    for name in (forged, forged, mine, mine, mine, junior)])
             write_hand_off(mine, good, 'x')
             watched.append(mine)
             r = run('junior-start', mine, **said)
