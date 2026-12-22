@@ -86,9 +86,13 @@ models, since neither runs under opencode.
 Start a primary role from its worktree with
 `OPENCODE_CONFIG_DIR=<checkout>/opencode opencode run --agent <name>`, where `<checkout>` is this
 repository on `main`; that directory is how the definitions and the rule hook load, and the
-machine's global opencode configuration stays as it is. A role starts its children with the
-`subagent` tool, and a senior starts a junior through `script/opencode_junior`, which supplies the
-owner ledger, the brief notes and the timeout.
+machine's global opencode configuration stays as it is. A role starts a child it runs as its own
+subagent with opencode's `subagent` tool, such as a shepherd starting a standard lane's senior. A
+launcher-started seat starts its standard lanes with `script/opencode_junior start <dir> <brief>
+--agent senior-engineer --parent <uuid> --detach --issue <owner>/<repo>#<N>`, and a repository
+owner its ordinary lanes with `--pull-request <owner>/<repo>#<N>` in place of `--issue`; a senior
+starts its junior through `script/opencode_junior`, which supplies the owner ledger, the brief
+notes and the timeout, and its `pull-request-reviewer` through `script/review_wait run`.
 
 In the senior-model trial (#168), whoever launches a senior lane calls `script/senior_model <class>`
 with `standard` or `security`; no argument is refused. The security test and the Sonnet fallback
