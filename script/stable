@@ -53,7 +53,9 @@ means, so a reader must check that the commit is on `main`'s line, as this scrip
 with `actions: write` (the shepherd's) can dispatch the workflow, and a branch whose copy of the
 workflow was changed can record a deployment when it is dispatched; `by` names the account that ran
 it. It does not require `lint`, which `main` itself requires, nor the canary, which does not exist
-yet (part 7 of the design adds it, with the reason when it is skipped).
+yet (part 7 of the design adds it, with the reason when it is skipped). When the answer to the
+second call is lost, the command exits 1 although the move was recorded. Run `show` before running
+`rollback` again.
 
 Name: provisional, minted 2026-12-22 (UTC) by lane/446-stable.
 """

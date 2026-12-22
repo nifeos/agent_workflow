@@ -180,8 +180,8 @@ repository. The table's keys and values are GitHub App permission names and leve
 `metadata: read` is implied for every token and never written. No role holds `administration`,
 `deployments`, `environments`, `secrets`, `variables` or `repository_hooks`:
 `script/role_permissions.py` refuses a row that does, so the operations workflows are the only path
-to those permissions, and `deployments` is held only by the job of `.github/workflows/stable.yml`.
-`workflows` is not written in a row either; a role gets it only when its launcher passes
+to those permissions, except `deployments`, which only the job of `.github/workflows/stable.yml`
+holds. `workflows` is not written in a row either; a role gets it only when its launcher passes
 `--workflows` for a brief that names a workflow file.
 
 Each row names the App that mints its token in `app`: `agents` for every row but

@@ -20,8 +20,8 @@ on a role whose file exists is not a fault, so #160 can land in either order.
 
 `FORBIDDEN` lives in code and not in the table so that a row cannot relax it: administration,
 deployments, environments, secrets, variables and repository hooks are reachable only through the
-operations workflows (part 4), and `deployments` is held only by the job of
-`.github/workflows/stable.yml`.
+operations workflows (part 4), except `deployments`, which only the job of
+`.github/workflows/stable.yml` holds.
 
 BUGS. `KNOWN` covers the app permissions this table uses and the obvious neighbours, not every
 permission GitHub mints; a newly documented permission is added here or refused as unknown, which
