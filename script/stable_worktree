@@ -25,8 +25,9 @@ where it is; only a start that is not nested reads GitHub. `line(root)` is the f
 
 `on` turns it on after one good refresh, and only once the commit's own launcher knows this script.
 `off` removes the state; worktrees stay until `move` cleans them. `move` is the orchestrator's: it
-fetches, refreshes, removes each worktree that is not current, not held and not taken for 24 hours,
-and checks its own checkout out at the recorded commit, or at `origin/main` while off. It prints
+fetches, refreshes, removes each worktree that is not current, not held, not taken for 24 hours and
+not where a live run works (none while the orchestrator's state cannot be read), and checks its own
+checkout out at the recorded commit, or at `origin/main` while off. It prints
 `not moved: <why>` and exits 1 when that checkout is one of the worktrees, is on a branch, has
 changes or has a live run in it. `status` prints the commit and each worktree. `on`, `off` and
 `move` are refused inside a session the launcher started. Exit 0 done, 1 an error or not moved, 2
@@ -310,15 +311,35 @@ def refresh(root, folder):
         write_state(folder, state)
 
 
-def clean(root, folder):
+def live_runs(env):
+    """`(session, directory)` of each live row of the orchestrator's state, by real path."""
+    orchestrator = load('orchestrator')
+    rows = orchestrator.snapshot(orchestrator.default_state_path(env))['rows']
+    return [(row.get('session'), os.path.realpath(row['dir'])) for row in rows
+            if orchestrator.is_alive(row.get('pid')) and isinstance(row.get('dir'), str)]
+
+
+def unreadable():
+    """What `live_runs` raises for a state that cannot be read."""
+    return (load('orchestrator').Error, OSError, AttributeError, TypeError)
+
+
+def clean(root, folder, env):
     """Remove each worktree that nobody needs; a failure is reported and fails nothing."""
     if not os.path.isdir(folder):
         return
     with locked(folder):
         state = read_state(folder)
+        try:
+            used = [directory for _session, directory in live_runs(env)]
+        except unreadable() as err:
+            print(f'stable_worktree: no worktree is removed: {err}', file=sys.stderr)
+            return
         for commit in worktrees(folder):
             path = os.path.join(folder, commit)
             if path == root or (state is not None and commit == state['commit']):
+                continue
+            if any(os.path.commonpath((path, directory)) == path for directory in used):
                 continue
             try:
                 remove_idle(folder, commit)
@@ -462,14 +483,11 @@ def staying(root, folder, env):
         return f'it is on branch {branch.stdout.strip()}'
     if git(root, root, 'status', '--porcelain', '--untracked-files=no'):
         return 'it has changes'
-    orchestrator = load('orchestrator')
     try:
-        for row in orchestrator.snapshot(orchestrator.default_state_path(env))['rows']:
-            directory = row.get('dir')
-            if (orchestrator.is_alive(row.get('pid')) and isinstance(directory, str)
-                    and os.path.realpath(directory) == root):
-                return f"{row.get('session')} runs in it"
-    except (orchestrator.Error, OSError, AttributeError, TypeError) as err:
+        for session, directory in live_runs(env):
+            if directory == root:
+                return f'{session} runs in it'
+    except unreadable() as err:
         return str(err)
     return None
 
@@ -486,7 +504,7 @@ def command_move(env):
     state = read_state(folder)
     target = (state['commit'] if state is not None
               else git(root, root, 'rev-parse', '--verify', f'{MAIN}^{{commit}}').strip())
-    clean(root, folder)
+    clean(root, folder, env)
     why = staying(root, folder, env)
     if why is not None:
         print(f'not moved: {why}')
@@ -917,6 +935,33 @@ def case_cleaning(w):
     w.enters('made again', 'B')
     w.promote('C')
     w.enters('current again', 'C')
+    release()
+    orchestrator = load('orchestrator')
+    state_path = orchestrator.default_state_path(w.env)
+
+    def row(pid, directory):
+        orchestrator.save_state(state_path, {
+            'rows': [{'session': 'ses_live', 'pid': pid, 'dir': directory}],
+            'queue': [], 'last_prune': None})
+
+    w.age('B', 48)
+    for label, directory in (('a live run in it', old),
+                             ('a live run inside it', os.path.join(old, 'script'))):
+        row(os.getpid(), directory)
+        move(label)
+        expect(f'{label}: it stays', os.path.isdir(old), True)
+    put(state_path, b'{')
+    code, _out, err = w.run('move')
+    expect('a damaged orchestrator state',
+           (code, os.path.isdir(old), f'no worktree is removed: {state_path}: not JSON' in err),
+           (1, True, True))
+    row(0, os.path.join(old, 'script'))
+    move('a dead run')
+    expect('with the pid dead it goes', os.path.exists(old), False)
+    w.promote('B', 'rollback')
+    w.enters('made once more', 'B')
+    w.promote('C')
+    w.enters('current once more', 'C')
     release()
     put(os.path.join(old, 'untracked'), b'x\n')
     w.age('B', 48)
