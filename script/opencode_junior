@@ -6019,12 +6019,17 @@ def selftest_orchestrator(expect):
                     credit['read'] = True
                     return (None, 0.0)
 
-                real_popen, real_credit = subprocess.Popen, orchestrator.credit_state
+                real = (subprocess.Popen, orchestrator.credit_state, globals()['find_binary'],
+                        globals()['export_session'], globals()['kill_tree'])
                 subprocess.Popen, orchestrator.credit_state = Recorder, counted
+                globals()['find_binary'] = lambda: 'opencode'
+                globals()['export_session'] = lambda *args: None
+                globals()['kill_tree'] = lambda *args, **kwargs: None
                 try:
                     kind, message = gate_refusal(thunk)
                 finally:
-                    subprocess.Popen, orchestrator.credit_state = real_popen, real_credit
+                    (subprocess.Popen, orchestrator.credit_state, globals()['find_binary'],
+                     globals()['export_session'], globals()['kill_tree']) = real
                 return kind, message, started, credit['read']
 
             def gate_close(word):
