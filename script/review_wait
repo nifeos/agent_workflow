@@ -25,7 +25,7 @@ session to `wait` on; this script is the one place the exit and the pull request
 |---|---|---|
 | 0 | `event <pr> review-landed <url>` | the reviewer ended and a review is on the pull request: the lane's `new-lane` route applies now, with no sweep between |
 | 2 | `event <pr> review-missing <launcher result line>` | the reviewer ran and ended without posting a review: routed as a failure, never as an answered wait |
-| 3 | `event <pr> review-refused <launcher message>` | the launcher did not start a reviewer (credit reserve, no slot, a refused form): the wait stays standing |
+| 3 | `event <pr> review-refused <launcher message>` | the launcher did not start a reviewer (no slot, Claude Code did not start it, a refused form): the wait stays standing |
 | 1 | a message on stderr | bad usage, or GitHub did not answer |
 
 4. With `--wake <checkout> --parent <uuid>`, exit 0 and exit 2 also start one shepherd run for that
