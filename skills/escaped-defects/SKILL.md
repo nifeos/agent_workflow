@@ -34,7 +34,8 @@ the Severity dropdown, the Origin field and the Work form's fields. When the rep
 owns the issue has no such form, read it from nifeos/agent_workflow's
 `.github/ISSUE_TEMPLATE/` and write its sections the same way. The label applies only on
 GitHub's new-issue page: from a command line, file with
-`gh issue create --label escaped-defect --body-file <file>`.
+`gh issue create --label escaped-defect --body-file <file>`. When the repository has no such
+label, create it first with `gh label create escaped-defect`.
 
 Severity sets the floor for Priority: an escaped defect with no Priority takes its Priority from
 its Severity, and a stated Priority may be higher but not lower.
