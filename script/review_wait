@@ -73,11 +73,13 @@ the fleet is paused. Each process it starts is `carry`, which drops an entry tha
 pull request is not open or that already has a review dated after the request (and then wakes the
 shepherd), and otherwise runs the reviewer as `run` does. Its output is `reviews.log` beside the
 state file. A refusal for a slot or a paused fleet puts the entry back; any other failure counts,
-and `REVIEW_TRIES` of them remove it. `next` and `carry` refuse inside a launched session.
+and `REVIEW_TRIES` of them remove it. A failed review rests `REVIEW_REST_MINUTES`
+(`script/orchestrator.py`) before `next` starts it again; a direct `run` may start it at once.
+`next` and `carry` refuse inside a launched session.
 
 # BUGS
 
-- Nothing runs `next` when a slot frees, until part 2 of nifeos/agent_workflow#451.
+- `next` runs at a pass or at the orchestrator's check, not when a slot frees.
 - The wake can find no free slot, and then goes on the ordinary queue as any refused start does;
   the sweep is the backstop.
 - `carry` runs from the checkout `next` ran in, which can move under it.
@@ -87,8 +89,8 @@ and `REVIEW_TRIES` of them remove it. `next` and `carry` refuse inside a launche
   start a second reviewer beside it.
 - A `next` that runs before the last one's reviewers hold rows can start one too many, which the
   launcher refuses and `carry` returns without a failure.
-- While the subscription's limit is reached, three tries drop the entry, and the wait is the
-  sweep's.
+- While the subscription's limit is reached, three tries drop the entry, which takes five hours
+  with the rest after each failure, and the wait is the sweep's.
 """
 import contextlib
 import datetime
@@ -613,7 +615,7 @@ def run_command(command):
 
 
 def selftest_queue(check, home):
-    """The queue: cases 1 to 21 of the specification, with the launcher, the two GitHub reads and
+    """The queue: cases 1 to 22 of the specification, with the launcher, the two GitHub reads and
     `spawn` faked, in the scratch environment `selftest` sets."""
     global run_launcher, fetch_pull_request, fetch_state, spawn
     real = (run_launcher, fetch_pull_request, fetch_state, spawn)
@@ -903,6 +905,8 @@ def selftest_queue(check, home):
         fresh()
         save(reviews=[entry()])
         for attempt in (1, 2, 3):
+            if entries():
+                amend(failed_at=None)
             call('next')
             states.append(Failure('review_wait: gh could not read'))
             code, out, err = call('carry', pr)
@@ -1003,6 +1007,7 @@ def selftest_queue(check, home):
         check('16: waits with one failure',
               (code, [(e['failures'], e['pid']) for e in entries()], shepherds),
               (1, [(1, None)], []))
+        amend(failed_at=None)
         call('next')
         ran.clear()
         states_of_review.append(reviewed)
@@ -1101,6 +1106,49 @@ def selftest_queue(check, home):
         check('21: the last still waits',
               [(e['pull_request'], e['pid'], e['failures']) for e in entries()],
               [(pr, os.getpid(), 0), (pr2, None, 0)])
+
+        # 22: a failed review rests, except before a direct run.
+        def ago(minutes):
+            at = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=minutes)
+            return at.strftime('%Y-%m-%dT%H:%M:%SZ')
+
+        queue_one()
+        states.append(Failure('review_wait: gh could not read'))
+        call('carry', pr)
+        check('22: a failure rests',
+              (call('next')[:2], [(e['failures'], 'failed_at' in e) for e in entries()]),
+              ((0, ['reviews waiting 1 (resting after a failure)']), [(1, True)]))
+        replies.append(done)
+        states_of_review.append(reviewed)
+        code, _out, _err = run(arguments())
+        check('22: a direct run starts', (code, len(ran), entries()), (0, 1, []))
+        fresh()
+        save(reviews=[entry(failures=1, failed_at=ago(200))])
+        check('22: an old failure starts', call('next')[:2],
+              (0, [f'event {pr} review-started', 'reviews waiting 0']))
+        fresh()
+        save(reviews=[entry(pid=dead_pid(), held=utc_now())])
+        check('22: a dead holder does not rest',
+              (call('next')[1][0], ['failed_at' in e for e in entries()]),
+              (f'event {pr} review-started', [False]))
+        fresh()
+        resting = ago(10)
+        save(reviews=[entry(failures=1, failed_at=resting)])
+        replies.append(full)
+        code, _out, _err = run(arguments())
+        check('22: a refused direct run keeps the rest',
+              (code, [(e['failures'], e['failed_at']) for e in entries()]),
+              (4, [(1, resting)]))
+        at = datetime.datetime(2026, 12, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
+        limit = datetime.timedelta(minutes=orchestrator.REVIEW_REST_MINUTES)
+        second = datetime.timedelta(seconds=1)
+        failed = {'failed_at': '2026-12-01T12:00:00Z'}
+        check('22: the limit',
+              [orchestrator.review_rests(failed, at + limit - second),
+               orchestrator.review_rests(failed, at + limit),
+               orchestrator.review_rests(failed, at - second),
+               orchestrator.review_rests({'failed_at': 'x'}, at)],
+              [True, False, False, False])
     finally:
         sleeper.kill()
         sleeper.wait()
