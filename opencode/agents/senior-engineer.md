@@ -87,14 +87,15 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    pull-request-reviewer --parent <your uuid> --model claude-code/claude-opus-5.6 --line
    --timeout 3000`, which is the launcher's start with a waiter on the reviewer's exit. It prints
    `review-landed <url>` when a review is on the pull request, `review-missing` when the reviewer
-   ended without posting one (a failure: report it and start no second reviewer for that wait) and
-   `review-refused` when the launcher started none. A review that Opus 5.6 declines it starts once
+   ended without posting one (a failure: report it and start no second reviewer for that wait),
+   `review-queued` when no slot is free and `review-refused` when the launcher started none for
+   another reason. A review that Opus 5.6 declines it starts once
    more itself, on Opus 5.5, and that review says so; when `review_wait` prints that it does not
    say so, put the line it prints on the pull request yourself. The brief is `plan` or `final`
    with the pull request's URL. The launcher counts the reviewer in
-   `status` under your owner string, never queues it, and refuses it unless you are a
-   `senior-engineer` or `lane` that it started and `--parent` is your own agent. A bare `claude -p`
-   or `opencode run` is refused by the rule hook (`refuse-rule-breaks`, `bare-session`).
+   `status` under your owner string, never puts it on the ordinary queue, and refuses it unless
+   you are a `senior-engineer` or `lane` that it started and `--parent` is your own agent. A bare
+   `claude -p` or `opencode run` is refused by the rule hook (`refuse-rule-breaks`, `bare-session`).
    - The plan review reads the specification before the first handoff, and for a Flash lane (or a
      Sonnet senior that took one over) it is always due; otherwise it is due only when the work
      touches the kernel, a wire format, a published crate's interface or a trust, permission or
@@ -112,8 +113,10 @@ not code: the one edit you make yourself is a pull request's body or a comment.
      with the pull request's URL, and answer with a junior's commit. Run it again only when an
      answer changed code the first review covered.
 
-   A senior whose reviewer start the launcher refuses (no free slot, or Claude Code did not
-   start it, which `start` names) posts a comment whose last line is `WAITING plan-review on <owner>/<repo>#<N>`
+   A senior whose reviewer start the launcher refuses (Claude Code did not start it, which
+   `start` names), or whose `review_wait` prints `review-queued` because no slot is free (the
+   review then starts without it), posts a comment whose last line is
+   `WAITING plan-review on <owner>/<repo>#<N>`
    or `WAITING final-review on <owner>/<repo>#<N>`, releases the owner line (`none`, with the
    time) and ends its turn, reporting it to the maintainer. While the Claude subscription's
    limit is reached, the wait stands (`skills/queue/SKILL.md`, "Routing"). A plan review whose verdict is `hand off after the

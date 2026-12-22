@@ -41,19 +41,19 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/installation_token --selftest`, `script/app_installations --selftest`,
 `script/sandbox --selftest`, `script/ownership_table --selftest`,
 `script/visible_text --selftest`, `script/owners --selftest`, `script/gh_reads --selftest`,
-`script/stable --selftest`,
+`script/stable --selftest`, `script/stable_worktree --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
 duplicate action or a missing owner definition is a red run.
-CI also runs `script/opencode_junior --selftest`, `script/trial_log --selftest` and
-`script/owner_state --selftest` on macOS, where a detached junior's double fork, `setsid` and lock
-must behave as on Linux, `fcntl.flock` must behave as it does there, and so must the `ps` output
-`script/owner_state` reads. `script/stranger_run --selftest` checks the stranger runner's verdicts
-without starting a container. A separate job, `rehearsal`, runs `script/rehearsal` on every pull
-request, every merge-group check and every push to `main`; "The rehearsal" below says what it
-covers. A pull request merges with a merge commit whose message is the pull
-request's title and body, so the specification at the top of the body lands in git history; every
-nifeos repository uses the same setting.
+CI also runs `script/opencode_junior --selftest`, `script/trial_log --selftest`,
+`script/owner_state --selftest` and `script/stable_worktree --selftest` on macOS, where a detached
+junior's double fork, `setsid` and lock must behave as on Linux, `fcntl.flock` must behave as it
+does there (across an `exec` too), and so must the `ps` output `script/owner_state` reads.
+`script/stranger_run --selftest` checks the stranger runner's verdicts without starting a container.
+A separate job, `rehearsal`, runs `script/rehearsal` on every pull request, every merge-group check
+and every push to `main`; "The rehearsal" below says what it covers. A pull request merges with a
+merge commit whose message is the pull request's title and body, so the specification at the top of
+the body lands in git history; every nifeos repository uses the same setting.
 
 ## The rehearsal
 
@@ -519,9 +519,9 @@ Some work stays on Claude:
   role on Claude, so the maintainer starts a security lane's senior. A review that Opus 5.6
   declines runs once more on Opus 5.5 (`script/review_wait`). A launched senior starts its own
   reviewer in the foreground (`start --agent pull-request-reviewer --parent <its agent>`), counted
-  in `status` and never queued, and the rule hook refuses a bare `claude -p` or `opencode run`
-  (`bare-session`). The other design work of a standard lane runs on DeepSeek V4.1 Flash 1214 under
-  opencode.
+  in `status`; a refused one waits in the host's review list (`script/review_wait`), and the rule
+  hook refuses a bare `claude -p` or `opencode run` (`bare-session`). The other design work of a
+  standard lane runs on DeepSeek V4.1 Flash 1214 under opencode.
 
 The partsfoundry organization steward is `organization-steward`, launched as a primary role from
 the private `partsfoundry/org-policy` checkout. It reads that repository's policy, runs the
@@ -610,7 +610,8 @@ that the fleet runs from has it. The names `pass` and `starts_per_day` are provi
 the commit of the newest successful deployment to the environment `stable`; there is no tag. Only a
 commit on `main`'s first-parent line whose check `rehearsal` (added by nifeos/agent_workflow#449)
 has passed is promoted, and `script/stable` records each promotion and rollback. The fleet does not
-follow `stable` yet: that is part 4 of nifeos/agent_workflow#446.
+follow `stable` yet: that is part 4 of nifeos/agent_workflow#446. `script/stable_worktree` keeps a
+worktree of that commit; nothing calls it yet.
 
 A rollback stops automatic promotion, because the next merge to `main` would otherwise bring back
 what was just rolled back. Promoting a commit by name lifts the hold. To roll back, to promote and

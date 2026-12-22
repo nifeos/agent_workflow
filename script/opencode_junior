@@ -193,8 +193,9 @@ session. A detached start that fails once its state file is written leaves its r
 that already runs, so withdraw a `hand-off-starting` record only when none runs for that session.
 Every refusal is exit 1, or 2 when `continue` does not find the session or the fleet is paused, and
 the first line on stderr says why. The names `hand-off`, `junior-start`
-and `withdraw` are provisional, minted 2026-12-22 (UTC) by lane/178-junior-start. `status` lists each waiting record,
-after the queue, as `hand-off <session> owner=<owner> pull_request=<pr> kind=<start|continue>
+and `withdraw` are provisional, minted 2026-12-22 (UTC) by lane/178-junior-start. `status` prints
+`hand-offs waiting <n>`, the count of the waiting records (always, 0 included), and lists each
+one after the reviews, as `hand-off <session> owner=<owner> pull_request=<pr> kind=<start|continue>
 requested=<time> worktree=<path>`, and each taken one that has not finished as `hand-off-starting
 ...`.
 
@@ -212,7 +213,8 @@ prune command). Before minting, `start` reads the provider credit and refuses a 
 under the reserve, then asks `admit` for a slot: the state file is flocked, its stale rows are
 reclaimed, and a full slot table, an owner overrun or, under `order = "earliest-deadline-first"`, a
 queued request whose deadline is at or before the new one's records the request and prints
-`orchestrator: queued <position> (<reason>)` with exit 0. An admitted row is released when the run
+`orchestrator: queued <position> (<reason>)` with exit 0. A reviewer is the exception: it is never
+queued, as below. An admitted row is released when the run
 ends; a detached start leaves the row to the child, which registers its own pid and releases it. A
 foreground run prints the same summary as before. `drain` starts the queued request the policy's
 order names (`next_index` in `script/orchestrator.py`) in the same way and prints
@@ -223,7 +225,10 @@ its session's start directory as `dir=<path>` (the last field), its role as `age
 (`unknown` when neither its state file nor the ledger names one of `ROLES`), what it works on as
 `target=<target>` (`pull_request`, else `issue`, else `repository`, else `-`), and whether its
 process lives as `alive=<yes|no>`, by the check the next admission's `reclaim_stale` applies, the
-queue, the policy source and the budget, reading
+queue, then `reviews waiting <n>` (always, 0 included), the number of reviews that wait in the
+host's review list (`script/review_wait`), and one line for each entry of it, the waiting ones
+first, `review <owner>/<repo>#<N> state=<waiting|running> owner=<owner> requested=<time>
+failures=<n>`, without the brief; then the hand-offs, the policy source and the budget, reading
 the state under the lock without reclaiming or writing it. An admitted row records that directory
 in `dir`; a row without one reads its session's state file, else opencode's export, else
 `unknown`. `continue` takes no slot. The disk floor runs the policy's `prune_command` once before
@@ -293,8 +298,10 @@ launcher ancestor started a `senior-engineer`, `lane` or `shepherd` (`run --stan
 json --session <S>`), holds that session's orchestrator row, and `--parent` is that senior's own
 agent (`reviewer_parent_of_caller`); otherwise it is refused, as with `--detach` or `--session`.
 Its admission owner is the senior's owner string, so the reviewer is a row in `status` beside the
-senior and `per_owner` bounds it. It is never queued: a refusal prints `opencode_junior: not
-admitted (<reason>); a reviewer started inside a lane session is never queued` and exits 1. A
+senior and `per_owner` bounds it. No reviewer is put on the queue, whoever starts it, and one is
+admitted as under `order = "oldest-waiting-first"`, so a queued request never holds it back: a
+refusal prints `opencode_junior: not admitted (<reason>); script/review_wait run queues a plan or
+final reviewer, and any other is started again when a slot is free` and exits 1. A
 reviewer starts nothing itself, since it is not a senior. Models: `--model
 claude-code/claude-opus-5.6` runs the reviewer under Claude Code, in the foreground, and every
 Claude model through OpenRouter or Vercel is refused, as is a Claude Code model for any other role:
@@ -2246,20 +2253,24 @@ def run_start(args, admitted=None):
                 lane = repository
             else:
                 lane = os.path.basename(os.path.realpath(args.worktree))
+            # A reviewer is never queued, so a queued request does not hold it back.
+            admitting = dict(policy, order=orchestrator.ORDER) if role == REVIEW_ROLE else policy
             decision = orchestrator.admit(
-                policy, state_path, request, session,
+                admitting, state_path, request, session,
                 SEAT_OWNER.format(repository=repository) if repository else owner,
                 lane, pid=os.getpid(),
-                queue=issue is None and reviewer_of is None and not handed_off)
+                queue=(issue is None and reviewer_of is None and not handed_off
+                       and role != REVIEW_ROLE))
         except orchestrator.GateClosed as err:
             raise Refusal(str(err))
         except orchestrator.Error as err:
             raise Failure(str(err))
         if not decision['admitted'] and issue is not None:
             raise Failure(f"not admitted ({decision['reason']}); a seat lane is never queued")
-        if not decision['admitted'] and reviewer_of is not None:
-            raise Failure(f"not admitted ({decision['reason']}); a reviewer started inside a "
-                          f"lane session is never queued")
+        if not decision['admitted'] and role == REVIEW_ROLE:
+            raise Failure(f"not admitted ({decision['reason']}); script/review_wait run queues a "
+                          f"plan or final reviewer, and any other is started again when a slot "
+                          f"is free")
         if not decision['admitted'] and handed_off:
             raise Failure(f"not admitted ({decision['reason']}); the hand-off waits")
         if not decision['admitted']:
@@ -2640,6 +2651,8 @@ def run_status(args, count=None, now=None):
                   file=sys.stderr)
         return 0
     try:
+        reviews = orchestrator.reviews(state)
+        waiting = orchestrator.waiting_reviews(state)
         remaining, measured = orchestrator.credit_state()
     except orchestrator.Error as err:
         raise Failure(str(err))
@@ -2684,6 +2697,13 @@ def run_status(args, count=None, now=None):
         if stored.get('repository') is not None:
             line += f" repository={stored.get('repository')} rank={stored.get('rank')}"
         print(line)
+    print(f'reviews waiting {len(waiting)}')
+    others = [entry for entry in reviews if not any(entry is other for other in waiting)]
+    for entry in waiting + others:
+        word = 'running' if orchestrator.review_held(entry) else 'waiting'
+        print(f"review {entry.get('pull_request')} state={word} owner={entry.get('owner')} "
+              f"requested={entry.get('requested')} failures={entry.get('failures')}")
+    print(f'hand-offs waiting {len(hand_offs(HAND_OFF))}')
     for word, ending in (('hand-off', HAND_OFF), ('hand-off-starting', HAND_OFF_STARTING)):
         for record in hand_offs(ending):
             print(f"{word} {record.get('session')} owner={record.get('owner')} "
@@ -4624,7 +4644,8 @@ def selftest_nested_reviewers(expect):
                        (first('third.code'), first('third.err'),
                         'queue 0' in text('during').split('\n')),
                        ('1', f'opencode_junior: not admitted (per_owner cap 1/1 for {owner}); '
-                             f'a reviewer started inside a lane session is never queued', True))
+                             f'script/review_wait run queues a plan or final reviewer, and any '
+                             f'other is started again when a slot is free', True))
                 expect('nested reviewer 4 a reviewer cannot start a reviewer',
                        first('again.code'), '1')
                 expect('nested reviewer 5 the reviewer is gone when it ends',
@@ -6121,6 +6142,117 @@ def selftest_orchestrator(expect):
                 'do the thing', agent='repo-owner', repository='o/r', rank=2)
             expect("orchestrator repo-owner start ignores the launcher's cap",
                    (refusal, len(recorded) > 0, 'queued' in out), (None, True, False))
+
+            refused_review = ('not admitted (slots full 1/1); script/review_wait run queues a '
+                              'plan or final reviewer, and any other is started again when a slot '
+                              'is free')
+            path = use('review-full', slots=1, per_owner=10)
+            orchestrator.save_state(path, {'rows': [row(os.getpid(), 'ses_seed', 'other')],
+                                           'queue': [], 'last_prune': None})
+            code, refusal, recorded, out, err = recorded_start(
+                'review it', agent=REVIEW_ROLE, model=FLASH)
+            state = orchestrator.load_state(path)
+            expect('a top-level reviewer at full slots is refused, not queued',
+                   (code, refusal, recorded, out, state['queue'], len(state['rows'])),
+                   (None, refused_review, [], '', [], 1))
+
+            path = use('review-deadline', slots=10, per_owner=10)
+            with open(os.environ['AGENT_WORKFLOW_ORCHESTRATOR'], 'w', encoding='utf-8') as f:
+                f.write('[host]\nslots = 10\nper_owner = 10\ndisk_floor_gb = 0\n\n'
+                        '[queue]\norder = "earliest-deadline-first"\n')
+            passed_request = queued('repo-owner:o/q', 'ses_Q', requested='2020-01-01T00:00:00Z')
+            orchestrator.save_state(path, {'rows': [], 'queue': [passed_request],
+                                           'last_prune': None})
+            code, refusal, recorded, out, err = recorded_start(
+                'review it', agent=REVIEW_ROLE, model=FLASH)
+            expect('a passed deadline does not hold a reviewer back',
+                   (refusal, len(recorded) > 0, orchestrator.load_state(path)['queue']),
+                   (None, True, [passed_request]))
+
+            def status_of(path):
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = main(['opencode_junior', 'status'])
+                return code, out.getvalue().split('\n'), err.getvalue()
+
+            def review_lines(lines):
+                return [line for line in lines
+                        if line.startswith(('reviews waiting ', 'review ', 'hand-offs waiting '))]
+
+            def review_entry(number, **fields):
+                value = {'pull_request': f'o/r#{number}', 'owner': f'owner{number}',
+                         'requested': '2026-01-01T00:00:00Z',
+                         'queued': '2026-01-01T00:00:00Z', 'accepted': True, 'pid': None,
+                         'held': None, 'timeout': 3000, 'failures': 0,
+                         'brief': 'THE BRIEF TEXT'}
+                value.update(fields)
+                return value
+
+            saved_cache = os.environ.get('XDG_CACHE_HOME')
+            os.environ['XDG_CACHE_HOME'] = os.path.join(work, 'status-cache')
+            try:
+                path = use('status-reviews', slots=10, per_owner=10)
+                code, lines, err = status_of(path)
+                expect('status counts no reviews and no hand-offs',
+                       (code, review_lines(lines)),
+                       (0, ['reviews waiting 0', 'hand-offs waiting 0']))
+
+                running = review_entry(1, pid=os.getpid(), held=orchestrator.utc_now())
+                orchestrator.save_state(path, {'rows': [], 'queue': [], 'last_prune': None,
+                                               'reviews': [running,
+                                                           review_entry(2, failures=1)]})
+                with open(path, 'rb') as f:
+                    before_bytes = f.read()
+                code, lines, err = status_of(path)
+                with open(path, 'rb') as f:
+                    after_bytes = f.read()
+                expect('status lists the reviews, the waiting one first, without the brief',
+                       (code, review_lines(lines), 'THE BRIEF TEXT' in '\n'.join(lines),
+                        after_bytes == before_bytes),
+                       (0, ['reviews waiting 1',
+                            'review o/r#2 state=waiting owner=owner2 '
+                            'requested=2026-01-01T00:00:00Z failures=1',
+                            'review o/r#1 state=running owner=owner1 '
+                            'requested=2026-01-01T00:00:00Z failures=0',
+                            'hand-offs waiting 0'], False, True))
+
+                damaged = review_entry(3, queued=None)
+                del damaged['owner']
+                orchestrator.save_state(path, {'rows': [], 'queue': [], 'last_prune': None,
+                                               'reviews': [damaged, review_entry(2)]})
+                code, lines, err = status_of(path)
+                expect('status prints a damaged review beside a good one',
+                       (code, [line.split(' requested=')[0] for line in review_lines(lines)
+                               if line.startswith('review ')]),
+                       (0, ['review o/r#2 state=waiting owner=owner2',
+                            'review o/r#3 state=waiting owner=None']))
+
+                orchestrator.save_state(path, {'rows': [], 'queue': [], 'last_prune': None,
+                                               'reviews': {}})
+                code, lines, err = status_of(path)
+                expect('status refuses reviews that are no list',
+                       (code, err.split('\n')[0]),
+                       (1, "opencode_junior: the state's reviews are not a list of objects"))
+
+                orchestrator.save_state(path, {'rows': [], 'queue': [], 'last_prune': None})
+                waiting_hand, taken_hand = 'ses_' + 'c' * 26, 'ses_' + 'd' * 26
+                for hand in (waiting_hand, taken_hand):
+                    write_hand_off(hand, {'session': hand, 'text': session_path(hand, HAND_OFF_TEXT),
+                                          'requested': '2026-01-01T00:00:00Z'}, 'x')
+                os.rename(session_path(taken_hand, HAND_OFF),
+                          session_path(taken_hand, HAND_OFF_STARTING))
+                code, lines, err = status_of(path)
+                expect('status counts the hand-off that waits, not the one starting',
+                       (code, review_lines(lines)[-1],
+                        [line.split(' owner=')[0] for line in lines
+                         if line.startswith(('hand-off ', 'hand-off-starting '))]),
+                       (0, 'hand-offs waiting 1',
+                        [f'hand-off {waiting_hand}', f'hand-off-starting {taken_hand}']))
+            finally:
+                if saved_cache is None:
+                    os.environ.pop('XDG_CACHE_HOME', None)
+                else:
+                    os.environ['XDG_CACHE_HOME'] = saved_cache
 
             carried = queued_start({'args': request('ses_q', repository='o/r', rank=2)})
             expect('queued start carries the repository',
