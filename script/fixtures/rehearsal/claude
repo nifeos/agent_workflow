@@ -1,0 +1,42 @@
+#!/bin/sh
+# The stand-in for Claude Code in `script/rehearsal`, run by the launcher as the final reviewer:
+# the brief is on standard input, and standard output is the result object the launcher reads.
+set -eu
+
+OUT="$REHEARSAL_DIR/out/$REHEARSAL_SEAT"
+
+finish() {
+    echo "$?" > "$OUT/reviewer.code"
+}
+trap finish EXIT
+
+cat > "$OUT/reviewer-prompt"
+TARGET=$(sed -n 's#^final https://github\.com/\([^/ ]*/[^/ ]*\)/pull/\([0-9][0-9]*\)$#\1 \2#p' \
+    "$OUT/reviewer-prompt")
+[ "$(printf '%s\n' "$TARGET" | grep -c .)" -eq 1 ] || exit 1
+REPO=${TARGET% *}
+PR=${TARGET#* }
+
+# rehearsal: the reviewer holds its slot until the scenario lets it go on; an exit here prints
+# nothing, which the launcher reads as a reviewer that did not start
+touch "$OUT/reviewer-started"
+end=$(($(date +%s) + 120))
+while :; do
+    [ ! -e "$REHEARSAL_DIR/go/stop" ] || exit 1
+    [ ! -e "$REHEARSAL_DIR/go/review" ] || break
+    [ "$(date +%s)" -lt "$end" ] || exit 1
+    sleep 0.1
+done
+
+# from agents/pull-request-reviewer.md: # Review of <owner>/<repo>#<N> at <head7> (base <base7>)
+BODY=$(printf '# Review of %s#%s at 0000000 (base 0000000)\n\nNo finding.' "$REPO" "$PR")
+# from agents/pull-request-reviewer.md: gh api repos/<o>/<r>/pulls/<N>/reviews`, with
+# `commit_id` set to the head SHA
+# rehearsal: the stand-in for GitHub keeps no commits, so the head is 40 zeros
+gh api "repos/$REPO/pulls/$PR/reviews" -f commit_id=0000000000000000000000000000000000000000 \
+    -f event=COMMENT -f "body=$BODY" > "$OUT/review-post" 2>&1
+
+printf '{"type":"result","is_error":false,"num_turns":2,"result":"Result: reviewed %s#%s",' \
+    "$REPO" "$PR"
+printf '"usage":{"input_tokens":1,"output_tokens":1,"cache_read_input_tokens":0,'
+printf '"cache_creation_input_tokens":0},"modelUsage":{"claude-opus-5-6":{}}}\n'

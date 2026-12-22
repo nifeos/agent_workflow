@@ -6,8 +6,8 @@ it loads. Procedures shared between roles live in `../skills/`; rules live in
 
 | agent | model | tools | role | loads |
 |---|---|---|---|---|
-| `senior-engineer` | opus, or sonnet after two plan send-backs | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | runs a lane: claims, specifies, gets its plan and final reviews, splits large work, hands off, reviews, records the lane | nife's lane skills |
-| `lane` | opus, or sonnet after two plan send-backs | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | the same definition under its older launch name | nife's lane skills |
+| `senior-engineer` | flash under opencode, or sonnet after two plan send-backs; opus for a security lane | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | runs a lane: claims, specifies, gets its plan and final reviews, splits large work, hands off, reviews, records the lane | nife's lane skills |
+| `lane` | flash under opencode, or sonnet after two plan send-backs; opus for a security lane | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | the same definition under its older launch name | nife's lane skills |
 | `junior-engineer` | DeepSeek V4.1 Flash 1017 under opencode, or sonnet | Bash, Read, Edit, Write | carries out a specification exactly | nife's lane skills |
 | `research-gatherer` | DeepSeek V4.1 Flash 1017 under opencode, or sonnet | Read, Glob, Grep, ToolSearch, WebFetch, WebSearch | gathers research and reports every finding with a citation; read-only, so no edit, commit or push | nothing; launched with `--agent` |
 | `shepherd` | sonnet | Bash, Read, Write, Agent, SendMessage, ToolSearch | carries every open pull request to merge | `queue` |
@@ -70,8 +70,9 @@ above, the junior included. The generated definitions in `opencode/agents/` take
 model from `ROUTES`, and `script/opencode_junior agent` rewrites them from the sources here;
 `script/opencode_junior check`, which `script/lint` runs, fails when one is stale or its route is
 missing. `opencode/opencode.json` pins the routed model to one host and sets
-`experimental.subagent_depth` to 2, so a role that runs as a subagent can launch one: the shepherd
-starts a senior engineer, and that senior starts a `pull-request-reviewer`. It also cuts any one
+`experimental.subagent_depth` to 2, which `script/opencode_junior check` requires, so a role that
+runs as a subagent can launch one; the shepherd starts a standard lane's senior with the `subagent`
+tool. It also cuts any one
 tool call's output at 200 lines or 8 KB (`tool_output`) and starts compaction when half the model's
 window is used (`compaction`). The `model:` line in
 each source is the model the role takes in Claude Code.
@@ -103,8 +104,8 @@ and checkouts, and a stranger that knows them is not one. `script/stranger_run <
 <path>` runs it in a fresh stock Ubuntu container, with no user memory, no workspace instructions
 and no MCP servers, and writes its report to `<path>`. The calling lane commits that report beside
 the repository's `docs/stranger-test.md`, sets `Last run:` there and summarizes the result, and
-files each finding as an issue in that repository. `script/stranger_run --probe` checks the
-isolation alone.
+files each finding in that repository as `skills/writing/SKILL.md`, "Filing an issue", says.
+`script/stranger_run --probe` checks the isolation alone.
 
 `bench-operator` is not launched as a subagent either. It waits on the architect at every
 physical step, and a subagent cannot talk with the person at the desk. The architect starts it as

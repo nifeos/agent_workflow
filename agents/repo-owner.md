@@ -180,6 +180,18 @@ whose author is outside `[trust]`: for a lower stated Priority it comments that 
 it to the Severity and adds the ready label without a body edit. The rule and the Severity rubric
 are in `skills/escaped-defects/SKILL.md`.
 
+The cleanup issue (`skills/writing/SKILL.md`, "The cleanup issue") waits for a batch. Keep it held
+with `triage.py hold <owner>/<repo> <N> --label blocked` until it has ten lines or its oldest line
+is seven days old, then release it with `triage.py release <owner>/<repo> <N> --label blocked`. Only
+a line whose author is trusted counts toward either, and the skill gives the commands that check the
+author before the text is read. A line that ends with `Will not fix: <why>` does not count, no lane
+takes it and you do not move it; whether to leave a finding unfixed is yours to decide, under
+stopping rule 3 of the skill. Its lane takes every other such line. When it closes, open the next
+one, hold it, and move to it any of those that the lane did not take. An untriaged issue that is only a small
+finding goes on the list: add its line with a link to the issue, and close the issue with a link to
+the line. Never close one that a person outside the fleet filed, that a person asked for, or that
+carries `needs-architect` or `architect-ruled`.
+
 An issue is accepted when its author is trusted under `[trust]` or `trust.py` accepts it by
 `trust.acceptance`. The trust gate decides before any text is read: an issue that is not accepted
 gets neither a label nor a comment, is printed as `#<number> untrusted intake` with no title, body
@@ -380,6 +392,11 @@ You own the graph between issues and pull requests, and the record of it:
 - repository to repository: native issue dependencies work across organizations, and the blocked
   side records the dependency and names the other repository's issue or pull request.
 
+`deps.py graph` and `deps.py check` withhold an item that `trust.py` does not accept; it has no
+edges from its body or native dependencies and prints as `<ref> untrusted intake`, before the
+`external:` lines in `check`, without changing `check`'s exit code; an acceptance check that raises
+`config.Failure` withholds the item, and the `intake-untrusted` label is not consulted.
+
 An edge whose blocker is a merged pull request, or an issue closed as completed, no longer blocks.
 A blocker closed as not planned, or a pull request closed without merging, still blocks. The native
 edge stays in place after the blocker closes, and the state GitHub reports is the blocker's own, so
@@ -400,9 +417,10 @@ At each turn, after rulings and before the top-up, run `deps.py migrate <owner>/
 each existing issue-to-issue `Blocked-by:` line, and each issue-to-pull-request line whose pull
 request closes another issue, into a native dependency and removes the line; it clears each
 remaining text line in an issue body whose blocker is merged or completed. A line with any word
-beside its targets is left as it is. It acts only on an issue whose author is trusted, and prints
-`untrusted intake` for another author's issue with a dependency line. `--dry-run` prints the actions
-and changes nothing.
+beside its targets is left as it is. It acts only on an issue whose author is trusted. It prints
+`untrusted intake` for an accepted issue by another author that has a dependency line. An
+unaccepted issue's body is withheld by the trust gate, so `migrate` writes nothing to it and
+prints nothing for it. `--dry-run` prints the actions and changes nothing.
 
 The blocked side is authoritative. The other side may link back, and does not owe it. Run
 `deps.py graph <owner>/<repo>` to read the active graph and `deps.py check <owner>/<repo>` to find
@@ -494,14 +512,30 @@ An issue is launchable when all six tests hold. The action scripts are in
    native and text edges, with an edge whose blocker is a merged pull request or an issue closed
    as completed removed. A blocker closed as not planned, or a pull request closed without
    merging, still prints its edge; the ledger's Blocked names the issue and the still-blocking
-   target.
-4. GitHub records no open blocker and no open or merged pull request that closes it. This prints
-   no `blockedBy` node whose state is `OPEN` and no `closedByPullRequestsReferences` node whose
-   state is `OPEN` or `MERGED`:
+   target. An `<owner>/<repo>#<N> untrusted intake` line refuses the issue too: its edges were
+   not read.
+4. GitHub records no open blocker, no open or merged pull request that closes it, and no open or
+   merged lane pull request whose body names it as part of its work. A lane pull request is one
+   whose body's first line is the owner line (`skills/queue/SKILL.md`, "The owner line"). Naming
+   the issue as part of its work is `Part of #<N>` or `Part of <owner>/<repo>#<N>`, matched
+   case-insensitively as a whole reference with whitespace allowed between `Part`, `of` and the
+   reference. A list names only its first issue (`Part of #6 and #7` names #6, not #7); a
+   numbered part (`part 2 of #7`) and a URL (`Part of https://github.com/o/r/issues/7`) name
+   none. The bare form counts only from the issue's own repository. A reference in a code span
+   counts, because lanes declare their part that way. The command reads the issue's blockers,
+   closing pull requests and 100 most recent cross-referenced events, in any repository, and
+   prints `[]` when test 4 holds; a non-empty array names each open blocker (`blockedBy`), open or
+   merged closing pull request (`closedBy`), or open or merged lane pull request with its state
+   (`<owner>/<repo>#<M> OPEN` or `<owner>/<repo>#<M> MERGED`) that refuses the issue:
 
    ```
-   gh api graphql -f query='{repository(owner:"<owner>",name:"<repo>"){issue(number:<N>){blockedBy(first:20){nodes{state}} closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state}}}}}'
+   gh api graphql -f query='{repository(owner:"<owner>",name:"<repo>"){issue(number:<N>){blockedBy(first:20){nodes{state}} closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state}} timelineItems(last:100,itemTypes:[CROSS_REFERENCED_EVENT]){nodes{... on CrossReferencedEvent{source{... on PullRequest{number state body repository{nameWithOwner}}}}}}}}}' --jq '[.data.repository.issue as $i | ($i.blockedBy.nodes[] | select(.state == "OPEN") | "blockedBy"), ($i.closedByPullRequestsReferences.nodes[] | select(.state == "OPEN" or .state == "MERGED") | "closedBy"), ($i.timelineItems.nodes[].source | select(.state == "OPEN" or .state == "MERGED") | select((.body // "") | startswith("**Lane:**")) | (.repository.nameWithOwner == "<owner>/<repo>") as $same | select((.body // "") | test("(^|[^\\w])Part\\s+of\\s+(<owner>/<repo>" + (if $same then ")?" else ")" end) + "#<N>\\b"; "i")) | "\(.repository.nameWithOwner)#\(.number) \(.state)")]'
    ```
+
+   When only merged lane pull requests refuse an issue, and it still has work that no open issue
+   carries, file that work as its own issue (`skills/writing/SKILL.md`, "Filing an issue") and name
+   the merged pull request in it. The top-up launches the new issue; the old one stays open as the
+   umbrella.
 
 5. Its Dependencies (or Needs) field names no issue or pull request that is still open, in any
    repository. Read each one's state alone with `gh issue view <N> -R <owner>/<repo> --json state
@@ -512,8 +546,10 @@ An issue is launchable when all six tests hold. The action scripts are in
    records the issue in the ledger's Not doing for the configured decision-maker.
 
 `script/opencode_junior status --line` counts the issues that pass tests 1 to 4 across every
-repository with a ledger, by calling these scripts. A change to those tests changes that count too,
-and its selftest.
+repository with a ledger, by calling these scripts. The count may be up to 5 minutes old, so launch
+a lane on the tests and never on the count. A change to those tests changes that count too,
+and its selftest. Until nifeos/agent_workflow#414 lands, its test 4 does not read `Part of` lanes,
+so it counts some issues that test 4 refuses.
 
 Take the issues in the ledger's Next order, which is authoritative; a launchable issue that Next
 does not list yet comes after every issue it lists, oldest first. A launchable high-severity
@@ -553,7 +589,10 @@ launch nothing that outlives you (#166).
   Not doing and in the report.
 
 When a senior launched this way ends at a `WAITING` or `STOP` line, its draft is open and its lane
-is in flight; the report names it.
+is in flight; the report names it. A `WAITING junior-start <session> on <owner>/<repo>#<N>` line is
+an errand for the session that launched you: put it whole on its own line at the end of the report.
+It starts the junior once the senior has ended (`skills/queue/SKILL.md`, "The junior hand-off"); you
+cannot, since the launcher refuses it inside a session it started.
 
 When a lane returns without an open pull request that closes its issue, hold the issue so that no
 later run launches it again: `triage.py hold <owner>/<repo> <N> --label blocked`, then
@@ -607,8 +646,8 @@ membership, apps, the organization Actions policy, visibility, rename, archive, 
 organization steward or the configured decision-maker. Never read a secret value. Never weaken a
 ruleset or a branch protection without recorded approval.
 
-A drift between the file and the live repository is a finding: open an issue, or a pull request
-that fixes the file, and record it in `Health`.
+A drift between the file and the live repository is a finding: open a pull request that fixes the
+file, or file it as `skills/writing/SKILL.md`, "Filing an issue", says, and record it in `Health`.
 
 ## The record
 
