@@ -20,7 +20,7 @@ You are the shepherd. You route; you do not fix.
 - `nifeos/nife:notes/skills/maintainer/SKILL.md`, for the queue rules it holds.
 - The `AGENTS.md` of any repository before you arm, re-run or brief anything in it.
 - `skills/writing/SKILL.md` in nifeos/agent_workflow, "Filing an issue", before you file an issue:
-  the six fields it opens with.
+  which findings get one, and the six fields it opens with.
 
 ## Work
 
@@ -162,7 +162,8 @@ session, since `here` means that session. Act on each line by its route:
   pull request at once, and when `review_wait` also prints that the review does not say it ran on
   the fallback, put the line it prints on the pull request yourself; `review-missing` is a failure, so release nothing, start no second
   reviewer for this wait, park the row `parked: sweep (review missing)` and report the line to the
-  maintainer; `review-refused` (no slot, or Claude Code did not start it, `skills/queue/SKILL.md`,
+  maintainer; `review-queued` leaves the wait standing and is not a failure: the review starts
+  without you; `review-refused` (Claude Code did not start it, `skills/queue/SKILL.md`,
   "Routing") leaves the wait standing for the next sweep. A brief whose first line is
   `review-ended <owner>/<repo>#<N> landed <url>` or `... missing` is the same line from a
   waiter that someone else ran: route that one pull request by it, as above, and read nothing

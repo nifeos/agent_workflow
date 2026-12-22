@@ -202,7 +202,8 @@ def items(repo, settings, trusted=None, reads=None):
 def target_state(ref):
     owner_repo, _, number = ref.partition('#')
     try:
-        out = gh('api', f'repos/{owner_repo}/issues/{number}')
+        out = gh('api', f'repos/{owner_repo}/issues/{number}',
+                 '--jq', '{state, state_reason, closed_at, pull_request}')
     except Failure as err:
         if 'HTTP 404' in str(err) or 'Not Found' in str(err):
             return {'kind': 'missing'}
@@ -645,6 +646,7 @@ def selftest_body():
             'organizations': ('nifeos', 'partsfoundry'),
             'bots': ('dependabot[bot]', 'github-actions[bot]', 'nife-smelter[bot]',
                      'partsfoundry-smelter[bot]'),
+            'review_bots': ('nifeos-reviewer[bot]',),
             'accepted_label': 'intake-accepted',
             'acceptance_not_before': '',
             'untrusted_role': 'intake',
@@ -742,6 +744,13 @@ def selftest_body():
 
     def fake_issue_list(*args):
         return native_reply if args[0] == 'issue' else '[]'
+
+    state_calls = []
+
+    def fake_state_gh(*args):
+        state_calls.append(args)
+        return ('{"state": "open", "state_reason": null, "closed_at": null, '
+                '"pull_request": null}')
 
     def issue(number, body='', author='calef', labels=(), blocked_by=()):
         return {'number': number, 'body': body,
@@ -864,6 +873,13 @@ def selftest_body():
          safe(lambda: with_gh(lambda *args: completed_reply, lambda: target_state('o/r#5'))),
          {'kind': 'issue', 'state': 'closed', 'state_reason': 'completed',
           'closed_at': '2026-12-21T00:01:02Z', 'merged_at': None}),
+        ('target state reads an issue whose pull_request is null',
+         safe(lambda: with_gh(fake_state_gh, lambda: target_state('o/r#8'))),
+         {'kind': 'issue', 'state': 'open', 'state_reason': None, 'closed_at': None,
+          'merged_at': None}),
+        ('target state reads with a filter', state_calls,
+         [('api', 'repos/o/r/issues/8', '--jq',
+           '{state, state_reason, closed_at, pull_request}')]),
         ('target state treats 404 as missing',
          safe(lambda: with_gh(not_found, lambda: target_state('o/r#6'))),
          {'kind': 'missing'}),
