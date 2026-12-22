@@ -38,13 +38,16 @@ WHAT SHOW SAYS. `show <owner>...` prints one line per argument:
     on this machine;
   - an opencode owner is `running` while its lock is held and `ended` when the lock file exists and
     is free; with no lock file, it reads the last record of the session in the opencode store,
-    read-only, from `$OPENCODE_DB` else `~/.local/share/opencode/opencode.db`: an `idle` record
-    with no `job.background` row marked `"running"` for the session, whatever its outcome, reads
-    `ended` with the record's time, and no store, no session, a store it cannot read, a lock that
-    cannot be opened, a last record that is not `idle`, or a session with a `job.background` entry
-    whose `status` is `"running"` and whose `recovery` names it reads `unknown`. A last record that
-    is not `idle` and a `job.background` row marked `"running"` keep a run that is still going
-    `unknown`, never `ended`;
+    read-only, in one transaction, from `$OPENCODE_DB` else
+    `~/.local/share/opencode/opencode.db`: an `idle` record with no `job.background` row naming the
+    session whatever its status, no pending `session_inbox` row for it and no `job` table in the
+    store reads `ended` with the record's time, and anything else (no store, no session, a store it
+    cannot read, a lock that cannot be opened, a last record that is not `idle`, a store with a
+    `job` table, a `job.background` row whose `recovery` names the session, a pending
+    `session_inbox` row, or a malformed `job.background` row) reads `unknown`. A last record that is
+    not `idle`, any `job.background` row naming the session and a pending `session_inbox` row keep
+    a run that is still going `unknown`, never `ended`, and a store with a `job` table (opencode
+    2.2.4 and later) reads `unknown` because that table is not read;
   - a Claude Code owner is `unknown` with no record or no parseable time, or with no record of its
     session; `ended` when its session's state is ended or its session's process is gone; `running`
     when its record is running and its pid and start are its session's; otherwise `idle`.
@@ -78,14 +81,18 @@ BUGS.
 - Off Linux the start is `ps -o lstart`, which has one-second resolution and is computed from the
   wall clock, so a clock step can make a living session read `ended`.
 - An opencode owner reads `unknown` from its `mint` until its run takes the lock unless its
-  session's last record is already `idle` and no `job.background` row marked `"running"` names its
-  session, which reads `ended`; lock lines have no age and a store `ended` line has the record's
-  time. The store's format is opencode's own and can change, so an unreadable store, a malformed
-  `job.background` row or a last record that is not an `idle` row stays `unknown`. A session whose
-  store still holds a `job.background` row with status `"running"` reads `unknown` even if its job
-  was lost, since the store cannot tell a lost job from a running one (as read on 2026-12-22: 30
-  such rows, all `"running"`, the oldest eight days old, all in top-level sessions). A read-only
-  open of a store another process holds in write-ahead mode can fail and reads `unknown`.
+  session's last record is already `idle` and no `job.background` row names its session, no
+  `session_inbox` row is pending for it and the store has no `job` table, which reads `ended`;
+  lock lines have no age and a store `ended` line has the record's time. The store's format is
+  opencode's own and can change: opencode 2.2.4 and later moved the job markers to a `job` table,
+  so a store with a `job` table reads `unknown` (that table is not read), and an unreadable store,
+  a malformed `job.background` row or a last record that is not an `idle` row stays `unknown`.
+  The store's reads run in one transaction. A session whose store still holds any
+  `job.background` row for it reads `unknown` even if its job was lost or finished, since the
+  store cannot tell a lost job from a running one (as read on 2026-12-22: 30 such rows, all
+  `"running"`, the oldest eight days old, all in top-level sessions), and the same holds while
+  `session_inbox` holds a row for it. A read-only open of a store another process holds in
+  write-ahead mode can fail and reads `unknown`.
 - A `Stop` that comes without `background_tasks` (the task registry unreachable), or whose list
   names a running subagent without a `running` record of the session, reconciles nothing; a `Stop`
   whose list names running subagents demotes only records older than the oldest of them, since a
@@ -113,6 +120,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 
 OWNERS_ENV = "AGENT_WORKFLOW_OWNERS"
 AGENT_FORM = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
@@ -181,23 +189,36 @@ def opencode_store(env):
 def opencode_ended_time(agent, env):
     """The time of `agent`'s last opencode record when it says the run ended, else None.
 
-    The store is opened read-only. "Last record" is the row with the highest `seq`. The store's
-    `kv` rows mark opencode's background jobs whose completion it has not recorded. None is
-    returned when the store cannot be opened or read, when no row matches, when the last record's
-    type is not `idle`, when its `time_created` is not an integer, when a `job.background` row is
-    not a JSON object with an object `recovery` and a string `status`, when such a row names this
-    session as `sessionID` or `parentSessionID` with status `running`, and when the time cannot be
-    converted.
+    The store is opened read-only and all its reads run in one transaction. "Last record" is the
+    row with the highest `seq`. A store with a `job` table returns None: opencode 2.2.4 and later
+    keep the job markers there, and that table is not read. A store whose `session_inbox` holds a
+    row for the session also returns None. The `kv` rows mark opencode's background jobs whose
+    completion it has not recorded, and any such row that names the session returns None whatever
+    its `status`. None is returned when the store cannot be opened or read, when no row matches,
+    when the last record's type is not `idle`, when its `time_created` is not an integer, when a
+    `job.background` row is not JSON, is not a JSON object with an object `recovery` and a string
+    `status`, when such a row names this session as `sessionID` or `parentSessionID`, and when the
+    time cannot be converted.
     """
     connection = None
     try:
-        connection = sqlite3.connect("file:%s?mode=ro" % opencode_store(env), uri=True)
+        connection = sqlite3.connect(
+            "file:%s?mode=ro" % urllib.parse.quote(opencode_store(env)), uri=True)
+        connection.execute("begin")
+        if connection.execute(
+                "select 1 from sqlite_master where type = 'table' and name = 'job'"
+                " limit 1").fetchone() is not None:
+            return None
         row = connection.execute(
             "select type, time_created from session_message"
             " where session_id = ? order by seq desc, time_created desc, id desc limit 1",
             (agent,)).fetchone()
         if (row is None or row[0] != "idle" or not isinstance(row[1], int)
                 or isinstance(row[1], bool)):
+            return None
+        if connection.execute(
+                "select 1 from session_inbox where session_id = ? limit 1",
+                (agent,)).fetchone() is not None:
             return None
         for value in connection.execute("select value from kv where key like 'job.background/%'"):
             try:
@@ -212,8 +233,7 @@ def opencode_ended_time(agent, env):
             status = job.get("status")
             if not isinstance(status, str):
                 return None
-            if status == "running" and (recovery.get("sessionID") == agent
-                                        or recovery.get("parentSessionID") == agent):
+            if recovery.get("sessionID") == agent or recovery.get("parentSessionID") == agent:
                 return None
         stamp = row[1]
     except sqlite3.Error:
@@ -684,8 +704,8 @@ def selftest():
         os.chmod(directory, 0o700)
         return directory
 
-    def store(path, rows, jobs=()):
-        """A SQLite store at `path` with opencode's `session_message` and `kv` tables and rows."""
+    def store(path, rows, jobs=(), inbox=()):
+        """A SQLite store at `path` with opencode's tables and rows."""
         connection = sqlite3.connect(path)
         try:
             connection.execute(
@@ -694,9 +714,15 @@ def selftest():
             connection.execute(
                 "create table kv (key text primary key, value text not null,"
                 " time_created integer not null, time_updated integer not null)")
+            connection.execute(
+                "create table session_inbox (id text primary key, session_id text not null,"
+                " type text not null, payload text not null, delivery text not null,"
+                " enqueued_seq integer not null, time_created integer not null)")
             connection.executemany(
                 "insert into session_message values (?, ?, ?, ?, ?, ?, ?)", rows)
             connection.executemany("insert into kv values (?, ?, ?, ?)", jobs)
+            connection.executemany(
+                "insert into session_inbox values (?, ?, ?, ?, ?, ?, ?)", inbox)
             connection.commit()
         finally:
             connection.close()
@@ -1369,6 +1395,52 @@ def selftest():
             check("87 a malformed job row reads unknown", store_state(
                 S_INT, {"XDG_CACHE_HOME": tmp, "OPENCODE_DB": badjob}),
                 "opencode@" + host + "/" + S_INT + " unknown")
+
+            jobtable = os.path.join(tmp, "jobtable.db")
+            store(jobtable, [idle_row(S_INT, 1, 1797162900000, "interrupted")])
+            connection = sqlite3.connect(jobtable)
+            try:
+                connection.execute(
+                    "create table job (notification_id text primary key, id text not null,"
+                    " session_id text not null, child_session_id text, kind text not null,"
+                    " title text, status text not null, output text, error text,"
+                    " recovery text not null, time_created integer not null,"
+                    " time_updated integer not null)")
+                connection.execute(
+                    "insert into job values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    ("msg_job", "sh_job", S_INT, None, "shell", "sleep 1", "running", None,
+                     None,
+                     '{"kind":"shell","sessionID":"' + S_INT + '","shellID":"sh_job",'
+                     '"command":"sleep 1"}', 1797162900000, 1797162900000))
+                connection.commit()
+            finally:
+                connection.close()
+            check("88 a store with a job table reads unknown", store_state(
+                S_INT, {"XDG_CACHE_HOME": tmp, "OPENCODE_DB": jobtable}),
+                "opencode@" + host + "/" + S_INT + " unknown")
+
+            donejob = os.path.join(tmp, "donejob.db")
+            store(donejob, [idle_row(S_INT, 1, 1797162900000, "interrupted")],
+                  [("job.background/msg_done",
+                    '{"id":"sh_done","notificationID":"msg_done","recovery":{"kind":"shell",'
+                    '"sessionID":"' + S_INT + '","shellID":"sh_done","command":"sleep 1"},'
+                    '"status":"completed"}', 1797162900000, 1797162900000)])
+            check("89 a completed job's row blocks", store_state(
+                S_INT, {"XDG_CACHE_HOME": tmp, "OPENCODE_DB": donejob}),
+                "opencode@" + host + "/" + S_INT + " unknown")
+
+            inbox = os.path.join(tmp, "inbox.db")
+            store(inbox, [idle_row(S_INT, 1, 1797162900000, "interrupted")],
+                  inbox=[("msg_in", S_INT, "synthetic", "{}", "queue", 1, 1797162900000)])
+            check("90 a pending inbox row blocks", store_state(
+                S_INT, {"XDG_CACHE_HOME": tmp, "OPENCODE_DB": inbox}),
+                "opencode@" + host + "/" + S_INT + " unknown")
+
+            odd = os.path.join(tmp, "odd?#%41.db")
+            store(odd, [idle_row(S_INT, 1, 1797162900000, "interrupted")])
+            check("91 a store path with URI characters reads ended", store_state(
+                S_INT, {"XDG_CACHE_HOME": tmp, "OPENCODE_DB": odd}),
+                "opencode@" + host + "/" + S_INT + " ended 5m since 2026-12-13T11:55:00Z")
     except Exception as error:
         failures.append(("selftest stopped early", None,
                          type(error).__name__ + ": " + str(error)))

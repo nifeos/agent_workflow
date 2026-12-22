@@ -823,8 +823,9 @@ default), never in a repository, and hold no prompt, brief or path.
 Under opencode, `script/opencode_junior` holds a lock on the junior's session for the whole of
 each run, detached or not, and `script/owner_state` tests it. When there is no lock file, it reads
 the last record of the session in opencode's store (`$OPENCODE_DB`, else
-`~/.local/share/opencode/opencode.db`), read-only: an `idle` record with no `job.background` row
-marked running reads `ended` with the record's time, and anything else stays `unknown`.
+`~/.local/share/opencode/opencode.db`), read-only, in one transaction: an `idle` record with no
+`job.background` row naming the session, no pending `session_inbox` row for it and no `job` table in
+the store reads `ended` with the record's time, and anything else stays `unknown`.
 
 Wire the hook once per machine in `~/.claude/settings.json`. Add one entry to each event's array
 below, beside any entry already there: the rule hook's own `SessionStart` and `PostToolUse`
