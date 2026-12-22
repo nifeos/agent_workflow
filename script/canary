@@ -58,8 +58,6 @@ BUGS.
   `still runs`; run it again.
 - A launcher that gets a second SIGTERM while it handles the first can deadlock. A `stop` beside
   a `run` that reaches a limit at the same moment can send both; the seat is then `still runs`.
-- `start failed:` gives the launcher's last line, which after most of its errors is a line of its
-  usage text. The whole output goes to stderr.
 - Off Linux, a process's start time has a resolution of one second.
 - Nothing starts a junior, a returning senior or a waiting review yet.
 - It trusts the files in its own folder, which any process of the same user can write.
@@ -335,7 +333,9 @@ class Canary:
         session = junior.session_of_text(output)
         if session is None:
             lines = [line for line in output.splitlines() if line.strip()]
-            self.reason = f"start failed: {lines[-1] if lines else 'no output'}"
+            # most of the launcher's errors print the usage after the line that says why
+            said = [line for line in lines if line.startswith('opencode_junior:')] or lines
+            self.reason = f"start failed: {said[-1] if said else 'no output'}"
             print(output, end='', file=sys.stderr)
             return None
         state = junior.read_state(self.session_file(session, '.json')) or {}
@@ -1420,14 +1420,19 @@ def check_busy(rig, expect):
 
 def check_no_session(rig, expect):
     """Case 19."""
-    canary = rig.canary()
-    canary.launcher = rig.path('launcher')
-    with open(canary.launcher, 'w', encoding='utf-8') as f:
-        f.write('#!/bin/sh\necho first\necho "no slot for you" >&2\nexit 1\n')
-    os.chmod(canary.launcher, 0o755)
-    code, out, _err = quiet(canary.run)
-    expect(19, 'a launcher that prints no session', (code, first(out)),
-           (1, 'canary failed: start failed: no slot for you'))
+    for label, printed, line in (
+            ('the launcher says why, then its usage',
+             'echo "opencode_junior: no slot for you" >&2\necho "    usage of the launcher" >&2\n',
+             'opencode_junior: no slot for you'),
+            ('no line says it is the launcher',
+             'echo first\necho "no slot for you" >&2\n', 'no slot for you')):
+        canary = rig.canary()
+        canary.launcher = rig.path('launcher')
+        with open(canary.launcher, 'w', encoding='utf-8') as f:
+            f.write(f'#!/bin/sh\n{printed}exit 1\n')
+        os.chmod(canary.launcher, 0o755)
+        code, out, _err = quiet(canary.run)
+        expect(19, label, (code, first(out)), (1, f'canary failed: start failed: {line}'))
 
 
 def check_damaged(rig, expect):
