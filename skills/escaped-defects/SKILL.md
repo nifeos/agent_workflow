@@ -31,6 +31,12 @@ A `high` or `medium` escaped defect gets its own issue. A `low` one is a small f
 changes its file, or it is one line on the repository's cleanup issue. A `low` one that blocks other
 work or that a person asked for still gets its own issue.
 
+In nifeos/agent_workflow and partsfoundry/crate-workflows, a `high` or `medium` one gets its own
+issue only when it also shows the harm, and the issue says how (`skills/writing/SKILL.md`, "The
+stopping rules"). One that does not is handled as a `low` one is, here and below, and keeps its
+true severity on its `Severity:` line. The owner may leave it unfixed under stopping rule 3. The
+label and the two lines stay on an issue closed that way, so it is still counted.
+
 The issue for an escaped defect, in the repository that owns the code, carries three things:
 
 1. The label `escaped-defect`.
@@ -45,18 +51,18 @@ A line on the cleanup issue carries both at its end, in the same form, and the c
 not carry the label:
 
 ```markdown
-- [ ] `<path>`: <what is wrong>; <the change>. Agent ID: <uuid>. Severity: low. Origin: <owner>/<repo>#<N> (merge <sha7>); senior: <model>
+- [ ] `<path>`: <what is wrong>; <the change>. Agent ID: <uuid>. Severity: <level>. Origin: <owner>/<repo>#<N> (merge <sha7>); senior: <model>
 ```
 
 One fixed in an open pull request is named in that pull request's body, with the same `Severity:`
-and `Origin:`.
+and `Origin:`. So is one that a pull request records in a `BUGS` section and leaves unfixed, when it
+has no issue.
 
-A count by the label therefore finds the `high` and `medium` defects, and the `low` ones filed
-before this rule. These two searches give candidates for the rest, not a count:
+A count by the label therefore finds each defect that has its own issue, open or closed. These two searches give candidates for the rest, not a count:
 
 ```sh
-gh search issues --limit 1000 --owner nifeos --owner partsfoundry --match comments 'Severity: low' Origin
-gh search prs --limit 1000 --owner nifeos --owner partsfoundry --match body 'Severity: low' Origin
+gh search issues --limit 1000 --owner nifeos --owner partsfoundry --match comments Severity Origin
+gh search prs --limit 1000 --owner nifeos --owner partsfoundry --match body Severity Origin
 ```
 
 Read each result, and count a defect once, only when it has the two lines in the form
