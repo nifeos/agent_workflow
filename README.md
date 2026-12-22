@@ -559,16 +559,40 @@ it. It names DeepSeek V4.1 Flash 1214, the model of the other roles that decide.
 
 ### Pausing the fleet
 
-To power cycle its host, a person runs `script/orchestrator pause` first. A pause refuses every
-new start on this host, `start`, `continue`, `junior-start` and `drain` alike, with exit 2 and the
-line `the fleet is paused since <time>; a person runs script/orchestrator start`. Runs already
-going finish by themselves, and `script/orchestrator status` shows when none is left. `start`
-allows starts again. The state survives a reboot, and a refused start is not queued, so a pause
-builds no backlog that begins at once. A pause does not end the maintainer's own interactive
-sessions. Only a person runs `pause` and `start`: both are refused inside a session the launcher
-started, and `status` is allowed there, since it changes nothing. A damaged gate, which refuses
-every start and all three commands, is repaired by removing the `gate` key from the orchestrator's
-state file while no launcher runs; no key means started.
+To power cycle its host, a person runs `script/orchestrator pause` first. A pause refuses every new
+start on this host, `start`, `continue`, `junior-start` and `drain` alike, with exit 2 and the line
+`the fleet is paused since <time>; a person runs script/orchestrator start`. Runs already going
+finish by themselves, and `script/orchestrator status` shows when none is left. `start` allows
+starts again. The state survives a reboot, and a refused start is not queued, so a pause builds no
+backlog that begins at once. A pause does not end the maintainer's own interactive sessions. Only a
+person runs `pause` and `start`: both are refused inside a session the launcher started, and
+`status` is allowed there, since it changes nothing. A damaged gate, which refuses every start and
+every command of `script/orchestrator`, is repaired by removing the `gate` key from the
+orchestrator's state file while no launcher runs; no key means started.
+
+### One pass
+
+A senior engineer that the launcher started may not start its junior, so it leaves a hand-off record
+on the host. `script/orchestrator pass` does one round and exits: it starts the juniors whose
+hand-offs wait on this host, oldest first. It calls no model and waits for no run. It adds no timer:
+a person runs it, and nothing here starts, enables or installs anything. Like `pause` and `start`,
+it is refused inside a session the launcher started. `script/orchestrator pass --dry-run` prints
+what a pass would do, starts nothing and is allowed there. `script/orchestrator status` also prints
+the last pass.
+
+A pass ends without a start when the fleet is paused, when the checkout that holds the launcher is
+on a branch, when no hand-off waits, when no slot is free, when the daily limit is used up, when the
+last runs do not show that the provider answers, or when GitHub's hourly GraphQL allowance is low.
+`script/orchestrator_pass.py` states each limit and what each refusal of `junior-start` does to a
+pass, and every pass adds one line to `pass.log`, beside the orchestrator's state file.
+
+The policy may hold `[pass]` with `starts_per_day`, 200 when absent; 0 means that a pass starts
+nothing. It counts only the starts that passes make, not what a started run starts in turn and not a
+start a person makes, so it stops a loop that runs away and is not a budget. 200 is above the
+roughly 165 starts that the 24 hours before it was chosen would have made, with 99 senior runs and
+65 owner seats on one host. A launcher from a checkout older than the one that added `[pass]`
+refuses a policy file that holds it ("unknown section"), so add the section only after the checkout
+that the fleet runs from has it. The names `pass` and `starts_per_day` are provisional.
 
 ## The promoted commit
 

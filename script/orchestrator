@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Pause and start the fleet on this host, and print its state.
+"""Pause and start the fleet on this host, print its state, and run one unattended pass.
 
     script/orchestrator pause
     script/orchestrator start
     script/orchestrator status
+    script/orchestrator pass [--dry-run]
     script/orchestrator --selftest
 
 The fleet is what this machine's launcher, `script/opencode_junior`, runs. The gate is the `gate`
@@ -26,16 +27,27 @@ lane from that state's `pull_request`, else its `issue`, with `-` for a value it
 age is read only while that state says `running`, since a foreground `continue` leaves the last
 run's start time there.
 
-Only a person changes the fleet's state. `pause` and `start` are refused inside a session the
-launcher started, before anything is read or written, with `orchestrator: only a person changes the
-fleet's state; this is a session the launcher started` on stderr and exit 2. The test is the
-launcher's `inside_lane_session`, run with `OPENCODE_BIN` left out of the environment, because
-there the self-test's stand-in would open the gate; no option and no variable selects the process
-table. `status` is allowed there, since it changes nothing. Any other argument list prints the
-usage on stderr and exits 2, and an `Error` or a `Failure` prints `orchestrator: <message>` on
-stderr and exits 1. `--selftest` runs the command in process over a scratch `XDG_STATE_HOME`,
-`XDG_CACHE_HOME` and `AGENT_WORKFLOW_ORCHESTRATOR`, with no network, and prints `orchestrator
-selftest: <n> cases pass`.
+After the gate line, `status` also prints `last pass <the last line of pass.log>`, or `last pass
+none`. It never opens `pass.json`, so a damaged one does not stop it.
+
+`pass` does one round and exits: it starts the juniors whose hand-offs wait on this host, oldest
+first, within the limits of `script/orchestrator_pass.py`, which says each step, its limits and its
+files. It calls no model and waits for no run. It prints one line for each record,
+`junior <session> <pull request>` or `skip <session> <reason>`, and then the line it adds to
+`pass.log`. `pass --dry-run` prints what a pass would do, as `would start junior <session> <pull
+request>` and a last line that begins `dry-run`; it starts nothing and writes no file of the pass.
+The policy's `[pass]` `starts_per_day` (200 when absent) limits the starts that passes make.
+
+Only a person changes the fleet's state. `pause`, `start` and `pass` are refused inside a session
+the launcher started, before anything is read or written, with `orchestrator: only a person changes
+the fleet's state; this is a session the launcher started` on stderr and exit 2. The test is the
+launcher's `inside_lane_session`, run with `OPENCODE_BIN` left out of the environment, because there
+the self-test's stand-in would open the gate; no option and no variable selects the process table.
+`status` and `pass --dry-run` are allowed there, since they change nothing. Any other argument list
+prints the usage on stderr and exits 2, and an `Error` or a `Failure` prints `orchestrator:
+<message>` on stderr and exits 1. `--selftest` runs the command in process over a scratch
+`XDG_STATE_HOME`, `XDG_CACHE_HOME` and `AGENT_WORKFLOW_ORCHESTRATOR`, with no network, and prints
+`orchestrator selftest: <n> cases pass`, the cases of `script/orchestrator_pass.py` among them.
 
 BUGS. A launcher from a checkout older than this change does not read the gate, so it starts while
 the fleet is paused. A person who works inside a launched session is refused too, since the launcher
@@ -47,7 +59,7 @@ command. A run that passed the admission test just before a pause can start afte
 read `status` again before the host is powered off.
 
 Name: provisional, minted 2026-12-22 (UTC) by lane/387-fleet-gate, with its subcommands and the
-state key gate.
+state key gate; `pass` is provisional, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass.
 """
 
 import contextlib
@@ -72,22 +84,23 @@ if __name__ == '__main__' and not sys.flags.isolated:
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 JUNIOR_PATH = os.path.join(ROOT, 'script', 'opencode_junior')
+PASS_PATH = os.path.join(ROOT, 'script', 'orchestrator_pass.py')
 GUARD = ("orchestrator: only a person changes the fleet's state; this is a session the launcher "
          "started")
-COMMANDS = ('pause', 'start', 'status')
+COMMANDS = ('pause', 'start', 'status', 'pass')
 TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
 LOCK_SUFFIX = '.lock'
 
 _MODULES = {}
 
 
-def load_junior(path=JUNIOR_PATH):
-    """`script/opencode_junior` as a module, with no `__pycache__` left beside it."""
+def load_file(name, path):
+    """The file at `path` as module `name`, with no `__pycache__` left beside it."""
     saved = sys.dont_write_bytecode
     sys.dont_write_bytecode = True
     try:
-        loader = importlib.machinery.SourceFileLoader('opencode_junior', path)
-        spec = importlib.util.spec_from_loader('opencode_junior', loader)
+        loader = importlib.machinery.SourceFileLoader(name, path)
+        spec = importlib.util.spec_from_loader(name, loader)
         module = importlib.util.module_from_spec(spec)
         loader.exec_module(module)
     finally:
@@ -95,9 +108,21 @@ def load_junior(path=JUNIOR_PATH):
     return module
 
 
+def load_junior(path=JUNIOR_PATH):
+    """`script/opencode_junior` as a module."""
+    return load_file('opencode_junior', path)
+
+
+def load_pass():
+    """`script/orchestrator_pass.py` as a module, read once."""
+    if 'pass' not in _MODULES:
+        _MODULES['pass'] = load_file('orchestrator_pass', PASS_PATH)
+    return _MODULES['pass']
+
+
 def modules():
     """The launcher module and the orchestrator module it loads, read once."""
-    if not _MODULES:
+    if 'junior' not in _MODULES:
         junior = load_junior()
         _MODULES['junior'] = junior
         _MODULES['orchestrator'] = junior.load_orchestrator()
@@ -194,21 +219,23 @@ def command_start(module):
 
 
 def command_status(junior, module, count=None):
-    """Print the gate, the launcher's status line, and each run going."""
+    """Print the gate, the last pass, the launcher's status line, and each run going."""
     state = module.snapshot()
     print(state_line(module, state))
+    print(f'last pass {load_pass().last_pass(junior, module) or "none"}')
     junior.run_status(junior.parse(['status', '--line'])[1], count=count)
     for session, row in going(module, state):
         print(run_line(session, row))
     return 0
 
 
-def run(command, env=None, table=None, pid=None, count=None):
+def run(command, env=None, table=None, pid=None, count=None, dry=False):
     """Carry out `command`, with the paths read from the environment; its exit code."""
     junior, module = modules()
     env = os.environ if env is None else env
     try:
-        if command in ('pause', 'start') and inside(env, table, pid):
+        if (command in ('pause', 'start') or command == 'pass' and not dry) and inside(
+                env, table, pid):
             print(GUARD, file=sys.stderr)
             return 2
         if command == 'pause':
@@ -217,6 +244,8 @@ def run(command, env=None, table=None, pid=None, count=None):
             return command_start(module)
         if command == 'status':
             return command_status(junior, module, count)
+        if command == 'pass':
+            return load_pass().run_pass(junior, module, ROOT, dry=dry)
         print(USAGE, file=sys.stderr)
         return 2
     except junior.Failure as err:
@@ -235,6 +264,8 @@ def main(argv):
         return selftest()
     if len(argv) == 2 and argv[1] in COMMANDS:
         return run(argv[1])
+    if argv[1:] == ['pass', '--dry-run']:
+        return run('pass', dry=True)
     print(USAGE, file=sys.stderr)
     return 2
 
@@ -308,8 +339,8 @@ def selftest():
         with scratch():
             code, out, _err = say('status', count=lambda: 0, **person)
             expect('no state file reads started',
-                   (code, out.split('\n')[:2]),
-                   (0, ['started',
+                   (code, out.split('\n')[:3]),
+                   (0, ['started', 'last pass none',
                         f'slots 0/4 {separator} launchable 0 {separator} queued 0']))
 
         with scratch():
@@ -379,7 +410,7 @@ def selftest():
                     raised = ('Error', str(err))
                 expect(f'a gate with {label} refuses every command',
                        (codes, raised),
-                       ([1, 1, 1],
+                       ([1, 1, 1, 1],
                         ('Error', 'the state names no known gate: '
                                    + json.dumps(value, sort_keys=True))))
 
@@ -420,6 +451,32 @@ def selftest():
             write(module.default_state_path(), empty())
             stand_in = {'env': {'OPENCODE_BIN': _junior.STAND_IN}, 'table': launched, 'pid': 50}
             expect('the stand-in opens no gate', say('pause', **stand_in)[0], 2)
+
+        with scratch():
+            refused = [say('pass', **dict(person, env={'OPENCODE_JUNIOR_LAUNCHED': '1'})),
+                       say('pass', env={}, table=launched, pid=50)]
+            expect('pass refused inside a session',
+                   ([(case[0], case[2].split('\n')[0]) for case in refused],
+                    os.path.exists(os.path.dirname(module.default_state_path()))),
+                   ([(2, GUARD), (2, GUARD)], False))
+
+        with scratch():
+            allowed = say('pass', dry=True,
+                          **dict(person, env={'OPENCODE_JUNIOR_LAUNCHED': '1'}))
+            expect('pass dry run allowed inside a session',
+                   (allowed[0], allowed[1].split('\n')[-2].startswith('dry-run ')), (0, True))
+
+        with scratch():
+            folder = os.path.dirname(module.default_state_path())
+            none = say('status', count=lambda: 0, **person)
+            expect('status last pass none', (none[0], none[1].split('\n')[1]),
+                   (0, 'last pass none'))
+            os.makedirs(folder, exist_ok=True)
+            for name, text in (('pass.log', 'one\ntwo\n'), ('pass.json', '{')):
+                with open(os.path.join(folder, name), 'w', encoding='utf-8') as f:
+                    f.write(text)
+            told = say('status', count=lambda: 0, **person)
+            expect('status last pass', (told[0], told[1].split('\n')[1]), (0, 'last pass two'))
 
         with scratch():
             folder = sessions_folder()
@@ -474,7 +531,7 @@ def selftest():
                     runs[0].split(' ')[2] in ('125m', '126m') if runs else False,
                     runs[0].endswith('owner=opencode@h/l lane=lane-l') if runs else False,
                     unreadable[0],
-                    'launchable unread' in unreadable[1].split('\n')[1],
+                    'launchable unread' in unreadable[1].split('\n')[2],
                     unreadable[2].strip()),
                    ([live], True, True, 0, True,
                     'opencode_junior: launchable unread: RuntimeError: no network'))
@@ -494,7 +551,7 @@ def selftest():
             older = say('status', count=unread, **person)
             expect('status prints an older count when a refresh is refused',
                    (kept_count[0], older[0],
-                    'launchable 0 (6 min old)' in older[1].split('\n')[1],
+                    'launchable 0 (6 min old)' in older[1].split('\n')[2],
                     older[2].strip()),
                    (0, 0, True,
                     'opencode_junior: launchable count not refreshed: '
@@ -506,6 +563,9 @@ def selftest():
             else:
                 os.environ[name] = value
 
+    pass_cases, pass_failures = load_pass().selftest(_junior, module)
+    cases += pass_cases
+    failures += pass_failures
     if failures:
         for failure in failures:
             print(f'orchestrator selftest: {failure}', file=sys.stderr)
