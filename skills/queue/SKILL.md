@@ -708,9 +708,10 @@ sweep ("The hourly sweep"), whether or not that check starts a sweep, it also st
 pass, unless the previous pass has not ended: then no pass starts, and the next check falls one
 hour later. A pass has not ended while `script/opencode_junior status` prints a `row` line whose
 `owner=` begins `repo-owner:` and whose process is alive (`ps -p <pid>` exits 0). The cadence
-keeps no state of its own. There is no per-repository lane limit. The organization's launcher slot
-pool is the throttle: an owner seat's top-up fills the free slots with its repository's launchable
-issues, so one busy repository can take all the free slots it has launchable issues for.
+keeps no state of its own. There is no per-repository lane limit. The throttle is the
+organization's launcher slot pool and the launcher's cap on unfinished pull requests: an owner
+seat's top-up fills the free slots with its repository's launchable issues, so one busy repository
+can take all the free slots it has launchable issues for.
 
 A seat's lanes are its children: it launches each as a seat lane (`agents/repo-owner.md`, "The
 top-up"), which `script/opencode_junior status` lists as a `row` whose `owner=` is the seat's own

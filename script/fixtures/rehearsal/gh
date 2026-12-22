@@ -50,6 +50,10 @@ TEST_FOUR_QUERY = '594f98384b8adf7e2f7fbd8fdcf8beceeb1047157d34636ca9c17e368902e
 PR_WAIT_QUERY = 'ba9422e1bcbc63dc1b8d540640765bb1e6193e09c32bd5a46605488d7e694202'
 # QUERY in script/stable
 STABLE_QUERY = '1929755cb17d855a525c4bc885f25af6349a0f886ffb082f2815f64e690eda09'
+# ISSUE_QUERY in script/unfinished_cap.py
+UNFINISHED_QUERY = 'f6a1472d9d3fd58b0fc832b808d753df81ebe11e5a42cb302a210514db4ac9b0'
+# SEARCH in script/unfinished_cap.py
+UNFINISHED_SEARCH = 'org:nifeos org:partsfoundry is:pr is:open'
 # DELETE_LABEL in agents/repo-owner/scripts/lease.py
 DELETE_LABEL_QUERY = 'a9d29a6652cdce610fe40dbf150b794e953b00054c1ec3a78a6620a0828f0735'
 # the query of test 4 in agents/repo-owner.md, matched by its one full regular expression
@@ -68,6 +72,8 @@ ISSUES_CALL = (['--paginate', '--slurp'], {'owner': '-f', 'name': '-f'})  # tria
 TEST_FOUR_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # github_clear
 PR_WAIT_CALL = ([], {'owner': '-F', 'name': '-F', 'n': '-F'})  # snapshot; no page follows here
 DELETE_LABEL_CALL = ([], {'id': '-f'})  # drop_lock
+# unfinished_cap.read; no page follows here
+UNFINISHED_CALL = ([], {'q': '-f', 'owner': '-f', 'name': '-f', 'number': '-F'})
 LITERAL_CALL = ([], {})
 
 # What `take_lock` sends after the name of the label it creates.
@@ -241,6 +247,31 @@ def issues_page(state, name):
         'pageInfo': {'hasNextPage': False, 'endCursor': None}, 'nodes': nodes}}}}
 
 
+def unfinished(state, name, number):
+    """The issue, and every open pull request of the two organizations, as `ISSUE_QUERY` asks."""
+    _repo, found = item(state, name, number)
+
+    def author(login):
+        return {'__typename': 'User', 'login': login}
+
+    def labels(one):
+        return {'nodes': [{'name': label} for label in one['labels']]}
+
+    nodes = [{'number': one['number'], 'body': one['body'], 'author': author(one['author']),
+              'repository': {'nameWithOwner': repo_name}, 'labels': labels(one),
+              'closingIssuesReferences': {'nodes': [
+                  {'number': int(n), 'repository': {'nameWithOwner': repo_name}}
+                  for n in CLOSES.findall(one['body'] or '')]}}
+             for repo_name, repo in state['repositories'].items()
+             if repo_name.split('/')[0] in ('nifeos', 'partsfoundry')
+             for one in repo['items'] if one['kind'] == 'pull_request' and is_open(one)]
+    return {'data': {
+        'repository': {'issue': {'body': found['body'], 'author': author(found['author']),
+                                 'labels': labels(found)}},
+        'search': {'issueCount': len(nodes), 'nodes': nodes,
+                   'pageInfo': {'hasNextPage': False, 'endCursor': None}}}}
+
+
 def create_label(state, name, label_name):
     made = repository(state, name).setdefault('made_labels', {})
     if label_name in made:
@@ -297,7 +328,8 @@ def graphql(state, words, jq):
     known = digest(query)
     literal = TEST_FOUR_LITERAL.fullmatch(normalize(query))
     calls = {ISSUES_QUERY: ISSUES_CALL, TEST_FOUR_QUERY: TEST_FOUR_CALL,
-             PR_WAIT_QUERY: PR_WAIT_CALL, DELETE_LABEL_QUERY: DELETE_LABEL_CALL}
+             PR_WAIT_QUERY: PR_WAIT_CALL, DELETE_LABEL_QUERY: DELETE_LABEL_CALL,
+             UNFINISHED_QUERY: UNFINISHED_CALL}
     wanted = LITERAL_CALL if literal else calls.get(known)
     if wanted is None:
         raise Unmatched()
@@ -313,6 +345,10 @@ def graphql(state, words, jq):
     if known == DELETE_LABEL_QUERY:
         return delete_label(state, values['id'])
     name = f'{values["owner"]}/{values["name"]}'
+    if known == UNFINISHED_QUERY:
+        if values['q'] != UNFINISHED_SEARCH:
+            raise Unmatched('graphql search')
+        return unfinished(state, name, int(values['number']))
     if known == ISSUES_QUERY:
         return [issues_page(state, name)]
     if known == TEST_FOUR_QUERY:
