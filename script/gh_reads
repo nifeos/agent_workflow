@@ -228,15 +228,18 @@ def _moves_cases():
     for word in ("viewer", "authorAssociation", "author_association", "@me", "membersWithRole",
                  "organization(", "user (", "search(", "repositoryOwner", "Collaborator",
                  "releases", "rateLimit", "blockedBy", "blocked_by", "blocking",
-                 "closingIssuesReferences", "env", "$ENV", "env.GH_TOKEN"):
+                 "closingIssuesReferences", "closedByPullRequestsReferences", "parent", "env",
+                 "$ENV", "env.GH_TOKEN"):
         no.append(["pr", "view", "1", "--json", "title", "--jq", word])
     add(no, "pr view 1 --json blockedBy", "pr view 1 --json closingIssuesReferences",
         "api repos/o/n/issues/1/dependencies/blocked_by --jq .", "issue list -a @me",
         "api repos/o/n/issues --jq env.GH_TOKEN", "api repos/o/n/issues -q $ENV",
         "api repos/o/n/issues --jq env", "pr view 1 --json title -q env.GH_TOKEN",
         "api repos/o/n/issues/1/sub_issues --jq .", "pr view 1 --json projectItems",
-        "pr view 1 --json title -q $ENV", "pr view 1 --json title --jq env")
-    add(yes, "api repos/o/n/issues --jq .environment_url")
+        "pr view 1 --json title -q $ENV", "pr view 1 --json title --jq env",
+        "issue view 1 --json closedByPullRequestsReferences")
+    add(yes, "api repos/o/n/issues --jq .environment_url",
+        "api repos/o/n/commits/abc --jq .parents[].sha")
     # Test 3, REST.
     for name in ("issues", "pulls", "commits", "contents", "git", "branches", "tags", "compare",
                  "labels", "milestones", "readme", "check-runs", "check-suites", "rules",
@@ -272,7 +275,8 @@ def _moves_cases():
            query("fragment x on Y { a }"), query("{ a }", "-X", "GET"),
            query("{ a }", "-f", "query={ b }"), query("{ a }", "-F", "body=@file"),
            ["api", "graphql", "-F", "query=@file"], ["api", "graphql"],
-           ["api", "/graphql", "-f", "query={ a }"], query("{ viewer { login } }"), []]
+           ["api", "/graphql", "-f", "query={ a }"], query("{ viewer { login } }"),
+           query("{ repository { issue(number: 1) { parent { number } } } }"), []]
     return [(case, True) for case in yes] + [(case, False) for case in no]
 
 
