@@ -18,7 +18,8 @@ untriaged issue is stale for `triage.py stale`); `[governance]`
 (`decision_maker`, a non-empty string, a GitHub login or an `org/team` slug); `[trust]`
 (`organizations`, the organizations whose members are trusted; `bots`, the bot logins trusted as
 authors; `review_bots`, the bot logins whose review counts as a lane's review, trusted for
-nothing else; `accepted_label`, the label a human member applies to accept an outside issue;
+nothing else; `wait_bots`, the bot logins whose `WAITING` line counts as a lane's wait, trusted
+for nothing else; `accepted_label`, the label a human member applies to accept an outside issue;
 `acceptance_not_before`, the UTC time after which an accepting label event can count, empty when
 none counts; `untrusted_role`, the role untrusted events are routed to; `untrusted_label`, the
 label written on an untrusted item; `label_writes_per_run`, the cap on `untrusted_label` writes in
@@ -103,6 +104,7 @@ DEFAULTS = {
         'bots': ('dependabot[bot]', 'github-actions[bot]', 'nife-smelter[bot]',
                  'partsfoundry-smelter[bot]'),
         'review_bots': ('nifeos-reviewer[bot]',),
+        'wait_bots': ('nifeos-agents[bot]',),
         'accepted_label': 'intake-accepted',
         'acceptance_not_before': '',
         'untrusted_role': 'intake',
@@ -154,13 +156,14 @@ SECTIONS = {
     'claim': ('command',),
     'triage': ('budget', 'age_hours'),
     'governance': ('decision_maker',),
-    'trust': ('organizations', 'bots', 'review_bots', 'accepted_label', 'acceptance_not_before',
-              'untrusted_role', 'untrusted_label', 'label_writes_per_run',
+    'trust': ('organizations', 'bots', 'review_bots', 'wait_bots', 'accepted_label',
+              'acceptance_not_before', 'untrusted_role', 'untrusted_label', 'label_writes_per_run',
               'pull_request_reads_per_run'),
 }
 LIST_KEYS = {
     ('labels', 'ready'), ('labels', 'holds'), ('labels', 'closed'), ('labels', 'ignore'),
     ('trust', 'organizations'), ('trust', 'bots'), ('trust', 'review_bots'),
+    ('trust', 'wait_bots'),
 }
 INT_KEYS = {
     ('lease', 'ttl_minutes'), ('trust', 'label_writes_per_run'),

@@ -27,8 +27,11 @@ by "THE ROUTES" below from the state of the owner and of each owner string its `
 names.
 
 `<reason>` is the text after `WAITING ` on the last line that states one (below) in the newest of
-its last five comments and last 20 reviews, read together in time order, that states one, else in
-its body; with neither, the ` waiting <reason>` part is left out. A review with an empty body or no
+its last five comments and last 20 reviews, read together in time order, that states one and whose
+author is trusted, else in its body; with neither, the ` waiting <reason>` part is left out. A
+`WAITING ` line in a comment or a review counts only when its author is a member of a trusted
+organization or a bot in `[trust] wait_bots` (`wait_author_trusted`); any other author's is
+ignored, since the line decides which agent the sweep starts. A review with an empty body or no
 `submittedAt` (a pending review) is not read. An answered review wait keeps its reason, and
 `answered` prints before ` waiting` from that boolean, never from the reason's wording: a reason's
 own text is printed only after ` waiting`, so it cannot forge the marker.
@@ -90,7 +93,7 @@ arm. A pull request with owner `none` labelled `needs-architect` is never routed
 since a parked pull request is not waiting for one.
 
 Exit 0 when no pull request is stalled, 1 when any is, 2 on bad usage, when GitHub gives no answer,
-when the trusted reviewers cannot be read, or when its answer has an unexpected shape (one line on
+when the trusted authors cannot be read, or when its answer has an unexpected shape (one line on
 stderr). `--selftest` runs the checks over
 the fixtures in `script/fixtures/stale_lanes/` with no network call and prints
 `stale_lanes selftest: <n> cases pass`, or one line per failing case on stderr and exits 1.
@@ -101,7 +104,8 @@ review_wait, REVIEW_HEADERS, opens_review, timed_events, waiting_state and
 the `review` route word: provisional, minted 2026-12-19 (UTC) by lane/senior-routing (#176).
 load_beside, live_hand_offs and the `junior-start` route word: provisional, minted 2026-12-22 (UTC)
 by lane/178-junior-start (#178). load_review_trust, review_author_trusted and ReviewTrustUnread:
-provisional, minted 2026-12-22 (UTC) by lane/468-review-author (#468).
+provisional, minted 2026-12-22 (UTC) by lane/468-review-author (#468). trusted_authors and
+wait_author_trusted: provisional, minted 2026-12-22 (UTC) by lane/waiting-author.
 
 # THE API CONTRACT
 
@@ -112,8 +116,9 @@ It shares one API budget with every agent and script on the account, so:
    (about 2 points a page), through `gh api graphql`. Each node reads its body, its
    `comments(last:5)` and `reviews(last:20)` for the waiting line, and its `labels(first:20)`. It
    never runs `gh pr checks`, whose gh 2.106.0 has no `--json`, nor `gh pr view --json`, which has
-   no `mergeQueueEntry`. When an idle pull request holds a review heading (rule 5), it also makes
-   one member-list read for each trusted organization, once per run.
+   no `mergeQueueEntry`. When an idle pull request holds a review heading (rule 5) or a `WAITING `
+   line in a comment or a review, it also makes one member-list read for each trusted
+   organization, once per run.
 2. It does not poll and does not loop on a timer: it runs once and exits.
 3. It reads the owner state from this machine's files, with no network call, and changes nothing.
 
@@ -129,7 +134,10 @@ anywhere but the body's first line is not read. An owner on another machine, or 
 BUGS). An owner string in a WAITING reason is read only from the reason's last WAITING line. A
 review with an empty body, such as a reply to an inline thread, or with a null `submittedAt` is
 skipped, so the review that answers a wait needs its own body; only the last 20 reviews are read,
-and a newer reply can push the opening review out of that window.
+and a newer reply can push the opening review out of that window. The member lists are read with
+the session's own login. When a read fails or names no member, the script exits 2 and lists
+nothing; a login that sees only some of the members gives a smaller list with no error, and the
+lines of the members it cannot see are ignored.
 """
 
 import contextlib
@@ -250,7 +258,7 @@ def opens_review(body):
 
 
 class ReviewTrustUnread(RuntimeError):
-    """The trusted reviewers could not be read, so no review can be judged."""
+    """The trusted reviewers could not be read, so no review and no wait can be judged."""
 
 
 _review_trust = []
@@ -262,6 +270,20 @@ def load_review_trust():
     return triage, triage.trust.load_review_trust(triage.config.load())
 
 
+def trusted_authors():
+    """`(triage, trusted)` as `load_review_trust` gives it, read once, at the first call.
+
+    `ReviewTrustUnread`, a `RuntimeError`, when it cannot be read, so that no caller decides
+    without it.
+    """
+    if not _review_trust:
+        try:
+            _review_trust.append(load_review_trust())
+        except Exception as error:
+            raise ReviewTrustUnread(f'the trusted reviewers could not be read: {error}')
+    return _review_trust[0]
+
+
 def review_author_trusted(author):
     """True when a review by `author` counts: a member of a trusted organization, or a bot in
     `[trust] review_bots` (`agents/repo-owner/config.toml`).
@@ -270,20 +292,29 @@ def review_author_trusted(author):
     once, at the first call. `ReviewTrustUnread`, a `RuntimeError`, when it cannot be read, so
     that no caller decides without it.
     """
-    if not _review_trust:
-        try:
-            _review_trust.append(load_review_trust())
-        except Exception as error:
-            raise ReviewTrustUnread(f'the trusted reviewers could not be read: {error}')
-    triage, trusted = _review_trust[0]
+    triage, trusted = trusted_authors()
     return triage.trust.author_trusted(triage.author_login(author), trusted)
+
+
+def wait_author_trusted(author):
+    """True when a `WAITING` line by `author` counts: a member of a trusted organization, or a bot
+    in `[trust] wait_bots` (`agents/repo-owner/config.toml`).
+
+    `author` is as `review_author_trusted` takes it, and it raises `ReviewTrustUnread` as that
+    function does.
+    """
+    triage, trusted = trusted_authors()
+    return triage.trust.author_trusted(triage.author_login(author),
+                                       triage.trust.wait_trust(trusted))
 
 
 def timed_events(node):
     """Every comment and review of `node` as `(time, body, author)`, in time order.
 
-    `author` is the node's `author` object, or None. Every author's entry is listed here; only a
-    review whose author `review_author_trusted` accepts sets the flag in `waiting_state`.
+    `author` is the node's `author` object, or None. Every author's entry is listed here;
+    `waiting_state` takes a `WAITING` line only from an author `wait_author_trusted` accepts,
+    ignores any other author's line, and sets its flag only for a review whose author
+    `review_author_trusted` accepts.
 
     A comment's time is its `createdAt`; a review's is its `submittedAt`. A review whose body is
     empty or whitespace-only, or whose `submittedAt` is null, is skipped. When any event has a
@@ -309,9 +340,10 @@ def waiting_state(events, body, body_time=None):
 
     Scan `events` newest to oldest: a review is not a wait, and it sets the `newer_review` flag
     only when `review_author_trusted` accepts its author, and the first event holding a WAITING
-    line gives the line. When no event holds one, the body's line is used, and the wait is answered
-    only by a review whose author `review_author_trusted` accepts, with a timestamp strictly later
-    than `body_time` (the body's `lastEditedAt`, else its `createdAt`), ISO strings comparing
+    line whose author `wait_author_trusted` accepts gives the line; any other author's line is
+    ignored. When no event gives one, the body's line is used, and the wait is answered only by a
+    review whose author `review_author_trusted` accepts, with a timestamp strictly later than
+    `body_time` (the body's `lastEditedAt`, else its `createdAt`), ISO strings comparing
     lexicographically; when no event has a timestamp, the array order decides, as it does for an
     event wait. The wait is answered when it is a review wait and a newer review was seen; a
     non-review wait is never answered by a review.
@@ -323,7 +355,7 @@ def waiting_state(events, body, body_time=None):
             newer_review = newer_review or review_author_trusted(author)
             continue
         candidate = waiting_line(text)
-        if candidate is not None:
+        if candidate is not None and wait_author_trusted(author):
             line = candidate
             break
     if line is None:
@@ -436,11 +468,11 @@ def assess(node, now, minutes):
     a merge-queue entry, when it has no head commit, when a check on that head is running, or
     when the newer of the head commit and the body is under `minutes` old. An owner of `none` is
     accepted only for an unanswered `plan-review ` or `final-review ` wait, and with the
-    `needs-architect` label it is skipped. The reason comes from the newest review event or body
-    line that states a WAITING line (`timed_events` and `waiting_state`); `waited` is
-    `waited_owners` of the uncut line the reason comes from. The reason is `cut_reason` of that
-    line and never carries an ` answered` suffix; `answered` is the boolean `waiting_state`
-    returns, measured against the body's time for a body wait.
+    `needs-architect` label it is skipped. The reason comes from the newest event by a trusted
+    author that states a WAITING line, else the body (`timed_events` and `waiting_state`);
+    `waited` is `waited_owners` of the uncut line the reason comes from. The reason is
+    `cut_reason` of that line and never carries an ` answered` suffix; `answered` is the boolean
+    `waiting_state` returns, measured against the body's time for a body wait.
     """
     if not node.get('number'):
         return None
@@ -1190,15 +1222,21 @@ def selftest():
     session = 'ses_' + '0' * 26
     junior = 'claude-code@anvil/a1'
     start_wait = f'junior-start {session} on nifeos/nife#1'
-    stranger_wait = comment('WAITING for a friend', '2026-12-13T11:51:00Z')
+    stranger = {'__typename': 'User', 'login': 'stranger'}
+    app = {'__typename': 'Bot', 'login': 'nifeos-reviewer'}
+    agents_app = {'__typename': 'Bot', 'login': 'nifeos-agents'}
+    member_wait = comment('WAITING for a friend', '2026-12-13T11:51:00Z')
+    stranger_wait = comment('WAITING for a friend', '2026-12-13T11:51:00Z', stranger)
     pair = {(junior, 'nifeos/nife#1'): session}
     starts = f'junior-start (hand-off {session} waits)'
     ended, unknown = ('ended', None, False, False), ('unknown', None, False, False)
     for label, waiting, state, others, want in (
             ('a waiting hand-off', pair, unknown, [], f'{starts} waiting {start_wait}'),
             ('a waiting hand-off of a fix', pair, ended, [], f'{starts} waiting {start_wait}'),
-            ('a later comment by someone else', pair, ended, [stranger_wait],
+            ('a later wait by a member', pair, ended, [member_wait],
              f'{starts} waiting for a friend'),
+            ('a later wait by someone else is ignored', pair, ended, [stranger_wait],
+             f'{starts} waiting {start_wait}'),
             ('no comment', pair, ended, None, starts),
             ('a junior that runs', pair, ('running', None, False, False), [],
              f'leave (owner running) waiting {start_wait}'),
@@ -1224,8 +1262,6 @@ def selftest():
     with mock.patch.dict(globals(), load_beside=lambda name: launcher):
         check(37, 'a record that lacks a key hides no other', live_hand_offs(), pair)
 
-    stranger = {'__typename': 'User', 'login': 'stranger'}
-    app = {'__typename': 'Bot', 'login': 'nifeos-reviewer'}
     final = 'final-review on nifeos/nife#1'
     heading = '# Review of nifeos/nife#1'
     asked = comment('WAITING ' + final, '2026-12-13T11:50:00Z')
@@ -1277,10 +1313,13 @@ def selftest():
         trust_calls.append(1)
         raise RuntimeError('no member list')
 
-    for label, headings in (('a heading', [('comment', calef, at)]), ('no heading', [])):
+    for label, asking in (
+            ('a heading', with_headings('comment', ('comment', calef, at))),
+            ('no heading', with_headings('comment')),
+            ('no heading and no wait', node(comments={'nodes': [comment('Pushed.', at)]}))):
         trust_calls.clear()
         _review_trust.clear()
-        page = {'search': {'issueCount': 1, 'nodes': [with_headings('comment', *headings)],
+        page = {'search': {'issueCount': 1, 'nodes': [asking],
                            'pageInfo': {'hasNextPage': False}}}
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.dict(globals(), load_review_trust=no_review_trust,
@@ -1289,15 +1328,48 @@ def selftest():
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             got = main(['stale_lanes'])
         _review_trust.clear()
-        if headings:
+        if label != 'no heading and no wait':
             check(44, f'no trust, no answer: {label}',
                   (got, out.getvalue(), err.getvalue().startswith(
                       'stale_lanes: the trusted reviewers could not be read')), (2, '', True))
         else:
             check(44, f'no trust, no answer: {label}',
                   (got, re.sub(r' idle \d+m ', ' ', out.getvalue()), trust_calls),
-                  (1, 'nifeos/nife#1 claude-code@anvil/a1 maintainer (owner unknown) '
-                      f'waiting {final}\n', []))
+                  (1, 'nifeos/nife#1 claude-code@anvil/a1 maintainer (owner unknown)\n', []))
+
+    smelter = {'__typename': 'Bot', 'login': 'nife-smelter'}
+    look_alike = {'__typename': 'User', 'login': 'nifeos-agents'}
+
+    def with_wait(form, author, body=owner_line, said=(), reviews=(), line='5 on lint'):
+        """A node with `said` and `reviews`, then `author`'s later wait for `line` as a `form`."""
+        said, reviews = list(said), list(reviews)
+        if form == 'comment':
+            said.append(comment('WAITING ' + line, later, author))
+        else:
+            reviews.append(review('WAITING ' + line, later, author))
+        return node(body=body, comments={'nodes': said}, reviews={'nodes': reviews})
+
+    for form in ('comment', 'review'):
+        for label, author in (('a stranger', stranger), ('a null author', None),
+                              ('the reviewer App', app), ('another bot', smelter),
+                              ('a user named like the agents App', look_alike)):
+            for where, got, want in (
+                    ('after a wait', with_wait(form, author, said=[asked]), stalled(60, final)),
+                    ('after an answered wait', with_wait(
+                        form, author, said=[asked], reviews=[review(heading, at)]),
+                     stalled(60, final, answered=True)),
+                    ('over the body', with_wait(
+                        form, author, body=owner_line + '\nWAITING ' + final + '\n'),
+                     stalled(60, final)),
+                    ('alone', with_wait(form, author), stalled(60, None)),
+                    ('alone on owner none', with_wait(form, author, body=none_body, line=final),
+                     None)):
+                check(45, f'an untrusted wait is ignored: {label}, {form}, {where}',
+                      assess(got, now, 20), want)
+        for label, author in (('a member', calef), ('the agents App', agents_app)):
+            check(45, f'a trusted wait counts: {label}, {form}',
+                  assess(with_wait(form, author, said=[asked]), now, 20),
+                  stalled(60, '5 on lint'))
 
     load_review_trust = real_load_review_trust
     _review_trust.clear()
