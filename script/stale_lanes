@@ -100,8 +100,8 @@ Name: provisional, minted 2026-12-13 (UTC) by lane/stale-lanes (#64). The routes
 review_wait, REVIEW_HEADERS, opens_review, timed_events, waiting_state and
 the `review` route word: provisional, minted 2026-12-19 (UTC) by lane/senior-routing (#176).
 load_beside, live_hand_offs and the `junior-start` route word: provisional, minted 2026-12-22 (UTC)
-by lane/178-junior-start (#178). load_review_trust and review_author_trusted: provisional, minted
-2026-12-22 (UTC) by lane/468-review-author (#468).
+by lane/178-junior-start (#178). load_review_trust, review_author_trusted and ReviewTrustUnread:
+provisional, minted 2026-12-22 (UTC) by lane/468-review-author (#468).
 
 # THE API CONTRACT
 
@@ -249,6 +249,10 @@ def opens_review(body):
     return False
 
 
+class ReviewTrustUnread(RuntimeError):
+    """The trusted reviewers could not be read, so no review can be judged."""
+
+
 _review_trust = []
 
 
@@ -263,14 +267,14 @@ def review_author_trusted(author):
     `[trust] review_bots` (`agents/repo-owner/config.toml`).
 
     `author` is GitHub's object, a GraphQL `author` or a REST `user`, or None. The trust is read
-    once, at the first call. `RuntimeError` when it cannot be read, so that no caller decides
-    without it.
+    once, at the first call. `ReviewTrustUnread`, a `RuntimeError`, when it cannot be read, so
+    that no caller decides without it.
     """
     if not _review_trust:
         try:
             _review_trust.append(load_review_trust())
         except Exception as error:
-            raise RuntimeError(f'the trusted reviewers could not be read: {error}')
+            raise ReviewTrustUnread(f'the trusted reviewers could not be read: {error}')
     triage, trusted = _review_trust[0]
     return triage.trust.author_trusted(triage.author_login(author), trusted)
 
@@ -304,11 +308,10 @@ def waiting_state(events, body, body_time=None):
     """`(line, answered)` for one pull request, from its events and then its body.
 
     Scan `events` newest to oldest: a review is not a wait, and it sets the `newer_review` flag
-    only when `review_author_trusted` accepts its author (only such a review sets the flag), and
-    the first event holding a WAITING line gives the line. When no event holds one, the body's
-    line is used, and the wait is answered only by a review whose author `review_author_trusted`
-    accepts, with a timestamp strictly later than
-    `body_time` (the body's `lastEditedAt`, else its `createdAt`), ISO strings comparing
+    only when `review_author_trusted` accepts its author, and the first event holding a WAITING
+    line gives the line. When no event holds one, the body's line is used, and the wait is answered
+    only by a review whose author `review_author_trusted` accepts, with a timestamp strictly later
+    than `body_time` (the body's `lastEditedAt`, else its `createdAt`), ISO strings comparing
     lexicographically; when no event has a timestamp, the array order decides, as it does for an
     event wait. The wait is answered when it is a review wait and a newer review was seen; a
     non-review wait is never answered by a review.
@@ -642,7 +645,8 @@ def main(argv):
 
     `--selftest` alone runs `selftest` and returns its value. Otherwise the accepted arguments are
     `--minutes N` and `--running-minutes N`, each at most once, in any order, each N a decimal
-    integer of at least 1; anything else prints the usage block to stderr. A `RuntimeError`,
+    integer of at least 1; anything else prints the usage block to stderr. A `ReviewTrustUnread`
+    from `collect` prints its own message and returns 2. A `RuntimeError`,
     `KeyError`, `TypeError` or `ValueError` from `collect` prints `GitHub gave no answer` and
     returns 2. Each stalled tuple is printed by `format_line`.
     """
@@ -670,6 +674,9 @@ def main(argv):
     try:
         stalled = collect(live_fetch, datetime.datetime.now(datetime.timezone.utc), minutes,
                           live_states, running_minutes, live_hand_offs)
+    except ReviewTrustUnread as error:
+        print(f'stale_lanes: {error}', file=sys.stderr)
+        return 2
     except (RuntimeError, KeyError, TypeError, ValueError) as error:
         print(f'stale_lanes: GitHub gave no answer: {error}', file=sys.stderr)
         return 2
@@ -1284,8 +1291,8 @@ def selftest():
         _review_trust.clear()
         if headings:
             check(44, f'no trust, no answer: {label}',
-                  (got, out.getvalue(),
-                   'the trusted reviewers could not be read' in err.getvalue()), (2, '', True))
+                  (got, out.getvalue(), err.getvalue().startswith(
+                      'stale_lanes: the trusted reviewers could not be read')), (2, '', True))
         else:
             check(44, f'no trust, no answer: {label}',
                   (got, re.sub(r' idle \d+m ', ' ', out.getvalue()), trust_calls),
