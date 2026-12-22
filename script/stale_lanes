@@ -1205,6 +1205,10 @@ def selftest():
                 'create table kv (key text primary key, value text not null, '
                 'time_created integer not null, time_updated integer not null)')
             connection.execute(
+                'create table session_inbox (id text primary key, session_id text not null, '
+                'type text not null, payload text not null, delivery text not null, '
+                'enqueued_seq integer not null, time_created integer not null)')
+            connection.execute(
                 'insert into session_message values (?, ?, ?, ?, ?, ?, ?)',
                 (session + '-1', session, 'idle', 1, 1797162900000, 1797162900000,
                  '{"time":{"created":1797162900000},"outcome":"interrupted"}'))
