@@ -346,10 +346,11 @@ When the Claude subscription's limit is reached, no reviewer runs: a review wait
 and the sweep leaves it standing until the limit resets. The launcher is the test: `script/opencode_junior
 start` exits with `Claude Code did not start the reviewer` and the reason. Do not assume the state;
 see the refusal. A review answers the wait as
-`script/stale_lanes` ("RULE 5") says. The shepherd starts the reviewer at each sweep. A start
-refused for a slot waits in the review queue, and one refused for another reason waits for the
-sweep, which tries it again. The session that runs the orchestrator runs `script/review_wait next`
-at each check, before it seats or sweeps.
+`script/stale_lanes` ("RULE 5") says. Only a review by a member of a trusted organization or by the
+reviewer's App counts; any other leaves the wait standing. The shepherd starts the reviewer at each
+sweep. A start refused for a slot waits in the review queue, and one refused for another reason
+waits for the sweep, which tries it again. `script/orchestrator pass` runs `script/review_wait next`
+first, and the session that runs the orchestrator runs it at each check, before it seats or sweeps.
 
 Whoever starts a plan or final reviewer starts it under `script/review_wait run <owner>/<repo>#<N>
 -- start ...`, which is the waiter on its exit: the launcher's foreground `start` returns when the
@@ -690,14 +691,16 @@ gh search issues --owner nifeos --owner partsfoundry --label repo-ledger --state
 It seats an owner for a repository when all four tests hold, from a checkout of
 nifeos/agent_workflow. Step 0 comes first, once for each check and before that check starts a sweep:
 
-0. Move the checkout to current main, so that every run started from it follows the rules that have
-   merged. Run `git fetch -q origin`. Then, unless `script/opencode_junior status` prints a `row`
-   line with `alive=yes` whose `dir=` is the checkout, run `git checkout -q --detach origin/main`;
-   a move would change the files under such a run. A run whose `dir=` is another worktree does not
-   stop the move, although its launcher, configuration and rule hook are read from the checkout.
-   When the checkout is skipped or fails, the report says so and gives the commits it is behind
-   (`git rev-list --count HEAD..origin/main`). When the fetch fails, the report says that instead
-   of a count.
+0. Move the checkout to the commit the fleet runs, so that every run started from it follows the
+   rules that have merged and passed the rehearsal. Run `script/stable_worktree move` and put what
+   it prints in the report. It fetches, then checks the checkout out at the promoted commit, or at
+   current main on a host where following `stable` is off. When it prints `not moved: <why>`, the
+   checkout stays where it is, and the report gives that line and the `commit` line of
+   `script/opencode_junior status`, which says how far behind main the runs are. When it exits 1
+   with only a line that begins `stable_worktree:`, the report gives that line for the maintainer.
+   The pass goes on, and a start that is refused for the same reason ends it.
+   `script/orchestrator pass` runs `move` itself: it ends when it moved the checkout, and where
+   following `stable` is off it starts no new owner while a session keeps the checkout behind.
 1. `agents/repo-owner/scripts/lease.py status <owner>/<repo>` prints `<owner>/<repo>: free`, or a
    line that ends `, stale`.
 2. `script/opencode_junior status` prints no `row` or `queued` line with
@@ -729,10 +732,14 @@ the ledger and release the seat as the last action.
 ```
 
 When the launcher queues the start instead of running it (`orchestrator: queued <position>
-(<reason>)`), the pass ends there and the orchestrator's report names the queued seat; the
-launcher starts it when a slot frees, and test 2 keeps the next pass from seating that repository
-twice. The orchestrator does not run `script/opencode_junior drain`, which starts every queued
-start, not only its own. Otherwise the pass ends when it has checked every repository it read.
+(<reason>)`), the pass ends there and the orchestrator's report names the queued seat. The next
+`script/orchestrator pass` starts it, and test 2 keeps the next pass from seating that repository
+twice. Where no timer runs passes, the orchestrator does: at each check, after
+`script/review_wait next` and before it seats or sweeps, it runs `script/opencode_junior drain`
+again and again until that prints `orchestrator: queue empty` or `orchestrator: queued`, or fails,
+and runs the waiter for each `session` it prints. It drains every queued start, its own or not. A
+queued start that was not detached holds `drain` until it ends, as any foreground start does.
+Otherwise the pass ends when it has checked every repository it read.
 
 ## The report line
 

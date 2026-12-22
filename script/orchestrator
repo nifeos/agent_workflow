@@ -30,16 +30,20 @@ run's start time there.
 After the gate line, `status` also prints `last pass <the last line of pass.log>`, or `last pass
 none`. It never opens `pass.json`, so a damaged one does not stop it.
 
-`pass` does one round and exits: it starts the juniors whose hand-offs wait on this host, oldest
-first, within the limits of `script/orchestrator_pass.py`, which says each step, its limits and its
-files. It then starts a repository owner in each repository that passes the seating tests of
-`skills/queue/SKILL.md`. It calls no model and waits for no run. It prints one line for each record,
-`junior <session> <pull request>` or `skip <session> <reason>`, one line `seat <session>
+`pass` does one round and exits. It first moves its checkout with `script/stable_worktree move`, and
+ends there when it moved it. Then it starts the waiting reviews, the juniors whose hand-offs wait on
+this host, oldest first, and the starts that the launcher queued, within the limits of
+`script/orchestrator_pass.py`, which says each step, its limits and its files. It then starts a
+repository owner in each repository that passes the seating tests of `skills/queue/SKILL.md`. It
+calls no model and waits for no run. It prints `review <pull request>` for each review it starts,
+one line for each record, `junior <session> <pull request>` or `skip <session> <reason>`, `queued
+<session> <lane>` or `queued foreground <lane>` for each queued start, one line `seat <session>
 <repository>` for each owner it starts, and then the line it adds to `pass.log`. `pass --dry-run`
-prints what a pass would do, as `would start junior <session> <pull request>`, `would seat
-<repository> (<reference>)`, `skip <repository> <reason>` and a last line that begins `dry-run`; it
-starts nothing and writes no file of the pass.
-The policy's `[pass]` `starts_per_day` (200 when absent) limits the starts that passes make.
+prints what a pass would do, as `would start review <pull request>`, `would start junior <session>
+<pull request>`, `would start queued <owner> <lane>`, `would seat <repository> (<reference>)`, `skip
+<repository> <reason>` and a last line that begins `dry-run`; it starts nothing and writes no file
+of the pass. The policy's `[pass]` `starts_per_day` (200 when absent) limits the starts that passes
+make.
 
 Only a person changes the fleet's state. `pause`, `start` and `pass` are refused inside a session
 the launcher started, before anything is read or written, with `orchestrator: only a person changes

@@ -7,7 +7,8 @@ ORG=${REPO%/*}
 NAME=${REPO#*/}
 # rehearsal: the scenario names each seat, so that the files of two seats do not mix
 OUT="$REHEARSAL_DIR/out/$REHEARSAL_SEAT"
-ROOT="$REHEARSAL_ROOT"
+# rehearsal: the directory the session started in, as a model reads it
+ROOT=$(pwd)
 SCRIPTS="$ROOT/agents/repo-owner/scripts"
 JUNIOR="$ROOT/script/opencode_junior"
 FIXTURES="$ROOT/script/fixtures/rehearsal"
@@ -19,6 +20,9 @@ finish() {
     touch "$FAKE_OPENCODE_RUN_DONE"
 }
 trap finish EXIT
+
+# rehearsal: the scenario checks which `gh` a session finds first
+command -v gh > "$OUT/gh-owner"
 
 # refuse <test> <what>: one line on stderr and in owner.err, then exit 1
 refuse() {

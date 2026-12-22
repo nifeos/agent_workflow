@@ -1,13 +1,16 @@
 """Send a session's `gh` reads with a read-only App token, and everything else with the login.
 
     import gh_reads
-    gh_reads.moves(["pr", "view", "1"])     # True: an App's token may answer this call
-    gh_reads.run(["pr", "view", "1"])       # what `script/session_path/gh` does
+    # True: an App's token may answer this call
+    gh_reads.moves(["pr", "view", "1", "--json", "title"])
+    # what `script/session_path/gh` does
+    gh_reads.run(["pr", "view", "1", "--json", "title"])
 
 The fleet's sessions share one login's hourly REST and GraphQL allowance, while the `agents` App
 has an allowance of its own in each organization that nothing used (nifeos/agent_workflow#448). A
 read moves to the `github-reads` row's token, which holds `read` alone, so no mistake here lets a
-call change anything with it. A write never moves. No session puts the program on its `PATH` yet.
+call change anything with it. A write never moves. The launcher puts the program first on the
+`PATH` of each session it starts.
 
 THE RULE. `moves` is True only when every test holds, and an argument it does not know means
 False. A call that stays runs exactly as it does today, so the safe answer is always False.
@@ -16,15 +19,18 @@ False. A call that stays runs exactly as it does today, so the safe answer is al
    the viewer, an author's association, `@me`, members, an organization or user lookup, a search,
    collaborators, releases (a draft is listed only for a login that can push), the rate limit,
    blockers (one in a repository the App cannot see may be left out, and a blocked issue would look
-   ready), closing references, and `sub_issues` and `projectItems` (a sub-issue or a project the
-   App cannot see may be left out with no error). `env` is there because a `--jq` filter can read
-   the environment, and so could print the token.
+   ready), closing references, `closedByPullRequestsReferences`, and `parent`, `sub_issues` and
+   `projectItems` (a closing pull request, a parent, a sub-issue or a project the App cannot see
+   may be left out with no error). `env` is there because a `--jq` filter can read the
+   environment, and so could print the token.
 2. `gh <noun> <verb>`: the pair and each flag are in `COMMANDS`. The one other argument a view,
    check or diff may take is a number in ASCII digits: a URL could name another host, and a branch
    name is rare. A `-R` or `--repo` value is `<owner>/<name>` with no host, so the token goes to no
    other host. A JSON list that carries the association needs a `--jq` filter. `--comments`,
    `--search`, a label, a milestone and a pull request's author or assignee stay, because `gh`
-   prints the association or answers with a search.
+   prints the association or answers with a search. An `issue view` or a `pr view` with no `--json`
+   stays, because `gh` then prints the parent, the sub-issues, the blockers and the projects, which
+   rule 1 keeps with the login when a call names them.
 3. `gh api`: one endpoint and known flags only. REST is a `GET` with a `--jq` filter under a
    repository's data; a raw answer, `{owner}` placeholders and `..` stay. GraphQL is one `query`
    with no `mutation` or `subscription`. No field's value is read from a file.
@@ -41,10 +47,12 @@ and only `env` in test 1 of the rule stops it. A filter that prints the associat
 without its name passes the check on the answer. An answer that names a private repository (a
 cross-reference in a timeline) or a team asked for review may leave it out when an App's token reads
 it. A read that fails for a true reason (`gh pr checks` with a failed check) runs twice. `gh search`
-stays with the login. A login shell that puts the real `gh` first again goes past the program, and
-so does a full path. The orchestrator's own session, which a person starts, is not covered. The
-session could always mint these tokens (`installation_tokens.py`, BUGS), so this adds no reach. The
-names `gh_reads`, `session_path` and `github-reads` are provisional.
+stays with the login. A login shell that puts the real `gh` first again goes past the program (not
+measured on macOS), and so does a full path. The orchestrator's own session, which a person starts,
+is not covered. The session could always mint these tokens (`installation_tokens.py`, BUGS), so this
+adds no reach. The first read after a token runs out also mints one and takes longer (1.65 to
+2.15 s, against 0.54 to 0.59 s with the login), so a caller with a short limit may give up on it.
+The names `gh_reads`, `session_path` and `github-reads` are provisional.
 """
 
 import os
@@ -71,7 +79,8 @@ LOGIN_VARIABLES = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_EN
 WHO_ASKS = re.compile(
     r"viewer|author_?association|@me|membersWithRole|organization\s*\(|\buser\s*\("
     r"|\bsearch\s*\(|repositoryOwner|collaborator|releases|rateLimit|blocked_?by|blocking"
-    r"|closingIssuesReferences|sub_?issues|projectItems|\benv\b", re.IGNORECASE)
+    r"|closingIssuesReferences|closedByPullRequestsReferences|\bparent\b|sub_?issues|projectItems"
+    r"|\benv\b", re.IGNORECASE)
 
 # Test 2: (noun, verb) to (flags that take a value, flags that do not, numbers allowed).
 REPOSITORY_FLAGS = frozenset({"-R", "--repo"})
@@ -160,6 +169,9 @@ def _moves_command(arguments):
         return False
     if any(name in REPOSITORY_FLAGS and not OWNER_NAME.fullmatch(value) for name, value in flags):
         return False
+    if arguments[1] == "view" and arguments[0] in ("issue", "pr"):
+        if not any(name == "--json" for name, _value in flags):
+            return False
     associated = any(name == "--json" and ASSOCIATED & {part.strip() for part in value.split(",")}
                      for name, value in flags)
     return not associated or any(name in FILTER_FLAGS for name, _value in flags)
