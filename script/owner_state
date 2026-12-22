@@ -7,10 +7,11 @@
 
 `hook` is a Claude Code hook. Wired on SessionStart, UserPromptSubmit, Stop, StopFailure, Interrupt,
 SessionEnd, SubagentStart, SubagentStop and PostToolUse on TaskStop, it keeps one small record per
-agent and per top-level session in a machine-local directory. `show` reads those records, and the
-lock `script/opencode_junior` holds, and prints one line per owner: whether the agent an owner
-string names is `running`, `idle`, `ended` or `unknown`, with how long ago its record was written.
-The shepherd reads it to route a stalled lane (#71).
+agent and per top-level session in a machine-local directory. `show` reads those records, the lock
+`script/opencode_junior` holds, and, when an opencode owner has no lock file, the opencode store,
+and prints one line per owner: whether the agent an owner string names is `running`, `idle`,
+`ended` or `unknown`, with how long ago its record was written. The shepherd reads it to route a
+stalled lane (#71).
 
 TWO LAYERS. The supervised thing is a turn of an agent inside a harness process, so a record holds
 both. A turn is running from the hook events: `SubagentStart` (at launch and each time
@@ -26,7 +27,8 @@ directory is created 0700 and each record 0600. A record holds exactly these key
 session, state, time, pid, pid_start, pid_namespace and agent_type. It holds no prompt, brief or
 path, and never lives in a repository. The `agent` is a subagent's handle, or `session-<session_id>`
 for a top-level session. `owner` is `claude-code@<host>/<agent>`. `pid_namespace` is the hook's pid
-namespace, so a reader in another one reads `unknown`.
+namespace, so a reader in another one reads `unknown`. The opencode store is `$OPENCODE_DB`, else
+`~/.local/share/opencode/opencode.db`; its schema is opencode's own.
 
 WHAT SHOW SAYS. `show <owner>...` prints one line per argument:
   - an owner whose host is not this machine, or whose form is not
@@ -34,8 +36,15 @@ WHAT SHOW SAYS. `show <owner>...` prints one line per argument:
   - an owner that names a UUID (`script/agent_id`'s form) is found in the agent ledger and read as
     its handle; `unknown` when the ledger does not resolve it to a handle under the owner's harness
     on this machine;
-  - an opencode owner is `running` while its lock is held, `ended` when the lock file exists and is
-    free, and `unknown` when there is no lock file;
+  - an opencode owner is `running` while its lock is held and `ended` when the lock file exists and
+    is free; with no lock file, it reads the last record of the session in the opencode store,
+    read-only, from `$OPENCODE_DB` else `~/.local/share/opencode/opencode.db`: an `idle` record
+    with no `job.background` row marked `"running"` for the session, whatever its outcome, reads
+    `ended` with the record's time, and no store, no session, a store it cannot read, a lock that
+    cannot be opened, a last record that is not `idle`, or a session with a `job.background` entry
+    whose `status` is `"running"` and whose `recovery` names it reads `unknown`. A last record that
+    is not `idle` and a `job.background` row marked `"running"` keep a run that is still going
+    `unknown`, never `ended`;
   - a Claude Code owner is `unknown` with no record or no parseable time, or with no record of its
     session; `ended` when its session's state is ended or its session's process is gone; `running`
     when its record is running and its pid and start are its session's; otherwise `idle`.
@@ -68,7 +77,15 @@ BUGS.
   the namespace.
 - Off Linux the start is `ps -o lstart`, which has one-second resolution and is computed from the
   wall clock, so a clock step can make a living session read `ended`.
-- An opencode owner reads `unknown` from its `mint` until its run takes the lock, and has no age.
+- An opencode owner reads `unknown` from its `mint` until its run takes the lock unless its
+  session's last record is already `idle` and no `job.background` row marked `"running"` names its
+  session, which reads `ended`; lock lines have no age and a store `ended` line has the record's
+  time. The store's format is opencode's own and can change, so an unreadable store, a malformed
+  `job.background` row or a last record that is not an `idle` row stays `unknown`. A session whose
+  store still holds a `job.background` row with status `"running"` reads `unknown` even if its job
+  was lost, since the store cannot tell a lost job from a running one (as read on 2026-12-22: 30
+  such rows, all `"running"`, the oldest eight days old, all in top-level sessions). A read-only
+  open of a store another process holds in write-ahead mode can fail and reads `unknown`.
 - A `Stop` that comes without `background_tasks` (the task registry unreachable), or whose list
   names a running subagent without a `running` record of the session, reconciles nothing; a `Stop`
   whose list names running subagents demotes only records older than the oldest of them, since a
@@ -91,6 +108,7 @@ import os
 import re
 import shlex
 import socket
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -151,6 +169,66 @@ def cache_dir(env):
 
 def opencode_lock(agent, env):
     return os.path.join(cache_dir(env), "sessions", agent + ".lock")
+
+
+def opencode_store(env):
+    """The opencode store path from `env`."""
+    if env.get("OPENCODE_DB"):
+        return env["OPENCODE_DB"]
+    return os.path.join(os.path.expanduser("~"), ".local", "share", "opencode", "opencode.db")
+
+
+def opencode_ended_time(agent, env):
+    """The time of `agent`'s last opencode record when it says the run ended, else None.
+
+    The store is opened read-only. "Last record" is the row with the highest `seq`. The store's
+    `kv` rows mark opencode's background jobs whose completion it has not recorded. None is
+    returned when the store cannot be opened or read, when no row matches, when the last record's
+    type is not `idle`, when its `time_created` is not an integer, when a `job.background` row is
+    not a JSON object with an object `recovery` and a string `status`, when such a row names this
+    session as `sessionID` or `parentSessionID` with status `running`, and when the time cannot be
+    converted.
+    """
+    connection = None
+    try:
+        connection = sqlite3.connect("file:%s?mode=ro" % opencode_store(env), uri=True)
+        row = connection.execute(
+            "select type, time_created from session_message"
+            " where session_id = ? order by seq desc, time_created desc, id desc limit 1",
+            (agent,)).fetchone()
+        if (row is None or row[0] != "idle" or not isinstance(row[1], int)
+                or isinstance(row[1], bool)):
+            return None
+        for value in connection.execute("select value from kv where key like 'job.background/%'"):
+            try:
+                job = json.loads(value[0])
+            except (TypeError, ValueError):
+                return None
+            if not isinstance(job, dict):
+                return None
+            recovery = job.get("recovery")
+            if not isinstance(recovery, dict):
+                return None
+            status = job.get("status")
+            if not isinstance(status, str):
+                return None
+            if status == "running" and (recovery.get("sessionID") == agent
+                                        or recovery.get("parentSessionID") == agent):
+                return None
+        stamp = row[1]
+    except sqlite3.Error:
+        return None
+    finally:
+        if connection is not None:
+            try:
+                connection.close()
+            except sqlite3.Error:
+                pass
+    try:
+        when = datetime.datetime.fromtimestamp(stamp // 1000, datetime.timezone.utc)
+    except (ValueError, OverflowError, OSError):
+        return None
+    return when.strftime(TIME_FORMAT)
 
 
 def local_host():
@@ -473,12 +551,14 @@ def hook(stream=None, env=None):
 
 
 def opencode_state(agent, env):
+    """`running` while the lock is held, `ended` when the lock file is free, None when there is no
+    lock file, and `unknown` when the lock path exists and cannot be opened."""
     try:
         fd = os.open(opencode_lock(agent, env), os.O_RDWR)
     except FileNotFoundError:
         return None
     except OSError:
-        return None
+        return "unknown"
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -532,7 +612,16 @@ def state_of(owner, directory, env, here, now, alive_fn=alive):
         if not OPENCODE_FORM.match(agent):
             return unknown
         state = opencode_state(agent, env)
-        return owner + " " + (state or "unknown")
+        if state is not None:
+            return owner + " " + state
+        time_text = opencode_ended_time(agent, env)
+        when = parse_time(time_text) if time_text is not None else None
+        if when is None:
+            return unknown
+        minutes = int((now - when).total_seconds() // 60)
+        if minutes < 0:
+            minutes = 0
+        return owner + " ended " + str(minutes) + "m since " + time_text
     if not AGENT_FORM.match(agent):
         return unknown
     record = read_record(record_path(directory, agent))
@@ -594,6 +683,23 @@ def selftest():
         directory = tempfile.mkdtemp(dir=base)
         os.chmod(directory, 0o700)
         return directory
+
+    def store(path, rows, jobs=()):
+        """A SQLite store at `path` with opencode's `session_message` and `kv` tables and rows."""
+        connection = sqlite3.connect(path)
+        try:
+            connection.execute(
+                "create table session_message (id text primary key, session_id text,"
+                " type text, seq integer, time_created integer, time_updated integer, data text)")
+            connection.execute(
+                "create table kv (key text primary key, value text not null,"
+                " time_created integer not null, time_updated integer not null)")
+            connection.executemany(
+                "insert into session_message values (?, ?, ?, ?, ?, ?, ?)", rows)
+            connection.executemany("insert into kv values (?, ?, ?, ?)", jobs)
+            connection.commit()
+        finally:
+            connection.close()
 
     def build(directory, agent, session, state, time, pid=None, pid_start=None,
               pid_ns=UNRESOLVED, agent_type=None):
@@ -835,7 +941,8 @@ def selftest():
 
             agent_id = load_script("agent_id")
             ledger = os.path.join(tmp, "agents.jsonl")
-            ledger_env = {"AGENT_WORKFLOW_LEDGER": ledger, "XDG_CACHE_HOME": tmp}
+            ledger_env = {"AGENT_WORKFLOW_LEDGER": ledger, "XDG_CACHE_HOME": tmp,
+                          "OPENCODE_DB": os.path.join(tmp, "absent.db")}
             U1 = agent_id.mint(ledger, None, "claude-code", handle="a1", host=host)
             directory = main27(tmp)
             check("42 a UUID owner resolves to its handle",
@@ -886,7 +993,7 @@ def selftest():
                            {"AGENT_WORKFLOW_LEDGER": tmp, "XDG_CACHE_HOME": tmp}, {H}, NOW_DT),
                   "claude-code@" + host + "/" + U1 + " unknown")
 
-            opencode_env = {"XDG_CACHE_HOME": tmp}
+            opencode_env = {"XDG_CACHE_HOME": tmp, "OPENCODE_DB": os.path.join(tmp, "absent.db")}
             zero = "ses_" + "0" * 26
             lock = opencode_lock(zero, opencode_env)
             os.makedirs(os.path.dirname(lock), mode=0o700, exist_ok=True)
@@ -1137,6 +1244,131 @@ def selftest():
                   (state(hookdir, "t1"), read_record(record_path(hookdir, "t1"))["time"],
                    state(hookdir, "t2")),
                   ("running", "2026-12-13T13:00:00Z", "running"))
+
+            S_INT = "ses_" + "1" * 26
+            S_OK = "ses_" + "2" * 26
+            S_FAIL = "ses_" + "3" * 26
+            S_ACTIVE = "ses_" + "4" * 26
+            S_USER = "ses_" + "5" * 26
+            S_BADTIME = "ses_" + "6" * 26
+            S_LOCKED = "ses_" + "7" * 26
+            S_DIR = "ses_" + "8" * 26
+            S_SHELL = "ses_" + "a" * 26
+            S_SUBAGENT = "ses_" + "b" * 26
+            S_DONE = "ses_" + "c" * 26
+
+            def idle_row(agent, seq, created, outcome):
+                return (agent + "-" + str(seq), agent, "idle", seq, created, created,
+                        '{"time":{"created":%d},"outcome":"%s"}' % (created, outcome))
+
+            good = os.path.join(tmp, "good.db")
+            store(good, [
+                idle_row(S_INT, 1, 1797162900000, "interrupted"),
+                idle_row(S_OK, 1, 1797159600000, "succeeded"),
+                idle_row(S_FAIL, 1, 1797162900000, "failed"),
+                idle_row(S_ACTIVE, 1, 1797162900000, "interrupted"),
+                (S_ACTIVE + "-2", S_ACTIVE, "assistant", 2, 1797163000000, 1797163000000,
+                 '{"time":{"created":1797163000000}}'),
+                (S_USER + "-1", S_USER, "user", 1, 1797162900000, 1797162900000,
+                 '{"time":{"created":1797162900000}}'),
+                (S_BADTIME + "-1", S_BADTIME, "idle", 1, "not-a-time", 0,
+                 '{"time":{"created":0},"outcome":"succeeded"}'),
+                idle_row(S_LOCKED, 1, 1797162900000, "interrupted"),
+                idle_row(S_DIR, 1, 1797162900000, "interrupted"),
+                idle_row(S_SHELL, 1, 1797162900000, "succeeded"),
+                idle_row(S_SUBAGENT, 1, 1797162900000, "succeeded"),
+                idle_row(S_DONE, 1, 1797162600000, "succeeded"),
+                (S_DONE + "-2", S_DONE, "synthetic", 2, 1797162720000, 1797162720000,
+                 '{"time":{"created":1797162720000},"metadata":{"source":"shell",'
+                 '"state":"completed"}}'),
+                idle_row(S_DONE, 3, 1797162900000, "succeeded"),
+            ], [
+                ("job.background/msg_shell",
+                 '{"id":"sh_test","notificationID":"msg_shell","recovery":{"kind":"shell",'
+                 '"sessionID":"' + S_SHELL + '","shellID":"sh_test","command":"sleep 1"},'
+                 '"status":"running"}', 1797162900000, 1797162900000),
+                ("job.background/msg_subagent",
+                 '{"id":"ses_child","notificationID":"msg_subagent","recovery":{"kind":'
+                 '"subagent","parentSessionID":"' + S_SUBAGENT + '",'
+                 '"childSessionID":"ses_child","agent":"junior-engineer","description":"x"},'
+                 '"status":"running"}', 1797162900000, 1797162900000),
+            ])
+            good_env = {"XDG_CACHE_HOME": tmp, "OPENCODE_DB": good}
+
+            def store_state(agent, env=None):
+                return state_of("opencode@" + host + "/" + agent, fresh(tmp), env or good_env,
+                                {H}, NOW_DT)
+
+            check("72 a store idle record reads ended",
+                  store_state(S_INT),
+                  "opencode@" + host + "/" + S_INT + " ended 5m since 2026-12-13T11:55:00Z")
+
+            check("73 a store idle record an hour old",
+                  store_state(S_OK),
+                  "opencode@" + host + "/" + S_OK + " ended 60m since 2026-12-13T11:00:00Z")
+
+            check("74 a failed run's idle record reads ended",
+                  store_state(S_FAIL),
+                  "opencode@" + host + "/" + S_FAIL + " ended 5m since 2026-12-13T11:55:00Z")
+
+            check("75 a last record that is not idle reads unknown",
+                  store_state(S_ACTIVE), "opencode@" + host + "/" + S_ACTIVE + " unknown")
+
+            check("76 a user record reads unknown",
+                  store_state(S_USER), "opencode@" + host + "/" + S_USER + " unknown")
+
+            check("77 a time that is not an integer reads unknown",
+                  store_state(S_BADTIME), "opencode@" + host + "/" + S_BADTIME + " unknown")
+
+            unknown_session = "ses_" + "9" * 26
+            check("78 a session with no row reads unknown", store_state(unknown_session),
+                  "opencode@" + host + "/" + unknown_session + " unknown")
+
+            check("79 an absent store reads unknown", store_state(
+                S_INT, {"XDG_CACHE_HOME": tmp, "OPENCODE_DB": os.path.join(tmp, "absent.db")}),
+                "opencode@" + host + "/" + S_INT + " unknown")
+
+            text = os.path.join(tmp, "text.db")
+            with open(text, "w", encoding="utf-8") as plain:
+                plain.write("this is not a SQLite database\n")
+            check("80 a store that is not a database reads unknown", store_state(
+                S_INT, {"XDG_CACHE_HOME": tmp, "OPENCODE_DB": text}),
+                "opencode@" + host + "/" + S_INT + " unknown")
+
+            lock = opencode_lock(S_LOCKED, good_env)
+            os.makedirs(os.path.dirname(lock), mode=0o700, exist_ok=True)
+            held = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                fcntl.flock(held, fcntl.LOCK_EX)
+                line = store_state(S_LOCKED)
+            finally:
+                fcntl.flock(held, fcntl.LOCK_UN)
+                os.close(held)
+            check("81 a held lock reads running", line,
+                  "opencode@" + host + "/" + S_LOCKED + " running")
+
+            check("82 a free lock reads ended with no age", store_state(S_LOCKED),
+                  "opencode@" + host + "/" + S_LOCKED + " ended")
+
+            os.makedirs(opencode_lock(S_DIR, good_env), exist_ok=True)
+            check("83 a lock path that cannot be opened reads unknown", store_state(S_DIR),
+                  "opencode@" + host + "/" + S_DIR + " unknown")
+
+            check("84 a running shell job reads unknown", store_state(S_SHELL),
+                  "opencode@" + host + "/" + S_SHELL + " unknown")
+
+            check("85 a running subagent job reads unknown", store_state(S_SUBAGENT),
+                  "opencode@" + host + "/" + S_SUBAGENT + " unknown")
+
+            check("86 a completed job's last idle record reads ended", store_state(S_DONE),
+                  "opencode@" + host + "/" + S_DONE + " ended 5m since 2026-12-13T11:55:00Z")
+
+            badjob = os.path.join(tmp, "badjob.db")
+            store(badjob, [idle_row(S_INT, 1, 1797162900000, "interrupted")],
+                  [("job.background/msg_bad", "not json", 1797162900000, 1797162900000)])
+            check("87 a malformed job row reads unknown", store_state(
+                S_INT, {"XDG_CACHE_HOME": tmp, "OPENCODE_DB": badjob}),
+                "opencode@" + host + "/" + S_INT + " unknown")
     except Exception as error:
         failures.append(("selftest stopped early", None,
                          type(error).__name__ + ": " + str(error)))

@@ -110,7 +110,8 @@ at most 1000 pull requests; past that, one line on stderr names the count and th
 read. Private repositories are left out on purpose (`is:public`), since a WAITING reason from one
 could carry machine-local text into the public ownership table; a lane there is swept by hand.
 Only the last five comments and last 20 reviews are read for a WAITING reason. An owner line
-anywhere but the body's first line is not read. An owner on another machine, or one the hook has no record of, reads
+anywhere but the body's first line is not read. An owner on another machine, or one whose state
+`script/owner_state` cannot read, reads
 `unknown` and routes to the maintainer; the routes are only as exact as `script/owner_state` (its
 BUGS). An owner string in a WAITING reason is read only from the reason's last WAITING line. A
 review with an empty body, such as a reply to an inline thread, or with a null `submittedAt` is
@@ -126,6 +127,7 @@ import io
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -1094,6 +1096,58 @@ def selftest():
     check(36, 'a junior wait is not answered by a review',
           assess(junior_wait, now, 20),
           stalled(60, 'junior ses_x on nifeos/nife#1'))
+
+    session = 'ses_' + 'a' * 26
+    owner = ''
+    with tempfile.TemporaryDirectory() as store_dir, \
+            tempfile.TemporaryDirectory() as cache_home, \
+            tempfile.TemporaryDirectory() as owners_home, \
+            tempfile.TemporaryDirectory() as state_home:
+        store = os.path.join(store_dir, 'opencode.db')
+        connection = sqlite3.connect(store)
+        try:
+            connection.execute(
+                'create table session_message (id text primary key, session_id text, '
+                'type text, seq integer, time_created integer, time_updated integer, data text)')
+            connection.execute(
+                'create table kv (key text primary key, value text not null, '
+                'time_created integer not null, time_updated integer not null)')
+            connection.execute(
+                'insert into session_message values (?, ?, ?, ?, ?, ?, ?)',
+                (session + '-1', session, 'idle', 1, 1797162900000, 1797162900000,
+                 '{"time":{"created":1797162900000},"outcome":"interrupted"}'))
+            connection.commit()
+        finally:
+            connection.close()
+        saved = {name: os.environ.get(name)
+                 for name in ('OPENCODE_DB', 'XDG_CACHE_HOME', 'AGENT_WORKFLOW_OWNERS',
+                              'XDG_STATE_HOME')}
+        had = {name: name in os.environ for name in saved}
+        try:
+            os.environ['OPENCODE_DB'] = store
+            os.environ['XDG_CACHE_HOME'] = cache_home
+            os.environ['AGENT_WORKFLOW_OWNERS'] = owners_home
+            os.environ['XDG_STATE_HOME'] = state_home
+            host = load_owner_state().local_host()
+            owner = 'opencode@' + host + '/' + session
+            page = {'search': {'issueCount': 1,
+                               'pageInfo': {'hasNextPage': False, 'endCursor': None},
+                               'nodes': [node(body='**Lane:** `lane/x` · **Owner:** `' + owner
+                                              + '` since 2026-12-13T09:00Z\n')]}}
+
+            def page_fetch(after):
+                return page
+            got = collect(page_fetch, now, 20, live_states, 180)
+        except Exception as error:
+            got = f'raised {error!r}'
+        finally:
+            for name, value in saved.items():
+                if had[name]:
+                    os.environ[name] = value
+                else:
+                    os.environ.pop(name, None)
+    check(37, 'a store-backed ended owner routes new-lane', got,
+          [('nifeos/nife#1', owner, 60, None, 'new-lane', 'owner ended', False)])
 
     bad = 0
     for case, label, got, want in checks:
