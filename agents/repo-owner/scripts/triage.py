@@ -87,8 +87,8 @@ label and is not waiting on its author is older than `age_hours` (strictly great
 given. It prints nothing for a repository with no such issue older than `age_hours`: every
 untriaged issue is fresh, untrusted, waiting on its author, or held incomplete, or there is none.
 Waiting on its author means the issue is incomplete, carries a trusted `Triage: missing` comment,
-and is not fleet-agent-filed. A fleet-agent issue waiting on its owner and a complete issue carrying
-such a comment are reported, as `inbox` labels them.
+and is not fleet-agent-filed. A fleet-agent issue waiting on its owner is reported, for the owner to
+fill. A complete issue carrying such a comment is reported too, as `inbox` labels it.
 
 `stale` calls `now()` once, loads trust once with `trust.load_trust(settings, run=gh)`, acts on
 trusted authors only, and prints no title.

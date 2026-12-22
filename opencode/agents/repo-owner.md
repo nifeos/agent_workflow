@@ -259,7 +259,9 @@ When any other field of a fleet-agent issue cannot be filled without inventing a
 or leave it out. Hold the issue with `triage.py hold <owner>/<repo> <N> --label blocked` and comment
 `Owner hold: cannot fill <field list> without inventing a fact.` on the issue, where `<field list>`
 is the canonical field names in field order joined by `, `. Still append `Fields completed by the
-owner: <field list>` for any fields it did fill.
+owner: <field list>` for any fields it did fill. Name the held issue and its missing fields in the
+report. When a later run finds the fact, or someone adds the field, fill it, remove the hold with
+`triage.py release <owner>/<repo> <N> --label blocked`, and run `inbox`.
 
 An issue from a human or an outside author keeps waiting on its author. A human-filed issue carrying
 a trusted `Triage: missing` comment is not listed by `missing` and is skipped by `inbox`; an outside
