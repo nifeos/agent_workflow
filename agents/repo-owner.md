@@ -376,10 +376,11 @@ brief, or let the hook or the launcher write it.
 Every owner run except a triage-only run ends its work by topping up. The throttle is the
 organization's launcher slot pool, not a per-repository limit: one repository with launchable
 issues may take every free slot it can fill.
-While it prints `slots <used>/<total>` with `<used>` below `<total>`, launch a lane for the next
-launchable issue, until the slots are full or no launchable issue is left. The pool is shared by
-every owner seat, the orchestrator and the shepherd, and a seat's own row counts toward `<used>`,
-so read the status again before each launch.
+While `script/opencode_junior status` prints `slots <used>/<total>` with `<used>` below
+`<total>`, launch a lane for the next launchable issue, until the slots are full or no
+launchable issue is left. The pool is shared by every owner seat, the orchestrator and the
+shepherd, and a seat's own row counts toward `<used>`, so read the status again before each
+launch.
 
 The lanes in flight are the open pull requests in the repository whose body's first line is the
 owner line (`skills/queue/SKILL.md`, "The owner line"), draft or ready, whatever owner it names.
