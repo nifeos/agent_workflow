@@ -315,9 +315,10 @@ rule.
 At each turn, after rulings and before the top-up, run `deps.py migrate <owner>/<repo>`. It turns
 each existing issue-to-issue `Blocked-by:` line, and each issue-to-pull-request line whose pull
 request closes an issue, into a native dependency and removes the line; it clears each remaining
-text line in an issue body whose blocker is merged or completed. It acts only on an issue whose
-author is trusted, and prints `untrusted intake` for another author's issue with a dependency
-line. `--dry-run` prints the actions and changes nothing.
+text line in an issue body whose blocker is merged or completed. A line with any word beside its
+targets is left as it is. It acts only on an issue whose author is trusted, and prints `untrusted
+intake` for another author's issue with a dependency line. `--dry-run` prints the actions and
+changes nothing.
 
 The blocked side is authoritative. The other side may link back, and does not owe it. Run
 `deps.py graph <owner>/<repo>` to read the active graph and `deps.py check <owner>/<repo>` to find
