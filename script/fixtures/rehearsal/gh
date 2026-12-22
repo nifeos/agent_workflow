@@ -1,0 +1,507 @@
+#!/usr/bin/env python3
+"""The stand-in for `gh` in `script/rehearsal`: no network, and one JSON file of state.
+
+It answers only the calls the role scripts and the scenario make, matched on the whole argument
+list. Any other call, any other flag or JSON field, and any unknown repository, number or GraphQL
+digest, is recorded in the state's `refused` list and exits 1 with
+`rehearsal gh: no answer for: <arguments>` on stderr. It never answers an unknown call with an
+empty result.
+
+A GraphQL query is matched on the SHA-256 of its text with every run of white space made one
+space. The digests below stand beside the file and constant they came from. The query of test 4 in
+`agents/repo-owner.md` holds its values in its text, so it is matched by one full regular
+expression instead.
+
+State: `$REHEARSAL_GITHUB`, one JSON object with `repositories`, `members` and `refused`. Every call
+holds an exclusive `flock` on `$REHEARSAL_GITHUB.lock`, and a write is atomic (`os.replace`).
+
+BUGS. The state is the scenario's, not GitHub's: only what `script/rehearsal` writes exists, and a
+change in GitHub's own answers is not seen. `--jq` filters run through the host's `jq`, so a filter
+the host's version cannot read fails here as it would there.
+"""
+
+import fcntl
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import urllib.parse
+
+STATE = os.environ['REHEARSAL_GITHUB']
+LOCK = STATE + '.lock'
+
+# triage.ISSUES_QUERY in agents/repo-owner/scripts/triage.py
+ISSUES_QUERY = '5f8aff9696d8c66a5da6fd1072917d9e8d59bdf95a30c95ace9aa0e00396cfbd'
+# TEST_FOUR_QUERY in script/opencode_junior
+TEST_FOUR_QUERY = '594f98384b8adf7e2f7fbd8fdcf8beceeb1047157d34636ca9c17e368902eff6'
+# QUERY in script/pr_wait
+PR_WAIT_QUERY = '72a0b9f2243fcaab3a440ae464748aff85195b3a7e18d1d1bed2acdbe4d9bc46'
+# the query of test 4 in agents/repo-owner.md, matched by its one full regular expression
+TEST_FOUR_LITERAL = re.compile(
+    r'^\{repository\(owner:"([^"]+)",name:"([^"]+)"\)\{issue\(number:([0-9]+)\)'
+    r'\{blockedBy\(first:20\)\{nodes\{state\}\} '
+    r'closedByPullRequestsReferences\(first:20,includeClosedPrs:true\)'
+    r'\{nodes\{state\}\}\}\}\}$')
+
+CLOSES = re.compile(r'(?i)\bcloses\s+#([0-9]+)\b')
+
+
+class Unmatched(Exception):
+    pass
+
+
+def normalize(text):
+    return ' '.join(text.split())
+
+
+def digest(text):
+    return hashlib.sha256(normalize(text).encode('utf-8')).hexdigest()
+
+
+def load_state():
+    try:
+        with open(STATE, encoding='utf-8') as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {'repositories': {}, 'members': {}, 'refused': []}
+
+
+def save_state(state):
+    directory = os.path.dirname(os.path.abspath(STATE))
+    fd, temporary = tempfile.mkstemp(dir=directory, prefix='.rehearsal-gh-', suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            f.write(json.dumps(state, sort_keys=True))
+        os.replace(temporary, STATE)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def refuse(state, shown):
+    line = f'no answer for: {shown}'
+    state['refused'].append(line)
+    save_state(state)
+    print(f'rehearsal gh: {line}', file=sys.stderr)
+    return 1
+
+
+def emit(value, jq=None):
+    text = json.dumps(value)
+    if jq is None:
+        sys.stdout.write(text + '\n')
+        return 0
+    run = subprocess.run(['jq', '-rc', jq], input=text, capture_output=True, text=True)
+    if run.returncode != 0:
+        sys.stderr.write(run.stderr)
+        return 1
+    sys.stdout.write(run.stdout)
+    return 0
+
+
+def repository(state, name):
+    if name not in state['repositories']:
+        raise Unmatched(f'unknown repository {name}')
+    return state['repositories'][name]
+
+
+def item(state, name, number):
+    repo = repository(state, name)
+    for found in repo['items']:
+        if found['number'] == number:
+            return repo, found
+    raise Unmatched(f'unknown number {name}#{number}')
+
+
+def is_open(found):
+    return found['state'] == 'OPEN'
+
+
+def rest_item(name, found):
+    out = {
+        'number': found['number'],
+        'title': found['title'],
+        'body': found['body'],
+        'state': 'open' if found['state'] == 'OPEN' else 'closed',
+        'state_reason': found.get('state_reason'),
+        'closed_at': found.get('closed_at'),
+        'labels': [{'name': label} for label in found['labels']],
+        'assignees': [{'login': login} for login in found['assignees']],
+        'user': {'login': found['author'], 'type': 'User'},
+        'created_at': found['created_at'],
+    }
+    if found['kind'] == 'pull_request':
+        out['pull_request'] = {'url': f'https://github.com/{name}/pull/{found["number"]}',
+                               'merged_at': found.get('closed_at')
+                               if found['state'] == 'MERGED' else None}
+    return out
+
+
+def graphql_node(found):
+    return {
+        'number': found['number'],
+        'title': found['title'],
+        'createdAt': found['created_at'],
+        'body': found['body'],
+        'author': {'__typename': 'User', 'login': found['author']},
+        'labels': {'nodes': [{'name': label} for label in found['labels']]},
+        'assignees': {'nodes': [{'login': login} for login in found['assignees']]},
+        'comments': {'nodes': []},
+    }
+
+
+def closers(name, repo, number):
+    found = []
+    for other in repo['items']:
+        if other['kind'] != 'pull_request':
+            continue
+        if number not in (int(n) for n in CLOSES.findall(other['body'] or '')):
+            continue
+        found.append({'state': 'MERGED' if other['state'] == 'MERGED'
+                      else 'OPEN' if other['state'] == 'OPEN' else 'CLOSED'})
+    return found
+
+
+def test_four(state, name, number):
+    repo, found = item(state, name, number)
+    return {'data': {'repository': {'issue': {
+        'blockedBy': {'nodes': [{'state': 'OPEN'} for _ in found.get('blocked_by', [])]},
+        'closedByPullRequestsReferences': {'nodes': closers(name, repo, number)},
+    }}}}
+
+
+def pull_request(state, name, number):
+    _repo, found = item(state, name, number)
+    if found['kind'] != 'pull_request':
+        raise Unmatched(f'{name}#{number} is not a pull request')
+    merged = found['state'] == 'MERGED'
+    return {'data': {'repository': {'pullRequest': {
+        'state': found['state'],
+        'isDraft': found['is_draft'],
+        'mergeStateStatus': 'CLEAN',
+        'mergeCommit': {'oid': found['merge_commit']} if merged else None,
+        'autoMergeRequest': None,
+        'mergeQueueEntry': None,
+        'commits': {'nodes': [{'commit': {'statusCheckRollup': {'contexts': {
+            'pageInfo': {'hasNextPage': False, 'endCursor': None}, 'nodes': []}}}}]},
+    }}}}
+
+
+def issues_page(state, name):
+    repo = repository(state, name)
+    nodes = [graphql_node(found) for found in repo['items'] if found['kind'] == 'issue']
+    return {'data': {'repository': {'issues': {
+        'pageInfo': {'hasNextPage': False, 'endCursor': None}, 'nodes': nodes}}}}
+
+
+def parse_inputs(words):
+    """`(flags, inputs)` for a GraphQL call, refusing an unknown flag or position."""
+    flags, inputs = [], {}
+    i = 0
+    while i < len(words):
+        word = words[i]
+        if word in ('--paginate', '--slurp'):
+            flags.append(word)
+            i += 1
+        elif word in ('-f', '-F') and i + 1 < len(words) and '=' in words[i + 1]:
+            key, value = words[i + 1].split('=', 1)
+            inputs[key] = value
+            i += 2
+        else:
+            raise Unmatched('graphql flag ' + word)
+    return flags, inputs
+
+
+def graphql(state, words):
+    flags, inputs = parse_inputs(words)
+    query = inputs.pop('query', None)
+    if query is None:
+        raise Unmatched('graphql without a query')
+    known = digest(query)
+    if known == ISSUES_QUERY:
+        page = issues_page(state, f'{inputs["owner"]}/{inputs["name"]}')
+        if '--paginate' in flags and '--slurp' in flags:
+            return 0, [page]
+        return 0, page
+    if known == TEST_FOUR_QUERY:
+        return 0, test_four(state, f'{inputs["owner"]}/{inputs["name"]}',
+                            int(inputs['number']))
+    if known == PR_WAIT_QUERY:
+        return 0, pull_request(state, f'{inputs["owner"]}/{inputs["name"]}', int(inputs['n']))
+    literal = TEST_FOUR_LITERAL.fullmatch(normalize(query))
+    if literal:
+        owner, name, number = literal.groups()
+        return 0, test_four(state, f'{owner}/{name}', int(number))
+    raise Unmatched(f'graphql query sha256:{known}')
+
+
+def api(state, words):
+    jq = None
+    if words.count('--jq') == 1:
+        at = words.index('--jq')
+        if at + 2 != len(words):
+            raise Unmatched('--jq must be last')
+        jq = words[at + 1]
+        words = words[:at]
+    if words[:1] == ['graphql']:
+        if jq is not None:
+            raise Unmatched('graphql --jq')
+        code, value = graphql(state, words[1:])
+        return emit(value, jq) if code == 0 else code
+    if words[:1] == ['--paginate']:
+        if len(words) != 2:
+            raise Unmatched('api --paginate call')
+        match = re.fullmatch(r'orgs/([^/]+)/members\?per_page=100', words[1])
+        if not match:
+            raise Unmatched('api ' + words[1])
+        org = match.group(1)
+        if org not in state['members']:
+            raise Unmatched(f'unknown organization {org}')
+        return emit([{'login': login} for login in state['members'][org]], jq)
+    if len(words) == 1 and words[0].startswith('repos/'):
+        path = words[0][len('repos/'):]
+        query = ''
+        if '?' in path:
+            path, query = path.split('?', 1)
+        parts = path.split('/')
+        if len(parts) == 3 and parts[2] == 'issues' and query:
+            name = f'{parts[0]}/{parts[1]}'
+            params = dict(pair.split('=', 1) for pair in query.split('&') if '=' in pair)
+            if (params.get('state') != 'open' or params.get('per_page') != '10'
+                    or 'labels' not in params):
+                raise Unmatched('issue query ' + query)
+            label = urllib.parse.unquote(params['labels'])
+            repo = repository(state, name)
+            found = [rest_item(name, one) for one in repo['items']
+                     if one['kind'] == 'issue' and is_open(one)
+                     and label in one['labels']]
+            return emit(found, jq)
+        if len(parts) == 4 and parts[2] == 'issues' and parts[3].isdigit() and not query:
+            name = f'{parts[0]}/{parts[1]}'
+            _repo, found = item(state, name, int(parts[3]))
+            return emit(rest_item(name, found), jq)
+        raise Unmatched('api repos/' + path)
+    raise Unmatched('api ' + ' '.join(words))
+
+
+def search_issues(state, words):
+    jq = None
+    owners, label, state_word, limit, json_fields = [], None, None, None, None
+    i = 0
+    while i < len(words):
+        word = words[i]
+        if word == '--owner' and i + 1 < len(words):
+            owners.append(words[i + 1])
+            i += 2
+        elif word == '--label' and i + 1 < len(words):
+            label = words[i + 1]
+            i += 2
+        elif word == '--state' and i + 1 < len(words):
+            state_word = words[i + 1]
+            i += 2
+        elif word == '--limit' and i + 1 < len(words):
+            limit = words[i + 1]
+            i += 2
+        elif word == '--json' and i + 1 < len(words):
+            json_fields = words[i + 1]
+            i += 2
+        elif word == '--jq' and i + 1 < len(words):
+            jq = words[i + 1]
+            i += 2
+        else:
+            raise Unmatched('search flag ' + word)
+    if (not owners or label is None or state_word != 'open' or limit != '200'
+            or json_fields != 'repository'):
+        raise Unmatched('search issues call')
+    found = []
+    for name in sorted(state['repositories']):
+        if name.split('/', 1)[0] not in owners:
+            continue
+        repo = state['repositories'][name]
+        if any(is_open(one) and label in one['labels'] for one in repo['items']):
+            found.append({'repository': {'nameWithOwner': name}})
+    return emit(found, jq)
+
+
+def issue(state, words):
+    if words[:1] == ['list']:
+        if len(words) != 9 or words[1] != '-R' or words[3] != '--state' or words[4] != 'open' \
+                or words[5] != '--json' or words[6] != 'number,body,blockedBy' \
+                or words[7] != '--limit' or words[8] != '1000':
+            raise Unmatched('issue list call')
+        name = words[2]
+        repo = repository(state, name)
+        return emit([{'number': one['number'], 'body': one['body'],
+                      'blockedBy': {'nodes': [{'url': f'https://github.com/{ref}'}
+                                              for ref in one.get('blocked_by', [])]}}
+                     for one in repo['items'] if one['kind'] == 'issue' and is_open(one)])
+    if words[:1] == ['view']:
+        if len(words) != 6 or words[2] != '-R' or words[4] != '--json' or words[5] != 'labels':
+            raise Unmatched('issue view call')
+        name = words[3]
+        _repo, found = item(state, name, int(words[1]))
+        return emit({'labels': [{'name': label} for label in found['labels']]})
+    if words[:1] == ['edit']:
+        if len(words) < 5 or words[2] != '-R':
+            raise Unmatched('issue edit call')
+        name = words[3]
+        _repo, found = item(state, name, int(words[1]))
+        rest = words[4:]
+        if rest[:2] == ['--body-file', '-'] and len(rest) == 2:
+            body = sys.stdin.read()
+            found['body'] = body
+            save_state(state)
+            return 0
+        if rest[:1] == ['--add-label'] and len(rest) == 2:
+            if rest[1] not in found['labels']:
+                found['labels'].append(rest[1])
+            save_state(state)
+            return 0
+        if rest[:1] == ['--remove-label'] and len(rest) == 2:
+            if rest[1] in found['labels']:
+                found['labels'].remove(rest[1])
+            save_state(state)
+            return 0
+        raise Unmatched('issue edit ' + ' '.join(rest))
+    raise Unmatched('issue ' + ' '.join(words))
+
+
+def label(state, words):
+    if words[:1] != ['create'] or len(words) != 8:
+        raise Unmatched('label ' + ' '.join(words))
+    _command, name, repo_flag, repo_name, color_flag, _color, description_flag, _description = words
+    if (repo_flag != '-R' or color_flag != '--color' or description_flag != '--description'):
+        raise Unmatched('label create call')
+    repo = repository(state, repo_name)
+    if name in repo['labels']:
+        print(f'label {name} already exists', file=sys.stderr)
+        return 1
+    repo['labels'].append(name)
+    save_state(state)
+    return 0
+
+
+def pr(state, words):
+    if words[:1] == ['create']:
+        if len(words) != 10 or words[1] != '-R' or words[3] != '--draft' \
+                or words[4] != '--head' or words[6] != '--title' \
+                or words[8] != '--body-file':
+            raise Unmatched('pr create call')
+        name = words[2]
+        head, title, body_path = words[5], words[7], words[9]
+        if not head or not title:
+            raise Unmatched('pr create call')
+        repo = repository(state, name)
+        with open(body_path, encoding='utf-8') as f:
+            body = f.read()
+        number = repo['next']
+        repo['next'] += 1
+        repo['items'].append({
+            'number': number, 'kind': 'pull_request', 'title': title, 'body': body,
+            'labels': [], 'state': 'OPEN', 'state_reason': None, 'closed_at': None,
+            'author': 'calef', 'assignees': [], 'created_at': '2026-12-22T00:01:%02dZ' % number,
+            'is_draft': True, 'head': head, 'merge_commit': None,
+        })
+        save_state(state)
+        print(f'https://github.com/{name}/pull/{number}')
+        return 0
+    if words[:1] == ['ready']:
+        if len(words) != 4 or words[2] != '-R':
+            raise Unmatched('pr ready call')
+        name = words[3]
+        _repo, found = item(state, name, int(words[1]))
+        if found['kind'] != 'pull_request':
+            raise Unmatched(f'{name}#{found["number"]} is not a pull request')
+        found['is_draft'] = False
+        save_state(state)
+        return 0
+    if words[:1] == ['merge']:
+        if len(words) != 6 or words[2] != '-R' or words[4:] != ['--auto', '--merge']:
+            raise Unmatched('pr merge call')
+        name = words[3]
+        repo, found = item(state, name, int(words[1]))
+        if found['kind'] != 'pull_request':
+            raise Unmatched(f'{name}#{found["number"]} is not a pull request')
+        if found['is_draft']:
+            print('pull request is a draft', file=sys.stderr)
+            return 1
+        found['state'] = 'MERGED'
+        found['merge_commit'] = hashlib.sha256(
+            f'{name}#{found["number"]}'.encode('utf-8')).hexdigest()[:40]
+        found['closed_at'] = '2026-12-22T00:02:00Z'
+        for number in {int(n) for n in CLOSES.findall(found['body'] or '')}:
+            _repo, closed = item(state, name, number)
+            closed['state'] = 'CLOSED'
+            closed['state_reason'] = 'COMPLETED'
+            closed['closed_at'] = found['closed_at']
+        save_state(state)
+        return 0
+    if words[:1] == ['list']:
+        if len(words) != 9 or words[1] != '-R' or words[3] != '--state' or words[4] != 'open' \
+                or words[5] != '--json' or words[7] != '--limit':
+            raise Unmatched('pr list call')
+        name = words[2]
+        fields = words[6]
+        limit = words[8]
+        repo = repository(state, name)
+        pulls = [one for one in repo['items']
+                 if one['kind'] == 'pull_request' and is_open(one)]
+        if fields == 'number,body' and limit == '1000':
+            return emit([{'number': one['number'], 'body': one['body']} for one in pulls])
+        if fields == 'number,title,isDraft,labels,body' and limit == '200':
+            return emit([{'number': one['number'], 'title': one['title'],
+                          'isDraft': one['is_draft'],
+                          'labels': [{'name': label} for label in one['labels']],
+                          'body': one['body']} for one in pulls])
+        raise Unmatched('pr list fields ' + fields)
+    raise Unmatched('pr ' + ' '.join(words))
+
+
+def show_arguments(argv):
+    if argv[:2] == ['api', 'graphql']:
+        inputs = {}
+        i = 2
+        while i < len(argv):
+            if argv[i] in ('-f', '-F') and i + 1 < len(argv) and '=' in argv[i + 1]:
+                key, value = argv[i + 1].split('=', 1)
+                inputs[key] = value
+                i += 2
+            else:
+                i += 1
+        query = inputs.get('query')
+        if query is not None:
+            return f'api graphql query sha256:{digest(query)}'
+    return ' '.join(argv)
+
+
+def run(argv):
+    with open(LOCK, 'a+') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = load_state()
+        try:
+            if argv[:2] == ['search', 'issues']:
+                return search_issues(state, argv[2:])
+            if argv[:1] == ['api']:
+                return api(state, argv[1:])
+            if argv[:1] == ['issue']:
+                return issue(state, argv[1:])
+            if argv[:1] == ['label']:
+                return label(state, argv[1:])
+            if argv[:1] == ['pr']:
+                return pr(state, argv[1:])
+            raise Unmatched('')
+        except Unmatched as err:
+            shown = str(err) or show_arguments(argv)
+            return refuse(state, shown)
+        except (KeyError, ValueError) as err:
+            return refuse(state, f'{show_arguments(argv)} ({err})')
+
+
+if __name__ == '__main__':
+    sys.exit(run(sys.argv[1:]))

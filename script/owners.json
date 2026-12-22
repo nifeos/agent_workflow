@@ -125,6 +125,11 @@
     "owner": "repo-owner",
     "description": "Report every crate whose crate-workflows pin is behind the newest tag."
   },
+  "rehearsal": {
+    "script": "script/rehearsal",
+    "owner": "senior-engineer",
+    "description": "Run the fleet's own scripts together with no model and no network, and report what broke."
+  },
   "pr_wait": {
     "script": "script/pr_wait",
     "owner": "shepherd",
