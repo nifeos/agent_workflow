@@ -120,10 +120,22 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    lane's count of send-backs across its whole life, starting at 1; on `n = 2` it also posts
    `STOP sonnet-fallback`, releases the owner line (`none`, with the time) and stops. A Sonnet
    senior that took over posts the lane's next number on its own send-backs. On `n = 3` or
-   more the senior posts no `STOP sonnet-fallback` and hands off to no junior: it puts the plan on
-   the pull request as an ask (`skills/writing/SKILL.md`, "Asking for a ruling") that names each
-   open finding and what the senior would do about it, releases the owner line (`none`, with the
-   time) and ends, reporting that the lane waits on that ask.
+   more the senior posts no `STOP sonnet-fallback`. It hands off to a junior as step 6 says when
+   all of these hold:
+   - every Blocking finding of that review carries suggested specification text, and the review
+     says it tested that text, naming what it ran (a scratch clone, a gate, or a proof's output);
+   - the senior applies that text verbatim and answers every other finding in the specification;
+   - the senior's `Plan send-back <n>:` comment names each Blocking finding and the specification
+     line where the text went.
+
+   Otherwise it hands off to no junior: it puts the plan on the pull request as an ask
+   (`skills/writing/SKILL.md`, "Asking for a ruling") that names each open finding and what the
+   senior would do about it, releases the owner line (`none`, with the time) and ends, reporting
+   that the lane waits on that ask. The repository owner rules the ask, and it carries
+   `needs-architect` only when it fails the two-way test. **What would reverse this:** if, within
+   the first 10 lanes handed off under this rule, a final code review finds a Blocking defect
+   that traces back to the plan in more than 2 of them, this rule is withdrawn and every third
+   send-back follows the otherwise case.
 
    The first two lines under `## Specification` record them:
    `Plan review: <the review's URL>; each finding answered.` and, once it is done,
@@ -186,7 +198,10 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    `pull-request-reviewer` reads the final head before the pull request is marked ready; start it
    through the launcher as step 5 says, and post the final-review wait there when the launcher
    refuses. Otherwise run the code review when step 5's scope calls for
-   it. A final review is clean when every finding is answered on the pull request and no
+   it. The final code review of a lane handed off under the rule in step 5 for `n = 3` or more
+   checks that each applied text matches the review's text verbatim. A mismatch is a Blocking
+   finding, and the lane goes to an ask, as the otherwise case in step 5 says, instead of to a
+   junior fix. A final review is clean when every finding is answered on the pull request and no
    Blocking finding is left open.
 9. **Finish.** Confirm the remote head is the commit you reviewed (`git ls-remote` against
    `git rev-parse HEAD`). Mark ready and arm only when the brief says to, by `skills/queue`. Release
@@ -267,7 +282,8 @@ take the lane, as `skills/queue/SKILL.md` says, before any edit.
   A verdict of `hand off after the blocking items` is a send-back: do as step 5 says (post
   `Plan send-back <n>: <review URL>` on the pull request); on `n = 2`, also post
   `STOP sonnet-fallback`, release the owner line (`none`, with the time) and stop; on `n = 3` or
-  more, put the plan on the pull request as an ask, as step 5 says, and end. After `n = 1`, post
+  more, hand off to a junior as step 6 says when the conditions of step 5 hold, and otherwise put
+  the plan on the pull request as an ask, as step 5 says, and end. After `n = 1`, post
   `WAITING plan-review on <owner>/<repo>#<N>` as the last line of a comment, release the owner
   line (`none`, with the time) and end your turn. On `hand off as is`, hand off to a junior as
   step 6 says. On `needs the architect`, put the review's question on the pull request as an
@@ -275,9 +291,12 @@ take the lane, as `skills/queue/SKILL.md` says, before any edit.
   time) and end reporting the wait: the review came before the ask, so it is not a review of it.
 - **`final-review <review URL> <owner>/<repo>#<N>`.** Read the specification and the review at
   the URL; answer every finding by sending each code fix back to the same junior as step 5 of
-  "Return" says, or by editing the specification. When it is clean as step 8 defines, finish as
-  step 9 says and record the lane (below). When a fix went to the junior, end with `WAITING
-  junior <session> on <owner>/<repo>#<N>` as step 5 says.
+  "Return" says, or by editing the specification. When the review finds that an applied text does
+  not match the plan review's text verbatim, as step 8 says, put the plan on the pull request as
+  an ask (`skills/writing/SKILL.md`, "Asking for a ruling"), release the owner line (`none`, with
+  the time) and end. When it is clean as step 8 defines, finish as step 9 says and record the lane
+  (below). When a fix went to the junior, end with `WAITING junior <session> on <owner>/<repo>#<N>`
+  as step 5 says.
 
 ## Answer a stop
 
