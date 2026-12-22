@@ -2,7 +2,7 @@
 """Turn a lane's harness report into the trial log's cost cells.
 
     script/trial_cost cells --model MODEL (--tokens N | --input N --output N [--reasoning N]
-                            --cache-write N --cache-read N)
+                            --cache-write N --cache-read N) [--provider openrouter|vercel]
                             [--reviewer MODEL:TOKENS]... [--api-usd USD]
                             [--week-limit N] [--limit-share PCT] [--json]
     script/trial_cost --selftest
@@ -25,7 +25,8 @@ Claude's cost is its observed share of the $200-a-month subscription's usage lim
 setting used by the analysis (about $46 a week, from $200 a month times 12 divided by 52, about
 $0.46 per percent of a week's limit), never a number in this script. Retail Claude prices are never
 used and never recorded as spend. `--api-usd` is opencode's reported cost for every opencode session
-in the lane, at its provider's list price (`script/opencode_junior`, BUGS): the sum of the `cost`
+in the lane, at the price opencode holds for the model, which is not the Token Pass's list price
+(`script/opencode_junior`, BUGS): the sum of the `cost`
 lines the launcher saw for the Flash senior, any reviewer on Flash, and every junior run under
 opencode. This script applies no price to it. A lane in which no opencode session ran is recorded
 with `--api-usd 0` and prints `api_usd=0.000`; a lane in which an opencode session ran without a
@@ -43,31 +44,40 @@ week limit was measured.
 
 INPUT-EQUIVALENT. `input_equivalent` is a token-equivalent diagnostic and never a dollar column.
 Each component is weighed at its own model's ratios, with the input token as the unit: `opus` and
-`sonnet` at output 5.0, cache write 1.25 and cache read 0.1; `flash` at output 0.60 / 0.034 and
-cache read 0.0165 / 0.034.
-The Flash ratios come from OpenRouter's model list at 2026-12-19. A four-count split is exact. A
-bare total is weighted by `TOTAL_WEIGHT`, the weighted count of one token of the mix a lane runs:
-input 5 percent, output 1, cache write 4, cache read 90. `--reasoning N` is an optional whole,
-non-negative count in the four-count split: it is added to the raw total `senior_tokens`, weighed at
-the model's output ratio, and never changes `api_usd`, which comes from the reported cost. A
-reviewer is passed as a total count and weighed by `TOTAL_WEIGHT`; a senior split with reasoning is
-exact.
+`sonnet` at output 5.0, cache write 1.25 and cache read 0.1; `flash` at the provider its row
+records (`--provider`, which a Flash component needs). For `openrouter` the Flash ratios
+are output 0.60 / 0.034, cache write 1.0 and cache read 0.0165 / 0.034, from OpenRouter's model
+list at 2026-12-19. For `vercel` they are output 4.0 and cache read 0.02 of the input price, the
+Token Pass list price of both snapshots at 2026-12-22 (`opencode/opencode.json` pins `token-pass`),
+with cache write 1.0 because it lists no cache-write price. The hosts pinned before it, Alibaba for
+1017 and Fireworks for 1214, listed the same ratios. The provider applies to every Flash
+component in the lane, the senior and any Flash reviewer. A four-count split is exact. A bare
+total is weighted by `TOTAL_WEIGHT`, the weighted count of one token of the mix a lane runs:
+input 5 percent, output 1, cache write 4, cache read 90 (`0.24` for a Claude model,
+`0.703235294117647` for Flash on `openrouter`, `0.148` for Flash on `vercel`). `--reasoning N` is
+an optional whole, non-negative count in the four-count split: it is added to the raw total
+`senior_tokens`, weighed at the model's output ratio, and never changes `api_usd`, which comes from
+the reported cost. A reviewer is passed as a total count and weighed by `TOTAL_WEIGHT`; a senior
+split with reasoning is exact.
 
 A MISSING FIGURE IS `missing`. `api_usd` is `--api-usd` when given, `0` for a lane in which no
 opencode session ran; without `--api-usd` it reads `missing` whenever a component count is present,
 because the script cannot know whether a junior ran an opencode session, and with no component count
 at all it reads `missing` as today, as does `limit_share` unless the harness's reading is given.
-`api_usd` is opencode's figure at list price, as given, and no cell is ever written as `0` for an
+`api_usd` is opencode's figure, as given, and no cell is ever written as `0` for an
 absent quantity, because a zero asserts a measurement that was not made. A share over 100 is printed
 as it stands, never capped, with one line on stderr: a count above the week's limit is either a lane
 that crossed a week boundary or a mistyped figure, and the analysis has to see which number it is.
 
 The raw counts are kept beside the cells in the row's `notes` cell, so the analysis can recompute
 the share and the input-equivalent figures when a weight changes: `notes+=senior_tokens=<n>` when a
-senior count is present, then `notes+=review_model=<MODEL>` and `notes+=review_tokens=<TOKENS>` for
-each reviewer in argument order. Each word is separated by one space, and `notes+=` appends it to the
-cell and leaves every other note in place. A row written before this change holds only the senior in
-both cells.
+senior count is present, `notes+=provider=<openrouter|vercel>` when a Flash component is present,
+then `notes+=review_model=<MODEL>` and `notes+=review_tokens=<TOKENS>` for each reviewer in
+argument order. Each word is separated by one space, and `notes+=` appends it to the cell and
+leaves every other note in place. A row written before the reviewer words existed holds only the
+senior in both cells. A row with a Flash component and no provider word was written before the
+word existed: the analysis passes `openrouter` for a lane that ran before nifeos/agent_workflow#430
+merged (2026-12-22T06:11Z) and `vercel` for a later one.
 
 Exit 0 on success, a warning included. Exit 1 on bad usage, with one line naming the problem and the
 usage on stderr.
@@ -75,13 +85,19 @@ usage on stderr.
 BUGS. The observed dollars hold only where the launcher reports them: `--api-usd` carries every
 opencode session (senior, reviewers and juniors), and an omitted reported cost reads `missing`,
 never an estimate and never `0.000`. A Claude share is the harness's reading of the whole week, so
-other work inside the lane's window is counted in it. The Flash ratios and `TOTAL_WEIGHT` come from
-OpenRouter's model list at 2026-12-19; a later change leaves older `input_equivalent` values to be
-recomputed from the raw token notes. They do not describe a session on `vercel`, whose pinned hosts
-list output at 4.0 and cache read at 0.02 of the input price, so its `input_equivalent` is
-overstated. The mix behind `TOTAL_WEIGHT` is an assumption, so a bare-total `input_equivalent` is
-approximate while a split is exact. Only the named models are priced, and another model is refused
-rather than guessed.
+other work inside the lane's window is counted in it. The unit is the input token at each
+component's own model and provider, so `input_equivalent` does not compare cost across providers:
+the same tokens give a lower figure on `vercel`, whose input price is $0.15 per million, than on
+`openrouter`, whose input price in these ratios is $0.034. Neither `input_equivalent` nor
+`--api-usd` shows the peak multiplier of 2 that Alibaba applied to 1017 from 00:00 to 14:00 UTC
+while it was the pinned host: the ratios are within one session, and opencode works out its
+reported cost from a fixed price. That price overstates the Token Pass's list price by a factor that
+differs between 1017 and 1214 (`script/opencode_junior`, BUGS), so `api_usd` does not compare the
+two snapshots without that correction. A lane whose Flash sessions ran on both providers is priced
+at the one `--provider` its row records, and its notes do not say which session ran on which. The
+mix behind `TOTAL_WEIGHT` is an assumption, so a bare-total `input_equivalent`
+is approximate while a split is exact. Only the named models are priced, and another model is
+refused rather than guessed.
 
 Name: provisional, minted 2026-12-16 (UTC) by lane/87-limit-share (#87).
 """
@@ -97,18 +113,43 @@ MODELS = ("opus", "sonnet", "flash")
 REVIEW_MODELS = ("opus", "sonnet", "flash")
 CLAUDE_MODELS = ("opus", "sonnet")
 SPLIT = ("input", "output", "cache_write", "cache_read")
+PROVIDERS = ("openrouter", "vercel")
 WEIGHTS = {
     "opus": {"input": 1.0, "output": 5.0, "cache_write": 1.25, "cache_read": 0.1},
     "sonnet": {"input": 1.0, "output": 5.0, "cache_write": 1.25, "cache_read": 0.1},
-    "flash": {"input": 1.0, "output": 0.60 / 0.034, "cache_write": 1.0,
-              "cache_read": 0.0165 / 0.034},
+    "flash": {
+        "openrouter": {"input": 1.0, "output": 0.60 / 0.034, "cache_write": 1.0,
+                       "cache_read": 0.0165 / 0.034},
+        "vercel": {"input": 1.0, "output": 4.0, "cache_write": 1.0,
+                   "cache_read": 0.02},
+    },
 }
-TOTAL_WEIGHT = {"opus": 0.24, "sonnet": 0.24, "flash": 0.703235294117647}
+TOTAL_WEIGHT = {
+    "opus": 0.24,
+    "sonnet": 0.24,
+    "flash": {
+        "openrouter": 0.703235294117647,
+        "vercel": 0.148,
+    },
+}
 MISSING = "missing"
 
 USAGE = ("usage: script/trial_cost cells --model MODEL (--tokens N | --input N --output N "
-         "[--reasoning N] --cache-write N --cache-read N) [--reviewer MODEL:TOKENS]... "
-         "[--api-usd USD] [--week-limit N] [--limit-share PCT] [--json]")
+         "[--reasoning N] --cache-write N --cache-read N) [--provider openrouter|vercel] "
+         "[--reviewer MODEL:TOKENS]... [--api-usd USD] [--week-limit N] "
+         "[--limit-share PCT] [--json]")
+
+
+def weights(model, provider):
+    """The ratios for one component: input, output, cache write and cache read."""
+    table = WEIGHTS[model]
+    return table if model in CLAUDE_MODELS else table[provider]
+
+
+def total_weight(model, provider):
+    """The weighted count of one token of the lane's mix for one component."""
+    value = TOTAL_WEIGHT[model]
+    return value if model in CLAUDE_MODELS else value[provider]
 
 
 class Refusal(Exception):
@@ -172,7 +213,7 @@ def parse(args):
             i += 1
             continue
         if arg not in ("--model", "--tokens", "--input", "--output", "--reasoning",
-                       "--cache-write", "--cache-read", "--reviewer", "--api-usd",
+                       "--cache-write", "--cache-read", "--provider", "--reviewer", "--api-usd",
                        "--week-limit", "--limit-share"):
             raise Refusal(f"unknown argument {arg!r}")
         if i + 1 >= len(args):
@@ -185,6 +226,10 @@ def parse(args):
             values["model"] = text
         elif key in ("tokens", "input", "output", "reasoning", "cache_write", "cache_read"):
             values[key] = count(text, arg)
+        elif key == "provider":
+            if text not in PROVIDERS:
+                raise Refusal(f"--provider must be openrouter or vercel, not {text!r}")
+            values["provider"] = text
         elif key == "reviewer":
             values.setdefault("reviewers", []).append(parse_reviewer(text))
         elif key == "api_usd":
@@ -203,7 +248,7 @@ def parse(args):
     return values
 
 
-def input_equivalent(values, model):
+def input_equivalent(values, model, provider):
     """`(raw total or None, input-equivalent tokens or None)` for the parsed options."""
     split = [field for field in SPLIT if field in values]
     if "tokens" in values and split:
@@ -211,16 +256,17 @@ def input_equivalent(values, model):
     if split and len(split) != len(SPLIT):
         missing = [f"--{field.replace('_', '-')}" for field in SPLIT if field not in values]
         raise Refusal("a split needs all four counts; missing " + ", ".join(missing))
+    ratios = weights(model, provider)
     if "tokens" in values:
-        return values["tokens"], values["tokens"] * TOTAL_WEIGHT[model]
+        return values["tokens"], values["tokens"] * total_weight(model, provider)
     if split:
         output_count = values["output"] + values.get("reasoning", 0)
         raw_total = (values["input"] + output_count + values["cache_write"]
                      + values["cache_read"])
-        equivalent = (WEIGHTS[model]["input"] * values["input"]
-                      + WEIGHTS[model]["output"] * output_count
-                      + WEIGHTS[model]["cache_write"] * values["cache_write"]
-                      + WEIGHTS[model]["cache_read"] * values["cache_read"])
+        equivalent = (ratios["input"] * values["input"]
+                      + ratios["output"] * output_count
+                      + ratios["cache_write"] * values["cache_write"]
+                      + ratios["cache_read"] * values["cache_read"])
         return raw_total, equivalent
     return None, None
 
@@ -230,9 +276,16 @@ def cells(values):
     if "model" not in values:
         raise Refusal("--model is needed to price a lane")
     model = values["model"]
-    total, equivalent = input_equivalent(values, model)
+    provider = values.get("provider")
+    flash_component = model == "flash" or any(
+        review_model == "flash" for _, review_model, _ in values.get("reviewers", []))
+    if flash_component and provider is None:
+        raise Refusal("a Flash component needs --provider openrouter or --provider vercel")
+    if "provider" in values and not flash_component:
+        raise Refusal("--provider needs a Flash component (--model flash or a flash reviewer)")
+    total, equivalent = input_equivalent(values, model, provider)
     reviewers = [{"model": review_model, "tokens": review_tokens,
-                  "input_equivalent": review_tokens * TOTAL_WEIGHT[review_model]}
+                  "input_equivalent": review_tokens * total_weight(review_model, provider)}
                  for _, review_model, review_tokens in values.get("reviewers", [])]
     present = total is not None or bool(reviewers)
     share = values.get("limit_share")
@@ -251,6 +304,8 @@ def cells(values):
     words = []
     if total is not None:
         words.append("notes+=senior_tokens=%d" % total)
+    if flash_component:
+        words.append("notes+=provider=%s" % provider)
     for reviewer in reviewers:
         words.append("notes+=review_model=%s" % reviewer["model"])
         words.append("notes+=review_tokens=%d" % reviewer["tokens"])
@@ -347,39 +402,95 @@ def selftest():
        "limit_share=2.4 api_usd=0.000 notes+=senior_tokens=10000000\n")
 
     ok("a reported Flash cost", ["cells", "--model", "flash", "--tokens", "10000000",
-                                 "--api-usd", "0.25"],
-       "limit_share=missing api_usd=0.250 notes+=senior_tokens=10000000\n")
+                                 "--provider", "openrouter", "--api-usd", "0.25"],
+       "limit_share=missing api_usd=0.250 notes+=senior_tokens=10000000 "
+       "notes+=provider=openrouter\n")
     ok("a Flash lane with no reported cost", ["cells", "--model", "flash", "--tokens",
-                                              "10000000"],
-       "limit_share=missing api_usd=missing notes+=senior_tokens=10000000\n")
+                                              "10000000", "--provider", "openrouter"],
+       "limit_share=missing api_usd=missing notes+=senior_tokens=10000000 "
+       "notes+=provider=openrouter\n")
     ok("reasoning in the raw total", ["cells", "--model", "flash", "--input", "0", "--output",
                                       "0", "--reasoning", "1000000", "--cache-write", "0",
-                                      "--cache-read", "0", "--api-usd", "0.03"],
-       "limit_share=missing api_usd=0.030 notes+=senior_tokens=1000000\n")
+                                      "--cache-read", "0", "--provider", "openrouter",
+                                      "--api-usd", "0.03"],
+       "limit_share=missing api_usd=0.030 notes+=senior_tokens=1000000 "
+       "notes+=provider=openrouter\n")
     ok("an Opus reviewer of a Flash lane", ["cells", "--model", "flash", "--tokens", "0",
-                                            "--reviewer", "opus:1000000", "--api-usd", "0.05",
+                                            "--provider", "openrouter", "--reviewer",
+                                            "opus:1000000", "--api-usd", "0.05",
                                             "--week-limit", "10000000"],
-       "limit_share=2.4 api_usd=0.050 notes+=senior_tokens=0 notes+=review_model=opus "
-       "notes+=review_tokens=1000000\n")
+       "limit_share=2.4 api_usd=0.050 notes+=senior_tokens=0 notes+=provider=openrouter "
+       "notes+=review_model=opus notes+=review_tokens=1000000\n")
     ok("a Flash reviewer of a Flash lane", ["cells", "--model", "flash", "--tokens", "0",
-                                            "--reviewer", "flash:10000000", "--api-usd", "0.82",
+                                            "--provider", "openrouter", "--reviewer",
+                                            "flash:10000000", "--api-usd", "0.82",
                                             "--week-limit", "100000000"],
-       "limit_share=0.0 api_usd=0.820 notes+=senior_tokens=0 notes+=review_model=flash "
-       "notes+=review_tokens=10000000\n")
+       "limit_share=0.0 api_usd=0.820 notes+=senior_tokens=0 notes+=provider=openrouter "
+       "notes+=review_model=flash notes+=review_tokens=10000000\n")
     ok("Opus and Flash reviewers", ["cells", "--model", "sonnet", "--tokens", "10000000",
-                                    "--reviewer", "opus:2500000", "--reviewer", "flash:2000000",
-                                    "--api-usd", "0.10", "--week-limit", "100000000"],
-       "limit_share=3.0 api_usd=0.100 notes+=senior_tokens=10000000 notes+=review_model=opus "
-       "notes+=review_tokens=2500000 notes+=review_model=flash notes+=review_tokens=2000000\n")
+                                    "--provider", "openrouter", "--reviewer", "opus:2500000",
+                                    "--reviewer", "flash:2000000", "--api-usd", "0.10",
+                                    "--week-limit", "100000000"],
+       "limit_share=3.0 api_usd=0.100 notes+=senior_tokens=10000000 "
+       "notes+=provider=openrouter notes+=review_model=opus notes+=review_tokens=2500000 "
+       "notes+=review_model=flash notes+=review_tokens=2000000\n")
     ok("an opencode reviewer with no reported cost", ["cells", "--model", "sonnet",
-                                                        "--tokens", "10000000", "--reviewer",
+                                                        "--tokens", "10000000", "--provider",
+                                                        "openrouter", "--reviewer",
                                                         "flash:1000000", "--week-limit",
                                                         "100000000"],
        "limit_share=2.4 api_usd=missing notes+=senior_tokens=10000000 "
+       "notes+=provider=openrouter notes+=review_model=flash notes+=review_tokens=1000000\n")
+    ok("a Flash reviewer on Vercel", ["cells", "--model", "sonnet", "--tokens", "0",
+                                      "--reviewer", "flash:1000000", "--provider", "vercel",
+                                      "--api-usd", "0.01"],
+       "limit_share=missing api_usd=0.010 notes+=senior_tokens=0 notes+=provider=vercel "
        "notes+=review_model=flash notes+=review_tokens=1000000\n")
+    code, out, err = call(["cells", "--model", "sonnet", "--tokens", "0", "--reviewer",
+                           "flash:1000000", "--provider", "vercel", "--api-usd", "0.01", "--json"])
+    check("json: a Flash reviewer on Vercel", json.loads(out)["reviewers"][0]["input_equivalent"],
+          148000.0)
     ok("a small reported cost keeps three decimals", ["cells", "--model", "sonnet", "--tokens",
                                                       "5", "--api-usd", "0.004"],
        "limit_share=missing api_usd=0.004 notes+=senior_tokens=5\n")
+
+    # The acceptance pair: the same four counts on each provider, whole line.
+    # vercel: 1,000,000 * 1.0 + 100,000 * 4.0 + 200,000 * 1.0 + 5,000,000 * 0.02
+    #         = 1,000,000 + 400,000 + 200,000 + 100,000 = 1,700,000.
+    code, out, err = call(["cells", "--model", "flash", "--input", "1000000", "--output",
+                           "100000", "--cache-write", "200000", "--cache-read", "5000000",
+                           "--provider", "vercel", "--json"])
+    check("acceptance: vercel: exit", code, 0)
+    check("acceptance: vercel", out,
+          '{"api_usd":null,"input_equivalent":1700000.0,"limit_share":null,"model":"flash",'
+          '"reviewers":[],"tokens":6300000}\n')
+    # openrouter: 1,000,000 * 1.0 + 100,000 * (0.60 / 0.034) + 200,000 * 1.0
+    #             + 5,000,000 * (0.0165 / 0.034)
+    #             = 1,000,000 + 1,764,705.8823529412 + 200,000 + 2,426,470.588235294
+    #             = 5,391,176.470588235.
+    code, out, err = call(["cells", "--model", "flash", "--input", "1000000", "--output",
+                           "100000", "--cache-write", "200000", "--cache-read", "5000000",
+                           "--provider", "openrouter", "--json"])
+    check("acceptance: openrouter: exit", code, 0)
+    check("acceptance: openrouter", out,
+          '{"api_usd":null,"input_equivalent":5391176.470588235,"limit_share":null,'
+          '"model":"flash","reviewers":[],"tokens":6300000}\n')
+
+    # The bare total uses TOTAL_WEIGHT.
+    # vercel: 10,000,000 * 0.148 = 1,480,000.0.
+    code, out, err = call(["cells", "--model", "flash", "--tokens", "10000000",
+                           "--provider", "vercel", "--json"])
+    check("acceptance: a bare total on vercel: exit", code, 0)
+    check("acceptance: a bare total on vercel", out,
+          '{"api_usd":null,"input_equivalent":1480000.0,"limit_share":null,"model":"flash",'
+          '"reviewers":[],"tokens":10000000}\n')
+    # openrouter: 10,000,000 * 0.703235294117647 = 7,032,352.941176469.
+    code, out, err = call(["cells", "--model", "flash", "--tokens", "10000000",
+                           "--provider", "openrouter", "--json"])
+    check("acceptance: a bare total on openrouter: exit", code, 0)
+    check("acceptance: a bare total on openrouter", out,
+          '{"api_usd":null,"input_equivalent":7032352.941176469,"limit_share":null,'
+          '"model":"flash","reviewers":[],"tokens":10000000}\n')
 
     code, out, err = call(["cells", "--model", "opus", "--tokens", "10000000",
                            "--week-limit", "100000000", "--api-usd", "0", "--json"])
@@ -394,16 +505,17 @@ def selftest():
     code, out, err = call(["cells", "--model", "sonnet", "--json"])
     check("json: missing is null", json.loads(out)["api_usd"], None)
     code, out, err = call(["cells", "--model", "flash", "--input", "1000000", "--output", "0",
-                           "--cache-write", "0", "--cache-read", "0", "--reviewer",
-                           "opus:1000000", "--api-usd", "0.03", "--json"])
+                           "--cache-write", "0", "--cache-read", "0", "--provider",
+                           "openrouter", "--reviewer", "opus:1000000", "--api-usd", "0.03",
+                           "--json"])
     check("json: reviewers", out,
           '{"api_usd":0.03,"input_equivalent":1000000.0,"limit_share":null,"model":"flash",'
           '"reviewers":[{"input_equivalent":240000.0,"model":"opus","tokens":1000000}],'
           '"tokens":1000000}\n')
     code, out, err = call(["cells", "--model", "flash", "--input", "0", "--output", "0",
                            "--reasoning", "1000000", "--cache-write", "0", "--cache-read",
-                           "2000000", "--reviewer", "opus:1000000", "--reviewer",
-                           "flash:1000000", "--json"])
+                           "2000000", "--provider", "openrouter", "--reviewer", "opus:1000000",
+                           "--reviewer", "flash:1000000", "--json"])
     check("json: the input equivalents", out,
           '{"api_usd":null,"input_equivalent":18617647.05882353,"limit_share":null,'
           '"model":"flash","reviewers":[{"input_equivalent":240000.0,'
@@ -441,7 +553,13 @@ def selftest():
             ("a negative api cost", ["cells", "--model", "flash", "--tokens", "1",
                                      "--api-usd", "-1"]),
             ("an api cost that is not a number", ["cells", "--model", "flash", "--tokens", "1",
-                                                  "--api-usd", "half"])):
+                                                  "--api-usd", "half"]),
+            ("an unknown provider", ["cells", "--model", "flash", "--tokens", "1",
+                                     "--provider", "deepseek"]),
+            ("a provider with no Flash component", ["cells", "--model", "opus", "--tokens", "1",
+                                                    "--provider", "vercel"]),
+            ("a Flash component with no provider", ["cells", "--model", "flash",
+                                                    "--tokens", "1"])):
         refused(label, args)
 
     if failures:
