@@ -622,8 +622,8 @@ def selftest_queue(check, home):
     reads, states, spawns, shepherd_errors = [], [], [], []
     done = (0, f'pull-request-reviewer {session} done o/r#1 exit=0 · reviewed\n')
     full = (1, 'orchestrator: reclaimed stale row ses_x (pid 1 gone)\nopencode_junior: not '
-               'admitted (slots full 1/1); a reviewer started inside a lane session is never '
-               'queued\n')
+               'admitted (slots full 1/1); script/review_wait run queues a plan or final '
+               'reviewer, and any other is started again when a slot is free\n')
     declined = (1, f'pull-request-reviewer {session} failed {pr} exit=1 · declined by '
                    f'{launcher.CLAUDE_OPUS}; fallback {launcher.CLAUDE_OPUS_FALLBACK}\n')
 
