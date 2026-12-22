@@ -111,7 +111,7 @@ not code: the one edit you make yourself is a pull request's body or a comment.
      the work touches the kernel, a wire format, a published crate's interface or a trust,
      permission or acceptance boundary, or spans more than about five files. Launch the reviewer
      with the pull request's URL, and answer with a junior's commit. Run it again only when an
-     answer changed code the first review covered.
+     answer changed a file, whatever the file holds.
 
    A senior whose reviewer start the launcher refuses (Claude Code did not start it, which
    `start` names), or whose `review_wait` prints `review-queued` because no slot is free (the
@@ -219,8 +219,9 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    junior fix. A final review is clean when every finding is answered on the pull request and no
    Blocking finding is left open.
 9. **Finish.** Confirm the remote head is the commit you reviewed (`git ls-remote` against
-   `git rev-parse HEAD`). Mark ready and arm only when the brief says to, by `skills/queue`. Release
-   the lane (owner `none`, with the time) as the last edit to the body. End with
+   `git rev-parse HEAD`). Mark the pull request ready and arm it, as "Ready and arm" below says,
+   unless something named there withholds it. Release the lane (owner `none`, with the time) as the
+   last edit to the body. End with
    `WAITING [<owner>/<repo>:]<run_id>... on <what>`.
 
 Every agent you launch, reviewer or junior, is your child in the agent ledger (README, "Agent IDs").
@@ -229,6 +230,64 @@ Agent call's prompt. Under opencode the plugin writes it at each `subagent` call
 junior gets it from `--parent` (step 6). Where neither runs, run
 `script/agent_id new --parent <your uuid> --line` (with `--harness opencode` under opencode) and
 put the printed line at the top of the brief.
+
+## Ready and arm
+
+You mark your pull request ready and arm it as soon as its final review is clean on the current
+head. The final review is the gate, and the brief does not have to give you permission. Just before
+you do it, read the head, the labels, the body, the review threads and the comments again. Do
+neither while one of these holds, and say in your report which one:
+
+- the brief withholds it, or a line of the body or a comment by a trusted author
+  (`skills/queue/SKILL.md`, "Routing") keeps the arming for someone;
+- it carries `needs-architect` or `needs-bench`, or another hold that the queue skill lists
+  ("Arming, per repository"). Being a draft is not one here, and neither is the `lint` that
+  nifeos/nife fails on a draft. The `blocked` label alone is not one either ("The stalled draft"):
+  remove it when you mark the pull request ready;
+- its newest `Ask:` comment by a trusted author has no later ruling by a trusted person. The ask's
+  author adds `blocked` and not `needs-architect`, so here that label is a hold: leave it on;
+- its body names a wait that is not met, in whatever words;
+- a review thread on it is unresolved. First reply on each thread that a trusted author opened, with
+  the commit that fixes the finding, the reason it is declined, or a link to where the work moved,
+  and then resolve it. A thread with no answer, or one that anyone else opened, stays open;
+- it had no final review (`Code review: not required (<why>)`): then nothing has judged the head but
+  you, so report it, unless the brief says to arm it.
+
+When your brief withholds it for a reason that this list does not hold, copy the brief's line into
+the body under the owner line, so that a returning senior, whose brief is a waiter's output, reads it
+there. Do not copy a line whose reason is a label, an ask or a wait: you read those yourself, and the
+copy would still hold the pull request after they clear.
+
+**Clean on the current head.** The final review is the newest review by a member of a trusted
+organization or by the reviewer's App (`[trust] review_bots` in `agents/repo-owner/config.toml`) that
+has a line opening `# Review of` among the first three lines of its body, and the commit it read is
+its `commit_id`. A thread that the reviewer's App opened counts as a trusted author's. The review must
+be clean as step 8 defines, and either it read the current head, or every commit after the one it read
+is one of these two:
+
+- a merge of the base branch that needed no resolution: `git show --remerge-diff --format= <commit>`
+  prints nothing, and `git merge-base --is-ancestor <commit>^2 origin/<base>` exits 0. The commits
+  that it brings in from the base do not count;
+- a commit with one parent that changes no file (`git show --format= --name-only <commit>` prints
+  nothing).
+
+After any other commit, a merge with a resolved conflict included, the final review runs again
+first.
+
+**How.** Follow the repository's row in `skills/queue/SKILL.md`, "Arming, per repository": `gh pr
+ready <N>`, then the row's command, then confirm that the pull request is armed ("Armed") or merged.
+Route a refusal or a failed check by "Routing" there. Where the row waits for the ready run
+(nifeos/nife):
+
+- under Claude Code, run `script/pr_wait <owner>/<repo>#<N> --timeout 3000` in the background after
+  `gh pr ready <N>`, keep the owner line, and arm when it prints `unarmed`;
+- under opencode nothing wakes you, so you cannot wait. After `gh pr ready <N>`, release the owner
+  line and post a comment whose last line is `WAITING watch <owner>/<repo>#<N>`, and end with that
+  line. Whoever launched you starts the watch run, which arms the pull request.
+
+Arming is not merging: never merge by hand. A junior still marks ready or arms only when its brief
+says so, and nobody arms a pull request that Dependabot opened by this section
+(`skills/queue/SKILL.md`, "Dependency reviews").
 
 ## The bracket
 
@@ -364,7 +423,8 @@ below (README, "The rule hook"); the rules hold where it is not.
 - Never `pkill`, `killall` or `kill` a process you did not start: stop your own with `kill $!`,
   `kill "$(cat <your pid file>)"`, the harness's own stop, or, for a group you started under
   `setsid`, `kill -- -$!` or `kill -- "-$(cat <your pid file>)"`.
-- Never merge or arm unless the brief says to: otherwise leave the pull request to the maintainer.
+- Never merge by hand. A senior marks ready and arms only as "Ready and arm" says, and a junior only
+  when its brief says so.
 - Never commit or push in a worktree whose pull request names another owner: stop and report it.
 - Never edit an `AGENTS.md` or a record decision: propose the text in the pull request for the
   architect.
