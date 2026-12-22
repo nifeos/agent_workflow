@@ -282,16 +282,12 @@ item with a line starting `Ruling:`. At each turn, before the top-up, run
 `ruling.py pending <owner>/<repo>`. For each item it lists, run
 `ruling.py apply <owner>/<repo>#<N> --dry-run`, brief the record change (a `technical-writer` or
 a lane, with the item link and the ruling text) and name the ruling in the ledger. Before you
-apply, make sure the repository carries the label: run `gh api
-repos/<owner>/<repo>/labels/architect-ruled --jq .name`, and on a 404 create it with `gh label
-create architect-ruled -R <owner>/<repo> --color 0e8a16 --description 'The architect ruled; the
-hold check releases and the labeler stands down.'`. A repository that lacks the label is named in
-your report, and you create the label there as "Asks" says. Only then run `ruling.py apply
-<owner>/<repo>#<N>`: it removes `needs-architect` and adds `architect-ruled`. A ruling that sends
-the work back to its lane adds `held-by-lane` before `ruling.py apply` when the repository has
-that label. `ruling.py` reads the item and its comments under the trust gate (`trust.py`): a
-`Ruling:` line from an untrusted author is ignored and changes nothing. A trusted ruling prints
-the ruling to record.
+apply, make sure the repository carries `architect-ruled`, as "Asks" says. A ruling that sends the
+work back to its lane adds `held-by-lane` when the repository has that label. Only then run
+`ruling.py apply <owner>/<repo>#<N>`: it removes `needs-architect` and adds `architect-ruled`.
+`ruling.py` reads the item and its comments under the trust gate (`trust.py`): a `Ruling:` line
+from an untrusted author is ignored and changes nothing. A trusted ruling prints the ruling to
+record.
 
 When the decision-maker rules outside GitHub, for example by updating an App installation,
 whoever he tells comments `Ruling: <what he ruled or did>` on the item, then removes
