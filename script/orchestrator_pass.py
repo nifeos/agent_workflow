@@ -33,8 +33,8 @@ REST allowance is under `GITHUB_FLOOR` (`github-low`) or cannot be read (`github
 `script/opencode_junior junior-start` for each record while a slot is free and the limits allow one
 more. `junior-start` makes every check itself; `TABLE` below says what each of its refusals does to
 the pass. A refusal of the host or of a person (`STOPS`) ends the pass there. The launcher's queue
-ends no pass, since nothing starts a queued entry by itself; its length comes off the slots that
-seats may use, because work that already waits keeps its slots.
+ends no pass, since nothing starts a queued entry by itself; its length and the number of reviews
+that wait come off the slots that seats may use, because work that already waits keeps its slots.
 
 THE SEATS. A pass ends this step with `seat-slots` while fewer than `SEAT_SLOTS` slots are free,
 with `daily-limit` or `credit-<word>` at those limits, and with `github-failed <message>` when a
@@ -537,7 +537,7 @@ class Round:
         free = self.slots - self.live(state)
         if free <= 0:
             return self.end(records, 'slots-full')
-        queued = len(state['queue'])
+        queued = self.queued(state)
         if not records and free - queued < SEAT_SLOTS:
             return self.end(records, 'seat-slots')
         limit = policy['starts_per_day']
@@ -563,6 +563,10 @@ class Round:
 
     def live(self, state):
         return sum(1 for row in state['rows'] if self.module.is_alive(row.get('pid')))
+
+    def queued(self, state):
+        """The starts that wait for a slot: the queue and the waiting reviews."""
+        return len(state['queue']) + len(self.module.waiting_reviews(state))
 
     def starts(self, records, free, limit, allowed):
         stop = None
@@ -748,7 +752,7 @@ class Round:
                 continue
             # the reads can take half a minute, and a start that finds no slot would stay queued
             state = self.module.snapshot()
-            free = min(free, self.slots - self.live(state) - len(state['queue']))
+            free = min(free, self.slots - self.live(state) - self.queued(state))
             word = self.limited(free, limit, allowed)
             if word is not None:
                 return word
@@ -1814,6 +1818,28 @@ def selftest(junior, module):
                 world.hooks['o/a'] = state_with
                 r = once(gh=Allowance(world=world))
                 expect('pass queue takes slots', seats_of(r), ['o/a'])
+
+            waiting = [{'pull_request': f'o/r#{number}', 'accepted': True,
+                        'queued': ago(minutes=1), 'pid': None, 'held': None, 'timeout': 60}
+                       for number in (1, 2)]
+            with scratch():
+                set_policy(slots=5)
+                state_with(reviews=waiting)
+                r = once(gh=Allowance(world=World(*three)))
+                expect('pass waiting reviews take slots', (seats_of(r), r.parts[-1]),
+                       (['o/a'], 'seat-slots'))
+            with scratch():
+                set_policy(slots=5)
+                world = World(*three)
+                world.hooks['o/a'] = lambda: state_with(reviews=waiting)
+                r = once(gh=Allowance(world=world))
+                expect('pass waiting reviews take slots', seats_of(r), ['o/a'])
+            with scratch():
+                state_with(rows=2, reviews=waiting[:1])
+                gh = Allowance(world=World(*one))
+                r = once(gh=gh)
+                expect('pass waiting reviews take slots', (gh.calls, r.parts[-1]),
+                       ([], 'seat-slots'))
 
             with scratch():
                 hand_off(a)
