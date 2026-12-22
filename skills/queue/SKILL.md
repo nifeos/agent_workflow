@@ -315,6 +315,13 @@ so it can run for hours without a network. It exits
 pull request, as `<owner>/<repo>#<N>`. It exits 2, printing `running`, at its timeout; start it
 again. Its output is the next senior's brief: never trim it, and never add the junior's log to it.
 
+The same command waits on a session of another role that names a pull request, a senior or a watch
+run. Its first line is then `<role> <session> <ended|failed> <owner>/<repo>#<N>`, for example
+`senior-engineer <session> ended ...`. `ended` says only that the session exited 0. `failed` says
+that it timed out, was killed or ended in an error. Neither is a junior's end, so its output is no
+senior's brief: route it by the row for that role in "Routing". Read only a `WAITING` or `STOP` line
+newer than the start that the output's last line names, since an older one is an earlier session's.
+
 ## Routing
 
 Read the pull request before acting, because an event can be a moment stale. Each event gets one
@@ -641,7 +648,7 @@ Each sweep runs these steps:
    ("Stalled lanes") says. Check too that its owner is live (`script/owner_state show
    <owner>`); release an owner only on a `new-lane` route (step 2). For an owner
    `opencode@<host>/<session>` on this host, run `script/opencode_junior wait <session> --timeout
-   0`: `running` keeps the owner live, and an ended junior routes by the routing table. An owner
+   0`: `running` keeps the owner live, and an ended run routes by its role's row in the table. An owner
    on another host is that host's to check.
 5. For each draft, read its hold paragraph and check every item it waits on. Put an ask on each
    stalled draft ("The stalled draft").
