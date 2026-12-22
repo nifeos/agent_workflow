@@ -52,6 +52,8 @@ BUGS.
 - The stand-in for GitHub knows only what is written in it: a change in GitHub's own answers is not
   seen.
 - Whether a model follows its definition is not tested.
+- SIGTERM ends the script without its cleanup: the temporary directory stays, and the stand-ins end
+  by themselves at their own time limits.
 """
 
 import contextlib
