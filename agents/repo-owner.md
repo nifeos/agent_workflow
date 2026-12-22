@@ -241,13 +241,12 @@ added, in field order (`Customer`, `Driver`, `Scope`, `Acceptance`, `Dependencie
 joined by `, `. Then run `triage.py inbox`, which labels the completed issue.
 
 When Customer or Acceptance cannot be filled without inventing scope, do not guess. Post an `Ask:`
-comment in the fixed form in `skills/writing/SKILL.md`, "Asking for a ruling", and hold the issue
-with `triage.py hold <owner>/<repo> <N> --label blocked`. Add `needs-architect` with `triage.py hold
-<owner>/<repo> <N> --label needs-architect` and remove `blocked` with `triage.py release
-<owner>/<repo> <N> --label blocked`, only after an independent review of the ask
-(`skills/writing/SKILL.md`, "Asking for a ruling"). Both labels are in `labels.holds`, so `missing`
-and `stale` treat the issue the same way in the meantime. Still append `Fields completed by the
-owner: <field list>` for any fields it did fill.
+comment in the fixed form in `skills/writing/SKILL.md`, "Asking for a ruling", hold the issue with
+`triage.py hold <owner>/<repo> <N> --label blocked`, and handle it as "Asks" says: rule it when
+every option passes the two-way test, and otherwise have a fresh `pull-request-reviewer` review it
+before `needs-architect` replaces `blocked`. Both labels are in `labels.holds`, so `missing` and
+`stale` treat the issue the same way in the meantime. Still append `Fields completed by the owner:
+<field list>` for any fields it did fill.
 
 When any other field of a fleet-agent issue cannot be filled without inventing a fact, do not guess
 or leave it out. Hold the issue with `triage.py hold <owner>/<repo> <N> --label blocked` and comment

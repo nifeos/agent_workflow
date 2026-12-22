@@ -1028,7 +1028,8 @@ def selftest():
              is_fleet_agent(agent_issue(author={'login': 'calef'}),
                             fleet_trust, settings), False),
             ('fleet agent: other member with agent ID is human',
-             is_fleet_agent(agent_issue(body=fleet_id, author={'login': 'member'}),
+             is_fleet_agent(agent_issue(body=f'Agent ID: {fleet_id}\n',
+                                        author={'login': 'member'}),
                             fleet_trust, settings), False),
             ('fleet agent: untrusted role App',
              is_fleet_agent(agent_issue(
@@ -1124,7 +1125,7 @@ def selftest():
         fake, recorded = fake_inbox([
             issue(104, '2026-12-16T00:00:00Z', half_fields, author={'login': 'calef'},
                   comments=[triage_comment,
-                            comment(f'Agent ID: {fleet_id}\n(from nifeos/nife#4824, '
+                            comment(f'Agent ID: {fleet_id} (from nifeos/nife#4824, '
                                     'Lane measures)', login='calef')])])
         rc, out, _ = run_main(['missing', 'o/r'], fake)
         cases.append(
