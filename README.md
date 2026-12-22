@@ -54,26 +54,25 @@ nifeos repository uses the same setting.
 ## Model routing
 
 `script/opencode_junior` holds the routing table in `ROUTES`. The execution and support roles
-(`junior-engineer`, `research-gatherer`, `shepherd`, `technical-writer` and
-`organization-steward`) run on DeepSeek V4.1 Flash 1017
-(`openrouter/deepseek/deepseek-v4.1-flash-1017`), the cheaper snapshot, because they spend most of
-the tokens. The decision roles (`senior-engineer`, `lane` and `pull-request-reviewer`) run on
-DeepSeek V4.1 Flash 1214 (`openrouter/deepseek/deepseek-v4.1-flash-1214`), the stronger snapshot,
-because a bad specification, judgment or review costs a whole lane and they spend few tokens.
-A lane's class picks its senior's model as `script/senior_model`'s docstring says, including the
-four-condition security test: every senior lane that is not security work, whatever its kind,
-runs on DeepSeek V4.1 Flash 1214 under opencode (`standard`), and a security lane's senior runs
-on Claude Opus under Claude Code (`opus`). A senior lane is still bracketed (#42): the senior
-writes the specification on 1214, the junior carries it out on 1017, and a fresh senior judges
-the result on 1214; a Flash lane's plan and final reviews and the Sonnet takeover are in
-`agents/senior-engineer.md` step 5 and "The bracket". `script/lane_tokens` measures the cost;
-opencode is billed per token through OpenRouter, and the Claude scales cost too much. #42 first
-routed the senior roles to Claude Opus 5.5 and the junior roles to DeepSeek V4.1 Flash 1017. The
-Claude Code definitions in `agents/` keep their own models. The launcher writes each route into
-`opencode/agents/<role>.md`, and `script/opencode_junior check` fails when a role has no route,
-when a routed model has no `TRAILERS` row, or when `opencode/opencode.json` does not pin it to one
-provider. A role or model outside the table is refused, never replaced by a default.
-`agents/README.md` carries the same table.
+(`junior-engineer`, `research-gatherer`, `shepherd`, `technical-writer` and `organization-steward`)
+run on DeepSeek V4.1 Flash 1017 (`vercel/deepseek/deepseek-v4.1-flash-1017`), because they spend
+most of the tokens on work that needs less judgment. The decision roles (`senior-engineer`, `lane`
+and `pull-request-reviewer`) run on DeepSeek V4.1 Flash 1214
+(`vercel/deepseek/deepseek-v4.1-flash-1214`), the stronger snapshot, because a bad specification,
+judgment or review costs a whole lane and they spend few tokens. A lane's class picks its senior's
+model as `script/senior_model`'s docstring says, including the four-condition security test: every
+senior lane that is not security work, whatever its kind, runs on DeepSeek V4.1 Flash 1214 under
+opencode (`standard`), and a security lane's senior runs on Claude Opus under Claude Code (`opus`).
+A senior lane is still bracketed (#42): the senior writes the specification on 1214, the junior
+carries it out on 1017, and a fresh senior judges the result on 1214; a Flash lane's plan and final
+reviews and the Sonnet takeover are in `agents/senior-engineer.md` step 5 and "The bracket".
+`script/lane_tokens` measures the cost; opencode is billed per token through Vercel AI Gateway, and
+the Claude scales cost too much. #42 first routed the senior roles to Claude Opus 5.5 and the junior
+roles to DeepSeek V4.1 Flash 1017. The Claude Code definitions in `agents/` keep their own models.
+The launcher writes each route into `opencode/agents/<role>.md`, and `script/opencode_junior check`
+fails when a role has no route, when a routed model has no `TRAILERS` row, or when
+`opencode/opencode.json` does not pin it to one host. A role or model outside the table is refused,
+never replaced by a default. `agents/README.md` carries the same table.
 
 ## The rule hook
 
@@ -475,7 +474,7 @@ Some work stays on Claude:
   (`skills/queue/SKILL.md`, "The watch run"). Either way its mechanical actions go to DeepSeek
   V4.1 Flash 1017 juniors through `script/opencode_junior`.
 - The Claude Opus plan and final reviews of a Flash lane, and the senior and reviews of a
-  security lane. They run under Claude Code on the subscription, never through OpenRouter. The
+  security lane. They run under Claude Code on the subscription, never through a gateway. The
   launcher starts a reviewer with `--model claude-code/claude-opus-5.6` and refuses every other
   role on Claude, so the maintainer starts a security lane's senior. A review that Opus 5.6
   declines runs once more on Opus 5.5 (`script/review_wait`). A launched senior starts its own
@@ -578,7 +577,7 @@ it), and neither is the sidecar. The commands and every refusal are at the top o
 The launcher fills a lane's `limit_share` and `api_usd` with `script/trial_cost cells`. `limit_share`
 is the Claude components' observed share of the measured week limit, or the harness's own reading
 when it gives one, which wins; a missing count or an unmeasured week limit reads `missing`, never
-`0`. `api_usd` is OpenRouter's reported cost for every opencode session in the lane (the senior,
+`0`. `api_usd` is opencode's reported cost for every opencode session in the lane (the senior,
 its reviewers and its juniors): `missing` when an opencode session ran without a reported cost, and
 `0.000` when the launcher reports `--api-usd 0` for a lane in which no opencode session ran. The raw
 counts go into the row's `notes` (`senior_tokens=<n>`, `review_model=<MODEL>`,
