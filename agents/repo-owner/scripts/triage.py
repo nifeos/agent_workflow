@@ -55,17 +55,24 @@ comma and a space, and no ready label. An incomplete issue already carrying a `T
 comment from a trusted author is skipped; once its fields are added, by its author or its owner, a
 later run labels it, comment or not. An issue labelled `escaped-defect` with no Priority takes it
 from its `Severity:` line (`high`, `medium` or `low`), and a stated Priority may be higher but not
-lower. `inbox` raises a lower stated Priority to the Severity, edits the Priority field in the body,
-and comments that it raised it. `inbox --dry-run` prints the same lines and changes nothing.
+lower. `inbox` raises a lower stated Priority to the Severity and comments that it raised it; it
+edits the Priority field in the body for a trusted author, and for an author outside `[trust]` it
+comments `PRIORITY_NEEDS_MEMBER_COMMENT` instead and adds the ready label without a body edit.
+An accepted issue whose author is outside `[trust]` is never body-edited: `inbox` comments
+`Triage: missing <names>.` for its missing fields, posts `PRIORITY_NEEDS_MEMBER_COMMENT` instead of
+raising its Priority, and labels it ready. `inbox --dry-run` prints the same lines and changes
+nothing.
 `inbox` prints one line for each acted or untrusted issue and a final line `inbox: triaged <n>,
 missing <n>, untriaged remaining <n>`.
 
 `missing` reads as `inbox` does and changes nothing. It prints `#<number> missing: <names>` for each
-untriaged issue that is accepted and lacks a field and carries no trusted `Triage: missing`
-comment, oldest first, at most the configured budget. An issue that is not accepted prints
-`#<number> untrusted intake` before the budget check and does not count against it. The owner fills
-those issues' fields from what they already say before `inbox` runs (`agents/repo-owner.md`,
-"Triage").
+untriaged issue that is accepted from a trusted author and lacks a field and carries no trusted
+`Triage: missing` comment, oldest first, at most the configured budget. An issue that is not
+accepted prints `#<number> untrusted intake` before the budget check and does not count against it.
+An accepted issue whose author is outside `[trust]` is skipped silently, without a missing line or
+an `untrusted intake` line, and does not count against the budget, because the owner fills only
+issues authored by a trusted author and must not edit its body. The owner fills those issues'
+fields from what they already say before `inbox` runs (`agents/repo-owner.md`, "Triage").
 
 `inbox`, `missing`, `stale`, `list` and `ready` load trust once with
 `trust.load_trust(settings, run=gh)`, and each acts on an issue, or prints its title, only when the
@@ -73,6 +80,10 @@ author is trusted or `trust.py` accepts it. An acceptance check that raises `con
 withholds the issue, and an unaccepted issue is never labelled, commented on or printed with its
 title. The `intake-untrusted` label never decides withholding. A `Triage: missing` comment counts
 only when its author is trusted, and comment authors are checked as given, never rewritten as a bot.
+Never edit the body of an accepted issue whose author is outside `[trust]`: any body edit to an
+accepted issue, by its author or its owner, voids its acceptance until a member reapplies the
+accepted label. `inbox` comments instead of editing such an issue's Priority, and `missing` does
+not list it to fill.
 
 `stale` is the trigger command. For each listed repository, `triage.py stale <owner>/<repo>
 [<owner>/<repo>...]` prints `<owner>/<repo>#<number> <hours>h`, with no title, when the oldest
@@ -139,6 +150,10 @@ PRIORITIES = ('low', 'medium', 'high')
 ESCAPED_DEFECT_LABEL = 'escaped-defect'
 PRIORITY_RAISED_COMMENT = ("Priority raised from {stated} to {severity}: an escaped defect's "
                            'Priority is at least its Severity.')
+PRIORITY_NEEDS_MEMBER_COMMENT = (
+    "Priority {stated} is below its Severity {severity}: an escaped defect's Priority is at "
+    "least its Severity. A member must raise it, because this issue's author is outside [trust] "
+    "and editing its body voids its acceptance.")
 PRIORITY_FIELD = re.compile(r'(\s*(?:\*\*)?priority(?:\*\*)?:\s*(?:\*\*)?\s*)([A-Za-z]+)',
                             re.IGNORECASE)
 WORK_FORM = os.path.normpath(os.path.join(
@@ -538,10 +553,15 @@ def inbox(repo, settings, dry_run=False):
                 raised = priority_raise(issue)
                 if raised is not None:
                     stated, severity = raised
-                    gh('issue', 'edit', str(number), '-R', repo, '--body-file', '-',
-                       input_text=replace_priority(issue.get('body') or '', severity))
-                    gh('issue', 'comment', str(number), '-R', repo, '--body',
-                       PRIORITY_RAISED_COMMENT.format(stated=stated, severity=severity))
+                    if issue_author_trusted(issue, trusted):
+                        gh('issue', 'edit', str(number), '-R', repo, '--body-file', '-',
+                           input_text=replace_priority(issue.get('body') or '', severity))
+                        gh('issue', 'comment', str(number), '-R', repo, '--body',
+                           PRIORITY_RAISED_COMMENT.format(stated=stated, severity=severity))
+                    else:
+                        gh('issue', 'comment', str(number), '-R', repo, '--body',
+                           PRIORITY_NEEDS_MEMBER_COMMENT.format(stated=stated,
+                                                                severity=severity))
                 primary = apply_ready_label(repo, number, labels)
             print(f'#{number} triaged: {primary}')
             triaged += 1
@@ -572,6 +592,8 @@ def missing(repo, settings):
     for issue in pending:
         if not issue_accepted(repo, issue, trusted):
             print(f"#{issue['number']} untrusted intake")
+            continue
+        if not issue_author_trusted(issue, trusted):
             continue
         if shown >= budget:
             break
@@ -1370,6 +1392,60 @@ def selftest():
                   out.splitlines()),
                  (True, True, True, ['#81 triaged: triaged',
                                      'inbox: triaged 1, missing 0, untriaged remaining 0'])))
+
+            fixture_oa = [
+                issue(110, '2026-12-19T00:00:00Z',
+                      escaped_prefix.format(severity='high') + '**Priority:** low\n',
+                      author={'login': 'stranger'},
+                      label_names=('intake-accepted', 'escaped-defect')),
+            ]
+            accepted_numbers.add(110)
+            fake, recorded = fake_inbox(fixture_oa)
+            rc, out, _ = run_main(['inbox', 'o/r'], fake)
+            cases.append(
+                ('inbox does not edit the body of an accepted outside issue',
+                 (called(recorded, 'issue', 'edit', '110', '-R', 'o/r',
+                         '--add-label', 'triaged'),
+                  called(recorded, 'issue', 'comment', '110', '-R', 'o/r', '--body',
+                         PRIORITY_NEEDS_MEMBER_COMMENT.format(stated='low',
+                                                              severity='high')),
+                  not any('--body-file' in call for call in recorded),
+                  out.splitlines()),
+                 (True, True, True,
+                  ['#110 triaged: triaged',
+                   'inbox: triaged 1, missing 0, untriaged remaining 0'])))
+            accepted_numbers.clear()
+
+            fixture_ob = [
+                issue(111, '2026-12-19T00:00:00Z', half_fields,
+                      author={'login': 'stranger'}, label_names=('intake-accepted',)),
+            ]
+            accepted_numbers.add(111)
+            fake, recorded = fake_inbox(fixture_ob)
+            rc, out, _ = run_main(['inbox', 'o/r'], fake)
+            cases.append(
+                ('inbox comments Triage: missing on an accepted outside issue',
+                 (called(recorded, 'issue', 'comment', '111', '-R', 'o/r', '--body',
+                         'Triage: missing Acceptance, Priority.'),
+                  not any('--body-file' in call for call in recorded),
+                  out.splitlines()),
+                 (True, True,
+                  ['#111 missing: Acceptance, Priority',
+                   'inbox: triaged 0, missing 1, untriaged remaining 1'])))
+            accepted_numbers.clear()
+
+            fixture_oc = [
+                issue(112, '2026-12-18T00:00:00Z', half_fields,
+                      author={'login': 'stranger'}, label_names=('intake-accepted',)),
+                issue(113, '2026-12-19T00:00:00Z', half_fields),
+            ]
+            accepted_numbers.add(112)
+            fake, recorded = fake_inbox(fixture_oc)
+            rc, out, _ = run_main(['missing', 'o/r'], fake, budget_one)
+            cases.append(
+                ('missing skips an accepted outside issue', out.splitlines(),
+                 ['#113 missing: Acceptance, Priority']))
+            accepted_numbers.clear()
 
             fixture_r = [
                 issue(82, '2026-12-18T00:00:00Z', all_fields),
