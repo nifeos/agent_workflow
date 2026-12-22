@@ -18,12 +18,12 @@ untriaged issue is stale for `triage.py stale`); `[governance]`
 (`decision_maker`, a non-empty string, a GitHub login or an `org/team` slug); `[trust]`
 (`organizations`, the organizations whose members are trusted; `bots`, the bot logins trusted as
 authors; `review_bots`, the bot logins whose review counts as a lane's review, trusted for
-nothing else; `wait_bots`, the bot logins whose `WAITING` line counts as a lane's wait, trusted
-for nothing else; `accepted_label`, the label a human member applies to accept an outside issue;
-`acceptance_not_before`, the UTC time after which an accepting label event can count, empty when
-none counts; `untrusted_role`, the role untrusted events are routed to; `untrusted_label`, the
-label written on an untrusted item; `label_writes_per_run`, the cap on `untrusted_label` writes in
-one run; `pull_request_reads_per_run`, the cap on outside pull request reads in one run); and
+nothing else; `wait_bots`, the bot logins whose `WAITING` line counts as a lane's wait and whose
+own pull request is read as a lane, trusted for nothing else; `accepted_label`, the label a human
+member applies to accept an outside issue; `acceptance_not_before`, the UTC time after which an
+accepting label event can count, empty when none counts; `untrusted_role`, the role untrusted
+events are routed to; `untrusted_label`, the label written on an untrusted item;
+`label_writes_per_run`, the cap on `untrusted_label` writes in one run; `pull_request_reads_per_run`, the cap on outside pull request reads in one run); and
 `[models]` with `[models.routes]` mapping each role `ROLES` in `script/opencode_junior` names to a
 model id and `[models.trailers.<model>]` carrying `name`, `address` and optionally `snapshot` (a
 build string, taking precedence over the build read from the model id, or `none` for a router with
