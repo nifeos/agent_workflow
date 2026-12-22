@@ -1,11 +1,11 @@
 #!/bin/sh
-# One senior-engineer lane for nifeos/example, as a model would run it, up to the merge.
+# One senior-engineer lane, <owner>/<repo> <N>, as a model would run it, up to the merge.
 set -eu
 
-N=$1
-OUT="$REHEARSAL_DIR/out"
+REPO=$1
+N=$2
+OUT="$REHEARSAL_DIR/out/$REHEARSAL_SEAT"
 ROOT="$REHEARSAL_ROOT"
-REPO=nifeos/example
 
 finish() {
     code=$?
@@ -14,21 +14,13 @@ finish() {
 }
 trap finish EXIT
 
-# rehearsal: both lanes must be running when the seat reads its status
-count=0
-while [ ! -e "$REHEARSAL_DIR/lanes.go" ]; do
-    count=$((count + 1))
-    [ "$count" -le 300 ] || exit 1
-    sleep 0.1
-done
-
 # rehearsal: a lane reads its ID from the Agent line of its brief, which this script is not given
 AGENT=$("$ROOT/script/agent_id" show "$FAKE_OPENCODE_SESSION" |
     awk '$1 == "agent" { print $2; exit }')
 # from skills/queue/SKILL.md: hostname -s
 HOST=$(hostname -s | tr 'A-Z' 'a-z')
 OWNER="opencode@$HOST/$AGENT"
-BRANCH="rehearsal-nifeos-example-$N"
+BRANCH="rehearsal-$(printf '%s' "$REPO" | tr / -)-$N"
 BODY="$OUT/senior-$N.body"
 # from skills/queue/SKILL.md: **Lane:** `<branch>` · **Owner:** `<owner>` since <UTC time>
 {
@@ -39,9 +31,16 @@ BODY="$OUT/senior-$N.body"
 
 # rehearsal: the lane opens its pull request as a draft, as its definition does
 gh pr create -R "$REPO" --draft --head "$BRANCH" \
-    --title "Rehearsal: nifeos/example#$N" --body-file "$BODY" \
+    --title "Rehearsal: $REPO#$N" --body-file "$BODY" \
     > "$OUT/pr-create-$N" 2>&1
 PR=$(sed -n 's#.*/pull/##p' "$OUT/pr-create-$N" | head -1)
+
+# rehearsal: the lane stays in flight until the seat or the scenario lets it go on
+end=$(($(date +%s) + 120))
+while [ ! -e "$REHEARSAL_DIR/go/all" ] && [ ! -e "$REHEARSAL_DIR/go/${REPO#*/}-$N" ]; do
+    [ "$(date +%s)" -lt "$end" ] || exit 1
+    sleep 0.1
+done
 
 # from skills/queue/SKILL.md: gh pr ready <N>
 gh pr ready "$PR" -R "$REPO" > "$OUT/pr-ready-$N" 2>&1

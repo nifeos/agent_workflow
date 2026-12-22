@@ -1,13 +1,17 @@
 #!/bin/sh
-# The repo-owner seat for nifeos/example, as a model would run one turn of it.
+# The repo-owner seat for one repository, <owner>/<repo>, as a model would run one turn of it.
 set -eu
 
-OUT="$REHEARSAL_DIR/out"
+REPO=$1
+ORG=${REPO%/*}
+NAME=${REPO#*/}
+# rehearsal: the scenario names each seat, so that the files of two seats do not mix
+OUT="$REHEARSAL_DIR/out/$REHEARSAL_SEAT"
 ROOT="$REHEARSAL_ROOT"
 SCRIPTS="$ROOT/agents/repo-owner/scripts"
 JUNIOR="$ROOT/script/opencode_junior"
 FIXTURES="$ROOT/script/fixtures/rehearsal"
-REPO=nifeos/example
+mkdir -p "$OUT" "$REHEARSAL_DIR/go"
 
 finish() {
     code=$?
@@ -16,7 +20,7 @@ finish() {
 }
 trap finish EXIT
 
-# refuse <test> <what>: one line on stderr and in out/owner.err, then exit 1
+# refuse <test> <what>: one line on stderr and in owner.err, then exit 1
 refuse() {
     echo "owner.sh: $REPO#$N fails test $1: $2" | tee "$OUT/owner.err" >&2
     exit 1
@@ -47,6 +51,7 @@ echo "$AGENT" > "$OUT/seat-agent"
 "$SCRIPTS/triage.py" ready "$REPO" > "$OUT/triage-ready" 2>&1
 # rehearsal: a model reads the numbers off the list; a script has to cut them out
 awk '{ sub(/^#/, "", $1); print $1 }' "$OUT/triage-ready" > "$OUT/ready-numbers"
+: > "$OUT/launched-numbers"
 
 while read -r N; do
     # from agents/repo-owner.md: trust.py check <owner>/<repo>#<N>
@@ -65,7 +70,7 @@ while read -r N; do
     # from agents/repo-owner.md: gh api graphql -f
     # query='{repository(owner:"<owner>",name:"<repo>"){issue(number:<N>){blockedBy(first:20){nodes{state}}
     # closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state}}}}}'
-    gh api graphql -f "query={repository(owner:\"nifeos\",name:\"example\"){issue(number:$N){blockedBy(first:20){nodes{state}} closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state}}}}}" \
+    gh api graphql -f "query={repository(owner:\"$ORG\",name:\"$NAME\"){issue(number:$N){blockedBy(first:20){nodes{state}} closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state}}}}}" \
         > "$OUT/test4-$N" 2>&1
     # rehearsal: test 4 is checked, not only run
     jq -e '.data.repository.issue
@@ -77,29 +82,54 @@ while read -r N; do
 
     # from agents/repo-owner.md: script/opencode_junior status
     "$JUNIOR" status > "$OUT/status-before-$N" 2>&1
+    # from agents/repo-owner.md: While `script/opencode_junior status` prints
+    # `slots <used>/<total>` with `<used>` below `<total>`, launch a lane for the next launchable
+    # issue
+    if ! awk 'NR == 1 { split($2, slots, "/"); exit !(slots[1] + 0 < slots[2] + 0) }' \
+            "$OUT/status-before-$N"; then
+        # rehearsal: the numbers left are written down; a model names them in its ledger
+        { echo "$N"; cat; } > "$OUT/not-done"
+        break
+    fi
 
     # from agents/repo-owner.md: script/opencode_junior start <dir> <brief> --agent
     # senior-engineer --parent <uuid> --detach --issue <owner>/<repo>#<N>
-    FAKE_OPENCODE_RUN="sh $FIXTURES/senior.sh $N" \
-    FAKE_OPENCODE_RUN_DONE="$OUT/senior-$N.done" \
-    FAKE_OPENCODE_SAY=done \
-        "$JUNIOR" start "$ROOT" "$REHEARSAL_DIR/lane-brief.md" \
-            --agent senior-engineer --parent "$AGENT" --detach \
-            --issue "$REPO#$N" > "$OUT/start-$N" 2>&1
+    if ! FAKE_OPENCODE_RUN="sh $FIXTURES/senior.sh $REPO $N" \
+            FAKE_OPENCODE_RUN_DONE="$OUT/senior-$N.done" \
+            FAKE_OPENCODE_SAY=done \
+            "$JUNIOR" start "$ROOT" "$REHEARSAL_DIR/lane-brief.md" \
+                --agent senior-engineer --parent "$AGENT" --detach \
+                --issue "$REPO#$N" > "$OUT/start-$N" 2>&1; then
+        # from agents/repo-owner.md: no lane ran and nothing was queued: launch nothing more
+        grep -q 'not admitted' "$OUT/start-$N" || exit 1
+        { echo "$N"; cat; } > "$OUT/not-done"
+        break
+    fi
     SESSION=$(awk '$1 == "session" { print $2; exit }' "$OUT/start-$N")
     echo "$SESSION" > "$OUT/lane-$N.session"
+    echo "$N" >> "$OUT/launched-numbers"
 done < "$OUT/ready-numbers"
 
 # from agents/repo-owner.md: script/opencode_junior status
 "$JUNIOR" status > "$OUT/both-lanes" 2>&1
-# rehearsal: lets the lanes go on once both are counted; no definition holds a lane back
-touch "$REHEARSAL_DIR/lanes.go"
+# rehearsal: tells the scenario that every launch is made and both-lanes is whole
+touch "$OUT/launched"
+# rehearsal: lets the lanes go on once they are counted, unless the scenario holds them back; no
+# definition holds a lane back
+[ -n "${REHEARSAL_HOLD:-}" ] || touch "$REHEARSAL_DIR/go/all"
 
 while read -r N; do
-    # from agents/repo-owner.md: script/opencode_junior wait <session> --timeout
-    # 3000
-    "$JUNIOR" wait "$(cat "$OUT/lane-$N.session")" --timeout 60 > "$OUT/wait-$N" 2>&1
-done < "$OUT/ready-numbers"
+    # rehearsal: a wait is cut into shorter ones than a model makes, and exit 2 repeats it
+    code=2
+    while [ "$code" -eq 2 ]; do
+        code=0
+        # from agents/repo-owner.md: script/opencode_junior wait <session> --timeout
+        # 3000
+        "$JUNIOR" wait "$(cat "$OUT/lane-$N.session")" --timeout 100 > "$OUT/wait-$N" 2>&1 ||
+            code=$?
+    done
+    [ "$code" -eq 0 ] || exit "$code"
+done < "$OUT/launched-numbers"
 
 # from agents/repo-owner.md: ledger.py render <owner>/<repo> --owner <your owner string>
 # --write
