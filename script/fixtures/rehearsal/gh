@@ -45,7 +45,10 @@ TEST_FOUR_LITERAL = re.compile(
     r'^\{repository\(owner:"([^"]+)",name:"([^"]+)"\)\{issue\(number:([0-9]+)\)'
     r'\{blockedBy\(first:20\)\{nodes\{state\}\} '
     r'closedByPullRequestsReferences\(first:20,includeClosedPrs:true\)'
-    r'\{nodes\{state\}\}\}\}\}$')
+    r'\{nodes\{state\}\} '
+    r'timelineItems\(last:100,itemTypes:\[CROSS_REFERENCED_EVENT\]\)'
+    r'\{nodes\{\.\.\. on CrossReferencedEvent\{source\{\.\.\. on PullRequest'
+    r'\{number state body repository\{nameWithOwner\}\}\}\}\}\}\}\}\}$')
 
 # What each query's caller sends beside `query`: its `--paginate` and `--slurp`, and each input
 # with the flag it is passed by.
@@ -188,6 +191,7 @@ def test_four(state, name, number):
     return {'data': {'repository': {'issue': {
         'blockedBy': {'nodes': blockers},
         'closedByPullRequestsReferences': {'nodes': closers(name, repo, number)},
+        'timelineItems': {'nodes': []},
     }}}}
 
 
@@ -237,7 +241,7 @@ def parse_inputs(words):
     return flags, inputs
 
 
-def graphql(state, words):
+def graphql(state, words, jq):
     flags, inputs = parse_inputs(words)
     query_flag, query = inputs.pop('query', (None, None))
     if query_flag != '-f':
@@ -252,6 +256,8 @@ def graphql(state, words):
     sent = {key: flag for key, (flag, _value) in inputs.items()}
     if (sorted(flags), sent) != wanted:
         raise Unmatched('graphql flags or inputs')
+    if (jq is not None) != bool(literal):
+        raise Unmatched('graphql --jq')
     values = {key: value for key, (_flag, value) in inputs.items()}
     if literal:
         owner, name, number = literal.groups()
@@ -273,9 +279,7 @@ def api(state, words):
         jq = words[at + 1]
         words = words[:at]
     if words[:1] == ['graphql']:
-        if jq is not None:
-            raise Unmatched('graphql --jq')
-        return emit(graphql(state, words[1:]))
+        return emit(graphql(state, words[1:], jq), jq)
     if words[:1] == ['--paginate']:
         if len(words) != 2 or jq is None:
             raise Unmatched('api --paginate call')
