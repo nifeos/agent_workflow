@@ -7449,6 +7449,9 @@ def selftest_stable(expect):
             os.environ['XDG_STATE_HOME'] = os.path.join(work, 'state')
             os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
             os.environ['OPENCODE_BIN'] = STAND_IN
+            # Some cases name another program, and then a self-test run inside a launched session
+            # would find that launcher above it and be refused.
+            globals()['inside_lane_session'] = lambda *args, **kwargs: False
             brief = os.path.join(work, 'brief.md')
             with open(brief, 'w', encoding='utf-8') as f:
                 f.write('do the thing')
