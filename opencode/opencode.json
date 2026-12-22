@@ -4,13 +4,13 @@
   "tool_output": {"max_lines": 200, "max_bytes": 8192},
   "compaction": {"auto": true, "buffer": 524288, "keep": {"tokens": 8000}},
   "providers": {
-    "openrouter": {
+    "vercel": {
       "models": {
         "deepseek/deepseek-v4.1-flash-1017": {
-          "body": { "provider": { "order": ["alibaba"], "allow_fallbacks": false } }
+          "body": { "providerOptions": { "gateway": { "only": ["alibaba"] } } }
         },
         "deepseek/deepseek-v4.1-flash-1214": {
-          "body": { "provider": { "order": ["alibaba"], "allow_fallbacks": false } }
+          "body": { "providerOptions": { "gateway": { "only": ["fireworks"] } } }
         }
       }
     }

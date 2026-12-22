@@ -577,17 +577,25 @@ def selftest():
         },
         'models': {
             'routes': {
-                'repo-owner': 'openrouter/deepseek/deepseek-v4.1-flash-1214',
-                'senior-engineer': 'openrouter/deepseek/deepseek-v4.1-flash-1214',
-                'lane': 'openrouter/deepseek/deepseek-v4.1-flash-1214',
-                'pull-request-reviewer': 'openrouter/deepseek/deepseek-v4.1-flash-1214',
-                'junior-engineer': 'openrouter/deepseek/deepseek-v4.1-flash-1017',
-                'research-gatherer': 'openrouter/deepseek/deepseek-v4.1-flash-1017',
-                'shepherd': 'openrouter/deepseek/deepseek-v4.1-flash-1017',
-                'technical-writer': 'openrouter/deepseek/deepseek-v4.1-flash-1017',
-                'organization-steward': 'openrouter/deepseek/deepseek-v4.1-flash-1017',
+                'repo-owner': 'vercel/deepseek/deepseek-v4.1-flash-1214',
+                'senior-engineer': 'vercel/deepseek/deepseek-v4.1-flash-1214',
+                'lane': 'vercel/deepseek/deepseek-v4.1-flash-1214',
+                'pull-request-reviewer': 'vercel/deepseek/deepseek-v4.1-flash-1214',
+                'junior-engineer': 'vercel/deepseek/deepseek-v4.1-flash-1017',
+                'research-gatherer': 'vercel/deepseek/deepseek-v4.1-flash-1017',
+                'shepherd': 'vercel/deepseek/deepseek-v4.1-flash-1017',
+                'technical-writer': 'vercel/deepseek/deepseek-v4.1-flash-1017',
+                'organization-steward': 'vercel/deepseek/deepseek-v4.1-flash-1017',
             },
             'trailers': {
+                'vercel/deepseek/deepseek-v4.1-flash-1214': {
+                    'name': 'DeepSeek V4.1 Flash',
+                    'address': 'noreply@deepseek.com',
+                },
+                'vercel/deepseek/deepseek-v4.1-flash-1017': {
+                    'name': 'DeepSeek V4.1 Flash',
+                    'address': 'noreply@deepseek.com',
+                },
                 'openrouter/deepseek/deepseek-v4.1-flash-1214': {
                     'name': 'DeepSeek V4.1 Flash',
                     'address': 'noreply@deepseek.com',

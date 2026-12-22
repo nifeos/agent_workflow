@@ -5,7 +5,7 @@ description: >-
   and it routes the stall to what clears it and keeps the ownership table's host-local state. It
   never edits code and never polls.
 mode: all
-model: openrouter/deepseek/deepseek-v4.1-flash-1017
+model: vercel/deepseek/deepseek-v4.1-flash-1017
 permissions:
   - { action: "*", resource: "*", effect: deny }
   - { action: read, resource: "*", effect: allow }

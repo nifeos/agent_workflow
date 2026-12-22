@@ -166,7 +166,7 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    `wait` reports `launcher gone`: supervise there (`script/opencode_junior`, BUGS).
 
    When a junior fails twice on one item, answer with a fresh DeepSeek junior on the stronger snapshot
-   (`--model openrouter/deepseek/deepseek-v4.1-flash-1214`), always supervised, or stop and report
+   (`--model vercel/deepseek/deepseek-v4.1-flash-1214`), always supervised, or stop and report
    it. When you wait on a run you started in the background, post a pull request comment
    whose last line is `WAITING junior <session> on <owner>/<repo>#<N>`, and end the turn with the
    same line. In a supervised lane, parallel juniors work only on disjoint files. Each stages only
@@ -219,13 +219,13 @@ check` reads the table below and fails when it and the routing table disagree.
 
 | phase | role | opencode model |
 |---|---|---|
-| specify | `senior-engineer` | `openrouter/deepseek/deepseek-v4.1-flash-1214` |
-| carry out | `junior-engineer` | `openrouter/deepseek/deepseek-v4.1-flash-1017` |
-| judge | `senior-engineer`, a fresh launch | `openrouter/deepseek/deepseek-v4.1-flash-1214` |
+| specify | `senior-engineer` | `vercel/deepseek/deepseek-v4.1-flash-1214` |
+| carry out | `junior-engineer` | `vercel/deepseek/deepseek-v4.1-flash-1017` |
+| judge | `senior-engineer`, a fresh launch | `vercel/deepseek/deepseek-v4.1-flash-1214` |
 
 Under opencode the specifying senior and the fresh senior that judges run on
-`openrouter/deepseek/deepseek-v4.1-flash-1214`, the stronger snapshot, and the junior carries the
-work out on `openrouter/deepseek/deepseek-v4.1-flash-1017`, the cheaper one. Claude runs under
+`vercel/deepseek/deepseek-v4.1-flash-1214`, the stronger snapshot, and the junior carries the
+work out on `vercel/deepseek/deepseek-v4.1-flash-1017`, the cheaper one. Claude runs under
 Claude Code, never through OpenRouter: the launcher starts a reviewer with `--model
 claude-code/claude-opus-5.6` and refuses any other role on Claude. A Claude senior is a Claude Code
 session that the maintainer starts. The judge is a

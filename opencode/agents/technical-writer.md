@@ -4,7 +4,7 @@ description: >-
   skills, pull request bodies, issues, CHANGELOGs and drafts of upstream text. A mechanical sweep
   goes to a junior-engineer as a specification.
 mode: all
-model: openrouter/deepseek/deepseek-v4.1-flash-1017
+model: vercel/deepseek/deepseek-v4.1-flash-1017
 permissions:
   - { action: "*", resource: "*", effect: deny }
   - { action: read, resource: "*", effect: allow }

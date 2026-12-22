@@ -37,21 +37,21 @@ costs a whole lane and they spend few tokens. A lane's class picks its senior's 
 lane that is not security work runs on Flash 1214 under opencode (`standard`), and a security
 lane's senior runs on Claude Opus, under Claude Code (`opus`). A Flash lane's plan and final
 reviews are as `agents/senior-engineer.md` step 5 says. `script/lane_tokens` measures the cost;
-opencode is billed per token through OpenRouter, and the Claude scales cost too much. #42 first
-routed the senior roles to Claude Opus 5.5 and the junior roles to DeepSeek V4.1 Flash 1017; the
-Claude Code definitions keep their own models.
+opencode is billed per token through Vercel AI Gateway, and the Claude scales cost too much. #42
+first routed the senior roles to Claude Opus 5.5 and the junior roles to DeepSeek V4.1 Flash 1017;
+the Claude Code definitions keep their own models.
 
 | role | opencode model | what it does |
 |---|---|---|
-| `junior-engineer` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | implementation, gates, CI fixes, conflict merges, pin bumps, mechanical sweeps |
-| `research-gatherer` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | research gathering: citing reports, read-only |
-| `shepherd` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | the routing of open pull requests |
-| `senior-engineer` | `openrouter/deepseek/deepseek-v4.1-flash-1214` | design, specification, judging finished work |
-| `lane` | `openrouter/deepseek/deepseek-v4.1-flash-1214` | the same definition under its older launch name |
-| `technical-writer` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | prose that carries a decision |
-| `pull-request-reviewer` | `openrouter/deepseek/deepseek-v4.1-flash-1214` | plan and code review |
-| `organization-steward` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | partsfoundry organization inventory, policy drift, and proposals, read-only |
-| `repo-owner` | `openrouter/deepseek/deepseek-v4.1-flash-1214` | the single-threaded owner of one repository: roadmap, dependencies, configuration and delegation |
+| `junior-engineer` | `vercel/deepseek/deepseek-v4.1-flash-1017` | implementation, gates, CI fixes, conflict merges, pin bumps, mechanical sweeps |
+| `research-gatherer` | `vercel/deepseek/deepseek-v4.1-flash-1017` | research gathering: citing reports, read-only |
+| `shepherd` | `vercel/deepseek/deepseek-v4.1-flash-1017` | the routing of open pull requests |
+| `senior-engineer` | `vercel/deepseek/deepseek-v4.1-flash-1214` | design, specification, judging finished work |
+| `lane` | `vercel/deepseek/deepseek-v4.1-flash-1214` | the same definition under its older launch name |
+| `technical-writer` | `vercel/deepseek/deepseek-v4.1-flash-1017` | prose that carries a decision |
+| `pull-request-reviewer` | `vercel/deepseek/deepseek-v4.1-flash-1214` | plan and code review |
+| `organization-steward` | `vercel/deepseek/deepseek-v4.1-flash-1017` | partsfoundry organization inventory, policy drift, and proposals, read-only |
+| `repo-owner` | `vercel/deepseek/deepseek-v4.1-flash-1214` | the single-threaded owner of one repository: roadmap, dependencies, configuration and delegation |
 
 A senior lane is bracketed: a senior writes the specification on 1214, a junior carries it out on
 1017, and a fresh senior judges the result on 1214; a Flash senior whose plan is sent back twice
@@ -69,7 +69,7 @@ reviewer is launched, and a security lane waits whole, senior and reviewer, unti
 above, the junior included. The generated definitions in `opencode/agents/` take their
 model from `ROUTES`, and `script/opencode_junior agent` rewrites them from the sources here;
 `script/opencode_junior check`, which `script/lint` runs, fails when one is stale or its route is
-missing. `opencode/opencode.json` pins the routed model to one provider and sets
+missing. `opencode/opencode.json` pins the routed model to one host and sets
 `experimental.subagent_depth` to 2, so a role that runs as a subagent can launch one: the shepherd
 starts a senior engineer, and that senior starts a `pull-request-reviewer`. It also cuts any one
 tool call's output at 200 lines or 8 KB (`tool_output`) and starts compaction when half the model's
