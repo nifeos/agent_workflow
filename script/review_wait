@@ -778,6 +778,7 @@ def selftest_queue(check, home):
         # 4: a live process holds the entry.
         fresh()
         save(reviews=[entry(pid=sleeper.pid, held=utc_now())])
+        replies.extend([full, full])  # for a start that should not happen, so that it shows
         code, out, _err = run(arguments())
         check('4: running', (code, out, ran), (4, [f'event {pr} review-queued running'], []))
         code, out, _err = run(['start', worktree, brief_path, '--agent',
