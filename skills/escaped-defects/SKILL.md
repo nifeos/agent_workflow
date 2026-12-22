@@ -100,8 +100,8 @@ write `Origin: unknown (<why, in one clause>)`.
   `agents/repo-owner/scripts/trust.py check <owner>/<repo>#<N>` prints `accepted` and not
   `trusted author`. The lane never edits its body, because any body edit voids the acceptance. It
   still adds a missing `escaped-defect` label, which is not a body edit. It comments on the issue
-  with the exact `Severity:` and `Origin:` lines and asks a member, who must add them or rewrite
-  the wrong one and then reapply the accepted label; it goes on with the fix without waiting.
+  with the exact `Severity:` and `Origin:` lines, asks a member to add them or rewrite the wrong
+  one and then reapply the accepted label, and goes on with the fix without waiting.
 
 ## Security findings
 
