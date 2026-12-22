@@ -7430,6 +7430,8 @@ def selftest_stable(expect):
                 code = main(['opencode_junior', *words])
             except Execed:
                 code = 'execed'
+            except Exception as error:  # so that the case that meets it is named
+                code = f'raised {type(error).__name__}: {error}'
         return code, out.getvalue(), err.getvalue()
 
     try:
