@@ -32,7 +32,8 @@ never decides withholding, and an acceptance check that raises `config.Failure` 
 item.
 
 `graph` prints one line per active edge, `blocker -> blocked`, then one `<ref> untrusted intake`
-line for each withheld item. `check` reports a target in this repository that is not open, a self
+line for each withheld item. `graph --json` prints the edges alone and does not name withheld
+items. `check` reports a target in this repository that is not open, a self
 edge, and every cross-repository target it does not check, prints one `<ref> untrusted intake`
 line for each withheld item before its `external:` lines, and prints
 `cleared: <blocker> -> <blocked> (<reason>)` for each edge the graph dropped; a cleared edge and an
@@ -61,8 +62,9 @@ other than `migrate` is bad usage, exit 2.
 The repo-owner configuration is loaded before any GitHub call, so a malformed explicit
 configuration path is refused here as it is in the other repo-owner action scripts.
 
-BUGS. A pull request's body is read before its verdict. A review submitted between the two reads,
-after an edit, accepts a body this run did not read; the window is one run's list-to-verdict time.
+BUGS. An item's body is read before its verdict. A review submitted, or an accepting label
+reapplied, between the two reads, after an edit, accepts a body this run did not read; the window
+is one run's list-to-verdict time.
 `migrate` keeps only issues, but its `items` call reads outside pull requests through the same
 acceptance gate and discards the result, spending up to `pull_request_reads_per_run` reads.
 """
@@ -786,7 +788,7 @@ def selftest_body():
         if args[:2] == ('api', '--paginate'):
             return 'calef\n'
         if args[:2] == ('issue', 'list'):
-            return json.dumps([issue(1, 'Blocked-by: #2'),
+            return json.dumps([issue(1, 'Blocked-by: #2, x/y#5'),
                                issue(2, 'Blocked-by: #3\nSECRET-BODY', author='stranger')])
         if args[:2] == ('pr', 'list'):
             return '[]'
@@ -882,7 +884,8 @@ def selftest_body():
                                  for call in item_calls], ['1000', '1000']),
     ]
 
-    secret_items, _ = read_items([issue(2, 'Blocked-by: #3\nSECRET-BODY', author='stranger')])
+    secret_items, _ = read_items([issue(2, 'Blocked-by: #3\nSECRET-BODY', author='stranger',
+                                        blocked_by=['o/r#9'])])
     cases.append((
         "deps withholds an unaccepted item's body and edges",
         (secret_items, edges_of(secret_items),
@@ -912,13 +915,15 @@ def selftest_body():
                      'body': '', 'blocked_by': []}], [])))
     pull_items, _ = read_items([], [pull(5, 'Blocked-by: #4', author='stranger')])
     verdicts[5] = trust.Verdict(True, trust.ACCEPTED)
-    accepted_pull, _ = read_items([], [pull(5, 'Blocked-by: #4', author='stranger')])
+    accepted_pull, pull_seen = read_items([], [pull(5, 'Blocked-by: #4', author='stranger')])
     verdicts.clear()
     cases.append(("deps withholds an unaccepted pull request's body",
-                  (pull_items, edges_of(pull_items), edges_of(accepted_pull)),
+                  (pull_items, edges_of(pull_items), edges_of(accepted_pull), pull_seen),
                   ([{'ref': 'o/r#5', 'number': 5, 'kind': 'pull-request', 'accepted': False,
                      'body': '', 'blocked_by': []}],
-                   [], [('o/r#4', 'o/r#5')])))
+                   [], [('o/r#4', 'o/r#5')],
+                   [{'number': 5, 'author': 'stranger', 'author_type': 'User', 'labels': [],
+                     'pull_request': True}])))
     spent = trust.ReadBudget(trusted)
     spent.left = 0
     budget_items, budget_seen = read_items([], [pull(5, 'Blocked-by: #4', author='stranger')],
@@ -954,9 +959,11 @@ def selftest_body():
                   (graph_out[0], graph_out[1], check_out[0], check_out[1],
                    'o/r#3' in printed or 'SECRET-BODY' in printed,
                    json_out[0], json.loads('\n'.join(json_out[1]))),
-                  (0, ['o/r#2 -> o/r#1', 'o/r#2 untrusted intake'],
-                   0, ['o/r#2 untrusted intake', 'deps: 1 edges, no dangling target in o/r'],
-                   False, 0, [{'blocker': 'o/r#2', 'blocked': 'o/r#1'}])))
+                  (0, ['o/r#2 -> o/r#1', 'x/y#5 -> o/r#1', 'o/r#2 untrusted intake'],
+                   0, ['o/r#2 untrusted intake', 'external: x/y#5 (not checked)',
+                       'deps: 2 edges, no dangling target in o/r'],
+                   False, 0, [{'blocker': 'o/r#2', 'blocked': 'o/r#1'},
+                              {'blocker': 'x/y#5', 'blocked': 'o/r#1'}])))
     fail_numbers.add(6)
     failed_items, _ = read_items([], [pull(6, 'Blocked-by: #4', author='stranger')])
     fail_numbers.clear()
