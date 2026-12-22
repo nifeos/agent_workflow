@@ -1,0 +1,755 @@
+#!/usr/bin/env python3
+"""Promote a tested commit of main for the fleet, roll it back, and show the record.
+
+    script/stable promote <commit> [--automatic] [--repo <owner>/<repo>]
+    script/stable rollback --reason <text> [--repo <owner>/<repo>]
+    script/stable show [--repo <owner>/<repo>]
+    script/stable --selftest
+
+The repository is `--repo`, else `$GITHUB_REPOSITORY`, else `nifeos/agent_workflow`. `git` runs in
+the checkout that holds this script.
+
+# THE RECORD
+
+The commit `stable` names is the commit of the newest successful deployment to the environment
+`stable`. There is no tag. One GraphQL query reads the newest 100 deployments. An answer with
+`errors`, or with no repository, is a failure and never an empty record. A deployment counts when
+any of its statuses is `SUCCESS` (GitHub adds `INACTIVE` to older ones by itself) and its task is
+`promote` or `rollback`. A payload that does not decode to an object counts as `{}`.
+
+Replayed oldest first, `promote X` appends X to a stack unless X is its last entry, and `rollback X`
+cuts the stack after the last X, or makes it `[X]` when X is not in it. The last entry is the
+current commit. The fleet is held when the newest record is a rollback.
+
+# PROMOTE
+
+Only a commit on `main`'s first-parent line can become `stable`; both `promote` and `rollback` fetch
+`main` first. In this order: a commit off that line is refused; while held, `--automatic` prints
+`held at <sha> since <time>: <reason>` and does nothing, and a promotion by name goes on; the
+current commit, not held, prints `already stable: <sha>`; when the current commit is off the line,
+`--automatic` is refused and a promotion by name goes on; an older commit is refused by name (use
+`rollback`) and passed over by `--automatic`; and the check `rehearsal` must have passed on the
+commit: at least one run of it by GitHub Actions, each of them completed with success.
+
+# ROLLBACK AND SHOW
+
+`rollback` goes to the last commit of the stack below the current one that is on `main`'s line, and
+holds automatic promotion until a commit is promoted by name. It reads no check, since the target
+was promoted once. `--reason` is 1 to 300 printable characters.
+
+Recording creates a deployment and then gives it the status `success`; nothing has changed until
+the second call succeeds. `show` prints `stable <sha>` (or `stable none`), the hold when there is
+one, and the newest 10 records.
+
+Exit 0 done or nothing to do, 1 when `gh` or `git` fails or answers something unexpected, 2 on bad
+usage and 3 when refused. `--selftest` runs on a scratch repository with a stand-in for `gh`, with
+no network call.
+
+BUGS. Only the newest 100 records are read, so a rollback past them is refused. `rollback` and
+`promote` can also be run on a host, which is the way back when the workflow or `main`'s copy of
+this script is broken; such a run is not in the workflow's queue, so do not run it while one of
+those is at work. Whoever has write access to the repository can record a deployment by other
+means, so a reader must check that the commit is on `main`'s line, as this script does. A token
+with `actions: write` (the shepherd's) can dispatch the workflow, and a branch whose copy of the
+workflow was changed can record a deployment when it is dispatched; `by` names the account that ran
+it. It does not require `lint`, which `main` itself requires, nor the canary, which does not exist
+yet (part 7 of the design adds it, with the reason when it is skipped).
+
+Name: provisional, minted 2026-12-22 (UTC) by lane/446-stable.
+"""
+
+import argparse
+import contextlib
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
+DEFAULT_REPO = "nifeos/agent_workflow"
+ENVIRONMENT = "stable"
+CHECK = "rehearsal"
+CHECK_APP = "github-actions"
+TASKS = ("promote", "rollback")
+SHOWN = 10
+REASON_LIMIT = 300
+NO_REASON = "no reason recorded"
+
+REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+COMMIT = re.compile(r"[0-9a-f]{7,40}")
+
+QUERY = """query($owner:String!, $name:String!) {
+  repository(owner:$owner, name:$name) {
+    deployments(environments:["stable"], first:100,
+                orderBy:{field:CREATED_AT, direction:DESC}) {
+      nodes { databaseId commitOid task payload createdAt creator { login }
+              statuses(first:10) { nodes { state } } }
+    }
+  }
+}"""
+
+
+class Failed(Exception):
+    """`gh` or `git` failed or answered something unexpected."""
+    status = 1
+
+
+class Usage(Exception):
+    status = 2
+
+
+class Refused(Exception):
+    status = 3
+
+
+# gh and git
+
+def run_gh(args, body=None):
+    """`gh` with `args`, `body` on stdin: (exit, stdout, stderr)."""
+    try:
+        run = subprocess.run(["gh", *args], input=body, capture_output=True, text=True)
+    except OSError as error:
+        raise Failed(f"gh: {error}")
+    return run.returncode, run.stdout, run.stderr
+
+
+def first_line(text):
+    return (text.strip().splitlines() or ["no output"])[0]
+
+
+def gh_json(args, body=None):
+    """The JSON object `gh` answers."""
+    what = " ".join(args)
+    code, out, err = run_gh(args, None if body is None else json.dumps(body))
+    if code != 0:
+        raise Failed(f"gh {what}: {first_line(err or out)}")
+    try:
+        answer = json.loads(out)
+    except ValueError:
+        raise Failed(f"gh {what}: the answer is not JSON")
+    if not isinstance(answer, dict):
+        raise Failed(f"gh {what}: the answer is not an object")
+    return answer
+
+
+def post(path, body):
+    return gh_json(["api", "-X", "POST", path, "--input", "-"], body)
+
+
+def git(root, *args):
+    try:
+        return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True)
+    except OSError as error:
+        raise Failed(f"git: {error}")
+
+
+def git_out(root, *args):
+    run = git(root, *args)
+    if run.returncode != 0:
+        raise Failed(f"git {args[0]}: {first_line(run.stderr)}")
+    return run.stdout
+
+
+def main_line(root):
+    """`main`'s first-parent line as origin has it now, newest first."""
+    git_out(root, "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main")
+    return git_out(root, "rev-list", "--first-parent", "refs/remotes/origin/main").split()
+
+
+# the record
+
+def decode_payload(value):
+    """The payload as an object; it comes back as JSON text inside JSON text."""
+    while isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return {}
+    return value if isinstance(value, dict) else {}
+
+
+def text_of(payload, key):
+    value = payload.get(key)
+    return value if isinstance(value, str) and value else None
+
+
+def read_record(repo):
+    """The deployments that count, oldest first."""
+    owner, name = repo.split("/")
+    answer = gh_json(["api", "graphql", "--input", "-"],
+                     {"query": QUERY, "variables": {"owner": owner, "name": name}})
+    if answer.get("errors"):
+        raise Failed(f"the deployments query answered errors: {json.dumps(answer['errors'])}")
+    records = []
+    try:
+        for node in answer["data"]["repository"]["deployments"]["nodes"]:
+            states = [status["state"] for status in node["statuses"]["nodes"]]
+            if "SUCCESS" not in states or node["task"] not in TASKS:
+                continue
+            payload = decode_payload(node["payload"])
+            creator = (node["creator"] or {}).get("login")
+            records.append({"commit": node["commitOid"], "task": node["task"],
+                            "time": node["createdAt"],
+                            "by": text_of(payload, "by") or creator or "unknown",
+                            "reason": text_of(payload, "reason")})
+    except (KeyError, TypeError, AttributeError):
+        raise Failed("the deployments query answered no repository or an unknown shape")
+    records.reverse()
+    return records
+
+
+def replay(records):
+    """(stack, held) from records oldest first: the current commit is the last of the stack."""
+    stack = []
+    for record in records:
+        commit = record["commit"]
+        if record["task"] == "rollback":
+            if commit in stack:
+                del stack[len(stack) - stack[::-1].index(commit):]
+            else:
+                stack = [commit]
+        elif not stack or stack[-1] != commit:
+            stack.append(commit)
+    held = records[-1] if records and records[-1]["task"] == "rollback" else None
+    return stack, held
+
+
+def printable(text):
+    return "".join(c if c.isprintable() else "?" for c in text)
+
+
+def reason_of(record):
+    return printable(record["reason"] or NO_REASON)
+
+
+# the check
+
+def require_check(repo, commit):
+    answer = gh_json(["api", f"repos/{repo}/commits/{commit}/check-runs"
+                             f"?check_name={CHECK}&filter=latest"])
+    try:
+        runs = [run for run in answer["check_runs"] if run["app"]["slug"] == CHECK_APP]
+        found = [run["conclusion"] if run["status"] == "completed" else run["status"]
+                 for run in runs
+                 if (run["status"], run["conclusion"]) != ("completed", "success")]
+    except (KeyError, TypeError):
+        raise Failed("the check runs answered an unknown shape")
+    if not runs:
+        raise Refused(f"no {CHECK} check found on {commit}")
+    if found:
+        raise Refused(f"the {CHECK} check on {commit} has not passed: {found[0]}")
+
+
+# recording
+
+def run_url(repo, env):
+    if not env.get("GITHUB_RUN_ID"):
+        return None
+    server = env.get("GITHUB_SERVER_URL") or "https://github.com"
+    return f"{server}/{env.get('GITHUB_REPOSITORY') or repo}/actions/runs/{env['GITHUB_RUN_ID']}"
+
+
+def record(repo, env, commit, task, automatic=False, reason=None):
+    payload = {}
+    by = "automatic" if automatic else env.get("GITHUB_TRIGGERING_ACTOR")
+    if by:
+        payload["by"] = by
+    if task == "promote":
+        payload["tests"] = [CHECK]
+    else:
+        payload["reason"] = reason
+    url = run_url(repo, env)
+    if url:
+        payload["run"] = url
+    description = task if reason is None else f"{task}: {reason}"
+    answer = post(f"repos/{repo}/deployments",
+                  {"ref": commit, "task": task, "environment": ENVIRONMENT, "auto_merge": False,
+                   "required_contexts": [], "production_environment": False, "payload": payload,
+                   "description": description[:140]})
+    if answer.get("sha") != commit or not isinstance(answer.get("id"), int):
+        raise Failed(f"the deployment of {commit} answered {answer.get('sha')!r}")
+    status = post(f"repos/{repo}/deployments/{answer['id']}/statuses", {"state": "success"})
+    if status.get("state") != "success":
+        raise Failed(f"the status of the deployment answered {status.get('state')!r}")
+
+
+# the commands
+
+def promote(repo, env, root, name, automatic):
+    line = main_line(root)
+    found = git(root, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}")
+    commit = found.stdout.strip()
+    if found.returncode != 0 or commit not in line:
+        raise Refused(f"{commit or name} is not on main's line")
+    stack, held = replay(read_record(repo))
+    current = stack[-1] if stack else None
+    if held and automatic:
+        print(f"held at {held['commit']} since {held['time']}: {reason_of(held)}")
+        return
+    if current == commit and not held:
+        print(f"already stable: {commit}")
+        return
+    if current is not None and current not in line:
+        if automatic:
+            raise Refused(f"the current commit {current} is not on main's line; "
+                          f"promote a commit by name")
+    elif current is not None and line.index(commit) > line.index(current):
+        if automatic:
+            print(f"not newer than {current}: {commit}")
+            return
+        raise Refused(f"older than {current}; use rollback")
+    require_check(repo, commit)
+    record(repo, env, commit, "promote", automatic=automatic)
+    print(f"promoted {commit} (was {current or 'none'})")
+
+
+def rollback(repo, env, root, reason):
+    line = main_line(root)
+    stack, _ = replay(read_record(repo))
+    target = next((commit for commit in reversed(stack[:-1]) if commit in line), None)
+    if target is None:
+        raise Refused("no earlier promoted commit on main's line to roll back to")
+    record(repo, env, target, "rollback", reason=reason)
+    print(f"rolled back to {target} (was {stack[-1]}); automatic promotion is held until a commit "
+          f"is promoted by name")
+
+
+def show(repo):
+    records = read_record(repo)
+    stack, held = replay(records)
+    if not stack:
+        print("stable none")
+        return
+    print(f"stable {stack[-1]}")
+    if held:
+        print(f"held since {held['time']}: {reason_of(held)}")
+    for entry in records[::-1][:SHOWN]:
+        line = f"{entry['time']} {entry['task']} {entry['commit']} by {printable(entry['by'])}"
+        if entry["task"] == "rollback":
+            line += f" ({reason_of(entry)})"
+        print(line)
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise Usage(message)
+
+
+def parse(argv, env):
+    parser = Parser(prog="stable", allow_abbrev=False)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("promote", "rollback", "show"):
+        command = commands.add_parser(name, allow_abbrev=False)
+        command.add_argument("--repo")
+        if name == "promote":
+            command.add_argument("commit")
+            command.add_argument("--automatic", action="store_true")
+        if name == "rollback":
+            command.add_argument("--reason", required=True)
+    args = parser.parse_args(argv)
+    if args.repo is None:
+        args.repo = env.get("GITHUB_REPOSITORY") or DEFAULT_REPO
+    if not REPO.fullmatch(args.repo):
+        raise Usage(f"not <owner>/<repo>: {args.repo!r}")
+    if args.command == "promote" and not COMMIT.fullmatch(args.commit):
+        raise Usage(f"not a commit name of 7 to 40 hex digits: {args.commit!r}")
+    if args.command == "rollback" and not (
+            0 < len(args.reason) <= REASON_LIMIT and args.reason.isprintable()):
+        raise Usage(f"--reason takes 1 to {REASON_LIMIT} printable characters")
+    return args
+
+
+def command(argv, env, root):
+    try:
+        args = parse(argv, env)
+        if args.command == "promote":
+            promote(args.repo, env, root, args.commit, args.automatic)
+        elif args.command == "rollback":
+            rollback(args.repo, env, root, args.reason)
+        else:
+            show(args.repo)
+    except (Failed, Usage, Refused) as error:
+        print(f"stable: {error}", file=sys.stderr)
+        return error.status
+    return 0
+
+
+# the self-test
+
+class Fake:
+    """`gh` for the self-test: a list of deployments, answering in GitHub's shapes."""
+
+    def __init__(self, repo):
+        self.repo = repo
+        self.deployments = []  # oldest first
+        self.checks = {}  # commit -> check runs; a commit not here has passed
+        self.query_fault = None
+        self.status_fails = False
+        self.wrong_sha = None
+        self.statuses_sent = 0
+
+    def add(self, commit, task="promote", payload=None, states=("SUCCESS",)):
+        number = len(self.deployments) + 1
+        self.deployments.append({
+            "databaseId": number, "commitOid": commit, "task": task,
+            "payload": json.dumps(json.dumps({} if payload is None else payload)),
+            "createdAt": f"2026-01-01T00:{number // 60:02}:{number % 60:02}Z",
+            "creator": {"login": "creator-login"}, "states": list(states)})
+        return self.deployments[-1]
+
+    def nodes(self):
+        out = []
+        for deployment in reversed(self.deployments[-100:]):
+            node = {key: value for key, value in deployment.items() if key != "states"}
+            node["statuses"] = {"nodes": [{"state": state} for state in deployment["states"]]}
+            out.append(node)
+        return out
+
+    def __call__(self, args, body=None):
+        sent = None if body is None else json.loads(body)
+        if args == ["api", "graphql", "--input", "-"]:
+            owner, name = self.repo.split("/")
+            assert sent["variables"] == {"owner": owner, "name": name}, sent["variables"]
+            assert 'environments:["stable"], first:100' in sent["query"], sent["query"]
+            if self.query_fault == "exit":
+                return 1, "", "gh: Bad Gateway (HTTP 502)\n"
+            if self.query_fault == "null":
+                return 0, json.dumps({"data": {"repository": None}}), ""
+            if self.query_fault == "errors":
+                return 0, json.dumps({"errors": [{"message": "no permission"}], "data": {
+                    "repository": {"deployments": {"nodes": []}}}}), ""
+            data = {"repository": {"deployments": {"nodes": self.nodes()}}}
+            return 0, json.dumps({"data": data}), ""
+        match = re.fullmatch(rf"repos/{re.escape(self.repo)}/commits/([0-9a-f]{{40}})/check-runs"
+                             r"\?check_name=rehearsal&filter=latest", args[-1])
+        if len(args) == 2 and args[0] == "api" and match:
+            runs = self.checks.get(match.group(1), [check_run()])
+            return 0, json.dumps({"total_count": len(runs), "check_runs": runs}), ""
+        if args[:3] == ["api", "-X", "POST"] and args[4:] == ["--input", "-"]:
+            if args[3] == f"repos/{self.repo}/deployments":
+                assert sent["environment"] == "stable", sent
+                assert sent["auto_merge"] is False and sent["required_contexts"] == [], sent
+                assert sent["production_environment"] is False, sent
+                assert len(sent["description"]) <= 140, sent
+                made = self.add(sent["ref"], sent["task"], sent["payload"], states=())
+                answer = {"id": made["databaseId"], "sha": self.wrong_sha or sent["ref"]}
+                return 0, json.dumps(answer), ""
+            match = re.fullmatch(rf"repos/{re.escape(self.repo)}/deployments/(\d+)/statuses",
+                                 args[3])
+            if match:
+                assert sent == {"state": "success"}, sent
+                self.statuses_sent += 1
+                if self.status_fails:
+                    return 1, "", "gh: Server Error (HTTP 500)\n"
+                number = int(match.group(1))
+                for deployment in self.deployments:
+                    if deployment["databaseId"] < number and "SUCCESS" in deployment["states"]:
+                        deployment["states"].append("INACTIVE")
+                    if deployment["databaseId"] == number:
+                        deployment["states"].append("SUCCESS")
+                return 0, json.dumps({"state": "success"}), ""
+        raise AssertionError(f"the stand-in does not know this call: {args}")
+
+
+def check_run(conclusion="success", status="completed", slug="github-actions"):
+    return {"status": status, "conclusion": conclusion, "app": {"slug": slug}}
+
+
+def scratch_repository(directory):
+    """(checkout, {letter: commit}): main is A B C D E by first parent, C merges S."""
+    origin = os.path.join(directory, "origin.git")
+    work = os.path.join(directory, "work")
+    checkout = os.path.join(directory, "checkout")
+    git_out(directory, "init", "--quiet", "--bare", "--initial-branch=main", origin)
+    git_out(directory, "init", "--quiet", "--initial-branch=main", work)
+    git_out(work, "remote", "add", "origin", origin)
+    commits = {}
+
+    def commit(letter):
+        git_out(work, "commit", "--quiet", "--allow-empty", "-m", letter)
+        commits[letter] = git_out(work, "rev-parse", "HEAD").strip()
+
+    commit("A")
+    git_out(work, "push", "--quiet", "origin", "main")
+    # Cloned before the rest, so only the script's own fetch brings main's line.
+    git_out(directory, "clone", "--quiet", origin, checkout)
+    commit("B")
+    git_out(work, "checkout", "--quiet", "-b", "side")
+    commit("S")
+    git_out(work, "checkout", "--quiet", "main")
+    git_out(work, "merge", "--quiet", "--no-ff", "-m", "C", "side")
+    commits["C"] = git_out(work, "rev-parse", "HEAD").strip()
+    commit("D")
+    commit("E")
+    git_out(work, "push", "--quiet", "origin", "main")
+    return checkout, commits
+
+
+def expect(label, got, want):
+    if got != want:
+        raise AssertionError(f"{label}: got {got!r}, want {want!r}")
+
+
+class World:
+    """A fresh stand-in over the shared scratch repository."""
+
+    def __init__(self, checkout, commits):
+        global run_gh
+        self.checkout = checkout
+        self.commits = commits
+        self.fake = Fake(DEFAULT_REPO)
+        run_gh = self.fake
+
+    def run(self, *argv, env=None):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = command(list(argv), env or {}, self.checkout)
+        return status, out.getvalue(), err.getvalue()
+
+    def promote(self, letter, *more, want=0):
+        status, out, err = self.run("promote", self.commits[letter], *more)
+        expect(f"promote {letter} {' '.join(more)} exit ({err.strip()})", status, want)
+        return out + err
+
+    def rollback(self, want=0, reason="it broke"):
+        status, out, err = self.run("rollback", "--reason", reason)
+        expect(f"rollback exit ({err.strip()})", status, want)
+        return out + err
+
+    def show(self):
+        status, out, err = self.run("show")
+        expect(f"show exit ({err.strip()})", status, 0)
+        return out
+
+    def current(self):
+        return self.show().split("\n")[0]
+
+    def is_current(self, letter):
+        expect("current", self.current(), f"stable {self.commits[letter]}")
+
+    def count(self):
+        return len(self.fake.deployments)
+
+
+def case_no_record(world):
+    expect("show", world.show(), "stable none\n")
+    out = world.promote("A", "--automatic")
+    expect("output", out, f"promoted {world.commits['A']} (was none)\n")
+    made = world.fake.deployments[-1]
+    expect("task", made["task"], "promote")
+    expect("payload", decode_payload(made["payload"]), {"by": "automatic", "tests": ["rehearsal"]})
+    world.is_current("A")
+    env = {"GITHUB_TRIGGERING_ACTOR": "someone", "GITHUB_RUN_ID": "7"}
+    status, _, _ = world.run("promote", world.commits["B"][:7], env=env)
+    expect("by name exit", status, 0)
+    expect("payload by name", decode_payload(world.fake.deployments[-1]["payload"]), {
+        "by": "someone", "tests": ["rehearsal"],
+        "run": f"https://github.com/{DEFAULT_REPO}/actions/runs/7"})
+
+
+def case_two_rollbacks(world):
+    for letter in "ABC":
+        world.promote(letter)
+    out = world.rollback()
+    expect("output", out, f"rolled back to {world.commits['B']} (was {world.commits['C']}); "
+                          f"automatic promotion is held until a commit is promoted by name\n")
+    world.is_current("B")
+    world.rollback()
+    world.is_current("A")
+    before = world.count()
+    world.rollback(want=3)
+    expect("records", world.count(), before)
+
+
+def rolled_back_to_b(world):
+    for letter in "ABC":
+        world.promote(letter)
+    world.rollback()
+
+
+def case_held(world):
+    rolled_back_to_b(world)
+    before = world.count()
+    out = world.promote("D", "--automatic")
+    expect("held", out.startswith(f"held at {world.commits['B']} since "), True)
+    expect("reason", out.endswith(": it broke\n"), True)
+    expect("records", world.count(), before)
+    world.promote("D")
+    world.is_current("D")
+    world.promote("E", "--automatic")
+    world.is_current("E")
+
+
+def case_lift(world):
+    rolled_back_to_b(world)
+    before = world.count()
+    world.promote("B")
+    expect("records", world.count(), before + 1)
+    expect("no hold", "held" in world.show(), False)
+    expect("again", world.promote("B"), f"already stable: {world.commits['B']}\n")
+    world.rollback()
+    world.is_current("A")
+
+
+def case_older(world):
+    world.promote("C")
+    before = world.count()
+    out = world.promote("B", "--automatic")
+    expect("automatic", out, f"not newer than {world.commits['C']}: {world.commits['B']}\n")
+    out = world.promote("B", want=3)
+    expect("by name", out, f"stable: older than {world.commits['C']}; use rollback\n")
+    expect("records", world.count(), before)
+
+
+def case_off_the_line(world):
+    for more in ((), ("--automatic",)):
+        out = world.promote("S", *more, want=3)
+        expect("message", "is not on main's line" in out, True)
+    status, _, err = world.run("promote", "0" * 40)
+    expect("no such commit", (status, "is not on main's line" in err), (3, True))
+    expect("records", world.count(), 0)
+
+
+def case_check(world):
+    for label, runs, found in (
+            ("none", [], "no rehearsal check found"),
+            ("failure", [check_run("failure")], "failure"),
+            ("running", [check_run(None, "in_progress")], "in_progress"),
+            ("one of two", [check_run(), check_run("failure")], "failure"),
+            ("another app", [check_run(slug="other")], "no rehearsal check found")):
+        world.fake.checks[world.commits["A"]] = runs
+        out = world.promote("A", want=3)
+        expect(f"{label}: message", found in out, True)
+        expect(f"{label}: records", world.count(), 0)
+
+
+def case_odd_records(world):
+    fake, commits = world.fake, world.commits
+    fake.add(commits["A"])
+    fake.add(commits["B"], states=("IN_PROGRESS",))
+    fake.add(commits["C"], task="deploy")
+    broken = fake.add(commits["D"])
+    broken["payload"] = json.dumps("{not json")
+    shown = world.show().split("\n")
+    expect("current", shown[0], f"stable {commits['D']}")
+    expect("by the creator", shown[1].endswith(f"promote {commits['D']} by creator-login"), True)
+    expect("records shown", [line.split()[2] for line in shown[1:] if line],
+           [commits["D"], commits["A"]])
+    broken = fake.add(commits["A"], task="rollback")
+    broken["payload"] = "[1]"
+    shown = world.show().split("\n")
+    expect("hold", shown[1], f"held since {broken['createdAt']}: no reason recorded")
+    expect("record", shown[2].endswith(" by creator-login (no reason recorded)"), True)
+    out = world.promote("E", "--automatic")
+    expect("held at", out.endswith(": no reason recorded\n"), True)
+    fake.add(commits["A"], task="rollback", payload={"reason": "bell\x07here", "by": "a\nb"})
+    shown = world.show().split("\n")
+    expect("reason", shown[1].endswith(": bell?here"), True)
+    expect("by", shown[2].endswith(" by a?b (bell?here)"), True)
+    expect("held at", world.promote("E", "--automatic").endswith(": bell?here\n"), True)
+
+
+def case_half_a_move(world):
+    world.promote("A")
+    world.fake.status_fails = True
+    world.promote("B", want=1)
+    world.fake.status_fails = False
+    world.is_current("A")
+    sent = world.fake.statuses_sent
+    world.fake.wrong_sha = world.commits["E"]
+    world.promote("B", want=1)
+    expect("statuses sent", world.fake.statuses_sent, sent)
+    world.is_current("A")
+
+
+def case_bad_answers(world):
+    for fault in ("exit", "null", "errors"):
+        world.fake.query_fault = fault
+        for argv in (("show",), ("promote", world.commits["E"]), ("rollback", "--reason", "x")):
+            status, out, _ = world.run(*argv)
+            expect(f"{fault}: {argv[0]}", (status, out), (1, ""))
+        expect(f"{fault}: records", world.count(), 0)
+
+
+def case_usage(world):
+    commit = world.commits["A"]
+    for argv in (("promote", "-x"), ("promote", commit[:6]), ("rollback",),
+                 ("rollback", "--reason", ""), ("rollback", "--reason", "a\nb"),
+                 ("rollback", "--reason", "x" * 301), ("show", "--repo", "norepository")):
+        status, _, err = world.run(*argv)
+        expect(f"{argv}", (status, err.startswith("stable: ")), (2, True))
+
+
+def case_long_record(world):
+    records = [{"commit": "X", "task": "rollback"}]
+    records += [{"commit": str(n), "task": "promote"} for n in range(99)]
+    stack, held = replay(records)
+    expect("stack", stack, ["X"] + [str(n) for n in range(99)])
+    expect("held", held, None)
+    expect("only the rollback", replay(records[:1]), (["X"], records[0]))
+
+
+def case_current_off_the_line(world):
+    commits = world.commits
+    world.fake.add(commits["C"])
+    world.fake.add(commits["S"])
+    out = world.promote("D", "--automatic", want=3)
+    expect("message", out, f"stable: the current commit {commits['S']} is not on main's line; "
+                           f"promote a commit by name\n")
+    expect("records", world.count(), 2)
+    world.promote("D")
+    world.rollback()
+    world.is_current("C")
+    del world.fake.deployments[:]
+    world.fake.add(commits["S"])
+    world.promote("D")
+    world.promote("E", "--automatic")
+    world.is_current("E")
+
+
+CASES = (case_no_record, case_two_rollbacks, case_held, case_lift, case_older, case_off_the_line,
+         case_check, case_odd_records, case_half_a_move, case_bad_answers, case_usage,
+         case_long_record, case_current_off_the_line)
+
+
+def selftest():
+    global run_gh
+    real_gh, saved = run_gh, dict(os.environ)
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
+        os.environ.pop(key, None)
+    os.environ.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+    for who in ("AUTHOR", "COMMITTER"):
+        os.environ[f"GIT_{who}_NAME"] = "selftest"
+        os.environ[f"GIT_{who}_EMAIL"] = "selftest@example.invalid"
+    failures = []
+    try:
+        with tempfile.TemporaryDirectory() as directory:
+            checkout, commits = scratch_repository(directory)
+            for number, case in enumerate(CASES, 1):
+                try:
+                    case(World(checkout, commits))
+                except Exception as error:
+                    failures.append(f"stable selftest: case {number} ({case.__name__}): {error}")
+    finally:
+        run_gh = real_gh
+        os.environ.clear()
+        os.environ.update(saved)
+    if failures:
+        print("\n".join(failures), file=sys.stderr)
+        return 1
+    print(f"stable selftest: {len(CASES)} cases pass")
+    return 0
+
+
+def main(argv):
+    if argv[1:] == ["--selftest"]:
+        return selftest()
+    return command(argv[1:], os.environ, ROOT)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

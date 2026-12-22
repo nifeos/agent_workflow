@@ -40,7 +40,7 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
 `script/installation_token --selftest`, `script/app_installations --selftest`,
 `script/sandbox --selftest`, `script/ownership_table --selftest`,
-`script/visible_text --selftest`, `script/owners --selftest`,
+`script/visible_text --selftest`, `script/owners --selftest`, `script/stable --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
 duplicate action or a missing owner definition is a red run.
@@ -530,6 +530,24 @@ sessions. Only a person runs `pause` and `start`: both are refused inside a sess
 started, and `status` is allowed there, since it changes nothing. A damaged gate, which refuses
 every start and all three commands, is repaired by removing the `gate` key from the orchestrator's
 state file while no launcher runs; no key means started.
+
+## The promoted commit
+
+`stable` names the commit of this repository that the fleet should run. The commit `stable` names is
+the commit of the newest successful deployment to the environment `stable`; there is no tag. Only a
+commit on `main`'s first-parent line whose check `rehearsal` (added by nifeos/agent_workflow#449)
+has passed is promoted, and `script/stable` records each promotion and rollback. The fleet does not
+follow `stable` yet: that is part 4 of nifeos/agent_workflow#446.
+
+A rollback stops automatic promotion, because the next merge to `main` would otherwise bring back
+what was just rolled back. Promoting a commit by name lifts the hold. To roll back, to promote and
+to read the record:
+
+```
+gh workflow run stable.yml -R nifeos/agent_workflow -f action=rollback -f reason='<why>'
+gh workflow run stable.yml -R nifeos/agent_workflow -f action=promote -f commit=<commit>
+script/stable show
+```
 
 ## Lane measures
 
