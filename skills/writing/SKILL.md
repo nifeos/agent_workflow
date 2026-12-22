@@ -44,9 +44,9 @@ First decide whether the finding needs an issue. Each issue costs a triage, a la
 merge, so take the first of these that fits:
 
 1. **Its own issue**, when the finding gives a wrong result, is a security matter, blocks other
-   work, or was asked for by a person. A security finding goes where
-   `skills/escaped-defects/SKILL.md`, "Security findings", says. In some repositories it must also
-   show the harm ("The stopping rules" below).
+   work, or was asked for by a person. In some repositories a finding must also show the harm ("The
+   stopping rules" below). A security finding goes where `skills/escaped-defects/SKILL.md`,
+   "Security findings", says.
 2. **The open pull request**, when the finding is small and in a file that the pull request already
    changes: fix it there.
 3. **The cleanup issue**, for any other small finding ("The cleanup issue" below).

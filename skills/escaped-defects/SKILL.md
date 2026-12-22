@@ -58,7 +58,8 @@ One fixed in an open pull request is named in that pull request's body, with the
 and `Origin:`. So is one that a pull request records in a `BUGS` section and leaves unfixed, when it
 has no issue.
 
-A count by the label therefore finds each defect that has its own issue, open or closed. These two searches give candidates for the rest, not a count:
+A count by the label therefore finds each defect that has its own issue, open or closed. These two
+searches give candidates for the rest, not a count:
 
 ```sh
 gh search issues --limit 1000 --owner nifeos --owner partsfoundry --match comments Severity Origin

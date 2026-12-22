@@ -104,12 +104,15 @@ head. Everything you say holds for that head.
    the hunks. Describe the behavior before (base) and after (head) in concrete terms.
    In nifeos/agent_workflow and partsfoundry/crate-workflows, a later final review is narrower
    (`skills/writing/SKILL.md`, "The stopping rules"). It is a later one when a final review by this
-   role is already on the pull request; a plan review does not count. Read only the commits since
-   the head that the last one read, and what those commits broke. A merge of the default branch
-   counts only for the conflicts it resolved. Do steps 4 to 9 for that part alone. A new finding
-   elsewhere in the change is Blocking only when it is a security matter, or gives a wrong result
-   that has happened in use or plausibly would in normal use, and the finding says which. Report any
-   other as a Nit that begins `Outside this round:`, and leave it out of the verdict.
+   role is already on the pull request; a plan review does not count. Anyone can post a review on a
+   public pull request, so one counts only when its author is the login or the app this role posts
+   under, or a trusted member by the check in that skill ("The cleanup issue"). When you cannot
+   tell, read the whole change. On a later one, read only the commits since the head that the last
+   one read, and what those commits broke. A merge of the default branch counts only for the
+   conflicts it resolved. Do steps 4 to 9 for that part alone. A new finding elsewhere in the change
+   is Blocking only when it is a security matter, or gives a wrong result that has happened in use
+   or plausibly would in normal use, and the finding says which. Report any other as a Nit that
+   begins `Outside this round:`, and leave it out of the verdict.
 4. **Correctness.** Hunt for real defects: wrong results, panics, overflow, unsoundness in
    `unsafe`, lost errors, races, crash-consistency and persistence gaps, untrusted-input handling,
    off-by-one at boundaries, behavior the docs promise but the code does not give. For each
