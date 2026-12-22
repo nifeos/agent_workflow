@@ -63,8 +63,7 @@ because a bad specification, judgment or review costs a whole lane and they spen
 A lane's class picks its senior's model as `script/senior_model`'s docstring says, including the
 four-condition security test: every senior lane that is not security work, whatever its kind,
 runs on DeepSeek V4.1 Flash 1214 under opencode (`standard`), and a security lane's senior runs
-on Claude Opus 5.5 through OpenRouter, started through the launcher with `--model
-openrouter/anthropic/claude-opus-5.5` (`opus`). A senior lane is still bracketed (#42): the senior
+on Claude Opus 5.5 under Claude Code (`opus`). A senior lane is still bracketed (#42): the senior
 writes the specification on 1214, the junior carries it out on 1017, and a fresh senior judges
 the result on 1214; a Flash lane's plan and final reviews and the Sonnet takeover are in
 `agents/senior-engineer.md` step 5 and "The bracket". `script/lane_tokens` measures the cost;
@@ -474,9 +473,9 @@ Some work stays on Claude:
   (`skills/queue/SKILL.md`, "The watch run"). Either way its mechanical actions go to DeepSeek
   V4.1 Flash 1017 juniors through `script/opencode_junior`.
 - The Claude Opus plan and final reviews of a Flash lane, and the senior and reviews of a
-  security lane. They run as opencode sessions through the launcher on Claude Opus 5.5 through
-  OpenRouter (`openrouter/anthropic/claude-opus-5.5`), billed on API credits, and need no Claude
-  Code process: a launched senior starts its own reviewer in the foreground (`start --agent
+  security lane. They run under Claude Code on the subscription, never through OpenRouter. The
+  launcher starts a reviewer with `--model claude-code/claude-opus-5.5` and refuses every other
+  role on Claude, so the maintainer starts a security lane's senior. A launched senior starts its own reviewer in the foreground (`start --agent
   pull-request-reviewer --parent <its agent>`), counted in `status` and never queued, and the
   rule hook refuses a bare `claude -p` or `opencode run` (`bare-session`). The other design work
   of a standard lane runs on DeepSeek V4.1 Flash 1214 under opencode.
@@ -496,6 +495,24 @@ A detached junior's state file and lock live on its own host, so the waiter must
 `wait` on another machine fails with `no detached session <id>`. A detached junior also outlives
 its caller only where the launcher's shell call is not in its own process namespace;
 `script/opencode_junior`'s BUGS says what happens otherwise.
+
+## The orchestrator
+
+The orchestrator is the primary opencode agent `.opencode/agents/orchestrator.md`. It seats
+repository owners and starts sweeps as `skills/queue/SKILL.md` says. Start it from a checkout of
+this repository that nothing else works in, since each check for a due sweep moves that checkout to
+current main:
+
+```
+opencode mini --standalone --agent orchestrator
+```
+
+Do not set `OPENCODE_CONFIG_DIR` for it: that loads the rule hook plugin, which records the session
+as a launched one, and the launcher then refuses every start the orchestrator makes. opencode takes
+`--agent` on `mini` and `run`, not on the bare command. `--standalone` gives the session a private
+server, so it does not depend on the environment a background service started with. The definition
+is written by hand, outside `ROLES` and `ROUTES`, so `script/opencode_junior check` does not read
+it. It names DeepSeek V4.1 Flash 1214, the model of the other roles that decide.
 
 ## Lane measures
 
@@ -872,6 +889,16 @@ Limits:
   later runs cannot replace, and the pull requests it covered are skipped until the entry is
   deleted. Keep `operations-per-run` above what one run spends, and if that line appears, raise it
   and delete the `_state` cache entry (`gh cache delete _state`).
+
+## The needs-architect gate
+
+`needs-architect` is only for a decision that fails the two-way test (`skills/writing/SKILL.md`,
+"Asking for a ruling"). When the label is added in this repository,
+`.github/workflows/needs-architect-gate.yml` runs `agents/repo-owner/scripts/ruling.py gate` on the
+item. It keeps the label when the newest `Ask:` by someone who can write to the repository carries
+a valid `Fails the two-way test:` line, and otherwise replaces it with `blocked` and says so in a
+comment. `ruling.py asks <owner>/<repo>` lists the asks that wait on the repository's owner, and the
+labelled items whose reason the owner audits.
 
 ## Dependency reviews
 
