@@ -161,7 +161,8 @@ def turn_on(checkout, env, command, word, which=shutil.which):
     _code, out, _err = command(['loginctl', 'show-user', str(os.getuid()),
                                 '--property=Linger', '--value'])
     if out.strip() != 'yes':
-        print('no pass runs while you are logged out; to change that: loginctl enable-linger')
+        print('no pass runs while you are logged out, and logging out ends the runs that passes '
+              'started; to change that: loginctl enable-linger')
 
 
 def turn_off(env, command):
@@ -206,7 +207,8 @@ def selftest(expect):
     disable = ['systemctl', '--user', 'disable', '--now', 'agent-workflow-pass.timer']
     show = ['systemctl', '--user', 'show', 'agent-workflow-pass.timer', '--property=ActiveState',
             '--property=UnitFileState']
-    logged_out = 'no pass runs while you are logged out; to change that: loginctl enable-linger\n'
+    logged_out = ('no pass runs while you are logged out, and logging out ends the runs that '
+                  'passes started; to change that: loginctl enable-linger\n')
     done = f'timer on: a pass every 5 minutes from {checkout}\n'
 
     def service_text(path):

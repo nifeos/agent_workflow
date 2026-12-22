@@ -605,11 +605,11 @@ began an hour ago or longer and none runs or is queued, and it needs one slot. T
 are for the owner and its first lane. A running owner that has no lane keeps the second one, in
 later passes too, and only new owners are held back by it. Reviews run on the Claude subscription,
 so they start whatever the credit word of the fleet's provider is. Under
-`order = "earliest-deadline-first"` a hand-off behind an earlier queued deadline waits for a later pass. A
-pass calls no model and waits for no run. A person runs it, or the timer below, once a person has
-turned that on. Like `pause` and `start`, it is refused inside a session the launcher started.
-`script/orchestrator pass --dry-run` prints what a pass would do, starts nothing and is allowed
-there. `script/orchestrator status` also prints the last pass.
+`order = "earliest-deadline-first"` a hand-off behind an earlier queued deadline waits for a later
+pass. A pass calls no model and waits for no run. A person runs it, or the timer below, once a
+person has turned that on. Like `pause` and `start`, it is refused inside a session the launcher
+started. `script/orchestrator pass --dry-run` prints what a pass would do, starts nothing and is
+allowed there. `script/orchestrator status` also prints the last pass.
 
 A pass ends without a start when the fleet is paused, when the checkout that holds the launcher is
 on a branch, when it moved the checkout, when its checkout has changes or could not be moved, when
@@ -650,8 +650,9 @@ again when the checkout, the `PATH` or the unit files change.
 
 `timer off` stops new passes. It ends no pass and no run that is going, and it leaves the unit
 files. `script/orchestrator pause` stops every new start at once, by hand or by a pass, and leaves
-the timer: each pass ends as `paused` until `start`. For passes to go on after a reboot with nobody
-logged in, the user needs `loginctl enable-linger`; `timer on` says so when it is off.
+the timer: each pass ends as `paused` until `start`. Without `loginctl enable-linger`, passes run
+only while the user is logged in, and the last logout ends every run that a pass started; `timer on`
+says so when it is off.
 
 `script/orchestrator status` shows `timer on` or `timer off` and the last pass. `journalctl --user
 -u agent-workflow-pass.service` has what each pass printed. The line `Found left-over process` there
