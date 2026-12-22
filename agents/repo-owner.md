@@ -165,12 +165,12 @@ issue", and the Work form (`.github/ISSUE_TEMPLATE/work.yml`) asks for them.
 While you triage, add a native dependency for each issue an issue names as a blocker:
 `gh issue edit <N> -R <owner>/<repo> --add-blocked-by https://github.com/<owner>/<repo>/issues/<M>`
 (or `<M>` alone for an issue in the same repository). Write no `Blocked-by:` line for an
-issue-to-issue dependency unless GitHub refuses a cross-repository add (`## Dependencies`). When
-an issue waits on a pull request, add the dependency to the issue that pull request closes; write a
-`Blocked-by:` line only when the pull request closes no issue. Never edit the body of an accepted
-issue whose author is outside `[trust]` to write a `Blocked-by:` line: hold the issue with `blocked`
-(`triage.py hold <owner>/<repo> <N> --label blocked`) and comment the blocker's link and why the
-line is not written (`## Dependencies`).
+issue-to-issue dependency unless GitHub refuses a cross-repository add (`## Dependencies`). When an
+issue waits on a pull request, add the dependency to the issue that pull request closes; write a
+`Blocked-by:` line only when the pull request closes no other issue. Never edit the body of an
+accepted issue whose author is outside `[trust]` to write a `Blocked-by:` line: hold the issue with
+`blocked` (`triage.py hold <owner>/<repo> <N> --label blocked`) and comment the blocker's link and
+why the line is not written (`## Dependencies`).
 
 An issue labelled `escaped-defect` with no Priority takes it from its `Severity:` line when that
 line is `high`, `medium` or `low`. A stated Priority may be higher than the Severity but not
@@ -381,7 +381,10 @@ You own the graph between issues and pull requests, and the record of it:
   repository). No `Blocked-by:` line is written for it. Test 4 reads `blockedBy`.
 - issue to pull request, natively through the issue that pull request closes: add the dependency to
   the issue the pull request closes. It stays a `Blocked-by:` line only when the pull request closes
-  no issue.
+  no other issue. An issue never waits on itself: the issue that carries the line is skipped among a
+  pull request's closing issues, and a `Blocked-by:` line that names its own issue stays a line.
+  Either target follows the clear rule below: kept while it still blocks, cleared when it has merged
+  or completed.
 - a pull request waits on anything: stays a `Blocked-by:` line in its body (`deps.py` also reads
   `Blocked on:`), since GitHub has no native form (nifeos/record §201 (one roadmap until a citation
   has to cross, and the blocked side declares the dependency)).
@@ -412,12 +415,12 @@ link and why the line is not written.
 
 At each turn, after rulings and before the top-up, run `deps.py migrate <owner>/<repo>`. It turns
 each existing issue-to-issue `Blocked-by:` line, and each issue-to-pull-request line whose pull
-request closes an issue, into a native dependency and removes the line; it clears each remaining
-text line in an issue body whose blocker is merged or completed. A line with any word beside its
-targets is left as it is. It acts only on an issue whose author is trusted. It prints `untrusted
-intake` for an accepted issue by another author that has a dependency line. An unaccepted issue's
-body is withheld by the trust gate, so `migrate` writes nothing to it and prints nothing for it.
-`--dry-run` prints the actions and changes nothing.
+request closes another issue, into a native dependency and removes the line; it clears each
+remaining text line in an issue body whose blocker is merged or completed. A line with any word
+beside its targets is left as it is. It acts only on an issue whose author is trusted. It prints
+`untrusted intake` for an accepted issue by another author that has a dependency line. An
+unaccepted issue's body is withheld by the trust gate, so `migrate` writes nothing to it and
+prints nothing for it. `--dry-run` prints the actions and changes nothing.
 
 The blocked side is authoritative. The other side may link back, and does not owe it. Run
 `deps.py graph <owner>/<repo>` to read the active graph and `deps.py check <owner>/<repo>` to find

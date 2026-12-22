@@ -42,8 +42,11 @@ otherwise.
 
 `migrate` converts each existing issue-to-issue `Blocked-by:` line, and each
 issue-to-pull-request line whose pull request closes an issue, into a native dependency and
-removes the line; it clears each remaining text line in an issue body whose blocker is a merged
-pull request or an issue closed as completed, posts `Dependency cleared: <blocker> (<reason>)`
+removes the line; it never makes an item wait on itself: a target that is the item itself is
+handled by the clear-or-keep rule, and the item's own ref is skipped among a pull request's
+closing issues, so a pull request that closes only the item follows that rule too; it clears
+each remaining text line in an issue body whose blocker is a merged pull request or an issue
+closed as completed, posts `Dependency cleared: <blocker> (<reason>)`
 on the issue, and keeps a triage `Dependencies` field when a line is deleted; a line with any
 word beside its targets is left as it is; it writes nothing to a pull request; it skips an item
 whose body changed since the read; a refused native add is reported to stderr and then cleared
@@ -373,7 +376,7 @@ def migrate(repo, settings, dry_run=False):
                 if target in first:
                     continue
                 is_by = bool(re.fullmatch(r'blocked[- ]by', keyword, re.I))
-                kind = state(target).get('kind') if is_by else None
+                kind = state(target).get('kind') if is_by and target != ref else None
                 if is_by and kind == 'issue':
                     record = {'op': 'native', 'target': target,
                               'add': target not in native}
@@ -383,7 +386,8 @@ def migrate(repo, settings, dry_run=False):
                     first[target] = record
                     seq.append(record)
                 elif is_by and kind == 'pull-request':
-                    closes = closing_issues(target)
+                    closes = [closing for closing in closing_issues(target)
+                              if closing != ref]
                     if closes:
                         record = {'op': 'moved', 'target': target, 'closers': []}
                         first[target] = record
@@ -1080,6 +1084,11 @@ def selftest_body():
         28: 'Blocked-by: #30\n',
         29: 'Blocked-by: #31\n',
         32: 'Blocked-by: #11, #10\n',
+        33: '- Blocked on: #12, #13.\n',
+        34: 'Blocked-by: o/r#35\n',
+        36: 'Blocked-by: o/r#37\n',
+        38: 'Blocked-by: o/r#39\n',
+        41: 'Blocked-by: o/r#41\n',
         42: 'Blocked-by: #2\n',
     }
     migration_native = {7: 'https://github.com/o/r/issues/2',
@@ -1115,6 +1124,12 @@ def selftest_body():
         'o/r#31': {'number': 31, 'state': 'closed',
                    'closed_at': '2026-12-21T00:01:02Z',
                    'pull_request': {'merged_at': '2026-12-21T00:01:01Z'}},
+        'o/r#35': {'number': 35, 'state': 'open', 'pull_request': {}},
+        'o/r#37': {'number': 37, 'state': 'closed',
+                   'closed_at': '2026-12-21T00:31:40Z',
+                   'pull_request': {'merged_at': '2026-12-21T00:31:39Z'}},
+        'o/r#39': {'number': 39, 'state': 'open', 'pull_request': {}},
+        'o/r#41': {'number': 41, 'state': 'open'},
         'x/y#20': {'number': 20, 'state': 'open'},
         'x/y#5': {'number': 5, 'state': 'closed', 'state_reason': 'completed',
                   'closed_at': '2026-12-21T00:01:02Z'},
@@ -1123,7 +1138,11 @@ def selftest_body():
                        17: ['https://github.com/x/y/issues/20'],
                        30: ['https://github.com/x/y/issues/20',
                             'https://github.com/x/y/issues/5'],
-                       31: ['https://github.com/x/y/issues/5'], 12: [], 13: []}
+                       31: ['https://github.com/x/y/issues/5'], 12: [], 13: [],
+                       35: ['https://github.com/o/r/issues/34'],
+                       37: ['https://github.com/o/r/issues/36'],
+                       39: ['https://github.com/o/r/issues/38',
+                            'https://github.com/o/r/issues/40']}
     refused_adds = ('https://github.com/x/y/issues/20',
                     'https://github.com/x/y/issues/5')
     record = {'writes': [], 'rereads': [], 'adds': []}
@@ -1206,8 +1225,14 @@ def selftest_body():
         'o/r#28 cleared x/y#5',
         'o/r#29 cleared x/y#5',
         'o/r#32 native o/r#11',
+        'o/r#33 cleared o/r#12',
+        'o/r#33 kept o/r#13',
+        'o/r#34 kept o/r#35',
+        'o/r#36 cleared o/r#37',
+        'o/r#38 native o/r#40',
+        'o/r#41 kept o/r#41',
         'o/r#42 untrusted intake',
-        'migrate: 9 native, 5 cleared, 5 kept',
+        'migrate: 10 native, 7 cleared, 8 kept',
     ]
     migration_adds = [
         (1, 'https://github.com/o/r/issues/2'),
@@ -1223,6 +1248,7 @@ def selftest_body():
         (28, 'https://github.com/x/y/issues/5'),
         (29, 'https://github.com/x/y/issues/5'),
         (32, 'https://github.com/o/r/issues/11'),
+        (38, 'https://github.com/o/r/issues/40'),
     ]
     migration_edits = [
         (1, '**Dependencies:** #2\n'),
@@ -1239,6 +1265,9 @@ def selftest_body():
         (27, 'Dependencies: none\n'),
         (29, 'Dependencies: none\n'),
         (32, 'Dependencies: o/r#11 (native)\n'),
+        (33, '- Blocked on: o/r#13\n'),
+        (36, 'Dependencies: none\n'),
+        (38, 'Dependencies: o/r#40 (native)\n'),
     ]
     cleared_comment = 'Dependency cleared: o/r#12 (merged 2026-12-21T00:31:39Z)'
     verdicts[42] = trust.Verdict(True, trust.ACCEPTED)
@@ -1258,7 +1287,9 @@ def selftest_body():
     cases.append(('migrate comments', migration_comments,
                   [(4, cleared_comment), (21, cleared_comment),
                    (27, 'Dependency cleared: x/y#5 (completed 2026-12-21T00:01:02Z)'),
-                   (29, 'Dependency cleared: x/y#5 (completed 2026-12-21T00:01:02Z)')]))
+                   (29, 'Dependency cleared: x/y#5 (completed 2026-12-21T00:01:02Z)'),
+                   (33, cleared_comment),
+                   (36, 'Dependency cleared: o/r#37 (merged 2026-12-21T00:31:39Z)')]))
     cases.append(('migrate keeps Dependencies field',
                   triage.missing_fields(new_bodies.get(9)), []))
     cases.append(('migrate leaves pull requests alone',
@@ -1266,7 +1297,7 @@ def selftest_body():
                    any('o/r#8' in line for line in lines),
                    8 in rereads), (False, False, False)))
     cases.append(('migrate re-reads only items with writes', rereads,
-                  [1, 3, 4, 6, 7, 9, 16, 18, 19, 21, 25, 26, 27, 28, 29, 32]))
+                  [1, 3, 4, 6, 7, 9, 16, 18, 19, 21, 25, 26, 27, 28, 29, 32, 33, 36, 38]))
     cases.append(('deps migrate withholds an unaccepted issue',
                   ([(args[2], args[:2]) for args, _ in writes if args[2] in ('20', '24')],
                    [n for n in (20, 24) if n in rereads],
@@ -1316,11 +1347,17 @@ def selftest_body():
         'o/r#28 native x/y#5',
         'o/r#29 native x/y#5',
         'o/r#32 native o/r#11',
+        'o/r#33 cleared o/r#12',
+        'o/r#33 kept o/r#13',
+        'o/r#34 kept o/r#35',
+        'o/r#36 cleared o/r#37',
+        'o/r#38 native o/r#40',
+        'o/r#41 kept o/r#41',
         'o/r#42 untrusted intake',
-        'migrate: 15 native, 2 cleared, 2 kept',
+        'migrate: 16 native, 4 cleared, 5 kept',
     ]))
     cases.append(('migrate dry run re-reads the same items', dry_rereads,
-                  [1, 3, 4, 6, 7, 9, 16, 18, 19, 21, 25, 26, 27, 28, 29, 32]))
+                  [1, 3, 4, 6, 7, 9, 16, 18, 19, 21, 25, 26, 27, 28, 29, 32, 33, 36, 38]))
     bad = 0
     for label, got, want in cases:
         if got != want:
