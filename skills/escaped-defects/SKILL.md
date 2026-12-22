@@ -95,6 +95,13 @@ write `Origin: unknown (<why, in one clause>)`.
   `gh issue edit <N> --add-label escaped-defect`, the lines by editing the body from
   `gh issue view <N> --json body --jq .body`. A fix with no issue opens one first. The fix's pull
   request body says `Fixes <owner>/<repo>#<N>`.
+- The exception is an accepted issue whose author is outside `[trust]`
+  (`agents/repo-owner/config.toml`), one for which
+  `agents/repo-owner/scripts/trust.py check <owner>/<repo>#<N>` prints `accepted` and not
+  `trusted author`. The lane never edits its body, because any body edit voids the acceptance. It
+  still adds a missing `escaped-defect` label, which is not a body edit. It comments on the issue
+  with the exact `Severity:` and `Origin:` lines and asks a member, who must add them or rewrite
+  the wrong one and then reapply the accepted label; it goes on with the fix without waiting.
 
 ## Security findings
 
