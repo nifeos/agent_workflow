@@ -755,16 +755,20 @@ The slots and queued counts are those `script/opencode_junior status` prints. Th
 the launcher admitted, a seat's lanes among them ("Seating owners"). The launchable count is the
 issues, across every repository with a ledger issue, that pass tests 1 to 4 of the launchable test
 in `agents/repo-owner.md` ("The top-up"). The script counts them, not the session, so the line is
-never written by hand. The line comes after every `WAITING` line the report carries, so the line is
-last at the end of a report.
+never written by hand. The count may carry its age, `launchable <n> (<m> min old)`, and is read at
+most once every 5 minutes for the whole host. The line comes after every `WAITING` line the report
+carries, so the line is last at the end of a report.
 
 `launchable unread` is a valid line. When `script/opencode_junior status --line` prints it and
 exits 1, write the line with the reason from its stderr beside it, in a report above the line and
-at a cycle start or a long wait in the same message, and carry on with the cycle. Do not stop, and
-do not run the command again in the same cycle to retry the count. From then until the next cycle,
-each line written is that output again, exactly as it printed, with its stderr reason beside it
-and the UTC time it was read, so the maintainer knows the slots and queued counts date from then,
-and the command is not run.
+at a cycle start or a long wait in the same message, and carry on with the cycle. When a refresh is
+refused and an older count is kept, the line prints that count with its age, stderr says
+`launchable count not refreshed` with the reason, and the exit is 0; write the line as printed,
+with the stderr reason beside it. In either case do not stop, and do not run the command again in
+the same cycle to retry the count. After `launchable unread`, or after
+`launchable count not refreshed` on stderr, each line written until the next cycle is that output
+again, exactly as it printed, with its stderr reason beside it and the UTC time it was read, so the
+maintainer knows the slots and queued counts date from then, and the command is not run.
 
 When a GitHub read is refused for its rate limit (a message such as `API rate limit already
 exceeded`, `graphql_rate_limit`, or an HTTP 403 or 429 rate-limit response), the orchestrator does
@@ -777,8 +781,9 @@ makes no more than one retry of that read in the cycle; when that read is a `gh 
 When the refused read is not a `gh api` call, it writes beside the refusal that no response
 headers were recorded because the read did not use `gh api -i`. It never runs `gh api rate_limit`
 again in that cycle and never repeats the refused read in a loop. When
-`script/opencode_junior status --line` itself prints `launchable unread` with a rate-limit reason,
-the same rule holds: do not run the status command again in the same cycle to retry the count.
+`script/opencode_junior status --line` itself prints `launchable unread`, or `launchable count not
+refreshed` on stderr, with a rate-limit reason, the same rule holds: do not run the status command
+again in the same cycle to retry the count.
 
 ## Rollout
 
