@@ -1,26 +1,26 @@
 #!/usr/bin/env python3
-"""One unattended round of the fleet: start the work that waits on this host, then seat
-repository owners.
+"""One unattended round of the fleet: start the work that waits on this host, then the hourly
+sweep when it is due, then seat repository owners.
 
 `script/orchestrator` imports this module for `pass` and `status`; it is not a command. A pass
 calls no model and waits for no run. It starts, in this order, the plan and final reviews that
-wait, the junior hand-offs that wait (oldest first), the starts that the launcher queued, and then
-a repository owner in each repository that passes the seating tests of `skills/queue/SKILL.md`
-("Seating owners"), within the limits below. It adds no timer: a person runs
+wait, the junior hand-offs that wait (oldest first), the starts that the launcher queued, the sweep
+that is due, and then a repository owner in each repository that passes the seating tests of
+`skills/queue/SKILL.md` ("Seating owners"), within the limits below. It adds no timer: a person runs
 `script/orchestrator pass`, and nothing here starts, enables or installs anything.
 
 THE FILES, in the folder of the orchestrator's state file, created 0600. `pass.lock` is held by
 the one pass that runs. `pass.json` holds `hand_offs`, per session `at`, the time of its last
 failure (an entry with no record left is dropped); `starts`, the times of the last 24 hours'
-starts; `repositories`, the list of repositories with a ledger, as `at` and `names`, or empty;
+starts; `sweep`, `at`, the time a pass last tried to start a sweep, or empty; `repositories`, the list of repositories with a ledger, as `at` and `names`, or empty;
 `seats`, per repository `at`, the time a pass last tried to seat it or failed to read it; and
 `checked`, per repository `at` and `activity`, written when the full check found no work. The last
 two drop every name that is not in a list that has names. It is written through a temporary file and
 `os.replace`. `pass.log` has one line for each pass. A `pass.json` that cannot be parsed refuses
 the pass, because the count of starts is unknown. A pass that holds the lock and fails writes
 `<time> pass: failed <error>` there and exits 1. The folder `pass-briefs/` (0700) holds one brief
-for each repository a pass seated, `<owner>--<repository>.md` (0600); it stays, because a queued
-start keeps its path and reads it later. `drain-<pid>-<n>.log` (0600) holds the output of the
+for each repository a pass seated, `<owner>--<repository>.md` (0600), and `sweep.md` (0600) for
+the sweeps; each stays, because a queued start keeps its path and reads it later. `drain-<pid>-<n>.log` (0600) holds the output of the
 `n`th `drain` of the pass whose process is `<pid>`. The pass removes it when the command has ended,
 and leaves it otherwise.
 
@@ -31,11 +31,13 @@ would start with that branch's launcher, roles and hook; a dry run reports eithe
 Run `script/stable_worktree move`. End when it moved the checkout (`checkout-moved`, since this
 process has the old code), did not end in time (`move-timeout`), found changes (`checkout-changed`)
 or a branch (`on-branch`), or failed (`move-failed`); `already at` and any other `not moved` go on.
-When a session runs in the checkout and `status` says `from=checkout` and behind, no new seat starts
-and the pass ends with `checkout-behind`. After a move that goes on, the state is read again, and a
+When a session runs in the checkout and `status` says `from=checkout` and behind, no sweep and no
+new seat starts and the pass ends with `checkout-behind`. After a move that goes on, the state is read again, and a
 fleet paused meanwhile ends the pass (`paused`).
 End when no slot is free (`slots-full`). When no review, hand-off or queued start waits and the free
-slots less those spoken for are under `SEAT_SLOTS`, end without a read of GitHub (`seat-slots`). End
+slots less those spoken for are under `SEAT_SLOTS`, end without a read of GitHub (`seat-slots`),
+unless a sweep is due; where the checkout is held back, end (`checkout-behind`) whether or not one
+is. A ledger that cannot be read fails the pass before anything starts. End
 on the daily limit (`daily-limit`, `[pass] starts_per_day`). End on `credit-<word>` when the word
 allows nothing and no review waits: reviews run on the Claude subscription, so the word of the
 fleet's provider does not stop them. End when GitHub's hourly GraphQL or REST allowance is under
@@ -66,6 +68,21 @@ looks for opencode (`host-refused`), since `drain` takes the entry off the queue
 does. A refusal of the host or of a person (`paused`, `host-refused`) ends the pass, so that no seat
 meets the same refusal. A stop in `STOPS` of the hand-offs ends the pass here too.
 
+THE SWEEP. The hourly sweep of `skills/queue/SKILL.md` ("The hourly sweep") starts after the queued
+starts and before the seats, when a slot is free, the day has a start left, the credit word allows
+one and a sweep is due. It needs one slot, and may take the one kept for a seat's lane. The previous
+sweep is the newest opencode `shepherd` launch row of the agent ledger whose session state names no
+`pull_request`. A sweep is due unless, by the first that holds: a `shepherd` start without a pull
+request is queued (`sweep-queued`); the previous sweep still runs (`sweep-runs`); its start does not
+parse or is over a minute in the future (`sweep-unread`); it began under `SWEEP_MINUTES` ago
+(`sweep-later`); or a pass tried to start one under `REST_MINUTES` ago (`sweep-rests`), since a
+start that fails leaves no ledger row. The pass writes the brief `sweep the board` to
+`pass-briefs/sweep.md`, runs `start --agent shepherd --detach` and prints `sweep <session>`. The
+line of the pass counts why none started, except `sweep-later`, for which a dry run prints nothing
+either. A start that does not answer with a
+session ends the pass. A ledger that cannot be read at this step counts `sweep-ledger-unread` and
+ends the pass too, with what it had started.
+
 THE SEATS. The slots spoken for come off the slots that seats may use: one for each queued start,
 for each review that waits and does not rest, and for each running seat that has no lane, because
 work that already waits and the first lane of a seat keep their slots. What waits starts first and
@@ -92,13 +109,14 @@ A DRY RUN does not fetch or move its checkout, so it can name a seat that a real
 back. It takes no lock, runs no `review_wait`, `junior-start`, `drain` or `start`, assumes that each
 start succeeds and writes no file of the pass; reading the state may create the launcher's own
 `orchestrator.json.lock`. It prints `would start review <pull request>`, `would start junior
-<session> <pull request>`, `would start queued <owner> <lane>`, `would seat <repository>
-(<reference>)` and, for each repository it drops, `skip <repository> <reason>`.
+<session> <pull request>`, `would start queued <owner> <lane>`, `would sweep` or `skip sweep
+<word>`, `would seat <repository> (<reference>)` and, for each repository it drops, `skip
+<repository> <reason>`.
 
 BUGS. A record that is `hand-off-starting` is counted and never touched; a person looks at it. A
 pass starts no waiter, so the sweep finds a run it started from the queue when that run ends. The
-log of a `drain` that outlived its pass stays until someone removes it. A queued sweep is detached,
-so `script/opencode_junior wait <session>` reads its report, but nobody starts the watch runs it
+log of a `drain` that outlived its pass stays until someone removes it. A sweep that a pass starts,
+or that was queued, is detached, so `script/opencode_junior wait <session>` reads its report, but nobody starts the watch runs it
 names until the next sweep, unless someone reads it. Under `earliest-deadline-first` the deadline
 decides between hand-offs and queued starts, so a hand-off behind an earlier deadline waits for a
 later pass. A repository whose reads keep failing ends one pass in each `REST_MINUTES`.
@@ -119,7 +137,11 @@ and `checked` of `pass.json`, minted 2026-12-22 (UTC) by lane/458-orchestrator-s
 `spawn_command`, `drain-<pid>-<n>.log`, `REVIEW_STARTED_LINE` and `REVIEW_DROPPED_LINE`, minted
 2026-12-22 (UTC) by lane/451-pass-order; `Round.move`, `Round.held_back` and the words
 `checkout-moved`, `checkout-behind`, `checkout-changed`, `move-timeout`, `move-warned`,
-`move-failed` and `not-moved`, minted 2026-12-22 (UTC) by lane/462-pass-moves.
+`move-failed` and `not-moved`, minted 2026-12-22 (UTC) by lane/462-pass-moves; `SWEEP_MINUTES`,
+`previous_sweep`, `sweep_word`, `Round.sweep`, `Round.begin`, `pass-briefs/sweep.md`, the key
+`sweep` of `pass.json` and the words `sweep-queued`, `sweep-runs`, `sweep-unread`, `sweep-later`,
+`sweep-rests` and `sweep-ledger-unread`, provisional, minted 2026-12-22 (UTC) by
+lane/388-pass-sweep.
 """
 
 import contextlib
@@ -159,6 +181,8 @@ SEAT_SLOTS = 2
 # the seating tests do not see all of the launchable test, so a seat that finds nothing is not
 # started again at once
 REST_MINUTES = 30
+# how long after the previous sweep began the next one is due (skills/queue, "The hourly sweep")
+SWEEP_MINUTES = 60
 # how long it rests after a seat that started no lane, or that failed: the next one would most
 # likely do the same
 IDLE_REST_MINUTES = 120
@@ -474,9 +498,12 @@ def session_states(junior):
 
 
 def well_formed(memory):
-    """Whether the seats' three keys of `pass.json` have their shapes."""
+    """Whether the seats' three keys of `pass.json` and the sweep's have their shapes."""
     repositories, seats, checked = (memory[key] for key in ('repositories', 'seats', 'checked'))
-    if not all(isinstance(value, dict) for value in (repositories, seats, checked)):
+    sweep = memory['sweep']
+    if not all(isinstance(value, dict) for value in (repositories, seats, checked, sweep)):
+        return False
+    if sweep and not parse_time(sweep.get('at')):
         return False
     if repositories and not (parse_time(repositories.get('at'))
                              and isinstance(repositories.get('names'), list)
@@ -486,6 +513,59 @@ def well_formed(memory):
                for entry in (*seats.values(), *checked.values())):
         return False
     return all(isinstance(entry.get('activity'), str) for entry in checked.values())
+
+
+# ---- the sweep ---------------------------------------------------------------------------------
+
+def previous_sweep(junior):
+    """`(row, state)` of the newest sweep, or None when none has run.
+
+    `row` is the newest opencode `shepherd` launch row of the agent ledger whose session state
+    names no `pull_request`, as the command of "The hourly sweep" finds it. An unreadable ledger
+    raises `junior.Failure`, since reading it as empty would start a sweep at every pass.
+    """
+    ids = junior.load_agent_id()
+    try:
+        rows = ids.read_rows(ids.default_ledger())
+    except OSError as err:
+        raise junior.Failure(f'cannot read the agent ledger: {err}')
+    for row in reversed(rows):
+        if (row.get('row') != 'launch' or row.get('agent_type') != junior.SWEEP_ROLE
+                or row.get('harness') != 'opencode'):
+            continue
+        handle = row.get('handle')
+        if not isinstance(handle, str) or not re.fullmatch(junior.ANY_SESSION_FORM, handle):
+            continue
+        state = junior.read_state(junior.session_path(handle, '.json')) or {}
+        if not state.get('pull_request'):
+            return row, state
+    return None
+
+
+def sweep_word(junior, module, state, memory, now):
+    """None when a sweep is due, else why not. `state` is the orchestrator's state and `memory`
+    that of `pass.json`."""
+    previous = previous_sweep(junior)
+    for entry in state['queue']:
+        args = entry.get('args') or {}
+        if args.get('agent') == junior.SWEEP_ROLE and not args.get('pull_request'):
+            return 'sweep-queued'
+    if previous is not None:
+        row = previous[0]
+        session = row['handle']
+        if (any(live.get('session') == session and module.is_alive(live.get('pid'))
+                for live in state['rows'])
+                or junior.launcher_running(session)):
+            return 'sweep-runs'
+        began = parse_time(row.get('start'))
+        if began is None or began - now > datetime.timedelta(minutes=1):
+            return 'sweep-unread'
+        if now - began < datetime.timedelta(minutes=SWEEP_MINUTES):
+            return 'sweep-later'
+    tried = parse_time(memory['sweep'].get('at'))
+    if tried is not None and now - tried < datetime.timedelta(minutes=REST_MINUTES):
+        return 'sweep-rests'
+    return None
 
 
 # ---- the pass ----------------------------------------------------------------------------------
@@ -526,7 +606,7 @@ class Round:
         except (OSError, ValueError) as err:
             raise self.junior.Failure(f'{path}: cannot parse: {err}')
         if isinstance(memory, dict):
-            for key in ('repositories', 'seats', 'checked'):
+            for key in ('repositories', 'seats', 'checked', 'sweep'):
                 memory.setdefault(key, {})
         if not (isinstance(memory, dict) and isinstance(memory.get('hand_offs'), dict)
                 and isinstance(memory.get('starts'), list)
@@ -629,8 +709,10 @@ class Round:
         free = self.slots - self.live(state)
         if free <= 0:
             return self.end(records, 'slots-full')
+        # read before anything starts, so that an unreadable ledger fails the pass here
+        due = sweep_word(self.junior, self.module, state, self.memory, self.clock()) is None
         if (not reviews and not records and not state['queue']
-                and (self.held_back or free - self.held(state) < SEAT_SLOTS)):
+                and (self.held_back or (free - self.held(state) < SEAT_SLOTS and not due))):
             return self.end(records, 'checkout-behind' if self.held_back else 'seat-slots')
         limit = policy['starts_per_day']
         if len(self.memory['starts']) >= limit:
@@ -661,6 +743,9 @@ class Round:
             return self.finish()
         if self.held_back:
             return self.finish('checkout-behind')
+        free, allowed, stopped = self.sweep(free, limit, allowed)
+        if stopped:
+            return self.finish()
         # a dry run leaves in the state what it said it would start, which is off `free` already
         held = self.held(self.module.snapshot()) - self.foretold
         return self.finish(self.seats(free - held, limit, allowed))
@@ -974,6 +1059,37 @@ class Round:
                 break
         return free, allowed
 
+    # -- the sweep --
+
+    def sweep(self, free, limit, allowed):
+        """Start the sweep that is due: `(free, allowed, stop)`, where `stop` ends the pass's new
+        starts."""
+        if free <= 0 or len(self.memory['starts']) >= limit or allowed == 0:
+            return free, allowed, False
+        try:
+            word = sweep_word(self.junior, self.module, self.module.snapshot(), self.memory,
+                              self.clock())
+        except self.junior.Failure:
+            self.count('sweep-ledger-unread')
+            return free, allowed, True
+        if word is not None:
+            # `sweep-later` would be on nearly every line, and `status` says when one is due
+            if word != 'sweep-later':
+                if self.dry:
+                    print(f'skip sweep {word}')
+                self.count(word)
+            return free, allowed, False
+        brief = None if self.dry else self.write_brief('sweep.md', 'sweep the board\n')
+        self.memory['sweep'] = {'at': stamp(self.clock())}
+        at = self.count_start()
+        if self.dry:
+            print('would sweep')
+            self.started.append('would sweep')
+        elif not self.begin(['start', self.checkout, brief, '--agent', self.junior.SWEEP_ROLE,
+                             '--parent', 'none', '--detach'], at, 'sweep', ''):
+            return free, allowed, True
+        return free - 1, allowed if allowed is None else allowed - 1, False
+
     # -- the seats --
 
     def read(self, function, *args):
@@ -1210,16 +1326,16 @@ class Round:
                     return words[0]
         return None
 
-    def write_brief(self, repository):
+    def write_brief(self, name, text):
         directory = os.path.join(folder(self.module), 'pass-briefs')
         os.makedirs(directory, mode=0o700, exist_ok=True)
         os.chmod(directory, 0o700)
-        path = os.path.join(directory, repository.replace('/', '--') + '.md')
+        path = os.path.join(directory, name)
         fd, temporary = tempfile.mkstemp(dir=directory, prefix='.brief-', suffix='.tmp')
         try:
             os.chmod(fd, 0o600)
             with os.fdopen(fd, 'w', encoding='utf-8') as f:
-                f.write(SEAT_BRIEF.format(repository=repository))
+                f.write(text)
             os.replace(temporary, path)
         except BaseException:
             with contextlib.suppress(OSError):
@@ -1236,34 +1352,41 @@ class Round:
             print(said)
             self.started.append(said)
             return True
-        brief = self.write_brief(repository)
+        brief = self.write_brief(repository.replace('/', '--') + '.md',
+                                 SEAT_BRIEF.format(repository=repository))
+        return self.begin(['start', self.checkout, brief, '--agent', self.junior.SEAT_ROLE,
+                           '--repository', repository, '--parent', 'none', '--detach'], at,
+                          'seat', repository)
+
+    def begin(self, arguments, at, what, target):
+        """Run one detached `start` that was counted at `at`; True when it answered with a
+        session. `what` names it in the lines of the pass, and `target`, which may be empty, what
+        it was for."""
         self.allow_interrupt()
         script = os.path.join(self.checkout, 'script', 'opencode_junior')
-        code, out, err, timed_out = self.command(
-            [sys.executable, script, 'start', self.checkout, brief,
-             '--agent', self.junior.SEAT_ROLE, '--repository', repository,
-             '--parent', 'none', '--detach'], START_SECONDS, STOP_SECONDS)
+        code, out, err, timed_out = self.command([sys.executable, script, *arguments],
+                                                 START_SECONDS, STOP_SECONDS)
         if timed_out:
-            self.count('seat-timeout', repository)
+            self.count(f'{what}-timeout', target)
             return False
         lines = out.split('\n')
         if code == 0:
             for line in lines:
                 found = SESSION_LINE.fullmatch(line)
                 if found:
-                    said = f'seat {found[1]} {repository}'
+                    said = f'{what} {found[1]} {target}'.rstrip()
                     print(said)
                     self.started.append(said)
                     return True
             for line in lines:
                 if line.startswith(QUEUED_PREFIX):
-                    self.count('seat-queued', f'{repository} {line[len(QUEUED_PREFIX):]}')
+                    self.count(f'{what}-queued',
+                               f'{target} {line[len(QUEUED_PREFIX):]}'.strip())
                     return False
         else:
-            self.memory['starts'].remove(at)
-            self.save()
+            self.uncount(at)
         message = (launcher_message(err) or '')[:LINE_LIMIT]
-        self.count('seat-failed', f'{repository} {message}'.rstrip())
+        self.count(f'{what}-failed', f'{target} {message}'.strip())
         return False
 
 
@@ -1312,12 +1435,14 @@ def selftest(junior, module):
     import importlib.machinery
     import importlib.util
     import itertools
+    import shlex
     import shutil
+    import textwrap
     import time
 
     names = ('XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
              'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID', 'OPENCODE_BIN',
-             'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG')
+             'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'AGENT_WORKFLOW_LEDGER')
     saved = {name: os.environ.get(name) for name in names}
     interrupt = signal.getsignal(signal.SIGINT)
     now = datetime.datetime(2026, 12, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
@@ -1381,19 +1506,32 @@ def selftest(junior, module):
         ran(name, status='running', ended=None, summary=None, exit=None, **fields)
         return held(junior.session_path(sid(name), '.lock'))
 
+    ids = junior.load_agent_id()
+    previous = 'ses_' + 'w' * 26
+
+    def launch_row(session, minutes=0, agent_type='shepherd', harness='opencode', start=None):
+        """A launch row of the agent ledger."""
+        ids.append_row(ids.default_ledger(), {
+            'row': 'launch', 'agent': ids.uuid7(), 'parent': None, 'harness': harness,
+            'handle': session, 'model': None, 'agent_type': agent_type, 'host': 'h',
+            'start': ago(minutes=minutes) if start is None else start, 'tool_use_id': None})
+
     @contextlib.contextmanager
-    def scratch(answered=True):
-        """A fresh state, cache and policy; with `answered`, the provider answered just now."""
+    def scratch(answered=True, swept=10):
+        """A fresh state, cache and policy; with `answered`, the provider answered just now. The
+        previous sweep began `swept` minutes ago, so that none is due; None: none has run."""
         with tempfile.TemporaryDirectory() as home:
             os.environ['XDG_STATE_HOME'] = os.path.join(home, 'state')
             os.environ['XDG_CACHE_HOME'] = os.path.join(home, 'cache')
             os.environ['XDG_CONFIG_HOME'] = os.path.join(home, 'config')
             os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = os.path.join(home, 'policy.toml')
             for name in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID', 'OPENCODE_BIN',
-                         'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG'):
+                         'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'AGENT_WORKFLOW_LEDGER'):
                 os.environ.pop(name, None)
             os.environ['OPENCODE_BIN'] = junior.STAND_IN
             set_policy()
+            if swept is not None:
+                launch_row(previous, swept)
             if answered:
                 ran('9')
             yield home
@@ -1866,7 +2004,7 @@ def selftest(junior, module):
                 expect('pass failed rests an hour',
                        (first.skips(), kept, early.skips(), before, len(failing.calls)),
                        ([f'skip {a} failed'], {a: {'at': stamp(now)}}, [f'skip {a} resting'],
-                        1, 2))
+                        2, 3))
 
             with scratch():
                 hand_off(a)
@@ -2572,7 +2710,8 @@ def selftest(junior, module):
                 r = once(gh=Allowance(world=World(*one)))
                 expect('pass part 1 memory still reads',
                        (r.code, seats_of(r), sorted(memory()), len(memory()['starts'])),
-                       (0, one, ['checked', 'hand_offs', 'repositories', 'seats', 'starts'], 2))
+                       (0, one, ['checked', 'hand_offs', 'repositories', 'seats', 'starts',
+                                 'sweep'], 2))
 
             got = []
             damaged = ({'repositories': []}, {'repositories': {'at': 'x', 'names': []}},
@@ -3134,6 +3273,199 @@ def selftest(junior, module):
                 expect('pass real move held by a session',
                        (warned(r), r.parts[-1], seats_of(r)),
                        (['not-moved (ses_live runs in it)'], 'checkout-behind', []))
+
+            # -- the sweep --
+
+            swept_session = 'ses_' + 'v' * 26
+            sweep_brief = 'sweep the board\n'
+
+            def sweep_started(_argv):
+                """`start` for a sweep, which writes its ledger row."""
+                launch_row(swept_session)
+                return 0, f'session {swept_session}\nstate /s\n', '', False
+
+            def sweep_commands(answer=sweep_started):
+                return Commands({('start', detached): answer})
+
+            def brief_path():
+                return os.path.join(folder(module), 'pass-briefs', 'sweep.md')
+
+            def sweep_argv():
+                return [sys.executable, script, 'start', detached, brief_path(), '--agent',
+                        'shepherd', '--parent', 'none', '--detach']
+
+            def lose_ledger():
+                """Put a directory where the ledger is, which cannot be read."""
+                path = ids.default_ledger()
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(path)
+                os.makedirs(path)
+
+            for minutes in (None, 61):
+                with scratch(swept=minutes):
+                    r = once(sweep_commands())
+                    expect(f'sweep due (previous {minutes})',
+                           (r.code, r.commands.calls, contents(brief_path()), mode(brief_path()),
+                            f'sweep {swept_session}' in r.lines,
+                            f'sweep {swept_session}' in r.parts, memory()['sweep'],
+                            memory()['starts']),
+                           (0, [sweep_argv()], sweep_brief, 0o600, True, True,
+                            {'at': stamp(now)}, [stamp(now)]))
+
+            def live_row():
+                module.save_state(module.default_state_path(),
+                                  {'rows': [dict(row('o'), session=previous)], 'queue': [],
+                                   'last_prune': None})
+
+            def queued_sweep():
+                entry = queued_entry('o')
+                entry['args'].update(agent='shepherd', pull_request=None)
+                state_with(queue=[entry])
+
+            def not_due(label, word, minutes=120, arrange=lambda: None, lock=False):
+                """A dry run names `word`, and a real pass over the same state starts no sweep."""
+                with scratch(swept=minutes):
+                    arrange()
+                    lock_path = junior.session_path(previous, '.lock')
+                    with held(lock_path) if lock else contextlib.nullcontext():
+                        waits = {('drain',): lambda _argv: (0, 'orchestrator: queued 1 (x)\n')}
+                        dry = once(dry=True)
+                        r = once(Commands(waits))
+                    expect(f'sweep not due: {label}',
+                           ([line for line in dry.lines if line.startswith('skip sweep ')],
+                            [call for call in r.commands.calls if call[2] == 'start'],
+                            f'{word} 1' in r.parts),
+                           ([] if word == 'sweep-later' else [f'skip sweep {word}'], [],
+                            word != 'sweep-later'))
+
+            not_due('59 minutes', 'sweep-later', minutes=59)
+            not_due('a live row', 'sweep-runs', arrange=live_row)
+            not_due('a held session lock', 'sweep-runs', lock=True)
+            not_due('a queued entry', 'sweep-queued', arrange=queued_sweep)
+            not_due('an attempt 5 minutes ago', 'sweep-rests',
+                    arrange=lambda: remember(sweep={'at': ago(minutes=5)}))
+            not_due('a start that does not parse', 'sweep-unread', minutes=None,
+                    arrange=lambda: launch_row(previous, start='x'))
+            not_due('a start in the future', 'sweep-unread', minutes=-2)
+
+            documented = re.search(r'^  ```\n(  python3 -c .*?)^  ```$', contents(skill),
+                                   re.MULTILINE | re.DOTALL)
+            with scratch(swept=None):
+                old, newer, watch = ('ses_' + letter * 26 for letter in 'xyz')
+                launch_row(old, 180)
+                launch_row(newer, 90)
+                junior.write_state(junior.session_path(newer, '.json'), {'pull_request': None})
+                launch_row(watch, 30)
+                junior.write_state(junior.session_path(watch, '.json'),
+                                   {'pull_request': 'o/r#7'})
+                launch_row('ses_' + 'q' * 26, 5, agent_type=None)
+                launch_row('ses_' + 'r' * 26, 4, harness='claude-code')
+                words = shlex.split(textwrap.dedent(documented[1])) if documented else []
+                command_line = [sys.executable, *words[1:3], ids.default_ledger(),
+                                os.path.dirname(junior.session_path(old, '.json'))]
+                said = subprocess.run(command_line, capture_output=True, text=True).stdout
+                found = previous_sweep(junior)
+                expect('sweep row as the skill finds it',
+                       (found and found[0]['handle'], said and json.loads(said)['handle']),
+                       (newer, newer))
+                launch_row('not-a-session', 1)
+                found = previous_sweep(junior)
+                expect('sweep row as the skill finds it: a handle that is no session',
+                       found and found[0]['handle'], newer)
+
+            with scratch(swept=None):
+                lose_ledger()
+                hand_off(a)
+                r = once()
+                expect('sweep ledger unreadable',
+                       (r.code, r.commands.calls,
+                        (read('pass.log') or '').startswith(f'{stamp(now)} pass: failed ')),
+                       (1, [], True))
+
+            with scratch(swept=None):
+                state_with(rows=3)
+                r = once(sweep_commands(), Allowance(world=World(*one)))
+                expect('sweep before seats', (r.commands.calls, r.parts[-1]),
+                       ([sweep_argv()], 'seat-slots'))
+
+            with scratch(swept=None):
+                commands = sweep_commands()
+                once(commands)
+                once(commands, at=later(5))
+                expect('sweep second pass', commands.calls, [sweep_argv()])
+
+            with scratch(swept=None):
+                commands = sweep_commands(refuse('nope'))
+                r = once(commands)
+                first = ('sweep-failed 1 (nope)' in r.parts, memory()['starts'])
+                r = once(commands, at=later(5))
+                expect('sweep refused',
+                       (first, len(commands.calls), 'sweep-rests 1' in r.parts),
+                       ((True, []), 1, True))
+
+            with scratch(swept=None):
+                hand_off(a)
+
+                def lose_then_start(argv):
+                    lose_ledger()
+                    return started(argv)
+
+                r = once(Commands({('junior-start', a): lose_then_start}))
+                expect('sweep ledger lost midway',
+                       (r.code, r.commands.made(), f'junior {a} o/r#3' in r.parts,
+                        'sweep-ledger-unread 1' in r.parts),
+                       (0, [('junior-start', a)], True, True))
+
+            got = []
+            for waits in (True, False):
+                with scratch(swept=None):
+                    if waits:
+                        hand_off(a)
+                    r = once(Commands({('move',): runs_in_it, ('status',): behind}),
+                             Allowance(world=World(*one)))
+                    got.append((r.commands.made(), bool(r.gh.calls), r.parts[-1]))
+            expect('sweep checkout behind', got,
+                   [([('junior-start', a)], True, 'checkout-behind'),
+                    ([], False, 'checkout-behind')])
+
+            got = []
+            for label, answered, limit, starts, waits in (
+                    ('at the daily limit', True, 1, [ago(hours=1)], False),
+                    ('a hand-off takes the last start', True, 1, [], True),
+                    ('credit refused', False, None, [], False),
+                    ('a hand-off takes the credit', False, None, [], True)):
+                with scratch(answered=answered, swept=None):
+                    set_policy(limit=limit)
+                    remember(starts=starts)
+                    if label == 'credit refused':
+                        refused_answer()
+                    if waits:
+                        hand_off(a)
+                    r = once(sweep_commands())
+                    got.append([call[2] for call in r.commands.calls])
+            expect('sweep limits', got, [[], ['junior-start'], [], ['junior-start']])
+
+            def folder_bytes():
+                found = {}
+                for directory, _directories, files_in in os.walk(folder(module)):
+                    for name in files_in:
+                        with open(os.path.join(directory, name), 'rb') as f:
+                            found[os.path.join(directory, name)] = f.read()
+                return found
+
+            got = []
+            for minutes, kept in ((None, {}), (120, {'sweep': {'at': ago(minutes=5)}})):
+                with scratch(swept=minutes):
+                    remember(**kept)
+                    state_with()
+                    module.snapshot()
+                    before = folder_bytes()
+                    r = once(dry=True)
+                    got.append((r.lines[:-1], r.commands.calls, folder_bytes() == before,
+                                os.path.exists(brief_path())))
+            expect('sweep dry run', got,
+                   [(['would sweep'], [], True, False),
+                    (['skip sweep sweep-rests'], [], True, False)])
         finally:
             signal.signal(signal.SIGINT, interrupt)
             for name, value in saved.items():

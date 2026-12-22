@@ -520,7 +520,9 @@ becomes `parked: sweep (owner ask)`. Never route a stalled draft to a lane.
 ## The hourly sweep
 
 The session that runs the orchestrator starts the sweeps, from its own session, for as long as it
-runs; no timer, service or scheduled job starts them. Each sweep is one shepherd session, started
+runs. `script/orchestrator pass` starts a due sweep too, as the orchestrator's session does and by
+the same two records below. No timer, service or scheduled job runs a pass until a person turns one
+on. Each sweep is one shepherd session, started
 from a checkout of nifeos/agent_workflow with `script/opencode_junior start <checkout> <brief>
 --agent shepherd --parent <uuid|none> --detach`, whose brief says `sweep the board`. A `watch` run
 is the other kind of shepherd session ("The watch run"). Both start detached; a watch run names its
