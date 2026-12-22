@@ -39,10 +39,8 @@ BUGS.
   rehearsed.
 - The refill comes from the next seat. A seat that has filled the pool does not launch again when
   one of its own lanes ends, since "The top-up" waits for the lanes after the last launch.
-- A queued seat is not rehearsed: nothing starts it when a slot frees (nifeos/agent_workflow#457).
-  The pull request that fixes it adds the step.
-- No two seats write the lease table at the same moment, since one of the writes can be lost
-  (nifeos/agent_workflow#464). The pull request that fixes it lets two seats end together.
+- A queued seat is not rehearsed: `script/orchestrator pass` starts it when a slot is free, and no
+  scenario runs a pass.
 - `read.py`, `ruling.py` and `deps.py migrate`, which an owner also runs each turn, are not run.
 - The stand-in for GitHub knows only what is written in it: a change in GitHub's own answers is not
   seen.
@@ -639,15 +637,14 @@ def slots_refilled(scenario, tmp, out, env):
     scenario.expect('step 5: the lane of nifeos/second still runs',
                     status.lane('nifeos/second#2'), held)
 
-    # rehearsal: the two seats end one after the other, since two seats that write the lease table
-    # at once can lose a row (nifeos/agent_workflow#464)
     go_on('second-2')
-    seat_succeeds(scenario, out, env, 'second-1', second, 'nifeos/second')
-    wait_released(scenario, out, env, ['nifeos/second'])
     go_on('third-2')
     go_on('third-3')
+    seat_succeeds(scenario, out, env, 'second-1', second, 'nifeos/second')
     seat_succeeds(scenario, out, env, 'third-1', third, 'nifeos/third')
-    wait_released(scenario, out, env, ['nifeos/third'])
+    wait_released(scenario, out, env, ['nifeos/second', 'nifeos/third'])
+    leases = load_json(env['REHEARSAL_GITHUB'])['repositories']['nifeos/agent_workflow']
+    scenario.expect('no lock label is left', leases.get('made_labels', {}), {})
 
     scenario.expect('step 7: slots 0/5 with one launchable issue',
                     status_line_after(scenario, out, env, 'step-7-status-line'),
@@ -862,6 +859,8 @@ def stable_followed(scenario, tmp, out, env):
     merged = [one for repo in REFILLED for one in state['repositories'][repo]['items']
               if one['kind'] == 'pull_request' and one['state'] == 'MERGED']
     scenario.expect('three pull requests are merged', len(merged), 3)
+    leases = state['repositories']['nifeos/agent_workflow']
+    scenario.expect('no lock label is left', leases.get('made_labels', {}), {})
     final = Status(scenario, out, env, 'status-after')
     scenario.expect('no slot is used', (final.used, 'queue 0' in final.lines), ('slots 0/5', True))
     for repo in REFILLED:

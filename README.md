@@ -582,11 +582,16 @@ orchestrator's state file while no launcher runs; no key means started.
 ### One pass
 
 A senior engineer that the launcher started may not start its junior, so it leaves a hand-off record
-on the host. `script/orchestrator pass` does one round and exits: it starts the juniors whose
-hand-offs wait on this host, oldest first, and then a repository owner in each repository that
-passes the seating tests of `skills/queue/SKILL.md`, while two slots are free for each. The two free
-slots are for the owner and its first lane. A running owner that has no lane keeps the second one,
-in later passes too. It calls no model and waits for no run. It adds no
+on the host. `script/orchestrator pass` does one round and exits. Work that already waits on this
+host starts before new work, in this order: the plan and final reviews that found no slot
+(`script/review_wait next`), the juniors whose hand-offs wait (oldest first), the starts that the
+launcher queued (`script/opencode_junior drain`, once for each), and then a repository owner in each
+repository that passes the seating tests of `skills/queue/SKILL.md`, while two slots are free for
+each. The two free slots are for the owner and its first lane. A running owner that has no lane
+keeps the second one, in later passes too, and only new owners are held back by it. Reviews run on
+the Claude subscription, so they start whatever the credit word of the fleet's provider is. Under
+`order = "earliest-deadline-first"` a hand-off behind an earlier queued deadline waits for a later
+pass. A pass calls no model and waits for no run. It adds no
 timer: a person runs it, and nothing here starts, enables or installs anything. Like `pause` and
 `start`, it is refused inside a session the launcher started. `script/orchestrator pass --dry-run`
 prints what a pass would do, starts nothing and is allowed there. `script/orchestrator status` also
@@ -594,9 +599,9 @@ prints the last pass.
 
 A pass ends without a start when the fleet is paused, when the checkout that holds the launcher is
 on a branch, when no slot is free, when the daily limit is used up, when the last runs do not show
-that the provider answers, or when GitHub's hourly allowance is low. `script/orchestrator_pass.py`
-states each limit and what each refusal of `junior-start` does to a pass, and every pass adds one
-line to `pass.log`, beside the orchestrator's state file.
+that the provider answers (after the waiting reviews), or when GitHub's hourly allowance is low.
+`script/orchestrator_pass.py` states each limit and what each refusal of `junior-start` and `drain`
+does to a pass, and every pass adds one line to `pass.log`, beside the orchestrator's state file.
 
 An idle pass costs 1 REST request and 1 GraphQL point, and once an hour 1 search request; at a pass
 every 5 minutes that is 288 of each a day. The full check of a repository runs at most once in 15
