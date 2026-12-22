@@ -580,9 +580,10 @@ orchestrator's state file while no launcher runs; no key means started.
 
 A senior engineer that the launcher started may not start its junior, so it leaves a hand-off record
 on the host. `script/orchestrator pass` does one round and exits. Work that already waits on this
-host starts before new work, in this order: the plan and final reviews that found no slot
-(`script/review_wait next`), the juniors whose hand-offs wait (oldest first), the starts that the
-launcher queued (`script/opencode_junior drain`, once for each), and then a repository owner in each
+host starts before new work, in this order: the plan and final reviews that found no slot or that
+a sweep queued (`script/review_wait next`), the juniors whose hand-offs wait (oldest first), the
+starts that the launcher queued (`script/opencode_junior drain`, once for each), and then a
+repository owner in each
 repository that passes the seating tests of `skills/queue/SKILL.md`, while two slots are free for
 each. The two free slots are for the owner and its first lane. A running owner that has no lane
 keeps the second one, in later passes too, and only new owners are held back by it. Reviews run on

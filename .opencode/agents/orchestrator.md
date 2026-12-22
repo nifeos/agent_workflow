@@ -28,7 +28,9 @@ wins.
   you do not run the command.
 - At each check, after step 0 and the report line, and before you seat or sweep, run
   `script/review_wait next` once. It starts the waiting reviews that fit and returns at once.
-  Report a `review-started` or `review-dropped` line, and say nothing when none waits.
+  Report a `review-started` or `review-dropped` line, and say nothing when none waits. Run it
+  once more when a sweep ends, so that the reviews the sweep added do not wait for the next check
+  where no timer runs the pass.
 - Where no timer runs `script/orchestrator pass`, after that and still before you seat or sweep,
   run `script/opencode_junior drain` again and again until it prints `orchestrator: queue empty` or
   `orchestrator: queued`, or fails, and run the waiter for each `session` it prints. It drains
