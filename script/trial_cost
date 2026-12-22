@@ -15,7 +15,7 @@ trial log"), one line of `COLUMN=VALUE` words for `script/trial_log set`:
 and with `--json` the same figures as an object, for the analysis. Nothing here writes the log:
 `script/trial_log` holds the lock and every refusal.
 
-OBSERVED COST. Both cells are observed costs, never retail prices. `--model` is the senior's arm:
+OBSERVED COST. Both cells are observed, never worked out here from a price. `--model` is the senior's arm:
 `opus` or `sonnet`, a Claude subscription component, or `flash`, billed per token under opencode.
 Every arm passes each review it ran as `--reviewer`, so the same cells carry the senior and its
 reviewers: `opus`, `sonnet` and `flash`.
@@ -27,7 +27,7 @@ $0.46 per percent of a week's limit), never a number in this script. Retail Clau
 used and never recorded as spend. `--api-usd` is opencode's reported cost for every opencode session
 in the lane, at its provider's list price (`script/opencode_junior`, BUGS): the sum of the `cost`
 lines the launcher saw for the Flash senior, any reviewer on Flash, and every junior run under
-opencode; it is never a retail estimate. A lane in which no opencode session ran is recorded with
+opencode. This script applies no price to it. A lane in which no opencode session ran is recorded with
 `--api-usd 0` and prints `api_usd=0.000`; a lane in which an opencode session ran without a reported
 cost prints `api_usd=missing`.
 
