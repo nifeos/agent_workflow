@@ -416,12 +416,15 @@ def search_issues(state, words):
 def issue(state, words):
     if words[:1] == ['list']:
         if len(words) != 9 or words[1] != '-R' or words[3] != '--state' or words[4] != 'open' \
-                or words[5] != '--json' or words[6] != 'number,body,blockedBy' \
+                or words[5] != '--json' or words[6] != 'number,body,blockedBy,author,labels' \
                 or words[7] != '--limit' or words[8] != '1000':
             raise Unmatched('issue list call')
         name = words[2]
         repo = repository(state, name)
+        # deps.py reads the author and labels too: its trust gate withholds an unaccepted item.
         return emit([{'number': one['number'], 'body': one['body'],
+                      'author': {'login': one['author'], 'is_bot': False},
+                      'labels': [{'name': label} for label in one['labels']],
                       'blockedBy': {'nodes': [
                           {'url': 'https://github.com/' + ref.replace('#', '/issues/')}
                           for ref in one.get('blocked_by', [])]}}
@@ -532,8 +535,11 @@ def pr(state, words):
         repo = repository(state, name)
         pulls = [one for one in repo['items']
                  if one['kind'] == 'pull_request' and is_open(one)]
-        if fields == 'number,body' and limit == '1000':
-            return emit([{'number': one['number'], 'body': one['body']} for one in pulls])
+        if fields == 'number,body,author,labels' and limit == '1000':
+            return emit([{'number': one['number'], 'body': one['body'],
+                          'author': {'login': one['author'], 'is_bot': False},
+                          'labels': [{'name': label} for label in one['labels']]}
+                         for one in pulls])
         if fields == 'number,title,isDraft,labels,body' and limit == '200':
             return emit([{'number': one['number'], 'title': one['title'],
                           'isDraft': one['is_draft'],
