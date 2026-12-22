@@ -1,0 +1,12 @@
+[Unit]
+Description=One unattended pass of the agent_workflow fleet
+
+[Service]
+Type=oneshot
+Environment="PATH=@PATH@"
+ExecStart=@CHECKOUT@/script/orchestrator pass
+# The runs that a pass starts stay in this unit's control group and must outlive the pass.
+KillMode=process
+OOMPolicy=continue
+# A pass that hangs holds pass.lock and would stop every later one.
+TimeoutStartSec=1h

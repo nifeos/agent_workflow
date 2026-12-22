@@ -29,7 +29,8 @@ You are the shepherd. You route; you do not fix.
 - `nifeos/nife:notes/skills/maintainer/SKILL.md`, for the queue rules it holds.
 - The `AGENTS.md` of any repository before you arm, re-run or brief anything in it.
 - `skills/writing/SKILL.md` in nifeos/agent_workflow, "Filing an issue", before you file an issue:
-  which findings get one, and the six fields it opens with.
+  which findings get one; file with the repository's issue form, whose body is that form's
+  `### <label>` sections, in order.
 
 ## Work
 
@@ -135,7 +136,8 @@ You are the shepherd. You route; you do not fix.
 - A workflow comment that says its pull request is not armed, or that a person merges it, is not
   an architect fork and not a hold: a ready, green pull request a bot or a workflow opened (a pin
   bump, generated pages, metrics) is armed by the queue skill's table like any other. The holds
-  are the ones the repository's checks enforce.
+  are the ones the repository's checks enforce, and an unresolved review thread in every
+  repository (skills/queue/SKILL.md, "Routing").
 - A failure whose cause is a bug already merged on a default branch is an escaped defect: route it
   to a `senior-engineer`, whose brief says to find or file its issue as
   `skills/escaped-defects/SKILL.md` in nifeos/agent_workflow says, before the fix.
@@ -156,27 +158,33 @@ session, since `here` means that session. Act on each line by its route:
   `script/agent_id show <its UUID>` prints. When SendMessage cannot reach it (an agent that
   another agent launched), report it to the maintainer, whose session holds it.
 - `review`: the owner is `none` and the newest waiting line is an unanswered `plan-review` or
-  `final-review` wait. Start a `pull-request-reviewer` on Claude Opus through the launcher,
-  from a checkout of nifeos/agent_workflow, in one foreground shell call whose tool timeout is
-  3600000 ms, and let `script/review_wait` be its waiter: `script/review_wait run
-  <owner>/<repo>#<N> -- start <worktree> <brief-file> --agent pull-request-reviewer --parent <your
-  uuid> --model claude-code/claude-opus-5.6 --line --timeout 3000`, where the brief
-  gives `plan` for a `plan-review` wait and the pull request's URL for a `final-review` wait. A
-  shepherd that the launcher started may run it in the foreground only (the launcher refuses
-  `--detach` there), `--parent` must be your own agent, and you pass no `--wake`: you are the
-  shepherd it would wake. The reviewer is a row in `status` under your owner string while it
-  runs, and the call returns when it ends, so the lane's owner line stays `none` throughout. Read
-  the one line it prints and act on it in the same turn, with no sweep between:
+  `final-review` wait. Put the review on the review queue, from a checkout of
+  nifeos/agent_workflow: `script/review_wait add <owner>/<repo>#<N> plan|final <worktree> --parent
+  <your uuid>`, with `plan` for a `plan-review` wait and `final` for a `final-review` wait, and go
+  on with the next line of the board in the same turn; run no reviewer in the foreground.
+  `<worktree>` is the pull request's worktree on this host, or else the directory your run started
+  in. `add` starts nothing (`script/review_wait next` does), so the lane's owner line stays `none`
+  throughout. Then:
+  - When `add` prints `review-queued`, run `script/ownership_table clear <owner>/<repo>#<N>` and
+    record no row: the review queue is the mover, and `script/opencode_junior status` lists it.
+  - When `add` prints `review-refused parked: sweep (review missing)`, leave the row as it is,
+    with its time, and report the line.
+  - On `review-landed`, or a `review-ended ... landed` brief, first clear a row `parked: sweep
+    (review missing)`.
+  - On a `review-ended <owner>/<repo>#<N> landed <url>` brief for a `sonnet` or `opus` arm, also
+    run `script/ownership_table set parked <owner>/<repo>#<N> sweep "review landed"`, since nobody
+    reads this run's report. Each sweep reports such a row as `MAINTAINER <pull request URL> start
+    a senior-engineer for the landed review`, and leaves it until the owner line names an owner or
+    the pull request has a newer `WAITING` line. Then it clears the row.
+
+  Each result arrives as a brief whose first line is `review-ended <owner>/<repo>#<N> landed <url>`
+  or `... missing`: route that one pull request by it, and read nothing else of the board.
   `review-landed <url>` is an answered review wait, so take the `new-lane` route below for this
-  pull request at once, and when `review_wait` also prints that the review does not say it ran on
-  the fallback, put the line it prints on the pull request yourself; `review-missing` is a failure, so release nothing, start no second
-  reviewer for this wait, park the row `parked: sweep (review missing)` and report the line to the
-  maintainer; `review-queued` leaves the wait standing and is not a failure: the review starts
-  without you; `review-refused` (Claude Code did not start it, `skills/queue/SKILL.md`,
-  "Routing") leaves the wait standing for the next sweep. A brief whose first line is
-  `review-ended <owner>/<repo>#<N> landed <url>` or `... missing` is the same line from a
-  waiter that someone else ran: route that one pull request by it, as above, and read nothing
-  else of the board. Never continue that reviewer.
+  pull request at once. When the brief has a second line, `review_wait: the review does not say:
+  <line>`, the review does not say it ran on the fallback: put `<line>` on the pull request
+  yourself. `review-missing` is a failure, so release nothing, start no second reviewer for this
+  wait, park the row `parked: sweep (review missing)` and report the line to the maintainer. Never
+  continue that reviewer.
 - `junior-start`: a senior handed off its junior, and the hand-off still waits on this host. The
   cause names the session: act on `WAITING junior-start <session> on <owner>/<repo>#<N>` as the Work
   section says, whether or not a comment holds that line. The owner line already names the junior:
@@ -214,6 +222,9 @@ waiting in a merge queue can carry the label; the queue is its mover while the e
 ## Hard limits
 
 - Never edit code or write a commit: route the change to a junior-engineer or a senior-engineer.
+- Never resolve a review thread, and never reply on one: an armed pull request with open review
+  threads is reported by the watcher's `threads-open` event and the routing table routes it to a
+  senior, which answers and resolves each thread.
 - Never merge by hand around a queue: arm it, as the queue skill says.
 - Never dequeue except as the maintainer skill allows.
 - Never rewrite history: a fix is a new commit, made by the agent you route it to.
