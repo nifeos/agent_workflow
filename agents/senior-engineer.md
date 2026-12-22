@@ -267,6 +267,14 @@ is one of these two:
 After any other commit, a merge with a resolved conflict included, the final review runs again
 first.
 
+**A fix to an armed pull request.** Disarm it before any such commit is pushed, since GitHub
+otherwise merges the commit unread as soon as the required checks pass. `gh pr merge <N> -R
+<owner>/<repo> --disable-auto` clears auto-merge. Take it out of a merge queue only as the
+repository's own rules allow, and push nothing while it is still queued. In nifeos/nife push with
+plain `script/push`, because `--requeue` arms it again before the review. Before the push, confirm
+that `autoMergeRequest` and `mergeQueueEntry` are both null. Arm it again once the new final review
+is clean.
+
 **How.** Follow the repository's row in `skills/queue/SKILL.md`, "Arming, per repository": `gh pr
 ready <N>`, then the row's command, then confirm that the pull request is armed ("Armed") or merged.
 Route a refusal or a failed check by "Routing" there. Where the row waits for the ready run

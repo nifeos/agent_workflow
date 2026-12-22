@@ -40,8 +40,8 @@ line, a draft, or a red check.
 ## Armed
 
 A pull request is armed when its checks are running or green and either it sits in a merge queue
-(GraphQL `mergeQueueEntry` is not null) or it is CLEAN with auto-merge set (`autoMergeRequest` is
-not null). GitHub clears `autoMergeRequest` when a pull request enters a queue, so a queue entry
+(GraphQL `mergeQueueEntry` is not null) or auto-merge is set (`autoMergeRequest` is not null),
+whatever its merge state. GitHub clears `autoMergeRequest` when a pull request enters a queue, so a queue entry
 alone counts. Armed and CLEAN but not queued for two sweeps in a row is not armed: arm it again. A
 pull request Dependabot opened is never armed again by this rule; it routes by "Dependency
 reviews".
