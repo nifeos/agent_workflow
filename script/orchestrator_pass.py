@@ -167,20 +167,25 @@ its junior's Claude parent; one wrongly launched on Flash gets a Flash senior ag
 launcher was killed still reads `running`, and a pass leaves it for the sweep. A pull request that
 GitHub does not know fails the one read, and with it every return, until that end is `RETURN_HOURS`
 old, and the sweep finds those lanes until then. A released lane whose junior's state file goes, or
-whose junior runs again without taking the line, keeps the owner `none` until a person sees it. The
-log of a `drain` that outlived its pass stays until someone removes it. A sweep that a pass starts,
-or that was queued, is detached, so `script/opencode_junior wait <session>` reads its report, but
-nobody starts the watch runs it names until the next sweep, unless someone reads it. Under
-`earliest-deadline-first` the deadline decides between hand-offs and queued starts, so a hand-off
-behind an earlier deadline waits for a later pass. A repository whose reads keep failing ends one
-pass in each `REST_MINUTES`. `github_clear` does not read `Part of` lanes until
-nifeos/agent_workflow#414 lands, so a repository whose ready issues are all held that way gets a
-seat that starts nothing, and then rests `IDLE_REST_MINUTES`. A dry run names each waiting review
-that fits the slots, and does not apply `per_owner` to them, so a pass can start fewer. While
-following `stable` is off, a sweep, a watch run or a queued seat that always overlaps the next holds
-back every new seat, and each pass says `checkout-behind`. A `move` that is stopped or fails during
-its checkout can leave changed files and `.git/index.lock`; each later pass ends with
-`checkout-changed` or `move-failed` until a person puts the checkout right.
+whose junior runs again without taking the line, keeps the owner `none` until a person sees it. A
+`releasing` record rests `HAND_OFF_MINUTES` before a pass looks at it again, so a senior whose start
+was queued or timed out, and that ended without taking the lane, is noticed up to an hour late.
+`written` has the precision of a minute, as the lane line has: a senior that takes the lane and
+releases it within the minute of the pass's own edit reads as one that never took it, and the
+junior's owner is written back; the next sweep then routes the lane. The log of a `drain` that
+outlived its pass stays until someone removes it. A sweep that a pass starts, or that was queued, is
+detached, so `script/opencode_junior wait <session>` reads its report, but nobody starts the watch
+runs it names until the next sweep, unless someone reads it. Under `earliest-deadline-first` the
+deadline decides between hand-offs and queued starts, so a hand-off behind an earlier deadline waits
+for a later pass. A repository whose reads keep failing ends one pass in each `REST_MINUTES`.
+`github_clear` does not read `Part of` lanes until nifeos/agent_workflow#414 lands, so a repository
+whose ready issues are all held that way gets a seat that starts nothing, and then rests
+`IDLE_REST_MINUTES`. A dry run names each waiting review that fits the slots, and does not apply
+`per_owner` to them, so a pass can start fewer. While following `stable` is off, a sweep, a watch
+run or a queued seat that always overlaps the next holds back every new seat, and each pass says
+`checkout-behind`. A `move` that is stopped or fails during its checkout can leave changed files and
+`.git/index.lock`; each later pass ends with `checkout-changed` or `move-failed` until a person puts
+the checkout right.
 
 Name: provisional, `orchestrator_pass`, its constants and `pass.lock`, `pass.json` and `pass.log`,
 minted 2026-12-22 (UTC) by lane/388-orchestrator-pass; `SEAT_SLOTS`, `REST_MINUTES`,
