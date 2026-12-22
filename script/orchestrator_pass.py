@@ -2077,6 +2077,11 @@ def selftest(junior, module):
                    [beside_a_seat(lane_of=sid('1'), pid=gone.pid),
                     beside_a_seat(lane_of=sid('3')),
                     beside_a_seat(lane_of=sid('1'), unread=True)], [[], [], []])
+            with scratch():
+                set_policy(slots=2)
+                add_row(sid('1'), seat_owner('o/x'), gone.pid)
+                expect('pass seat without a lane keeps a slot',
+                       seats_of(once(gh=Allowance(world=World(*one)))), one)
 
             with scratch():
                 world = quiet()
