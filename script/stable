@@ -80,6 +80,11 @@ TASKS = ("promote", "rollback")
 SHOWN = 10
 REASON_LIMIT = 300
 NO_REASON = "no reason recorded"
+GH_TIMEOUT = 60
+GIT_TIMEOUT = 120
+# What would point `git` at another repository than the one it is given.
+GIT_REDIRECTS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
+                 "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE")
 
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 COMMIT = re.compile(r"[0-9a-f]{7,40}")
@@ -113,7 +118,10 @@ class Refused(Exception):
 def run_gh(args, body=None):
     """`gh` with `args`, `body` on stdin: (exit, stdout, stderr)."""
     try:
-        run = subprocess.run(["gh", *args], input=body, capture_output=True, text=True)
+        run = subprocess.run(["gh", *args], input=body, capture_output=True, text=True,
+                             timeout=GH_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise Failed(f"gh: no answer in {GH_TIMEOUT} seconds")
     except OSError as error:
         raise Failed(f"gh: {error}")
     return run.returncode, run.stdout, run.stderr
@@ -143,8 +151,12 @@ def post(path, body):
 
 
 def git(root, *args):
+    env = {key: value for key, value in os.environ.items() if key not in GIT_REDIRECTS}
     try:
-        return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True)
+        return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True,
+                              env=env, timeout=GIT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise Failed(f"git {args[0]}: no answer in {GIT_TIMEOUT} seconds")
     except OSError as error:
         raise Failed(f"git: {error}")
 
@@ -724,9 +736,35 @@ def case_current_off_the_line(world):
     world.is_current("E")
 
 
+def case_timeouts(world, real_gh=run_gh):
+    global GH_TIMEOUT, GIT_TIMEOUT
+    saved = GH_TIMEOUT, GIT_TIMEOUT, os.environ["PATH"]
+    with tempfile.TemporaryDirectory() as directory:
+        for name in ("gh", "git"):
+            path = os.path.join(directory, name)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("#!/bin/sh\nexec sleep 5\n")
+            os.chmod(path, 0o755)
+        try:
+            GH_TIMEOUT = GIT_TIMEOUT = 0.2
+            os.environ["PATH"] = directory + os.pathsep + saved[2]
+            for label, call, want in (
+                    ("gh", lambda: real_gh(["api"]), "gh: no answer in 0.2 seconds"),
+                    ("git", lambda: git(world.checkout, "fetch"),
+                     "git fetch: no answer in 0.2 seconds")):
+                try:
+                    call()
+                    got = "no error"
+                except Failed as error:
+                    got = str(error)
+                expect(label, got, want)
+        finally:
+            GH_TIMEOUT, GIT_TIMEOUT, os.environ["PATH"] = saved
+
+
 CASES = (case_no_record, case_two_rollbacks, case_held, case_lift, case_older, case_off_the_line,
          case_check, case_odd_records, case_half_a_move, case_bad_answers, case_usage,
-         case_long_record, case_current_off_the_line)
+         case_long_record, case_current_off_the_line, case_timeouts)
 
 
 def selftest():
