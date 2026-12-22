@@ -1666,10 +1666,9 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout):
     is in no argument list. A run Claude Code ended before its first turn is a refused start,
     since it wrote no review: `script/review_wait` then prints `review-refused` and the wait
     stands. An exit 0 whose output is no result object is a run without a review, not a refused
-    start. A model that declines the request is reported as such, with the fallback Claude Code
-    would otherwise have taken on silently named in the message, and the run exits 1. A signal is
-    never a refused start, since a run killed after it posted a review must reach `review_wait`'s
-    read of the pull request."""
+    start. A run the model declined exits 1, and its message opens with the model and the fallback
+    `CLAUDE_FALLBACKS` gives it. A signal is never a refused start, since a run killed after it
+    posted a review must reach `review_wait`'s read of the pull request."""
     source = read_text(os.path.join(ROOT, 'agents', role + '.md'), 'definition')
     description_lines, body = split_source(source)
     tools = role_tools(source)
@@ -5727,8 +5726,8 @@ def selftest_claude(expect):
                    (r.returncode, 'exit=1' in first,
                     'Claude Code did not start' in r.stderr), (1, True, False))
 
-            # A declined run is reported, names the fallback Claude Code would have taken on
-            # silently, and exits as an error; the fallback's own decline names no further one.
+            # A declined run exits 1 and names the fallback a second run may use; a decline by the
+            # fallback names no further one.
             declined = result(is_error=True, subtype='error_during_execution',
                               stop_reason='refusal', num_turns=1, total_cost_usd=0,
                               result='I cannot help with that.')

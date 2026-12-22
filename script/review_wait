@@ -478,6 +478,7 @@ def selftest():
                        'session is never queued\n')
             (code, line), said = planned([(1, declined_56), (1, refused)], [{}], args)
             check('a refused second run', code, 3)
+            check('a refused second run: the copy is gone', os.path.exists(ran[2][1][2]), False)
             plan['runs'] = [(1, declined_56), (0, 'orchestrator: queued 2 (busy)\n')]
             plan['reads'] = [{}]
             ran.clear()
