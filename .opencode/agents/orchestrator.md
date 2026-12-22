@@ -28,7 +28,7 @@ wins.
   you do not run the command.
 - At each check, after step 0 and the report line, and before you seat or sweep, run
   `script/review_wait next` once. It starts the waiting reviews that fit and returns at once.
-  Report a `review-started` line, and say nothing when none waits.
+  Report a `review-started` or `review-dropped` line, and say nothing when none waits.
 - When `script/opencode_junior status --line` prints `launchable unread` and exits 1, write the
   line with the reason from its stderr in the same message and carry on. `launchable unread` with
   its reason is a valid line. When a refresh is refused and an older count is kept, the line
