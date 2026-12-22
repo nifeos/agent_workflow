@@ -993,7 +993,8 @@ def check_shipped_table():
 
 def check_validate():
     import tempfile
-    forbidden = ("administration", "environments", "secrets", "variables", "repository_hooks")
+    forbidden = ("administration", "deployments", "environments", "secrets", "variables",
+                 "repository_hooks")
     if set(role_permissions.FORBIDDEN) != set(forbidden):
         return f"FORBIDDEN is {sorted(role_permissions.FORBIDDEN)!r}"
     cases = [
