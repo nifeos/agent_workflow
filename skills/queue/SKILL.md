@@ -528,7 +528,9 @@ becomes `parked: sweep (owner ask)`. Never route a stalled draft to a lane.
 ## The hourly sweep
 
 The session that runs the orchestrator starts the sweeps, from its own session, for as long as it
-runs; no timer, service or scheduled job starts them. Each sweep is one shepherd session, started
+runs. `script/orchestrator pass` starts a due sweep too, as the orchestrator's session does and by
+the same two records below. No timer, service or scheduled job runs a pass until a person turns one
+on. Each sweep is one shepherd session, started
 from a checkout of nifeos/agent_workflow with `script/opencode_junior start <checkout> <brief>
 --agent shepherd --parent <uuid|none> --detach`, whose brief says `sweep the board`. A `watch` run
 is the other kind of shepherd session ("The watch run"). Both start detached; a watch run names its
@@ -582,14 +584,14 @@ already keeps answer both questions, and the cadence keeps no state of its own:
   whole run and releases it when the run ends, so no row, or a row whose pid is gone, means the
   sweep has ended.
 
-A sweep start that prints `orchestrator: queued <position> (<reason>)` has not started: it writes
-no shepherd ledger row, so the previous sweep stays the one these records name. The orchestrator
+A sweep start that prints `orchestrator: queued <position> (<reason>)` has not started: it writes no
+shepherd ledger row, so the previous sweep stays the one these records name. The orchestrator
 reports the printed line to the maintainer. While `script/opencode_junior status` prints a `queued`
-line whose `owner=` is the orchestrator's own owner string (`<harness>@<host>/<uuid>`, or `none`
-when it has no UUID), the orchestrator starts no new sweep: at each act it runs
-`script/opencode_junior drain` instead and reports the queued line to the maintainer. The queued
-request stays in the launcher's queue until drain starts it, and then its ledger row begins that
-sweep.
+line whose `owner=` is the orchestrator's own owner string (`<harness>@<host>/<uuid>`) or `none`,
+which a sweep that a pass left in the queue has, the orchestrator starts no new sweep: at each act
+it runs `script/opencode_junior drain` instead and reports the queued line to the maintainer. The
+queued request stays in the launcher's queue until drain starts it, and then its ledger row begins
+that sweep.
 
 Each sweep runs these steps:
 
