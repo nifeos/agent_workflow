@@ -18,7 +18,8 @@ holds an exclusive `flock` on `$REHEARSAL_GITHUB.lock`, and a write is atomic (`
 
 BUGS. The state is the scenario's, not GitHub's: only what `script/rehearsal` writes exists, and a
 change in GitHub's own answers is not seen. `--jq` filters run through the host's `jq`, so a filter
-the host's version cannot read fails here as it would there.
+the host's version cannot read fails here as it would there. No cross-reference is ever reported, so
+the `Part of` matcher of test 4 is run but not tested.
 """
 
 import fcntl
