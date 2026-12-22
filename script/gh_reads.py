@@ -7,7 +7,8 @@
 The fleet's sessions share one login's hourly REST and GraphQL allowance, while the `agents` App
 has an allowance of its own in each organization that nothing used (nifeos/agent_workflow#448). A
 read moves to the `github-reads` row's token, which holds `read` alone, so no mistake here lets a
-call change anything with it. A write never moves. No session puts the program on its `PATH` yet.
+call change anything with it. A write never moves. The launcher puts the program first on the
+`PATH` of each session it starts.
 
 THE RULE. `moves` is True only when every test holds, and an argument it does not know means
 False. A call that stays runs exactly as it does today, so the safe answer is always False.
@@ -42,10 +43,10 @@ and only `env` in test 1 of the rule stops it. A filter that prints the associat
 without its name passes the check on the answer. An answer that names a private repository (a
 cross-reference in a timeline) or a team asked for review may leave it out when an App's token reads
 it. A read that fails for a true reason (`gh pr checks` with a failed check) runs twice. `gh search`
-stays with the login. A login shell that puts the real `gh` first again goes past the program, and
-so does a full path. The orchestrator's own session, which a person starts, is not covered. The
-session could always mint these tokens (`installation_tokens.py`, BUGS), so this adds no reach. The
-names `gh_reads`, `session_path` and `github-reads` are provisional.
+stays with the login. A login shell that puts the real `gh` first again goes past the program (not
+measured on macOS), and so does a full path. The orchestrator's own session, which a person starts,
+is not covered. The session could always mint these tokens (`installation_tokens.py`, BUGS), so this
+adds no reach. The names `gh_reads`, `session_path` and `github-reads` are provisional.
 """
 
 import os
