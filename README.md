@@ -32,7 +32,8 @@ that an agent sets `model`, and that no Markdown file holds a contraction or an 
 on every pull request, and a pull request merges only when it passes. `script/lint` also runs
 `script/hooks/refuse-rule-breaks --selftest`, `script/lane_measures --selftest`,
 `script/starting_context --selftest`, `script/opencode_junior --selftest`,
-`script/opencode_junior check`, `script/agent_id --selftest`, `script/senior_model --selftest`,
+`script/opencode_junior check`, `script/orchestrator --selftest`, `script/agent_id --selftest`,
+`script/senior_model --selftest`,
 `script/stale_lanes --selftest`, `script/review_wait --selftest`, `script/trial_log --selftest`, `script/owner_state --selftest`,
 `script/lane_tokens --selftest`, `script/dependency_verdict --selftest`,
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
@@ -516,6 +517,19 @@ as a launched one, and the launcher then refuses every start the orchestrator ma
 server, so it does not depend on the environment a background service started with. The definition
 is written by hand, outside `ROLES` and `ROUTES`, so `script/opencode_junior check` does not read
 it. It names DeepSeek V4.1 Flash 1214, the model of the other roles that decide.
+
+### Pausing the fleet
+
+To power cycle its host, a person runs `script/orchestrator pause` first. A pause refuses every
+new start on this host, `start`, `continue`, `junior-start` and `drain` alike, with exit 2 and the
+line `the fleet is paused since <time>; a person runs script/orchestrator start`. Runs already
+going finish by themselves, and `script/orchestrator status` shows when none is left. `start`
+allows starts again. The state survives a reboot, and a refused start is not queued, so a pause
+builds no backlog that begins at once. A pause does not end the maintainer's own interactive
+sessions. Only a person runs `pause` and `start`: both are refused inside a session the launcher
+started, and `status` is allowed there, since it changes nothing. A damaged gate, which refuses
+every start and all three commands, is repaired by removing the `gate` key from the orchestrator's
+state file while no launcher runs; no key means started.
 
 ## Lane measures
 
