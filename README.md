@@ -59,10 +59,15 @@ the body lands in git history; every nifeos repository uses the same setting.
 
 `script/rehearsal` runs the fleet's own scripts together in one temporary directory, with no model
 and no network, and fails when an issue does not get from filed to merged or when a slot or a lease
-is left behind. `script/rehearsal --list` prints its scenarios; the one today is
-`filed-to-merged`. A run prints `rehearsal <scenario>: pass (<seconds> s)` or `FAIL` with each
-failed expectation, and its exit status is 0 only when every scenario passes. `jq` must be on
-`PATH`.
+is left behind. `script/rehearsal --list` prints its scenarios:
+
+- `filed-to-merged`: one seat takes an issue filed and an issue triaged to merged pull requests.
+- `slots-refilled`: the lanes of two repositories fill the slot pool, two of them end, and the
+  lanes of a third repository fill it again while a lane of the second still runs. It fails when
+  seat lanes cannot run at once, are not counted, or stop with another seat.
+
+A run prints `rehearsal <scenario>: pass (<seconds> s)` or `FAIL` with each failed expectation, and
+its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
 
 What runs for real: `script/opencode_junior` with its orchestrator state and queue,
 `script/agent_id`, the repo-owner scripts `lease.py`, `triage.py`, `ledger.py`, `trust.py` and
@@ -519,9 +524,9 @@ Some work stays on Claude:
   role on Claude, so the maintainer starts a security lane's senior. A review that Opus 5.6
   declines runs once more on Opus 5.5 (`script/review_wait`). A launched senior starts its own
   reviewer in the foreground (`start --agent pull-request-reviewer --parent <its agent>`), counted
-  in `status` and never queued, and the rule hook refuses a bare `claude -p` or `opencode run`
-  (`bare-session`). The other design work of a standard lane runs on DeepSeek V4.1 Flash 1214 under
-  opencode.
+  in `status`; a refused one waits in the host's review list (`script/review_wait`), and the rule
+  hook refuses a bare `claude -p` or `opencode run` (`bare-session`). The other design work of a
+  standard lane runs on DeepSeek V4.1 Flash 1214 under opencode.
 
 The partsfoundry organization steward is `organization-steward`, launched as a primary role from
 the private `partsfoundry/org-policy` checkout. It reads that repository's policy, runs the

@@ -469,19 +469,20 @@ def pr(state, words):
 
 
 def show_arguments(argv):
+    """The arguments as a refusal names them: a GraphQL query as its digest, everything else
+    sent beside it as it was, so that the refusal shows what changed."""
     if argv[:2] == ['api', 'graphql']:
-        inputs = {}
+        query, others = None, []
         i = 2
         while i < len(argv):
-            if argv[i] in ('-f', '-F') and i + 1 < len(argv) and '=' in argv[i + 1]:
-                key, value = argv[i + 1].split('=', 1)
-                inputs[key] = value
+            if argv[i] in ('-f', '-F') and i + 1 < len(argv) and argv[i + 1].startswith('query='):
+                query = argv[i + 1][len('query='):]
                 i += 2
             else:
+                others.append(argv[i])
                 i += 1
-        query = inputs.get('query')
         if query is not None:
-            return f'api graphql query sha256:{digest(query)}'
+            return ' '.join([f'api graphql query sha256:{digest(query)}', *others])
     return ' '.join(argv)
 
 
