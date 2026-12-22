@@ -898,8 +898,9 @@ Limits:
 `.github/workflows/needs-architect-gate.yml` runs `agents/repo-owner/scripts/ruling.py gate` on the
 item. It keeps the label when the newest `Ask:` by someone who can write to the repository carries
 a valid `Fails the two-way test:` line, and otherwise replaces it with `blocked` and says so in a
-comment. `ruling.py asks <owner>/<repo>` lists the asks that wait on the repository's owner, and the
-labelled items whose reason the owner audits.
+comment. In both cases it removes an `architect-ruled` left from an earlier ruling. `ruling.py asks
+<owner>/<repo>` lists the asks that wait on the repository's owner, and the labelled items
+whose reason the owner audits.
 
 ## Dependency reviews
 

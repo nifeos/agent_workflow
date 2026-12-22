@@ -9,8 +9,9 @@
 
 `needs-architect` means a decision is ready to rule. The configured decision-maker reads
 `label:needs-architect org:nifeos org:partsfoundry`, picks items in their own order, and replies on
-the item with a line that starts `Ruling:`. This script finds that reply and removes the label;
-the owner records the ruling where the repository keeps decisions.
+the item with a line that starts `Ruling:`. This script finds that trusted reply and swaps
+`needs-architect` for `architect-ruled`; the owner records the ruling where the repository keeps
+decisions.
 
 `pending` reads the open issues and pull requests of one repository that carry the label, in
 ascending item number, and prints one line, `<owner>/<repo>#<N> <ruling text>`, for each item whose
@@ -20,8 +21,9 @@ nothing.
 `apply` acts on one item. It prints `<owner>/<repo>#<N> unchanged: no needs-architect` and returns
 0 when the item does not carry the label; it prints `<owner>/<repo>#<N> unchanged: no trusted
 ruling` and returns 0 when no trusted ruling is newer than the newest label event; otherwise it
-removes the label and prints the ruling to record. With `--dry-run` it prints what it would do and
-changes nothing.
+removes `needs-architect` and adds `architect-ruled`, and prints the ruling to record. With
+`--dry-run` it prints that it would remove `needs-architect`, add `architect-ruled` and record the
+ruling, and changes nothing.
 
 `asks` prints `<owner>/<repo>#<N> <verdict> <URL>` for each open item whose newest trusted `Ask:`
 has no trusted ruling after it, and changes nothing. It reads the open items carrying
@@ -35,15 +37,19 @@ category and waits for the owner's check, `architect` for one that fails the two
 an author who can write to the repository carries a valid `Fails the two-way test:` line; when
 there is no ask, the item's own body counts only for an author who can write. Otherwise it adds
 `blocked`, removes `needs-architect`, and says why in a comment, in that order, so the item is
-never without a hold. It changes nothing when the label is absent. Write permission is what it
-reads, not organization membership: the workflow's token sees only public organization members, so
-an organization read would refuse every private member's ask, and an outsider never holds write
-permission.
+never without a hold. When the item carries `architect-ruled`, a new `needs-architect` label removes
+it in the same call, in both the kept branch and the branch that replaces the label with `blocked`,
+so an older ruling cannot release the new hold. It changes nothing when the label is absent. Write
+permission is what it reads, not organization membership: the workflow's token sees only public
+organization members, so an organization read would refuse every private member's ask, and an
+outsider never holds write permission.
 
 `pending` and `apply` read the item and its comments under the trust gate in `trust.py`: a
 `Ruling:` line from an untrusted author is ignored and changes nothing, and no untrusted text is
 printed or returned. Membership is read once per run. A comment whose body starts with `Ask:`
 never rules: the ask comment is the question, and a ruling quoted inside it is not an answer to it.
+A trusted `Ruling:` line whose text contains `(provisional)` is the repository owner's provisional
+ruling on a two-way door, so `pending` and `apply` do not read it and it adds no `architect-ruled`.
 
 Exit 0 on success, 1 when GitHub or the configuration fails, 2 on bad usage.
 
@@ -56,7 +62,9 @@ it and `gate` refuses it, until the same issue. `pending` and `apply` do not rea
 as a heading, so an item that keeps `needs-architect` after one is listed by neither `pending` nor
 `asks`. The gate and `asks` test different author sets, for the reason above. A label added by a
 workflow's own `GITHUB_TOKEN` starts no workflow, so the gate does not see it, and `asks` does. The
-gate checks that a reason is stated, not that it is true: the owner's audit does that.
+gate checks that a reason is stated, not that it is true: the owner's audit does that. A ruling by
+the architect whose `Ruling:` line contains `(provisional)` is read as the owner's, so the item
+keeps `needs-architect` until a `Ruling:` line without the mark is posted.
 """
 
 import contextlib
@@ -73,8 +81,10 @@ import trust  # noqa: E402
 
 LABEL = 'needs-architect'
 HOLD = 'blocked'
+RULED = 'architect-ruled'
 RULING = re.compile(r'^Ruling:[ \t]*(.+?)[ \t]*$', re.M)
 ASK_RULED = re.compile(r'^(?:Ruling:[ \t]*\S|#+[ \t]+Ruling\b)', re.M)
+PROVISIONAL = re.compile(r'\(provisional\)', re.I)
 FAILS = re.compile(
     r'^Fails the two-way test:[ \t]*(one-way door|security and trust|money|outward step'
     r'|public name|standing approval)[;:.,][ \t]+\S', re.M | re.I)
@@ -117,8 +127,9 @@ def find_ruling(comments, trusted, since):
     A comment counts only when its author is a trusted human member and its `created_at` is
     strictly after `since`, or always when `since` is None. Its first `Ruling:` line with text
     after the colon is the ruling, stripped, so a line of whitespace or a carriage return is not
-    one. A comment whose body starts with `Ask:` never rules, and an untrusted comment is never
-    read."""
+    one. A ruling whose text contains `(provisional)` is the owner's provisional ruling on a
+    two-way door and is not read. A comment whose body starts with `Ask:` never rules, and an
+    untrusted comment is never read."""
     found = None
     for comment in comments:
         if not isinstance(comment, dict):
@@ -133,7 +144,7 @@ def find_ruling(comments, trusted, since):
             continue
         for match in RULING.finditer(body):
             text = match.group(1).strip()
-            if text:
+            if text and not PROVISIONAL.search(text):
                 found = (comment.get('id'), text)
                 break
     return found
@@ -335,12 +346,16 @@ def writes(repo, user, bots):
 
 
 def gate(target, settings):
-    """Keep the architect hold on a valid one-way ask, or replace it with `blocked`."""
+    """Keep the architect hold on a valid one-way ask, or replace it with `blocked`.
+
+    Both branches remove a stale `architect-ruled`, so an older ruling cannot release the new
+    hold."""
     repo, _, number_text = target.partition('#')
     number = int(number_text)
     reference = f'{repo}#{number}'
     found = item(repo, number)
-    if LABEL not in item_names(found, reference):
+    labels = item_names(found, reference)
+    if LABEL not in labels:
         print(f'{reference} unchanged: no needs-architect')
         return 0
     bots = frozenset(login.lower() for login in settings['trust']['bots'])
@@ -352,11 +367,17 @@ def gate(target, settings):
         text = ask.get('body')
     category = fails_category(text)
     if category is not None:
+        if RULED in labels:
+            gh('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{RULED}')
+            print(f'{reference} removed architect-ruled')
         print(f'{reference} kept needs-architect: {category}')
         return 0
     gh('api', '--method', 'POST', f'repos/{repo}/issues/{number}/labels',
        '-f', f'labels[]={HOLD}')
     gh('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{LABEL}')
+    if RULED in labels:
+        gh('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{RULED}')
+        print(f'{reference} removed architect-ruled')
     gh('api', '--method', 'POST', f'repos/{repo}/issues/{number}/comments',
        '-f', f'body={REFUSED}')
     print(f'{reference} replaced needs-architect with blocked')
@@ -364,7 +385,8 @@ def gate(target, settings):
 
 
 def apply(target, settings, dry_run):
-    """Remove the architect hold from one item with a trusted ruling, and print the ruling."""
+    """Swap the architect hold for `architect-ruled` on one item with a trusted ruling, and
+    print the ruling."""
     repo, _, number_text = target.partition('#')
     number = int(number_text)
     reference = f'{repo}#{number}'
@@ -380,10 +402,14 @@ def apply(target, settings, dry_run):
         return 0
     if dry_run:
         print(f'{reference} would remove needs-architect')
+        print(f'{reference} would add architect-ruled')
         print(f'{reference} would record ruling: {found[1]}')
         return 0
+    gh('api', '--method', 'POST', f'repos/{repo}/issues/{number}/labels',
+       '-f', f'labels[]={RULED}')
     gh('api', '-X', 'DELETE', f'repos/{repo}/issues/{number}/labels/{LABEL}')
     print(f'{reference} removed needs-architect')
+    print(f'{reference} added architect-ruled')
     print(f'{reference} record ruling: {found[1]}')
     return 0
 
@@ -542,7 +568,15 @@ def selftest():
         comments=[[comment(107, '2027-01-05T01:00:00Z',
                            'Ask: which option?\n\nRuling: Quoted answer.')]])
     add('o/r', 8, comments=[[comment(104, '2027-01-01T01:00:00Z', 'Ruling: Ignored.')]])
-    listing('o/r', LABEL, [31, 10, 7, 9])
+    add('o/r', 11, [LABEL], events=[[event('labeled', '2027-01-05T00:00:00Z', LABEL)]],
+        comments=[[comment(111, '2027-01-05T01:00:00Z',
+                           'Ruling: Use option B. (provisional)')]])
+    add('o/r', 12, [LABEL], events=[[event('labeled', '2027-01-05T00:00:00Z', LABEL)]],
+        comments=[[comment(112, '2027-01-05T01:00:00Z', 'Ruling: A (provisional).')]])
+    add('o/r', 13, [LABEL], events=[[event('labeled', '2027-01-05T00:00:00Z', LABEL)]],
+        comments=[[comment(113, '2027-01-05T01:00:00Z',
+                           'Ruling: A (provisional), correcting the earlier ruling.')]])
+    listing('o/r', LABEL, [31, 10, 7, 9, 11, 12, 13])
 
     u41 = 'https://github.com/o/asks/issues/41#issuecomment-410'
     u42 = 'https://github.com/o/asks/issues/42#issuecomment-420'
@@ -617,7 +651,7 @@ def selftest():
         body='Fails the two-way test: security and trust; it matters.')
     add('o/gateoutside', 74, [LABEL],
         body='Fails the two-way test: security and trust; it matters.')
-    add('o/gatelabel', 75, user=member, comments=[[
+    add('o/gatelabel', 75, [RULED], user=member, comments=[[
         comment(750, '2027-02-01T09:00:00Z', 'Ask: which option?')]])
     add('o/gatebot', 76, [LABEL], user=bot, comments=[[
         comment(760, '2027-02-01T09:00:00Z',
@@ -628,6 +662,11 @@ def selftest():
                 unlisted_bot)]])
     add('o/gatefail', 78, [LABEL], user=broken, comments=[[
         comment(780, '2027-02-01T09:00:00Z', 'Ask: which option?\n\nNo line.', broken)]])
+    add('o/gatesecond', 80, [LABEL, RULED], comments=[[
+        comment(800, '2027-02-01T09:00:00Z',
+                'Ask: which option?\n\nFails the two-way test: money; it costs.')]])
+    add('o/gatesecond', 81, [LABEL, RULED], comments=[[
+        comment(810, '2027-02-01T09:00:00Z', 'Ask: which option?\n\nNo line.')]])
     listing('o/gatekeep', LABEL, [70])
     listing('o/gategone', LABEL, [71])
     listing('o/gatenoask', LABEL, [72])
@@ -642,6 +681,7 @@ def selftest():
     can('o/gatescript', 'member', 'write')
     can('o/gateoutside', 'stranger', 'read')
     can('o/gatelabel', 'member', 'admin')
+    can('o/gatesecond', 'member', 'admin')
     can('o/gatefail', 'broken', config.Failure('permission read failed'))
 
     saved_gh = gh
@@ -741,14 +781,19 @@ def selftest():
             'a dry run prints the ruling and changes nothing',
             (rc, out, made_writes),
             (0, 'o/r#7 would remove needs-architect\n'
+                'o/r#7 would add architect-ruled\n'
                 'o/r#7 would record ruling: Use option B.\n', ())))
 
         rc, out, err, made_calls, made_writes = run_main(['apply', 'o/r#7'])
         cases.append((
-            'apply removes the label and prints the ruling',
+            'apply swaps the label and prints the ruling',
             (rc, out, made_writes),
-            (0, 'o/r#7 removed needs-architect\no/r#7 record ruling: Use option B.\n',
-             (('api', '-X', 'DELETE', 'repos/o/r/issues/7/labels/needs-architect'),))))
+            (0, 'o/r#7 removed needs-architect\n'
+                'o/r#7 added architect-ruled\n'
+                'o/r#7 record ruling: Use option B.\n',
+             (('api', '--method', 'POST', 'repos/o/r/issues/7/labels',
+               '-f', 'labels[]=architect-ruled'),
+              ('api', '-X', 'DELETE', 'repos/o/r/issues/7/labels/needs-architect')))))
 
         rc, out, err, made_calls, made_writes = run_main(['apply', 'o/r#31'])
         cases.append((
@@ -767,6 +812,16 @@ def selftest():
             'an ask comment never rules',
             (rc, out, made_writes),
             (0, 'o/r#10 unchanged: no trusted ruling\n', ())))
+
+        provisional = (run_main(['apply', 'o/r#11']), run_main(['apply', 'o/r#12']),
+                       run_main(['apply', 'o/r#13']))
+        for name, number, found in zip(
+                ('a provisional ruling by the owner adds nothing',
+                 'a provisional ruling with a full stop adds nothing',
+                 'a provisional ruling with text after the mark adds nothing'),
+                (11, 12, 13), provisional):
+            cases.append((name, (found[0], found[1], found[4]),
+                          (0, f'o/r#{number} unchanged: no trusted ruling\n', ())))
 
         rc, out, err, made_calls, made_writes = run_main(['apply', 'o/r#8'])
         cases.append((
@@ -842,6 +897,28 @@ def selftest():
             'gate changes nothing without the label',
             (rc, out, made_writes, reads(made_calls)),
             (0, 'o/gatelabel#75 unchanged: no needs-architect\n', (), [])))
+
+        rc, out, err, made_calls, made_writes = run_main(['gate', 'o/gatesecond#80'])
+        cases.append((
+            'a new needs-architect ask removes an old architect-ruled',
+            (rc, out, made_writes),
+            (0, 'o/gatesecond#80 removed architect-ruled\n'
+                'o/gatesecond#80 kept needs-architect: money\n',
+             (('api', '-X', 'DELETE',
+               'repos/o/gatesecond/issues/80/labels/architect-ruled'),))))
+
+        rc, out, err, made_calls, made_writes = run_main(['gate', 'o/gatesecond#81'])
+        cases.append((
+            'gate removes an old architect-ruled when it replaces the hold',
+            (rc, out, made_writes),
+            (0, 'o/gatesecond#81 removed architect-ruled\n'
+                'o/gatesecond#81 replaced needs-architect with blocked\n',
+             (('api', '--method', 'POST', 'repos/o/gatesecond/issues/81/labels',
+               '-f', 'labels[]=blocked'),
+              ('api', '-X', 'DELETE', 'repos/o/gatesecond/issues/81/labels/needs-architect'),
+              ('api', '-X', 'DELETE', 'repos/o/gatesecond/issues/81/labels/architect-ruled'),
+              ('api', '--method', 'POST', 'repos/o/gatesecond/issues/81/comments',
+               '-f', f'body={REFUSED}')))))
 
         kept_bot = run_main(['gate', 'o/gatebot#76'])
         gone_bot = run_main(['gate', 'o/gatebot#77'])
