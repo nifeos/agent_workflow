@@ -389,6 +389,11 @@ You own the graph between issues and pull requests, and the record of it:
 - repository to repository: native issue dependencies work across organizations, and the blocked
   side records the dependency and names the other repository's issue or pull request.
 
+`deps.py graph` and `deps.py check` withhold an item that `trust.py` does not accept; it has no
+edges from its body or native dependencies and prints as `<ref> untrusted intake`, before the
+`external:` lines in `check`, without changing `check`'s exit code; an acceptance check that raises
+`config.Failure` withholds the item, and the `intake-untrusted` label is not consulted.
+
 An edge whose blocker is a merged pull request, or an issue closed as completed, no longer blocks.
 A blocker closed as not planned, or a pull request closed without merging, still blocks. The native
 edge stays in place after the blocker closes, and the state GitHub reports is the blocker's own, so
@@ -409,9 +414,10 @@ At each turn, after rulings and before the top-up, run `deps.py migrate <owner>/
 each existing issue-to-issue `Blocked-by:` line, and each issue-to-pull-request line whose pull
 request closes an issue, into a native dependency and removes the line; it clears each remaining
 text line in an issue body whose blocker is merged or completed. A line with any word beside its
-targets is left as it is. It acts only on an issue whose author is trusted, and prints `untrusted
-intake` for another author's issue with a dependency line. `--dry-run` prints the actions and
-changes nothing.
+targets is left as it is. It acts only on an issue whose author is trusted. It prints `untrusted
+intake` for an accepted issue by another author that has a dependency line. An unaccepted issue's
+body is withheld by the trust gate, so `migrate` writes nothing to it and prints nothing for it.
+`--dry-run` prints the actions and changes nothing.
 
 The blocked side is authoritative. The other side may link back, and does not owe it. Run
 `deps.py graph <owner>/<repo>` to read the active graph and `deps.py check <owner>/<repo>` to find
@@ -503,7 +509,8 @@ An issue is launchable when all six tests hold. The action scripts are in
    native and text edges, with an edge whose blocker is a merged pull request or an issue closed
    as completed removed. A blocker closed as not planned, or a pull request closed without
    merging, still prints its edge; the ledger's Blocked names the issue and the still-blocking
-   target.
+   target. An `<owner>/<repo>#<N> untrusted intake` line refuses the issue too: its edges were
+   not read.
 4. GitHub records no open blocker, no open or merged pull request that closes it, and no open or
    merged lane pull request whose body names it as part of its work. A lane pull request is one
    whose body's first line is the owner line (`skills/queue/SKILL.md`, "The owner line"). Naming
