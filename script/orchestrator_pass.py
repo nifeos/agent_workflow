@@ -1745,6 +1745,12 @@ def selftest(junior, module):
                 return os.path.join(folder(module), 'pass-briefs',
                                     repository.replace('/', '--') + '.md')
 
+            def mode(path):
+                try:
+                    return os.stat(path).st_mode & 0o777
+                except FileNotFoundError:
+                    return None
+
             def contents(path):
                 try:
                     with open(path, encoding='utf-8') as f:
@@ -1759,8 +1765,8 @@ def selftest(junior, module):
                 r = once(gh=Allowance(world=World(*one)))
                 path = brief_file('o/r')
                 expect('pass seats a launchable repository',
-                       (r.commands.calls, contents(path), os.stat(path).st_mode & 0o777,
-                        os.stat(os.path.dirname(path)).st_mode & 0o777, r.lines, read('pass.log'),
+                       (r.commands.calls, contents(path), mode(path),
+                        mode(os.path.dirname(path)), r.lines, read('pass.log'),
                         memory()['starts'], memory()['seats']),
                        ([[sys.executable, script, 'start', detached, path, '--agent',
                           'repo-owner', '--repository', 'o/r', '--parent', 'none', '--detach']],
