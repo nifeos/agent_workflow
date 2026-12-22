@@ -121,7 +121,8 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    The first two lines under `## Specification` record them:
    `Plan review: <the review's URL>; each finding answered.` and, once it is done,
    `Code review: <the review's URL>; each finding answered.` A review that did not run says
-   `not required (<why>)`; mechanical work needs neither review and is never split.
+   `not required (<why>)`; mechanical work needs neither review and is never split, except at a
+   trust, permission or acceptance boundary.
 6. **Hand off** to `junior-engineer`. By default the lane is bracketed: a junior under opencode on
    DeepSeek V4.1 Flash carries out the whole specification while no senior waits on it. From a
    checkout of nifeos/agent_workflow:
