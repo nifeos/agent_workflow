@@ -463,7 +463,10 @@ def review(pr, launcher_args, wake=None, carried=False):
 
 def wake_shepherd(wake, pr, brief):
     """Start the shepherd; what to add to the result line, empty when it started."""
-    started, message = start_shepherd(wake[0], wake[1], pr, brief)
+    try:
+        started, message = start_shepherd(wake[0], wake[1], pr, brief)
+    except OSError as err:
+        started, message = 1, str(err)
     if started != 0:
         return f'\nreview_wait: shepherd not started: {one_line(message)}'
     return ''
@@ -608,7 +611,7 @@ def selftest_queue(check, home):
     old, between = '2020-01-01T00:00:00Z', '2022-01-01T00:00:00Z'
     future = '2999-01-01T00:00:00Z'
     review_body = '# Plan review of o/r#1\n\nLooks right.'
-    reviewed = {'reviews': [{'submittedAt': future, 'body': review_body, 'url': 'https://r/1'}]}
+    reviewed = {'comments': [{'createdAt': future, 'body': review_body, 'url': 'https://r/1'}]}
     parents = [ids.mint(ids.default_ledger(), None, 'claude-code', agent_type='senior-engineer')
                for _ in range(3)]
     owners = [launcher.owner_of(ids, parent) for parent in parents]
@@ -616,7 +619,7 @@ def selftest_queue(check, home):
     os.makedirs(worktree)
     brief_path = os.path.join(home, 'brief.md')
     ran, shepherds, replies = [], [], []
-    reads, states, spawns = [], [], []
+    reads, states, spawns, shepherd_errors = [], [], [], []
     done = (0, f'pull-request-reviewer {session} done o/r#1 exit=0 · reviewed\n')
     full = (1, 'orchestrator: reclaimed stale row ses_x (pid 1 gone)\nopencode_junior: not '
                'admitted (slots full 1/1); a reviewer started inside a lane session is never '
@@ -634,6 +637,7 @@ def selftest_queue(check, home):
         with open(args[2], encoding='utf-8') as f:
             text = f.read()
         if 'shepherd' in args:
+            take(shepherd_errors, None)
             shepherds.append((list(args), text))
             return 0, f'session {session}\n'
         ran.append((list(args), text))
@@ -659,7 +663,8 @@ def selftest_queue(check, home):
     def fresh(slots=8, per_owner=8):
         os.environ['XDG_STATE_HOME'] = tempfile.mkdtemp(dir=home)
         write_policy(slots, per_owner)
-        for values in (ran, shepherds, replies, reads, states, spawns, states_of_review):
+        for values in (ran, shepherds, replies, reads, states, spawns, states_of_review,
+                       shepherd_errors):
             values.clear()
 
     def state_path():
@@ -870,8 +875,8 @@ def selftest_queue(check, home):
                   (0, [f'event {pr} review-dropped {cause}'], [], []))
         queue_one(requested=between)
         replies.append(full)
-        states_of_review.append({'reviews': [{'submittedAt': old, 'body': review_body,
-                                              'url': 'old'}]})
+        states_of_review.append({'comments': [{'createdAt': old, 'body': review_body,
+                                               'url': 'old'}]})
         call('carry', pr)
         check('10: an older review does not drop it', (len(ran), len(entries())), (1, 1))
 
@@ -985,6 +990,14 @@ def selftest_queue(check, home):
         call('carry', pr)
         check('16: no reviewer, one shepherd', (ran, [text for _a, text in shepherds], entries()),
               ([], [f'review-ended {pr} landed https://r/1\n'], []))
+        queue_one(failures=2)
+        replies.append(done)
+        states_of_review.extend([{}, reviewed])
+        shepherd_errors.append(OSError('no more processes'))
+        code, out, _err = call('carry', pr)
+        check('16: a shepherd that cannot start is no failure', (code, events(out), entries()),
+              (0, [f'event {pr} review-landed https://r/1',
+                   'review_wait: shepherd not started: no more processes'], []))
 
         # 17: a second refused run takes the new `requested` and keeps the place.
         for text in ('review it\n', 'review it again\n'):
@@ -1001,8 +1014,8 @@ def selftest_queue(check, home):
             call('next')
             ran.clear()
             replies.append(full)
-            states_of_review.append({'reviews': [{'submittedAt': between, 'body': review_body,
-                                                  'url': 'earlier'}]})
+            states_of_review.append({'comments': [{'createdAt': between, 'body': review_body,
+                                                   'url': 'earlier'}]})
             call('carry', pr)
             check(f'17: an earlier answer does not drop it: {text!r}',
                   (len(ran), len(entries())), (1, 2))
