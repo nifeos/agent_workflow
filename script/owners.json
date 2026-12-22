@@ -40,6 +40,11 @@
     "owner": "repo-owner",
     "description": "Print an issue or pull request after the trust gate, the ledger issue, and a target repository's CONTRIBUTING and issue templates."
   },
+  "inbox": {
+    "script": "agents/repo-owner/scripts/inbox.py",
+    "owner": "repo-owner",
+    "description": "Print a repository's new trusted items and comments after the trust gate, and record what was printed."
+  },
   "trust": {
     "script": "agents/repo-owner/scripts/trust.py",
     "owner": "repo-owner",

@@ -388,7 +388,14 @@ or `--timeout` seconds pass (default 86400; `0` reads once). It accepts a sessio
 the return brief and exits 0. The brief's first line is
 `junior <session> <outcome> <owner>/<repo>#<N>`. A junior's outcome is `done` when the first line
 of the junior's last message is `Outcome: done` and opencode exited 0, `stopped` when it is
-`Outcome: stopped`, and `failed` otherwise. A seat's is
+`Outcome: stopped`, and `failed` otherwise. Only a junior is read that way: a session of another
+role that names a pull request (a senior, a watch run) gives `<role> <session> <word>
+<owner>/<repo>#<N>`, where the role is the state file's `agent`. The word is `ended` when opencode
+exited 0, whatever its last message says and when it is empty, and `failed` otherwise: a timeout, a
+signal, an error or `launcher gone`. Its brief names the role where a junior's says `Junior`, and
+its last line says that no stop waits for an answer, that the role's row of "Routing" in
+skills/queue/SKILL.md routes the end, and when the run started. A state with no `agent`, or with one
+that `ROLES` lacks, is a junior's. A seat's is
 `repo-owner <session> <outcome> <owner>/<repo>`, and its outcome is `succeeded` when opencode
 exited 0 and `failed` otherwise. A seat lane's is `lane <session> <outcome> <owner>/<repo>#<N>`,
 with the seat's outcomes. A sweep's, for a state that names none of a pull request, an issue or a
@@ -399,7 +406,8 @@ free counts as `failed`, with `exit launcher gone`. After the first line the bri
 the worktree, the branch, the junior's session, owner, model, run and exit, the commits
 `<base>..<head>`, the launcher's summary lines, the junior's last message, and one line saying what
 the senior it wakes does. At the timeout it prints `junior <session> running <owner>/<repo>#<N>`,
-or `repo-owner <session> running <owner>/<repo>` for a seat, `lane <session> running
+with the role in place of `junior` for another role that names a pull request, or
+`repo-owner <session> running <owner>/<repo>` for a seat, `lane <session> running
 <owner>/<repo>#<N>` for a seat lane, or `sweep <session> running` for a sweep, and exits 2. `wait`
 changes nothing.
 
@@ -3343,6 +3351,11 @@ INSTRUCTIONS = {
 }
 
 
+ROLE_INSTRUCTION = ('This {role} session is not a junior: no stop waits for an answer, and this is '
+                    'no brief for a senior. Route its end by the row for a session started with '
+                    '--agent {role} in "Routing" of skills/queue/SKILL.md of nifeos/agent_workflow; '
+                    'report it to the maintainer when no row names that role. The run started at '
+                    '{started}: an older WAITING or STOP line on the pull request is not its line.')
 SWEEP_INSTRUCTION = 'A sweep ended. No senior returns to it; its report is the last message above.'
 
 
@@ -3353,9 +3366,19 @@ def last_message(state):
     return text.split('\n\n', 1)[1]
 
 
+def state_role(state):
+    """The role a state is read as: its `agent`, or the junior's when it names no role of ROLES."""
+    role = state.get('agent')
+    return role if role in ROLES else AGENT
+
+
 def outcome(state):
+    """The word for the end of a run that is neither a seat's, a seat lane's nor a sweep's. Only a
+    junior's last message is read; every other role ends by its exit."""
     if state['status'] == 'running':
         return 'running'
+    if state_role(state) != AGENT:
+        return 'ended' if state['exit'] == 0 else 'failed'
     line = last_message(state).split('\n', 1)[0].strip()
     if line == 'Outcome: stopped':
         return 'stopped'
@@ -3364,12 +3387,28 @@ def outcome(state):
     return 'failed'
 
 
+def running_line(state):
+    """What `wait` prints at its timeout."""
+    if state.get('repository'):
+        return f"repo-owner {state['session']} running {state['repository']}"
+    if state.get('issue'):
+        return f"lane {state['session']} running {state['issue']}"
+    if state.get('pull_request'):
+        role = state_role(state)
+        return (f"{'junior' if role == AGENT else role} {state['session']} running "
+                f"{state['pull_request']}")
+    return f"sweep {state['session']} running"
+
+
 def return_brief(state, head):
     def show(value):
         return value if value else 'unknown'
 
     repository = state.get('repository')
     sweep = not (repository or state.get('issue') or state.get('pull_request'))
+    role = state_role(state)
+    junior = role == AGENT
+    name = 'Junior' if junior else role
     if repository:
         word = 'succeeded' if state['status'] != 'running' and state['exit'] == 0 else 'failed'
         first = f"repo-owner {state['session']} {word} {repository}"
@@ -3390,14 +3429,17 @@ def return_brief(state, head):
     else:
         owner, repo, number = re.fullmatch(PULL_REQUEST_FORM, state['pull_request']).groups()
         word = outcome(state)
-        first = f"junior {state['session']} {word} {state['pull_request']}"
+        first = f"{'junior' if junior else role} {state['session']} {word} {state['pull_request']}"
         target = f'Pull request: https://github.com/{owner}/{repo}/pull/{number}'
-        instruction = INSTRUCTIONS[word].format(
-            worktree=state['worktree'], base=show(state['base']), head=show(head))
+        if junior:
+            instruction = INSTRUCTIONS[word].format(
+                worktree=state['worktree'], base=show(state['base']), head=show(head))
+        else:
+            instruction = ROLE_INSTRUCTION.format(role=role, started=show(state.get('started')))
     lines = [first, '', *([target] if target else []),
              f"Worktree: {state['worktree']}",
              f"Branch: {show(state['branch'])}",
-             f"{'Seat' if repository else 'Lane' if state.get('issue') else 'Sweep' if sweep else 'Junior'}: "
+             f"{'Seat' if repository else 'Lane' if state.get('issue') else 'Sweep' if sweep else name}: "
              f"session {state['session']}, owner "
              f"{state['owner']}, model {state['model']}, "
              f"run {state['runs']}, exit {'none' if state['exit'] is None else state['exit']}",
@@ -3412,7 +3454,8 @@ def return_brief(state, head):
     header = ("The seat's last message:" if repository
               else "The lane's last message:" if state.get('issue')
               else "The sweep's last message:" if sweep
-              else "The junior's last message:")
+              else "The junior's last message:" if junior
+              else f"The {role}'s last message:")
     lines += ['', header, '', last_message(state).rstrip('\n') or '(none)', '', instruction]
     return '\n'.join(lines) + '\n'
 
@@ -3420,18 +3463,14 @@ def return_brief(state, head):
 def result_line(state):
     """One line for a finished run: the role, the session, the outcome, the target, the exit and
     the first line of the last message worth showing, cut to RESULT_LIMIT characters whole."""
-    role = state.get('agent')
-    if role not in ROLES:
-        role = AGENT
+    role = state_role(state)
     exit_code = state['exit']
     if state.get('status') == 'running':
         word = 'running'
     elif state.get('issue') or state.get('repository'):
         word = 'succeeded' if exit_code == 0 else 'failed'
-    elif role == AGENT:
-        word = outcome(state)
     else:
-        word = 'ended' if exit_code == 0 else 'failed'
+        word = outcome(state)
     target = (state.get('pull_request') or state.get('issue') or state.get('repository')
               or '-')
     text = None
@@ -3511,14 +3550,7 @@ def run_wait(args):
             return 0
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            if state.get('repository'):
-                print(f'repo-owner {args.session} running {state["repository"]}')
-            elif state.get('issue'):
-                print(f'lane {args.session} running {state["issue"]}')
-            elif state.get('pull_request'):
-                print(f'junior {args.session} running {state["pull_request"]}')
-            else:
-                print(f'sweep {args.session} running')
+            print(running_line(state))
             return 2
         time.sleep(min(WAIT_POLL, remaining))
 
@@ -4927,6 +4959,9 @@ def selftest_nested_reviewers(expect):
                 senior_session = session_of_text(r.stdout)
                 watched.append(senior_session)
                 rw = run('wait', senior_session, '--timeout', '60')
+                expect('a senior that exits 0 without an Outcome line has ended',
+                       (rw.returncode, rw.stdout.split('\n')[0]),
+                       (0, f'senior-engineer {senior_session} ended o/r#3'))
                 me = first('me')
                 owner = f'opencode@{host}/{me}'
                 during = text('during').split('\n')
@@ -8613,6 +8648,46 @@ def selftest_cases():
                                                       'Launcher summary: none', '',
                                                       "The junior's last message:", '', '(none)'],
                                  'Branch: unknown' in lines), (True, True, True))
+
+    # nifeos/agent_workflow#489: only a junior's last message is read for its outcome.
+    said = 'exit 0\n\nFrom: a \u00b7 To: b\nResult: ready to arm\n'
+    for role in ('senior-engineer', 'lane', 'shepherd'):
+        report = dict(state, agent=role, summary=said)
+        lines = return_brief(report, '2222222').rstrip('\n').split('\n')
+        expect(f'return brief {role} ended',
+               (lines[0], any(line.startswith(f'{role}: session {S}, ') for line in lines),
+                f"The {role}'s last message:" in lines, 'From: a \u00b7 To: b' in lines, lines[-1]),
+               (f'{role} {S} ended o/r#5', True, True, True,
+                ROLE_INSTRUCTION.format(role=role, started='2026-12-13T00:00:00Z')))
+        expect(f'return brief {role} takes nothing of a junior',
+               [text for text in ('Junior: ', "junior's", 'Answer a stop', 'follow "Return"')
+                if text in '\n'.join(lines)], [])
+    senior = dict(state, agent='senior-engineer')
+    for label, change, want in (
+            ('empty message', {'summary': 'exit 0\nlog /l\n'}, 'ended'),
+            ('a junior\'s stop line', {'summary': 's\n\nOutcome: stopped\nx\n'}, 'ended'),
+            ('a junior\'s done line and exit 1', {'exit': 1}, 'failed'),
+            ('timeout', {'exit': 1, 'summary': 'exit timeout\nlog /l\n'}, 'failed'),
+            ('signal', {'exit': 'signal SIGTERM', 'summary': None}, 'failed'),
+            ('launcher gone', {'exit': 'launcher gone', 'summary': None}, 'failed')):
+        ended = dict(senior, **change)
+        expect(f'senior end {label}',
+               (return_brief(ended, '').split('\n')[0], result_line(ended).split(' ')[2]),
+               (f'senior-engineer {S} {want} o/r#5', want))
+    for role in (None, 'no-such-role', AGENT):
+        expect(f'return brief agent {role} is a junior',
+               return_brief(dict(state, agent=role), '2222222'), expected)
+    for change, want in (
+            ({}, f'junior {S} running o/r#5'),
+            ({'agent': AGENT}, f'junior {S} running o/r#5'),
+            ({'agent': 'senior-engineer'}, f'senior-engineer {S} running o/r#5'),
+            ({'agent': 'senior-engineer', 'pull_request': None, 'issue': 'o/r#4'},
+             f'lane {S} running o/r#4'),
+            ({'agent': 'repo-owner', 'pull_request': None, 'repository': 'o/r'},
+             f'repo-owner {S} running o/r'),
+            ({'agent': SWEEP_ROLE, 'pull_request': None}, f'sweep {S} running')):
+        expect(f'running line {want.split(" ")[0]} {change.get("agent")}',
+               running_line(dict(state, **change)), want)
 
     failed_sweep = dict(state, pull_request=None, repository=None, issue=None, agent=SWEEP_ROLE,
                         exit=1)
