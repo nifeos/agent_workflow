@@ -108,7 +108,7 @@
   "orchestrator": {
     "script": "script/orchestrator",
     "owner": "senior-engineer",
-    "description": "Pause and start the fleet on this host, print its state, and run one unattended pass."
+    "description": "Pause and start the fleet on this host, print its state, run one unattended pass, and turn its timer on or off."
   },
   "owner_state": {
     "script": "script/owner_state",

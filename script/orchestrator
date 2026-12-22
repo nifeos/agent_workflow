@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Pause and start the fleet on this host, print its state, and run one unattended pass.
+"""Pause and start the fleet on this host, print its state, run one unattended pass, and turn the
+timer of the passes on or off.
 
     script/orchestrator pause
     script/orchestrator start
     script/orchestrator status
     script/orchestrator pass [--dry-run]
+    script/orchestrator timer on
+    script/orchestrator timer off
     script/orchestrator --selftest
 
 The fleet is what this machine's launcher, `script/opencode_junior`, runs. The gate is the `gate`
@@ -31,8 +34,10 @@ age is read only while that state says `running`, since a foreground `continue` 
 run's start time there.
 
 After the gate line, `status` also prints `last pass <the last line of pass.log>`, or `last pass
-none`. It never opens `pass.json`, so a damaged one does not stop it, and it does not see the rest
-after a start that failed: it can say `next sweep due now` while a pass says `sweep-rests`.
+none`, and then `timer <word>`: `off`, `on`, `unread`, or `<UnitFileState> and <ActiveState>` as
+systemd gives them; on a host with no timer file it runs no command for this. It never opens
+`pass.json`, so a damaged one does not stop it, and it does not see the rest after a start that
+failed: it can say `next sweep due now` while a pass says `sweep-rests`.
 
 `pass` does one round and exits. It first moves its checkout with `script/stable_worktree move`, and
 ends there when it moved it. Then it starts the waiting reviews, the juniors whose hand-offs wait on
@@ -51,16 +56,25 @@ sweep` or `skip sweep <word>`, `would seat <repository> (<reference>)`, `skip <r
 and a last line that begins `dry-run`; it starts nothing and writes no file of the pass. The
 policy's `[pass]` `starts_per_day` (200 when absent) limits the starts that passes make.
 
-Only a person changes the fleet's state. `pause`, `start` and `pass` are refused inside a session
-the launcher started, before anything is read or written, with `orchestrator: only a person changes
-the fleet's state; this is a session the launcher started` on stderr and exit 2. The test is the
-launcher's `inside_lane_session`, run with `OPENCODE_BIN` left out of the environment, because there
-the self-test's stand-in would open the gate; no option and no variable selects the process table.
-`status` and `pass --dry-run` are allowed there, since they change nothing. Any other argument list
-prints the usage on stderr and exits 2, and an `Error` or a `Failure` prints `orchestrator:
-<message>` on stderr and exits 1. `--selftest` runs the command in process over a scratch
-`XDG_STATE_HOME`, `XDG_CACHE_HOME` and `AGENT_WORKFLOW_ORCHESTRATOR`, with no network, and prints
-`orchestrator selftest: <n> cases pass`, the cases of `script/orchestrator_pass.py` among them.
+`timer on` installs a systemd user timer that runs `pass` from this checkout every 5 minutes, with
+the `PATH` of the shell that runs it, and `timer off` turns that timer off; it ends no pass and no
+run, and leaves the unit files. Nothing else in the repository installs, enables, starts or stops a
+unit; `pause` and `start` do not touch the timer. `script/orchestrator_timer.py` says each refusal
+and each file. `timer on` reads the gate first, so a damaged one refuses it, and when the fleet is
+paused it prints `<state line>; a pass starts nothing until script/orchestrator start`. `timer off`
+does not read the gate. A refusal of either prints `orchestrator: <message>` and exits 1.
+
+Only a person changes the fleet's state. `pause`, `start`, `pass`, `timer on` and `timer off` are
+refused inside a session the launcher started, before anything is read or written, with
+`orchestrator: only a person changes the fleet's state; this is a session the launcher started` on
+stderr and exit 2. The test is the launcher's `inside_lane_session`, run with `OPENCODE_BIN` left
+out of the environment, because there the self-test's stand-in would open the gate; no option and no
+variable selects the process table. `status` and `pass --dry-run` are allowed there, since they
+change nothing. Any other argument list prints the usage on stderr and exits 2, and an `Error` or a
+`Failure` prints `orchestrator: <message>` on stderr and exits 1. `--selftest` runs the command in
+process over a scratch `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME` and
+`AGENT_WORKFLOW_ORCHESTRATOR`, with no network, and prints `orchestrator selftest: <n> cases pass`,
+the cases of `script/orchestrator_pass.py` and `script/orchestrator_timer.py` among them.
 
 BUGS. A launcher from a checkout older than this change does not read the gate, so it starts while
 the fleet is paused. A person who works inside a launched session is refused too, since the launcher
@@ -69,10 +83,16 @@ session that unsets the launcher's variables and is no descendant of a launcher 
 A top-level agent session, such as the orchestrator's own, is not refused, so there "only a person"
 is a rule and not a check. A session that can write the state file can change the gate without the
 command. A run that passed the admission test just before a pause can start after the count, so
-read `status` again before the host is powered off.
+read `status` again before the host is powered off. A changed unit file reaches a host only when a
+person runs `timer on` again. A run that the timer starts gets no variable of the person's shell but
+`PATH`. The timer is systemd only, so a macOS host runs `pass` by hand or from a job of its own. An
+agent outside a launched session is not refused `timer on` or `timer off`, as with `pause` and
+`start`. `timer off` and `status` judge by the file in this shell's configuration folder, while
+`systemctl --user list-timers` shows what the manager runs.
 
 Name: provisional, minted 2026-12-22 (UTC) by lane/387-fleet-gate, with its subcommands and the
-state key gate; `pass` is provisional, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass.
+state key gate; `pass` is provisional, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass, and
+`timer` by lane/388-timer.
 """
 
 import contextlib
@@ -83,6 +103,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 
@@ -98,9 +119,11 @@ if __name__ == '__main__' and not sys.flags.isolated:
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 JUNIOR_PATH = os.path.join(ROOT, 'script', 'opencode_junior')
 PASS_PATH = os.path.join(ROOT, 'script', 'orchestrator_pass.py')
+TIMER_PATH = os.path.join(ROOT, 'script', 'orchestrator_timer.py')
 GUARD = ("orchestrator: only a person changes the fleet's state; this is a session the launcher "
          "started")
 COMMANDS = ('pause', 'start', 'status', 'pass')
+TIMER_COMMANDS = ('timer on', 'timer off')
 TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
 LOCK_SUFFIX = '.lock'
 
@@ -131,6 +154,13 @@ def load_pass():
     if 'pass' not in _MODULES:
         _MODULES['pass'] = load_file('orchestrator_pass', PASS_PATH)
     return _MODULES['pass']
+
+
+def load_timer():
+    """`script/orchestrator_timer.py` as a module, read once."""
+    if 'timer' not in _MODULES:
+        _MODULES['timer'] = load_file('orchestrator_timer', TIMER_PATH)
+    return _MODULES['timer']
 
 
 def modules():
@@ -231,12 +261,41 @@ def command_start(module):
     return 0
 
 
-def command_status(junior, module, count=None):
-    """Print the gate, the last pass, the launcher's status line, when the next sweep is due, and
-    each run going."""
+def command_timer(command, module, timer=None):
+    """Turn the timer on or off; `timer` holds a case's `command`, `word` and `which`."""
+    times = load_timer()
+    runner = times.run_command if timer is None else timer['command']
+    try:
+        if command == 'timer off':
+            times.turn_off(os.environ, runner)
+            return 0
+        state = module.snapshot()
+        paused = module.gate(state)[0] == module.PAUSED
+        word = load_pass().checkout_word(ROOT) if timer is None else timer['word']
+        which = shutil.which if timer is None else timer['which']
+        times.turn_on(ROOT, os.environ, runner, word, which)
+    except times.TimerError as err:
+        print(f'orchestrator: {err}', file=sys.stderr)
+        return 1
+    if paused:
+        print(f'{state_line(module, state)}; a pass starts nothing until script/orchestrator start')
+    return 0
+
+
+def command_status(junior, module, count=None, timer=None):
+    """Print the gate, the last pass, the timer, the launcher's status line, when the next sweep is
+    due, and each run going."""
     state = module.snapshot()
     print(state_line(module, state))
     print(f'last pass {load_pass().last_pass(junior, module) or "none"}')
+    times = load_timer()
+    try:
+        # this process's environment: the `env` of `run` serves the session guard alone
+        word = times.timer_word(os.environ,
+                                times.run_command if timer is None else timer['command'])
+    except times.TimerError:
+        word = 'unread'
+    print(f'timer {word}')
     junior.run_status(junior.parse(['status', '--line'])[1], count=count)
     passes = load_pass()
     now = datetime.datetime.now(datetime.timezone.utc)
@@ -258,13 +317,13 @@ def command_status(junior, module, count=None):
     return 0
 
 
-def run(command, env=None, table=None, pid=None, count=None, dry=False):
+def run(command, env=None, table=None, pid=None, count=None, dry=False, timer=None):
     """Carry out `command`, with the paths read from the environment; its exit code."""
     junior, module = modules()
     env = os.environ if env is None else env
     try:
-        if (command in ('pause', 'start') or command == 'pass' and not dry) and inside(
-                env, table, pid):
+        if (command in ('pause', 'start', *TIMER_COMMANDS)
+                or command == 'pass' and not dry) and inside(env, table, pid):
             print(GUARD, file=sys.stderr)
             return 2
         if command == 'pause':
@@ -272,7 +331,9 @@ def run(command, env=None, table=None, pid=None, count=None, dry=False):
         if command == 'start':
             return command_start(module)
         if command == 'status':
-            return command_status(junior, module, count)
+            return command_status(junior, module, count, timer)
+        if command in TIMER_COMMANDS:
+            return command_timer(command, module, timer)
         if command == 'pass':
             return load_pass().run_pass(junior, module, ROOT, dry=dry)
         print(USAGE, file=sys.stderr)
@@ -295,6 +356,8 @@ def main(argv):
         return run(argv[1])
     if argv[1:] == ['pass', '--dry-run']:
         return run('pass', dry=True)
+    if argv[1:] in (['timer', 'on'], ['timer', 'off']):
+        return run(' '.join(argv[1:]))
     print(USAGE, file=sys.stderr)
     return 2
 
@@ -302,10 +365,25 @@ def main(argv):
 # ---- the self-test -----------------------------------------------------------------------------
 
 def selftest():
+    """Every case, with the real `systemctl` and `loginctl` out of reach for all of them."""
+    times = load_timer()
+    real = times.run_command
+
+    def out_of_reach(argv):
+        raise RuntimeError(f'the self-test reached the real command: {argv}')
+
+    times.run_command = out_of_reach
+    try:
+        return selftest_cases()
+    finally:
+        times.run_command = real
+
+
+def selftest_cases():
     """The command over a scratch state, cache and policy directory, with no network."""
-    names = ('XDG_STATE_HOME', 'XDG_CACHE_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
+    names = ('XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
              'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID', 'OPENCODE_BIN',
-             'AGENT_WORKFLOW_LEDGER')
+             'AGENT_WORKFLOW_LEDGER', 'PATH')
     saved = {name: os.environ.get(name) for name in names}
     _junior, module = modules()
     failures = []
@@ -328,6 +406,7 @@ def selftest():
                         '[queue]\norder = "oldest-waiting-first"\n')
             os.environ['XDG_STATE_HOME'] = os.path.join(home, 'state')
             os.environ['XDG_CACHE_HOME'] = os.path.join(home, 'cache')
+            os.environ['XDG_CONFIG_HOME'] = os.path.join(home, 'config')
             os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
             for name in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID', 'OPENCODE_BIN',
                          'AGENT_WORKFLOW_LEDGER'):
@@ -370,8 +449,8 @@ def selftest():
         with scratch():
             code, out, _err = say('status', count=lambda: 0, **person)
             expect('no state file reads started',
-                   (code, out.split('\n')[:3]),
-                   (0, ['started', 'last pass none',
+                   (code, out.split('\n')[:4]),
+                   (0, ['started', 'last pass none', 'timer off',
                         f'slots 0/4 {separator} launchable 0 {separator} queued 0']))
 
         with scratch():
@@ -519,7 +598,7 @@ def selftest():
                 """The exit code and the line that follows the launcher's status line."""
                 told = say('status', count=lambda: 0, **person)
                 lines = told[1].split('\n')
-                return (told[0], lines[3] if len(lines) > 3 else None)
+                return (told[0], lines[4] if len(lines) > 4 else None)
 
             never = next_line()
             began = minutes_ago(10)
@@ -598,7 +677,7 @@ def selftest():
                     runs[0].split(' ')[2] in ('125m', '126m') if runs else False,
                     runs[0].endswith('owner=opencode@h/l lane=lane-l') if runs else False,
                     unreadable[0],
-                    'launchable unread' in unreadable[1].split('\n')[2],
+                    'launchable unread' in unreadable[1].split('\n')[3],
                     unreadable[2].strip()),
                    ([live], True, True, 0, True,
                     'opencode_junior: launchable unread: RuntimeError: no network'))
@@ -618,11 +697,172 @@ def selftest():
             older = say('status', count=unread, **person)
             expect('status prints an older count when a refresh is refused',
                    (kept_count[0], older[0],
-                    'launchable 0 (6 min old)' in older[1].split('\n')[2],
+                    'launchable 0 (6 min old)' in older[1].split('\n')[3],
                     older[2].strip()),
                    (0, 0, True,
                     'opencode_junior: launchable count not refreshed: '
                     'RuntimeError: no network'))
+        # ---- the timer ----
+
+        class Timer:
+            """A recording `command` whose manager has this process's variables, with the `word`
+            and `which` that a case hands to `run`."""
+
+            def __init__(self, word=None):
+                self.calls, self.word = [], word
+
+            def command(self, argv):
+                self.calls.append(argv)
+                if argv[2:] == ['show-environment']:
+                    return 0, ''.join(
+                        f'{name}={os.environ[name]}\n' for name in times.SHARED
+                        if os.environ.get(name)), ''
+                if argv[2:3] == ['show']:
+                    return 0, 'ActiveState=active\nUnitFileState=enabled\n', ''
+                return 0, 'yes\n', ''
+
+            def options(self):
+                return {'command': self.command, 'word': self.word,
+                        'which': lambda name, path=None: f'/usr/bin/{name}'}
+
+        times = load_timer()
+
+        @contextlib.contextmanager
+        def timed(timer_file=False):
+            """`scratch()` with a plain `PATH`, and a timer file when asked."""
+            with scratch() as home:
+                os.environ['PATH'] = '/usr/bin:/bin'
+                folder = times.unit_folder(os.environ)
+                if timer_file:
+                    os.makedirs(folder)
+                    with open(os.path.join(folder, times.TIMER), 'w', encoding='utf-8') as f:
+                        f.write('x')
+                yield folder
+
+        with timed():
+            try:
+                times.run_command(['true'])
+                reached = 'ran'
+            except RuntimeError:
+                reached = 'raised'
+            expect('the real command is out of reach', reached, 'raised')
+
+        def on_line():
+            return f'timer on: a pass every 5 minutes from {ROOT}\n'
+
+        with timed() as folder:
+            write(module.default_state_path(), empty())
+            timer = Timer()
+            told = say('timer on', timer=timer.options(), **person)
+            expect('timer on through the command',
+                   (told, sorted(os.listdir(folder))),
+                   ((0, on_line(), ''), [times.SERVICE, times.TIMER]))
+
+        with timed() as folder:
+            write(module.default_state_path(),
+                  empty(gate={'state': 'paused', 'since': '2026-01-01T00:00:00Z'}))
+            told = say('timer on', timer=Timer().options(), **person)
+            expect('timer on while paused', told,
+                   (0, on_line() + 'paused since 2026-01-01T00:00:00Z; a pass starts nothing until '
+                                   'script/orchestrator start\n', ''))
+
+        with timed() as folder:
+            write(module.default_state_path(), empty(gate=['paused']))
+            timer = Timer()
+            told = say('timer on', timer=timer.options(), **person)
+            expect('timer on with a damaged gate',
+                   (told[0], told[2].startswith('orchestrator: the state names no known gate'),
+                    os.path.exists(folder), timer.calls), (1, True, False, []))
+
+        with timed(timer_file=True):
+            write(module.default_state_path(), empty(gate=['paused']))
+            timer = Timer()
+            told = say('timer off', timer=timer.options(), **person)
+            expect('timer off with a damaged gate', (told, timer.calls),
+                   ((0, 'timer off\n', ''),
+                    [['systemctl', '--user', 'disable', '--now', times.TIMER]]))
+
+        with timed() as folder:
+            timer = Timer(word='on-branch')
+            told = say('timer on', timer=timer.options(), **person)
+            expect('timer on refusal through the command',
+                   (told[0], told[2].startswith('orchestrator: the checkout is on a branch'),
+                    os.path.exists(folder)), (1, True, False))
+
+        for label, inside_session in (('a launched environment',
+                                       dict(person, env={'OPENCODE_JUNIOR_LAUNCHED': '1'})),
+                                      ('a launcher', {'env': {}, 'table': launched, 'pid': 50})):
+            with timed(timer_file=True) as folder:
+                timer = Timer()
+                refused = [say(command, timer=timer.options(), **inside_session)
+                           for command in ('timer on', 'timer off')]
+                expect(f'timer inside a session: {label}',
+                       ([(case[0], case[2].split('\n')[0]) for case in refused],
+                        sorted(os.listdir(folder)), timer.calls,
+                        os.path.exists(os.path.dirname(module.default_state_path()))),
+                       ([(2, GUARD), (2, GUARD)], [times.TIMER], [], False))
+
+        with timed():
+            real_run, asked = globals()['run'], []
+            globals()['run'] = lambda command, **options: asked.append(command) or 0
+            try:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    codes = [main(['orchestrator', *words]) for words in (
+                        ['timer', 'on'], ['timer', 'off'], ['timer'], ['timer', 'up'],
+                        ['timer', 'on', 'now'])]
+            finally:
+                globals()['run'] = real_run
+            expect('timer usage', (codes, asked),
+                   ([0, 0, 2, 2, 2], ['timer on', 'timer off']))
+
+        with timed(timer_file=True):
+            write(module.default_state_path(), empty())
+            timer = Timer()
+            codes = [say(command, timer=timer.options(), **person)[0]
+                     for command in ('pause', 'start')]
+            expect('start and pause leave the timer', (codes, timer.calls), ([0, 0], []))
+
+        with timed(timer_file=True):
+            timer = Timer()
+            told = say('status', count=lambda: 0, timer=timer.options(), **person)
+            expect('status timer word', (told[0], told[1].split('\n')[2], len(timer.calls)),
+                   (0, 'timer on', 1))
+
+        with timed():
+            home = os.environ.pop('HOME', None)
+            os.environ['XDG_CONFIG_HOME'] = ''
+            try:
+                told = say('status', count=lambda: 0, **person)
+            finally:
+                if home is not None:
+                    os.environ['HOME'] = home
+            expect('status timer unread with no configuration folder',
+                   (told[0], told[1].split('\n')[2]), (0, 'timer unread'))
+
+        with timed(timer_file=True):
+            write(module.default_state_path(), empty())
+            passes = load_pass()
+            real_word, real_on, seen = passes.checkout_word, times.turn_on, []
+            passes.checkout_word = lambda checkout: seen.append(checkout) or 'on-branch'
+            # identities only: a failure must not print the environment
+            times.turn_on = lambda checkout, env, command, word, which: seen.append(
+                (checkout, env is os.environ, command is times.run_command, word,
+                 which is shutil.which))
+            try:
+                say('timer on', **dict(person, env={'OPENCODE_JUNIOR_LAUNCHED': '1'}))
+                before = list(seen)
+                code = say('timer on', **person)[0]
+            finally:
+                passes.checkout_word, times.turn_on = real_word, real_on
+            reached = []
+            for command in ('timer off', 'status'):
+                try:
+                    say(command, count=lambda: 0, **person)
+                except RuntimeError as err:
+                    reached.append(str(err).startswith('the self-test reached the real command'))
+            expect('timer defaults',
+                   (before, code, seen, reached),
+                   ([], 0, [ROOT, (ROOT, True, True, 'on-branch', True)], [True, True]))
     finally:
         for name, value in saved.items():
             if value is None:
@@ -633,6 +873,7 @@ def selftest():
     pass_cases, pass_failures = load_pass().selftest(_junior, module)
     cases += pass_cases
     failures += pass_failures
+    load_timer().selftest(expect)
     if failures:
         for failure in failures:
             print(f'orchestrator selftest: {failure}', file=sys.stderr)
