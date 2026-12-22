@@ -72,12 +72,12 @@ issue that carries all six is labelled ready for a lane, and one that lacks any 
 - Priority is `high`, `medium` or `low`, the priority vocabulary of every nifeos and partsfoundry
   repository. A reason may follow it after a semicolon: `high; #169 reads only through it`.
 - An issue it waits on is a native dependency: add it with
-  `gh issue edit <N> --add-blocked-by https://github.com/<owner>/<repo>/issues/<M>` (or `<M>`
-  alone for an issue in the same repository) when filing, or the owner adds it while triaging.
-  Write no `Blocked-by:` line for an issue it waits on, except a `Blocked-by: <owner>/<repo>#<N>`
-  line when GitHub refuses a cross-repository native add. An issue that waits on a pull request is
-  blocked natively by the issue that pull request closes; it keeps a `Blocked-by: <owner>/<repo>#<N>`
-  line only when the pull request closes no issue. A pull request that waits on anything carries a
+  `gh issue edit <N> --add-blocked-by https://github.com/<owner>/<repo>/issues/<M>` (or `<M>` alone
+  for an issue in the same repository) when filing, or the owner adds it while triaging. Write no
+  `Blocked-by:` line for an issue it waits on, except a `Blocked-by: <owner>/<repo>#<N>` line when
+  GitHub refuses a cross-repository native add. An issue that waits on a pull request is blocked
+  natively by the issue that pull request closes; it keeps a `Blocked-by: <owner>/<repo>#<N>` line
+  only when the pull request closes no other issue. A pull request that waits on anything carries a
   `Blocked-by: <owner>/<repo>#<N>` line in its body (`deps.py` also reads `Blocked on:`), since
   GitHub has no native form (nifeos/record §201 (one roadmap until a citation has to cross, and the
   blocked side declares the dependency)).
@@ -165,7 +165,8 @@ repository owner rules it provisionally (`agents/repo-owner.md`, "Asks").
    `needs-architect`.
 2. The repository owner reviews the ask at its next turn. It checks the `Fails the two-way test:`
    line first. When the line is missing or its reason does not hold, the owner rules the ask. When
-   the reason holds, the owner replaces `blocked` with `needs-architect`.
+   the reason holds, the owner replaces `blocked` with `needs-architect`, and removes any
+   `architect-ruled` left from an earlier ruling so it cannot release the new hold.
 
 The review is of the ask itself, by a role other than its author, so a review that ran before the
 ask existed does not count. A fresh `pull-request-reviewer` reviews an ask the owner wrote.
@@ -206,6 +207,13 @@ The decision-maker replies on the item with a line that starts `Ruling:`. The re
 handles it under the trust gate: a `Ruling:` line from an untrusted author is ignored. When a
 ruling needs discussion, the decision-maker may open a short session on that one item, discuss it,
 post the ruling on the item and exit. That is optional and not the main path.
+
+A ruling swaps the labels on the item: `needs-architect` comes off and `architect-ruled` goes on.
+A new `needs-architect` ask removes an `architect-ruled` left from an earlier ruling, so the old
+ruling cannot release the new hold. An owner's provisional ruling on a two-way door does not add
+`architect-ruled`. When the decision-maker rules outside GitHub, whoever he tells comments
+`Ruling: <what he ruled or did>` on the item, then removes `needs-architect` and adds
+`architect-ruled`.
 
 ## Gates before a push
 

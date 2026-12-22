@@ -43,7 +43,7 @@ STATE = os.environ['REHEARSAL_GITHUB']
 LOCK = STATE + '.lock'
 
 # triage.ISSUES_QUERY in agents/repo-owner/scripts/triage.py
-ISSUES_QUERY = '5f8aff9696d8c66a5da6fd1072917d9e8d59bdf95a30c95ace9aa0e00396cfbd'
+ISSUES_QUERY = '7577208041a143b70e0ad6600007e8ad5c05fa04339b3b0320f00d7288f63bbe'
 # TEST_FOUR_QUERY in script/opencode_junior
 TEST_FOUR_QUERY = '594f98384b8adf7e2f7fbd8fdcf8beceeb1047157d34636ca9c17e368902eff6'
 # QUERY in script/pr_wait
@@ -506,12 +506,15 @@ def search_issues(state, words):
 def issue(state, words):
     if words[:1] == ['list']:
         if len(words) != 9 or words[1] != '-R' or words[3] != '--state' or words[4] != 'open' \
-                or words[5] != '--json' or words[6] != 'number,body,blockedBy' \
+                or words[5] != '--json' or words[6] != 'number,body,blockedBy,author,labels' \
                 or words[7] != '--limit' or words[8] != '1000':
             raise Unmatched('issue list call')
         name = words[2]
         repo = repository(state, name)
+        # deps.py reads the author and labels too: its trust gate withholds an unaccepted item.
         return emit([{'number': one['number'], 'body': one['body'],
+                      'author': {'login': one['author'], 'is_bot': False},
+                      'labels': [{'name': label} for label in one['labels']],
                       'blockedBy': {'nodes': [
                           {'url': 'https://github.com/' + ref.replace('#', '/issues/')}
                           for ref in one.get('blocked_by', [])]}}
@@ -644,8 +647,11 @@ def pr(state, words):
         repo = repository(state, name)
         pulls = [one for one in repo['items']
                  if one['kind'] == 'pull_request' and is_open(one)]
-        if fields == 'number,body' and limit == '1000':
-            return emit([{'number': one['number'], 'body': one['body']} for one in pulls])
+        if fields == 'number,body,author,labels' and limit == '1000':
+            return emit([{'number': one['number'], 'body': one['body'],
+                          'author': {'login': one['author'], 'is_bot': False},
+                          'labels': [{'name': label} for label in one['labels']]}
+                         for one in pulls])
         if fields == 'number,title,isDraft,labels,body' and limit == '200':
             return emit([{'number': one['number'], 'title': one['title'],
                           'isDraft': one['is_draft'],
