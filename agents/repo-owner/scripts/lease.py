@@ -685,9 +685,15 @@ def lock_cases():
         'a holder that was suspended does not undo the next write',
         (code, 'held the lock too long' in message, other, sorted(rows_of(hub))),
         (1, True, [0], ['o/second'])))
-    cases.append(('the clock counts a suspended host',
-                  abs(monotonic() - time.clock_gettime(
-                      getattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC))) < 1, True))
+    # which clock is asked for: two clocks read the same on a host that was never suspended
+    counted, real = [], time.clock_gettime
+    time.clock_gettime = lambda clock: counted.append(clock) or real(clock)
+    try:
+        monotonic()
+    finally:
+        time.clock_gettime = real
+    cases.append(('the clock counts a suspended host', counted,
+                  [getattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC)]))
 
     def creates_of(hub):
         return [call for call in calls_of(hub, 'api') if call[1].endswith('/labels')]
