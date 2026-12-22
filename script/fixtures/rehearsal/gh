@@ -4,8 +4,8 @@
 It answers only the calls the role scripts and the scenario make, matched on the whole argument
 list. Any other call, any other flag or JSON field, and any unknown repository, number or GraphQL
 digest, is recorded in the state's `refused` list and exits 1 with
-`rehearsal gh: no answer for: <arguments>` on stderr. It never answers an unknown call with an
-empty result.
+`rehearsal gh: no answer for: <arguments>` on stderr, followed by ` (<reason>)` when it knows
+one. It never answers an unknown call with an empty result.
 
 A GraphQL query is matched on the SHA-256 of its text with every run of white space made one
 space. The digests below stand beside the file and constant they came from. The query of test 4 in
@@ -84,8 +84,10 @@ def save_state(state):
         raise
 
 
-def refuse(state, shown):
-    line = f'no answer for: {shown}'
+def refuse(state, argv, reason):
+    line = f'no answer for: {show_arguments(argv)}'
+    if reason:
+        line += f' ({reason})'
     state['refused'].append(line)
     save_state(state)
     print(f'rehearsal gh: {line}', file=sys.stderr)
@@ -238,7 +240,7 @@ def graphql(state, words):
     if literal:
         owner, name, number = literal.groups()
         return 0, test_four(state, f'{owner}/{name}', int(number))
-    raise Unmatched(f'graphql query sha256:{known}')
+    raise Unmatched()
 
 
 def api(state, words):
@@ -287,7 +289,7 @@ def api(state, words):
             _repo, found = item(state, name, int(parts[3]))
             return emit(rest_item(name, found), jq)
         raise Unmatched('api repos/' + path)
-    raise Unmatched('api ' + ' '.join(words))
+    raise Unmatched()
 
 
 def search_issues(state, words):
@@ -338,8 +340,9 @@ def issue(state, words):
         name = words[2]
         repo = repository(state, name)
         return emit([{'number': one['number'], 'body': one['body'],
-                      'blockedBy': {'nodes': [{'url': f'https://github.com/{ref}'}
-                                              for ref in one.get('blocked_by', [])]}}
+                      'blockedBy': {'nodes': [
+                          {'url': 'https://github.com/' + ref.replace('#', '/issues/')}
+                          for ref in one.get('blocked_by', [])]}}
                      for one in repo['items'] if one['kind'] == 'issue' and is_open(one)])
     if words[:1] == ['view']:
         if len(words) != 6 or words[2] != '-R' or words[4] != '--json' or words[5] != 'labels':
@@ -369,12 +372,12 @@ def issue(state, words):
             save_state(state)
             return 0
         raise Unmatched('issue edit ' + ' '.join(rest))
-    raise Unmatched('issue ' + ' '.join(words))
+    raise Unmatched()
 
 
 def label(state, words):
     if words[:1] != ['create'] or len(words) != 8:
-        raise Unmatched('label ' + ' '.join(words))
+        raise Unmatched()
     _command, name, repo_flag, repo_name, color_flag, _color, description_flag, _description = words
     if (repo_flag != '-R' or color_flag != '--color' or description_flag != '--description'):
         raise Unmatched('label create call')
@@ -460,7 +463,7 @@ def pr(state, words):
                           'labels': [{'name': label} for label in one['labels']],
                           'body': one['body']} for one in pulls])
         raise Unmatched('pr list fields ' + fields)
-    raise Unmatched('pr ' + ' '.join(words))
+    raise Unmatched()
 
 
 def show_arguments(argv):
@@ -497,10 +500,9 @@ def run(argv):
                 return pr(state, argv[1:])
             raise Unmatched('')
         except Unmatched as err:
-            shown = str(err) or show_arguments(argv)
-            return refuse(state, shown)
+            return refuse(state, argv, str(err))
         except (KeyError, ValueError) as err:
-            return refuse(state, f'{show_arguments(argv)} ({err})')
+            return refuse(state, argv, str(err))
 
 
 if __name__ == '__main__':

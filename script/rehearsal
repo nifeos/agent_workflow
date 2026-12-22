@@ -7,8 +7,8 @@
 A scenario builds one temporary directory, from nothing: a home, a cache, a state folder, a
 configuration folder, a data folder, a scratch orchestrator policy and the stand-in for `gh`. It
 then runs the real `script/opencode_junior`, its orchestrator state and queue, `script/agent_id`,
-`lease.py`, `triage.py`, `ledger.py`, `trust.py` and `script/pr_wait`, each as a process, with
-`script/fixtures/opencode_junior/fake_opencode` in place of opencode and
+`lease.py`, `triage.py`, `ledger.py`, `trust.py`, `deps.py` and `script/pr_wait`, each as a
+process, with `script/fixtures/opencode_junior/fake_opencode` in place of opencode and
 `script/fixtures/rehearsal/gh` in place of GitHub. The role scripts in `script/fixtures/rehearsal/`
 are what a model would run: `owner.sh` for a repo-owner seat and `senior.sh` for one lane.
 
@@ -32,11 +32,14 @@ BUGS.
 - Whether a model follows its definition is not tested.
 """
 
+import contextlib
+import fcntl
 import json
 import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -215,52 +218,57 @@ def session_of(text):
     return None
 
 
-def live(pid):
-    if not isinstance(pid, int) or pid <= 0:
+def lock_held(path):
+    """True while a process holds the `flock` on `path`."""
+    try:
+        fd = os.open(path, os.O_RDWR)
+    except FileNotFoundError:
         return False
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(fd, fcntl.LOCK_UN)
         return False
-    except PermissionError:
-        return True
-    return True
+    finally:
+        os.close(fd)
 
 
-def cleanup(tmp, env):
-    """Stop every launcher and stand-in the scenario started, from its state and pid files."""
+def running_launchers(sessions):
+    """The process ID of each launcher that still holds its session's lock. An ended session's
+    state file keeps an ID that may since belong to someone else, so it is left out."""
+    pids = []
+    if not os.path.isdir(sessions):
+        return pids
+    for name in sorted(os.listdir(sessions)):
+        if not name.endswith('.json') or not lock_held(
+                os.path.join(sessions, name[:-len('.json')] + '.lock')):
+            continue
+        try:
+            with open(os.path.join(sessions, name), encoding='utf-8') as f:
+                state = json.load(f)
+        except (OSError, ValueError):
+            continue
+        pid = state.get('launcher_pid') if isinstance(state, dict) else None
+        if isinstance(pid, int) and pid > 0:
+            pids.append(pid)
+    return pids
+
+
+def cleanup(env):
+    """Stop every launcher the scenario started that still runs: SIGTERM, on which a launcher
+    stops its own process tree and a seat's lanes, then SIGKILL for what still holds its lock."""
     sessions = os.path.join(env['XDG_CACHE_HOME'], 'agent_workflow', 'opencode', 'sessions')
-    if os.path.isdir(sessions):
-        for name in sorted(os.listdir(sessions)):
-            if not name.endswith('.json'):
-                continue
-            try:
-                with open(os.path.join(sessions, name), encoding='utf-8') as f:
-                    state = json.load(f)
-            except (OSError, ValueError):
-                continue
-            pid = state.get('launcher_pid') if isinstance(state, dict) else None
-            if live(pid):
-                try:
-                    os.kill(pid, 9)
-                except OSError:
-                    pass
-    out = os.path.join(tmp, 'out')
-    if os.path.isdir(out):
-        for name in sorted(os.listdir(out)):
-            if not name.endswith('.pid'):
-                continue
-            try:
-                with open(os.path.join(out, name), encoding='utf-8') as f:
-                    text = f.read().strip()
-            except OSError:
-                continue
-            if text.isdigit() and live(int(text)):
-                try:
-                    os.kill(int(text), 9)
-                except OSError:
-                    pass
-    time.sleep(0.1)
+    for pid in running_launchers(sessions):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(pid, signal.SIGTERM)
+    deadline = time.monotonic() + 10
+    while running_launchers(sessions) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    for pid in running_launchers(sessions):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(pid, signal.SIGKILL)
 
 
 def output_files(out):
@@ -278,7 +286,7 @@ def output_files(out):
     return files
 
 
-def leases_of(state):
+def example_items(state):
     return state['repositories']['nifeos/example']['items']
 
 
@@ -332,7 +340,7 @@ def filed_to_merged(scenario, tmp, out, env):
                     (0, f'repo-owner {session} succeeded nifeos/example'))
 
     state = load_json(env['REHEARSAL_GITHUB'])
-    pulls = [one for one in leases_of(state) if one['kind'] == 'pull_request']
+    pulls = [one for one in example_items(state) if one['kind'] == 'pull_request']
     scenario.expect('two pull requests were opened, one for each lane', len(pulls), 2)
     for pull in pulls:
         target = f'nifeos/example#{pull["number"]}'
@@ -369,12 +377,12 @@ def filed_to_merged(scenario, tmp, out, env):
         if found:
             lane_sessions[number] = found[0].split()[1]
 
-    found = [one for one in leases_of(state) if one['number'] == 3]
+    found = [one for one in example_items(state) if one['number'] == 3]
     labels = found[0]['labels'] if found else None
     scenario.expect('#3 is labelled triaged', labels is not None and 'triaged' in labels, True)
 
     closed = {one['number']: (one['state'], one['state_reason'])
-              for one in leases_of(state) if one['number'] in (2, 3)}
+              for one in example_items(state) if one['number'] in (2, 3)}
     scenario.expect('the issues are closed as completed',
                     closed, {2: ('CLOSED', 'COMPLETED'), 3: ('CLOSED', 'COMPLETED')})
 
@@ -401,6 +409,11 @@ def filed_to_merged(scenario, tmp, out, env):
     scenario.write(out, 'lease-status-after', final_lease.stdout + final_lease.stderr)
     scenario.expect('the lease is free after the seat', first_line(final_lease.stdout),
                     'nifeos/example: free')
+
+    # nifeos/agent_workflow#448 keeps the launchable count there for 5 minutes, and the scenario
+    # must read a new one.
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(os.path.join(env['XDG_STATE_HOME'], 'agent_workflow', 'launchable.json'))
 
     # from skills/queue/SKILL.md: script/opencode_junior status --line
     final_line = run([JUNIOR, 'status', '--line'], env)
@@ -459,7 +472,7 @@ def run_scenario(name):
             scenario.failures.append(
                 f'the scenario ran to the end: got {type(err).__name__}: {err}, want no error')
         finally:
-            cleanup(tmp, env)
+            cleanup(env)
         outputs = output_files(out)
     return not scenario.failures, time.monotonic() - started, scenario.failures, outputs
 

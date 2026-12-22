@@ -16,6 +16,12 @@ finish() {
 }
 trap finish EXIT
 
+# refuse <test> <what>: one line on stderr and in out/owner.err, then exit 1
+refuse() {
+    echo "owner.sh: $REPO#$N fails test $1: $2" | tee "$OUT/owner.err" >&2
+    exit 1
+}
+
 AGENT=$("$ROOT/script/agent_id" show "$FAKE_OPENCODE_SESSION" |
     awk '$1 == "agent" { print $2; exit }')
 HOST=$(hostname -s | tr 'A-Z' 'a-z')
@@ -42,13 +48,27 @@ awk '{ sub(/^#/, "", $1); print $1 }' "$OUT/triage-ready" > "$OUT/ready-numbers"
 while read -r N; do
     # from agents/repo-owner.md: trust.py check <owner>/<repo>#<N>
     "$SCRIPTS/trust.py" check "$REPO#$N" > "$OUT/trust-$N" 2>&1
+    # rehearsal: test 2 is checked, not only run
+    [ "$(head -n 1 "$OUT/trust-$N")" = "$REPO#$N trusted author" ] ||
+        refuse 2 "trust.py does not print trusted author"
 
     # from agents/repo-owner.md: deps.py graph <owner>/<repo>
     "$SCRIPTS/deps.py" graph "$REPO" > "$OUT/deps-$N" 2>&1
+    # rehearsal: test 3 is checked, not only run
+    if grep -q -- "-> $REPO#$N\$" "$OUT/deps-$N"; then
+        refuse 3 "deps.py graph prints an edge into it"
+    fi
 
     # from agents/repo-owner.md: gh api graphql -f query=
     gh api graphql -f "query={repository(owner:\"nifeos\",name:\"example\"){issue(number:$N){blockedBy(first:20){nodes{state}} closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state}}}}}" \
         > "$OUT/test4-$N" 2>&1
+    # rehearsal: test 4 is checked, not only run
+    jq -e '.data.repository.issue
+        | (.blockedBy.nodes | all(.state != "OPEN"))
+          and (.closedByPullRequestsReferences.nodes
+               | all(.state != "OPEN" and .state != "MERGED"))' \
+        "$OUT/test4-$N" > /dev/null ||
+        refuse 4 "it has an open blocker or an open or merged closing pull request"
 
     # from agents/repo-owner.md: script/opencode_junior status
     "$JUNIOR" status > "$OUT/status-before-$N" 2>&1
@@ -58,7 +78,6 @@ while read -r N; do
     FAKE_OPENCODE_RUN="sh $FIXTURES/senior.sh $N" \
     FAKE_OPENCODE_RUN_DONE="$OUT/senior-$N.done" \
     FAKE_OPENCODE_SAY=done \
-    FAKE_OPENCODE_PID_FILE="$OUT/senior-$N.pid" \
         "$JUNIOR" start "$ROOT" "$REHEARSAL_DIR/lane-brief.md" \
             --agent senior-engineer --parent "$AGENT" --detach \
             --issue "$REPO#$N" > "$OUT/start-$N" 2>&1
