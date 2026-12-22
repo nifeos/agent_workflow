@@ -154,6 +154,15 @@ not code: the one edit you make yourself is a pull request's body or a comment.
      `WAITING junior <session> on <owner>/<repo>#<N>` and end with it. Whoever launched you runs the
      waiter, and a fresh senior returns at the junior's end (`skills/queue/SKILL.md`, "The junior
      waiter"). If `start --detach` fails, take the lane back for your own owner string and stop.
+   - When `script/opencode_junior` started you, or started the session whose `subagent` call you
+     are, it refuses that `start`: a junior you started would die with that session. Hand it off
+     instead, as the last step before the comment: run
+     `script/opencode_junior hand-off <worktree> <brief-file> --session <session> --pull-request
+     <owner>/<repo>#<N>`. It keeps a copy of the brief and prints `WAITING junior-start <session> on
+     <owner>/<repo>#<N>`. Post a comment whose last line is that line, end with it, and do nothing
+     more in the worktree. A session outside yours starts the junior once you have ended
+     (`skills/queue/SKILL.md`, "The junior hand-off"). If `hand-off` is refused, take the lane back
+     for your own owner string and stop.
 
    A bracketed lane runs one junior at a time. Stay with the junior instead (supervised) only when
    your brief says so, or on the fallback. To supervise, run `start` without `--detach` as a
@@ -266,7 +275,12 @@ session: the brief carries everything the junior said.
    <worktree> <session> <message-file> --detach`, with `--model
    vercel/deepseek/deepseek-v4.1-flash-1017` when the junior began on `openrouter`, post a comment
    whose last line is `WAITING junior <session> on <owner>/<repo>#<N>` and end with it. Code review
-   answers go back the same way.
+   answers go back the same way. When `script/opencode_junior` started you, or started the session
+   whose `subagent` call you are, run `script/opencode_junior hand-off <worktree> <message-file>
+   --session <session> --pull-request <owner>/<repo>#<N>` in place of `continue`, and post and end
+   with the `WAITING junior-start` line it prints, as step 6 of "Work" says. `hand-off` takes no
+   `--model`, so when the junior began on `openrouter`, mint a new one and hand off what is left.
+   This holds wherever this definition says `continue ... --detach`.
 6. With nothing to send back, continue at step 8; record the lane (below) only when step 9
    finishes in the same turn.
 
@@ -410,10 +424,11 @@ to whoever waits on you, so it alone must tell them what happened.
 Lead with the outcome: the pull request and head commit, each gate and
 its exit code, and what did not work. Say which juniors ran and what you sent back. Name any
 provisional name minted. Work found and not done goes in a tracked form (a proposed milestone, an
-issue or a `BUGS` entry), and the report says where. An issue opens with the six fields of
-`skills/writing/SKILL.md`, "Filing an issue". A bug found in merged code, by you, a junior or a
-reviewer, is filed as `skills/escaped-defects/SKILL.md` says, with its label and its `Severity:`
-and `Origin:` lines; a lane that fixes one completes them first.
+issue, a line on the cleanup issue or a `BUGS` entry), and the report says where.
+`skills/writing/SKILL.md`, "Filing an issue", says which findings get an issue, which are fixed in
+the open pull request and which go on the cleanup issue. A bug found in merged code, by you, a
+junior or a reviewer, is filed as `skills/escaped-defects/SKILL.md` says, with its `Severity:` and
+`Origin:` lines; a lane that fixes one completes them first.
 
 Name: provisional. The senior engineer's definition under its older launch name, kept so that a
 brief launching `lane` still works. Considered `developer` (the role, which a lane also loads as a
