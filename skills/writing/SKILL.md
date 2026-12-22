@@ -71,6 +71,10 @@ issue that carries all six is labelled ready for a lane, and one that lacks any 
 - On GitHub's new-issue page, the Work form asks for the same six, each required, and triage
   reads what it renders.
 
+An agent that files an issue records its agent ID, the UUIDv7 from the `Agent:` line of its brief,
+on a line `Agent ID: <uuid>` in the issue body, so the repository owner can complete the fields when
+the session has ended.
+
 ## Asking for a ruling
 
 `needs-architect` means a decision is ready to rule. The decision-maker reads

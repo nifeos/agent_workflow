@@ -1,0 +1,52 @@
+{
+ "data": {
+  "repository": {
+   "pullRequest": {
+    "state": "OPEN",
+    "isDraft": false,
+    "mergeStateStatus": "BLOCKED",
+    "mergeCommit": null,
+    "autoMergeRequest": null,
+    "mergeQueueEntry": null,
+    "commits": {
+     "nodes": [
+      {
+       "commit": {
+        "statusCheckRollup": {
+         "contexts": {
+          "pageInfo": {
+           "hasNextPage": false,
+           "endCursor": null
+          },
+          "nodes": [
+           {
+            "__typename": "CheckRun",
+            "name": "lint",
+            "status": "IN_PROGRESS",
+            "conclusion": null,
+            "startedAt": "2026-12-21T03:45:00Z",
+            "annotations": {
+             "nodes": []
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "build",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "startedAt": "2026-12-21T03:45:00Z",
+            "annotations": {
+             "nodes": []
+            }
+           }
+          ]
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}
