@@ -916,7 +916,7 @@ def selftest():
     cases.append(('migrate comments', migration_comments,
                   [(4, cleared_comment), (21, cleared_comment)]))
     cases.append(('migrate keeps Dependencies field',
-                  triage.missing_fields(new_bodies[9]), []))
+                  triage.missing_fields(new_bodies.get(9)), []))
     cases.append(('migrate leaves pull requests alone',
                   (any(args[:1] == ('pr',) for args, _ in writes),
                    any('o/r#8' in line for line in lines),
