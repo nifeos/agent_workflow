@@ -7,9 +7,19 @@ THE POLICY. `POLICY_ENV` (`AGENT_WORKFLOW_ORCHESTRATOR`) names an explicit TOML 
 variable is unset, the policy is `$XDG_CONFIG_HOME/agent_workflow/orchestrator.toml`, with
 `~/.config` when `XDG_CONFIG_HOME` is unset or empty. A policy that is absent falls back to
 `DEFAULTS` and says so once on stderr. A found file overlays `DEFAULTS` key by key; an unknown
-section or key, or a value of the wrong type or range, is refused. The eight keys are `slots`,
-`per_owner`, `disk_floor_gb`, `reserve_usd`, `prune_command`, `order`, `minutes_per_rank` and
-`starts_per_day`; `load_policy` adds `source`, the path it read or `built-in-defaults`.
+section or key, or a value of the wrong type or range, is refused. The ten keys are `slots`,
+`per_owner`, `disk_floor_gb`, `reserve_usd`, `unfinished_limit`, `unfinished_exempt`,
+`prune_command`, `order`, `minutes_per_rank` and `starts_per_day`; `load_policy` adds `source`,
+the path it read or `built-in-defaults`.
+
+`[host]` `unfinished_limit` and `unfinished_exempt` are read by the launcher's cap on unfinished
+pull requests (`script/unfinished_cap.py`). `unfinished_limit` is an integer at least 0 and is 24
+when absent. `unfinished_exempt` is a list of `<owner>/<repo>` or `<owner>/<repo>#<N>` strings,
+compared without case, and is `[]` when absent; an entry covers itself only, not its sub-issues or
+the issues it blocks. Both come from `CAP_DEFAULTS`. A launcher from a checkout older than the one
+that added them refuses a whole policy file that holds either (`unknown key`), so a person adds
+them only after the checkout that the fleet runs from has this code. Both names are provisional,
+minted by lane/unfinished-cap.
 
 `[pass]` `starts_per_day` is read by `script/orchestrator pass` alone, is an integer at least 0
 (0 means that a pass starts nothing) and is 200 when absent, from `PASS_DEFAULTS`. It counts the
@@ -137,8 +147,12 @@ DEFAULTS = {
 # The keys only `script/orchestrator pass` reads, apart from DEFAULTS, which the launcher's
 # self-test compares.
 PASS_DEFAULTS = {'starts_per_day': 200}
+# The launcher's cap on unfinished pull requests, apart from DEFAULTS for the same reason.
+CAP_DEFAULTS = {'unfinished_limit': 24, 'unfinished_exempt': []}
+UNFINISHED_ENTRY = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(#[1-9][0-9]*)?')
 SECTIONS = {
-    'host': ('slots', 'per_owner', 'disk_floor_gb', 'reserve_usd'),
+    'host': ('slots', 'per_owner', 'disk_floor_gb', 'reserve_usd', 'unfinished_limit',
+             'unfinished_exempt'),
     'remediate': ('prune_command',),
     'queue': ('order', 'minutes_per_rank'),
     'pass': ('starts_per_day',),
@@ -224,6 +238,14 @@ def _check_value(path, key, value):
     elif key == 'starts_per_day':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: starts_per_day must be an integer at least 0')
+    elif key == 'unfinished_limit':
+        if not _is_int(value) or value < 0:
+            raise Error(f'{path}: unfinished_limit must be an integer at least 0')
+    elif key == 'unfinished_exempt':
+        if not isinstance(value, list) or not all(
+                isinstance(entry, str) and UNFINISHED_ENTRY.fullmatch(entry) for entry in value):
+            raise Error(f"{path}: unfinished_exempt must be a list of '<owner>/<repo>' or "
+                        f"'<owner>/<repo>#<N>' strings")
 
 
 def _overlay(path, document, values):
@@ -240,16 +262,16 @@ def _overlay(path, document, values):
 
 
 def load_policy(env=None, announce=True):
-    """The flat policy: the eight keys and `source`. A missing default file falls back to
-    DEFAULTS and PASS_DEFAULTS and says so on stderr; an explicit file that is missing or bad is an
-    Error."""
+    """The flat policy: the ten keys and `source`. A missing default file falls back to
+    DEFAULTS, PASS_DEFAULTS and CAP_DEFAULTS and says so on stderr; an explicit file that is missing
+    or bad is an Error."""
     env = os.environ if env is None else env
     explicit = env.get(POLICY_ENV)
     path = policy_path(env)
     if not os.path.exists(path):
         if explicit:
             raise Error(f'{path}: no such policy file')
-        values = {**DEFAULTS, **PASS_DEFAULTS}
+        values = {**DEFAULTS, **PASS_DEFAULTS, **CAP_DEFAULTS}
         values['source'] = 'built-in-defaults'
         if announce:
             print(_defaults_line(DEFAULTS), file=sys.stderr)
@@ -261,7 +283,7 @@ def load_policy(env=None, announce=True):
         raise Error(f'{path}: cannot read: {err.strerror}')
     except (tomllib.TOMLDecodeError, ValueError) as err:
         raise Error(f'{path}: cannot parse: {err}')
-    values = {**DEFAULTS, **PASS_DEFAULTS}
+    values = {**DEFAULTS, **PASS_DEFAULTS, **CAP_DEFAULTS}
     _overlay(path, document, values)
     values['source'] = path
     return values

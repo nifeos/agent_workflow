@@ -5371,6 +5371,8 @@ def selftest_orchestrator(expect):
                     'prune_command': 'python3 helpers/prune_worktrees.py --remove && '
                                      'python3 helpers/prune_build_output.py --remove',
                     'order': 'oldest-waiting-first', 'minutes_per_rank': 60})
+            expect('orchestrator example cap keys',
+                   (got['unfinished_limit'], got['unfinished_exempt']), (24, ['o/r', 'o/r#7']))
             empty_config = os.path.join(work, 'empty-config')
             buffer = io.StringIO()
             with contextlib.redirect_stderr(buffer):
@@ -5379,6 +5381,8 @@ def selftest_orchestrator(expect):
             expect('orchestrator defaults values',
                    {key: got[key] for key in orchestrator.DEFAULTS},
                    dict(orchestrator.DEFAULTS))
+            expect('cap 14 the cap keys default',
+                   (got['unfinished_limit'], got['unfinished_exempt']), (24, []))
             expect('orchestrator defaults line', buffer.getvalue(),
                    'orchestrator: using built-in defaults (slots=4 per_owner=1 '
                    'disk_floor_gb=10 reserve_usd=1.0 prune_command="" '
@@ -5405,7 +5409,14 @@ def selftest_orchestrator(expect):
                     ('floor negative', '[host]\ndisk_floor_gb = -1\n'),
                     ('reserve text', '[host]\nreserve_usd = "1"\n'),
                     ('prune a number', '[remediate]\nprune_command = 1\n'),
-                    ('order other', '[queue]\norder = "newest-waiting-first"\n')):
+                    ('order other', '[queue]\norder = "newest-waiting-first"\n'),
+                    ('cap 14 limit negative', '[host]\nunfinished_limit = -1\n'),
+                    ('cap 14 limit a bool', '[host]\nunfinished_limit = true\n'),
+                    ('cap 14 limit text', '[host]\nunfinished_limit = "3"\n'),
+                    ('cap 14 exempt a string', '[host]\nunfinished_exempt = "o/r"\n'),
+                    ('cap 14 exempt a number', '[host]\nunfinished_exempt = ["o/r", 1]\n'),
+                    ('cap 14 exempt no owner', '[host]\nunfinished_exempt = ["r"]\n'),
+                    ('cap 14 exempt number zero', '[host]\nunfinished_exempt = ["o/r#0"]\n')):
                 bad = os.path.join(work, 'bad-value.toml')
                 with open(bad, 'w', encoding='utf-8') as f:
                     f.write(body)
@@ -5413,6 +5424,11 @@ def selftest_orchestrator(expect):
                        error_of(lambda: orchestrator.load_policy(
                            env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)) is not None,
                        True)
+            with open(bad, 'w', encoding='utf-8') as f:
+                f.write('[host]\nunfinished_limit = 0\nunfinished_exempt = ["O/r", "o/r#70"]\n')
+            got = orchestrator.load_policy(env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)
+            expect('cap 14 the cap keys are read',
+                   (got['unfinished_limit'], got['unfinished_exempt']), (0, ['O/r', 'o/r#70']))
             expect('orchestrator refuses an explicit missing policy',
                    'no such policy file' in
                    (error_of(lambda: orchestrator.load_policy(
