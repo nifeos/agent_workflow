@@ -574,17 +574,27 @@ orchestrator's state file while no launcher runs; no key means started.
 
 A senior engineer that the launcher started may not start its junior, so it leaves a hand-off record
 on the host. `script/orchestrator pass` does one round and exits: it starts the juniors whose
-hand-offs wait on this host, oldest first. It calls no model and waits for no run. It adds no timer:
-a person runs it, and nothing here starts, enables or installs anything. Like `pause` and `start`,
-it is refused inside a session the launcher started. `script/orchestrator pass --dry-run` prints
-what a pass would do, starts nothing and is allowed there. `script/orchestrator status` also prints
-the last pass.
+hand-offs wait on this host, oldest first, and then a repository owner in each repository that
+passes the seating tests of `skills/queue/SKILL.md`, while two slots are free for each. The two free
+slots are for the owner and its first lane. It calls no model and waits for no run. It adds no
+timer: a person runs it, and nothing here starts, enables or installs anything. Like `pause` and
+`start`, it is refused inside a session the launcher started. `script/orchestrator pass --dry-run`
+prints what a pass would do, starts nothing and is allowed there. `script/orchestrator status` also
+prints the last pass.
 
 A pass ends without a start when the fleet is paused, when the checkout that holds the launcher is
-on a branch, when no hand-off waits, when no slot is free, when the daily limit is used up, when the
-last runs do not show that the provider answers, or when GitHub's hourly GraphQL allowance is low.
-`script/orchestrator_pass.py` states each limit and what each refusal of `junior-start` does to a
-pass, and every pass adds one line to `pass.log`, beside the orchestrator's state file.
+on a branch, when no slot is free, when the daily limit is used up, when the last runs do not show
+that the provider answers, or when GitHub's hourly allowance is low. `script/orchestrator_pass.py`
+states each limit and what each refusal of `junior-start` does to a pass, and every pass adds one
+line to `pass.log`, beside the orchestrator's state file.
+
+An idle pass costs 1 REST request and 1 GraphQL point, and once an hour 1 search request; at a pass
+every 5 minutes that is 288 of each a day. The full check of a repository runs at most once in 15
+minutes, and once an hour when nothing changes there, and costs a few requests for its issues and
+asks and more for each blocker, ready issue, held issue and open pull request it reads. A repository
+rests 30 minutes after a pass tried to seat it or its seat ended, and 120 minutes after a seat that
+failed or started no lane, because the seating tests do not see the whole launchable test. A pass
+does not move its checkout yet (nifeos/agent_workflow#462).
 
 The policy may hold `[pass]` with `starts_per_day`, 200 when absent; 0 means that a pass starts
 nothing. It counts only the starts that passes make, not what a started run starts in turn and not a
