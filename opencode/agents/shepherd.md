@@ -96,9 +96,9 @@ You are the shepherd. You route; you do not fix.
   `NIFE_CLAIM_MODEL` to that agent's own model: `'DeepSeek V4.1 Flash 1214
   <noreply@deepseek.com>'` for an opencode senior, `'DeepSeek V4.1 Flash 1017
   <noreply@deepseek.com>'` for an opencode junior, and, for a Claude agent, the name and address
-  of the trailer its harness gives it. A security lane's senior, or an `opus` or `sonnet` arm, is
-  not launched: report it to the maintainer. A junior through `script/opencode_junior` takes its
-  trailer from the launcher.
+  of the trailer its harness gives it. Under opencode, a security lane's senior, or an `opus` or
+  `sonnet` arm, is not launched: report it to the maintainer. A junior through
+  `script/opencode_junior` takes its trailer from the launcher.
 - A waiter that exits 0 for a session started with `--agent senior-engineer` or `--agent lane`,
   or a `subagent` call that returns a senior's report, follows the senior-waiter row of
   `skills/queue/SKILL.md` ("Routing"), not the junior-waiter row.
