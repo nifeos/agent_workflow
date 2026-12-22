@@ -435,7 +435,10 @@ The BUGS paragraph in `script/sandbox` lists what the boundary does not do.
 A senior lane is split in time, so that no senior agent supervises a long implementation loop (#42).
 The specifying senior writes the specification and has it plan-reviewed. It then mints the junior's
 identity (`script/opencode_junior mint`), takes the lane for the junior's owner string, starts a
-DeepSeek V4.1 Flash 1017 junior detached (`start --detach`) and ends. The junior carries out the
+DeepSeek V4.1 Flash 1017 junior detached (`start --detach`) and ends. A senior that the launcher
+itself started cannot start one, so it records the start with `script/opencode_junior hand-off`, and
+the session outside runs `script/opencode_junior junior-start <session>` (`skills/queue/SKILL.md`,
+"The junior hand-off"). The junior carries out the
 whole specification, gates and pushes included, and ends with an `Outcome:` line. The agent that launched
 the senior runs `script/opencode_junior wait`. When the junior ends, that agent releases the
 junior's owner and launches a fresh senior with the waiter's output: the returning senior on

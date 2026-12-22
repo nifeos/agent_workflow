@@ -96,10 +96,10 @@ head. Everything you say holds for that head.
    When the body opens with a `## Specification`, review the change against it too: each item
    done as it says, nothing done that it does not name, each commit message saying what it
    dictates, and each design file it names updated. When a `Plan send-back <n>:` comment with `n`
-   of 3 or more is followed by a `WAITING junior` line, with no `Ask:` comment between them, check
-   that each specification text applied under it is the suggested specification text of the
-   matching Blocking finding of that review verbatim; a mismatch is a Blocking finding, citing
-   both texts.
+   of 3 or more is followed by a `WAITING junior` or `WAITING junior-start` line, with no `Ask:`
+   comment between them, check that each specification text applied under it is the suggested
+   specification text of the matching Blocking finding of that review verbatim; a mismatch is a
+   Blocking finding, citing both texts.
 3. **The change.** Read the whole diff and the surrounding code it touches at both SHAs, not only
    the hunks. Describe the behavior before (base) and after (head) in concrete terms.
 4. **Correctness.** Hunt for real defects: wrong results, panics, overflow, unsoundness in
