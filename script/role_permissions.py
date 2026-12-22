@@ -4,7 +4,8 @@
     roles = role_permissions.load()
 
 `script/role_permissions.toml` holds one row per agent definition: the GitHub App permissions its
-token carries (nifeos/agent_workflow#158). Keys and values are App permission names and levels,
+token carries (nifeos/agent_workflow#158). The `github-reads` row is the exception: it belongs to a
+program, `script/gh_reads.py`, not to an agent. Keys and values are App permission names and levels,
 `read` or `write`; `metadata: read` is implied for every token and never written.
 
 `validate` returns one problem string per fault, empty when the table is clean. `load` raises
@@ -19,8 +20,9 @@ an `app` on a row with `token = false`; a row key other than `permissions`,
 on a role whose file exists is not a fault, so #160 can land in either order.
 
 `FORBIDDEN` lives in code and not in the table so that a row cannot relax it: administration,
-environments, secrets, variables and repository hooks are reachable only through the operations
-workflows (part 4).
+deployments, environments, secrets, variables and repository hooks are reachable only through the
+operations workflows (part 4), except `deployments`, which only the job of
+`.github/workflows/stable.yml` holds.
 
 BUGS. `KNOWN` covers the app permissions this table uses and the obvious neighbours, not every
 permission GitHub mints; a newly documented permission is added here or refused as unknown, which
@@ -43,7 +45,7 @@ KNOWN = frozenset({
 })
 
 FORBIDDEN = frozenset({
-    "administration", "environments", "secrets", "variables", "repository_hooks",
+    "administration", "deployments", "environments", "secrets", "variables", "repository_hooks",
 })
 
 ACTIONS_KEYS = {
