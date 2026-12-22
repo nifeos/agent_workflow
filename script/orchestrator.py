@@ -15,9 +15,19 @@ THE STATE. `default_state_path()` is `$XDG_STATE_HOME/agent_workflow/orchestrato
 `~/.local/state/agent_workflow/orchestrator.json`. Every read-modify-write holds an exclusive
 `fcntl.flock` on `orchestrator.json.lock` beside it. The directory is created 0700 and the files
 0600; `save_state` writes atomically through a temporary file and `os.replace`. The state is
-`{"rows": [...], "queue": [...], "last_prune": null-or-object}`. A row is `{"session", "owner",
-"lane", "started", "heartbeat", "pid"}`; a queue entry is `{"requested", "owner", "lane", "args"}`,
-where `args` holds what a `start` needs to run again.
+`{"rows": [...], "queue": [...], "last_prune": null-or-object, "gate": null-or-object}`. A row is
+`{"session", "owner", "lane", "started", "heartbeat", "pid"}`; a queue entry is `{"requested",
+"owner", "lane", "args"}`, where `args` holds what a `start` needs to run again.
+
+THE GATE. `gate(state)` reads the state's `gate`: no key is `(STARTED, None)`, the fleet started.
+The value must be an object whose `state` is `STARTED` or `PAUSED` and whose `since` is a
+string, and anything else raises `Error`, so a damaged or newer state refuses. `refuse_closed`
+raises `GateClosed` unless the fleet is started, naming the command a person runs to open it.
+`require_open(path)` reads a snapshot of `path` and refuses it. `set_gate(word, path)` writes
+`{"state": word, "since": utc_now()}` under the lock and returns `(word, since, changed)`, keeping
+the time and writing nothing when the state already names that word. `admit` and `drain` refuse a
+closed gate right after they load the state, before they reclaim, queue or save anything, so a start
+refused while the fleet is paused is not queued.
 
 ADMISSION AND THE QUEUE. `admit` reclaims rows whose launch pid is gone, then admits when a
 slot and the requester's `per_owner` cap allow and, under `order = "earliest-deadline-first"`,
@@ -93,10 +103,17 @@ DEADLINE_ORDER = 'earliest-deadline-first'
 ORDERS = (ORDER, DEADLINE_ORDER)
 EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
 LATEST = datetime.datetime.max.replace(tzinfo=datetime.timezone.utc)
+STARTED = 'started'
+PAUSED = 'paused'
+GATES = (STARTED, PAUSED)
 
 
 class Error(Exception):
     """A refusal the launcher turns into its own `Failure` at the call site."""
+
+
+class GateClosed(Error):
+    """A start refused because the fleet is paused."""
 
 
 # ---- the policy --------------------------------------------------------------------------------
@@ -268,6 +285,47 @@ def snapshot(path=None):
         return load_state(path)
 
 
+def gate(state):
+    """The state's gate: `(word, since)`, and `(STARTED, None)` when it names none."""
+    if 'gate' not in state:
+        return STARTED, None
+    value = state['gate']
+    if (isinstance(value, dict) and value.get('state') in GATES
+            and isinstance(value.get('since'), str)):
+        return value['state'], value['since']
+    raise Error(f'the state names no known gate: {json.dumps(value)}')
+
+
+def refuse_closed(state):
+    """Raise `GateClosed` unless the fleet is started, naming the command that opens it."""
+    word, since = gate(state)
+    if word == STARTED:
+        return
+    raise GateClosed(f'the fleet is paused since {since}; a person runs script/orchestrator start')
+
+
+def require_open(path=None):
+    """Refuse a snapshot of `path` when the fleet is paused; a damaged gate is an `Error`."""
+    refuse_closed(snapshot(path))
+
+
+def set_gate(word, path=None):
+    """Set the state's gate to `word`; return `(word, since, changed)`.
+
+    The word the state already names keeps its `since` and writes nothing. A damaged gate raises,
+    for every word.
+    """
+    path = default_state_path() if path is None else path
+    with locked(path):
+        state = load_state(path)
+        old_word, old_since = gate(state)
+        if old_word == word:
+            return old_word, old_since, False
+        state['gate'] = {'state': word, 'since': utc_now()}
+        save_state(path, state)
+        return word, state['gate']['since'], True
+
+
 def is_alive(pid):
     """Whether `pid` is a live process: `PermissionError` means alive, a missing pid dead."""
     if not _is_int(pid) or pid <= 0:
@@ -422,6 +480,7 @@ def admit(policy, path, request, session, owner, lane, pid, measure=disk_free_gb
     """
     with locked(path):
         state = load_state(path)
+        refuse_closed(state)
         reclaim_stale(state, out=out)
         rows = state['rows']
         slots = policy['slots']
@@ -486,6 +545,7 @@ def drain(policy, path, make_session, measure=disk_free_gb, run_shell=run_shell,
     """Start the queued request `next_index` names when the slot table and the owner cap allow."""
     with locked(path):
         state = load_state(path)
+        refuse_closed(state)
         reclaim_stale(state, out=out)
         if not state['queue']:
             save_state(path, state)

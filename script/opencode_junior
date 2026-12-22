@@ -191,15 +191,21 @@ session. A detached start that fails once its state file is written leaves its r
 `withdraw <session>` removes a record nobody wants started, a cut-short one included, and prints
 `withdrawn <session>`; a launched session withdraws only its own. It does not stop a `junior-start`
 that already runs, so withdraw a `hand-off-starting` record only when none runs for that session.
-Every refusal is exit 1, or 2 when `continue` does not find the session, and the first line on
-stderr says why. The names `hand-off`, `junior-start`
+Every refusal is exit 1, or 2 when `continue` does not find the session or the fleet is paused, and
+the first line on stderr says why. The names `hand-off`, `junior-start`
 and `withdraw` are provisional, minted 2026-12-22 (UTC) by lane/178-junior-start. `status` lists each waiting record,
 after the queue, as `hand-off <session> owner=<owner> pull_request=<pr> kind=<start|continue>
 requested=<time> worktree=<path>`, and each taken one that has not finished as `hand-off-starting
 ...`.
 
 `start` is the host's one fork point and takes its limits from the orchestrator
-(`script/orchestrator.py`, imported through `load_orchestrator()`). The policy is the TOML file
+(`script/orchestrator.py`, imported through `load_orchestrator()`). The gate comes first: while
+`script/orchestrator pause` holds, `start`, `continue`, `drain` and `junior-start` refuse before
+they read or rename a file, read the credit or mint an agent, with the first line on stderr saying
+`the fleet is paused since <time>; a person runs script/orchestrator start` and exit 2; a gate that
+closes between that test and `admit` or `drain` refuses the same way. `mint`, `hand-off`,
+`withdraw`, `wait`, `status`, `agent` and `check` read no gate, since they start nothing, and a
+start that `drain` admitted does not test the gate again. The policy is the TOML file
 `$AGENT_WORKFLOW_ORCHESTRATOR` names, else `$XDG_CONFIG_HOME/agent_workflow/orchestrator.toml`,
 else the built-in defaults (slots 4, one session per owner, a 10 GB floor, a 1.00 USD reserve, no
 prune command). Before minting, `start` reads the provider credit and refuses a remaining amount
@@ -457,8 +463,8 @@ leaves an orphan that exits at once, which must be gone while the run still last
 that run must report opencode's own exit code, 3. On Linux it also runs `run_junior` in process with
 opencode's exit status left uncollected for 1.5 s, and the run must still report 3.
 
-Exit 0 on success, 2 when `wait` times out or `continue` cannot find the session under the worktree,
-and 1 on bad usage or any failure.
+Exit 0 on success, 2 when `wait` times out, `continue` cannot find the session under the worktree
+or the fleet is paused, and 1 on bad usage or any failure.
 
 Name: provisional, minted 2026-12-13 (UTC) in nifeos/agent_workflow#37.
 
@@ -2012,6 +2018,18 @@ def load_orchestrator(path=ORCHESTRATOR_PATH):
     return module
 
 
+def refuse_gate():
+    """Refuse a start while the fleet is paused: `GateClosed` is a `Refusal`, any other `Error` a
+    `Failure`. `script/orchestrator` holds the gate in the orchestrator's state file."""
+    module = load_orchestrator()
+    try:
+        module.require_open()
+    except module.GateClosed as err:
+        raise Refusal(str(err))
+    except module.Error as err:
+        raise Failure(str(err))
+
+
 def load_repo_config(path=REPO_CONFIG_LOADER):
     """agents/repo-owner/scripts/config.py as a module, without a `__pycache__` in the checkout."""
     saved = sys.dont_write_bytecode
@@ -2146,6 +2164,8 @@ def owner_of(ids, parent):
 
 
 def run_start(args, admitted=None):
+    if admitted is None:
+        refuse_gate()
     repository = getattr(args, 'repository', None)
     issue = getattr(args, 'issue', None)
     seat_session = getattr(args, 'seat_session', None)
@@ -2208,6 +2228,8 @@ def run_start(args, admitted=None):
                 SEAT_OWNER.format(repository=repository) if repository else owner,
                 lane, pid=os.getpid(),
                 queue=issue is None and reviewer_of is None and not handed_off)
+        except orchestrator.GateClosed as err:
+            raise Refusal(str(err))
         except orchestrator.Error as err:
             raise Failure(str(err))
         if not decision['admitted'] and issue is not None:
@@ -2301,6 +2323,7 @@ def queued_start(entry):
 
 
 def run_drain(args):
+    refuse_gate()
     orchestrator = load_orchestrator()
     try:
         policy = orchestrator.load_policy()
@@ -2309,6 +2332,8 @@ def run_drain(args):
             raise Failure(f'remaining credit {remaining:.2f} USD is under reserve '
                           f'{policy["reserve_usd"]:.2f} USD')
         result = orchestrator.drain(policy, orchestrator.default_state_path(), mint_session)
+    except orchestrator.GateClosed as err:
+        raise Refusal(str(err))
     except orchestrator.Error as err:
         raise Failure(str(err))
     if result.get('empty'):
@@ -2568,6 +2593,7 @@ def status_row_directory(row):
 
 
 def run_continue(args):
+    refuse_gate()
     if not re.fullmatch(ANY_SESSION_FORM, args.session):
         raise Failure(f'bad session {args.session!r}')
     ids = load_agent_id()
@@ -2762,6 +2788,7 @@ def run_junior_start(args):
     """Start the junior a hand-off record names. The record is renamed first, so one of two
     starters wins, and renamed back when nothing started. A start that finds no free slot is refused,
     not queued, so nothing starts later without these checks."""
+    refuse_gate()
     path = session_path(args.session, HAND_OFF)
     claimed = session_path(args.session, HAND_OFF_STARTING)
     try:
@@ -4575,8 +4602,9 @@ def selftest_hand_off(expect):
                 return (f'env -u FAKE_OPENCODE_RUN {q(script)} {" ".join(words)} > {at}.out '
                         f'2> {at}.err; echo $? > {at}.code')
 
-            def inside(role, name, lines):
-                """Run `lines` as the tool call of a launched `role`, and wait for its end."""
+            def inside(role, name, lines, wait=True):
+                """Run `lines` as the tool call of a launched `role`, and wait for its end; with
+                `wait` false, return the session before its lines have run."""
                 path, done = os.path.join(tmp, name + '.sh'), os.path.join(tmp, name + '.done')
                 with open(path, 'w') as f:
                     f.write('\n'.join([
@@ -4588,7 +4616,8 @@ def selftest_hand_off(expect):
                         FAKE_OPENCODE_RUN=f'sh {q(path)}', FAKE_OPENCODE_RUN_DONE=done)
                 session = session_of_text(r.stdout)
                 watched.append(session)
-                run('wait', session, '--timeout', '60')
+                if wait:
+                    run('wait', session, '--timeout', '60')
                 return session
 
             def offer(session, pull_request='o/r#3', where=tree):
@@ -4779,6 +4808,51 @@ def selftest_hand_off(expect):
             run('wait', mine, '--timeout', '60')
             expect('hand-off 21 the same record, whole and in its own file, starts',
                    (r.returncode, session_of_text(r.stdout)), (0, mine))
+
+            # A paused fleet holds a junior-start back, and leaves hand-off and withdraw alone,
+            # since they start nothing. The senior that hands off started before the pause and
+            # waits for it.
+            gate_file, waiting = os.path.join(tmp, 'gate-open'), os.path.join(tmp, 'gate-waiting')
+            senior = inside('senior-engineer', 'pausedsenior', [
+                f'touch {q(waiting)}; while [ ! -f {q(gate_file)} ]; do sleep 0.05; done',
+                mint.replace('/junior', '/held'), call('paused-held', *offer('$J')),
+                mint.replace('/junior', '/kept'), call('paused-kept', *offer('$J'))],
+                wait=False)
+            for _ in range(200):
+                if os.path.exists(waiting):
+                    break
+                time.sleep(0.05)
+            since = orchestrator.set_gate(orchestrator.PAUSED)[1]
+            with open(gate_file, 'w', encoding='utf-8') as f:
+                f.write('open\n')
+            run('wait', senior, '--timeout', '60')
+            held, kept = read('held'), read('kept')
+            watched.extend([held, kept])
+            expect('paused leaves hand-off alone',
+                   (result('paused-held'), result('paused-kept')),
+                   (('0', f'WAITING junior-start {held} on o/r#3'),
+                    ('0', f'WAITING junior-start {kept} on o/r#3')))
+            taken = run('withdraw', held)
+            expect('paused leaves withdraw alone',
+                   (taken.returncode, taken.stdout,
+                    [record['session'] for record in hand_offs()]),
+                   (0, f'withdrawn {held}\n', [kept]))
+            # the gh answer names another owner, so a junior-start that reads the pull request
+            # refuses with exit 1 instead of the gate's exit 2
+            answers('claude-code@h/other')
+            stopped = run('junior-start', kept, **said)
+            still = ([record['session'] for record in hand_offs()],
+                     os.path.exists(session_path(kept, HAND_OFF_STARTING)))
+            answers(f"opencode@{local_host()}/{agent_of_session(kept)}")
+            orchestrator.set_gate(orchestrator.STARTED)
+            started = run('junior-start', kept, **said)
+            run('wait', kept, '--timeout', '60')
+            expect('paused refuses junior-start',
+                   (stopped.returncode, stopped.stderr.split('\n')[0], still,
+                    started.returncode, session_of_text(started.stdout), hand_offs()),
+                   (2, f'opencode_junior: the fleet is paused since {since}; a person runs '
+                       f'script/orchestrator start', ([kept], False),
+                    0, kept, []))
     finally:
         for session in watched:
             state = read_state(session_path(session, '.json')) if session else None
@@ -5884,6 +5958,208 @@ def selftest_orchestrator(expect):
             expect('orchestrator a marked start mints nothing and starts nothing',
                    (code, 'opencode_junior: start is refused inside a lane session' in
                     err.getvalue(), len(ids.read_rows(ledger)) - before), (1, True, 0))
+
+            # The fleet's gate: a paused fleet refuses every start before it reads or renames a
+            # file, reads the credit or mints an agent, and leaves the commands that start nothing
+            # alone.
+            paused_brief = os.path.join(work, 'paused-brief.md')
+            with open(paused_brief, 'w', encoding='utf-8') as f:
+                f.write('do the thing')
+
+            def gate_args(**fields):
+                class Start:
+                    pass
+                args = Start()
+                args.worktree = fields.get('worktree', work)
+                args.brief = fields.get('brief', paused_brief)
+                args.model = fields.get('model')
+                args.title = fields.get('title')
+                args.timeout = fields.get('timeout', 5)
+                args.session = fields.get('session')
+                args.detach = fields.get('detach', False)
+                args.pull_request = fields.get('pull_request')
+                args.repository = fields.get('repository')
+                args.issue = fields.get('issue')
+                args.seat_session = fields.get('seat_session')
+                args.reviewer_of = fields.get('reviewer_of')
+                args.rank = fields.get('rank')
+                args.line = fields.get('line', False)
+                args.parent = fields.get('parent', 'none')
+                args.agent = fields.get('agent')
+                args.handed_off = fields.get('handed_off', False)
+                return args
+
+            def gate_refusal(thunk):
+                """`(class, message)` of the refusal `thunk` raises, with its output kept out."""
+                try:
+                    with contextlib.redirect_stdout(io.StringIO()), \
+                            contextlib.redirect_stderr(io.StringIO()):
+                        thunk()
+                except Refusal as exc:
+                    return 'Refusal', str(exc)
+                except Failure as exc:
+                    return 'Failure', str(exc)
+                return 'none', None
+
+            def gate_refused(thunk):
+                """The refusal of `thunk`, the processes it started and whether it read credit."""
+                started = []
+                credit = {'read': False}
+
+                class Recorder:
+                    def __init__(self, command, **kwargs):
+                        started.append(command)
+                        self.pid = 0
+
+                    def wait(self, timeout=None):
+                        return 0
+
+                def counted(*args, **kwargs):
+                    credit['read'] = True
+                    return (None, 0.0)
+
+                real_popen, real_credit = subprocess.Popen, orchestrator.credit_state
+                subprocess.Popen, orchestrator.credit_state = Recorder, counted
+                try:
+                    kind, message = gate_refusal(thunk)
+                finally:
+                    subprocess.Popen, orchestrator.credit_state = real_popen, real_credit
+                return kind, message, started, credit['read']
+
+            def gate_close(word):
+                """Close or open the gate through the orchestrator module, and return its time."""
+                return orchestrator.set_gate(word)[1]
+
+            def paused_message(since):
+                return (f'the fleet is paused since {since}; a person runs '
+                        f'script/orchestrator start')
+
+            path = use('paused-start', slots=10, per_owner=10)
+            since = gate_close(orchestrator.PAUSED)
+            before = len(ids.read_rows(ledger))
+            kind, message, started, credit = gate_refused(lambda: run_start(gate_args()))
+            state = orchestrator.load_state(path)
+            expect('paused refuses a start',
+                   (kind, (message or '').startswith('the fleet is paused since'),
+                    message == paused_message(since), started, credit, state['queue'],
+                    state['rows'], len(ids.read_rows(ledger)) - before),
+                   ('Refusal', True, True, [], False, [], [], 0))
+
+            path = use('paused-seat', slots=10, per_owner=10)
+            since = gate_close(orchestrator.PAUSED)
+            seat = gate_refused(lambda: run_start(gate_args(
+                issue='o/r#9', agent='senior-engineer', detach=True,
+                seat_session='ses_' + '7' * 26)))
+            nested = gate_refused(lambda: run_start(gate_args(
+                agent=REVIEW_ROLE, parent='none', reviewer_of='ses_' + '8' * 26)))
+            expect('paused refuses a seat lane and a nested reviewer',
+                   ([(case[0], case[1] == paused_message(since), case[2], case[3])
+                     for case in (seat, nested)],
+                    orchestrator.load_state(path)['queue']),
+                   ([('Refusal', True, [], False)] * 2, []))
+
+            path = use('paused-claude', slots=10, per_owner=10)
+            since = gate_close(orchestrator.PAUSED)
+            kind, message, started, credit = gate_refused(lambda: run_start(gate_args(
+                agent=REVIEW_ROLE, model=CLAUDE_OPUS, parent='none')))
+            expect('paused refuses a Claude Code reviewer',
+                   (kind, message == paused_message(since), started, credit),
+                   ('Refusal', True, [], False))
+
+            path = use('paused-continue', slots=10, per_owner=10)
+            since = gate_close(orchestrator.PAUSED)
+            paused_session = 'ses_' + '6' * 26
+            write_state(session_path(paused_session, '.json'),
+                        {'session': paused_session, 'pull_request': 'o/r#7', 'status': 'ended',
+                         'runs': 1, 'model': FLASH})
+            with open(session_path(paused_session, '.json'), 'rb') as f:
+                before_bytes = f.read()
+            continuing = [gate_refused(lambda: run_continue(gate_args(
+                              session=paused_session, message=paused_brief))),
+                          gate_refused(lambda: run_continue(gate_args(
+                              session=paused_session, message=paused_brief, detach=True)))]
+            with open(session_path(paused_session, '.json'), 'rb') as f:
+                after_bytes = f.read()
+            expect('paused refuses continue',
+                   ([(case[0], case[1] == paused_message(since), case[2], case[3])
+                     for case in continuing], after_bytes == before_bytes),
+                   ([('Refusal', True, [], False)] * 2, True))
+
+            path = use('paused-drain', slots=10, per_owner=10)
+            orchestrator.save_state(path, {
+                'rows': [],
+                'queue': [{'requested': '2026-01-01T00:00:00Z', 'owner': 'none',
+                           'lane': 'lane',
+                           'args': request('ses_' + '5' * 26, worktree=work,
+                                           brief=paused_brief)}],
+                'last_prune': None})
+            since = gate_close(orchestrator.PAUSED)
+            kind, message, started, credit = gate_refused(lambda: run_drain(None))
+            state = orchestrator.load_state(path)
+            expect('paused refuses drain',
+                   (kind, message == paused_message(since), started, credit,
+                    [entry.get('args', {}).get('session') for entry in state['queue']],
+                    state['rows']),
+                   ('Refusal', True, [], False, ['ses_' + '5' * 26], []))
+
+            path = use('gate-closes', slots=10, per_owner=10)
+            orchestrator.save_state(path, {'rows': [], 'queue': [], 'last_prune': None})
+            since = gate_close(orchestrator.PAUSED)
+            real_refuse_gate = globals()['refuse_gate']
+            globals()['refuse_gate'] = lambda: None
+            try:
+                admitted = gate_refusal(lambda: run_start(gate_args()))
+                drained = gate_refusal(lambda: run_drain(None))
+            finally:
+                globals()['refuse_gate'] = real_refuse_gate
+            state = orchestrator.load_state(path)
+            expect('gate closes before admission',
+                   ([case for case in (admitted, drained)], state['rows'], state['queue']),
+                   ([('Refusal', paused_message(since))] * 2, [], []))
+
+            path = use('started-again', slots=10, per_owner=10)
+            gate_close(orchestrator.PAUSED)
+            gate_close(orchestrator.STARTED)
+            before = len(ids.read_rows(ledger))
+            code, said, started, out, err = called(lambda: run_start(gate_args()))
+            state = orchestrator.load_state(path)
+            expect('started again allows a start',
+                   (said, len(started), len(ids.read_rows(ledger)) - before,
+                    state['queue'], state['rows']),
+                   (None, 1, 1, [], []))
+
+            path = use('paused-leaves', slots=10, per_owner=10)
+            gate_close(orchestrator.PAUSED)
+            waited_session = 'ses_' + '9' * 26
+            write_state(session_path(waited_session, '.json'),
+                        {'session': waited_session, 'agent': AGENT, 'pull_request': 'o/r#7',
+                         'worktree': work, 'status': 'ended', 'exit': 0, 'runs': 1,
+                         'summary': 'session x\nexit 0\nlog /l.jsonl\n\nOutcome: done\n'
+                                    'Report.\n'})
+            waited = io.StringIO()
+            with contextlib.redirect_stdout(waited), contextlib.redirect_stderr(io.StringIO()):
+                waited_code = run_wait(gate_args(session=waited_session, timeout=0, line=True))
+            text = io.StringIO()
+            try:
+                orchestrator.credit_state = credit_forbidden
+                with contextlib.redirect_stdout(text), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    status_code = run_status(parse(['status', '--line'])[1], count=lambda: 2)
+            finally:
+                orchestrator.credit_state = real_credit
+            before = len(ids.read_rows(ledger))
+            minted = io.StringIO()
+            with contextlib.redirect_stdout(minted), contextlib.redirect_stderr(io.StringIO()):
+                mint_code = run_mint(gate_args(parent='none'))
+            mint_lines = minted.getvalue().split('\n')
+            expect('paused leaves wait, status, mint, hand-off and withdraw',
+                   (waited_code, waited.getvalue().split('\n')[0], status_code, text.getvalue(),
+                    mint_code, mint_lines[0].startswith('session ses_'),
+                    mint_lines[1].startswith('agent '), mint_lines[2].startswith('owner '),
+                    len(ids.read_rows(ledger)) - before),
+                   (0, f'junior-engineer {waited_session} done o/r#7 exit=0 \u00b7 Report.', 0,
+                    'slots 0/10 \u00b7 launchable 2 \u00b7 queued 0\n',
+                    0, True, True, True, 1))
     finally:
         globals()['load_orchestrator'] = real_loader
         for name, value in saved.items():
