@@ -346,10 +346,11 @@ When the Claude subscription's limit is reached, no reviewer runs: a review wait
 and the sweep leaves it standing until the limit resets. The launcher is the test: `script/opencode_junior
 start` exits with `Claude Code did not start the reviewer` and the reason. Do not assume the state;
 see the refusal. A review answers the wait as
-`script/stale_lanes` ("RULE 5") says. The shepherd starts the reviewer at each sweep. A start
-refused for a slot waits in the review queue, and one refused for another reason waits for the
-sweep, which tries it again. `script/orchestrator pass` runs `script/review_wait next` first, and
-the session that runs the orchestrator runs it at each check, before it seats or sweeps.
+`script/stale_lanes` ("RULE 5") says. Only a review by a member of a trusted organization or by the
+reviewer's App counts; any other leaves the wait standing. The shepherd starts the reviewer at each
+sweep. A start refused for a slot waits in the review queue, and one refused for another reason
+waits for the sweep, which tries it again. `script/orchestrator pass` runs `script/review_wait next`
+first, and the session that runs the orchestrator runs it at each check, before it seats or sweeps.
 
 Whoever starts a plan or final reviewer starts it under `script/review_wait run <owner>/<repo>#<N>
 -- start ...`, which is the waiter on its exit: the launcher's foreground `start` returns when the
