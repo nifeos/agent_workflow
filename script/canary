@@ -223,7 +223,9 @@ def checkout_changes(path):
     """`none`, `uncommitted` or `unknown`: whether the checkout at `path` is its HEAD commit."""
     junior, _module = modules()
     # with --branch a success always prints a `##` line, so no output is a failure
-    lines = junior.git_out(path, 'status', '--porcelain', '--branch').splitlines()
+    # a user's status.showUntrackedFiles must not hide a file
+    lines = junior.git_out(path, 'status', '--porcelain', '--branch',
+                           '--untracked-files=normal').splitlines()
     if not lines:
         return 'unknown'
     return 'none' if len(lines) == 1 and lines[0].startswith('##') else 'uncommitted'
@@ -1629,6 +1631,9 @@ def check_commit(rig, expect):
     write(tracked, 'one\n')
     write(os.path.join(checkout, 'untracked'), '')
     check('an untracked file', checkout, 'uncommitted', f'commit {head} with uncommitted changes')
+    git('config', 'status.showUntrackedFiles', 'no')
+    check('an untracked file that the configuration hides', checkout, 'uncommitted',
+          f'commit {head} with uncommitted changes')
     check('no repository', plain, 'unknown', 'commit unknown, changes unknown')
 
 
