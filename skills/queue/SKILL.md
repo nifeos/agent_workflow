@@ -25,17 +25,33 @@ Read the repository's own `AGENTS.md` first; it wins over this table.
 
 A workflow comment that says it does not arm, or that a person merges its pull request, is not a
 hold and not an architect fork: arm any ready, green pull request by this table, including one a
-bot or a workflow opened (a pin bump, generated pages, metrics). The holds are the ones the
-repository's checks enforce: a hold label such as `needs-architect`, a `Held on` or `Blocked-by:`
-line, a draft, or a red check.
+bot or a workflow opened (a pin bump, generated pages, metrics). The holds are:
+
+- a hold label: `needs-architect`, `needs-bench`, `blocked`, `held-by-lane` or
+  `held-for-red-trunk`;
+- a body line that opens `Do not mark this pull request ready`;
+- a body line that opens `Held on` or `Blocked-by:`, or `Blocked on` or `Blocked by` and an issue or a
+  pull request, even one inside a code block;
+- an unresolved review thread, in every repository ("Routing"). `mergeStateStatus` does not name it;
+- a draft, a red check or any other unmet branch rule (`mergeStateStatus` is not CLEAN).
 
 | repository | how to arm |
 |---|---|
-| nifeos/nife | `helpers/arm.sh <N>`, after `gh pr ready <N>` and once the ready run's lint has passed (nife's lint fails a draft on purpose) |
+| nifeos/nife | `helpers/arm.sh <N>`, after `gh pr ready <N>` and once the ready run's lint has passed (nife's lint fails a draft on purpose); the owner line is kept until then, as below |
 | nifeos/record | `gh pr merge <N> --auto --merge`; the merge queue takes it from there |
 | nifeos/basalt | `gh pr merge <N> --auto --merge` |
 | nifeos/agent_workflow | `gh pr merge <N> --auto --merge` |
+| nifeos/fuzz-host | `gh pr merge <N> --auto --merge` |
 | a partsfoundry crate | `gh pr merge <N> --auto --merge` |
+
+In a repository whose row waits for the ready run (`nifeos/nife`), the session that marks a pull
+request ready keeps its owner line until it has armed it or routed the failure. It runs `gh pr ready
+<N>`, then `script/pr_wait <owner>/<repo>#<N> --timeout 3000` ("The watcher"), arms on the `unarmed`
+event, routes any other event by "Routing", and only then sets the owner to `none`. On `timeout` it
+sets the owner to `none` and leaves the arming to the sweep's `arm` route ("Armed"). This binds a
+Claude Code lane and an owner. An opencode senior cannot wait, so it releases the owner line after
+`gh pr ready <N>` and ends with a `WAITING watch` line (`agents/senior-engineer.md`, "Ready and
+arm"). A sweep starts no watcher and follows "The finished draft" instead.
 
 ## Armed
 
@@ -45,6 +61,22 @@ whatever its merge state. GitHub clears `autoMergeRequest` when a pull request e
 alone counts. Armed and CLEAN but not queued for two sweeps in a row is not armed: arm it again. A
 pull request Dependabot opened is never armed again by this rule; it routes by "Dependency
 reviews".
+
+Marking a pull request ready asks for it to be armed. The sweep arms one that is ready, CLEAN, not
+held and not armed, whoever its owner line names, and changes no owner line: `script/stale_lanes`
+prints it with the route `arm`, and its header gives the exact test. It never prints one whose author
+is not trusted, one from a fork, or one that waits for a review nobody has answered. Five kinds are
+not armed by this rule:
+
+- a pull request Dependabot opened routes by "Dependency reviews";
+- a ready one from a fork is reported to the maintainer;
+- a ready one by any other author who is not trusted, such as a workflow's pin bump, routes by
+  "Routing";
+- one with an unresolved review thread, which the script does not read, takes the threads-open row in
+  "Routing";
+- one whose review wait was answered by anything but a final review that is clean on the current head
+  (`agents/senior-engineer.md`, "Ready and arm") goes to a senior. The shepherd reads the review first
+  (`agents/shepherd.md`, "Stalled lanes").
 
 ## The owner line
 
@@ -98,14 +130,23 @@ Rules:
   read it: `git config extensions.worktreeConfig true` and
   `git config --worktree lane.owner <owner>`.
 - **Hand off**: a lane that ends sets `none` with the time. The shepherd releases a lane the same
-  way on a `new-lane` route (`agents/shepherd.md`, "Stalled lanes"), and the maintainer one whose
-  owner it knows has ended; the next agent takes it. Nobody writes another agent's id onto the line,
-  except that a bracketed lane's specifying senior writes the owner string that
+  way on a `new-lane` or `release` route (`agents/shepherd.md`, "Stalled lanes"), and the maintainer
+  one whose owner it knows has ended; the next agent takes it. Nobody writes another agent's id onto
+  the line, except that a bracketed lane's specifying senior writes the owner string that
   `script/opencode_junior mint` printed for the junior it is about to start
   (`agents/senior-engineer.md`, step 6). In a bracketed lane, whoever runs the junior waiter
   releases the junior's owner when the junior ends, or a pass, for an end that nobody took in ten
   minutes. A pull request parked for the architect or the bench has its owner set to `none`, with
   the time, when it is parked.
+- **A remote owner goes stale.** An owner on another host cannot be asked whether it still runs, so
+  its pull request answers for it. It is stale when its `since` time and the newest push, body edit,
+  and comment or review by a trusted author ("Routing") are all more than two hours old.
+  `script/stale_lanes` prints `release` for a stale one and `leave` for a live one, and neither for a
+  pull request whose own author is not trusted. On `release` the shepherd reads the pull request
+  again, posts `Owner stale: <owner> idle since <time>; released`, with the newest of those times,
+  sets the owner to `none`, and routes the pull request in the same turn as one that nobody owns. One
+  that is armed and can still move is left to the queue, and a fork's owner line is never read this
+  way.
 - **Juniors** work under the owner their brief names: the senior's, or in a bracketed lane their
   own string. They read the line, confirm it, and never rewrite it or set `lane.owner`. Where the
   rule hook is wired, it lets a `junior-engineer` commit under an owner whose UUID is among its
@@ -349,7 +390,7 @@ threads-open row instead of arming it. List the threads with the first query in
 |---|---|
 | `check-failed`, and the log shows a flake or an infrastructure failure (a lost runner, a network timeout, a rate limit, or an `actions/checkout` that could not reach github.com) | re-run the failed jobs once (`gh run rerun <run> --failed`); a second failure on the same check routes as a real one, unless its log still shows the infrastructure signature. A job that failed in checkout did not read the change, so its name is not evidence about it |
 | `behind`, `dirty`, `check-failed`, `queue-unmergeable`, `ejected` or `threads-open`, on a pull request Dependabot opened | `behind` or `dirty`: first run the command test under "Dependency reviews"; when it finds nothing pending, comment `@dependabot rebase` on it, and its new head waits for a new review. Any other: report it to the maintainer. Never push to it, and never brief an agent to push to it or arm it |
-| `unarmed` or `auto-merge-off`, and the pull request is ready and green, and Dependabot did not open it | arm it, by the table above; with an unresolved review thread, take the threads-open row instead |
+| `unarmed` or `auto-merge-off`, and the pull request is ready and green, and Dependabot did not open it | report one from a fork to the maintainer; otherwise arm it, by the table above; with an unresolved review thread, take the threads-open row instead |
 | `unarmed` or `auto-merge-off` on a pull request Dependabot opened (`dependabot[bot]`) | "Dependency reviews" below |
 | `behind` or `dirty` with a mechanical cause (main to merge in, a CHANGELOG conflict, a pin bump) | a `junior-engineer`, with a short specification in its brief |
 | `check-failed` on a real test, proof or design failure; `queue-unmergeable` or `ejected` with a cause in the code | resume the agent the owner line names where its harness has a way to message it (SendMessage, or `script/opencode_junior continue`); otherwise, or when nobody owns the lane, start a `senior-engineer` with the event in its brief |
@@ -563,6 +604,41 @@ comments again just before posting, then puts an ask on the pull request
 to do about each, or from the specification and the last comment when there is no review. The row
 becomes `parked: sweep (owner ask)`. Never route a stalled draft to a lane.
 
+## The finished draft
+
+A senior marks its own draft ready and arms it (`agents/senior-engineer.md`, "Ready and arm"). When
+its session stopped before it did, the sweep's shepherd does. A draft is finished when all of these
+hold, with a comment counted only from a trusted author ("Routing"):
+
+- its author is trusted (`agents/shepherd.md`, "Work", first bullet), it is not from a fork, and its
+  owner line names `none`;
+- its `Plan review:` line says `each finding answered` or `not required (<why>)`, and its
+  `Code review:` line says `each finding answered`;
+- its final review is clean on the current head, as `agents/senior-engineer.md` ("Ready and arm")
+  defines it;
+- its checks are green: `mergeStateStatus` is CLEAN. In `nifeos/nife`, whose lint fails a draft on
+  purpose, the newest run of every check but `lint` is SUCCESS, SKIPPED or NEUTRAL, and `lint` failed
+  with `draft: lint not run`;
+- it has no hold ("Arming, per repository") but the draft itself, so no review thread on it is
+  unresolved. In `nifeos/nife` the `lint` above is no hold either. The `blocked` label is not a hold
+  here, because the stale workflow puts it on every draft whose body has no `Blocked on:` line. A
+  `Blocked on:` line in prose also holds the draft while what it names has not happened. `nothing`, or
+  only the marking ready or the arming that this section does, does not hold it;
+- it has no `Ask:` that waits for its ruling, no review wait that nobody has answered, and no brief,
+  comment or body line that keeps the arming for someone.
+
+Mark it ready in one turn, in this order: take the owner line, remove the `blocked` label, run
+`gh pr ready <N>`, arm it by its row, and set the owner to `none`. In `nifeos/nife` the row waits for
+the ready run, and a sweep starts no watcher, so set the owner to `none` right after `gh pr ready
+<N>`, record `parked: sweep (no watch run)` and report `WAITING watch <owner>/<repo>#<N>`: the watch
+run arms it ("The watch run"), and the `arm` route is the backstop.
+
+Two drafts that are nearly finished are left as they are. One whose `Code review:` line says `not
+required (<why>)` is reported to the maintainer as `finished, no code review`, since no reviewed head
+exists to compare. One held only by an unresolved review thread, and by the BLOCKED state it causes
+where the branch rules require resolution, takes the threads-open row ("Routing"), and the next sweep
+reads it again. A shepherd resolves no thread.
+
 ## The hourly sweep
 
 The session that runs the orchestrator starts the sweeps, from its own session, for as long as it
@@ -642,8 +718,8 @@ Each sweep runs these steps:
 2. Run `script/stale_lanes` from a checkout of nifeos/agent_workflow. Each pull request it lists
    is routed by its route, the word after `idle <minutes>m`, in step 9, as `agents/shepherd.md`
    ("Stalled lanes") says, whatever its row says. A listing alone never releases an owner line;
-   only a `new-lane` route does, in the turn that starts the next agent. A pull request labelled
-   `stalled` ("The stalled label") is read the same way;
+   only a `new-lane` route, in the turn that starts the next agent, or a `release` route does. A pull
+   request labelled `stalled` ("The stalled label") is read the same way;
    `gh search prs --owner nifeos --owner partsfoundry --state open --label stalled` lists them.
 3. When the state file exists, list its row keys with
 
@@ -670,12 +746,13 @@ Each sweep runs these steps:
    and its local annotation updated. A row `parked: sweep (review missing)` under 24 hours old
    keeps its time, and a row `parked: sweep (review landed)` is handled as `agents/shepherd.md`
    ("Stalled lanes") says. Check too that its owner is live (`script/owner_state show
-   <owner>`); release an owner only on a `new-lane` route (step 2). For an owner
+   <owner>`); release an owner only on a `new-lane` or `release` route (step 2). For an owner
    `opencode@<host>/<session>` on this host, run `script/opencode_junior wait <session> --timeout
    0`: `running` keeps the owner live, and an ended run routes by its role's row in the table. An owner
-   on another host is that host's to check.
-5. For each draft, read its hold paragraph and check every item it waits on. Put an ask on each
-   stalled draft ("The stalled draft").
+   on another host is live unless `script/stale_lanes` printed `release` for it ("The owner line").
+5. For each draft, read its hold paragraph and check every item it waits on. Mark each finished draft
+   ready ("The finished draft"), and put an ask on each stalled one ("The stalled draft"). A draft
+   that "The finished draft" calls finished or nearly finished is never a stalled one.
 6. List the open pull requests Dependabot opened (`gh search prs --owner nifeos --owner partsfoundry
    --state open --author app/dependabot`). Route each that is not armed by "Dependency reviews",
    the command test there first. Check each that is armed as follows; when a `gh` call or the
