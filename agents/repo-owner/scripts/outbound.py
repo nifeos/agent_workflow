@@ -23,7 +23,8 @@ The outbox repository is named by `--outbox`, `REPO_OWNER_OUTBOX`, or the config
 from the owner's for approval to be independent; when they share one login, the approver runs
 `post` under their own login and the approval is a pilot-only check. `draft` warns on stderr when
 the acting login equals the configured approver. The shipped configuration names the smelter App of the
-organization that holds the outbox, so the approval is a dispatch in that repository.
+organization that holds the outbox, so the approval is a dispatch in that repository; whoever starts it
+runs `show` first and gives it the hash that `show` printed.
 
 The approval guards against a mistake. It is a boundary only against a session that holds no token
 that can start or change a workflow in the outbox's repository, administer it, or write to the
@@ -260,7 +261,7 @@ def post(args, settings):
             url = json.loads(url).get('html_url', url)
         except ValueError:
             pass
-    body = set_field(issue['body'], 'Approval', 'pending',
+    body = set_field(issue['body'], 'Approval', fields['approval'],
                      f'approved by {args.approver} at {now()}')
     body = set_field(body, 'Posted', '-', url)
     # The comment comes first: it alone makes a second `post` refuse.
@@ -570,15 +571,17 @@ def selftest():
                 globals()['gh'] = saved
             return rc, out.getvalue(), err.getvalue()
 
-        def run_audit(entry, comments, labels=('outbound-sent',), title='Outbound: o/r#5'):
+        def run_audit(entry, comments, labels=('outbound-sent',), title='Outbound: o/r#5', more=()):
             calls = []
             issue = {'number': 9, 'title': title, 'body': entry,
                      'labels': [{'name': name} for name in labels], 'createdAt': created}
+            issues = [issue] + [dict(issue, number=number, body=body, labels=[{'name': name}])
+                                for number, body, name in more]
 
             def fake_gh(*args, input_text=None):
                 calls.append(args)
                 if args[:2] == ('issue', 'list'):
-                    return json.dumps([issue])
+                    return json.dumps(issues)
                 return json.dumps([comments])
 
             values = {'outbox': 'o/out', 'approver': 'calef'}
@@ -815,6 +818,34 @@ def selftest():
                       run_audit(other_hash, [], labels=('outbound-pending', 'outbound-sent')),
                       (1, 'sent but changed #9 Outbound: o/r#5: ' + stale(held(new_hash)) + '\n',
                        0)))
+
+        raw = comment.replace(old, '\x1b[2J\u202e')
+        for label, entry, name in (
+                ('a pending entry', comment, 'outbound-pending'),
+                ('a changed pending entry', raw, 'outbound-pending'),
+                ('a changed sent entry', raw, 'outbound-sent'),
+                ('a sent entry without approval', sent, 'outbound-sent')):
+            _, out, _ = run_audit(entry, [], labels=(name,), title='Outbound: \u202eo/r#5')
+            cases.append((f'audit prints {label} with no character raw',
+                          ('#9 Outbound: \\u202eo/r#5' in out, out == visible(out)), (True, True)))
+
+        cases.append(('audit goes on after a changed entry',
+                      run_audit(other_hash, [],
+                                more=((10, other_hash, 'outbound-pending'),
+                                      (11, comment, 'outbound-pending'))),
+                      (1, f'sent but changed #9 Outbound: o/r#5: {stale(held(new_hash))}\n'
+                          'pending but changed #10 Outbound: o/r#5: '
+                          + stale(held(new_hash)).replace('entry 9:', 'entry 10:') + '\n'
+                          f'pending #11 Outbound: o/r#5 opened {created}\n', 0)))
+
+        entry = entry_of('o/r#5', 'comment', text='A\n\n**Approval:** pending').replace(
+            '**Approval:** pending\n\n**Posted:**', '**Approval:** none\n\n**Posted:**')
+        rc, _, calls = run_post(entry, approved(held(entry)))
+        recorded = edited_of(calls)
+        cases.append(('post records on the field, not in the text',
+                      (rc, error_of(lambda: check(9, parse_entry(recorded))),
+                       '**Approval:** approved by' in recorded.split('## Exact text')[0]),
+                      (0, None, True)))
 
         title = '<the reason for this message>'
         entry = entry_of('o/r', 'open-issue', title=title)

@@ -698,11 +698,12 @@ outbox approver approves, and only then is anything sent:
 
 1. `outbound.py draft` writes one entry to the private outbox repository with the target, the
    action, the title, the exact text and one hash of all four.
-2. The configured approver runs `outbound.py show <entry>`, reads the raw body it prints, and
-   approves the hash on its first line, never a hash copied from the entry. The hash and the
-   approval cover the target, the action, the title and the exact text: editing any of them, or the
-   approval comment, invalidates the approval. An entry drafted before the hash covered all four is
-   drafted again.
+2. The configured approver, or whoever starts the approver's workflow, runs
+   `outbound.py show <entry>`, reads the body it prints, in which every character but printable
+   ASCII, a line feed and a tab is shown as its escape, and approves the hash on its first line,
+   never a hash copied from the entry. The hash and the approval cover the target, the action, the
+   title and the exact text: editing any of them, or the approval comment, invalidates the
+   approval. An entry drafted before the hash covered all four is drafted again.
 3. `outbound.py post` refuses without an approval whose hash matches, posts, and records the URL
    on the entry.
 
