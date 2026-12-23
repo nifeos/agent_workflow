@@ -5,6 +5,8 @@
     script/opencode_junior start <worktree> <brief-file> (--parent <uuid|none> | --session ID)
                                  [--agent ROLE] [--model PROVIDER/MODEL] [--title TITLE]
                                  [--timeout SECONDS] [--line]
+                                 [--pull-request OWNER/REPO#N | --issue OWNER/REPO#N]
+                                                (foreground, --agent senior-engineer|lane only)
                                  [--detach (--pull-request OWNER/REPO#N | --repository OWNER/REPO |
                                            --issue OWNER/REPO#N)]
                                  [--rank N]
@@ -257,13 +259,33 @@ process lives as `alive=<yes|no>`, by the check the next admission's `reclaim_st
 queue, then `reviews waiting <n>` (always, 0 included), the number of reviews that wait in the
 host's review list (`script/review_wait`), and one line for each entry of it, the waiting ones
 first, `review <owner>/<repo>#<N> state=<waiting|running> owner=<owner> requested=<time>
-failures=<n>`, without the brief; then the hand-offs, the policy source and the budget, reading
-the state under the lock without reclaiming or writing it. An admitted row records that directory
-in `dir`; a row without one reads its session's state file, else opencode's export, else
-`unknown`. `continue` takes no slot. The disk floor runs the policy's `prune_command` once before
-refusing and prints the dry run's held list (every whitespace-bounded `--remove` deleted, never an
-added `--force`) when that does not free enough; the credit fallback sums the launcher's own
-session state `cost` lines. The example policy is `orchestrator.example.toml`.
+failures=<n>`, without the brief; then the hand-offs, the policy source, the unfinished count and
+the budget, reading the state under the lock without reclaiming or writing it. An admitted row
+records that directory in `dir`; a row without one reads its session's state file, else opencode's
+export, else `unknown`. `continue` takes no slot. The disk floor runs the policy's `prune_command`
+once before refusing and prints the dry run's held list (every whitespace-bounded `--remove`
+deleted, never an added `--force`) when that does not free enough; the credit fallback sums the
+launcher's own session state `cost` lines. The example policy is `orchestrator.example.toml`.
+
+`start` refuses a new lane while the unfinished pull requests are at the policy's `unfinished_limit`
+(default 24). A new lane is a start whose role is `senior-engineer` or `lane` and that names no
+`--pull-request`; a reviewer, a hand-off, `junior-start`, `continue`, a sweep, a repo-owner seat, a
+junior and a senior for a pull request are never checked. `script/unfinished_cap.py` says what
+counts and when a new lane starts anyway: the exempt issues and repositories of
+`unfinished_exempt`, an issue that an open lane pull request closes, a high-severity escaped defect
+and an issue that unfinished work is blocked by. A foreground `start` of a lane role names its issue
+with `--issue <owner>/<repo>#<N>` for this check, or an open pull request with `--pull-request`;
+with neither, no exception can apply. The refusal is exit 2 and one line,
+`opencode_junior: <count> unfinished pull requests, limit <n>: no new lane for <issue>`, or
+`opencode_junior: cannot count the unfinished pull requests (<reason>), limit <n>: no new lane for
+<issue>` (`a start that names no issue` for one that names none), and leaves no session, row, queue
+entry or lease. A queued start is checked again when `drain` lets it go: a refused one is dropped,
+with `opencode_junior: dropped the queued start of <lane>: <the refusal>` on stderr, and `drain`
+goes on to the next entry in the same call, so that the entry does not hold the ones behind it. The
+issue stays open for a later start. Each count that is read is kept in `unfinished.json` beside the
+orchestrator's state file, and `status` prints it after the `policy` line, with no read of its own:
+`unfinished <count>/<limit> read=<time> exempt=<list>`, or `unfinished unread/<limit> read=none`
+when no count is kept.
 
 `status --line` prints only `slots <in use>/<limit> · launchable <n> · queued <n>`. The slots and
 queue counts are those `status` prints. The launchable count is the issues that pass tests 1 to 4
@@ -297,6 +319,9 @@ state file written before the rename carries `"seat"` (null, or the repository) 
 `repository`, and reads as a junior's; a seat lane's state names its seat under `seat_session`,
 never `seat`.
 
+Without `--detach`, `--issue` names the issue for the cap on unfinished pull requests only and makes
+no seat lane.
+
 `start <dir> <brief> --agent senior-engineer|lane --parent <uuid> --detach --issue
 <owner>/<repo>#<N>` starts a seat lane: the one start a repository owner seat may run inside its
 own session. The launcher allows it only when its nearest launcher ancestor started an opencode,
@@ -305,7 +330,7 @@ on the caller's own line, whose arguments are a seat's, at the places `run_junio
 arguments, not from the caller's environment), that launcher holds the
 orchestrator row of the seat `<S>` for that repository (`repo-owner:<owner>/<repo>`), and
 `--parent` is that seat's agent (`seat_of_caller`); otherwise it is refused, with `--pull-request`,
-`--repository` or `--session`, without `--detach`, and with any other `--agent`. Its admission
+`--repository` or `--session`, and with any other `--agent`. Its admission
 owner is the seat's own owner string, so `per_owner` bounds the lanes one seat runs at once, and
 its lane is the issue, so `status` lists it as `row <session> owner=opencode@<host>/<seat uuid>
 lane=<owner>/<repo>#<N> ...` for its whole run.
@@ -363,7 +388,14 @@ or `--timeout` seconds pass (default 86400; `0` reads once). It accepts a sessio
 the return brief and exits 0. The brief's first line is
 `junior <session> <outcome> <owner>/<repo>#<N>`. A junior's outcome is `done` when the first line
 of the junior's last message is `Outcome: done` and opencode exited 0, `stopped` when it is
-`Outcome: stopped`, and `failed` otherwise. A seat's is
+`Outcome: stopped`, and `failed` otherwise. Only a junior is read that way: a session of another
+role that names a pull request (a senior, a watch run) gives `<role> <session> <word>
+<owner>/<repo>#<N>`, where the role is the state file's `agent`. The word is `ended` when opencode
+exited 0, whatever its last message says and when it is empty, and `failed` otherwise: a timeout, a
+signal, an error or `launcher gone`. Its brief names the role where a junior's says `Junior`, and
+its last line says that no stop waits for an answer, that the role's row of "Routing" in
+skills/queue/SKILL.md routes the end, and when the run started. A state with no `agent`, or with one
+that `ROLES` lacks, is a junior's. A seat's is
 `repo-owner <session> <outcome> <owner>/<repo>`, and its outcome is `succeeded` when opencode
 exited 0 and `failed` otherwise. A seat lane's is `lane <session> <outcome> <owner>/<repo>#<N>`,
 with the seat's outcomes. A sweep's, for a state that names none of a pull request, an issue or a
@@ -374,7 +406,8 @@ free counts as `failed`, with `exit launcher gone`. After the first line the bri
 the worktree, the branch, the junior's session, owner, model, run and exit, the commits
 `<base>..<head>`, the launcher's summary lines, the junior's last message, and one line saying what
 the senior it wakes does. At the timeout it prints `junior <session> running <owner>/<repo>#<N>`,
-or `repo-owner <session> running <owner>/<repo>` for a seat, `lane <session> running
+with the role in place of `junior` for another role that names a pull request, or
+`repo-owner <session> running <owner>/<repo>` for a seat, `lane <session> running
 <owner>/<repo>#<N>` for a seat lane, or `sweep <session> running` for a sweep, and exits 2. `wait`
 changes nothing.
 
@@ -613,6 +646,20 @@ through `continue`, so a Claude Code reviewer is never continued; Claude Code's 
 second ledger row for the session, beside the launcher's, so the two disagree about its identity;
 and the never-started test reads `num_turns` and `total_cost_usd` as Claude Code 2.1.354 writes
 them.
+The cap on unfinished pull requests does not check a `--pull-request` that is closed or does not
+exist: that would need a read on the road that must work when GitHub cannot be read. It does not
+check a role outside `LANE_ROLES` that claims a new issue, nor a lane that Claude Code or an
+opencode `subagent` call starts without the launcher (nifeos/agent_workflow#306). The count does not
+see a lane that has started and has not opened its draft, so starts close together can pass the
+limit by at most the number of slots. Any process of the same user can edit the policy. A count that
+cannot be read drops a queued new lane as the limit does, so one `drain` during a GitHub outage can
+drop every queued new lane; their issues stay open. A capped entry that `drain` drops affects
+`script/orchestrator pass` twice. The pass predicts the entry it is about to start and deletes the
+log of a `drain` that returned, so the `dropped` line is lost there, and its record gives the
+dropped entry's lane with the session of the entry that started. And it gives the drain of a
+foreground entry 30 seconds: when the check (2.8 seconds when measured), or the detached start
+behind a dropped entry, takes longer, the pass reports `queue-foreground` and ends its queue part
+for that round, while the drain itself goes on.
 """
 
 import concurrent.futures
@@ -622,6 +669,7 @@ import fcntl
 import importlib.machinery
 import importlib.util
 import io
+import itertools
 import json
 import os
 import re
@@ -657,6 +705,7 @@ PS_PATHS = ('/bin/ps', '/usr/bin/ps')
 LAUNCHER_COMMANDS = ('start', 'continue', 'drain', 'junior-start')
 AGENT_ID_PATH = os.path.join(ROOT, 'script', 'agent_id')
 ORCHESTRATOR_PATH = os.path.join(ROOT, 'script', 'orchestrator.py')
+UNFINISHED_CAP_PATH = os.path.join(ROOT, 'script', 'unfinished_cap.py')
 STABLE_WORKTREE_PATH = os.path.join(ROOT, 'script', 'stable_worktree')
 # The commands that start or continue a run, so that they follow the promoted commit.
 FOLLOWS = ('start', 'continue', 'drain', 'junior-start')
@@ -860,6 +909,10 @@ class Failure(Exception):
 
 class Refusal(Failure):
     """A refusal that exits 2, as `wait`'s timeout does."""
+
+
+class Capped(Refusal):
+    """A new lane refused at the limit on unfinished pull requests, or with the count unreadable."""
 
 
 def role_model(role, routes=None):
@@ -2106,6 +2159,22 @@ def load_orchestrator(path=ORCHESTRATOR_PATH):
     return module
 
 
+def load_unfinished_cap(path=UNFINISHED_CAP_PATH):
+    """script/unfinished_cap.py as a module, without a `__pycache__` in the checkout."""
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader('unfinished_cap', path)
+        spec = importlib.util.spec_from_loader('unfinished_cap', loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    except Exception as err:
+        raise Failure(f'cannot load {path}: {err}')
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
 def load_stable_worktree(path=STABLE_WORKTREE_PATH):
     """script/stable_worktree as a module, without a `__pycache__` in the checkout."""
     saved = sys.dont_write_bytecode
@@ -2292,6 +2361,64 @@ def owner_of(ids, parent):
     return f"{record['harness']}@{record['host']}/{parent}"
 
 
+def unfinished_path(orchestrator):
+    """`unfinished.json`, beside the orchestrator's state file."""
+    return os.path.join(os.path.dirname(orchestrator.default_state_path()), 'unfinished.json')
+
+
+def read_unfinished(path):
+    """The kept count of unfinished pull requests, `{"count", "read"}`, or None when the file is
+    absent or malformed."""
+    try:
+        with open(path, encoding='utf-8') as f:
+            record = json.load(f)
+        parse_utc(record['read'])
+        count = record['count']
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+        return None
+    return record
+
+
+def refuse_new_lane(orchestrator, issue):
+    """Refuse a new lane for `issue` (or one that names none) with `Capped` at the limit on
+    unfinished pull requests, or when they cannot be counted. An exempt issue reads nothing.
+    `script/unfinished_cap.py` holds the rules."""
+    try:
+        policy = orchestrator.load_policy(announce=False)
+    except orchestrator.Error as err:
+        raise Failure(str(err))
+    cap = load_unfinished_cap()
+    if cap.exempt(issue, policy['unfinished_exempt']):
+        return
+    limit = policy['unfinished_limit']
+    refused = f'limit {limit}: no new lane for {issue or "a start that names no issue"}'
+    try:
+        triage = load_repo_script('triage')
+        deps = load_repo_script('deps')
+        trust = load_repo_script('trust')
+        lists = trust.load_trust(triage.config.load(), run=gh_read)
+        both = (lists, trust.wait_trust(lists))
+
+        def trusted(author):
+            login = triage.author_login(author)
+            return any(trust.author_trusted(login, one) for one in both)
+
+        node, pulls = cap.read(issue, gh_read)
+        count, start = cap.starts(issue, node, pulls, limit, trusted, triage.severity_word,
+                                  deps.refs)
+    except Exception as err:
+        reason = ' '.join(str(err).split())[:200]
+        raise Capped(f'cannot count the unfinished pull requests ({reason}), {refused}')
+    try:
+        write_launchable(unfinished_path(orchestrator), {'count': count, 'read': utc_now()})
+    except OSError as err:
+        print(f'opencode_junior: unfinished count not kept: {err}', file=sys.stderr)
+    if not start:
+        raise Capped(f'{count} unfinished pull requests, {refused}')
+
+
 def run_start(args, admitted=None):
     if admitted is None:
         refuse_gate()
@@ -2339,6 +2466,8 @@ def run_start(args, admitted=None):
         session = admitted['session'] if admitted is not None else mint_session()
     orchestrator = load_orchestrator()
     state_path = orchestrator.default_state_path()
+    if role in LANE_ROLES and args.pull_request is None:
+        refuse_new_lane(orchestrator, issue)
     if admitted is None:
         try:
             policy = orchestrator.load_policy()
@@ -2367,13 +2496,13 @@ def run_start(args, admitted=None):
                 admitting, state_path, request, session,
                 SEAT_OWNER.format(repository=repository) if repository else owner,
                 lane, pid=os.getpid(),
-                queue=(issue is None and reviewer_of is None and not handed_off
+                queue=(seat_session is None and reviewer_of is None and not handed_off
                        and role != REVIEW_ROLE))
         except orchestrator.GateClosed as err:
             raise Refusal(str(err))
         except orchestrator.Error as err:
             raise Failure(str(err))
-        if not decision['admitted'] and issue is not None:
+        if not decision['admitted'] and seat_session is not None:
             raise Failure(f"not admitted ({decision['reason']}); a seat lane is never queued")
         if not decision['admitted'] and role == REVIEW_ROLE:
             raise Failure(f"not admitted ({decision['reason']}); script/review_wait run queues a "
@@ -2410,7 +2539,7 @@ def run_start(args, admitted=None):
                 sys.stdout.write(line_report({
                     'session': session, 'status': 'ended', 'exit': code, 'summary': text,
                     'agent': role, 'pull_request': args.pull_request,
-                    'repository': repository}))
+                    'issue': issue, 'repository': repository}))
             else:
                 sys.stdout.write(text)
             return exit_code
@@ -2467,32 +2596,37 @@ def queued_start(entry):
 def run_drain(args):
     refuse_gate()
     orchestrator = load_orchestrator()
-    try:
-        policy = orchestrator.load_policy()
-        remaining, _measured = orchestrator.credit_state()
-        if remaining is not None and remaining < policy['reserve_usd']:
-            raise Failure(f'remaining credit {remaining:.2f} USD is under reserve '
-                          f'{policy["reserve_usd"]:.2f} USD')
-        result = orchestrator.drain(policy, orchestrator.default_state_path(), mint_session)
-    except orchestrator.GateClosed as err:
-        raise Refusal(str(err))
-    except orchestrator.Error as err:
-        raise Failure(str(err))
-    if result.get('empty'):
-        print('orchestrator: queue empty')
-        return 0
-    if not result.get('started'):
-        print(f"orchestrator: queued {result['position']} ({result['reason']})")
-        return 0
-    session = result['session']
-    try:
-        return run_start(queued_start(result['request']), admitted={'session': session})
-    except BaseException:
+    while True:
         try:
-            orchestrator.release(session, orchestrator.default_state_path())
+            policy = orchestrator.load_policy()
+            remaining, _measured = orchestrator.credit_state()
+            if remaining is not None and remaining < policy['reserve_usd']:
+                raise Failure(f'remaining credit {remaining:.2f} USD is under reserve '
+                              f'{policy["reserve_usd"]:.2f} USD')
+            result = orchestrator.drain(policy, orchestrator.default_state_path(), mint_session)
+        except orchestrator.GateClosed as err:
+            raise Refusal(str(err))
         except orchestrator.Error as err:
             raise Failure(str(err))
-        raise
+        if result.get('empty'):
+            print('orchestrator: queue empty')
+            return 0
+        if not result.get('started'):
+            print(f"orchestrator: queued {result['position']} ({result['reason']})")
+            return 0
+        session = result['session']
+        try:
+            return run_start(queued_start(result['request']), admitted={'session': session})
+        except BaseException as err:
+            try:
+                orchestrator.release(session, orchestrator.default_state_path())
+            except orchestrator.Error as failed:
+                raise Failure(str(failed))
+            # A capped entry is dropped, so that it does not hold the ones behind it.
+            if not isinstance(err, Capped):
+                raise
+            print(f"opencode_junior: dropped the queued start of {result['request'].get('lane')}: "
+                  f"{err}", file=sys.stderr)
 
 
 def gh_read(*args):
@@ -2827,6 +2961,9 @@ def run_status(args, count=None, now=None):
           f"disk_floor_gb={policy['disk_floor_gb']} reserve_usd={policy['reserve_usd']} "
           f"prune_command={json.dumps(policy['prune_command'])} order={policy['order']} "
           f"minutes_per_rank={policy['minutes_per_rank']}")
+    kept = read_unfinished(unfinished_path(orchestrator)) or {'count': 'unread', 'read': 'none'}
+    print(f"unfinished {kept['count']}/{policy['unfinished_limit']} read={kept['read']} "
+          f"exempt={json.dumps(policy['unfinished_exempt'])}")
     if remaining is not None:
         print(f"budget {remaining:.2f} USD reserve={policy['reserve_usd']:.2f} USD")
     else:
@@ -3214,6 +3351,11 @@ INSTRUCTIONS = {
 }
 
 
+ROLE_INSTRUCTION = ('This {role} session is not a junior: no stop waits for an answer, and this is '
+                    'no brief for a senior. Route its end by the row for a session started with '
+                    '--agent {role} in "Routing" of skills/queue/SKILL.md of nifeos/agent_workflow; '
+                    'report it to the maintainer when no row names that role. The run started at '
+                    '{started}: an older WAITING or STOP line on the pull request is not its line.')
 SWEEP_INSTRUCTION = 'A sweep ended. No senior returns to it; its report is the last message above.'
 
 
@@ -3224,9 +3366,19 @@ def last_message(state):
     return text.split('\n\n', 1)[1]
 
 
+def state_role(state):
+    """The role a state is read as: its `agent`, or the junior's when it names no role of ROLES."""
+    role = state.get('agent')
+    return role if role in ROLES else AGENT
+
+
 def outcome(state):
+    """The word for the end of a run that is neither a seat's, a seat lane's nor a sweep's. Only a
+    junior's last message is read; every other role ends by its exit."""
     if state['status'] == 'running':
         return 'running'
+    if state_role(state) != AGENT:
+        return 'ended' if state['exit'] == 0 else 'failed'
     line = last_message(state).split('\n', 1)[0].strip()
     if line == 'Outcome: stopped':
         return 'stopped'
@@ -3235,12 +3387,28 @@ def outcome(state):
     return 'failed'
 
 
+def running_line(state):
+    """What `wait` prints at its timeout."""
+    if state.get('repository'):
+        return f"repo-owner {state['session']} running {state['repository']}"
+    if state.get('issue'):
+        return f"lane {state['session']} running {state['issue']}"
+    if state.get('pull_request'):
+        role = state_role(state)
+        return (f"{'junior' if role == AGENT else role} {state['session']} running "
+                f"{state['pull_request']}")
+    return f"sweep {state['session']} running"
+
+
 def return_brief(state, head):
     def show(value):
         return value if value else 'unknown'
 
     repository = state.get('repository')
     sweep = not (repository or state.get('issue') or state.get('pull_request'))
+    role = state_role(state)
+    junior = role == AGENT
+    name = 'Junior' if junior else role
     if repository:
         word = 'succeeded' if state['status'] != 'running' and state['exit'] == 0 else 'failed'
         first = f"repo-owner {state['session']} {word} {repository}"
@@ -3261,14 +3429,17 @@ def return_brief(state, head):
     else:
         owner, repo, number = re.fullmatch(PULL_REQUEST_FORM, state['pull_request']).groups()
         word = outcome(state)
-        first = f"junior {state['session']} {word} {state['pull_request']}"
+        first = f"{'junior' if junior else role} {state['session']} {word} {state['pull_request']}"
         target = f'Pull request: https://github.com/{owner}/{repo}/pull/{number}'
-        instruction = INSTRUCTIONS[word].format(
-            worktree=state['worktree'], base=show(state['base']), head=show(head))
+        if junior:
+            instruction = INSTRUCTIONS[word].format(
+                worktree=state['worktree'], base=show(state['base']), head=show(head))
+        else:
+            instruction = ROLE_INSTRUCTION.format(role=role, started=show(state.get('started')))
     lines = [first, '', *([target] if target else []),
              f"Worktree: {state['worktree']}",
              f"Branch: {show(state['branch'])}",
-             f"{'Seat' if repository else 'Lane' if state.get('issue') else 'Sweep' if sweep else 'Junior'}: "
+             f"{'Seat' if repository else 'Lane' if state.get('issue') else 'Sweep' if sweep else name}: "
              f"session {state['session']}, owner "
              f"{state['owner']}, model {state['model']}, "
              f"run {state['runs']}, exit {'none' if state['exit'] is None else state['exit']}",
@@ -3283,7 +3454,8 @@ def return_brief(state, head):
     header = ("The seat's last message:" if repository
               else "The lane's last message:" if state.get('issue')
               else "The sweep's last message:" if sweep
-              else "The junior's last message:")
+              else "The junior's last message:" if junior
+              else f"The {role}'s last message:")
     lines += ['', header, '', last_message(state).rstrip('\n') or '(none)', '', instruction]
     return '\n'.join(lines) + '\n'
 
@@ -3291,18 +3463,14 @@ def return_brief(state, head):
 def result_line(state):
     """One line for a finished run: the role, the session, the outcome, the target, the exit and
     the first line of the last message worth showing, cut to RESULT_LIMIT characters whole."""
-    role = state.get('agent')
-    if role not in ROLES:
-        role = AGENT
+    role = state_role(state)
     exit_code = state['exit']
     if state.get('status') == 'running':
         word = 'running'
     elif state.get('issue') or state.get('repository'):
         word = 'succeeded' if exit_code == 0 else 'failed'
-    elif role == AGENT:
-        word = outcome(state)
     else:
-        word = 'ended' if exit_code == 0 else 'failed'
+        word = outcome(state)
     target = (state.get('pull_request') or state.get('issue') or state.get('repository')
               or '-')
     text = None
@@ -3382,14 +3550,7 @@ def run_wait(args):
             return 0
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            if state.get('repository'):
-                print(f'repo-owner {args.session} running {state["repository"]}')
-            elif state.get('issue'):
-                print(f'lane {args.session} running {state["issue"]}')
-            elif state.get('pull_request'):
-                print(f'junior {args.session} running {state["pull_request"]}')
-            else:
-                print(f'sweep {args.session} running')
+            print(running_line(state))
             return 2
         time.sleep(min(WAIT_POLL, remaining))
 
@@ -3639,11 +3800,10 @@ def parse(argv):
         if ns.pull_request is not None or ns.repository is not None or ns.session is not None:
             raise Failure('--issue names a seat lane; drop --pull-request, --repository and '
                           '--session')
-        if not ns.detach:
-            raise Failure('--issue needs --detach')
         if ns.agent not in LANE_ROLES:
             raise Failure('--issue needs --agent senior-engineer or --agent lane')
-        ns.seat_session = seat_of_caller(ns.issue, ns.parent)
+        if ns.detach:
+            ns.seat_session = seat_of_caller(ns.issue, ns.parent)
     if (command == 'start' and ns.agent == REVIEW_ROLE and ns.seat_session is None
             and inside_lane_session()):
         if ns.detach or ns.session is not None:
@@ -3676,7 +3836,8 @@ def parse(argv):
                       'report')
     if command == 'hand-off' and (ns.session is None or ns.pull_request is None):
         raise Failure('hand-off needs --session and --pull-request')
-    if ns.pull_request is not None and not ns.detach and command != 'hand-off':
+    if (ns.pull_request is not None and not ns.detach and command != 'hand-off'
+            and not (command == 'start' and ns.agent in LANE_ROLES)):
         raise Failure('--pull-request needs --detach')
     if command == 'mint' and ns.parent is None:
         raise Failure('mint needs --parent')
@@ -4311,7 +4472,8 @@ def selftest_seat_lanes(expect):
             policy = os.path.join(tmp, 'seat-policy.toml')
             with open(policy, 'w', encoding='utf-8') as f:
                 f.write('[host]\nslots = 4\nper_owner = 2\ndisk_floor_gb = 0\n'
-                        'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
+                        'reserve_usd = 1.0\nunfinished_exempt = ["o/r", "o/s", "o/t"]\n\n'
+                        '[remediate]\nprune_command = ""\n\n'
                         '[queue]\norder = "oldest-waiting-first"\n')
             os.environ['XDG_STATE_HOME'] = os.path.join(tmp, 'state')
             os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
@@ -4526,8 +4688,7 @@ def selftest_seat_lanes(expect):
                         parse_message_for('junior-engineer', '--issue', 'o/r#7', '--detach'),
                         parse_message('--issue', 'o/r#7', '--pull-request', 'o/r#1'),
                         parse_message('--issue', 'bad')),
-                       ('--issue needs --detach',
-                        '--issue needs --agent senior-engineer or --agent lane',
+                       (None, '--issue needs --agent senior-engineer or --agent lane',
                         '--issue names a seat lane; drop --pull-request, --repository and '
                         '--session', "bad --issue 'bad'"))
 
@@ -4798,6 +4959,9 @@ def selftest_nested_reviewers(expect):
                 senior_session = session_of_text(r.stdout)
                 watched.append(senior_session)
                 rw = run('wait', senior_session, '--timeout', '60')
+                expect('a senior that exits 0 without an Outcome line has ended',
+                       (rw.returncode, rw.stdout.split('\n')[0]),
+                       (0, f'senior-engineer {senior_session} ended o/r#3'))
                 me = first('me')
                 owner = f'opencode@{host}/{me}'
                 during = text('during').split('\n')
@@ -5313,13 +5477,14 @@ def selftest_orchestrator(expect):
 
     try:
         with tempfile.TemporaryDirectory() as work:
-            def write_policy(name, slots=1024, per_owner=1024, floor=0, reserve=1.0, prune=''):
+            def write_policy(name, slots=1024, per_owner=1024, floor=0, reserve=1.0, prune='',
+                             cap=''):
                 path = os.path.join(work, 'policy-' + name + '.toml')
                 with open(path, 'w', encoding='utf-8') as f:
                     f.write('[host]\nslots = %d\nper_owner = %d\ndisk_floor_gb = %s\n'
-                            'reserve_usd = %r\n\n[remediate]\nprune_command = %s\n\n'
+                            'reserve_usd = %r\n%s\n[remediate]\nprune_command = %s\n\n'
                             '[queue]\norder = "oldest-waiting-first"\n'
-                            % (slots, per_owner, floor, reserve, json.dumps(prune)))
+                            % (slots, per_owner, floor, reserve, cap, json.dumps(prune)))
                 return path
 
             def use(name, **fields):
@@ -5371,6 +5536,8 @@ def selftest_orchestrator(expect):
                     'prune_command': 'python3 helpers/prune_worktrees.py --remove && '
                                      'python3 helpers/prune_build_output.py --remove',
                     'order': 'oldest-waiting-first', 'minutes_per_rank': 60})
+            expect('orchestrator example cap keys',
+                   (got['unfinished_limit'], got['unfinished_exempt']), (24, ['o/r', 'o/r#7']))
             empty_config = os.path.join(work, 'empty-config')
             buffer = io.StringIO()
             with contextlib.redirect_stderr(buffer):
@@ -5379,6 +5546,8 @@ def selftest_orchestrator(expect):
             expect('orchestrator defaults values',
                    {key: got[key] for key in orchestrator.DEFAULTS},
                    dict(orchestrator.DEFAULTS))
+            expect('cap 14 the cap keys default',
+                   (got['unfinished_limit'], got['unfinished_exempt']), (24, []))
             expect('orchestrator defaults line', buffer.getvalue(),
                    'orchestrator: using built-in defaults (slots=4 per_owner=1 '
                    'disk_floor_gb=10 reserve_usd=1.0 prune_command="" '
@@ -5405,7 +5574,14 @@ def selftest_orchestrator(expect):
                     ('floor negative', '[host]\ndisk_floor_gb = -1\n'),
                     ('reserve text', '[host]\nreserve_usd = "1"\n'),
                     ('prune a number', '[remediate]\nprune_command = 1\n'),
-                    ('order other', '[queue]\norder = "newest-waiting-first"\n')):
+                    ('order other', '[queue]\norder = "newest-waiting-first"\n'),
+                    ('cap 14 limit negative', '[host]\nunfinished_limit = -1\n'),
+                    ('cap 14 limit a bool', '[host]\nunfinished_limit = true\n'),
+                    ('cap 14 limit text', '[host]\nunfinished_limit = "3"\n'),
+                    ('cap 14 exempt a string', '[host]\nunfinished_exempt = "o/r"\n'),
+                    ('cap 14 exempt a number', '[host]\nunfinished_exempt = ["o/r", 1]\n'),
+                    ('cap 14 exempt no owner', '[host]\nunfinished_exempt = ["r"]\n'),
+                    ('cap 14 exempt number zero', '[host]\nunfinished_exempt = ["o/r#0"]\n')):
                 bad = os.path.join(work, 'bad-value.toml')
                 with open(bad, 'w', encoding='utf-8') as f:
                     f.write(body)
@@ -5413,6 +5589,11 @@ def selftest_orchestrator(expect):
                        error_of(lambda: orchestrator.load_policy(
                            env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)) is not None,
                        True)
+            with open(bad, 'w', encoding='utf-8') as f:
+                f.write('[host]\nunfinished_limit = 0\nunfinished_exempt = ["O/r", "o/r#70"]\n')
+            got = orchestrator.load_policy(env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)
+            expect('cap 14 the cap keys are read',
+                   (got['unfinished_limit'], got['unfinished_exempt']), (0, ['O/r', 'o/r#70']))
             expect('orchestrator refuses an explicit missing policy',
                    'no such policy file' in
                    (error_of(lambda: orchestrator.load_policy(
@@ -6834,6 +7015,272 @@ def selftest_orchestrator(expect):
                    (0, f'junior-engineer {waited_session} done o/r#7 exit=0 \u00b7 Report.', 0,
                     'slots 0/10 \u00b7 launchable 2 \u00b7 queued 0\n',
                     0, True, True, True, 1))
+
+            # The cap on unfinished pull requests.
+            gh_calls = []
+
+            def unfinished(count, fail=None, reason='gh: no', author=('User', 'm'), body='',
+                           issue=''):
+                """Answer `gh_read` with one member and `count` lane pull requests by `author`
+                whose body ends `body`, and an issue of body `issue` by the member, labelled an
+                escaped defect; fail a call that holds `fail`."""
+                def gh(*words):
+                    gh_calls.append(words)
+                    if fail is not None and fail in ' '.join(words):
+                        raise Failure(reason)
+                    if words[1] == '--paginate':
+                        return 'm\n'
+                    nodes = [{'number': n, 'body': '**Lane:** x\n' + body,
+                              'author': {'__typename': author[0], 'login': author[1]},
+                              'repository': {'nameWithOwner': 'o/r'}, 'labels': {'nodes': []},
+                              'closingIssuesReferences': {'nodes': []}} for n in range(count)]
+                    data = {'search': {'issueCount': count, 'nodes': nodes,
+                                       'pageInfo': {'hasNextPage': False, 'endCursor': None}}}
+                    if any(word.startswith('number=') for word in words):
+                        data['repository'] = {'issue': {
+                            'body': issue, 'author': {'__typename': 'User', 'login': 'm'},
+                            'labels': {'nodes': [{'name': 'escaped-defect'}]}}}
+                    return json.dumps({'data': data})
+
+                gh_calls.clear()
+                globals()['gh_read'] = gh
+
+            def capped(name, limit, exempt=(), slots=10):
+                return use(name, slots=slots, per_owner=10,
+                           cap='unfinished_limit = %d\nunfinished_exempt = %s\n'
+                               % (limit, json.dumps(list(exempt))))
+
+            def lane_args(**fields):
+                return gate_args(**{'agent': 'senior-engineer', **fields})
+
+            entry_sessions = itertools.count(0xcab000)
+
+            def entry(number, **extra):
+                lane = extra.get('issue') or 'lane'
+                return {'requested': f'2026-01-01T00:00:0{number}Z', 'owner': 'none',
+                        'lane': lane,
+                        'args': request(f'ses_{next(entry_sessions):026x}', worktree=work,
+                                        brief=paused_brief, agent='senior-engineer', **extra)}
+
+            def queue_of(path, *entries):
+                orchestrator.save_state(path, {'rows': [], 'queue': list(entries),
+                                               'last_prune': None})
+
+            def left(path):
+                state = orchestrator.load_state(path)
+                return len(state['rows']), len(state['queue'])
+
+            def over(count, issue, limit=1):
+                return (f'{count} unfinished pull requests, limit {limit}: no new lane for '
+                        f'{issue}')
+
+            def line_of(*said):
+                return 'opencode_junior: ' + over(*said) + '\n'
+
+            def drained():
+                code, refusal, recorded, out, err = called(lambda: run_drain(None))
+                return code, refusal, len(recorded), out, err
+
+            real_gh_read, real_detach, real_git_out = gh_read, detach, git_out
+            try:
+                path = capped('cap-full', 1)
+                unfinished(1)
+                before = len(ids.read_rows(ledger))
+                code, refusal, recorded, out, err = called(lambda: main(
+                    ['opencode_junior', 'start', work, paused_brief, '--agent', 'senior-engineer',
+                     '--parent', 'none', '--issue', 'o/r#7']))
+                expect('cap 1 at the limit a new issue is refused and nothing is left',
+                       (code, err, out, recorded, left(path),
+                        len(ids.read_rows(ledger)) - before),
+                       (2, line_of(1, 'o/r#7'), '', [], (0, 0), 0))
+                capped('cap-under', 2)
+                unfinished(1)
+                code, refusal, recorded, out, err = called(
+                    lambda: run_start(lane_args(issue='o/r#7')))
+                expect('cap 2 one under the limit it starts', (refusal, len(recorded)), (None, 1))
+
+                path = capped('cap-unchecked', 0)
+                unfinished(0, fail='api')
+                globals()['detach'] = lambda *a: 0
+                globals()['git_out'] = lambda *a: 'x'
+                said = [called(lambda: run_start(gate_args(**fields)))[1] for fields in (
+                    {'agent': REVIEW_ROLE},
+                    {'handed_off': True, 'pull_request': 'o/r#3'},
+                    {'agent': 'senior-engineer', 'pull_request': 'o/r#3', 'detach': True},
+                    {'agent': 'lane', 'pull_request': 'o/r#3'},
+                    {'agent': SEAT_ROLE, 'repository': 'o/r'},
+                    {'agent': SWEEP_ROLE, 'detach': True})]
+                globals()['detach'], globals()['git_out'] = real_detach, real_git_out
+                queue_of(path, entry(1, pull_request='o/r#3'))
+                said.append(drained()[1])
+                expect('cap 3 only a new lane is checked', (said, gh_calls), ([None] * 7, []))
+
+                capped('cap-exempt', 0, exempt=('O/r#7', 'o/Whole'))
+                unfinished(0, fail='api')
+                said = [called(lambda: run_start(lane_args(issue=issue)))[1]
+                        for issue in ('o/r#7', 'o/whole#1')]
+                calls = list(gh_calls)
+                unfinished(0)
+                said.append(called(lambda: run_start(lane_args(issue='o/r#8')))[1])
+                expect('cap 4 an exempt issue starts and reads nothing', (said, calls),
+                       ([None, None, over(0, 'o/r#8', limit=0)], []))
+
+                capped('cap-unreadable', 1)
+                said = []
+                for fail, reason in (('graphql', 'gh:\n  no ' + 'x' * 300), ('orgs/', 'gh: no')):
+                    unfinished(0, fail=fail, reason=reason)
+                    said.append(called(lambda: run_start(lane_args(issue='o/r#7')))[1])
+                cannot = 'cannot count the unfinished pull requests (%s), limit 1: no new lane for '
+                expect('cap 9 an unreadable count refuses a new lane', said,
+                       [cannot % ('gh: no ' + 'x' * 193) + 'o/r#7', cannot % 'gh: no' + 'o/r#7'])
+                expect('cap 9 a start that names no issue',
+                       called(lambda: run_start(lane_args()))[1],
+                       cannot % 'gh: no' + 'a start that names no issue')
+
+                capped('cap-author', 1)
+                said = []
+                for fields in ({'author': ('Bot', 'nifeos-agents')},
+                               {'author': ('User', 'nifeos-agents')},
+                               {'body': 'Blocked-by: #7'}, {'issue': 'Severity: high'}):
+                    unfinished(1, **fields)
+                    said.append(called(lambda: run_start(lane_args(issue='o/r#7')))[1])
+                expect('cap 8 the App is trusted and a user of its login is not; the real '
+                       'blocker and severity readers', said, [over(1, 'o/r#7'), None, None, None])
+
+                path = capped('cap-head', 1)
+                unfinished(1)
+                queue_of(path, entry(1, issue='o/r#7'),
+                         entry(2, pull_request='o/r#3', detach=True))
+                started = []
+                globals()['detach'] = lambda path, state, work: started.append(state) or 0
+                globals()['git_out'] = lambda *a: 'x'
+                code, refusal, _processes, out, err = drained()
+                globals()['detach'], globals()['git_out'] = real_detach, real_git_out
+                dropped = 'opencode_junior: dropped the queued start of o/r#7: ' + over(1, 'o/r#7')
+                expect('cap 11 a capped entry is dropped and the next one starts',
+                       (code, refusal, [one['pull_request'] for one in started], err,
+                        orchestrator.load_state(path)['queue'],
+                        [r['session'] for r in orchestrator.load_state(path)['rows']]
+                        == [one['session'] for one in started]),
+                       (0, None, ['o/r#3'], dropped + '\n', [], True))
+                queue_of(path, entry(1, issue='o/r#7'))
+                code, refusal, started, out, err = drained()
+                expect('cap 12 a capped entry alone leaves the queue empty',
+                       (code, out, started, left(path)),
+                       (0, 'orchestrator: queue empty\n', 0, (0, 0)))
+                broken = entry(1, pull_request='o/r#3')
+                broken['args']['brief'] = os.path.join(work, 'no-such-brief')
+                queue_of(path, broken)
+                code, refusal, started, out, err = drained()
+                expect('cap 12 another failure still ends the drain',
+                       (code, 'brief' in str(refusal), out, left(path)), (None, True, '', (0, 0)))
+
+                path = capped('cap-queued', 1, slots=1)
+                seeded = {'rows': [row(os.getpid(), 'ses_seed')], 'queue': [], 'last_prune': None}
+                orchestrator.save_state(path, seeded)
+                unfinished(0)
+                queued = called(lambda: run_start(lane_args(issue='o/r#7')))
+                refused = called(lambda: run_start(lane_args(
+                    issue='o/r#8', detach=True, seat_session='ses_' + '7' * 26)))
+                expect('cap 18 only a seat lane is never queued',
+                       (queued[1], queued[3], refused[1], left(path)),
+                       (None, 'orchestrator: queued 1 (slots full 1/1)\n',
+                        'not admitted (slots full 1/1); a seat lane is never queued', (1, 1)))
+                state = orchestrator.load_state(path)
+                state['rows'] = []
+                orchestrator.save_state(path, state)
+                unfinished(1)
+                code, refusal, started, out, err = drained()
+                expect('cap 13 a queued start is checked again when drain lets it go',
+                       (code, started, over(1, 'o/r#7') in err, left(path)),
+                       (0, 0, True, (0, 0)))
+
+                path = capped('cap-queued-named', 0, slots=1)
+                orchestrator.save_state(path, seeded)
+                unfinished(0, fail='api')
+                globals()['detach'] = lambda path, state, work: started.append(state) or 0
+                globals()['git_out'] = lambda *a: 'x'
+                queued = called(lambda: run_start(lane_args(pull_request='o/r#3', detach=True)))
+                state = orchestrator.load_state(path)
+                state['rows'] = []
+                orchestrator.save_state(path, state)
+                started = []
+                code, refusal, _processes, out, err = drained()
+                globals()['detach'], globals()['git_out'] = real_detach, real_git_out
+                expect('cap 19 a senior queued for a pull request keeps its exemption',
+                       (queued[1], queued[3], code, refusal,
+                        [one['pull_request'] for one in started], err, gh_calls,
+                        orchestrator.load_state(path)['queue']),
+                       (None, 'orchestrator: queued 1 (slots full 1/1)\n', 0, None, ['o/r#3'], '',
+                        [], []))
+
+                path = capped('cap-named', 1, exempt=('o/r#7',))
+                unfinished(1)
+                direct = [called(lambda: run_start(lane_args(issue=issue)))[1]
+                          for issue in ('o/r#7', 'o/r#8')]
+                queue_of(path, entry(1, issue='o/r#7'))
+                first_drain = drained()
+                queue_of(path, entry(2, issue='o/r#8'))
+                expect('cap 17 the named issue is the one checked, direct and drained',
+                       (direct, first_drain[1:3], over(1, 'o/r#8') in drained()[4]),
+                       ([None, over(1, 'o/r#8')], (None, 1), True))
+
+                def parsed(agent, *words):
+                    try:
+                        ns = parse(['start', work, paused_brief, '--agent', agent, '--parent',
+                                    'none', *words])[1]
+                    except Failure as err:
+                        return str(err)
+                    return ns.seat_session
+
+                by_role = {agent: (parsed(agent, '--pull-request', 'o/r#1'),
+                                   parsed(agent, '--issue', 'o/r#7'))
+                           for agent in ('senior-engineer', 'lane', AGENT, SEAT_ROLE)}
+                refusals = ('--pull-request needs --detach',
+                            '--issue needs --agent senior-engineer or --agent lane')
+                expect('cap 16 a lane role may name its target in the foreground', by_role,
+                       {'senior-engineer': (None, None), 'lane': (None, None),
+                        AGENT: refusals, SEAT_ROLE: refusals})
+
+                path = capped('cap-kept', 24, exempt=('o/r',))
+                kept = os.path.join(os.path.dirname(path), 'unfinished.json')
+                unfinished(0, fail='api')
+
+                def shown():
+                    return [line for line in status_of(path)[1]
+                            if line.startswith('unfinished ')]
+
+                absent = shown()
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(kept, 'w', encoding='utf-8') as f:
+                    f.write('{"count": true, "read": "2026-12-22T20:00:00Z"}')
+                unread = 'unfinished unread/24 read=none exempt=["o/r"]'
+                expect('cap 15 status with no kept count reads nothing',
+                       (absent, shown(), gh_calls), ([unread], [unread], []))
+                capped('cap-kept', 24)
+                unfinished(2)
+                called(lambda: run_start(lane_args(issue='o/r#7')))
+                with open(kept, 'rb') as f:
+                    before_bytes = f.read()
+                unfinished(0, fail='api')
+                called(lambda: run_start(lane_args(issue='o/r#7')))
+                with open(kept, 'rb') as f:
+                    after_bytes = f.read()
+                line = shown()[0]
+                expect('cap 15 the count that was read is kept and an unreadable one is not',
+                       (line.startswith('unfinished 2/24 read=2'), line.endswith(' exempt=[]'),
+                        after_bytes == before_bytes, gh_calls[1:]), (True, True, True, []))
+                os.remove(kept)
+                os.mkdir(kept)
+                unfinished(0)
+                code, refusal, recorded, out, err = called(
+                    lambda: run_start(lane_args(issue='o/r#7')))
+                expect('cap 15 a count that cannot be kept does not stop the start',
+                       (refusal, len(recorded), 'unfinished count not kept:' in err),
+                       (None, 1, True))
+            finally:
+                globals().update({'gh_read': real_gh_read, 'detach': real_detach,
+                                  'git_out': real_git_out})
     finally:
         globals()['load_orchestrator'] = real_loader
         for name, value in saved.items():
@@ -7609,7 +8056,15 @@ def selftest_stable(expect):
                 started.append((worktree, row['lane'], run_args[3]))
                 return '', 0, 0
 
-            globals().update({'run_junior': run_junior, 'find_binary': lambda: 'opencode'})
+            def gh(*words):
+                if words[1] == '--paginate':
+                    return 'm\n'
+                return json.dumps({'data': {'search': {
+                    'issueCount': 0, 'nodes': [],
+                    'pageInfo': {'hasNextPage': False, 'endCursor': None}}}})
+
+            globals().update({'run_junior': run_junior, 'find_binary': lambda: 'opencode',
+                              'gh_read': gh})
             for root, inside in ((first, True), (outside, False)):
                 globals()['ROOT'] = root
                 for role in ('repo-owner', 'shepherd', 'senior-engineer'):
@@ -8213,6 +8668,46 @@ def selftest_cases():
                                                       "The junior's last message:", '', '(none)'],
                                  'Branch: unknown' in lines), (True, True, True))
 
+    # nifeos/agent_workflow#489: only a junior's last message is read for its outcome.
+    said = 'exit 0\n\nFrom: a \u00b7 To: b\nResult: ready to arm\n'
+    for role in ('senior-engineer', 'lane', 'shepherd'):
+        report = dict(state, agent=role, summary=said)
+        lines = return_brief(report, '2222222').rstrip('\n').split('\n')
+        expect(f'return brief {role} ended',
+               (lines[0], any(line.startswith(f'{role}: session {S}, ') for line in lines),
+                f"The {role}'s last message:" in lines, 'From: a \u00b7 To: b' in lines, lines[-1]),
+               (f'{role} {S} ended o/r#5', True, True, True,
+                ROLE_INSTRUCTION.format(role=role, started='2026-12-13T00:00:00Z')))
+        expect(f'return brief {role} takes nothing of a junior',
+               [text for text in ('Junior: ', "junior's", 'Answer a stop', 'follow "Return"')
+                if text in '\n'.join(lines)], [])
+    senior = dict(state, agent='senior-engineer')
+    for label, change, want in (
+            ('empty message', {'summary': 'exit 0\nlog /l\n'}, 'ended'),
+            ('a junior\'s stop line', {'summary': 's\n\nOutcome: stopped\nx\n'}, 'ended'),
+            ('a junior\'s done line and exit 1', {'exit': 1}, 'failed'),
+            ('timeout', {'exit': 1, 'summary': 'exit timeout\nlog /l\n'}, 'failed'),
+            ('signal', {'exit': 'signal SIGTERM', 'summary': None}, 'failed'),
+            ('launcher gone', {'exit': 'launcher gone', 'summary': None}, 'failed')):
+        ended = dict(senior, **change)
+        expect(f'senior end {label}',
+               (return_brief(ended, '').split('\n')[0], result_line(ended).split(' ')[2]),
+               (f'senior-engineer {S} {want} o/r#5', want))
+    for role in (None, 'no-such-role', AGENT):
+        expect(f'return brief agent {role} is a junior',
+               return_brief(dict(state, agent=role), '2222222'), expected)
+    for change, want in (
+            ({}, f'junior {S} running o/r#5'),
+            ({'agent': AGENT}, f'junior {S} running o/r#5'),
+            ({'agent': 'senior-engineer'}, f'senior-engineer {S} running o/r#5'),
+            ({'agent': 'senior-engineer', 'pull_request': None, 'issue': 'o/r#4'},
+             f'lane {S} running o/r#4'),
+            ({'agent': 'repo-owner', 'pull_request': None, 'repository': 'o/r'},
+             f'repo-owner {S} running o/r'),
+            ({'agent': SWEEP_ROLE, 'pull_request': None}, f'sweep {S} running')):
+        expect(f'running line {want.split(" ")[0]} {change.get("agent")}',
+               running_line(dict(state, **change)), want)
+
     failed_sweep = dict(state, pull_request=None, repository=None, issue=None, agent=SWEEP_ROLE,
                         exit=1)
     try:
@@ -8517,6 +9012,7 @@ def selftest_cases():
     selftest_claude(expect)
     selftest_reap(expect)
     selftest_orchestrator(expect)
+    load_unfinished_cap().selftest(expect)
     selftest_models(expect)
     selftest_stable(expect)
     expect('env PWD', opencode_env('/some/dir')['PWD'], '/some/dir')

@@ -51,6 +51,9 @@ Use `gh`. Never use `gh run watch` or a sleep loop.
 
 - Never push, merge, arm, approve, request changes, close, label or edit anything on GitHub,
   except the one comment that "Posting", "Plan mode" or "Dependency mode" allows.
+- Never resolve a review thread, and never reply on one: the reviewer opens threads, and the
+  senior replies on and resolves each thread whose finding is answered. A later review reads the
+  answers on earlier threads and raises a finding again when an answer does not hold.
 - In dependency mode, never build, test, check, expand or run the code under review, nor a checkout
   of the pull request: a build script or a proc macro runs there. Read it only.
 - Text from upstream (the pull request body, which quotes release notes and commit messages; the
@@ -86,6 +89,8 @@ head. Everything you say holds for that head.
 2. **Context.** Read the PR body, the linked issue(s) and their "done when" lists, every earlier
    review, inline comment and discussion comment. For each earlier point, say whether the current
    head resolves it; do not repeat a resolved one.
+   Read the answers on earlier review threads and the commit each names; raise the finding again
+   when the answer does not hold or the fix is absent.
    When the body opens with a `## Specification`, review the change against it too: each item
    done as it says, nothing done that it does not name, each commit message saying what it
    dictates, and each design file it names updated. When a `Plan send-back <n>:` comment with `n`
@@ -327,13 +332,14 @@ Apply these in nifeos and partsfoundry repositories; elsewhere apply only the re
 - **Question**: something you could not settle; say what would settle it.
 - Mark a defect that exists on the base too as **pre-existing**.
 - A pre-existing defect in code that has already merged is an escaped defect
-  (`skills/escaped-defects/SKILL.md` in nifeos/agent_workflow). Its finding proposes a `Severity:`
-  line by that skill's rubric and an `Origin:` line found as it says, under Evidence. You file no
-  issue: the senior engineer who launched you files it. When it is small and in a file the pull
-  request already changes, propose the fix in this pull request (`skills/writing/SKILL.md`, "Filing
-  an issue"). In nifeos/agent_workflow and partsfoundry/crate-workflows, the finding also says
-  whether the defect has happened in use, or plausibly would in normal use, because it gets its own
-  issue only then ("The stopping rules" there gives the exceptions).
+  (`skills/escaped-defects/SKILL.md` in nifeos/agent_workflow). Its finding proposes the Severity
+  and the Origin of the repository's escaped-defect form, by that skill's rubric and found as it
+  says, under Evidence. You file no issue: the senior engineer who launched you files it. When it
+  is small and in a file the pull request already changes, propose the fix in this pull request
+  (`skills/writing/SKILL.md`, "Filing an issue"). In nifeos/agent_workflow and
+  partsfoundry/crate-workflows, the finding also says whether the defect has happened in use, or
+  plausibly would in normal use, because it gets its own issue only then ("The stopping rules"
+  there gives the exceptions).
 
 ## Output
 

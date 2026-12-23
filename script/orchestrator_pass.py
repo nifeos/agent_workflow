@@ -2,25 +2,29 @@
 """One unattended round of the fleet: start the work that waits on this host, then the hourly
 sweep when it is due, then seat repository owners.
 
-`script/orchestrator` imports this module for `pass` and `status`; it is not a command. A pass
-calls no model and waits for no run. It starts, in this order, the plan and final reviews that
-wait, the junior hand-offs that wait (oldest first), the starts that the launcher queued, the sweep
-that is due, and then a repository owner in each repository that passes the seating tests of
-`skills/queue/SKILL.md` ("Seating owners"), within the limits below. It adds no timer: a person runs
-`script/orchestrator pass`, and nothing here starts, enables or installs anything.
+`script/orchestrator` imports this module for `pass` and `status`; it is not a command. A pass calls
+no model and waits for no run. It starts, in this order, the plan and final reviews that wait, the
+junior hand-offs that wait (oldest first), the starts that the launcher queued, the seniors for the
+juniors that ended and that nobody took, the sweep that is due, and then a repository owner in each
+repository that passes the seating tests of `skills/queue/SKILL.md` ("Seating owners"), within the
+limits below. It adds no timer: a person runs `script/orchestrator pass`, and nothing here starts,
+enables or installs anything.
 
 THE FILES, in the folder of the orchestrator's state file, created 0600. `pass.lock` is held by the
 one pass that runs. `pass.json` holds `hand_offs`, per session `at`, the time of its last failure
 (an entry with no record left is dropped); `starts`, the times of the last 24 hours' starts;
-`sweep`, `at`, the time a pass last tried to start a sweep, or empty; `repositories`, the list of
-repositories with a ledger, as `at` and `names`, or empty; `seats`, per repository `at`, the time a
-pass last tried to seat it or failed to read it; and `checked`, per repository `at` and `activity`,
-written when the full check found no work. The last two drop every name that is not in a list that
-has names. It is written through a temporary file and `os.replace`. `pass.log` has one line for each
-pass. A `pass.json` that cannot be parsed refuses the pass, because the count of starts is unknown.
-A pass that holds the lock and fails writes `<time> pass: failed <error>` there and exits 1. The
-folder `pass-briefs/` (0700) holds one brief for each repository a pass seated,
-`<owner>--<repository>.md` (0600), and `sweep.md` (0600) for the sweeps; each stays, because a
+`sweep`, `at`, the time a pass last tried to start a sweep, or empty; `returns`, per ended junior
+session `ended`, the end it is about, `at`, `step` (`releasing`, `started`, `resting` or `done`),
+`failures` and, for `releasing` and `started`, `written`, the time the pass writes on the lane line
+with `none`; `repositories`, the list of repositories with a ledger, as `at` and `names`, or empty;
+`seats`, per repository `at`, the time a pass last tried to seat it or failed to read it; and
+`checked`, per repository `at` and `activity`, written when the full check found no work. The last
+two drop every name that is not in a list that has names. It is written through a temporary file and
+`os.replace`. `pass.log` has one line for each pass. A `pass.json` that cannot be parsed refuses the
+pass, because the count of starts is unknown. A pass that holds the lock and fails writes `<time>
+pass: failed <error>` there and exits 1. The folder `pass-briefs/` (0700) holds one brief for each
+repository a pass seated, `<owner>--<repository>.md` (0600), `sweep.md` (0600) for the sweeps and
+`return--<session>.md` (0600) for each junior a pass returned a senior to; each stays, because a
 queued start keeps its path and reads it later. `drain-<pid>-<n>.log` (0600) holds the output of the
 `n`th `drain` of the pass whose process is `<pid>`. The pass removes it when the command has ended,
 and leaves it otherwise.
@@ -36,12 +40,13 @@ a session runs in the checkout and `status` says `from=checkout` and behind, no 
 seat starts and the pass ends with `checkout-behind`. After a move that goes on, the state is read
 again, and a fleet paused meanwhile ends the pass (`paused`). End when no slot is free
 (`slots-full`). When no review, hand-off or queued start waits and the free slots less those spoken
-for are under `SEAT_SLOTS`, end without a read of GitHub (`seat-slots`), unless a sweep is due;
-where the checkout is held back, end (`checkout-behind`) whether or not one is. A ledger that cannot
-be read fails the pass before anything starts. End on the daily limit (`daily-limit`, `[pass]
-starts_per_day`). End on `credit-<word>` when the word allows nothing and no review waits: reviews
-run on the Claude subscription, so the word of the fleet's provider does not stop them. End when
-GitHub's hourly GraphQL or REST allowance is under `GITHUB_FLOOR` (`github-low`) or cannot be read
+for are under `SEAT_SLOTS`, end without a read of GitHub (`seat-slots`), unless a sweep is due or an
+ended junior waits to be returned to; where the checkout is held back, end (`checkout-behind`),
+unless such a junior waits, whether or not a sweep is due. A ledger that cannot be read fails the
+pass before anything starts. End on the daily limit (`daily-limit`, `[pass] starts_per_day`). End on
+`credit-<word>` when the word allows nothing and no review waits: reviews run on the Claude
+subscription, so the word of the fleet's provider does not stop them. End when GitHub's hourly
+GraphQL or REST allowance is under `GITHUB_FLOOR` (`github-low`) or cannot be read
 (`github-failed`).
 
 THE REVIEWS. When a review waits and does not rest after a failure, run `script/review_wait next`
@@ -68,6 +73,47 @@ start fails (`queue-failed`) and when a command still runs (`queue-timeout` for 
 looks for opencode (`host-refused`), since `drain` takes the entry off the queue before the launcher
 does. A refusal of the host or of a person (`paused`, `host-refused`) ends the pass, so that no seat
 meets the same refusal. A stop in `STOPS` of the hand-offs ends the pass here too.
+
+THE RETURNS. A pass does what the junior-waiter row of "Routing" says, for the lanes that row lets
+it start, after the queued starts and before the sweep; it calls no model and waits for nothing. It
+takes, oldest end first, each session of a `junior-engineer` that ended between `RETURN_MINUTES` and
+`RETURN_HOURS` ago, whose pull request belongs to a ledger owner, that `returns` does not mark done,
+and that nothing else on this host moves: no live session, the junior's own included, and no queue
+entry or hand-off names the pull request, and the launcher of the junior's parent does not run.
+While a sweep runs, it waits (`return-waits (sweep)`). One query reads every candidate's pull
+request. A pull request that is closed or merged ends the matter; so does a body with no owner line
+(`return-held (no owner line)`), or an owner that is no longer the junior's, save a line that is
+still the pass's own: `none`, with exactly the record's `written`. A pass starts only a Flash senior
+on a lane that a Flash senior specified, and holds the others, leaving the line, as `return-held
+<pull request> (<why>)`: `claude lane`, `unknown parent`, `security` (the label, or 100 labels),
+`sonnet fallback` (a comment line `STOP sonnet-fallback`, or over 100 comments), `no worktree` and
+`over the limit` (`RETURN_LIMIT` senior starts on the pull request in 24 hours). Where the line is
+the pass's own, the hold writes the junior's owner back in the same pass, as giving up does below,
+and then counts `return-held`; when that edit fails, the record stays `releasing` for the next pass.
+
+For each other one, while a slot, the daily limit and the credit allow, the pass takes the brief
+from `script/opencode_junior wait <session> --timeout 0` and adds a last line that lets the senior
+mark ready and arm once the final review is clean, or, for a pull request labelled `needs-architect`
+or `needs-bench`, refuses both (`return-failed` and a rest when the waiter fails); writes the record
+as `releasing`; reads the body again and sets the owner on the lane line to `none` (only that line
+changes, and an empty body is never written); and runs `start --agent senior-engineer --parent <the
+junior's parent> --detach --pull-request`, printing `return <session> <pull request>`. A start that
+was queued adds no failure. Any other result adds one failure. Except after a start, the step ends
+and no sweep and no seat starts. A failed end is tried again after `HAND_OFF_MINUTES`. A ledger that
+cannot be read at this step counts `return-ledger-unread` and ends the pass's starts.
+
+A released lane is followed until somebody writes its line: a senior can end before it takes the
+lane, for example when the provider refuses its first request. After a start the record is
+`started`; it and a `releasing` one stay candidates whatever their age, and a pass reads the pull
+request once no session that names it runs. A line that is not the pass's own ends the matter. On
+the pass's own line, a `started` record, or a senior that started at or after `written`, means that
+the senior ended without taking the lane: the pass writes the junior's owner back and starts
+nothing. Otherwise the start is tried again. At `RETURN_TRIES` failures, or when a `releasing` end
+is `RETURN_HOURS` old, the pass writes the owner back too, on its own line only, save that a third
+failure that finds such a senior makes the record `started`. Each time it counts `return-given-up
+<pull request>`; a failed edit keeps the record for the next pass. Writing an owner back needs no
+slot and no start once the pass gets this far; one that ends before this step (`slots-full`,
+`daily-limit` or `credit-<word>`) leaves it for a later pass.
 
 THE SWEEP. The hourly sweep of `skills/queue/SKILL.md` ("The hourly sweep") starts after the queued
 starts and before the seats, when a slot is free, the day has a start left, the credit word allows
@@ -107,42 +153,60 @@ session states on this host; `credit_word` gives the rule. A timeout counts as a
 opencode waits without an error at the provider's five-hour limit.
 
 A DRY RUN does not fetch or move its checkout, so it can name a seat that a real pass would hold
-back. It takes no lock, runs no `review_wait`, `junior-start`, `drain` or `start`, assumes that each
-start succeeds and writes no file of the pass; reading the state may create the launcher's own
-`orchestrator.json.lock`. It prints `would start review <pull request>`, `would start junior
-<session> <pull request>`, `would start queued <owner> <lane>`, `would sweep` or `skip sweep
-<word>`, `would seat <repository> (<reference>)` and, for each repository it drops, `skip
-<repository> <reason>`.
+back. It takes no lock, runs no `review_wait`, `junior-start`, `drain`, `wait` or `start`, assumes
+that each start succeeds and writes no file of the pass; reading the state may create the launcher's
+own `orchestrator.json.lock`. It prints `would start review <pull request>`, `would start junior
+<session> <pull request>`, `would start queued <owner> <lane>`, `would return <pull request>` or
+`skip return <pull request> <why>` (after the one read; it runs no `wait` and edits nothing), `would
+sweep` or `skip sweep <word>`, `would seat <repository> (<reference>)` and, for each repository it
+drops, `skip <repository> <reason>`.
 
-BUGS. A record that is `hand-off-starting` is counted and never touched; a person looks at it. A
-pass starts no waiter, so the sweep finds a run it started from the queue when that run ends. The
-log of a `drain` that outlived its pass stays until someone removes it. A sweep that a pass starts,
-or that was queued, is detached, so `script/opencode_junior wait <session>` reads its report, but
-nobody starts the watch runs it names until the next sweep, unless someone reads it. Under
-`earliest-deadline-first` the deadline decides between hand-offs and queued starts, so a hand-off
-behind an earlier deadline waits for a later pass. A repository whose reads keep failing ends one
-pass in each `REST_MINUTES`. `github_clear` does not read `Part of` lanes until
-nifeos/agent_workflow#414 lands, so a repository whose ready issues are all held that way gets a
-seat that starts nothing, and then rests `IDLE_REST_MINUTES`. A dry run names each waiting review
-that fits the slots, and does not apply `per_owner` to them, so a pass can start fewer. While
-following `stable` is off, a sweep, a watch run or a queued seat that always overlaps the next holds
-back every new seat, and each pass says `checkout-behind`. A `move` that is stopped or fails during
-its checkout can leave changed files and `.git/index.lock`; each later pass ends with
-`checkout-changed` or `move-failed` until a person puts the checkout right.
+BUGS. A record that is `hand-off-starting` is counted and never touched; a person looks at it. An
+edit that somebody else makes to the body of a pull request between the read and the write of a
+return is lost. No repository has the label `security` yet, so a security lane is told apart only by
+its junior's Claude parent; one wrongly launched on Flash gets a Flash senior again. A junior whose
+launcher was killed still reads `running`, and a pass leaves it for the sweep. A pull request that
+GitHub does not know fails the one read, and with it every return, until that end is `RETURN_HOURS`
+old, or, when a pass has released its lane, until a person removes its record from `pass.json`; the
+sweep finds the other lanes until then. A released lane whose junior's state file goes, or whose
+junior runs again without taking the line, keeps the owner `none` until a person sees it. A
+`releasing` record rests `HAND_OFF_MINUTES` before a pass looks at it again, so a senior whose start
+was queued or timed out, and that ended without taking the lane, is noticed up to an hour late.
+`written` has the precision of a minute, as the lane line has: a senior that takes the lane and
+releases it within the minute of the pass's own edit reads as one that never took it, and the
+junior's owner is written back; the next sweep then routes the lane. The log of a `drain` that
+outlived its pass stays until someone removes it. A sweep that a pass starts, or that was queued, is
+detached, so `script/opencode_junior wait <session>` reads its report, but nobody starts the watch
+runs it names until the next sweep, unless someone reads it. Under `earliest-deadline-first` the
+deadline decides between hand-offs and queued starts, so a hand-off behind an earlier deadline waits
+for a later pass. A repository whose reads keep failing ends one pass in each `REST_MINUTES`.
+`github_clear` does not read `Part of` lanes until nifeos/agent_workflow#414 lands, so a repository
+whose ready issues are all held that way gets a seat that starts nothing, and then rests
+`IDLE_REST_MINUTES`. A dry run names each waiting review that fits the slots, and does not apply
+`per_owner` to them, so a pass can start fewer. While following `stable` is off, a sweep, a watch
+run or a queued seat that always overlaps the next holds back every new seat, and each pass says
+`checkout-behind`. A `move` that is stopped or fails during its checkout can leave changed files and
+`.git/index.lock`; each later pass ends with `checkout-changed` or `move-failed` until a person puts
+the checkout right.
 
 Name: provisional, `orchestrator_pass`, its constants and `pass.lock`, `pass.json` and `pass.log`,
 minted 2026-12-22 (UTC) by lane/388-orchestrator-pass; `SEAT_SLOTS`, `REST_MINUTES`,
-`IDLE_REST_MINUTES`, `REPOSITORIES_MINUTES`, `RECHECK_MINUTES`, `CHANGED_MINUTES`,
-`READ_SECONDS`, `PROBE_SIZE`, `SEAT_BRIEF`, `pass-briefs/` and the keys `repositories`, `seats`
-and `checked` of `pass.json`, minted 2026-12-22 (UTC) by lane/458-orchestrator-seats;
-`spawn_command`, `drain-<pid>-<n>.log`, `REVIEW_STARTED_LINE` and `REVIEW_DROPPED_LINE`, minted
-2026-12-22 (UTC) by lane/451-pass-order; `Round.move`, `Round.held_back` and the words
-`checkout-moved`, `checkout-behind`, `checkout-changed`, `move-timeout`, `move-warned`,
-`move-failed` and `not-moved`, minted 2026-12-22 (UTC) by lane/462-pass-moves; `SWEEP_MINUTES`,
-`previous_sweep`, `sweep_word`, `Round.sweep`, `Round.begin`, `pass-briefs/sweep.md`, the key
-`sweep` of `pass.json` and the words `sweep-queued`, `sweep-runs`, `sweep-unread`, `sweep-later`,
-`sweep-rests` and `sweep-ledger-unread`, provisional, minted 2026-12-22 (UTC) by
-lane/388-pass-sweep.
+`IDLE_REST_MINUTES`, `REPOSITORIES_MINUTES`, `RECHECK_MINUTES`, `CHANGED_MINUTES`, `READ_SECONDS`,
+`PROBE_SIZE`, `SEAT_BRIEF`, `pass-briefs/` and the keys `repositories`, `seats` and `checked` of
+`pass.json`, minted 2026-12-22 (UTC) by lane/458-orchestrator-seats; `spawn_command`,
+`drain-<pid>-<n>.log`, `REVIEW_STARTED_LINE` and `REVIEW_DROPPED_LINE`, minted 2026-12-22 (UTC) by
+lane/451-pass-order; `Round.move`, `Round.held_back` and the words `checkout-moved`,
+`checkout-behind`, `checkout-changed`, `move-timeout`, `move-warned`, `move-failed` and `not-moved`,
+minted 2026-12-22 (UTC) by lane/462-pass-moves; `SWEEP_MINUTES`, `previous_sweep`, `sweep_word`,
+`Round.sweep`, `Round.begin`, `pass-briefs/sweep.md`, the key `sweep` of `pass.json` and the words
+`sweep-queued`, `sweep-runs`, `sweep-unread`, `sweep-later`, `sweep-rests` and
+`sweep-ledger-unread`, provisional, minted 2026-12-22 (UTC) by lane/388-pass-sweep;
+`RETURN_MINUTES`, `RETURN_HOURS`, `RETURN_LIMIT`, `RETURN_TRIES`, `RETURN_MAY_ARM`,
+`RETURN_MAY_NOT_ARM`, `RETURN_HOLD_LABELS`, `SINCE`, `MINUTE_FORMAT`, `FOLLOWED`, `own_line`,
+`sweep_runs`, `ended_juniors`, `Round.returns`, `pass-briefs/return--<session>.md`, the key
+`returns` of `pass.json` and the words `return`, `return-waits`, `return-held`, `return-failed`,
+`return-queued`, `return-timeout`, `return-given-up` and `return-ledger-unread`, provisional, minted
+2026-12-22 (UTC) by lane/388-pass-returns.
 """
 
 import contextlib
@@ -175,6 +239,32 @@ START_SECONDS = 300
 # how long it may take to end after SIGINT: it puts its record back on the way out.
 # `stable_worktree` gets as long
 STOP_SECONDS = 30
+# how old an ended junior must be for a pass to take it: the ten minutes leave the end to whoever
+# runs the waiter
+RETURN_MINUTES = 10
+# how old an ended junior may be for a pass to take it, and how old a released end may get before
+# the pass gives the owner back
+RETURN_HOURS = 24
+# senior runs that may start on one pull request in 24 hours before a pass holds it: a lane that
+# sends its junior back again and again needs a person
+RETURN_LIMIT = 6
+# failures of a release or a start after which a pass gives the owner back
+RETURN_TRIES = 3
+# the last line of a returning senior's brief (nifeos/agent_workflow#489): the permission, or, for a
+# pull request that carries one of `RETURN_HOLD_LABELS`, the refusal that names them
+RETURN_MAY_ARM = ('You may mark this pull request ready and arm it, by skills/queue, once the '
+                  'final review is clean on the current head. You may not while it carries '
+                  'needs-architect or needs-bench, or while its body names an unmet wait: read '
+                  'both again just before you do.')
+RETURN_MAY_NOT_ARM = ('You may not mark this pull request ready and you may not arm it: it '
+                      'carries {}.')
+RETURN_HOLD_LABELS = ('needs-architect', 'needs-bench')
+# the time that follows the owner on a lane line, and the form in which a pass writes it
+SINCE = re.compile(r'\A since ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+Z)')
+MINUTE_FORMAT = '%Y-%m-%dT%H:%MZ'
+# the steps of a record of `returns` whose lane the pass has released, or is about to: they stay
+# candidates whatever their age
+FOLLOWED = ('releasing', 'started')
 # slots a seat needs: its own and one for a lane, or seats would fill every slot and their lanes
 # would have none; `Round.held` keeps the second one while a running seat has no lane
 SEAT_SLOTS = 2
@@ -234,6 +324,15 @@ def parse_time(text):
     """The aware time `text` names, or None."""
     try:
         return datetime.datetime.strptime(text, TIME_FORMAT).replace(tzinfo=datetime.timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_minute(text):
+    """The aware time that the lane line's `text` names, or None."""
+    try:
+        return datetime.datetime.strptime(text, MINUTE_FORMAT).replace(
+            tzinfo=datetime.timezone.utc)
     except (TypeError, ValueError):
         return None
 
@@ -499,12 +598,21 @@ def session_states(junior):
 
 
 def well_formed(memory):
-    """Whether the seats' three keys of `pass.json` and the sweep's have their shapes."""
+    """Whether the seats' three keys of `pass.json`, the sweep's and the returns' have their
+    shapes."""
     repositories, seats, checked = (memory[key] for key in ('repositories', 'seats', 'checked'))
     sweep = memory['sweep']
     if not all(isinstance(value, dict) for value in (repositories, seats, checked, sweep)):
         return False
     if sweep and not parse_time(sweep.get('at')):
+        return False
+    returns = memory['returns']
+    if not (isinstance(returns, dict) and all(
+            isinstance(entry, dict) and parse_time(entry.get('ended'))
+            and parse_time(entry.get('at'))
+            and entry.get('step') in ('releasing', 'started', 'done', 'resting')
+            and (entry['step'] not in FOLLOWED or parse_minute(entry.get('written')))
+            and type(entry.get('failures')) is int for entry in returns.values())):
         return False
     if repositories and not (parse_time(repositories.get('at'))
                              and isinstance(repositories.get('names'), list)
@@ -543,6 +651,16 @@ def previous_sweep(junior):
     return None
 
 
+def sweep_runs(junior, module, state, previous):
+    """Whether the run of `previous`, as `previous_sweep` gives it, still goes."""
+    if previous is None:
+        return False
+    session = previous[0]['handle']
+    return (any(live.get('session') == session and module.is_alive(live.get('pid'))
+                for live in state['rows'])
+            or junior.launcher_running(session))
+
+
 def sweep_word(junior, module, state, memory, now):
     """None when a sweep is due, else why not. `state` is the orchestrator's state and `memory`
     that of `pass.json`."""
@@ -553,10 +671,7 @@ def sweep_word(junior, module, state, memory, now):
             return 'sweep-queued'
     if previous is not None:
         row = previous[0]
-        session = row['handle']
-        if (any(live.get('session') == session and module.is_alive(live.get('pid'))
-                for live in state['rows'])
-                or junior.launcher_running(session)):
+        if sweep_runs(junior, module, state, previous):
             return 'sweep-runs'
         began = parse_time(row.get('start'))
         if began is None or began - now > datetime.timedelta(minutes=1):
@@ -567,6 +682,153 @@ def sweep_word(junior, module, state, memory, now):
     if tried is not None and now - tried < datetime.timedelta(minutes=REST_MINUTES):
         return 'sweep-rests'
     return None
+
+
+# ---- the returns -------------------------------------------------------------------------------
+
+def ledger_agents(junior):
+    """`(ids, records)` of the agent ledger; an unreadable one raises `junior.Failure`."""
+    ids = junior.load_agent_id()
+    try:
+        return ids, ids.agents(ids.read_rows(ids.default_ledger()))
+    except OSError as err:
+        raise junior.Failure(f'cannot read the agent ledger: {err}')
+
+
+def return_entry(memory, found):
+    """The record of `returns` for the ended state `found`, or None. One whose `ended` differs is
+    of an earlier run of the same junior and counts for nothing."""
+    entry = memory['returns'].get(found['session'])
+    return entry if entry is not None and entry['ended'] == found['ended'] else None
+
+
+def given_up(entry, age):
+    """Whether the pass gives the owner of this released end back."""
+    return (entry is not None and entry['step'] == 'releasing'
+            and (entry['failures'] >= RETURN_TRIES
+                 or age >= datetime.timedelta(hours=RETURN_HOURS)))
+
+
+def own_line(body, named, entry):
+    """Whether the lane line that the match `named` found in `body` is still the one that the pass
+    wrote for the record `entry`: `none`, with exactly the time in its `written`."""
+    if entry is None or 'written' not in entry or named[1] != 'none':
+        return False
+    since = SINCE.match(body[named.end(1) + 1:])
+    return since is not None and since[1] == entry['written']
+
+
+def ended_juniors(junior, module, state, memory, now):
+    """The session states of the ended juniors that a pass may take, the oldest end first. It
+    reads only local files; `state` is the orchestrator's state and `memory` that of
+    `pass.json`."""
+    found = []
+    states = session_states(junior)
+    for each in states:
+        session, pull_request = each.get('session'), each.get('pull_request')
+        if not (each.get('agent') == junior.AGENT and each.get('status') == 'ended'
+                and isinstance(session, str) and re.fullmatch(junior.ANY_SESSION_FORM, session)
+                and isinstance(pull_request, str) and isinstance(each.get('owner'), str)):
+            continue
+        form = re.fullmatch(junior.PULL_REQUEST_FORM, pull_request)
+        ended = parse_time(each.get('ended'))
+        if form is None or form[1] not in junior.LEDGER_OWNERS or ended is None:
+            continue
+        entry = return_entry(memory, each)
+        age = now - ended
+        followed = entry is not None and entry['step'] in FOLLOWED
+        if age < datetime.timedelta(minutes=RETURN_MINUTES):
+            continue
+        # a released lane is followed until somebody writes its line, however old the end gets
+        if not followed and age > datetime.timedelta(hours=RETURN_HOURS):
+            continue
+        if entry is not None:
+            if entry['step'] == 'done':
+                continue
+            if (entry['step'] != 'started' and not given_up(entry, age)
+                    and now - parse_time(entry['at'])
+                    < datetime.timedelta(minutes=HAND_OFF_MINUTES)):
+                continue
+        found.append(each)
+    if not found:
+        return []
+    ids, records = ledger_agents(junior)
+    waiting = junior.hand_offs() + junior.hand_offs(junior.HAND_OFF_STARTING)
+    named = [entry.get('args') or {} for entry in state['queue']] + waiting
+    named = {entry.get('pull_request') for entry in named}
+
+    def moves(each):
+        """Whether something else on this host moves the pull request (`lane-runs`)."""
+        pull_request = each['pull_request']
+        if pull_request in named:
+            return True
+        # the junior's own launcher too: a foreground `continue` leaves its state `ended`
+        if any(other.get('pull_request') == pull_request
+               and isinstance(other.get('session'), str)
+               and junior.launcher_running(other['session']) for other in states):
+            return True
+        own = ids.by_handle(records, each['session'])
+        parent = records.get(own['parent']) if own is not None else None
+        return (parent is not None and isinstance(parent['handle'], str)
+                and junior.launcher_running(parent['handle']))
+
+    return sorted((each for each in found if not moves(each)),
+                  key=lambda each: (each['ended'], each['session']))
+
+
+def senior_starts(junior, pull_request):
+    """The times at which a session of a senior role that names `pull_request` started."""
+    times = (parse_time(state.get('started')) for state in session_states(junior)
+             if state.get('agent') in junior.LANE_ROLES
+             and state.get('pull_request') == pull_request)
+    return [at for at in times if at is not None]
+
+
+def returns_query(pull_requests):
+    """One GraphQL query with an alias `r<n>` for each pull request."""
+    parts = []
+    for index, pull_request in enumerate(pull_requests):
+        repository, number = pull_request.split('#')
+        owner, name = repository.split('/', 1)
+        parts.append(
+            f'r{index}:repository(owner:{json.dumps(owner)},name:{json.dumps(name)}){{'
+            f'pullRequest(number:{int(number)}){{state body labels(first:100){{nodes{{name}}}} '
+            'comments(last:100){totalCount nodes{body}}}}')
+    return 'query{' + ' '.join(parts) + '}'
+
+
+def parse_returns(out, count):
+    """Per alias None, or the state, body, label names, comment bodies and comment count of the
+    pull request; ReadFailed when the answer is not whole."""
+    try:
+        data = json.loads(out)['data']
+        found = []
+        for index in range(count):
+            repository = data[f'r{index}']
+            pull = None if repository is None else repository['pullRequest']
+            if pull is None:
+                found.append(None)
+                continue
+            answer = types.SimpleNamespace(
+                state=pull['state'], body=pull['body'],
+                labels=[node['name'] for node in pull['labels']['nodes']],
+                comments=[node['body'] for node in pull['comments']['nodes']],
+                total=pull['comments']['totalCount'])
+            if not (isinstance(answer.state, str) and isinstance(answer.body, str)
+                    and all(isinstance(text, str) for text in answer.labels + answer.comments)
+                    and type(answer.total) is int):
+                raise TypeError('pullRequest')
+            found.append(answer)
+    except (KeyError, TypeError, ValueError):
+        raise ReadFailed('the answer about the pull requests is malformed')
+    return found
+
+
+def reowned(body, named, owner, at):
+    """`body` with the owner that the match `named` of the lane line found replaced by `owner`,
+    since `at`; nothing else changes."""
+    rest = SINCE.sub('', body[named.end(1) + 1:], count=1)
+    return f'{body[:named.start(1) - 1]}`{owner}` since {at}{rest}'
 
 
 # ---- the pass ----------------------------------------------------------------------------------
@@ -607,7 +869,7 @@ class Round:
         except (OSError, ValueError) as err:
             raise self.junior.Failure(f'{path}: cannot parse: {err}')
         if isinstance(memory, dict):
-            for key in ('repositories', 'seats', 'checked', 'sweep'):
+            for key in ('repositories', 'seats', 'checked', 'sweep', 'returns'):
                 memory.setdefault(key, {})
         if not (isinstance(memory, dict) and isinstance(memory.get('hand_offs'), dict)
                 and isinstance(memory.get('starts'), list)
@@ -706,13 +968,19 @@ class Round:
                 if isinstance(record.get('session'), str)}
         self.memory['hand_offs'] = {session: entry for session, entry in
                                     self.memory['hand_offs'].items() if session in left}
+        # a released lane stays until the returns have dealt with it
+        oldest = self.clock() - datetime.timedelta(hours=RETURN_HOURS)
+        self.memory['returns'] = {
+            session: entry for session, entry in self.memory['returns'].items()
+            if entry['step'] in FOLLOWED or parse_time(entry['ended']) >= oldest}
         reviews = self.module.startable_reviews(state)
         free = self.slots - self.live(state)
         if free <= 0:
             return self.end(records, 'slots-full')
         # read before anything starts, so that an unreadable ledger fails the pass here
         due = sweep_word(self.junior, self.module, state, self.memory, self.clock()) is None
-        if (not reviews and not records and not state['queue']
+        ends = ended_juniors(self.junior, self.module, state, self.memory, self.clock())
+        if (not reviews and not records and not state['queue'] and not ends
                 and (self.held_back or (free - self.held(state) < SEAT_SLOTS and not due))):
             return self.end(records, 'checkout-behind' if self.held_back else 'seat-slots')
         limit = policy['starts_per_day']
@@ -741,6 +1009,9 @@ class Round:
             free, allowed, queue_stop = self.queued(free, limit, allowed)
             stop = queue_stop or stop
         if stop is not None and stop[0] in STOPS:
+            return self.finish()
+        free, allowed, stopped = self.returns(free, limit, allowed)
+        if stopped:
             return self.finish()
         if self.held_back:
             return self.finish('checkout-behind')
@@ -1060,6 +1331,286 @@ class Round:
                 break
         return free, allowed
 
+    # -- the returns --
+
+    def room(self, free, limit, allowed):
+        """Whether one more start fits."""
+        return free > 0 and len(self.memory['starts']) < limit and allowed != 0
+
+    def returns(self, free, limit, allowed):
+        """Start a senior for each ended junior that nobody took: `(free, allowed, stop)`, where
+        `stop` ends the pass's new starts."""
+        try:
+            state = self.module.snapshot()
+            ends = ended_juniors(self.junior, self.module, state, self.memory, self.clock())
+            if not ends:
+                return free, allowed, False
+            if sweep_runs(self.junior, self.module, state, previous_sweep(self.junior)):
+                self.notes.append('return-waits (sweep)')
+                return free, allowed, False
+            if not self.room(free, limit, allowed):
+                # only a released lane can need something that is no start
+                ends = [found for found in ends
+                        if (return_entry(self.memory, found) or {}).get('step') in FOLLOWED]
+                if not ends:
+                    return free, allowed, False
+            ids, records = ledger_agents(self.junior)
+        except self.junior.Failure:
+            self.count('return-ledger-unread')
+            return free, allowed, True
+        query = returns_query([found['pull_request'] for found in ends])
+        try:
+            answers = self.read(lambda: parse_returns(
+                self.gh_read('api', 'graphql', '-f', 'query=' + query), len(ends)))
+        except ReadFailed as err:
+            self.notes.append(f'github-failed {err}')
+            return free, allowed, False
+        for found, answer in zip(ends, answers):
+            word = self.one_return(found, answer, ids, records,
+                                   self.room(free, limit, allowed))
+            if word == 'started':
+                free -= 1
+                if allowed is not None:
+                    allowed -= 1
+            elif word == 'rest':
+                return free, allowed, True
+        return free, allowed, False
+
+    def one_return(self, found, answer, ids, records, room):
+        """Deal with one ended junior: 'started', 'rest' when nothing else may start in this
+        pass, or None. Without `room` it starts nothing."""
+        session, pull_request = found['session'], found['pull_request']
+        entry = return_entry(self.memory, found)
+        releasing = entry is not None and entry['step'] == 'releasing'
+        started = entry is not None and entry['step'] == 'started'
+        if answer is None or answer.state != 'OPEN':
+            self.done(found)
+            self.skip_return(pull_request, 'closed')
+            return None
+        named = self.junior.OWNER_LINE.search(answer.body)
+        if named is None:
+            self.no_owner_line(found)
+            return None
+        mine = own_line(answer.body, named, entry)
+        # after a start only the pass's own line is of interest: any other was written since
+        if not mine and (started or named[1] != found['owner']):
+            self.done(found)
+            self.skip_return(pull_request, 'taken')
+            return None
+        # a senior that ran and left the pass's own line ended without taking the lane
+        if ((mine and (started or self.senior_since(found, entry)))
+                or given_up(entry, self.clock() - parse_time(found['ended']))):
+            self.give_up(found)
+            return None
+        why = self.why_held(found, answer, ids, records)
+        if why is not None:
+            # a line that this pass left at `none` would be lost to every sweep
+            if mine:
+                self.give_up(found)
+                if return_entry(self.memory, found)['step'] != 'done':
+                    return None
+            else:
+                self.done(found)
+            self.skip_return(pull_request, why)
+            self.notes.append(f'return-held {pull_request} ({why})')
+            return None
+        if not room:
+            return None
+        if self.dry:
+            self.count_start()
+            print(f'would return {pull_request}')
+            self.started.append(f'would return {pull_request}')
+            return 'started'
+        brief = self.waited(session, pull_request, answer.labels)
+        if brief is None:
+            self.count('return-failed', pull_request)
+            # a record that released nothing must not let a pass accept the owner `none`
+            kept = {'written': entry['written']} if releasing else {}
+            self.memory['returns'][session] = {
+                'ended': found['ended'], 'at': stamp(self.clock()),
+                'step': 'releasing' if releasing else 'resting',
+                'failures': entry['failures'] if releasing else 0, **kept}
+            self.save()
+            return None
+        path = self.write_brief(f'return--{session}.md', brief)
+        # saved before the line is touched: a pass cut short after the edit would otherwise leave
+        # an owner `none`, which no sweep lists
+        # a line that is the pass's own already keeps its time, or the record would not know it
+        written = entry['written'] if mine else self.minute()
+        self.memory['returns'][session] = {
+            'ended': found['ended'], 'at': stamp(self.clock()), 'step': 'releasing',
+            'written': written, 'failures': entry['failures'] if releasing else 0}
+        self.save()
+        try:
+            said = self.set_owner(found, 'none')
+        except ReadFailed:
+            self.count('return-failed', pull_request)
+            self.return_failed(found)
+            return 'rest'
+        if said == 'empty':
+            self.no_owner_line(found)
+            return None
+        if said != 'set' and not (said == 'already' and releasing):
+            self.done(found)
+            return None
+        parent = ids.by_handle(records, session)['parent']
+        at = self.count_start()
+        word = self.begin(['start', found['worktree'], path, '--agent', 'senior-engineer',
+                           '--parent', parent, '--detach', '--pull-request', pull_request],
+                          at, 'return', pull_request)
+        if word == 'started':
+            self.memory['returns'][session]['step'] = 'started'
+            self.save()
+            return 'started'
+        if word != 'queued':
+            self.return_failed(found)
+        return 'rest'
+
+    def why_held(self, found, answer, ids, records):
+        """Why a pass may not start this senior, or None."""
+        own = ids.by_handle(records, found['session'])
+        parent = records.get(own['parent']) if own is not None else None
+        if parent is None:
+            return 'unknown parent'
+        model = parent['model']
+        if (parent['harness'] != 'opencode'
+                or (isinstance(model, str) and model.startswith('claude-code/'))):
+            return 'claude lane'
+        if parent['agent_type'] not in self.junior.LANE_ROLES or not isinstance(model, str):
+            return 'unknown parent'
+        if 'security' in answer.labels or len(answer.labels) >= 100:
+            return 'security'
+        # the author is not read: the line only holds the lane for the next sweep
+        if (answer.total > 100
+                or any(line.strip() == 'STOP sonnet-fallback'
+                       for text in answer.comments for line in text.splitlines())):
+            return 'sonnet fallback'
+        worktree = found.get('worktree')
+        if not (isinstance(worktree, str) and os.path.isdir(worktree)):
+            return 'no worktree'
+        day_ago = self.clock() - datetime.timedelta(hours=24)
+        recent = [at for at in senior_starts(self.junior, found['pull_request']) if at > day_ago]
+        if len(recent) >= RETURN_LIMIT:
+            return 'over the limit'
+        return None
+
+    def done(self, found):
+        """Mark this end as dealt with."""
+        entry = return_entry(self.memory, found)
+        self.memory['returns'][found['session']] = {
+            'ended': found['ended'], 'at': stamp(self.clock()), 'step': 'done',
+            'failures': entry['failures'] if entry is not None else 0}
+
+    def skip_return(self, pull_request, why):
+        if self.dry:
+            print(f'skip return {pull_request} {why}')
+
+    def no_owner_line(self, found):
+        self.done(found)
+        self.skip_return(found['pull_request'], 'no owner line')
+        self.notes.append('return-held (no owner line)')
+
+    def waited(self, session, pull_request, labels):
+        """The brief of the returning senior, from the junior's waiter and the labels of the pull
+        request, or None."""
+        self.allow_interrupt()
+        script = os.path.join(self.checkout, 'script', 'opencode_junior')
+        code, out, _err, timed_out = self.command(
+            [sys.executable, script, 'wait', session, '--timeout', '0'], START_SECONDS,
+            STOP_SECONDS)
+        first = (f'junior {re.escape(session)} (done|stopped|failed) '
+                 f'{re.escape(pull_request)}')
+        if timed_out or code != 0 or not re.fullmatch(first, out.split('\n', 1)[0]):
+            return None
+        holds = [label for label in RETURN_HOLD_LABELS if label in labels]
+        last = RETURN_MAY_NOT_ARM.format(' and '.join(holds)) if holds else RETURN_MAY_ARM
+        return out + ('' if out.endswith('\n') else '\n') + '\n' + last + '\n'
+
+    def minute(self):
+        return self.clock().strftime(MINUTE_FORMAT)
+
+    def set_owner(self, found, owner):
+        """Read the body again and write `owner` on its lane line: `none`, with the record's
+        `written`, over the junior's owner, or the junior's owner, with the present time, over the
+        pass's own line. 'set' when it did, 'already' when there is nothing to write, 'other' when
+        somebody else wrote the line, and 'empty' when the body has no lane line. ReadFailed when
+        `gh` fails."""
+        repository, number = found['pull_request'].split('#')
+        entry = return_entry(self.memory, found)
+
+        def view():
+            out = self.gh_read('pr', 'view', number, '--repo', repository, '--json', 'body')
+            return json.loads(out)['body'] or ''
+
+        body = self.read(view)
+        named = self.junior.OWNER_LINE.search(body)
+        if named is None:
+            return 'empty'
+        mine = own_line(body, named, entry)
+        if owner == 'none':
+            if mine:
+                return 'already'
+            if named[1] != found['owner']:
+                return 'other'
+            at = entry['written']
+        else:
+            if named[1] == owner:
+                return 'already'
+            if not mine:
+                return 'other'
+            at = self.minute()
+        new = reowned(body, named, owner, at)
+        fd, path = tempfile.mkstemp(dir=folder(self.module), prefix='.body-', suffix='.md')
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
+                f.write(new)
+            self.read(self.gh_read, 'pr', 'edit', number, '--repo', repository, '--body-file',
+                      path)
+        finally:
+            with contextlib.suppress(OSError):
+                os.unlink(path)
+        return 'set'
+
+    def return_failed(self, found):
+        """Count one failure of a release or a start against its record."""
+        entry = self.memory['returns'][found['session']]
+        entry['failures'] += 1
+        entry['at'] = stamp(self.clock())
+        if entry['failures'] >= RETURN_TRIES:
+            # a senior that the last start left behind may still run: it is followed, not undone
+            if self.senior_since(found, entry):
+                entry['step'] = 'started'
+            else:
+                self.save()
+                self.give_up(found)
+                return
+        self.save()
+
+    def senior_since(self, found, entry):
+        """Whether a senior that names the pull request started at or after `written`."""
+        written = parse_minute(entry['written'])
+        return any(at >= written
+                   for at in senior_starts(self.junior, found['pull_request']))
+
+    def give_up(self, found):
+        """Give the owner of a released lane back to the junior, so that the sweep lists it. When
+        the edit fails, the record stays for the next pass."""
+        pull_request = found['pull_request']
+        if self.dry:
+            self.skip_return(pull_request, 'given up')
+            return
+        try:
+            said = self.set_owner(found, found['owner'])
+        except ReadFailed:
+            self.count('return-failed', pull_request)
+            return
+        if said == 'empty':
+            self.no_owner_line(found)
+            return
+        self.done(found)
+        if said != 'other':
+            self.notes.append(f'return-given-up {pull_request}')
+
     # -- the sweep --
 
     def sweep(self, free, limit, allowed):
@@ -1086,8 +1637,8 @@ class Round:
         if self.dry:
             print('would sweep')
             self.started.append('would sweep')
-        elif not self.begin(['start', self.checkout, brief, '--agent', self.junior.SWEEP_ROLE,
-                             '--parent', 'none', '--detach'], at, 'sweep', ''):
+        elif self.begin(['start', self.checkout, brief, '--agent', self.junior.SWEEP_ROLE,
+                         '--parent', 'none', '--detach'], at, 'sweep', '') != 'started':
             return free, allowed, True
         return free - 1, allowed if allowed is None else allowed - 1, False
 
@@ -1357,19 +1908,19 @@ class Round:
                                  SEAT_BRIEF.format(repository=repository))
         return self.begin(['start', self.checkout, brief, '--agent', self.junior.SEAT_ROLE,
                            '--repository', repository, '--parent', 'none', '--detach'], at,
-                          'seat', repository)
+                          'seat', repository) == 'started'
 
     def begin(self, arguments, at, what, target):
-        """Run one detached `start` that was counted at `at`; True when it answered with a
-        session. `what` names it in the lines of the pass, and `target`, which may be empty, what
-        it was for."""
+        """Run one detached `start` that was counted at `at`: 'started' when it answered with a
+        session, else 'queued', 'timeout' or 'failed'. `what` names it in the lines of the pass,
+        and `target`, which may be empty, what it was for."""
         self.allow_interrupt()
         script = os.path.join(self.checkout, 'script', 'opencode_junior')
         code, out, err, timed_out = self.command([sys.executable, script, *arguments],
                                                  START_SECONDS, STOP_SECONDS)
         if timed_out:
             self.count(f'{what}-timeout', target)
-            return False
+            return 'timeout'
         lines = out.split('\n')
         if code == 0:
             for line in lines:
@@ -1378,17 +1929,17 @@ class Round:
                     said = f'{what} {found[1]} {target}'.rstrip()
                     print(said)
                     self.started.append(said)
-                    return True
+                    return 'started'
             for line in lines:
                 if line.startswith(QUEUED_PREFIX):
                     self.count(f'{what}-queued',
                                f'{target} {line[len(QUEUED_PREFIX):]}'.strip())
-                    return False
+                    return 'queued'
         else:
             self.uncount(at)
         message = (launcher_message(err) or '')[:LINE_LIMIT]
         self.count(f'{what}-failed', f'{target} {message}'.strip())
-        return False
+        return 'failed'
 
 
 def run_pass(junior, module, checkout, dry=False, clock=utc_clock, gh_read=None, command=None,
@@ -2711,8 +3262,8 @@ def selftest(junior, module):
                 r = once(gh=Allowance(world=World(*one)))
                 expect('pass part 1 memory still reads',
                        (r.code, seats_of(r), sorted(memory()), len(memory()['starts'])),
-                       (0, one, ['checked', 'hand_offs', 'repositories', 'seats', 'starts',
-                                 'sweep'], 2))
+                       (0, one, ['checked', 'hand_offs', 'repositories', 'returns', 'seats',
+                                 'starts', 'sweep'], 2))
 
             got = []
             damaged = ({'repositories': []}, {'repositories': {'at': 'x', 'names': []}},
@@ -3488,6 +4039,1118 @@ def selftest(junior, module):
                 state_with(queue=[entry])
                 expect('sweep due beside a queued watch run',
                        'would sweep' in once(dry=True).lines, True)
+
+            # -- the returns --
+
+            pr, other_pr = 'nifeos/r#3', 'nifeos/r#4'
+            stopped_line = 'STOP sonnet-fallback'
+            now_minutes = now.strftime('%Y-%m-%dT%H:%MZ')
+
+            def passed(commands=None, gh=None, **options):
+                """`once`, with a pass that raises reported in its result, so that the case that
+                ran it fails by its name and the rest run."""
+                try:
+                    return once(commands, gh, **options)
+                except Exception as raised:
+                    return Result(f'raised {raised!r}', '', '', commands, gh)
+
+            may_arm = ('You may mark this pull request ready and arm it, by skills/queue, once the '
+                       'final review is clean on the current head. You may not while it carries '
+                       'needs-architect or needs-bench, or while its body names an unmet wait: '
+                       'read both again just before you do.')
+
+            def may_not_arm(labels):
+                return ('You may not mark this pull request ready and you may not arm it: it '
+                        f'carries {labels}.')
+
+            def worktree_of():
+                path = os.path.join(os.environ['XDG_STATE_HOME'], 'worktree')
+                os.makedirs(path, exist_ok=True)
+                return path
+
+            def agent_row(agent, parent, handle, agent_type, harness='opencode',
+                          model='vercel/x'):
+                ids.append_row(ids.default_ledger(), {
+                    'row': 'launch', 'agent': agent, 'parent': parent, 'harness': harness,
+                    'handle': handle, 'model': model, 'agent_type': agent_type, 'host': 'h',
+                    'start': ago(hours=2), 'tool_use_id': None})
+
+            def parent_of(name):
+                return sid(name.upper())
+
+            def ended(name='j', minutes=30, pull_request=pr, parent=None, rows=True, **fields):
+                """An ended junior and its ledger rows; `parent` changes the parent's row, and
+                `rows=False` leaves that row out. Returns the junior's state."""
+                senior_id, junior_id = ids.uuid7(), ids.uuid7()
+                if rows:
+                    row_of = {'agent_type': 'senior-engineer'}
+                    row_of.update(parent or {})
+                    agent_row(senior_id, None, parent_of(name), **row_of)
+                agent_row(junior_id, senior_id, sid(name), 'junior-engineer')
+                state = {'agent': 'junior-engineer', 'owner': f'opencode@h/{junior_id}',
+                         'pull_request': pull_request, 'worktree': worktree_of(),
+                         'branch': 'b', 'base': 'abc', 'runs': 1}
+                state.update(fields)
+                ran(name, minutes=minutes,
+                    summary=f'session {sid(name)}\nexit 0\nlog /l\n\nOutcome: done\nall of it\n',
+                    **state)
+                return dict(junior.read_state(junior.session_path(sid(name), '.json')),
+                            senior=senior_id)
+
+            def lane_line(owner, since='2026-12-01T09:00Z'):
+                return f'**Lane:** `lane/x` \u00b7 **Owner:** `{owner}` since {since}'
+
+            def body_of(owner, since='2026-12-01T09:00Z'):
+                return (lane_line(owner, since)
+                        + '\r\n\r\nThe rest, `kept` since 2026-12-01T00:00Z.\r\n')
+
+            def minute(**span):
+                """The time that long ago, as a lane line has it."""
+                return (now - datetime.timedelta(**span)).strftime('%Y-%m-%dT%H:%MZ')
+
+            class Pulls(Allowance):
+                """`gh` with pull requests: the query of the returns, `pr view` and `pr edit`."""
+
+                def __init__(self, *states, **fields):
+                    super().__init__(**fields)
+                    self.pulls, self.edits, self.hooks = {}, [], {}
+                    self.queries_fail = self.answer = None
+                    for state in states:
+                        self.open(state)
+
+                def open(self, found, **fields):
+                    pull = {'state': 'OPEN', 'body': body_of(found['owner']), 'labels': [],
+                            'comments': [], 'total': None, 'null': False}
+                    pull.update(fields)
+                    self.pulls[found['pull_request']] = pull
+                    return self
+
+                def queries(self):
+                    return [call for call in self.calls if 'pullRequest(number:' in call[-1]]
+
+                def views(self):
+                    return [call for call in self.calls if call[:2] == ('pr', 'view')]
+
+                def body(self, name=pr):
+                    return self.pulls[name]['body']
+
+                def __call__(self, *args):
+                    if args[:2] == ('pr', 'view'):
+                        self.calls.append(args)
+                        name = f'{args[4]}#{args[2]}'
+                        self.hooks.get('view', lambda _name: None)(name)
+                        return json.dumps({'body': self.body(name)})
+                    if args[:2] == ('pr', 'edit'):
+                        self.calls.append(args)
+                        name = f'{args[4]}#{args[2]}'
+                        with open(args[-1], encoding='utf-8', newline='') as f:
+                            text = f.read()
+                        self.hooks.get('before edit', lambda _name: None)(name)
+                        self.edits.append((name, text))
+                        self.pulls[name]['body'] = text
+                        self.hooks.get('edit', lambda _name: None)(name)
+                        return ''
+                    if 'pullRequest(number:' not in args[-1]:
+                        return super().__call__(*args)
+                    self.calls.append(args)
+                    if self.queries_fail:
+                        raise junior.Failure(self.queries_fail)
+                    if self.answer is not None:
+                        return self.answer
+                    data = {}
+                    form = (r'(r[0-9]+):repository\(owner:"([^"]*)",name:"([^"]*)"\)'
+                            r'\{pullRequest\(number:([0-9]+)\)')
+                    for alias, owner, name, number in re.findall(form, args[-1]):
+                        pull = self.pulls[f'{owner}/{name}#{number}']
+                        total = pull['total']
+                        data[alias] = {'pullRequest': None if pull['null'] else {
+                            'state': pull['state'], 'body': pull['body'],
+                            'labels': {'nodes': [{'name': each} for each in pull['labels']]},
+                            'comments': {
+                                'totalCount': len(pull['comments']) if total is None else total,
+                                'nodes': [{'body': each} for each in pull['comments']]}}}
+                    return json.dumps({'data': data})
+
+            def waited(argv):
+                state = junior.read_state(junior.session_path(argv[3], '.json'))
+                return 0, junior.return_brief(state, 'def'), '', False
+
+            def returning(start=None, wait=waited, drain=None):
+                """Commands whose waiter is the launcher's own and whose `start` of a senior
+                answers `start`."""
+                answers = {('start', worktree_of()): start or seat_started}
+                if drain is not None:
+                    answers[('drain',)] = drain
+                commands = Commands(answers)
+                for name in 'abcdefghijklmnopq':
+                    commands.answers[('wait', sid(name))] = wait
+                return commands
+
+            def seniors(result):
+                return [call for call in result.commands.calls
+                        if call[2] == 'start' and call[6] == 'senior-engineer']
+
+            def starts_of(result):
+                return [call for call in result.commands.calls if call[2] == 'start']
+
+            def returns_brief(name='j'):
+                return os.path.join(folder(module), 'pass-briefs', f'return--{sid(name)}.md')
+
+            def record(state, step='releasing', failures=0, minutes=61, **fields):
+                entry = {'ended': state['ended'], 'at': ago(minutes=minutes), 'step': step,
+                         'failures': failures}
+                if step in ('releasing', 'started'):
+                    entry['written'] = minute(minutes=minutes)
+                entry.update(fields)
+                return entry
+
+            def recorded(name='j'):
+                entry = memory().get('returns', {}).get(sid(name))
+                return None if entry is None else (entry['step'], entry['failures'])
+
+            def parts_of(result):
+                return [part for part in result.parts if part.startswith(('return', 'github-'))]
+
+            def start_argv(state, name='j'):
+                return [sys.executable, script, 'start', state['worktree'], returns_brief(name),
+                        '--agent', 'senior-engineer', '--parent', state['senior'], '--detach',
+                        '--pull-request', state['pull_request']]
+
+            with scratch():
+                state = ended()
+                gh = Pulls(state)
+                commands = returning()
+                expected = junior.return_brief(state, 'def') + '\n' + may_arm + '\n'
+                r = passed(commands, gh)
+                expect('return started',
+                       (commands.calls, gh.edits, contents(returns_brief()),
+                        mode(returns_brief()), recorded(), r.parts[-1], memory()['starts']),
+                       ([[sys.executable, script, 'wait', sid('j'), '--timeout', '0'],
+                         start_argv(state)],
+                        [(pr, lane_line('none', now_minutes)
+                          + body_of('x')[len(lane_line('x')):])],
+                        expected, 0o600, ('started', 0), f'return {seat_session} {pr}',
+                        [stamp(now)]))
+                expect('return started',
+                       (len(gh.queries()), len(gh.views()),
+                        sorted(name for name in os.listdir(folder(module))
+                               if name.startswith('.body-'))),
+                       (1, 1, []))
+                commands, gh.calls = returning(), []
+                with running('a', agent='senior-engineer', pull_request=pr, started=stamp(now)):
+                    r = passed(commands, gh, at=later(61))
+                expect('return started', (seniors(r), gh.queries(), gh.views()), ([], [], []))
+
+            with scratch():
+                state = ended()
+                older = f'**Lane:** `lane/x` \u00b7 **Owner:** `{state["owner"]}` (older)\nbody\n'
+                gh = Pulls().open(state, body=older)
+                passed(returning(), gh)
+                expect('return started: a line with no time', gh.edits,
+                       [(pr, f'**Lane:** `lane/x` \u00b7 **Owner:** `none` since {now_minutes} '
+                             '(older)\nbody\n')])
+
+            got, want = [], []
+            for labels, line in (
+                    ([], may_arm), (['triaged'], may_arm),
+                    (['needs-architect'], may_not_arm('needs-architect')),
+                    (['needs-bench'], may_not_arm('needs-bench')),
+                    (['needs-bench', 'x', 'needs-architect'],
+                     may_not_arm('needs-architect and needs-bench'))):
+                with scratch():
+                    state = ended()
+                    r = passed(returning(), Pulls().open(state, labels=labels))
+                    got.append((contents(returns_brief()), len(seniors(r))))
+                    want.append((junior.return_brief(state, 'def') + '\n' + line + '\n', 1))
+            expect('return brief may arm', got, want)
+
+            def ends(**options):
+                """One pass over one ended junior: whether it was read, and the senior starts."""
+                with scratch():
+                    state = ended(**options)
+                    gh = Pulls(state)
+                    r = passed(returning(), gh)
+                    return len(gh.queries()), len(seniors(r))
+
+            expect('return waits ten minutes',
+                   [ends(minutes=9), ends(minutes=10), ends(minutes=24 * 60),
+                    ends(minutes=25 * 60)], [(0, 0), (1, 1), (1, 1), (0, 0)])
+
+            expect('return which ends',
+                   [ends(agent='senior-engineer'), ends(status='stale'),
+                    ends(pull_request='nifeos/r'), ends(pull_request='o/r#3'),
+                    ends(owner=None), ends(ended='x'), ends(session='nope'),
+                    ends(session=None), ends(pull_request=None),
+                    ends(pull_request='partsfoundry/r#3')],
+                   [(0, 0)] * 9 + [(1, 1)])
+
+            with scratch():
+                first, second = ended('j', minutes=30), ended('k', 40, other_pr)
+                gh = Pulls(first, second)
+                r = passed(returning(), gh)
+                expect('return oldest end first',
+                       ([call[-1] for call in seniors(r)], len(gh.queries())),
+                       ([other_pr, pr], 1))
+
+            got = []
+            for owner in ('opencode@h/someone', 'none'):
+                with scratch():
+                    state = ended()
+                    gh = Pulls().open(state, body=body_of(owner))
+                    r = passed(returning(), gh)
+                    passed(returning(), gh, at=later(61))
+                    got.append((seniors(r), gh.edits, gh.views(), len(gh.queries()), recorded()))
+            expect('return already taken', got, [([], [], [], 1, ('done', 0))] * 2)
+
+            got = []
+            for waits in (False, True):
+                with scratch(swept=None):
+                    state = ended()
+                    gh = Pulls(state, world=World(*one))
+                    if waits:
+                        hand_off(a)
+                    commands = returning()
+                    commands.answers.update({('move',): runs_in_it, ('status',): behind})
+                    r = passed(commands, gh)
+                    got.append((len(seniors(r)), len(starts_of(r)), r.parts[-1]))
+            expect('return checkout behind', got, [(1, 1, 'checkout-behind')] * 2)
+
+            with scratch():
+                state_with(rows=3)
+                state = ended()
+                r = passed(returning(), Pulls(state, world=World(*one)))
+                expect('return takes the slot kept for a seat',
+                       (len(seniors(r)), len(starts_of(r)), r.parts[-1]), (1, 1, 'seat-slots'))
+
+            def live_session(name, **fields):
+                return running(name, **fields)
+
+            def blocked(arrange, lock=None, drain=None):
+                """An ended junior beside something that `arrange` makes: whether it was read."""
+                with scratch(swept=120 if lock == previous else 10):
+                    state = ended()
+                    held_lock = arrange() or (held(junior.session_path(lock, '.lock'))
+                                              if lock else contextlib.nullcontext())
+                    gh = Pulls(state)
+                    cap = refuse('not admitted (per_owner cap 1/1 for o); the hand-off waits')
+                    commands = returning(drain=drain or (
+                        lambda _argv: (0, 'orchestrator: queued 1 (x)\n')))
+                    commands.answers[('junior-start', a)] = cap
+                    with held_lock:
+                        r = passed(commands, gh)
+                    return len(gh.queries()), len(seniors(r)), parts_of(r)
+
+            def queue_of(pull_request, **args):
+                entry = queued_entry('o')
+                entry['args'].update(pull_request=pull_request, **args)
+                return lambda: state_with(queue=[entry])
+
+            def starting_of(pull_request):
+                def arrange():
+                    junior.write_state(junior.session_path(b, junior.HAND_OFF_STARTING),
+                                       {'session': b, 'pull_request': pull_request})
+                return arrange
+
+            def queued_beside_a_sweep():
+                queued_sweep()
+
+            expect('return lane runs',
+                   [blocked(lambda: live_session('l', pull_request=pr)),
+                    blocked(queue_of(pr)),
+                    blocked(lambda: hand_off(a, pull_request=pr)),
+                    blocked(starting_of(pr)),
+                    blocked(lambda: None, lock=parent_of('j')),
+                    blocked(lambda: None, lock=sid('j'))],
+                   [(0, 0, [])] * 6)
+            expect('return lane runs',
+                   [blocked(lambda: None, lock=previous),
+                    blocked(queued_beside_a_sweep, lock=previous)],
+                   [(0, 0, ['return-waits (sweep)'])] * 2)
+            expect('return beside other work',
+                   [blocked(lambda: live_session('l', pull_request=other_pr))[:2],
+                    blocked(queue_of(other_pr))[:2],
+                    blocked(lambda: hand_off(a, pull_request=other_pr))[:2],
+                    blocked(starting_of(other_pr))[:2],
+                    blocked(lambda: ran('l', pull_request=pr))[:2]],
+                   [(1, 1)] * 5)
+
+            def holds(pull=None, parent=None, rows=True, seniors_before=(), **fields):
+                """One ended junior under one reason to hold: the reason counted, the starts,
+                whether the body changed and the record."""
+                with scratch():
+                    state = ended(parent=parent, rows=rows, **fields)
+                    for index, (agent, minutes, name) in enumerate(seniors_before):
+                        began = 'x' if minutes is None else ago(minutes=minutes)
+                        ran('abcdefg'[index], agent=agent, pull_request=name, started=began,
+                            minutes=minutes or 100)
+                    gh = Pulls().open(state, **(pull or {}))
+                    commands = returning()
+                    r = passed(commands, gh)
+                    why = [part[len(f'return-held {pr} ('):-1] for part in parts_of(r)
+                           if part.startswith(f'return-held {pr} (')]
+                    if seniors(r):
+                        return 'started'
+                    return (why, [call[2] for call in commands.calls], gh.edits, recorded())
+
+            def kept(why):
+                return ([why], [], [], ('done', 0))
+
+            six = [('senior-engineer', 100, pr)] * 6
+            expect('return held',
+                   [holds(parent={'harness': 'claude-code'}),
+                    holds(parent={'model': 'claude-code/claude-opus-5.6'}),
+                    holds(rows=False),
+                    holds(parent={'agent_type': None}),
+                    holds(parent={'agent_type': 'repo-owner'}),
+                    holds(parent={'model': None})],
+                   [kept('claude lane')] * 2 + [kept('unknown parent')] * 4)
+            expect('return held',
+                   [holds({'labels': ['x', 'security']}),
+                    holds({'labels': [f'l{n}' for n in range(100)]}),
+                    holds({'comments': ['a\r\n  ' + stopped_line + ' \r\nb']}),
+                    holds({'comments': ['x'], 'total': 101}),
+                    holds(worktree='/no/such/folder'),
+                    holds(worktree=None),
+                    holds(seniors_before=six),
+                    holds(seniors_before=[('lane', 100, pr)] * 6)],
+                   [kept('security')] * 2 + [kept('sonnet fallback')] * 2
+                   + [kept('no worktree')] * 2 + [kept('over the limit')] * 2)
+            expect('return held',
+                   [holds(parent={'agent_type': 'lane'}),
+                    holds({'labels': [f'l{n}' for n in range(99)]}),
+                    holds({'comments': [f'we do not say {stopped_line} here']}),
+                    holds({'comments': ['x'], 'total': 100}),
+                    holds(seniors_before=six[:5]),
+                    holds(seniors_before=[('senior-engineer', 25 * 60, pr)] * 6),
+                    holds(seniors_before=[('senior-engineer', 100, other_pr)] * 6),
+                    holds(seniors_before=[('pull-request-reviewer', 100, pr)] * 6)],
+                   ['started'] * 8)
+
+            expect('return held: a start that does not parse',
+                   holds(seniors_before=six[:5] + [('senior-engineer', None, pr)]), 'started')
+
+            with scratch():
+                state = ended()
+                path = ids.default_ledger()
+                with open(path, encoding='utf-8') as f:
+                    kept_rows = [line for line in f if sid('j') not in line]
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.writelines(kept_rows)
+                r = passed(returning(), Pulls(state))
+                expect('return held: a junior with no ledger row',
+                       (r.code, seniors(r), parts_of(r)),
+                       (0, [], [f'return-held {pr} (unknown parent)']))
+
+            got = []
+            for body in ('', 'no lane line\n'):
+                with scratch():
+                    state = ended()
+                    gh = Pulls().open(state, body=body)
+                    r = passed(returning(), gh)
+                    got.append((parts_of(r), r.commands.calls, gh.edits, recorded()))
+            expect('return no owner line', got,
+                   [(['return-held (no owner line)'], [], [], ('done', 0))] * 2)
+
+            with scratch():
+                state = ended()
+                gh = Pulls(state)
+                lose_ledger()
+                r = passed(returning(), gh)
+                first = (r.code, r.commands.calls, list(gh.edits),
+                         (read('pass.log') or '').startswith(f'{stamp(now)} pass: failed '))
+                os.rmdir(ids.default_ledger())
+                launch_row(previous, 10)
+                senior_id = ids.uuid7()
+                agent_row(senior_id, None, parent_of('j'), 'senior-engineer')
+                agent_row(state['owner'].split('/')[1], senior_id, sid('j'), 'junior-engineer')
+                r = passed(returning(), gh, at=later(1))
+                expect('return ledger unreadable', (first, len(seniors(r))),
+                       ((1, [], [], True), 1))
+
+            with scratch():
+                state = ended()
+                gh = Pulls(state)
+                hand_off(a)
+
+                def lose_then_start_it(argv):
+                    lose_ledger()
+                    return started(argv)
+
+                commands = returning()
+                commands.answers[('junior-start', a)] = lose_then_start_it
+                r = passed(commands, gh)
+                expect('return ledger unreadable',
+                       (r.code, commands.made(), parts_of(r), gh.queries()),
+                       (0, [('junior-start', a)], ['return-ledger-unread 1'], []))
+
+            got = []
+            for fields in ({'state': 'MERGED'}, {'state': 'CLOSED'}, {'null': True}):
+                with scratch():
+                    state = ended()
+                    gh = Pulls().open(state, **fields)
+                    r = passed(returning(), gh)
+                    got.append((r.commands.calls, gh.edits, recorded()))
+            expect('return closed', got, [([], [], ('done', 0))] * 3)
+
+            def released(minutes=61, failures=0, age=30, senior_since=None, owner='none',
+                         answer=None):
+                """A pass over a `releasing` record `minutes` old whose end is `age` old."""
+                with scratch():
+                    state = ended(minutes=age)
+                    remember(returns={sid('j'): record(state, failures=failures,
+                                                       minutes=minutes)})
+                    if senior_since is not None:
+                        ran('a', agent='senior-engineer', pull_request=pr,
+                            started=ago(minutes=senior_since), minutes=senior_since)
+                    gh = Pulls().open(state, body=body_of(
+                        state['owner'] if owner == 'junior' else owner, minute(minutes=minutes)))
+                    r = passed(returning(start=answer), gh)
+                    return (len(seniors(r)), [text.split('`')[3:4] == [state['owner']]
+                                              for _name, text in gh.edits],
+                            recorded(), parts_of(r))
+
+            done = f'return {seat_session} {pr}'
+            back = (0, [True], ('done', 0), [f'return-given-up {pr}'])
+            expect('return cut short',
+                   [released(), released(senior_since=20), released(senior_since=61),
+                    released(senior_since=90), released(minutes=59), released(owner='junior'),
+                    released(owner='opencode@h/someone')],
+                   [(1, [], ('started', 0), [done]), back, back, (1, [], ('started', 0), [done]),
+                    (0, [], ('releasing', 0), []), (1, [False], ('started', 0), [done]),
+                    (0, [], ('done', 0), [])])
+
+            with scratch():
+                state = ended()
+                gh = Pulls().open(state, body=body_of('opencode@h/someone'))
+                remember(returns={sid('j'): record(state)})
+                r = passed(returning(), gh)
+                expect('return already taken: a released end',
+                       (r.commands.calls, gh.views(), recorded()), ([], [], ('done', 0)))
+
+            def held_release(pull=None, owner='none', fails=False, dry=False, **fields):
+                """A `releasing` record under a hold: per pass the senior starts, the owners
+                written, the record and the counts. With `fails` the first edit is refused."""
+                with scratch():
+                    state = ended(**fields)
+                    remember(returns={sid('j'): record(state)})
+                    line = state['owner'] if owner == 'junior' else owner
+                    gh = Pulls().open(state, **dict(pull or {},
+                                                    body=body_of(line, minute(minutes=61))))
+                    if fails:
+                        gh.hooks['before edit'] = refusing
+                    got = []
+                    for minutes in (0, 1) if fails else (0,):
+                        r = passed(returning(), gh, dry=dry, at=later(minutes))
+                        owners = [text.split('`')[3:4] == [state['owner']]
+                                  for _name, text in gh.edits]
+                        got.append((len(seniors(r)), owners, recorded(), parts_of(r)))
+                        gh.hooks.pop('before edit', None)
+                    return got
+
+            def refusing(_name):
+                raise junior.Failure('gh refused')
+
+            def given_back(why):
+                return (0, [True], ('done', 0),
+                        [f'return-given-up {pr}', f'return-held {pr} ({why})'])
+
+            security = {'labels': ['security']}
+            expect('return held after a release',
+                   [held_release(security), held_release(worktree='/no/such/folder'),
+                    held_release({'comments': [stopped_line]})],
+                   [[given_back('security')], [given_back('no worktree')],
+                    [given_back('sonnet fallback')]])
+            expect('return held after a release', held_release(security, fails=True),
+                   [(0, [], ('releasing', 0), [f'return-failed 1 ({pr})']),
+                    given_back('security')])
+            expect('return held after a release',
+                   [held_release(security, owner='junior'), held_release(security, dry=True)],
+                   [[(0, [], ('done', 0), [f'return-held {pr} (security)'])],
+                    [(0, [], ('releasing', 0), [])]])
+
+            class Cut(BaseException):
+                """A pass that ends at the edit."""
+
+            with scratch():
+                state = ended()
+                gh = Pulls(state)
+
+                def cut(_name):
+                    raise Cut()
+
+                gh.hooks['edit'] = cut
+                try:
+                    passed(returning(), gh)
+                except Cut:
+                    pass
+                del gh.hooks['edit']
+                after = (recorded(), gh.body().startswith(lane_line('none', now_minutes)))
+                r = passed(returning(), gh, at=later(61))
+                expect('return cut short',
+                       (after, len(seniors(r)), len(gh.edits), recorded(),
+                        memory().get('returns', {}).get(sid('j'), {}).get('written')),
+                       ((('releasing', 0), True), 1, 1, ('started', 0), now_minutes))
+
+            got = []
+            for owner in ('opencode@h/someone', 'none'):
+                with scratch():
+                    state = ended()
+                    gh = Pulls(state)
+
+                    def change(name, gh=gh, owner=owner):
+                        gh.pulls[name]['body'] = body_of(owner)
+
+                    gh.hooks['view'] = change
+                    r = passed(returning(), gh)
+                    got.append((seniors(r), gh.edits, recorded(), memory()['starts']))
+            expect('return changed under it', got, [([], [], ('done', 0), [])] * 2)
+
+            with scratch():
+                state = ended()
+                gh = Pulls(state)
+                gh.hooks['view'] = lambda name: gh.pulls[name].update(body='')
+                r = passed(returning(), gh)
+                expect('return empty body',
+                       (seniors(r), [call for call in gh.calls if call[:2] == ('pr', 'edit')],
+                        recorded(), parts_of(r)),
+                       ([], [], ('done', 0), ['return-held (no owner line)']))
+
+            with scratch(swept=None):
+                first, second = ended('j', 40), ended('k', 30, other_pr)
+                gh = Pulls(first, second, world=World(*one))
+                no = refuse('nope')
+                r = passed(returning(start=no), gh)
+                one_try = (len(seniors(r)), len(starts_of(r)), recorded(), recorded('k'),
+                           gh.body(other_pr) == body_of(second['owner']), parts_of(r),
+                           memory()['starts'])
+                expect('return start refused', one_try,
+                       (1, 1, ('releasing', 1), None, True, [f'return-failed 1 ({pr} nope)'], []))
+
+            with scratch():
+                state = ended()
+                gh = Pulls(state)
+                got = []
+                for minutes in (0, 59, 60, 120):
+                    r = passed(returning(start=refuse('nope')), gh, at=later(minutes))
+                    got.append((len(seniors(r)), recorded()))
+                expect('return start refused',
+                       (got, parts_of(r)[:1], gh.body(), len(gh.edits)),
+                       ([(1, ('releasing', 1)), (0, ('releasing', 1)), (1, ('releasing', 2)),
+                         (1, ('done', 3))], [f'return-given-up {pr}'],
+                        lane_line(state['owner'], later(120).strftime('%Y-%m-%dT%H:%MZ'))
+                        + body_of('x')[len(lane_line('x')):], 2))
+
+            got = []
+            for answer in (lambda _argv: (-2, '', '', True),
+                           lambda _argv: (0, 'something else\n', '', False)):
+                with scratch(swept=None):
+                    state = ended()
+                    r = passed(returning(start=answer), Pulls(state, world=World(*one)))
+                    got.append((len(starts_of(r)), recorded()))
+            expect('return start refused', got, [(1, ('releasing', 1))] * 2)
+
+            got = []
+            for hook in ('view', 'before edit'):
+                with scratch(swept=None):
+                    first, second = ended('j', 40), ended('k', 30, other_pr)
+                    gh = Pulls(first, second, world=World(*one))
+                    gh.hooks[hook] = refusing
+                    r = passed(returning(), gh)
+                    got.append((starts_of(r), recorded(), recorded('k'), parts_of(r)))
+            expect('return start refused', got,
+                   [([], ('releasing', 1), None, [f'return-failed 1 ({pr})'])] * 2)
+
+            got = []
+            for tries in (2, 3):
+                got.append(released(failures=tries, minutes=61 if tries == 2 else 0,
+                                    answer=refuse('nope')))
+            expect('return start refused', got,
+                   [(1, [True], ('done', 3), [f'return-given-up {pr}',
+                                              f'return-failed 1 ({pr} nope)']),
+                    (0, [True], ('done', 3), [f'return-given-up {pr}'])])
+
+            with scratch():
+                state = ended()
+                gh = Pulls(state)
+                remember(returns={sid('j'): record(state, failures=3, minutes=1)})
+                gh.pulls[pr]['body'] = body_of('none', minute(minutes=1))
+                gh.hooks['before edit'] = refusing
+                r = passed(returning(), gh)
+                first = (recorded(), parts_of(r))
+                del gh.hooks['before edit']
+                r = passed(returning(), gh, at=later(1))
+                expect('return put back fails', (first, recorded(), len(gh.edits), parts_of(r)),
+                       ((('releasing', 3), [f'return-failed 1 ({pr})']), ('done', 3), 1,
+                        [f'return-given-up {pr}']))
+
+            got = []
+            for body in ('', body_of('opencode@h/someone')):
+                with scratch():
+                    state = ended()
+                    gh = Pulls().open(state, body=body_of('none', minute(minutes=1)))
+                    remember(returns={sid('j'): record(state, failures=3, minutes=1)})
+                    gh.hooks['view'] = lambda name, body=body: gh.pulls[name].update(body=body)
+                    r = passed(returning(), gh)
+                    got.append((gh.edits, recorded(), parts_of(r)))
+            expect('return put back left alone', got,
+                   [([], ('done', 3), ['return-held (no owner line)']), ([], ('done', 3), [])])
+
+            with scratch():
+                state = ended(minutes=24 * 60)
+                remember(returns={sid('j'): record(state, 'resting')})
+                r = passed(returning(), Pulls(state))
+                expect('return resting record is not given up',
+                       (len(seniors(r)), parts_of(r)), (1, [f'return {seat_session} {pr}']))
+
+            def senior_appears(_argv):
+                ran('a', agent='senior-engineer', pull_request=pr, started=ago(minutes=-1),
+                    minutes=0)
+                return -2, '', '', True
+
+            expect('return third failure ran',
+                   released(failures=2, answer=senior_appears),
+                   (1, [], ('started', 3), [f'return-timeout 1 ({pr})']))
+
+            bad_waits = (lambda _argv: (1, f'junior {sid("j")} done {pr}\n', '', False),
+                         lambda _argv: (0, f'junior {sid("k")} done {pr}\n', '', False),
+                         lambda _argv: (0, f'junior {sid("j")} running {pr}\n', '', False),
+                         lambda _argv: (0, f'junior {sid("j")} done {other_pr}\n', '', False),
+                         lambda _argv: (0, f'junior {sid("j")} done {pr}\n', '', True))
+            got = []
+            for bad in bad_waits:
+                with scratch():
+                    state = ended()
+                    gh = Pulls(state)
+                    r = passed(returning(wait=bad), gh)
+                    got.append((seniors(r), gh.edits, gh.views(), recorded(), parts_of(r)))
+            expect('return waiter fails', got,
+                   [([], [], [], ('resting', 0), [f'return-failed 1 ({pr})'])] * 5)
+
+            got = []
+            for word in ('done', 'stopped', 'failed'):
+                with scratch():
+                    state = ended()
+                    said = f'junior {sid("j")} {word} {pr}\n'
+                    r = passed(returning(wait=lambda _argv: (0, said, '', False)), Pulls(state))
+                    got.append((len(seniors(r)), contents(returns_brief())))
+            expect('return waiter words', got,
+                   [(1, f'junior {sid("j")} {word} {pr}\n\n{may_arm}\n')
+                    for word in ('done', 'stopped', 'failed')])
+
+            with scratch():
+                first, second = ended('j', 40), ended('k', 30, other_pr)
+                gh = Pulls(first, second)
+                commands = returning()
+                commands.answers[('wait', sid('j'))] = bad_waits[0]
+                r = passed(commands, gh)
+                before = (len(seniors(r)), recorded(), recorded('k'))
+                early = passed(returning(wait=bad_waits[0]), gh, at=later(59))
+                gh.pulls[pr]['body'] = body_of('none', now_minutes)
+                r = passed(returning(), gh, at=later(60))
+                expect('return waiter fails',
+                       (before, parts_of(early), seniors(r), recorded(), recorded('k')),
+                       ((1, ('resting', 0), ('started', 0)), [f'return-given-up {other_pr}'], [],
+                        ('done', 0), ('done', 0)))
+
+            with scratch():
+                state = ended()
+                gh = Pulls().open(state, body=body_of('none', minute(minutes=61)))
+                remember(returns={sid('j'): record(state, failures=1)})
+                r = passed(returning(wait=bad_waits[0]), gh)
+                first = recorded()
+                r = passed(returning(), gh, at=later(60))
+                expect('return waiter fails', (first, len(seniors(r)), gh.edits),
+                       (('releasing', 1), 1, []))
+
+            queued_answer = (0, 'orchestrator: queued 1 (slots full 4/4)\n', '', False)
+
+            def queues(argv):
+                entry = queued_entry('o')
+                entry['args'].update(pull_request=argv[-1])
+                state_with(queue=[entry])
+                return queued_answer
+
+            with scratch(swept=None):
+                first, second = ended('j', 40), ended('k', 30, other_pr)
+                gh = Pulls(first, second, world=World(*one))
+                r = passed(returning(start=queues), gh)
+                expect('return start queued',
+                       (len(starts_of(r)), recorded(), recorded('k'), len(memory()['starts']),
+                        parts_of(r)),
+                       (1, ('releasing', 0), None, 1,
+                        [f'return-queued 1 ({pr} 1 (slots full 4/4))']))
+
+            with scratch():
+                state = ended()
+                gh = Pulls(state)
+                passed(returning(start=queues), gh)
+                waits = lambda _argv: (0, 'orchestrator: queued 1 (x)\n')
+                standing = passed(returning(drain=waits), gh, at=later(120))
+                state_with()
+                lost_early = passed(returning(), gh, at=later(59))
+                lost = passed(returning(), gh, at=later(60))
+                expect('return start queued',
+                       (seniors(standing), seniors(lost_early), len(seniors(lost)),
+                        recorded()),
+                       ([], [], 1, ('started', 0)))
+
+            with scratch():
+                state = ended()
+                gh = Pulls(state)
+                passed(returning(start=queues), gh)
+                state_with()
+                ran('a', agent='senior-engineer', pull_request=pr,
+                    started=stamp(later(1)), minutes=-2)
+                r = passed(returning(), gh, at=later(61))
+                expect('return start queued', (seniors(r), recorded(), parts_of(r), len(gh.edits)),
+                       ([], ('done', 0), [f'return-given-up {pr}'], 2))
+
+            expect('return given up by age',
+                   [released(age=24 * 60), released(age=30 * 60, minutes=1),
+                    released(age=24 * 60 - 1),
+                    released(age=30 * 60, owner='opencode@h/someone'),
+                    released(age=30 * 60, senior_since=20),
+                    released(age=30 * 60, owner='junior')],
+                   [back, back, (1, [], ('started', 0), [done]),
+                    (0, [], ('done', 0), []), back,
+                    (0, [], ('done', 0), [f'return-given-up {pr}'])])
+
+            with scratch():
+                state = ended()
+                gh = Pulls(state)
+                passed(returning(), gh)
+                again = dict(junior.read_state(junior.session_path(sid('j'), '.json')),
+                             ended=stamp(later(1)))
+                junior.write_state(junior.session_path(sid('j'), '.json'), again)
+                gh.open(state)
+                r = passed(returning(), gh, at=later(61))
+                expect('return again', (len(seniors(r)), len(gh.edits), recorded()),
+                       (1, 2, ('started', 0)))
+
+            with scratch():
+                old, fresh, going_on, taken = (ended(name, 25 * 60) for name in 'jkln')
+                new = ended('m', 24 * 60)
+                remember(returns={sid('j'): record(old, 'done'),
+                                  sid('k'): record(fresh, 'resting'),
+                                  sid('l'): record(going_on, minutes=1),
+                                  sid('m'): record(new, 'done'),
+                                  sid('n'): record(taken, 'started')})
+                passed(returning(), Pulls())
+                expect('return drops old records', sorted(memory().get('returns', {})),
+                       [sid('l'), sid('m'), sid('n')])
+
+            got = []
+            for label in ('no slot', 'daily limit', 'credit'):
+                with scratch():
+                    state = ended()
+                    if label == 'no slot':
+                        state_with(rows=4)
+                    if label == 'daily limit':
+                        set_policy(limit=1)
+                        remember(starts=[ago(hours=1)])
+                    if label == 'credit':
+                        refused_answer()
+                    gh = Pulls(state)
+                    r = passed(returning(), gh)
+                    got.append((seniors(r), gh.edits, gh.views()))
+            expect('return limits', got, [([], [], [])] * 3)
+
+            got = []
+            for label in ('slot', 'daily limit', 'credit'):
+                with scratch(answered=label != 'credit'):
+                    first, second = ended('j', 40), ended('k', 30, other_pr)
+                    if label == 'slot':
+                        state_with(rows=3)
+                    if label == 'daily limit':
+                        set_policy(limit=1)
+                    if label == 'credit':
+                        ran('j', minutes=200, **{key: first[key] for key in (
+                            'agent', 'owner', 'pull_request', 'worktree', 'branch', 'base',
+                            'runs', 'summary')})
+                        ran('k', minutes=190, **{key: second[key] for key in (
+                            'agent', 'owner', 'pull_request', 'worktree', 'branch', 'base',
+                            'runs', 'summary')})
+                    gh = Pulls(first, second)
+                    r = passed(returning(), gh)
+                    got.append((len(seniors(r)), [name for name, _text in gh.edits]))
+            expect('return limits', got, [(1, [pr])] * 3)
+
+            with scratch(swept=None):
+                first, second = ended('j', 40), ended('k', 30, other_pr)
+                hand_off(a)
+                gh = Pulls(first, second)
+                set_policy(limit=1)
+                r = passed(returning(), gh)
+                expect('return limits', (seniors(r), gh.queries(), gh.edits), ([], [], []))
+
+            got = []
+            for fails, answer in (('gh broke', None), (None, '{"data": {}}'),
+                                  (None, '{"data": {"r0": {"pullRequest": {"state": 1}}}}')):
+                with scratch(swept=None):
+                    state = ended()
+                    gh = Pulls(state)
+                    gh.queries_fail, gh.answer = fails, answer
+                    r = passed(returning(), gh)
+                    got.append((seniors(r), gh.edits, len(starts_of(r)), recorded(),
+                                [part.split(' ')[0] for part in parts_of(r)]))
+            expect('return read fails', got, [([], [], 1, None, ['github-failed'])] * 3)
+
+            got = []
+            whole = {'state': 'OPEN', 'body': '', 'labels': {'nodes': []},
+                     'comments': {'totalCount': 0, 'nodes': []}}
+            for broken in ({'state': 1}, {'body': 1}, {'labels': {'nodes': [{'name': 1}]}},
+                           {'comments': {'totalCount': 0, 'nodes': [{'body': 1}]}},
+                           {'comments': {'totalCount': '0', 'nodes': []}}):
+                with scratch():
+                    state = ended()
+                    gh = Pulls(state)
+                    pull = dict(whole, body=body_of(state['owner']))
+                    pull.update(broken)
+                    gh.answer = json.dumps({'data': {'r0': {'pullRequest': pull}}})
+                    r = passed(returning(), gh)
+                    got.append((r.code, seniors(r), recorded(),
+                                [part.split(' ')[0] for part in parts_of(r)]))
+            expect('return read fails: a malformed answer', got,
+                   [(0, [], None, ['github-failed'])] * 5)
+
+            with scratch():
+                state = ended()
+                gh = Pulls(state)
+                gh.answer = '{"data": {"r0": null}}'
+                r = passed(returning(), gh)
+                expect('return closed: no repository', (r.code, seniors(r), recorded()),
+                       (0, [], ('done', 0)))
+
+            with scratch(swept=None):
+                state = ended()
+                hand_off(a)
+                state_with(queue=[queued_entry()])
+                r = passed(returning(), Pulls(state, world=World(*one)))
+                expect('return order',
+                       [(call[2], call[6] if call[2] == 'start' else '')
+                        for call in r.commands.calls],
+                       [('junior-start', ''), ('drain', ''), ('wait', ''),
+                        ('start', 'senior-engineer'), ('start', 'shepherd')])
+
+            with scratch():
+                state = ended()
+                hand_off(a)
+                gh = Pulls(state)
+                commands = returning()
+                commands.answers[('junior-start', a)] = refuse('disk below floor')
+                r = passed(commands, gh)
+                expect('return waits after a stop', (commands.made(), gh.queries()),
+                       ([('junior-start', a)], []))
+
+            with scratch():
+                first, second = ended('j', 40), ended('k', 30, other_pr)
+                state_with(rows=3)
+                r = passed(returning(), Pulls(first, second), dry=True)
+                expect('return dry run', r.lines[:-1], [f'would return {pr}'])
+
+            got = []
+            for pull in ({}, {'labels': ['security']}, {'state': 'MERGED'}, {'body': ''},
+                         {'body': body_of('opencode@h/someone')}):
+                with scratch():
+                    state = ended()
+                    gh = Pulls().open(state, **pull)
+                    remember()
+                    state_with()
+                    module.snapshot()
+                    before = folder_bytes()
+                    commands = returning()
+                    r = passed(commands, gh, dry=True)
+                    got.append((r.lines[:-1], commands.calls, gh.edits, gh.views(),
+                                folder_bytes() == before, len(gh.queries())))
+            expect('return dry run', got,
+                   [([line], [], [], [], True, 1) for line in (
+                       f'would return {pr}', f'skip return {pr} security',
+                       f'skip return {pr} closed', f'skip return {pr} no owner line',
+                       f'skip return {pr} taken')])
+
+            with scratch():
+                state = ended()
+                gh = Pulls().open(state, body=body_of('none', minute(minutes=61)))
+                remember(returns={sid('j'): record(state, failures=3)})
+                before = read('pass.json')
+                r = passed(returning(), gh, dry=True)
+                expect('return dry run',
+                       (r.lines[:-1], r.commands.calls, gh.edits, read('pass.json') == before),
+                       ([f'skip return {pr} given up'], [], [], True))
+
+            def dies(kind, after, fails=False):
+                """A senior that ended without taking the lane: the passes while it runs and
+                after. `kind` is how the first pass's start went."""
+                with scratch():
+                    state = ended()
+                    gh = Pulls(state)
+                    answers = {'started': None, 'queued': queues,
+                               'timeout': lambda _argv: (-2, '', '', True)}
+                    passed(returning(start=answers[kind]), gh)
+                    state_with()
+                    step = recorded()
+                    began = dict(agent='senior-engineer', pull_request=pr, started=stamp(later(1)))
+                    with running('a', **began):
+                        gh.calls = []
+                        passed(returning(), gh, at=later(after))
+                        during = (len(gh.queries()), recorded() == step)
+                    ran('a', minutes=-1, **began)
+                    if fails:
+                        gh.hooks['before edit'] = refusing
+                    got = []
+                    for minutes in (after, after + 1) if fails else (after,):
+                        r = passed(returning(), gh, at=later(minutes))
+                        got.append((len(seniors(r)), gh.body() == body_of(
+                            state['owner'], later(minutes).strftime('%Y-%m-%dT%H:%MZ')),
+                            recorded(), parts_of(r)))
+                        gh.hooks.pop('before edit', None)
+                    return step, during, got
+
+            def came_back(failures=0):
+                return (0, True, ('done', failures), [f'return-given-up {pr}'])
+
+            day = 25 * 60
+            expect('return senior dies first',
+                   [dies('started', 1), dies('started', day), dies('queued', day),
+                    dies('timeout', day)],
+                   [(('started', 0), (0, True), [came_back()])] * 2
+                   + [(('releasing', 0), (0, True), [came_back()]),
+                      (('releasing', 1), (0, True), [came_back(1)])])
+            expect('return senior dies first', dies('started', 1, fails=True),
+                   (('started', 0), (0, True),
+                    [(0, False, ('started', 0), [f'return-failed 1 ({pr})']),
+                     came_back()]))
+
+            def followed(step, owner, since=None, failures=0, **fields):
+                """One pass over a record of `step` with no senior's state, the line naming
+                `owner` at `since`, the record's `written` when None."""
+                with scratch():
+                    state = ended()
+                    remember(returns={sid('j'): record(state, step, failures=failures,
+                                                       **fields)})
+                    line = state['owner'] if owner == 'junior' else owner
+                    gh = Pulls().open(state, body=body_of(line, since or minute(
+                        minutes=fields.get('minutes', 61))))
+                    r = passed(returning(), gh)
+                    return len(seniors(r)), len(gh.edits), recorded(), parts_of(r)
+
+            # a `started` record has no rest, and needs no senior's state to give the lane back
+            expect('return senior dies first', followed('started', 'none', minutes=1),
+                   (0, 1, ('done', 0), [f'return-given-up {pr}']))
+            left = (0, 0, ('done', 0), [])
+            expect('return senior took the lane',
+                   [followed(step, owner, since) for step in ('started', 'releasing')
+                    for owner, since in (('opencode@h/senior', None),
+                                         ('none', '2026-12-01T09:00Z'))],
+                   [left] * 4)
+            expect('return senior took the lane', followed('started', 'junior'), left)
+
+            with scratch():
+                state = ended()
+                remember(returns={sid('j'): record(state, 'started')})
+                no_time = '**Lane:** `lane/x` \u00b7 **Owner:** `none`\nbody\n'
+                gh = Pulls().open(state, body=no_time)
+                r = passed(returning(), gh)
+                expect('return senior took the lane: a line with no time',
+                       (seniors(r), gh.edits, recorded()), ([], [], ('done', 0)))
+
+            with scratch():
+                state = ended()
+                hand_off(a)
+                state_with(rows=3)
+                gh = Pulls(state)
+                passed(returning(), gh)
+                expect('return gives back without room: a new end is not read',
+                       ([call for call in gh.calls if call[:2] == ('api', 'graphql')], recorded()),
+                       ([], None))
+
+            with scratch():
+                state = ended()
+                gh = Pulls(state)
+                gh.hooks['view'] = lambda name: gh.pulls[name].update(
+                    body=body_of('none', now_minutes))
+                r = passed(returning(), gh)
+                expect('return changed under it: released in the same minute',
+                       (seniors(r), gh.edits, recorded()), ([], [], ('done', 0)))
+
+            with scratch():
+                state = ended()
+                remember(returns={sid('j'): record(state)})
+                gh = Pulls().open(state, body=body_of('none', minute(minutes=61)))
+                gh.hooks['view'] = lambda name: gh.pulls[name].update(
+                    body=body_of('none', '2026-12-01T09:00Z'))
+                r = passed(returning(), gh)
+                expect('return senior took the lane: before the second read',
+                       (seniors(r), gh.edits, recorded()), ([], [], ('done', 0)))
+
+            got = []
+            for new_step in ('started', 'releasing'):
+                with scratch():
+                    state = ended()
+                    remember(returns={sid('j'): record(state, new_step, failures=3, minutes=1)})
+                    gh = Pulls().open(state, body=body_of('none', minute(minutes=1)))
+                    gh.hooks['view'] = lambda name: gh.pulls[name].update(
+                        body=body_of('none', '2026-12-01T09:00Z'))
+                    r = passed(returning(), gh)
+                    got.append((gh.edits, recorded(), parts_of(r)))
+            expect('return put back left alone: another time', got, [([], ('done', 3), [])] * 2)
+
+            def without_room(label):
+                """The step with its room taken: a released lane, one to try again and a new
+                end."""
+                with scratch(answered=label != 'credit'):
+                    first = ended('j', 40)
+                    second, third = ended('k', 30, other_pr), ended('l', 20, 'nifeos/r#5')
+                    if label == 'credit':
+                        # old enough that no run shows that the provider answers
+                        for found in (first, second, third):
+                            ran(found['session'][4], minutes=200, **{
+                                key: found[key] for key in (
+                                    'agent', 'owner', 'pull_request', 'worktree', 'branch',
+                                    'base', 'runs', 'summary')})
+                            found['ended'] = ago(minutes=200)
+                    remember(returns={sid('j'): record(first, 'started'),
+                                      sid('k'): record(second)})
+                    hand_off(a)
+                    if label == 'slot':
+                        state_with(rows=3)
+                    if label == 'daily limit':
+                        set_policy(limit=1)
+                    gh = Pulls(first, second, third)
+                    for found in (first, second):
+                        gh.open(found, body=body_of('none', minute(minutes=61)))
+                    r = passed(returning(), gh)
+                    return (seniors(r), [name for name, _text in gh.edits], recorded(),
+                            recorded('k'), recorded('l'), len(gh.queries()))
+
+            expect('return gives back without room',
+                   [without_room(label) for label in ('slot', 'daily limit', 'credit')],
+                   [([], [pr], ('done', 0), ('releasing', 0), None, 1)] * 3)
+
+            with scratch():
+                state = ended()
+                remember(returns={sid('j'): record(state, 'started')})
+                gh = Pulls().open(state, body=body_of('none', minute(minutes=61)))
+                before = read('pass.json')
+                r = passed(returning(), gh, dry=True)
+                expect('return dry run',
+                       (r.lines[:-1], r.commands.calls, gh.edits, read('pass.json') == before),
+                       ([f'skip return {pr} given up'], [], [], True))
+
+            got = []
+            entry = {'ended': ago(minutes=30), 'at': ago(minutes=1), 'step': 'done',
+                     'failures': 0}
+            damaged = ([], {'s': []}, {'s': dict(entry, ended='x')}, {'s': dict(entry, at='x')},
+                       {'s': dict(entry, step='x')}, {'s': dict(entry, failures='0')},
+                       {'s': dict(entry, step='releasing')}, {'s': dict(entry, step='started')},
+                       {'s': dict(entry, step='started', written=ago(minutes=1))})
+            for value in damaged:
+                with scratch():
+                    remember(returns=value)
+                    r = passed()
+                    got.append((r.code, r.commands.calls,
+                                'cannot parse: not the record of a pass' in r.err))
+            expect('return damaged memory refuses', got, [(1, [], True)] * len(damaged))
         finally:
             signal.signal(signal.SIGINT, interrupt)
             for name, value in saved.items():
