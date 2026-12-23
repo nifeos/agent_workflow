@@ -714,12 +714,13 @@ is a run that outlived its pass, as it should.
 A pass starts, within the limits above: the plan and final reviews that wait for a slot; the juniors
 whose hand-offs wait; the senior that follows a junior; the starts that the launcher queued; the
 hourly sweep; the watch runs that an ended sweep, shepherd or senior asks for; and a repository
-owner in each repository that has work. It does not start: the senior that answers a review, which
-the next sweep starts; a run that a reboot or a signal cut short (nifeos/agent_workflow#387); a
-senior on Claude for a security lane; a Claude Sonnet senior after a second send-back, which
-`script/opencode_junior` starts from `STOP sonnet-fallback` when the session that runs the
-orchestrator asks it (`skills/queue/SKILL.md`, "The Sonnet senior"); and anything that waits on a
-person's ruling. It merges nothing itself: the runs it starts arm pull requests by their own rules.
+owner in each repository that has work. It does not start: the senior that answers a review, which a
+repository owner's turn or the next sweep starts; a run that a reboot or a signal cut short
+(nifeos/agent_workflow#387); a senior on Claude for a security lane; a Claude Sonnet senior after a
+second send-back, which `script/opencode_junior` starts from `STOP sonnet-fallback` when the session
+that runs the orchestrator asks it (`skills/queue/SKILL.md`, "The Sonnet senior"); and anything that
+waits on a person's ruling. It merges nothing itself: the runs it starts arm pull requests by their
+own rules.
 
 ## The promoted commit
 
@@ -818,26 +819,31 @@ The rule and its assumptions are at the top of `script/trial_cost`.
 ## Stalled lanes
 
 `script/stale_lanes` lists the open pull requests in nifeos and partsfoundry whose lane looks
-stalled: the owner line names an owner or its newest waiting line is an unanswered `plan-review `
-or `final-review ` wait, neither the head commit nor the body has changed for 20 minutes
-(`--minutes N`), no check is running on the head, and there is no merge-queue entry. It prints
-one line each, with the owner, the minutes idle, a route and its cause, and the last `WAITING`
-reason, and exits 1 when it lists any. It also lists a pull request whose owner is on another host
-and has shown no activity for two hours, and one that is ready, CLEAN, not held and not armed. Only a
-pull request by a trusted author is listed, and only a trusted author's `WAITING` line counts. The
-shepherd's hourly sweep runs it (`skills/queue/SKILL.md`), and acts on each line's route
-(`agents/shepherd.md`, "Stalled lanes"); only a `new-lane` or `release` route releases an owner line.
-Private repositories are left out.
+stalled: the owner line names an owner or its newest waiting line is an unanswered `plan-review ` or
+`final-review ` wait, neither the head commit nor the body has changed for 20 minutes
+(`--minutes N`), no check is running on the head, and there is no merge-queue entry. It prints one
+line each, with the owner, the minutes idle, a route and its cause, and the last `WAITING` reason,
+and exits 1 when it lists any. It also lists a pull request whose owner is on another host and has
+shown no activity for two hours, and one that is ready, CLEAN, not held and not armed. It also lists
+a pull request with owner `none` that waits for its next senior: one whose review wait is answered
+by a review that nobody has taken up, and one that `STOP sonnet-fallback` hands to a Claude Sonnet
+senior. Only a pull request by a trusted author is listed, and only a trusted author's `WAITING`
+line counts. The shepherd's hourly sweep runs it (`skills/queue/SKILL.md`), and acts on each line's
+route (`agents/shepherd.md`, "Stalled lanes"); only a `new-lane` or `release` route releases an
+owner line. Private repositories are left out. `--repository <owner>/<repo>` reads that repository
+only.
 
 The route comes from the state of the owner, and of each owner string its `WAITING` reason names,
 as `script/owner_state show` gives it on this machine ("Owner state"): `leave` while one of them
 is running, `resume` for an owner idle in the caller's own session, `new-lane` for an owner that
-has ended with nothing it waits on still running, `review` for an owner `none` whose newest wait
-is an unanswered `plan-review` or `final-review` wait, `junior-start` for an owner that is the
-junior of a hand-off waiting on this machine, `arm` for a ready pull request nobody armed, `release`
-for an owner on another host that has gone stale (a live one there reads `leave`), and `maintainer`
-for everything else, including an owner running for longer than `--running-minutes` (default 180),
-since an end event can be lost. An answered review wait prints `answered` before `waiting` and routes
+has ended with nothing it waits on still running, or for an owner `none` whose review wait is
+answered, `sonnet` for an owner `none` whose pull request proves a Sonnet senior due, `review` for
+an owner `none` whose newest wait is an unanswered `plan-review` or `final-review` wait,
+`junior-start` for an owner that is the junior of a hand-off waiting on this machine, `arm` for a
+ready pull request nobody armed, `release` for an owner on another host that has gone stale (a live
+one there reads `leave`), and `maintainer` for everything else, including an owner running for
+longer than `--running-minutes` (default 180), since an end event can be lost. An answered review
+wait prints `answered` before `waiting` and routes
 `new-lane`. The rules are at the top of the script.
 
 It runs one GraphQL search, about 3 points per 50 pull requests, and at most one member-list read

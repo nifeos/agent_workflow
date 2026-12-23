@@ -24,6 +24,9 @@ The first rule that holds decides:
    `Ruling:` and every trusted heading whose first word is `Ruling`: `an Ask: waits for its ruling`;
 10. the state after the newest STOP is not one that starts: `it waits on <the line>`.
 
+`script/stale_lanes` calls `stop_refusal`, rules 8 to 10, so that the sweep and the launcher read
+one rule.
+
 WHO MAY WRITE THE STOP LINE. These repositories are public, so anyone can comment. A line counts
 only when `wait_author_trusted` of `script/stale_lanes` accepts its author: a member of a trusted
 organization, or a bot in `[trust] wait_bots`. The body is never read for the line, a line inside
@@ -47,7 +50,8 @@ a running Sonnet senior has answered is refused by rule 7 once that senior has t
 line, and by the launcher's lock from the start until then.
 
 Name: provisional, minted 2026-12-22 (UTC) in nifeos/agent_workflow#418, with its functions `read`,
-`lines` and `refusal`.
+`lines` and `refusal`. `newest_stop` and `stop_refusal`: provisional, minted 2026-12-23 (UTC) by
+lane/451-seat-first.
 """
 
 import json
@@ -174,15 +178,29 @@ def refusal(node, pull_request, stale, wait_trusted, security, running):
     owner = stale.parse_owner(body)
     if owner != 'none':
         return f'its owner line names {owner or "nobody"}'
+    return stop_refusal(node, stale, wait_trusted, running)
+
+
+def newest_stop(node, wait_trusted):
+    """The `createdAt` of the newest comment of `node` that `stops` and whose author
+    `wait_trusted` accepts, or None. A null `createdAt` reads as `''`."""
+    stopped = [comment['createdAt'] or ''
+               for comment in (node.get('comments') or {}).get('nodes') or []
+               if stops(comment['body'] or '') and wait_trusted(comment['author'])]
+    return max(stopped) if stopped else None
+
+
+def stop_refusal(node, stale, wait_trusted, running):
+    """The line of rule 8, 9 or 10 of "THE PROOF" for `node`, or None. The arguments are as
+    `refusal` takes them."""
+    newest = newest_stop(node, wait_trusted)
+    if newest is None:
+        return 'no trusted STOP sonnet-fallback line'
     events = stale.timed_events(node)
     trusted = [(time or '', list(lines(text))) for time, text, author in events
                if wait_trusted(author)]
-    stopped = [comment['createdAt'] or '' for comment in node['comments']['nodes']
-               if stops(comment['body'] or '') and wait_trusted(comment['author'])]
-    if not stopped:
-        return 'no trusted STOP sonnet-fallback line'
     asks = []
-    for comment in node['comments']['nodes']:
+    for comment in (node.get('comments') or {}).get('nodes') or []:
         first = next((line for line in lines(comment['body'] or '') if line), '')
         if first.startswith('Ask:') and wait_trusted(comment['author']):
             asks.append(comment['createdAt'] or '')
@@ -192,7 +210,6 @@ def refusal(node, pull_request, stale, wait_trusted, security, running):
                           for line in found_lines)]
         if all(max(asks) > time for time in rulings):
             return 'an Ask: waits for its ruling'
-    newest = max(stopped)
     line, answered = stale.waiting_state(
         [event for event in events if (event[0] or '') > newest], '')
     if line is None or answered:
