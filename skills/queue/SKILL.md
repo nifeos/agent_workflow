@@ -40,8 +40,8 @@ line, a draft, or a red check.
 ## Armed
 
 A pull request is armed when its checks are running or green and either it sits in a merge queue
-(GraphQL `mergeQueueEntry` is not null) or it is CLEAN with auto-merge set (`autoMergeRequest` is
-not null). GitHub clears `autoMergeRequest` when a pull request enters a queue, so a queue entry
+(GraphQL `mergeQueueEntry` is not null) or auto-merge is set (`autoMergeRequest` is not null),
+whatever its merge state. GitHub clears `autoMergeRequest` when a pull request enters a queue, so a queue entry
 alone counts. Armed and CLEAN but not queued for two sweeps in a row is not armed: arm it again. A
 pull request Dependabot opened is never armed again by this rule; it routes by "Dependency
 reviews".
@@ -212,8 +212,10 @@ queued)` while `script/opencode_junior status` prints a `queued` line whose `own
 launcher's owner string (it ends in its parent's UUID, or reads `none` when its parent is
 `none`): a queued request starts a watch run later.
 
-Whoever launched the shepherd reads its report. For each `WAITING watch <owner>/<repo>#<N>` line
-it starts one `watch` run from a checkout of nifeos/agent_workflow on its host. Before each start,
+Whoever launched the shepherd reads its report, and whoever launched a senior reads the same line in
+its last comment (`agents/senior-engineer.md`, "Ready and arm"). For each
+`WAITING watch <owner>/<repo>#<N>` line it starts one `watch` run from a checkout of
+nifeos/agent_workflow on its host. Before each start,
 run `script/opencode_junior status`. Start nothing, and record that pull request's row `parked:
 sweep (no launcher slot)` when the `slots` line shows every slot in use (`<n>/<n>`), or `parked:
 sweep (per_owner cap)` when the `policy` line's `per_owner` is under 2 or the `row` lines whose
@@ -378,13 +380,13 @@ threads-open row instead of arming it. List the threads with the first query in
 | `unarmed` or `auto-merge-off` on a pull request Dependabot opened (`dependabot[bot]`) | "Dependency reviews" below |
 | `behind` or `dirty` with a mechanical cause (main to merge in, a CHANGELOG conflict, a pin bump) | a `junior-engineer`, with a short specification in its brief |
 | `check-failed` on a real test, proof or design failure; `queue-unmergeable` or `ejected` with a cause in the code | resume the agent the owner line names where its harness has a way to message it (SendMessage, or `script/opencode_junior continue`); otherwise, or when nobody owns the lane, start a `senior-engineer` with the event in its brief |
-| `threads-open` | resume the senior the owner line names where its harness has a way to message it (SendMessage, or `script/opencode_junior continue`); otherwise, or when nobody owns the lane, start a `senior-engineer` with the event in its brief. The message or brief says that it may arm the pull request again if it disarms it. The senior replies on each open thread and resolves each thread whose finding is answered (`agents/senior-engineer.md`, "Review threads"); a shepherd never resolves a thread. When a senior's comment by a trusted author already names every open thread as one with an untrusted author, start no senior: report the pull request to the maintainer |
+| `threads-open` | resume the senior the owner line names where its harness has a way to message it (SendMessage, or `script/opencode_junior continue`); otherwise, or when nobody owns the lane, start a `senior-engineer` with the event in its brief. The senior replies on each open thread and resolves each thread whose finding is answered (`agents/senior-engineer.md`, "Review threads"); a shepherd never resolves a thread. When a senior's comment by a trusted author already names every open thread as one with an untrusted author, start no senior: report the pull request to the maintainer |
 | a draft | read its hold paragraph (`Held on`, `Blocked on:`, `Blocked-by:`, `needs-architect` and its `Ask:` comment); every item it waits on needs a mover. A stalled draft ("The stalled draft") gets an ask, never a lane. A reviewed draft is never held for demand: route it to finish and merge |
 | a decision, an architect fork included | the item carries an ask (`skills/writing/SKILL.md`, "Asking for a ruling"); put one on it when it has none. With `needs-architect`, park it `parked: architect <the ask's URL>`; without, the repository owner reviews it at its next turn, and the row is `parked: sweep (owner ask)`. Never route it to a lane before its ruling |
 | a credential, a bench session or a crates.io step | report to the maintainer and park it; never route these to a lane. A bench session runs under `bench-operator` (`agents/bench-operator.md`), with the architect at the desk |
-| the waiter on a session started with `--agent senior-engineer` or `--agent lane` exits 0 (`script/agent_id show <session>` names its `agent_type`) | first, before any line is read: when the waiter's output says `Claude Code did not start the <who>`, record `parked: sweep (sonnet start)` and start nothing in this turn. Then read the pull request's newest `WAITING` or `STOP` line by a trusted author (below) that is newer than the start the output's last line names ("The junior waiter"): `WAITING junior-start <session>` starts that junior ("The junior hand-off"); `WAITING junior <session>` starts that junior's waiter; `WAITING plan-review` or `WAITING final-review` does nothing, since the `review` route takes it; `STOP sonnet-fallback` starts the Sonnet senior ("The Sonnet senior"); anything else goes to the maintainer |
+| the waiter on a session started with `--agent senior-engineer` or `--agent lane` exits 0 (`script/agent_id show <session>` names its `agent_type`) | first, before any line is read: when the waiter's output says `Claude Code did not start the <who>`, record `parked: sweep (sonnet start)` and start nothing in this turn. Then, when the pull request is armed or has merged, do nothing, whatever its older lines say; otherwise read its newest `WAITING` or `STOP` line by a trusted author (below) that is newer than the start the output's last line names ("The junior waiter"): `WAITING junior-start <session>` starts that junior ("The junior hand-off"); `WAITING junior <session>` starts that junior's waiter; `WAITING watch <owner>/<repo>#<N>` starts a watch run ("The watch run"); `WAITING plan-review` or `WAITING final-review` does nothing, since the `review` route takes it; `STOP sonnet-fallback` starts the Sonnet senior ("The Sonnet senior"); anything else goes to the maintainer |
 | the waiter on a session started with `--agent shepherd` exits 0 (`script/agent_id show <session>` names its `agent_type` `shepherd`) | read its last message as a shepherd report: start each `WAITING watch` line and each `WAITING junior-start` line it names, start the Sonnet senior for each `STOP sonnet-fallback on <pull request>` line ("The Sonnet senior"), and report every maintainer item; no other senior is launched from a report |
-| the junior waiter exits 0 (`junior <session> done`, `stopped` or `failed`) | release the junior's owner (`none`, with the time), then launch a fresh `senior-engineer` on the lane's arm (`sonnet` when the pull request carries a `STOP sonnet-fallback` line, `opus` for a security lane, else `flash`) with the waiter's whole output as its brief, plus one line saying whether it may mark ready and arm (as the first senior's brief said; without that brief, it may not); a `sonnet` arm starts as "The Sonnet senior" says; a shepherd under opencode reports a security lane's senior, or an `opus` arm, to the maintainer instead of launching it; or a pass does it, for an end that nobody took in ten minutes, and starts only the `flash` arm, on a lane that a Flash senior specified; a pass's brief lets that senior mark ready and arm once the final review is clean on the current head, and refuses both under `needs-architect` or `needs-bench` ("The junior waiter") |
+| the junior waiter exits 0 (`junior <session> done`, `stopped` or `failed`) | release the junior's owner (`none`, with the time), then launch a fresh `senior-engineer` on the lane's arm (`sonnet` when the pull request carries a `STOP sonnet-fallback` line, `opus` for a security lane, else `flash`) with the waiter's whole output as its brief, and nothing about marking ready or arming (below the table); a `sonnet` arm starts as "The Sonnet senior" says; a shepherd under opencode reports a security lane's senior, or an `opus` arm, to the maintainer instead of launching it; or a pass does it, for an end that nobody took in ten minutes, and starts only the `flash` arm, on a lane that a Flash senior specified, with a brief that says when that senior may mark ready and arm ("The junior waiter") |
 | the junior waiter exits 2 (`running`) | not an event; start the waiter again |
 | `script/review_wait` prints `review-landed <url>` (exit 0), or a shepherd's brief opens `review-ended <owner>/<repo>#<N> landed <url>` | the reviewer ended and its review is on the pull request: take the `new-lane` route for that one pull request in the same turn, without waiting for the sweep or for the lane to read as idle, and read no other pull request |
 | `script/review_wait` prints `review-missing <result line>` (exit 2), or a brief opens `review-ended <owner>/<repo>#<N> missing` | the reviewer ended without posting a review: a failure, never an answered wait. A review that Opus 5.6 declined has already run once more on Opus 5.5 when its time allowed, so start no second reviewer for this wait; record `parked: sweep (review missing)` and report the result line to the maintainer |
@@ -395,6 +397,16 @@ threads-open row instead of arming it. List the threads with the first query in
 | `closed` | drop the row |
 | `merged` | drop the row, then run `script/merge_records list <owner>/<repo>#<N>` and give each record it names to its consumer ("The records a merge leaves"); a record it refuses has no consumer and is reported to the maintainer |
 | `timeout` | not an event; start the watcher again, except under opencode, where the row becomes `parked: sweep (watcher timeout)` ("The watch run") |
+
+A senior marks its pull request ready and arms it by default, once the final review is clean on the
+current head (`agents/senior-engineer.md`, "Ready and arm"). So whoever writes a senior's brief, the
+orchestrator and the shepherd included, says nothing about it, and never tells a senior that it may
+not only because no earlier brief said that it may. To withhold it, write `Do not mark this pull
+request ready and do not arm it: <why>.` with a real reason. The senior copies that line into the
+body, where a returning senior reads it. The labels, asks and waits that forbid it need no line, since
+the senior reads them, and a copied line would outlive them.
+The brief that `script/orchestrator pass` writes is the one exception: its last line repeats this
+rule, or names the hold label that forbids both ("The junior waiter").
 
 When the Claude subscription's limit is reached, no reviewer runs and no Sonnet senior: a review
 wait stays on the line and the sweep leaves it standing until the limit resets, and a Sonnet senior
