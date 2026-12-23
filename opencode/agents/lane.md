@@ -511,6 +511,10 @@ needs a ruling, put it on the pull request as an ask (`skills/writing/SKILL.md`,
 ruling"), release the owner line (`none`, with the time) and end reporting the wait. Never raise it
 in chat. Finishing one item of several is not a stop.
 
+A refusal from a tool is a stop, unless this definition, a skill it names or the refusal itself says
+what to do instead: then do exactly that. Report a refusal that stops you, and never unset, rename
+or bypass the condition that caused one.
+
 ## Report
 
 Before the report, record the lane: from a checkout of nifeos/agent_workflow, run

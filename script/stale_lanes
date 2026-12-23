@@ -259,14 +259,16 @@ def parse_owner(body):
     """The owner string on the first line of `body`, or None when no owner line is there.
 
     The owner line is `skills/queue/SKILL.md`, "The owner line": `**Owner:** `<owner>`` somewhere
-    on the body's first line, with the owner read between the backticks. An owner of `none` is
-    returned as `'none'`, so that the caller can skip it.
+    on the body's first line, with the owner read between the backticks. The backticks may be
+    missing around `none` or an owner string. An owner of `none` is returned as `'none'`, so that
+    the caller can skip it.
     """
     line = body.split('\n')[0].rstrip('\r')
-    m = re.search(r'\*\*Owner:\*\*\s*`([^`]+)`', line)
+    m = re.search(r'\*\*Owner:\*\*\s*(?:`([^`]+)`|'
+                  r'(none|[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?!\S))', line)
     if not m:
         return None
-    return m.group(1).strip()
+    return (m.group(1) or m.group(2)).strip()
 
 
 def waiting_line(text):
@@ -1064,8 +1066,18 @@ def selftest():
         return {'body': body, 'submittedAt': at, 'author': author}
 
     check(1, 'defaults', assess(node(), now, 20), stalled(60, None))
+    bare_line = owner_line.replace('`claude-code@anvil/a1`', 'claude-code@anvil/a1')
+    check(1, 'a bare owner line', assess(node(body=bare_line), now, 20), stalled(60, None))
+    check(1, "a stranger's bare owner line", assess(node(
+        body=bare_line, author={'__typename': 'User', 'login': 'stranger'}), now, 20), None)
     check(2, 'owner none', assess(node(
         body='**Lane:** `lane/x` · **Owner:** `none` since 2026-12-13T09:00Z\n'), now, 20), None)
+    check(2, 'a bare owner none', assess(node(
+        body='**Lane:** `lane/x` · **Owner:** none since 2026-12-13T09:00Z\n'), now, 20), None)
+    for bad in ('the maintainer', '`opencode@your-host/ses_1', 'opencode@your-host/ses_1,',
+                'nonesuch', 'opencode@your-host/'):
+        check(2, 'malformed: ' + bad,
+              parse_owner(f'**Owner:** {bad} since 2026-12-13T09:00Z\n'), None)
     check(3, 'owner line not first', assess(node(
         body='Closes #3.\n\n' + owner_line), now, 20), None)
     check(4, 'idle 19', assess(node(committedDate='2026-12-13T11:41:00Z'), now, 20), None)
@@ -1382,6 +1394,10 @@ def selftest():
         body=none_body + '\nWAITING plan-review on nifeos/nife#1\n'), now, 20),
         ('nifeos/nife#1', 'none', 60, 'plan-review on nifeos/nife#1', [], False,
            False, False, False, False))
+    check(27, 'a bare none with an unanswered plan review', assess(node(
+        body=none_body.replace('`none`', 'none') + '\nWAITING plan-review on nifeos/nife#1\n'),
+        now, 20), ('nifeos/nife#1', 'none', 60, 'plan-review on nifeos/nife#1', [], False,
+                   False, False, False, False))
     check(27, 'owner none with another wait', assess(node(
         body=none_body + '\nWAITING blocked on x\n'), now, 20), None)
     check(27, 'needs-architect with owner none', assess(node(

@@ -52,6 +52,10 @@ does there (across an `exec` too), and so must the `ps` output `script/owner_sta
 `script/stranger_run --selftest` checks the stranger runner's verdicts without starting a container.
 `script/rule_hook_plugin_test` checks that the opencode plugin refuses what the rule hook refuses, and
 refuses every call when the hook cannot run.
+A separate job, `coverage`, reports on each pull request the share of each Python script's lines that
+its self-tests run, on the base and on the head, and fails when a script's share falls while more
+than 3 further lines do not run, or when a self-test fails under the measure on the head and not on
+the base. It sets no target percentage. The job `lint` runs `script/line_coverage --selftest`.
 A separate job, `rehearsal`, runs `script/rehearsal` on every pull request, every merge-group check
 and every push to `main`; "The rehearsal" below says what it covers. A pull request merges with a
 merge commit whose message is the pull request's title and body, so the specification at the top of
@@ -429,9 +433,12 @@ is excluded and not covered; on the canary account it matches when it is a liste
 repository and covered, and otherwise when it is unlisted and not covered. Anything else is
 missing or excess, and the check names each one.
 
-It reads coverage with the Apps' JWTs and mints no token. It exits 0 on a match, 1 on a mismatch,
-2 on a table or usage fault and 3 on a failed read, which is never a match. It never changes an
-installation, and it depends on the maintainer's login for the listing (#232).
+It reads coverage with the Apps' JWTs. The organization steward's read-only App,
+`partsfoundry-steward`, lists the repositories with a token that holds only `metadata: read`. For
+an owner in the table's `login_fallback`, the maintainer's login lists them while the steward
+cannot, and the output names the source of each listing (#232). It exits 0 on a match, 1 on a
+mismatch, 2 on a table or usage fault and 3 on a failed read, which is never a match. It never
+changes an installation.
 
 `script/app_installations report` runs the same check and keeps one issue labeled
 `needs-architect` in the table's `report_repository`: a mismatch opens it, or updates it when the
@@ -629,20 +636,38 @@ started with. The definition is written by hand, outside `ROLES` and `ROUTES`, s
 `script/opencode_junior check` does not read it. The definition names DeepSeek V4.1 Flash 1017, the
 maintainer's choice for this session.
 
-### Pausing the fleet
+### Pausing and stopping the fleet
 
-To power cycle its host, a person runs `script/orchestrator pause` first. A pause refuses every new
-start on this host, `start`, `continue`, `junior-start` and `drain` alike, with exit 2 and the line
-`the fleet is paused since <time>; a person runs script/orchestrator start`. Runs already going
-finish by themselves, and `script/orchestrator status` shows when none is left. `start` allows
-starts again. The state survives a reboot, and a refused start is not queued, so a pause builds no
-backlog that begins at once. A pause does not end the maintainer's own interactive sessions. Only a
-person runs `pause` and `start`: both are refused inside a session the launcher started, and
-`status` is allowed there, since it changes nothing. A damaged gate, which refuses every start and
-every command of `script/orchestrator`, is repaired by removing the `gate` key from the
-orchestrator's state file while no launcher runs; no key means started.
+To power cycle its host and lose no run, a person runs `script/orchestrator pause` first. A pause
+refuses every new start on this host, `start`, `continue`, `junior-start` and `drain` alike, with
+exit 2 and the line `the fleet is paused since <time>; a person runs script/orchestrator start`.
+Runs already going finish by themselves, and `script/orchestrator status` shows when none is left.
+Then run `script/orchestrator stop --now`, and power the host off only when its last line says that
+it can be. `start` allows starts again. The state survives a reboot, and a refused start is not
+queued, so a pause builds no backlog that begins at once. A pause does not end the maintainer's own
+interactive sessions. Only a person runs `pause`, `stop` and `start`: all three are refused inside a
+session the launcher started, and `status` is allowed there, since it changes nothing. A damaged
+gate, which refuses every start and every command of `script/orchestrator`, is repaired by removing
+the `gate` key from the orchestrator's state file while no launcher runs; no key means started.
 `script/orchestrator timer off` and `script/orchestrator take` are the two commands that a damaged
 gate does not refuse.
+
+To power cycle at once, a person runs `script/orchestrator stop`. It refuses new starts as a pause
+does, waits 10 minutes for the runs that go to finish by themselves, then ends each one that is left
+through its launcher and prints an `interrupted` line for it. `--grace <minutes>` sets another
+period, and `--now` waits none. After a `start` during the grace period, `stop` ends no run: when
+its waiting ends it prints `the fleet was started again; do not power off the host` and exits 1.
+Power the host off only after the line `nothing that the launcher started is running; the host can
+be powered off`. On `do not power off the host`, read each process that a `still running` line names
+with `ps -p <pid>`, and wait until they are gone. Run `stop --now` again only for a run that is not
+already ending. A line with `-` for the session can be a canary, which `script/canary stop` ends.
+
+After the boot, `script/orchestrator status` still says `stopped since`, and lists what was
+interrupted. `script/orchestrator start` allows starts again. `start` does not resume an
+interrupted run yet (nifeos/agent_workflow#387). After `start`, a pass returns a senior for a junior
+that `stop` ended, within the limits of `script/orchestrator_pass.py`, and the next sweep queues an
+interrupted review again. No pass returns a run listed as `lost`: a person continues it or starts it
+again.
 
 ### One pass
 
