@@ -1441,6 +1441,42 @@ def selftest():
             check("91 a store path with URI characters reads ended", store_state(
                 S_INT, {"XDG_CACHE_HOME": tmp, "OPENCODE_DB": odd}),
                 "opencode@" + host + "/" + S_INT + " ended 5m since 2026-12-13T11:55:00Z")
+
+            raced = os.path.join(tmp, "raced.db")
+            raced_env = {"XDG_CACHE_HOME": tmp, "OPENCODE_DB": raced}
+            store(raced, [idle_row(S_INT, 1, 1797162900000, "interrupted")],
+                  [("job.background/msg_raced",
+                    '{"id":"sh_raced","notificationID":"msg_raced","recovery":{"kind":"shell",'
+                    '"sessionID":"' + S_INT + '","shellID":"sh_raced","command":"sleep 1"},'
+                    '"status":"running"}', 1797162900000, 1797162900000)])
+            real_connect = sqlite3.connect
+            writer = real_connect(raced)
+            commits = []
+
+            class Raced(sqlite3.Connection):
+                """A reader that has another connection delete the job row before its `kv` read."""
+
+                def execute(self, sql, *arguments):
+                    if "from kv" in sql and not commits:
+                        writer.execute("delete from kv")
+                        writer.commit()
+                        commits.append(sql)
+                    return super().execute(sql, *arguments)
+
+            try:
+                # Without write-ahead logging the open read would refuse the commit.
+                writer.execute("pragma journal_mode = wal")
+                sqlite3.connect = lambda *arguments, **options: real_connect(
+                    *arguments, factory=Raced, **options)
+                during = store_state(S_INT, raced_env)
+                after = store_state(S_INT, raced_env)
+            finally:
+                sqlite3.connect = real_connect
+                writer.close()
+            check("92 a commit between two reads is not seen until the next run",
+                  (during, len(commits), after),
+                  ("opencode@" + host + "/" + S_INT + " unknown", 1,
+                   "opencode@" + host + "/" + S_INT + " ended 5m since 2026-12-13T11:55:00Z"))
     except Exception as error:
         failures.append(("selftest stopped early", None,
                          type(error).__name__ + ": " + str(error)))

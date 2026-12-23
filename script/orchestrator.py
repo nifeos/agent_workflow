@@ -7,10 +7,10 @@ THE POLICY. `POLICY_ENV` (`AGENT_WORKFLOW_ORCHESTRATOR`) names an explicit TOML 
 variable is unset, the policy is `$XDG_CONFIG_HOME/agent_workflow/orchestrator.toml`, with
 `~/.config` when `XDG_CONFIG_HOME` is unset or empty. A policy that is absent falls back to
 `DEFAULTS` and says so once on stderr. A found file overlays `DEFAULTS` key by key; an unknown
-section or key, or a value of the wrong type or range, is refused. The ten keys are `slots`,
+section or key, or a value of the wrong type or range, is refused. The thirteen keys are `slots`,
 `per_owner`, `disk_floor_gb`, `reserve_usd`, `unfinished_limit`, `unfinished_exempt`,
-`prune_command`, `order`, `minutes_per_rank` and `starts_per_day`; `load_policy` adds `source`,
-the path it read or `built-in-defaults`.
+`prune_command`, `order`, `minutes_per_rank`, `starts_per_day`, `seat_first`, `seat_skip` and
+`seats_max`; `load_policy` adds `source`, the path it read or `built-in-defaults`.
 
 `[host]` `unfinished_limit` and `unfinished_exempt` are read by the launcher's cap on unfinished
 pull requests (`script/unfinished_cap.py`). `unfinished_limit` is an integer at least 0 and is 24
@@ -31,7 +31,18 @@ because the 24 hours before it was chosen had 99 senior runs and 65 owner seats 
 after the checkout that the fleet runs from has this key. The names `starts_per_day` and `[pass]`
 are provisional.
 
-Name: provisional, `starts_per_day`, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass.
+`[pass]` `seat_first`, `seat_skip` and `seats_max` are read by `script/orchestrator pass` alone,
+for the repository owners it seats, from `PASS_DEFAULTS`. `seat_first` and `seat_skip` are lists of
+`<owner>/<repo>` strings, compared without case, and are `[]` when absent: a pass seats the
+repositories of `seat_first` before the others, in that order, and seats none of `seat_skip`, which
+wins over `seat_first`. `seats_max` is an integer at least 0 (0 seats nobody) and is no limit when
+absent: a pass starts no seat while that many run or are queued on the host, whoever started them.
+A launcher and a pass from a checkout older than the one that added these keys refuse a policy file
+that holds one (`unknown key`), so a person adds them only once every checkout on the host that
+starts runs has this code, and takes them out again before one goes back behind it.
+
+Name: provisional, `starts_per_day`, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass;
+`seat_first`, `seat_skip` and `seats_max`, minted 2026-12-23 (UTC) by lane/388-pass-seat-policy.
 
 THE STATE. `default_state_path()` is `$XDG_STATE_HOME/agent_workflow/orchestrator.json`, else
 `~/.local/state/agent_workflow/orchestrator.json`. Every read-modify-write holds an exclusive
@@ -53,6 +64,15 @@ raises `GateClosed` unless the fleet is started, naming the command a person run
 the time and writing nothing when the state already names that word. `admit` and `drain` refuse a
 closed gate right after they load the state, before they reclaim, queue or save anything, so a start
 refused while the fleet is paused is not queued.
+
+A stopped fleet is a paused fleet with a mark: the gate is `{"state": "paused", "since": ...}` with
+`"stopped": <time>` beside them. `set_stopped(path)` writes it, for `script/orchestrator stop`, and
+returns that time: over a pause it keeps `since`, and over a stop it writes nothing. `set_gate`
+keeps the mark when it pauses a stopped fleet and drops it when it starts one.
+`stopped_since(state)` gives the time, None without the mark, and an `Error` when the value is not a
+string. The mark is not a third word because every reader of the gate then refuses as it does for a
+pause, with the same line, and so does a checkout from before the mark, to which a third word is an
+unknown gate.
 
 ADMISSION AND THE QUEUE. `admit` reclaims rows whose launch pid is gone, then admits when a
 slot and the requester's `per_owner` cap allow and, under `order = "earliest-deadline-first"`,
@@ -148,7 +168,7 @@ DEFAULTS = {
 }
 # The keys only `script/orchestrator pass` reads, apart from DEFAULTS, which the launcher's
 # self-test compares.
-PASS_DEFAULTS = {'starts_per_day': 200}
+PASS_DEFAULTS = {'starts_per_day': 200, 'seat_first': [], 'seat_skip': [], 'seats_max': None}
 # The launcher's cap on unfinished pull requests, apart from DEFAULTS for the same reason.
 CAP_DEFAULTS = {'unfinished_limit': 24, 'unfinished_exempt': []}
 UNFINISHED_ENTRY = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(#[1-9][0-9]*)?')
@@ -157,7 +177,7 @@ SECTIONS = {
              'unfinished_exempt'),
     'remediate': ('prune_command',),
     'queue': ('order', 'minutes_per_rank'),
-    'pass': ('starts_per_day',),
+    'pass': ('starts_per_day', 'seat_first', 'seat_skip', 'seats_max'),
 }
 ORDER = 'oldest-waiting-first'
 DEADLINE_ORDER = 'earliest-deadline-first'
@@ -240,6 +260,14 @@ def _check_value(path, key, value):
     elif key == 'starts_per_day':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: starts_per_day must be an integer at least 0')
+    elif key in ('seat_first', 'seat_skip'):
+        if not isinstance(value, list) or not all(
+                isinstance(entry, str) and '#' not in entry and UNFINISHED_ENTRY.fullmatch(entry)
+                for entry in value):
+            raise Error(f"{path}: {key} must be a list of '<owner>/<repo>' strings")
+    elif key == 'seats_max':
+        if not _is_int(value) or value < 0:
+            raise Error(f'{path}: seats_max must be an integer at least 0')
     elif key == 'unfinished_limit':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: unfinished_limit must be an integer at least 0')
@@ -264,7 +292,7 @@ def _overlay(path, document, values):
 
 
 def load_policy(env=None, announce=True):
-    """The flat policy: the ten keys and `source`. A missing default file falls back to
+    """The flat policy: the thirteen keys and `source`. A missing default file falls back to
     DEFAULTS, PASS_DEFAULTS and CAP_DEFAULTS and says so on stderr; an explicit file that is missing
     or bad is an Error."""
     env = os.environ if env is None else env
@@ -406,6 +434,38 @@ def set_gate(word, path=None):
         state['gate'] = {'state': word, 'since': utc_now()}
         save_state(path, state)
         return word, state['gate']['since'], True
+
+
+def stopped_since(state):
+    """The time of the gate's `stopped` mark; None unless the gate is paused and has one."""
+    word, _since = gate(state)
+    if word != PAUSED or 'stopped' not in state['gate']:
+        return None
+    value = state['gate']['stopped']
+    if isinstance(value, str):
+        return value
+    raise Error(f"the state names no known gate: {json.dumps(state['gate'])}")
+
+
+def set_stopped(path=None):
+    """Pause the fleet and mark it stopped; return the time of the mark.
+
+    A pause keeps its `since`, and a stopped fleet keeps its mark and writes nothing. A damaged gate
+    raises.
+    """
+    path = default_state_path() if path is None else path
+    with locked(path):
+        state = load_state(path)
+        word, _since = gate(state)
+        already = stopped_since(state)
+        if already is not None:
+            return already
+        now = utc_now()
+        if word == STARTED:
+            state['gate'] = {'state': PAUSED, 'since': now}
+        state['gate']['stopped'] = now
+        save_state(path, state)
+        return now
 
 
 def is_alive(pid):
