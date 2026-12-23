@@ -41,7 +41,8 @@ THE TABLE. Four columns, exactly as the skill gives them:
 
 The owner column copies the pull request's owner line: the `**Owner:** `<owner>`` on the first line
 of its body, `none` included. The backticks may be missing around `none` or an owner string. A body
-with no owner line reads `(no owner line)`. The `since` column is the owner line's time, written `2026-12-14T05:50Z`, or `-` when the line gives none. A draft is
+with no owner line reads `(no owner line)`. The `since` column is the owner line's time, written
+`2026-12-14T05:50Z`, or `-` when the line gives none. A draft is
 marked ` (draft)` after `<owner>/<repo>#<N>`.
 
 THE MOVER. GitHub records movement in two forms, and the local state adds two:
