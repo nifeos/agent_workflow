@@ -387,7 +387,9 @@ slot is kept for a sweep, a watch run or a Sonnet senior that is due, so in a bu
 can go first. A seat whose first lane is refused a kept slot ends without a lane, so its repository
 rests `IDLE_REST_MINUTES` as after an idle seat; one refused for full slots rests the same way. With
 fewer starts left in the day than reviews waiting, the pass ends `daily-limit` under the limit, and
-the line names at most the time when seats come back, not when the reviews can start.
+the line names at most the time when seats come back, not when the reviews can start. An ask that
+waits on an owner waits too once the seats' share is used, unlike at the cap on unfinished pull
+requests, because a seat may also start new lanes.
 
 Name: provisional, `orchestrator_pass`, its constants and `pass.lock`, `pass.json` and `pass.log`,
 minted 2026-12-22 (UTC) by lane/388-orchestrator-pass; `SEAT_SLOTS`, `REST_MINUTES`,
