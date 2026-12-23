@@ -4,6 +4,7 @@
     script/stable_worktree on
     script/stable_worktree off
     script/stable_worktree move
+    script/stable_worktree make
     script/stable_worktree status
     script/stable_worktree --selftest
 
@@ -20,12 +21,13 @@ damaged or the recorded commit's own worktree cannot be made fit to use. A workt
 changed is put back, and the change is kept as `<commit>.<time>.patch` in the folder.
 
 `enter(root, nested, env=None)` returns the worktree the caller must run from, or None to go on
-where it is; only a start that is not nested reads GitHub. `keep(root, directory, env=None)` is
-for a session that goes on in `directory`: when that is one of the worktrees, it is held, and made
-again at its commit when it is gone and the commit is on `main`'s first-parent line; a worktree
-that is there is not changed, and the state file is not read, so it works after `off`.
-`line(root)` is the first line of `status` and reads nothing from the network. All three raise
-`Error` alone.
+where it is; only a start that is not nested reads GitHub. A caller that runs from one of the
+worktrees holds it and goes on there, whether following is on or off.
+`keep(root, directory, env=None)` is for a session that goes on in `directory`: when that is one of
+the worktrees, it is held, and made again at its commit when it is gone and the commit is on
+`main`'s first-parent line; a worktree that is there is not changed, and the state file is not read,
+so it works after `off`. `line(root)` is the first line of `status` and reads nothing from the
+network. All three raise `Error` alone.
 
 `on` turns it on after one good refresh, and only once the commit's own launcher knows this script.
 `off` removes the state; worktrees stay until `move` cleans them. `move` is the orchestrator's: it
@@ -33,9 +35,16 @@ fetches, refreshes, removes each worktree that is not current, not held, not tak
 not where a live run works (none while the orchestrator's state cannot be read), and checks its own
 checkout out at the recorded commit, or at `origin/main` while off. It prints
 `not moved: <why>` and exits 1 when that checkout is one of the worktrees, is on a branch, has
-changes or has a live run in it. `status` prints the commit and each worktree. `on`, `off` and
-`move` are refused inside a session the launcher started. Exit 0 done, 1 an error or not moved, 2
-bad usage or a refusal. `--selftest` runs over a scratch repository with a stand-in for `gh`.
+changes or has a live run in it. `status` prints the commit and each worktree. `on`, `off`,
+`move` and `make` are refused inside a session the launcher started. Exit 0 done, 1 an error or
+not moved, 2 bad usage or a refusal. `--selftest` runs over a scratch repository with a stand-in
+for `gh`.
+
+`make` is the orchestrator's too, for a host that does not follow `stable`: it makes the worktree
+of the commit that `origin/main` of this clone names, or puts a changed one back, sets the time of
+its lock file and prints `worktree <path>`. It does not fetch and holds no lock, since its process
+ends. While following is on it prints `following stable` and changes nothing. While it is off it
+refuses a state folder whose path has whitespace in it, as `on` does.
 
 BUGS. `stable`'s commit may be older than this script. Its launcher then does not know about
 worktrees, which is safe: it runs where it stands. But an orchestrator whose checkout moved there
@@ -45,10 +54,14 @@ in the checkout. While on, no start leaves a session in the checkout; only one s
 there. When a launcher is killed and its session lives on, nothing holds the worktree, and `move`
 can remove it 24 hours after it was last taken. Two refreshes at once can record the older answer,
 until the next start. A process that is not a launcher takes no lock, so a shell left open in a
-worktree does not keep it. A session can change the state file, as it can the orchestrator's.
+worktree does not keep it. A session can change the state file, as it can the orchestrator's. A
+worktree that git cannot repair, such as one with a leftover `index.lock` and a missing file, makes
+`make` fail for that commit until main moves or a person removes the lock, and no pass starts a
+review, a sweep, a watch run or a seat meanwhile.
 
 Name: provisional, minted 2026-12-22 (UTC) by lane/446-stable-worktree, with its commands on, off,
-move and status.
+move and status; `make` and `MAKE_GUARD`, provisional, minted 2026-12-23 (UTC) by
+lane/388-pass-worktree.
 """
 
 import contextlib
@@ -81,10 +94,11 @@ PATHS = {name: os.path.join(ROOT, 'script', filename) for name, filename in (
     ('stable', 'stable'), ('orchestrator', 'orchestrator.py'), ('junior', 'opencode_junior'))}
 # The exceptions of the loaded modules that become `Error`.
 KINDS = (('stable', 'Failed'), ('junior', 'Failure'), ('orchestrator', 'Error'))
-COMMANDS = ('on', 'off', 'move', 'status')
+COMMANDS = ('on', 'off', 'move', 'make', 'status')
 ON_GUARD = ('stable_worktree: only a person changes which commit the fleet runs; this is a session '
             'the launcher started')
 MOVE_GUARD = 'stable_worktree: only the orchestrator moves its checkout'
+MAKE_GUARD = 'stable_worktree: only the orchestrator makes this worktree'
 COMMIT = re.compile(r'[0-9a-f]{40}')
 MAIN = 'refs/remotes/origin/main'
 TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
@@ -388,12 +402,13 @@ def enter(root, nested, env=None):
     """The worktree the caller must run from, or None to go on where it is."""
     with converted():
         folder = state_folder(env)
-        if read_state(folder) is None:
-            return None
+        state = read_state(folder)
         root = os.path.realpath(root)
         if is_worktree(folder, root):
             with locked(folder):
                 hold(folder, os.path.basename(root))
+            return None
+        if state is None:
             return None
         if not nested:
             refresh(root, folder)
@@ -545,16 +560,37 @@ def command_move(env):
     return 0
 
 
+def command_make(env):
+    folder = state_folder(env)
+    if read_state(folder) is not None:
+        print('following stable')
+        return 0
+    if any(character.isspace() for character in folder):
+        raise Error("the state folder's path has a space in it")
+    root = os.path.realpath(ROOT)
+    commit = git(root, root, 'rev-parse', '--verify', f'{MAIN}^{{commit}}').strip()
+    with locked(folder):
+        ensure_worktree(root, folder, commit)
+        handle = open_lock(folder, commit)
+        try:
+            os.utime(handle)
+        finally:
+            os.close(handle)
+    print(f'worktree {os.path.join(folder, commit)}')
+    return 0
+
+
 def run(command, env=None, table=None, pid=None):
     """Carry out `command`, with the paths read from the environment; its exit code."""
     env = os.environ if env is None else env
     try:
         with converted():
-            if command in ('on', 'off', 'move') and inside(env, table, pid):
-                print(MOVE_GUARD if command == 'move' else ON_GUARD, file=sys.stderr)
+            if command in ('on', 'off', 'move', 'make') and inside(env, table, pid):
+                print({'move': MOVE_GUARD, 'make': MAKE_GUARD}.get(command, ON_GUARD),
+                      file=sys.stderr)
                 return 2
             return {'on': command_on, 'off': command_off, 'move': command_move,
-                    'status': command_status}[command](env)
+                    'make': command_make, 'status': command_status}[command](env)
     except Error as err:
         print(f'stable_worktree: {err}', file=sys.stderr)
         return 1
@@ -1244,9 +1280,109 @@ def case_keep(w):
     expect('then it holds', (thread.is_alive(), raised, w.held('B')), (False, [None], True))
 
 
+def made(w, label, letter):
+    """`make`, which must answer with the worktree of `letter`."""
+    code, out, err = w.run('make')
+    expect(f'{label} ({err.strip()})', (code, out), (0, f'worktree {w.tree(letter)}\n'))
+
+
+def case_make_off(w):
+    made(w, 'make off', 'D')
+    tree, lock = w.tree('D'), lock_path(w.folder, w.commits['D'])
+    expect('head', w.head(tree), w.commits['D'])
+    expect('detached', load('stable').git(tree, 'symbolic-ref', '-q', 'HEAD').returncode, 1)
+    expect('locked', w.locked_entry(tree), True)
+    notes = os.path.join(tree, 'notes')
+    put(notes, b'changed\n')
+    w.age('D', 48)
+    made(w, 'make off again', 'D')
+    expect('nothing new', worktrees(w.folder), [w.commits['D']])
+    expect('a changed file is put back', get(notes), b'one\ntwo\n')
+    expect('the lock time is new', time.time() - os.stat(lock).st_mtime < 60, True)
+    os.unlink(lock)
+    made(w, 'make with no lock file', 'D')
+    expect('the lock file is made', os.path.exists(lock), True)
+
+
+def case_make_after_merge(w):
+    made(w, 'first', 'D')
+    w.commit('E', 'e', b'e\n')
+    w.git(w.work, 'push', '--quiet', 'origin', 'main')
+    made(w, 'it does not fetch', 'D')
+    w.git(w.clone, 'fetch', '--quiet', 'origin')
+    made(w, 'after a merge', 'E')
+    expect('the first one stays', os.path.isdir(w.tree('D')), True)
+
+
+def case_make_on(w):
+    for name, options in (('a launched environment', {'env': {'OPENCODE_JUNIOR_LAUNCHED': '1'}}),
+                          ('a launcher above', {'table': LAUNCHED})):
+        code, out, err = w.run('make', **options)
+        expect(f'make under {name}', (code, out, err), (2, '', MAKE_GUARD + '\n'))
+    expect('nothing made', os.path.exists(w.folder), False)
+    spaced = {'XDG_STATE_HOME': os.path.join(w.directory, 'a b')}
+    code, _out, err = w.run('make', env=spaced)
+    expect('a space', (code, err),
+           (1, "stable_worktree: the state folder's path has a space in it\n"))
+    expect('a space: nothing made', os.path.exists(state_folder(dict(w.env, **spaced))), False)
+    main = w.git(w.clone, 'rev-parse', MAIN)
+    w.git(w.clone, 'update-ref', '-d', MAIN)
+    code, out, err = w.run('make')
+    expect('no origin/main', (code, out, err.startswith('stable_worktree: ')), (1, '', True))
+    expect('no origin/main: nothing made', os.path.exists(w.folder), False)
+    w.git(w.clone, 'update-ref', MAIN, main)
+    w.on()
+    expect('make on', w.run('make')[:2], (0, 'following stable\n'))
+    expect('make on: nothing made', worktrees(w.folder), [w.commits['B']])
+
+
+def case_enter_off(w):
+    expect('from another checkout', w.enter()[0], None)
+    expect('no folder', os.path.exists(w.folder), False)
+    made(w, 'make', 'D')
+    expect('make holds nothing', w.held('D'), False)
+    expect('from the worktree', w.enter(root=w.tree('D'))[0], None)
+    expect('held', w.held('D'), True)
+    release()
+    expect('from the clone', w.enter()[0], None)
+    expect('the clone holds nothing', w.held('D'), False)
+    put(w.state_path, b'{')
+    for label, root in (('clone', w.clone), ('worktree', w.tree('D'))):
+        try:
+            w.enter(root=root)
+            raised = 'no error'
+        except Error as err:
+            raised = str(err)
+        expect(f'a damaged state from the {label}: {raised}', w.state_path in raised, True)
+
+
+def case_clean_after_make(w):
+    made(w, 'make', 'D')
+    tree = w.tree('D')
+    w.detach('A')
+
+    def move(label):
+        code, _out, err = w.run('move')
+        expect(f'{label} ({err.strip()})', code, 0)
+
+    w.age('D', 23)
+    move('under a day')
+    expect('under a day it stays', os.path.isdir(tree), True)
+    expect('a launcher enters it', w.enter(root=tree)[0], None)
+    w.age('D', 48)
+    move('entered')
+    expect('while its launcher lives it stays', os.path.isdir(tree), True)
+    release()
+    w.age('D', 48)
+    move('after it')
+    expect('then it goes', os.path.exists(tree), False)
+
+
 CASES = (case_off, case_on_refused, case_on, case_enter, case_promotion, case_nested,
          case_failed_reads, case_fetched, case_put_back, case_cleaning, case_exec, case_move,
-         case_refused, case_damaged, case_status, case_symlink, case_slow_read, case_keep)
+         case_refused, case_damaged, case_status, case_symlink, case_slow_read, case_keep,
+         case_make_off, case_make_after_merge, case_make_on, case_enter_off,
+         case_clean_after_make)
 
 
 def selftest():

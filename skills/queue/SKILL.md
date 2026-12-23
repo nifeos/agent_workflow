@@ -897,8 +897,11 @@ nifeos/agent_workflow. Step 0 comes first, once for each check and before that c
    `script/opencode_junior status`, which says how far behind main the runs are. When it exits 1
    with only a line that begins `stable_worktree:`, the report gives that line for the maintainer.
    The pass goes on, and a start that is refused for the same reason ends it.
-   `script/orchestrator pass` runs `move` itself: it ends when it moved the checkout, and where
-   following `stable` is off it starts no new owner while a session keeps the checkout behind.
+   `script/orchestrator pass` runs `move` itself: it ends when it moved the checkout, and it starts
+   its reviews, seats and sweeps in a worktree of current main, so a checkout that stays behind
+   holds none of them back; the pass itself, its hand-offs, its queued starts and the seniors it
+   returns still use the checkout's code. The `commit` line of `script/opencode_junior status`
+   above says how far behind main those last runs are, and no others of the pass.
 1. `agents/repo-owner/scripts/lease.py status <owner>/<repo>` prints `<owner>/<repo>: free`, or a
    line that ends `, stale`.
 2. `script/opencode_junior status` prints no `row` or `queued` line with
