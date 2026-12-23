@@ -257,6 +257,37 @@ is closed the hold ends (`hold-cleared`) and only later ends count; a read that 
 neither leaves the repository out (`hold-unread`). The issue names each session, its end and its
 exit, and nothing else of a run.
 
+THE KEPT SLOTS. A pass starts waiting work before new work, but between two passes a new lane
+could take a slot that frees. So a pass that leaves work waiting for want of a slot writes down how
+many slots that work needs (`keep_slots` of `script/orchestrator.py`), and the launcher refuses new
+work those slots for 10 minutes. With passes every 5 minutes the note stays while it is true, and
+where no pass runs it goes away by itself.
+
+    the pass                                   the note
+    -----------------------------------------  --------------------------------------------------
+    ends as `paused`, as `on-branch` or        stays as it is, and expires
+    `checkout-unread`, or on any word of
+    `move`
+    ends through `Round.end` (`slots-full`,    `keep(free)`, before `finish`
+    `seat-slots`, `daily-limit`,
+    `credit-<word>`, `github-failed`,
+    `github-low`)
+    has done the hand-offs and the queue,      `free = self.keep(free)`, before the return for a
+    whatever stopped them                      stop in `STOPS` and before the returns
+    has done the returns and the Sonnet        `free = self.keep(free)`, before the return for
+    seniors, whatever stopped them             `stopped` and before the sweep
+    fails with an exception                    stays as it is, and expires
+
+The count is kept only when no slot is free, by a fresh read of the rows, and the day has a start
+left; otherwise it is 0, which removes the note. It is the reviews that wait and do not rest, the
+queued starts, the hand-offs that could start (a good record that does not rest and whose senior
+does not run) and the ends of juniors that need a start (not those whose senior was started or
+whose owner is to be given back; none when the agent ledger cannot be read), less what this pass
+started or, in a dry run, said it would start. It has no cap: when it is as large as the pool, no
+new work starts until the waiting work has run. With a slot free and work still waiting, something
+other than slots holds that work, so the pass keeps none. The line of the pass has `kept <n>` after
+`credit <word>` when the count is over 0. A dry run states it and writes nothing.
+
 THE CREDIT. No command reads the allowance of the provider the fleet runs on
 (nifeos/agent_workflow#429), so a pass judges by what the provider last did, from the opencode
 session states on this host; `credit_word` gives the rule. A timeout counts as a refusal because
@@ -328,7 +359,17 @@ the cap by less than their lanes need, and the launcher then refuses those lanes
 entry of `unfinished_exempt` or a new `Blocked-by:` line elsewhere can take up to `RECHECK_MINUTES`
 to seat an owner. A `move` that is stopped or fails during its checkout can leave changed files and
 `.git/index.lock`; each later pass ends with `checkout-changed` or `move-failed` until a person puts
-the checkout right.
+the checkout right. Under `earliest-deadline-first`, new work that is refused a kept slot joins the
+queue, and the queue can then hold back the hand-off that the slot was kept for, when its deadline
+is the earlier one. The next pass drains it first, as it does any queued start with the earlier
+deadline. A returning senior that a sweep starts, a junior that its senior starts directly, a
+Sonnet senior and a shepherd (a sweep, a watch run or the follow-up of a review) count as new work,
+since `admit` cannot tell them from it. They are queued, and stay queued after the note has
+expired, until a pass or a `drain` starts them. While every slot is taken, a pass also counts work
+that something other than a slot holds: an owner at `per_owner`, a return that GitHub would hold,
+or a credit word that allows nothing. A slot that then frees stays empty until the next pass. No
+slot is kept for a sweep, a watch run or a Sonnet senior that is due, so in a busy pool new work
+can go first.
 
 Name: provisional, `orchestrator_pass`, its constants and `pass.lock`, `pass.json` and `pass.log`,
 minted 2026-12-22 (UTC) by lane/388-orchestrator-pass; `SEAT_SLOTS`, `REST_MINUTES`,
@@ -365,7 +406,8 @@ the key `capped_seats`, `CAP_SEEN_MINUTES`, `CAP_REST_MINUTES`, `Round.record_ca
 argument `again`, `NOT_MOVED_MINUTES`, `not_moved_since` and the line `checkout not moved since`,
 provisional, minted 2026-12-23 (UTC) by lane/508-cap-rest; `Round.sonnets`, provisional, minted
 2026-12-23 (UTC) by lane/388-pass-sonnet-senior, whose other names `script/orchestrator_sonnets.py`
-lists.
+lists; `Round.keep`, `Round.kept`, `Round.unfit`, `Round.waiting` and `Round.begun`, provisional,
+minted 2026-12-23 (UTC) by lane/451-kept-slots.
 """
 
 import contextlib
@@ -1324,6 +1366,10 @@ class Round:
         # what a dry run said it would start from the reviews and the queue, and the seats among it
         self.foretold = 0
         self.foretold_seats = 0
+        # the sessions whose hand-off or return this pass started, or in a dry run would start
+        self.begun = set()
+        # the slots that this pass keeps for the work that waits
+        self.kept = 0
         self.memory = None
         self.stored = None
         self.slots = 0
@@ -1412,7 +1458,8 @@ class Round:
         starting = self.junior.hand_offs(self.junior.HAND_OFF_STARTING)
         parts = [f'{stamp(self.clock())} pass: started {len(self.started)}',
                  f'slots {len(live)}/{self.slots}', f"queued {len(state['queue'])}",
-                 f'starting {len(starting)}', f'credit {self.word}', *self.started, *self.notes]
+                 f'starting {len(starting)}', f'credit {self.word}',
+                 *([f'kept {self.kept}'] if self.kept > 0 else []), *self.started, *self.notes]
         for (reason, detail), count in self.tally.items():
             parts.append(f'{reason} {count}' + (f' ({detail})' if detail else ''))
         for reason, names in self.left_out.items():
@@ -1431,10 +1478,60 @@ class Round:
         print(f"skip {record.get('session')} {reason}")
         self.count(reason, detail)
 
-    def end(self, records, word):
+    def end(self, records, word, free):
         for record in records:
             print(f"skip {record.get('session')} {word}")
+        self.keep(free)
         return self.finish(word)
+
+    def keep(self, free):
+        """Note the slots that the work that waits needs, when none is free for it, and return the
+        free slots: `free`, or fewer when another start took one."""
+        state = self.module.snapshot()
+        free = min(free, self.slots - self.live(state))
+        count = 0
+        if free <= 0 and len(self.memory['starts']) < self.policy['starts_per_day']:
+            count = self.waiting(state)
+        self.kept = count
+        if not self.dry:
+            self.module.keep_slots(count)
+        return free
+
+    def waiting(self, state):
+        """How many slots the work that waits needs: the reviews and the queued starts of `state`,
+        the hand-offs that could start and the ends that need a start."""
+        # what a dry run said it would start from the reviews and the queue is still in the state
+        count = (len(self.module.startable_reviews(state)) + len(state['queue'])
+                 - self.foretold)
+        count += sum(1 for record in self.junior.hand_offs()
+                     if self.unfit(record) is None and record['session'] not in self.begun)
+        try:
+            ends = ended_juniors(self.junior, self.module, state, self.memory, self.clock())
+        except self.junior.Failure:
+            ends = []
+        for found in ends:
+            if found['session'] in self.begun:
+                continue
+            entry = return_entry(self.memory, found)
+            age = self.clock() - parse_time(found['ended'])
+            if entry is None or (entry['step'] != 'started' and not given_up(entry, age)):
+                count += 1
+        return count
+
+    def unfit(self, record):
+        """Why the hand-off `record` cannot start now whatever the slots: `bad-record`, `resting`,
+        `senior-runs` or None."""
+        if (not self.junior.HAND_OFF_KEYS <= set(record)
+                or not all(isinstance(record[key], str)
+                           for key in ('session', 'by', 'pull_request'))):
+            return 'bad-record'
+        failed = self.memory['hand_offs'].get(record['session'])
+        if (failed is not None and self.clock() - parse_time(failed['at'])
+                < datetime.timedelta(minutes=HAND_OFF_MINUTES)):
+            return 'resting'
+        if self.junior.launcher_running(record['by']):
+            return 'senior-runs'
+        return None
 
     def run(self):
         policy = self.policy = self.module.load_policy()
@@ -1474,44 +1571,47 @@ class Round:
         reviews = self.module.startable_reviews(state)
         free = self.slots - self.live(state)
         if free <= 0:
-            return self.end(records, 'slots-full')
+            return self.end(records, 'slots-full', free)
         # read before anything starts, so that an unreadable ledger fails the pass here
         due = sweep_word(self.junior, self.module, state, self.memory, self.clock()) is None
         ends = ended_juniors(self.junior, self.module, state, self.memory, self.clock())
         if (not reviews and not records and not state['queue'] and not ends
                 and free - self.held(state) < 1 and not due):
-            return self.end(records, 'seat-slots')
+            return self.end(records, 'seat-slots', free)
         limit = policy['starts_per_day']
         if len(self.memory['starts']) >= limit:
-            return self.end(records, 'daily-limit')
+            return self.end(records, 'daily-limit', free)
         self.word = credit_word(self.junior, policy['reserve_usd'], self.clock(),
                                 self.credit_state)
         allowed = ALLOWED.get(self.word, 0)
         if allowed == 0 and not reviews:
-            return self.end(records, f'credit-{self.word}')
+            return self.end(records, f'credit-{self.word}', free)
         try:
             answer = json.loads(self.gh_read('api', 'rate_limit'))
             low = any([answer['resources'][name]['remaining'] < GITHUB_FLOOR
                        for name in ('graphql', 'core')])
         except (self.junior.Failure, KeyError, TypeError, ValueError):
-            return self.end(records, 'github-failed')
+            return self.end(records, 'github-failed', free)
         if low:
-            return self.end(records, 'github-low')
+            return self.end(records, 'github-low', free)
         free, word = self.reviews(reviews, free, limit)
         if word is not None:
-            return self.end(records, word)
+            return self.end(records, word, free)
         if allowed == 0:
-            return self.end(records, f'credit-{self.word}')
+            return self.end(records, f'credit-{self.word}', free)
         free, allowed, stop = self.starts(records, free, limit, allowed)
         if stop is None or stop[0] == 'behind-queue' or stop[0] not in STOPS:
             free, allowed, queue_stop = self.queued(free, limit, allowed)
             stop = queue_stop or stop
+        # before the returns: `admit` takes a returning senior for new work, which an old note
+        # would refuse
+        free = self.keep(free)
         if stop is not None and stop[0] in STOPS:
             return self.finish()
         free, allowed, stopped = self.returns(free, limit, allowed)
-        if stopped:
-            return self.finish()
-        free, allowed, stopped = self.sonnets(free, limit, allowed)
+        if not stopped:
+            free, allowed, stopped = self.sonnets(free, limit, allowed)
+        free = self.keep(free)
         if stopped:
             return self.finish()
         free, allowed, stopped = self.sweep(free, limit, allowed)
@@ -1652,21 +1752,13 @@ class Round:
             if stop is not None:
                 self.skip(record, *stop)
                 continue
-            if (not self.junior.HAND_OFF_KEYS <= set(record)
-                    or not all(isinstance(record[key], str)
-                               for key in ('session', 'by', 'pull_request'))):
-                self.skip(record, 'bad-record')
-                continue
-            failed = self.memory['hand_offs'].get(record['session'])
-            if (failed is not None and self.clock() - parse_time(failed['at'])
-                    < datetime.timedelta(minutes=HAND_OFF_MINUTES)):
-                self.skip(record, 'resting')
-                continue
-            if self.junior.launcher_running(record['by']):
-                self.skip(record, 'senior-runs')
+            why = self.unfit(record)
+            if why is not None:
+                self.skip(record, why)
                 continue
             reason, detail = self.start(record)
             if reason == 'started':
+                self.begun.add(record['session'])
                 free -= 1
                 if allowed is not None:
                     allowed -= 1
@@ -1918,6 +2010,7 @@ class Round:
             word = self.one_return(found, answer, ids, records,
                                    self.room(free, limit, allowed))
             if word == 'started':
+                self.begun.add(found['session'])
                 free -= 1
                 if allowed is not None:
                     allowed -= 1
@@ -8449,6 +8542,290 @@ def selftest(junior, module):
                     r = passing(Board(lane()))
                     got.append((r.code, sonnet_starts_in(r)))
                 expect('sonnet pass.json malformed', got, [(1, [])] * 4)
+
+            # -- the kept slots --
+
+            def admit_one(session, owner='p9', queue=True, **request):
+                """One start through the real `admit`, at the present time."""
+                return module.admit(module.load_policy(announce=False), module.default_state_path(),
+                                    request, session, owner, 'l', os.getpid(), out=io.StringIO(),
+                                    queue=queue)
+
+            def note_of(slots=1, **span):
+                return {'slots': slots, 'at': ago(**span)}
+
+            def present_note(slots=1):
+                """A note that `admit` takes, whose clock is the present one."""
+                return {'slots': slots, 'at': module.utc_now()}
+
+            def drop_rows(number=1):
+                state = module.snapshot()
+                del state['rows'][:number]
+                module.save_state(module.default_state_path(), state)
+
+            def add_live(owner='o9'):
+                state = module.snapshot()
+                state['rows'].append({'session': sid('6'), 'owner': owner, 'lane': 'l',
+                                      'pid': os.getpid()})
+                module.save_state(module.default_state_path(), state)
+
+            def kept_part(result):
+                return [part for part in result.parts if part.startswith('kept ')]
+
+            def kept_in_state():
+                return module.snapshot().get('kept', {}).get('slots')
+
+            with scratch():
+                state_with(rows=4, reviews=[waiting_review(1)])
+                r = once()
+                kept = (kept_part(r), kept_in_state(), r.parts[5])
+                drop_rows()
+                refused = admit_one(a, owner=seat_owner('o/r'), queue=False, issue='o/r#1')
+                rows = len(module.snapshot()['rows'])
+                queued = module.snapshot()['queue']
+                reviewer = admit_one(b, queue=False)
+                expect('kept review before a new-issue lane',
+                       (kept, refused, rows, queued, reviewer),
+                       ((['kept 1'], 1, 'kept 1'),
+                        {'admitted': False, 'position': None,
+                         'reason': 'slots kept 1 for waiting work, 1 free'}, 3, [],
+                        {'admitted': True}))
+
+            def admitted_beside(free, **fields):
+                """Whether `admit` takes one start with 1 slot kept and `free` slots free, and how
+                many starts it queued."""
+                with scratch():
+                    state_with(rows=4 - free, kept=present_note())
+                    result = admit_one(a, **fields)
+                    return result['admitted'], len(module.snapshot()['queue'])
+
+            kinds_of_start = (
+                {'queue': False},                                           # a reviewer
+                {'queue': False, 'agent': 'junior-engineer'},               # handed off
+                {'queue': False, 'issue': 'o/r#1'},                         # a seat lane
+                {'owner': seat_owner('o/r')},                               # a seat
+                {'agent': 'senior-engineer'})
+            expect('kept refuses new work only',
+                   [admitted_beside(1, **fields) for fields in kinds_of_start],
+                   [(True, 0), (True, 0), (False, 0), (False, 1), (False, 1)])
+            expect('kept refuses new work only',
+                   [admitted_beside(2, **fields) for fields in kinds_of_start], [(True, 0)] * 5)
+
+            def kept_at(note):
+                return module.kept_slots({'kept': note}, now)
+
+            expect('kept expires', [kept_at(note_of(minutes=10, seconds=-1)),
+                                    kept_at(note_of(minutes=10))], [1, 0])
+            expect('kept damaged is none',
+                   [kept_at(note) for note in (
+                       ['slots', 1], {'slots': 0, 'at': stamp(now)},
+                       {'slots': True, 'at': stamp(now)}, {'slots': 1},
+                       {'slots': 1, 'at': 'x'}, note_of(minutes=-1))], [0] * 6)
+
+            got = []
+            for note in (note_of(minutes=1), None):
+                with scratch():
+                    if note is not None:
+                        state_with(kept=note)
+                    r = once()
+                    got.append((kept_part(r), 'kept' in module.snapshot()))
+            with scratch():
+                module.keep_slots(0)
+                got.append(os.path.exists(module.default_state_path()))
+            expect('kept cleared when nothing waits', got, [([], False), ([], False), False])
+
+            def asking(answer, session):
+                """A stand-in for a `start` that goes through the real `admit`."""
+                def start(argv):
+                    owner = (seat_owner(argv[argv.index('--repository') + 1])
+                             if '--repository' in argv else 'none')
+                    result = admit_one(session, owner=owner)
+                    if not result['admitted']:
+                        return (0, f"orchestrator: queued {result['position']} "
+                                   f"({result['reason']})\n", '', False)
+                    return answer(argv)
+                return start
+
+            def old_note_with(rows):
+                state_with(rows=rows, kept=present_note())
+
+            with scratch():
+                set_policy(slots=4)
+                state = ended()
+                old_note_with(3)
+                r = passed(returning(asking(seat_started, a)), Pulls(state))
+                got = [(len(seniors(r)), recorded(), kept_in_state())]
+            with scratch(swept=None):
+                old_note_with(3)
+                r = once(sweep_commands(asking(sweep_started, a)))
+                got.append((f'sweep {swept_session}' in r.parts, kept_in_state()))
+            with scratch():
+                old_note_with(2)
+                commands = Commands({('start', detached): asking(seat_started, a)})
+                r = once(commands, Allowance(world=World('o/r')))
+                got.append((seats_of(r), f'seat {seat_session} o/r' in r.parts, kept_in_state()))
+            with lanes():
+                old_note_with(3)
+                r = passing(Board(lane()), Commands({('start', tree): asking(seat_started, a)}))
+                got.append((f'sonnet {seat_session} {sonnet_pr}' in r.parts, kept_in_state()))
+            expect('kept does not refuse the pass\'s own starts', got,
+                   [(1, ('started', 0), None), (True, None), (['o/r'], True, None),
+                    (True, None)])
+
+            with scratch():
+                set_policy(slots=2)
+                state_with(rows=2, reviews=[waiting_review(1), waiting_review(
+                    2, failures=1, failed_at=module.utc_now())],
+                    queue=[queued_entry()])
+                hand_off(a)                                     # could start
+                hand_off(b)                                     # rests
+                hand_off(c, by=sid('6'))                        # its senior runs
+                hand_off(sid('d'), pull_request=3)              # a bad record
+                remember(hand_offs={b: {'at': stamp(now)}},
+                         returns={sid('k'): record(ended('k'), 'started')})
+                ended('j')
+                with running('6'):
+                    r = once()
+                expect('kept counts only what could start',
+                       (r.parts[-1], kept_part(r), kept_in_state()), ('slots-full', ['kept 4'], 4))
+
+            with scratch():
+                state_with(rows=1, queue=[queued_entry('o')], kept=note_of(minutes=1))
+                r = once()
+                expect('kept nothing with a slot free',
+                       (kept_part(r), 'kept' in module.snapshot(),
+                        'queue-waits 1 (per_owner cap 1/1 for o)' in r.parts), ([], False, True))
+
+            with scratch():
+                set_policy(limit=1)
+                remember(starts=[ago(hours=1)])
+                state_with(rows=4, queue=[queued_entry()], kept=note_of(minutes=1))
+                r = once()
+                expect('kept nothing on a used day',
+                       (kept_part(r), 'kept' in module.snapshot()), ([], False))
+
+            def taken_first(said):
+                """A stand-in that adds a row before it answers, as another start would."""
+                def answer(argv):
+                    add_live()
+                    return said(argv)
+                return answer
+
+            def full_message(argv):
+                return refuse('not admitted (slots full 4/4); the hand-off waits')(argv)
+
+            def queue_full(_argv):
+                add_live()
+                return 0, 'orchestrator: queued 1 (slots full 4/4)\n'
+
+            def review_full(_argv):
+                add_live()
+                return 0, 'reviews waiting 1 (slots full 4/4)\n', '', False
+
+            for note in (None, present_note()):
+                got = []
+                for arrange, answers in (
+                        (lambda: (hand_off(a, 20), hand_off(b, 10)),
+                         {('junior-start', a): taken_first(full_message)}),
+                        (lambda: None, {('drain',): queue_full}),
+                        (lambda: None, {('next',): review_full})):
+                    with scratch():
+                        waits = {'queue': [queued_entry()]} if ('drain',) in answers else {}
+                        if ('next',) in answers:
+                            waits = {'reviews': [waiting_review(1)]}
+                        if note is not None:
+                            waits['kept'] = note
+                        state_with(rows=3, **waits)
+                        arrange()
+                        r = once(Commands(answers))
+                        got.append((kept_part(r), kept_in_state()))
+                expect('kept when the slot is lost during the pass', got,
+                       [(['kept 2'], 2), (['kept 1'], 1), (['kept 1'], 1)])
+
+            with scratch():
+                first = ended('j', minutes=40)
+                second = ended('k', minutes=30, pull_request=other_pr)
+                state_with(rows=3)
+
+                def adds_its_row(argv):
+                    add_live('none')
+                    return seat_started(argv)
+
+                r = passed(returning(adds_its_row), Pulls(first, second))
+                expect('kept when the slot is lost during the returns',
+                       (len(seniors(r)), kept_part(r), kept_in_state()), (1, ['kept 1'], 1))
+
+            with scratch():
+                set_policy(order='earliest-deadline-first')
+                state_with(rows=3, queue=[queued_entry(minutes=120)])
+                hand_off(a)
+                behind = refuse(f'not admitted (queued behind deadline {ago(hours=1)}); the '
+                                'hand-off waits')
+
+                def takes_the_slot(argv):
+                    said = drained(argv)
+                    add_live()
+                    return said
+
+                r = once(Commands({('junior-start', a): behind, ('drain',): takes_the_slot}))
+                expect('kept behind the queue',
+                       (r.commands.made(), kept_part(r), kept_in_state()),
+                       ([('junior-start', a), ('drain',)], ['kept 1'], 1))
+
+            with scratch():
+                refused_answer()
+                set_policy(slots=1)
+                state_with(reviews=[waiting_review(1), waiting_review(2)])
+                r = once()
+                expect('kept after a credit end',
+                       (r.commands.made(), r.parts[-1], kept_part(r), kept_in_state()),
+                       ([('next',)], 'credit-refused', ['kept 1'], 1))
+
+            def unchanged(arrange, dry=False, commands=None, **options):
+                """A pass over the state that `arrange` writes: its `kept` part, its last part
+                and whether the state file is the same bytes."""
+                with scratch():
+                    arrange()
+                    module.snapshot()
+                    before = state_bytes()
+                    r = once(commands, dry=dry, **options)
+                    return kept_part(r), r.parts[-1], state_bytes() == before
+
+            expect('pass paused leaves kept',
+                   unchanged(lambda: state_with(rows=4, kept=note_of(minutes=1),
+                                                gate={'state': 'paused', 'since': ago(hours=1)})),
+                   ([], 'paused', True))
+            expect('pass moved leaves kept',
+                   unchanged(lambda: state_with(rows=4, kept=note_of(minutes=1)),
+                             commands=Commands({('move',): lambda _argv: (
+                                 0, f'moved {"1" * 40} to {"2" * 40}\n', '', False)})),
+                   ([], f'checkout-moved {"1" * 12} {"2" * 12}', True))
+
+            def two_hand_offs(**fields):
+                state_with(rows=3, **fields)
+                hand_off(a, 20)
+                hand_off(b, 10)
+
+            expect('pass dry run keeps nothing',
+                   unchanged(lambda: two_hand_offs(reviews=[waiting_review(1)]), dry=True)[::2],
+                   (['kept 2'], True))
+            got = [unchanged(two_hand_offs, dry=True)[::2]]
+            with scratch():
+                first = ended('j', minutes=40)
+                second = ended('k', minutes=30, pull_request=other_pr)
+                state_with(rows=3)
+                before = state_bytes()
+                r = passed(returning(), Pulls(first, second), dry=True)
+                got.append((kept_part(r), state_bytes() == before))
+                got.append([line for line in r.lines if line.startswith('would ')])
+            expect('pass dry run keeps nothing', got,
+                   [(['kept 1'], True), (['kept 1'], True), [f'would return {pr}']])
+
+            with scratch():
+                state_with(rows=3, queue=[queued_entry()], kept=present_note())
+                r = once()
+                expect('pass drain ignores kept',
+                       (r.commands.made(), module.snapshot()['queue']), ([('drain',)], []))
         finally:
             signal.signal(signal.SIGINT, interrupt)
             for name, value in saved.items():

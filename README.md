@@ -87,6 +87,10 @@ is left behind. `script/rehearsal --list` prints its scenarios:
   slots back and starts the queued seat; nothing resumes an interrupted run
   (nifeos/agent_workflow#387). It fails when an interrupted run is counted as going, is not listed
   or keeps its slot, or when a queued start is lost.
+- `slots-kept`: a lane holds the only slot and a second is queued; a dry pass counts it, the slots
+  are kept for it, and a third lane started when the first has ended is queued behind the second.
+  It fails when a pass does not count waiting work, when new work takes a kept slot, or when a
+  queued start does not get it.
 
 A run prints `rehearsal <scenario>: pass (<seconds> s)` or `FAIL` with each failed expectation, and
 its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
@@ -109,12 +113,13 @@ with `# from <file>: <text>`, and a scenario fails before it runs when that text
 file.
 
 What it cannot show: whether a model follows its definition. No junior runs, so the hand-off is not
-rehearsed. Of `script/orchestrator pass` only the dry run is run, in `provider-refuses`, since a
-real pass refuses to run inside a session the launcher started and a scenario must pass there;
-`reviewer-refused` runs `script/review_wait next` and `script/opencode_junior drain` in place of a
-pass. Its returning senior is a child process of the shepherd's script, since the stand-in for
-opencode has no `subagent` tool. `read.py`, `ruling.py` and `deps.py migrate` are not run; and the
-stand-in knows only what is written in it, so a change in GitHub's own answers is not seen.
+rehearsed. Of `script/orchestrator pass` only the dry run is run, in `provider-refuses` and
+`slots-kept`, since a real pass refuses to run inside a session the launcher started and a scenario
+must pass there; `reviewer-refused` runs `script/review_wait next` and
+`script/opencode_junior drain` in place of a pass. Its returning senior is a child process of the
+shepherd's script, since the stand-in for opencode has no `subagent` tool. `read.py`, `ruling.py`
+and `deps.py migrate` are not run; and the stand-in knows only what is written in it, so a change in
+GitHub's own answers is not seen.
 
 ## The canary
 
@@ -666,6 +671,15 @@ started. `script/orchestrator pass --dry-run` prints what a pass would do, start
 allowed there. `script/orchestrator status` also prints the last pass, and `checkout not moved since
 <time> (<why>)` when passes have not moved the checkout for more than 30 minutes. That line does not
 say that the checkout is behind main.
+
+A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
+minutes the launcher refuses new work those slots, so that a new lane does not take one before the
+next pass. Kept slots are for the plan and final reviews that wait, the junior hand-offs that could
+start, the queued starts and the seniors for ended juniors; a reviewer and a handed-off junior may
+still take one, and every other start is new work, which is queued as for full slots, or, for a
+seat lane, refused. The line of the pass has `kept <n>` then. With passes every 5 minutes the slots
+stay kept while the work waits, and where no pass runs they are free again after 10 minutes
+(`script/orchestrator_pass.py`, "THE KEPT SLOTS").
 
 A pass ends without a start when the fleet is paused, when the checkout that holds the launcher is
 on a branch, when it moved the checkout, when its checkout has changes or could not be moved, when
