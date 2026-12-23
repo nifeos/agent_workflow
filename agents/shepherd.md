@@ -227,7 +227,10 @@ session, since `here` means that session. Act on each line by its route:
   already says `none`, do not edit the body, whether a `stale_lanes` line, a `review-landed` line or
   a `review-ended` brief brought you here: an edit after the review hides the lane from the next
   sweep. Release the line, here and in the `sonnet` and `opus` arms below, only when it names an
-  owner. The senior that you start takes the line. When the line shows an answered review wait
+  owner. The senior that you start takes the line. Start none while `script/opencode_junior status`
+  prints a `row` with `agent=senior-engineer` whose `target=` is this pull request or the issue it
+  closes, or a `queued` line whose `worktree=` is this pull request's worktree: an earlier start
+  runs or waits there. When the line shows an answered review wait
   (`answered waiting plan-review ...` or `answered waiting final-review ...`), start a fresh senior
   on the lane's arm (`sonnet` when the pull request carries a `STOP sonnet-fallback` line by a
   trusted author (`skills/queue/SKILL.md`, "Routing"), `opus` for a security lane, else `flash`)

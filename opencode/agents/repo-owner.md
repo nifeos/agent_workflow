@@ -532,7 +532,10 @@ on to new issues.
   closes. The brief's first line is `plan-review <review URL> <owner>/<repo>#<N>` or `final-review
   <review URL> <owner>/<repo>#<N>`, where `<review URL>` is the newest comment or review by a
   trusted author that opens a review. The brief also says to take the owner line first and to stop
-  at another live owner. It says nothing about marking ready or arming ("Delegation").
+  at another live owner. It says nothing about marking ready or arming ("Delegation"). Start none
+  while `script/opencode_junior status` prints a `row` with `agent=senior-engineer` whose `target=`
+  is this pull request or the issue it closes, or a `queued` line whose `worktree=` is this pull
+  request's worktree: an earlier start runs or waits there.
 
 `--issue` never names the pull request: the launcher reads that number as an issue, for the cap and
 for the lane's record. The cap never refuses an issue that an open lane pull request closes.
