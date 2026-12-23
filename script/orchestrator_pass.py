@@ -203,20 +203,20 @@ query for each `PROBE_SIZE` repositories that counts the ready and held issues a
 requests and gives the newest update, the repository's activity. It drops a repository that has a
 seat running or queued (`seated`), has a live lease (`leased`), rests (`resting`: `REST_MINUTES`
 after an attempt or a seat, and `IDLE_REST_MINUTES` after a seat that failed or started no lane,
-save one that the cap stopped), has not changed since the full check found no work (`nothing-new`: `RECHECK_MINUTES`, or
-`CHANGED_MINUTES` whatever changed), or has nothing counted (`no-work`). The others are taken one
-at a time, one never tried first and the one tried longest ago next. A repository qualifies when an
-issue passes tests 1 to 4 of the launchable test, or an ask waits on the owner. Just before a start
-the slots are read again. Each seat starts with the launcher of the checkout that `run_root` gives,
-in it. A start that does not answer with a session ends the step.
+save one that the cap stopped), has not changed since the full check found no work (`nothing-new`:
+`RECHECK_MINUTES`, or `CHANGED_MINUTES` whatever changed), or has nothing counted (`no-work`). The
+others are taken one at a time, one never tried first and the one tried longest ago next. A
+repository qualifies when an issue passes tests 1 to 4 of the launchable test, or an ask waits on
+the owner. Just before a start the slots are read again. Each seat starts with the launcher of the
+checkout that `run_root` gives, in it. A start that does not answer with a session ends the step.
 
 A seat that only the cap on unfinished pull requests stopped does not rest as idle. Each pass, one
 that ends early too, reads the count that the launcher keeps and, when it is at the limit, records
 in `capped_seats` each seat that runs, or ended under `CAP_SEEN_MINUTES` ago, and had started when
 the count was read. A seat that exited 0, started no lane and is recorded is stopped by the cap: its
-repository rests `CAP_REST_MINUTES` after an attempt, and after that, where it would still rest, only
-while the pass finds the count at the limit. This holds once for a repository: with a second such
-seat still recorded, it rests as for any other.
+repository rests `CAP_REST_MINUTES` after an attempt, and after that, where it would still rest,
+only while the pass finds the count at the limit. This holds once for a repository: with a second
+such seat still recorded, it rests as for any other.
 
 The host's policy bounds what this step starts in four ways (`script/orchestrator.py`).
 `seat_skip`: a listed repository is left out before the lease issue, the probe and the holds, so

@@ -722,9 +722,9 @@ already keeps answer both questions, and the cadence keeps no state of its own:
   `<cache>/agent_workflow/opencode/sessions/<session>.json`, from `script/opencode_junior`'s
   docstring, where `<cache>` is `$XDG_CACHE_HOME` or `~/.cache`). A watch run's state names its pull
   request; a sweep's state names none. The ledger appends rows in launch order, so
-  read it from the newest row back and take the first launch row with a `handle`, `agent_type` `shepherd`,
-  `harness` `opencode` and no `pull_request` in its session state; its `handle` is the sweep's
-  session:
+  read it from the newest row back and take the first launch row with a `handle`, `agent_type`
+  `shepherd`, `harness` `opencode` and no `pull_request` in its session state; its `handle` is the
+  sweep's session:
 
   ```
   python3 -c 'import json,os,sys
