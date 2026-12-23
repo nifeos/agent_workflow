@@ -76,13 +76,13 @@ BUGS.
 - The canary's runs do not take the fleet's slots, and the fleet's `status` and `pause` do not reach
   a canary that already runs: use `script/canary stop`.
 - A canary killed between a start and the write of `run.json` leaves a launcher that `stop` does not
-  know; the seat's `--timeout` ends it.
+  know; that session's own `--timeout` ends it.
 - A `stop` run beside a `run` between those two closes the gate and reports the seat as
   `still runs`; run it again.
 - A launcher that gets a second SIGTERM while it handles the first can deadlock. A `stop` beside
   a `run` that reaches a limit at the same moment can send both; the seat is then `still runs`.
 - While a session of an earlier canary is still held, `run` refuses. One that `stop` cannot end,
-  because `run.json` does not name it, blocks `run` until the seat's `--timeout` ends it.
+  because `run.json` does not name it, blocks `run` until that session's own `--timeout` ends it.
 - Off Linux, a process's start time has a resolution of one second.
 - That a session writes only in the canary repository is an instruction in its brief and is not
   enforced: the sessions hold the login of the person who runs the canary, and can write wherever
@@ -1158,7 +1158,8 @@ class Rig:
 
     def github(self, pulls=MERGED):
         """The environment of a stand-in GitHub: `pr list` answers `pulls` (None: it fails), `pr
-        view` the file `body`, failing while the file `fail` counts; `pr edit` writes `edited`."""
+        view` the files `pr-state` and `body`, failing while the file `fail` counts; `pr edit`
+        writes `edited`, and fails while there is a file `noedit`."""
         listed = None if pulls is None else json.dumps(
             [{'number': 1, 'state': state, 'createdAt': at} for state, at in pulls])
         self.write('gh.py', f'''import json, os, shutil, sys
@@ -1173,7 +1174,10 @@ elif sys.argv[1:3] == ['pr', 'view']:
     if left:
         open('fail', 'w').write(str(left - 1))
         sys.exit(1)
-    print(json.dumps({{'state': 'OPEN', 'body': open('body').read()}}))
+    state = open('pr-state').read().strip() if os.path.exists('pr-state') else 'OPEN'
+    print(json.dumps({{'state': state, 'body': open('body').read()}}))
+elif os.path.exists('noedit'):
+    sys.exit(1)
 else:
     shutil.copy(sys.argv[-1], 'edited')
 ''')
@@ -2085,7 +2089,8 @@ def run_of(canary):
 def chain_case(rig, expect, number, label, kind, reason, started, count=None, then=None,
                **keywords):
     """Run one chain in a rig of its own; `then(canary)` changes its files before the host's part
-    that follows `count` starts. Return the body `pr edit` got and the canary's `pr view` calls."""
+    that follows `count` starts. Return the body `pr edit` got and the canary's `pr view` and
+    `pr edit` calls."""
     other = Rig(os.path.dirname(rig.tmp), f'{rig.name}-{label.replace(" ", "-")}')
     found = {}
     try:
@@ -2102,9 +2107,10 @@ def chain_case(rig, expect, number, label, kind, reason, started, count=None, th
         wanted = reason and f'canary failed: {reason.format(**found)}'
         expect(number, label, (code, lines[0], len(canary.launched)),
                (1 if reason else 0, wanted or 'canary ended', started))
-        views = sum(line.startswith('pr view') and ' -R ' in line
-                    for line in other.read('calls').split('\n'))
-        return other.read('edited'), views
+        views, edits = (sum(line.startswith(f'pr {verb}') and ' -R ' in line
+                            for line in other.read('calls').split('\n'))
+                        for verb in ('view', 'edit'))
+        return other.read('edited'), views, edits
     finally:
         other.cleanup()
         os.environ.update(rig.env)
@@ -2195,15 +2201,23 @@ def check_host_refusals(rig, expect):
     def becomes(name, body):
         return f'cp "{rig.write(name, body)}" body'
 
-    edited, _views = case('another owner', 'handing_off', 'o/r#1 is owned by another', 2,
+    edited, _views, _edits = case('another owner', 'handing_off', 'o/r#1 is owned by another', 2,
                           junior=becomes('other', '**Lane:** `x` · **Owner:** `claude-code@h/x`'))
     expect(27, 'its line is left', edited, '')
     case('no owner line', 'handing_off', 'o/r#1 has no owner line', 2,
          junior=becomes('none', 'Text.'))
     for failures, reason, started in ((99, 'cannot read o/r#1', 2), (2, None, 3)):
-        _edited, views = case(f'{failures} failed reads', 'handing_off', reason, started,
+        _edited, views, _edits = case(f'{failures} failed reads', 'handing_off', reason, started,
                               junior=f'echo {failures} > fail')
         expect(27, f'the reads after {failures} failures', views, TRIES)
+    for label, started, junior_runs in (
+            ('a closed pull request', 2, 'echo CLOSED > pr-state'),
+            ('a released line', 3, becomes('released', '**Lane:** `x` · **Owner:** `none`'))):
+        edited, _views, edits = case(label, 'handing_off', None, started, junior=junior_runs)
+        expect(27, f'no edit for {label}', (edited, edits), ('', 0))
+    _edited, _views, edits = case('a failed release', 'handing_off', 'cannot release o/r#1', 2,
+                                  junior='touch noedit')
+    expect(27, 'the edits that failed', edits, TRIES)
 
     canary = rig.canary(sessions=1)
     os.makedirs(canary_folder(rig.env), exist_ok=True)
