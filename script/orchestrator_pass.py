@@ -4372,6 +4372,12 @@ def selftest(junior, module):
                        answered(30, session=sid('a')))],
                    [True, True, None, None, None, None, None, None])
 
+            # a summary or an end that cannot be read says nothing and shows nothing
+            expect('hold ends',
+                   [verdict(1, summary=None),
+                    verdict('timeout', others=[answered(30, ended='x')])],
+                   [None, None])
+
             def in_a_row(*states, since=1000):
                 found = failed_seats(junior, 'o/r', list(states), set(),
                                      now - datetime.timedelta(minutes=since))
@@ -4390,8 +4396,9 @@ def selftest(junior, module):
                    [in_a_row(seat_state('a', 30), seat_state('b', 20), since=30),
                     in_a_row(seat_state('a', 30), seat_state('b', 20, repository='o/s')),
                     in_a_row(seat_state('a', 30), seat_state('b', 20, agent='lane')),
-                    in_a_row(seat_state('a', 30), seat_state('b', 20, status='running'))],
-                   [''] * 4)
+                    in_a_row(seat_state('a', 30), seat_state('b', 20, status='running')),
+                    in_a_row(seat_state('a', 30), seat_state('b', 20, ended='x'))],
+                   [''] * 5)
 
             def failed_seat(name, minutes, code=1, repository='o/r', **fields):
                 ran(name, minutes=minutes, code=code, agent='repo-owner', repository=repository,
