@@ -2,36 +2,36 @@
 """One unattended round of the fleet: start the work that waits on this host, then the hourly
 sweep when it is due, then seat repository owners.
 
-`script/orchestrator` imports this module for `pass` and `status`; it is not a command. A pass calls
-no model and waits for no run. It starts, in this order, the plan and final reviews that wait, the
-junior hand-offs that wait (oldest first), the starts that the launcher queued, the seniors for the
-juniors that ended and that nobody took, the sweep that is due, the watch runs that ended runs ask
-for, and then a repository owner in each repository that passes the seating tests of
+`script/orchestrator` imports this module for `pass`, `take` and `status`; it is not a command. A
+pass calls no model and waits for no run. It starts, in this order, the plan and final reviews that
+wait, the junior hand-offs that wait (oldest first), the starts that the launcher queued, the
+seniors for the juniors that ended and that nobody took, the sweep that is due, the watch runs that
+ended runs ask for, and then a repository owner in each repository that passes the seating tests of
 `skills/queue/SKILL.md` ("Seating owners"), within the limits below. A person runs it, or the timer
-that `script/orchestrator timer on` installs; nothing
-here starts, enables or installs a unit.
+that `script/orchestrator timer on` installs; nothing here starts, enables or installs a unit.
 
 THE FILES, in the folder of the orchestrator's state file, created 0600. `pass.lock` is held by the
-one pass that runs. `pass.json` holds `hand_offs`, per session `at`, the time of its last failure
-(an entry with no record left is dropped); `starts`, the times of the last 24 hours' starts;
-`sweep`, `at`, the time a pass last tried to start a sweep, or empty; `watches`, per pull request
-`at`, the time a start of a watch run last failed; `returns`, per ended junior
-session `ended`, the end it is about, `at`, `step` (`releasing`, `started`, `resting` or `done`),
-`failures` and, for `releasing` and `started`, `written`, the time the pass writes on the lane line
-with `none`; `repositories`, the list of repositories with a ledger, as `at` and `names`, or empty;
-`seats`, per repository `at`, the time a pass last tried to seat it or failed to read it; `checked`,
-per repository `at` and `activity`, written when the full check found no work, with `cap`, true,
-when the cap dropped a ready issue there; and `holds`, `since`, the time from which failed seats
-count, and `repositories`, per repository `since`, `issue` (its hold issue, or null) and `tried`
-(the time the issue last could not be written, or null). `seats` and `checked` drop every name that
-is not in a list that has names; the names under `holds` stay. It
-is written through a temporary file and `os.replace`. `pass.log` has one line for each pass. A
-`pass.json` that cannot be parsed refuses the pass, because the count of starts is unknown. A pass
-that holds the lock and fails writes `<time> pass: failed <error>` there and exits 1. The folder
-`pass-briefs/` (0700) holds one brief for each repository a pass seated, `<owner>--<repository>.md`
-(0600), `sweep.md` (0600) for the sweeps, `watch--<owner>--<repository>--<N>.md` (0600) for each
-watch run and `return--<session>.md` (0600) for each junior a pass returned a senior to; each stays,
-because a queued start keeps its path and reads it later.
+one pass that runs, or for a moment by a `take`. `pass.json` holds `hand_offs`, per session `at`,
+the time of its last failure (an entry with no record left is dropped); `starts`, the times of the
+last 24 hours' starts; `sweep`, `at`, the time a pass last tried to start a sweep, or empty;
+`watches`, per pull request `at`, the time a start of a watch run last failed; `returns`, per ended
+junior session `ended`, the end it is about, `at`, `step` (`releasing`, `started`, `resting` or
+`done`), `failures`, for `releasing` and `started`, `written`, the time the pass writes on the lane
+line with `none`, and, for an end that `take` claimed, `taken`, the time of the claim;
+`repositories`, the list of repositories with a ledger, as `at` and `names`, or empty; `seats`, per
+repository `at`, the time a pass last tried to seat it or failed to read it; `checked`, per
+repository `at` and `activity`, written when the full check found no work, with `cap`, true, when
+the cap dropped a ready issue there; and `holds`, `since`, the time from which failed seats count,
+and `repositories`, per repository `since`, `issue` (its hold issue, or null) and `tried` (the time
+the issue last could not be written, or null). `seats` and `checked` drop every name that is not in
+a list that has names; the names under `holds` stay. It is written through a temporary file and
+`os.replace`. `pass.log` has one line for each pass. A `pass.json` that cannot be parsed refuses the
+pass, because the count of starts is unknown. A pass that holds the lock and fails writes
+`<time> pass: failed <error>` there and exits 1. The folder `pass-briefs/` (0700) holds one brief
+for each repository a pass seated, `<owner>--<repository>.md` (0600), `sweep.md` (0600) for the
+sweeps, `watch--<owner>--<repository>--<N>.md` (0600) for each watch run and `return--<session>.md`
+(0600) for each junior a pass returned a senior to; each stays, because a queued start keeps its
+path and reads it later.
 `drain-<pid>-<n>.log` (0600) holds the output of the `n`th `drain` of the pass whose process is
 `<pid>`. The pass removes it when the command has ended, and leaves it otherwise.
 
@@ -86,8 +86,15 @@ it start, after the queued starts and before the sweep; it calls no model and wa
 takes, oldest end first, each session of a `junior-engineer` that ended between `RETURN_MINUTES` and
 `RETURN_HOURS` ago, whose pull request belongs to a ledger owner, that `returns` does not mark done,
 and that nothing else on this host moves: no live session, the junior's own included, and no queue
-entry or hand-off names the pull request, and the launcher of the junior's parent does not run.
-While a sweep runs, it waits (`return-waits (sweep)`). One query reads every candidate's pull
+entry or hand-off names the pull request, the launcher of the junior's parent does not run, and no
+other run works in the junior's worktree (a live row or a running launcher whose directory it is).
+These names are compared in lower case. It looks once more, just before it releases the lane.
+
+An agent that routes an ended junior itself, such as a sweep's shepherd, runs
+`script/orchestrator take <session>` first. Under `pass.lock` it looks for a record or a run that
+has the lane, and else writes the record of this end as `done` with `taken`, so that no pass takes
+it; a second `take` is refused for `RETURN_MINUTES`. Its answer is `taken`, `left` or `untracked`
+(`take`). So a return does not wait for a sweep. One query reads every candidate's pull
 request. A pull request that GitHub does not know fails that query, so the pass then reads each one
 alone and holds the unknown one (`return-held <pull request> (unknown to GitHub)`); its record stays
 as it is. A pull request that is closed or merged ends the matter; so does a body with no owner line
@@ -159,7 +166,9 @@ only pull requests of its repository, else a shepherd any and a senior none. A l
 of this is counted `watch-refused`, with none of its text. Of the different pull requests of one
 source the first `WATCH_LIMIT` count and each further one is counted `watch-over-limit`. A pull
 request is dropped when another session state names it that still runs or started since the source
-ended, when the launcher of the source runs, or when a queue entry or a hand-off names it. One that
+ended, when the launcher of the source runs, when a queue entry or a hand-off names it, or when the
+record of `returns` for the end of a junior that names it has the step `releasing` or a `taken` not
+before the source ended. One that
 `WATCH_RUNS` shepherd runs have had in 24 hours is counted `watch-held`, which ends a loop. GitHub
 ignores letter case in these names, so every comparison of a pull request or a repository in this
 step, the keys of `watches` included, is of lower-case forms; the start, the brief and the printed
@@ -250,7 +259,14 @@ whose junior's state file goes, or whose junior runs again without taking the li
 it again, so a senior whose start was queued or timed out, and that ended without taking the lane,
 is noticed up to an hour late. `written` has the precision of a minute, as the lane line has: a
 senior that takes the lane and releases it within the minute of the pass's own edit reads as one
-that never took it, and the junior's owner is written back; the next sweep then routes the lane. The
+that never took it, and the junior's owner is written back; the next sweep then routes the lane. A
+junior whose launcher was killed leaves no end to record, so two takers of it are both told
+`taken`. A `take` run from a subagent of a run that names the pull request may be told `left`, since
+the environment may name the subagent's session, and the lane then waits for the next sweep. A
+sweep's shepherd that skips `take` can still start a second senior, which the owner line then stops,
+since a senior takes the line before any edit. A pass that starts while a `take` holds the lock ends
+with `a pass is running`, and the next one does its work. A taken end whose taker dies waits for the
+next sweep. The
 log of a `drain` that outlived its pass stays until someone removes it. A sweep that a pass starts,
 or that was queued, is detached, so `script/opencode_junior wait <session>` reads its report, but
 nobody reads the `MAINTAINER` lines of its report unless someone runs `wait`. A sweep that fails
@@ -289,7 +305,7 @@ minted 2026-12-22 (UTC) by lane/462-pass-moves; `SWEEP_MINUTES`, `previous_sweep
 `RETURN_MINUTES`, `RETURN_HOURS`, `RETURN_LIMIT`, `RETURN_TRIES`, `RETURN_MAY_ARM`,
 `RETURN_MAY_NOT_ARM`, `RETURN_HOLD_LABELS`, `SINCE`, `MINUTE_FORMAT`, `FOLLOWED`, `own_line`,
 `sweep_runs`, `ended_juniors`, `Round.returns`, `pass-briefs/return--<session>.md`, the key
-`returns` of `pass.json` and the words `return`, `return-waits`, `return-held`, `return-failed`,
+`returns` of `pass.json` and the words `return`, `return-held`, `return-failed`,
 `return-queued`, `return-timeout`, `return-given-up` and `return-ledger-unread`, provisional, minted
 2026-12-22 (UTC) by lane/388-pass-returns; `HOLD_TITLE`, `HOLD_EVIDENCE_MINUTES`, `seat_failed`,
 `failed_seats`, `seats_with_a_lane`, `answered_before`, `hold_query`, `hold_issue`, `hold_text`,
@@ -303,7 +319,8 @@ lane/388-seat-holds; `WATCH_MINUTES`, `WATCH_LIMIT`, `WATCH_RUNS`, `watch_target
 2026-12-23 (UTC) by lane/474-pass-watches; `Round.owner_seats`, `Round.trust`, `Round.cap`,
 `Round.at_cap`, `Round.lane_starts`, `Round.leave_out`, the field `cap` of `checked` and the words
 `cap`, `seat-skip`, `seats-max` and `unfinished`, provisional, minted 2026-12-23 (UTC) by
-lane/388-pass-seat-policy.
+lane/388-pass-seat-policy; `take`, `TAKE_SECONDS`, `lane_runs`, the key `taken` and the word
+`untracked`, provisional, minted 2026-12-23 (UTC) by lane/388-return-during-sweep.
 """
 
 import contextlib
@@ -317,6 +334,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import types
 
 # how long a hand-off that failed waits before it is tried again: a cause that lasts is not retried
@@ -358,6 +376,8 @@ RETURN_HOLD_LABELS = ('needs-architect', 'needs-bench')
 # the time that follows the owner on a lane line, and the form in which a pass writes it
 SINCE = re.compile(r'\A since ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+Z)')
 MINUTE_FORMAT = '%Y-%m-%dT%H:%MZ'
+# how long `take` waits for the pass that holds the lock
+TAKE_SECONDS = 60
 # the steps of a record of `returns` whose lane the pass has released, or is about to: they stay
 # candidates whatever their age
 FOLLOWED = ('releasing', 'started')
@@ -737,6 +757,7 @@ def well_formed(memory):
             and parse_time(entry.get('at'))
             and entry.get('step') in ('releasing', 'started', 'done', 'resting')
             and (entry['step'] not in FOLLOWED or parse_minute(entry.get('written')))
+            and ('taken' not in entry or parse_time(entry['taken']))
             and type(entry.get('failures')) is int for entry in returns.values())):
         return False
     if repositories and not (parse_time(repositories.get('at'))
@@ -930,11 +951,12 @@ def sweep_word(junior, module, state, memory, now):
 
 # ---- the watch runs ----------------------------------------------------------------------------
 
-def watch_targets(junior, state, now):
+def watch_targets(junior, state, memory, now):
     """`(targets, refused, over, held)`: the pull requests that need a watch run, in order and
     each once, the number of refused lines, the number of lines over `WATCH_LIMIT`, and the pull
     requests that `WATCH_RUNS` holds. It reads only local files; `state` is the orchestrator's
-    state. An unreadable ledger raises `junior.Failure`, as in `previous_sweep`."""
+    state and `memory` that of `pass.json`. An unreadable ledger raises `junior.Failure`, as in
+    `previous_sweep`."""
     previous = previous_sweep(junior)
     began = None
     if previous is not None:
@@ -961,12 +983,26 @@ def watch_targets(junior, state, now):
               for entry in state['queue']}
     handed = {str(record.get('pull_request')).lower() for record in
               junior.hand_offs() + junior.hand_offs(junior.HAND_OFF_STARTING)}
+    # per pull request in lower case the records of `returns` for the ends of its juniors
+    claimed = {}
+    for each in states:
+        session = each.get('session')
+        if not isinstance(session, str):
+            continue
+        entry = return_entry(memory, {'session': session, 'ended': each.get('ended')})
+        if entry is not None:
+            claimed.setdefault(str(each.get('pull_request')).lower(), []).append(entry)
 
     def moved(pull_request, session, ended):
         """Whether something else on this host moves it, or has moved it since `ended`;
         `pull_request` is in lower case."""
         if pull_request in queued or pull_request in handed or junior.launcher_running(session):
             return True
+        # a taker or a pass that released the lane starts a senior that may have no state yet
+        for entry in claimed.get(pull_request, ()):
+            taken = parse_time(entry.get('taken'))
+            if entry['step'] == 'releasing' or (taken is not None and taken >= ended):
+                return True
         for other in states:
             if (other.get('session') == session
                     or str(other.get('pull_request')).lower() != pull_request):
@@ -1054,6 +1090,43 @@ def own_line(body, named, entry):
     return since is not None and since[1] == entry['written']
 
 
+def lane_runs(junior, module, state, each, states, ids, records, caller=None):
+    """Whether something else on this host moves the pull request of the ended junior `each`.
+    `state` is the orchestrator's state, `states` the session states, and `ids` and `records` those
+    of `ledger_agents`. The session `caller` is not counted."""
+    pull_request = each['pull_request'].lower()
+    waiting = junior.hand_offs() + junior.hand_offs(junior.HAND_OFF_STARTING)
+    named = [entry.get('args') or {} for entry in state['queue']] + waiting
+    if any(str(entry.get('pull_request')).lower() == pull_request for entry in named):
+        return True
+    others = [other for other in states
+              if isinstance(other.get('session'), str) and other['session'] != caller]
+    # the junior's own launcher too: a foreground `continue` leaves its state `ended`
+    if any(str(other.get('pull_request')).lower() == pull_request
+           and junior.launcher_running(other['session']) for other in others):
+        return True
+    worktree = each.get('worktree')
+    if isinstance(worktree, str) and worktree:
+        here = os.path.realpath(worktree)
+
+        def same(directory):
+            return (isinstance(directory, str) and bool(directory)
+                    and os.path.realpath(directory) == here)
+
+        for row in state['rows']:
+            session = row.get('session')
+            if (isinstance(session, str) and session != caller and same(row.get('dir'))
+                    and (module.is_alive(row.get('pid')) or junior.launcher_running(session))):
+                return True
+        if any(same(other.get('worktree')) and junior.launcher_running(other['session'])
+               for other in others):
+            return True
+    own = ids.by_handle(records, each['session'])
+    parent = records.get(own['parent']) if own is not None else None
+    return (parent is not None and isinstance(parent['handle'], str)
+            and parent['handle'] != caller and junior.launcher_running(parent['handle']))
+
+
 def ended_juniors(junior, module, state, memory, now):
     """The session states of the ended juniors that a pass may take, the oldest end first. It
     reads only local files; `state` is the orchestrator's state and `memory` that of
@@ -1089,26 +1162,8 @@ def ended_juniors(junior, module, state, memory, now):
     if not found:
         return []
     ids, records = ledger_agents(junior)
-    waiting = junior.hand_offs() + junior.hand_offs(junior.HAND_OFF_STARTING)
-    named = [entry.get('args') or {} for entry in state['queue']] + waiting
-    named = {entry.get('pull_request') for entry in named}
-
-    def moves(each):
-        """Whether something else on this host moves the pull request (`lane-runs`)."""
-        pull_request = each['pull_request']
-        if pull_request in named:
-            return True
-        # the junior's own launcher too: a foreground `continue` leaves its state `ended`
-        if any(other.get('pull_request') == pull_request
-               and isinstance(other.get('session'), str)
-               and junior.launcher_running(other['session']) for other in states):
-            return True
-        own = ids.by_handle(records, each['session'])
-        parent = records.get(own['parent']) if own is not None else None
-        return (parent is not None and isinstance(parent['handle'], str)
-                and junior.launcher_running(parent['handle']))
-
-    return sorted((each for each in found if not moves(each)),
+    return sorted((each for each in found
+                   if not lane_runs(junior, module, state, each, states, ids, records)),
                   key=lambda each: (each['ended'], each['session']))
 
 
@@ -1700,9 +1755,6 @@ class Round:
             ends = ended_juniors(self.junior, self.module, state, self.memory, self.clock())
             if not ends:
                 return free, allowed, False
-            if sweep_runs(self.junior, self.module, state, previous_sweep(self.junior)):
-                self.notes.append('return-waits (sweep)')
-                return free, allowed, False
             if not self.room(free, limit, allowed):
                 # only a released lane can need something that is no start
                 ends = [found for found in ends
@@ -1822,6 +1874,10 @@ class Round:
         # an owner `none`, which no sweep lists
         # a line that is the pass's own already keeps its time, or the record would not know it
         written = entry['written'] if mine else self.minute()
+        # a second look: this pass may have started juniors and read GitHub since the first
+        if lane_runs(self.junior, self.module, self.module.snapshot(), found,
+                     session_states(self.junior), ids, records):
+            return None
         self.memory['returns'][session] = {
             'ended': found['ended'], 'at': stamp(self.clock()), 'step': 'releasing',
             'written': written, 'failures': entry['failures'] if releasing else 0}
@@ -2037,7 +2093,7 @@ class Round:
             return free, allowed, False
         try:
             targets, refused, over, held = watch_targets(self.junior, self.module.snapshot(),
-                                                         self.clock())
+                                                         self.memory, self.clock())
         except self.junior.Failure:
             self.count('watch-ledger-unread')
             return free, allowed, True
@@ -2603,6 +2659,89 @@ def run_pass(junior, module, checkout, dry=False, clock=utc_clock, gh_read=None,
     except OSError as err:
         print(f'orchestrator: {err}', file=sys.stderr)
         return 1
+    finally:
+        if lock is not None:
+            os.close(lock)
+
+
+def take(junior, module, session, clock=utc_clock, caller=None, seconds=TAKE_SECONDS,
+         sleep=time.sleep):
+    """Claim the lane of the ended junior `session` for an agent that routes it itself, under the
+    lock that a pass holds: print one line and return the exit code, 0 for `taken`, 3 for `left`
+    and 4 for `untracked`. `caller` is the session that asks, which counts as no run. It reads
+    local files only."""
+    refused = f'{session}: not the session of a junior'
+    if not re.fullmatch(junior.ANY_SESSION_FORM, session):
+        raise junior.Failure(refused)
+
+    def read():
+        """The state of the junior, or None when no pass can take its end."""
+        path = junior.session_path(session, '.json')
+        found = junior.read_state(path)
+        if found is None:
+            # `read_state` says None of a file that does not parse too
+            if os.path.lexists(path):
+                raise junior.Failure(f'{path}: cannot parse')
+            return None
+        if found.get('agent') != junior.AGENT:
+            raise junior.Failure(refused)
+        pull_request = found.get('pull_request')
+        form = (re.fullmatch(junior.PULL_REQUEST_FORM, pull_request)
+                if isinstance(pull_request, str) else None)
+        if form is None or form[1] not in junior.LEDGER_OWNERS:
+            return None
+        return {**found, 'session': session, 'ended': found.get('ended')}
+
+    def untracked():
+        print(f'untracked {session}')
+        return 4
+
+    def left(found, why):
+        print(f"left {session} {found['pull_request']} ({why})")
+        return 3
+
+    lock = None
+    try:
+        found = read()
+        if found is None:
+            return untracked()
+        os.makedirs(folder(module), mode=0o700, exist_ok=True)
+        lock = os.open(os.path.join(folder(module), 'pass.lock'),
+                       os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+        waited = 0
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if waited >= seconds:
+                    return left(found, 'a pass is running')
+                sleep(1)
+                waited += 1
+        found = read()
+        if found is None:
+            return untracked()
+        round_ = Round(junior, module, None, False, clock, None, None, None, None, None)
+        round_.read_memory()
+        entry = return_entry(round_.memory, found)
+        if entry is not None and entry['step'] in FOLLOWED:
+            return left(found, 'a pass has it')
+        if (entry is not None and 'taken' in entry and clock() - parse_time(entry['taken'])
+                < datetime.timedelta(minutes=RETURN_MINUTES)):
+            return left(found, f"taken at {entry['taken']}")
+        ids, records = ledger_agents(junior)
+        if lane_runs(junior, module, module.snapshot(), found, session_states(junior), ids,
+                     records, caller):
+            return left(found, 'a run has it')
+        # a pass takes no other end, so there is nothing to record for one
+        if found.get('status') == 'ended' and parse_time(found['ended']) is not None:
+            round_.done(found)
+            round_.memory['returns'][session]['taken'] = stamp(clock())
+            round_.save()
+        print(f"taken {session} {found['pull_request']}")
+        return 0
+    except OSError as err:
+        raise junior.Failure(str(err))
     finally:
         if lock is not None:
             os.close(lock)
@@ -5851,7 +5990,7 @@ def selftest(junior, module):
                 if rows:
                     row_of = {'agent_type': 'senior-engineer'}
                     row_of.update(parent or {})
-                    agent_row(senior_id, None, parent_of(name), **row_of)
+                    agent_row(senior_id, None, row_of.pop('handle', parent_of(name)), **row_of)
                 agent_row(junior_id, senior_id, sid(name), 'junior-engineer')
                 state = {'agent': 'junior-engineer', 'owner': f'opencode@h/{junior_id}',
                          'pull_request': pull_request, 'worktree': worktree_of(),
@@ -5922,6 +6061,7 @@ def selftest(junior, module):
                     if 'pullRequest(number:' not in args[-1]:
                         return super().__call__(*args)
                     self.calls.append(args)
+                    self.hooks.get('query', lambda _name: None)(None)
                     if self.queries_fail:
                         raise junior.Failure(self.queries_fail)
                     if self.answer is not None:
@@ -6138,10 +6278,10 @@ def selftest(junior, module):
                     blocked(lambda: None, lock=parent_of('j')),
                     blocked(lambda: None, lock=sid('j'))],
                    [(0, 0, [])] * 6)
-            expect('return lane runs',
-                   [blocked(lambda: None, lock=previous),
-                    blocked(queued_beside_a_sweep, lock=previous)],
-                   [(0, 0, ['return-waits (sweep)'])] * 2)
+            expect('return beside a sweep',
+                   [blocked(lambda: None, lock=previous)[:2],
+                    blocked(queued_beside_a_sweep, lock=previous)[:2]],
+                   [(1, 1)] * 2)
             expect('return beside other work',
                    [blocked(lambda: live_session('l', pull_request=other_pr))[:2],
                     blocked(queue_of(other_pr))[:2],
@@ -6988,6 +7128,272 @@ def selftest(junior, module):
                     got.append((r.code, r.commands.calls,
                                 'cannot parse: not the record of a pass' in r.err))
             expect('return damaged memory refuses', got, [(1, [], True)] * len(damaged))
+
+            # -- take --
+
+            def taking(session=None, **options):
+                """`take` of `session`, the junior `j` when None: `(code, what it printed)`, with 1
+                and its message for a `Failure`."""
+                options.setdefault('clock', lambda: now)
+                out = io.StringIO()
+                try:
+                    with contextlib.redirect_stdout(out):
+                        code = take(junior, module, sid('j') if session is None else session,
+                                    **options)
+                except junior.Failure as err:
+                    return 1, str(err)
+                except Exception as raised:
+                    return 'raised', repr(raised)
+                return code, out.getvalue()
+
+            taken_line = (0, f'taken {sid("j")} {pr}\n')
+
+            def left(why):
+                return 3, f'left {sid("j")} {pr} ({why})\n'
+
+            def returns_record():
+                return memory().get('returns', {}).get(sid('j'), {})
+
+            def lock_file():
+                return os.path.join(folder(module), 'pass.lock')
+
+            def files():
+                return read('pass.json'), os.path.exists(lock_file())
+
+            with scratch(swept=120):
+                state = ended(minutes=11)
+                gh = Pulls(state)
+                with held(junior.session_path(previous, '.lock')):
+                    said = taking()
+                    kept = returns_record()
+                    r = passed(returning(), gh)
+                expect('take',
+                       (said, kept.get('step'), kept.get('taken'),
+                        kept.get('ended') == state['ended'], seniors(r), gh.queries(), gh.edits),
+                       (taken_line, 'done', stamp(now), True, [], [], []))
+
+            got = []
+            for released in (False, True):
+                with scratch():
+                    state = ended()
+                    if released:
+                        remember(returns={sid('j'): record(state)})
+                    else:
+                        passed(returning(), Pulls(state))
+                        state_with()
+                        ran('a', agent='senior-engineer', pull_request=pr, started=stamp(now))
+                    before = read('pass.json')
+                    got.append((taking(), read('pass.json') == before))
+            expect('take after a pass', got, [(left('a pass has it'), True)] * 2)
+
+            with scratch():
+                ended()
+                with held(lock_file()):
+                    said = taking(seconds=0)
+                expect('take while a pass runs', (said, read('pass.json')),
+                       (left('a pass is running'), None))
+                fd = os.open(lock_file(), os.O_RDWR)
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                slept = []
+
+                def release(seconds):
+                    slept.append(seconds)
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+
+                try:
+                    said = taking(seconds=2, sleep=release)
+                finally:
+                    os.close(fd)
+                expect('take while a pass runs', (said, slept), (taken_line, [1]))
+
+            def taking_beside(arrange, lock=None, caller=None):
+                """`take` beside something that `arrange` makes; the junior's parent is `p`."""
+                with scratch():
+                    ended(parent={'handle': sid('p')})
+                    held_lock = arrange() or (held(junior.session_path(lock, '.lock'))
+                                              if lock else contextlib.nullcontext())
+                    with held_lock:
+                        return taking(caller=caller)
+
+            expect('take beside a run',
+                   [taking_beside(lambda: live_session('l', pull_request=pr)),
+                    taking_beside(queue_of(pr)),
+                    taking_beside(lambda: hand_off(a, pull_request=pr)),
+                    taking_beside(starting_of(pr)),
+                    taking_beside(lambda: None, lock=sid('p')),
+                    taking_beside(lambda: None, lock=sid('j'))],
+                   [left('a run has it')] * 6)
+            expect('take beside a run',
+                   [taking_beside(lambda: live_session('l', pull_request=pr), caller=sid('l')),
+                    taking_beside(lambda: None, lock=sid('p'), caller=sid('p')),
+                    taking_beside(lambda: None, lock=sid('j'), caller=sid('j'))],
+                   [taken_line] * 3)
+
+            with scratch():
+                ended()
+                expect('take twice',
+                       [taking(), taking(clock=lambda: later(9)), taking(clock=lambda: later(10))],
+                       [taken_line, left(f'taken at {stamp(now)}'), taken_line])
+
+            got = []
+            for step in ('done', 'resting'):
+                with scratch():
+                    state = ended()
+                    remember(returns={sid('j'): record(state, step, minutes=1)})
+                    got.append(taking())
+            expect('take after a hold', got, [taken_line] * 2)
+
+            with scratch():
+                ran('b', agent='senior-engineer', pull_request=pr)
+                junior.write_state(junior.session_path(sid('c'), '.json'), {})
+                with open(junior.session_path(sid('c'), '.json'), 'w', encoding='utf-8') as f:
+                    f.write('{')
+                refused = [(name, taking(name)) for name in ('nope', '../x', sid('b'))]
+                expect('take refuses', (refused, taking(sid('c'))[0], files()),
+                       ([(name, (1, f'{name}: not the session of a junior'))
+                         for name in ('nope', '../x', sid('b'))], 1, (None, False)))
+                ran('e', agent='junior-engineer')
+                ran('f', agent='junior-engineer', pull_request='o/r#3')
+                unknown_ends = [sid('d'), sid('e'), sid('f')]
+                want = [(4, f'untracked {name}\n') for name in unknown_ends]
+                expect('take refuses',
+                       ([taking(name) for name in unknown_ends], files()), (want, (None, False)))
+                with held(lock_file()):
+                    said = [taking(name, seconds=0) for name in unknown_ends]
+                expect('take refuses', (said, read('pass.json')), (want, None))
+
+            with scratch():
+                state = ended()
+                os.makedirs(folder(module), exist_ok=True)
+                with open(os.path.join(folder(module), 'pass.json'), 'w', encoding='utf-8') as f:
+                    f.write('{')
+                expect('take refuses', (taking()[0], read('pass.json')), (1, '{'))
+
+            got = []
+            for extra in ({'taken': 'x'}, {'taken': 5}, {}):
+                with scratch():
+                    state = ended()
+                    remember(returns={sid('j'): record(state, 'done', **extra)})
+                    said = taking()
+                    got.append(said if said[0] == 0 else
+                               (said[0], 'not the record of a pass' in said[1]))
+            expect('take refuses', got, [(1, True), (1, True), taken_line])
+
+            got = []
+            for fields in ({'status': 'running', 'ended': None}, {'ended': 'x'}):
+                with scratch():
+                    ended(**fields)
+                    got.append((taking(), read('pass.json')))
+            expect('take of a stale state', got, [(taken_line, None)] * 2)
+
+            with scratch():
+                state = ended()
+                taking()
+                again = dict(junior.read_state(junior.session_path(sid('j'), '.json')),
+                             ended=stamp(later(1)))
+                junior.write_state(junior.session_path(sid('j'), '.json'), again)
+                r = passed(returning(), Pulls(state), at=later(61))
+                expect('take, then a new end', len(seniors(r)), 1)
+
+            # -- the worktree, the second look, the watch runs --
+
+            def linked():
+                link = worktree_of() + '-link'
+                os.symlink(worktree_of(), link)
+                return link
+
+            def row_in(directory, pid=None):
+                only_row({'session': sid('q'), 'owner': 'x', 'lane': 'l', 'dir': directory,
+                          'pid': os.getpid() if pid is None else pid})
+
+            def gone_pid():
+                child = subprocess.Popen([sys.executable, '-c', ''])
+                child.wait()
+                return child.pid
+
+            def elsewhere():
+                path = worktree_of() + '-other'
+                os.makedirs(path, exist_ok=True)
+                return path
+
+            def row_with_lock(directory):
+                def arrange():
+                    row_in(directory(), gone_pid())
+                    return held(junior.session_path(sid('q'), '.lock'))
+                return arrange
+
+            expect('return worktree in use',
+                   [blocked(lambda: row_in(worktree_of())),
+                    blocked(lambda: row_in(linked())),
+                    blocked(lambda: live_session('l', pull_request=other_pr,
+                                                 worktree=worktree_of())),
+                    blocked(row_with_lock(worktree_of))],
+                   [(0, 0, [])] * 4)
+            expect('return worktree in use',
+                   [blocked(lambda: row_in(elsewhere()))[:2],
+                    blocked(lambda: live_session('l', pull_request=other_pr,
+                                                 worktree=elsewhere()))[:2],
+                    blocked(row_with_lock(elsewhere))[:2]],
+                   [(1, 1)] * 3)
+
+            with scratch():
+                state = ended()
+                gh = Pulls(state)
+                late = []
+
+                def arrives(_name):
+                    late.append(running('l', pull_request=pr))
+                    late[-1].__enter__()
+
+                gh.hooks['query'] = arrives
+                try:
+                    r = passed(returning(), gh)
+                finally:
+                    for holder in late:
+                        holder.__exit__(None, None, None)
+                expect('return second look',
+                       (len(gh.queries()), gh.edits, seniors(r), recorded(), parts_of(r)),
+                       (1, [], [], None, []))
+
+            def watched_after(step, taken=None, of_this_end=True):
+                """The watch runs for a senior that ended 30 minutes ago, beside the record of the
+                junior of the same pull request, `taken` minutes old."""
+                with scratch(swept=55):
+                    watch_policy()
+                    source('a', [f'WAITING watch {pr_one}'], agent='senior-engineer',
+                           pull_request=pr_one)
+                    ran('b', minutes=40, agent='junior-engineer', pull_request=pr_one)
+                    entry = {'ended': ago(minutes=40 if of_this_end else 100),
+                             'at': ago(minutes=20), 'step': step, 'failures': 0}
+                    if step == 'releasing':
+                        entry['written'] = minute(minutes=20)
+                    if taken is not None:
+                        entry['taken'] = ago(minutes=taken)
+                    remember(returns={sid('b'): entry})
+                    return watched(watching())
+
+            pr_one = 'nifeos/r#1'
+            expect('watch after a take',
+                   [watched_after('done', 29), watched_after('done', 31), watched_after('done'),
+                    watched_after('releasing'),
+                    watched_after('releasing', of_this_end=False)],
+                   [[], [pr_one], [pr_one], [], [pr_one]])
+
+            other_spelling = 'nifeos/R#3'
+
+            def watch_runs():
+                return live_session('l', agent='shepherd', pull_request=other_spelling)
+
+            expect('return beside a watch run',
+                   [blocked(watch_runs), blocked(queue_of(other_spelling)),
+                    blocked(lambda: hand_off(a, pull_request=other_spelling))],
+                   [(0, 0, [])] * 3)
+            expect('return beside a watch run',
+                   [taking_beside(watch_runs),
+                    taking_beside(queue_of(other_spelling)),
+                    taking_beside(lambda: hand_off(a, pull_request=other_spelling)),
+                    taking_beside(watch_runs, caller=sid('l'))],
+                   [left('a run has it')] * 3 + [taken_line])
         finally:
             signal.signal(signal.SIGINT, interrupt)
             for name, value in saved.items():
