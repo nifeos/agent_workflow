@@ -477,8 +477,9 @@ docstring states the four-condition security test. Start a standard senior with
 `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent <uuid> --detach
 --pull-request <owner>/<repo>#<N>` and run its waiter (`script/opencode_junior wait <session>`);
 a Flash lane's plan and final reviews are as `agents/senior-engineer.md` step 5 says. A Flash
-senior whose plan is sent back twice moves to a Claude Sonnet senior, started from
-`STOP sonnet-fallback` as `skills/queue/SKILL.md` ("Routing") says.
+senior whose plan is sent back twice moves to a Claude Sonnet senior, which
+`script/opencode_junior` starts from `STOP sonnet-fallback` as `skills/queue/SKILL.md` ("The
+Sonnet senior") says.
 
 Review the lane's report and the pull request's specification. A risky lane gets a fresh
 `pull-request-reviewer` for its specification before the first handoff and for its final head
