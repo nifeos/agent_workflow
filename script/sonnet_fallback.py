@@ -27,6 +27,10 @@ The first rule that holds decides:
 `script/stale_lanes` calls `stop_refusal`, rules 8 to 10, so that the sweep and the launcher read
 one rule.
 
+SHARED WITH THE OPUS SENIOR. `script/security_senior.py` proves a Claude Opus senior on a security
+lane with the same functions: `open_refusal` (rules 1 to 4), `class_arguments` (what rule 5 reads),
+`owner_refusal` (rules 6 and 7), `event_refusal` (rules 9 and 10), `lines` and `_fields`.
+
 WHO MAY WRITE THE STOP LINE. These repositories are public, so anyone can comment. A line counts
 only when `wait_author_trusted` of `script/stale_lanes` accepts its author: a member of a trusted
 organization, or a bot in `[trust] wait_bots`. The body is never read for the line, a line inside
@@ -52,7 +56,8 @@ line, and by the launcher's lock from the start until then.
 
 Name: provisional, minted 2026-12-22 (UTC) in nifeos/agent_workflow#418, with its functions `read`,
 `lines` and `refusal`. `newest_stop` and `stop_refusal`: provisional, minted 2026-12-23 (UTC) by
-lane/451-seat-first.
+lane/451-seat-first. `open_refusal`, `class_arguments`, `owner_refusal` and `event_refusal`:
+provisional, minted 2026-12-23 (UTC) in nifeos/agent_workflow#495.
 """
 
 import json
@@ -146,11 +151,9 @@ def _fields(node):
     return labels, files, issues
 
 
-def refusal(node, pull_request, stale, wait_trusted, security, running):
-    """One line that says why no Sonnet senior starts on `pull_request`, or None. `node` is what
-    `read` gives, `stale` is the `stale_lanes` module, `wait_trusted(author)` says whether a line
-    by a GraphQL author counts, `security` is `senior_model.security_refusal` and
-    `running(session)` returns `running`, `ended` or `unknown`."""
+def open_refusal(node, wait_trusted):
+    """The line of rule 1, 2, 3 or 4 of "THE PROOF" for `node`, or None. The arguments are as
+    `refusal` takes them."""
     try:
         labels, files, issues = _fields(node)
     except (KeyError, TypeError):
@@ -164,22 +167,44 @@ def refusal(node, pull_request, stale, wait_trusted, security, running):
     for field, (total, nodes) in lists:
         if total > len(nodes):
             return f'it has more {field} than one read shows'
-    names = [label['name'] for label in labels[1]]
-    body = node['body']
-    found = security(pull_request.partition('#')[0], body, list(lines(body)), names,
-                     [(issue['repository']['nameWithOwner'], issue['number'])
-                      for issue in issues[1]],
-                     [label['name'] for issue in issues[1] for label in issue['labels']['nodes']],
-                     [one['path'] for one in files[1]])
-    if found is not None:
-        return found
+    return None
+
+
+def class_arguments(node, pull_request):
+    """`(repository, body, labels, issues, issue_labels, paths)` of `node`, what the security test
+    of `script/senior_model` reads; KeyError or TypeError when a field is missing."""
+    labels, files, issues = _fields(node)
+    return (pull_request.partition('#')[0], node['body'], [label['name'] for label in labels[1]],
+            [(issue['repository']['nameWithOwner'], issue['number']) for issue in issues[1]],
+            [label['name'] for issue in issues[1] for label in issue['labels']['nodes']],
+            [one['path'] for one in files[1]])
+
+
+def owner_refusal(node, stale):
+    """The line of rule 6 or 7 of "THE PROOF" for `node`, or None."""
+    names = [label['name'] for label in node['labels']['nodes']]
     for label in WAITS_ON_A_PERSON:
         if label in names:
             return f'it waits on {label}'
-    owner = stale.parse_owner(body)
+    owner = stale.parse_owner(node['body'])
     if owner != 'none':
         return f'its owner line names {owner or "nobody"}'
-    return stop_refusal(node, stale, wait_trusted, running)
+    return None
+
+
+def refusal(node, pull_request, stale, wait_trusted, security, running):
+    """One line that says why no Sonnet senior starts on `pull_request`, or None. `node` is what
+    `read` gives, `stale` is the `stale_lanes` module, `wait_trusted(author)` says whether a line
+    by a GraphQL author counts, `security` is `senior_model.security_refusal` and
+    `running(session)` returns `running`, `ended` or `unknown`."""
+    found = open_refusal(node, wait_trusted)
+    if found is not None:
+        return found
+    repository, body, *rest = class_arguments(node, pull_request)
+    found = security(repository, body, list(lines(body)), *rest)
+    if found is not None:
+        return found
+    return owner_refusal(node, stale) or stop_refusal(node, stale, wait_trusted, running)
 
 
 def newest_stop(node, wait_trusted):
@@ -197,6 +222,13 @@ def stop_refusal(node, stale, wait_trusted, running):
     newest = newest_stop(node, wait_trusted)
     if newest is None:
         return 'no trusted STOP sonnet-fallback line'
+    return event_refusal(node, stale, wait_trusted, running, after=newest)
+
+
+def event_refusal(node, stale, wait_trusted, running, after='', body='', body_time=None):
+    """The line of rule 9 or 10 of "THE PROOF" for `node`, or None. Rule 10 reads the events newer
+    than `after`, and `body` with `body_time`, its last edit, through `stale.waiting_state`. The
+    other arguments are as `refusal` takes them."""
     events = stale.timed_events(node)
     trusted = [(time or '', list(lines(text))) for time, text, author in events
                if wait_trusted(author)]
@@ -212,7 +244,7 @@ def stop_refusal(node, stale, wait_trusted, running):
         if all(max(asks) > time for time in rulings):
             return 'an Ask: waits for its ruling'
     line, answered = stale.waiting_state(
-        [event for event in events if (event[0] or '') > newest], '')
+        [event for event in events if (event[0] or '') > after], body, body_time)
     if line is None or answered:
         return None
     junior = JUNIOR_WAIT.fullmatch(line)
