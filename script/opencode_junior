@@ -13,6 +13,10 @@
     script/opencode_junior start <worktree> <brief-file> --parent <uuid|none> --agent shepherd
                                  --detach [--model PROVIDER/MODEL] [--title TITLE]
                                  [--timeout SECONDS]
+    script/opencode_junior start <worktree> <brief-file> --agent senior-engineer|lane
+                                 --parent <uuid|none> --model claude-code/claude-sonnet-5.6
+                                 --detach --pull-request OWNER/REPO#N [--title TITLE]
+                                 [--timeout SECONDS]
     script/opencode_junior continue <worktree> <session> <message-file> [--model PROVIDER/MODEL]
                                  [--timeout SECONDS] [--line] [--detach]
     script/opencode_junior wait <session> [--timeout SECONDS] [--line]
@@ -358,12 +362,14 @@ refusal prints `opencode_junior: not admitted (<reason>); script/review_wait run
 final reviewer, and any other is started again when a slot is free` and exits 1. A
 reviewer starts nothing itself, since it is not a senior. Models: `--model
 claude-code/claude-opus-5.6` runs the reviewer under Claude Code, in the foreground, and every
-Claude model through OpenRouter or Vercel is refused, as is a Claude Code model for any other role:
-the maintainer starts a Claude senior from a Claude Code session. A Claude Code start runs this
+Claude model through OpenRouter or Vercel is refused. A Claude Opus model for any other role is
+refused: the maintainer starts an Opus senior from a Claude Code session. A Claude Sonnet senior is
+below ("THE SONNET SENIOR"). A Claude Code start runs this
 checkout's `agents/<role>.md` through `--agents`, the prompt on standard input, `--permission-mode
 dontAsk` and `--allowedTools` set to that definition's tools, so it gains nothing the definition
 does not list and needs nothing installed in the home directory; it skips the OpenRouter credit
-read and the reserve, `--detach` is refused with it, and a session it started is never continued.
+read and the reserve, `--detach` is refused with a reviewer, and a Claude Code session is never
+continued.
 It also gets `--settings '{"switchModelsOnFlag": false}'`, so a request the model flags ends the
 run as an error instead of quietly on a model nobody named: a declined run's message opens
 `Result: declined by claude-code/claude-opus-5.6; fallback claude-code/claude-opus-5.5`, the line
@@ -375,6 +381,38 @@ This launcher still starts no session
 through `script/sandbox` and mints no role token for any role; a reviewer gets what every launched
 session gets. Every session it starts finds `script/session_path/gh` before the real `gh`: it sends
 the reads that `script/gh_reads.py` names with a read-only App token, and the rest with the login.
+
+THE SONNET SENIOR (nifeos/agent_workflow#418). A lane whose pull request carries
+`STOP sonnet-fallback` moves to a Claude Sonnet senior, and `start --agent senior-engineer|lane
+--model claude-code/claude-sonnet-5.6 --detach --pull-request <owner>/<repo>#<N>` starts it. No
+other role runs on Sonnet, no role is routed to it, and `--issue` is refused with it: the form is
+`a Claude Sonnet senior needs --detach and --pull-request`.
+
+One senior, not two. A pass holds a lane whose comments carry the STOP line, and this start is
+refused with `a senior already runs or waits on <pull request>` while a session state of this host
+with another session id, a lane role and this pull request has a live launcher, or a queued entry
+with another session id, a lane role and this pull request waits.
+
+The proof. Before admission, and again when `drain` starts a queued entry, `refuse_sonnet_start`
+takes a lock on `<owner>-<repo>-<N>.sonnet-lock` beside the session states, which the launcher holds
+as long as it lives; applies the test above; counts the Sonnet seniors this host started on the pull
+request in the last 24 hours, leaving out those that ended `launcher error`, and refuses at 10; and
+reads the pull request and applies the rules of `script/sonnet_fallback.py`, with the security
+refusal of `script/senior_model`. Anything that cannot be read is a refusal. A refusal is exit 2 and
+one line, `opencode_junior: sonnet senior refused: <reason>`, and leaves no session, row, queue
+entry or ledger row; `drain` drops a queued entry that is refused and goes on to the next.
+
+The session. It takes a slot, counts under its parent's `per_owner`, waits on the queue when the
+slots are full and shows in `status`, and it skips the credit reserve at `start`. Its `--session-id`
+is a version 4 UUID made from the session id, and its ledger row has harness `claude-code` and
+handle `session-<uuid>`, the handle the rule hook gives it, so it has one row and its owner string
+is `claude-code@<host>/<agent>`. Its tools are those of the role's definition without `Agent` and
+`SendMessage`, since an agent started through them takes no slot, shows in no `status` and runs on a
+model nobody chose. It starts no reviewer: it posts the wait, releases the owner line and ends.
+Its junior starts through `mint` and `hand-off`, which `withdraw` can undo; `start`, `continue`,
+`drain` and `junior-start` are refused inside it. A Claude Code that ends before its first turn, as
+at the subscription's usage limit, ends the run `launcher error` with
+`Claude Code did not start the <role>`; nothing changed, so the same command is right later.
 
 Every run holds that lock, detached or not: a foreground `start` or `continue` takes
 `<session>.lock` before opencode starts and lets it go when opencode ends, and refuses with
@@ -540,6 +578,12 @@ launcher, the process itself, a loop, a table without the process, a parent the 
 the stand-in exception), and prints
 `opencode_junior selftest: <n> cases pass`. No network and no real opencode.
 
+It also runs the Claude Sonnet senior over a stand-in `claude` and a stand-in `gh` that answers
+only the fields the query asks for: the start, each refusal of the proof, the lock, the start limit,
+a queued entry that `drain` drops, the usage limit, the exact command, the identity of the session,
+what it may run inside itself, `status`, the refusal of a start without `--detach`, without
+`--pull-request` or with `--issue`, and the refusal to continue its session.
+
 On Linux it also runs `reap_orphans` in process, where it must collect a finished child and leave a
 stand-in for opencode to report its own exit code, and runs `fake_opencode` with a command that
 leaves an orphan that exits at once, which must be gone while the run still lasts; on every system
@@ -642,10 +686,10 @@ opencode's own model table gives a window not larger than the buffer, opencode f
 default threshold.
 A Claude Code run writes an empty `.commands` file or none, since it is not opencode and its result
 object holds no command log; its session id (`--session-id`) is not one Claude Code can resume
-through `continue`, so a Claude Code reviewer is never continued; Claude Code's own hook mints a
-second ledger row for the session, beside the launcher's, so the two disagree about its identity;
-and the never-started test reads `num_turns` and `total_cost_usd` as Claude Code 2.1.354 writes
-them.
+through `continue`, so a Claude Code session is never continued; Claude Code's own hook mints a
+second ledger row for a reviewer's session, beside the launcher's, so the two disagree about its
+identity; and the never-started test reads `num_turns` and `total_cost_usd` as Claude Code 2.1.354
+writes them.
 The cap on unfinished pull requests does not check a `--pull-request` that is closed or does not
 exist: that would need a read on the road that must work when GitHub cannot be read. It does not
 check a role outside `LANE_ROLES` that claims a new issue, nor a lane that Claude Code or an
@@ -660,6 +704,18 @@ dropped entry's lane with the session of the entry that started. And it gives th
 foreground entry 30 seconds: when the check (2.8 seconds when measured), or the detached start
 behind a dropped entry, takes longer, the pass reports `queue-foreground` and ends its queue part
 for that round, while the drain itself goes on.
+For a Claude Sonnet senior: on another host, only the owner line and the STOP line guard against a
+second start, and a `release` by `script/stale_lanes` clears that owner line after two idle hours. A
+host without the rule hook reads the senior's owner as `unknown`. A queued Sonnet start waits behind
+the OpenRouter credit reserve in `drain`, though it spends none. The section-only entries of the
+security test rest on the `Security:` line, as do the `security` label of an issue that only a `Part
+of` names and a file renamed out of a listed folder, since GraphQL gives its new path only. A run
+that Claude Code ends in the middle with a nonzero exit and no result object reads as one that never
+started, so the start limit does not count it. An `Ask:` older than the last 100 comments is not
+seen, and anyone who may comment can push one out of that window; the `needs-architect` label still
+refuses. The test for another senior reads session states, so it does not see a senior started
+without `--detach`, which writes none, nor a detached one between its admission and its state file;
+the owner line is the guard there.
 """
 
 import concurrent.futures
@@ -707,6 +763,9 @@ AGENT_ID_PATH = os.path.join(ROOT, 'script', 'agent_id')
 ORCHESTRATOR_PATH = os.path.join(ROOT, 'script', 'orchestrator.py')
 UNFINISHED_CAP_PATH = os.path.join(ROOT, 'script', 'unfinished_cap.py')
 STABLE_WORKTREE_PATH = os.path.join(ROOT, 'script', 'stable_worktree')
+SONNET_FALLBACK_PATH = os.path.join(ROOT, 'script', 'sonnet_fallback.py')
+STALE_LANES_PATH = os.path.join(ROOT, 'script', 'stale_lanes')
+SENIOR_MODEL_PATH = os.path.join(ROOT, 'script', 'senior_model')
 # The commands that start or continue a run, so that they follow the promoted commit.
 FOLLOWS = ('start', 'continue', 'drain', 'junior-start')
 # The roles that work in a checkout of this repository and in nothing else.
@@ -754,9 +813,26 @@ CLAUDE_OPUS = 'claude-code/claude-opus-5.6'
 # the second run by this id when the first result line says the model declined.
 CLAUDE_OPUS_FALLBACK = 'claude-code/claude-opus-5.5'
 CLAUDE_FALLBACKS = {CLAUDE_OPUS: CLAUDE_OPUS_FALLBACK}
+# The Claude models that only a reviewer runs on here.
+CLAUDE_OPUS_MODELS = (CLAUDE_OPUS, CLAUDE_OPUS_FALLBACK)
+# The tools of a role's definition that a Sonnet senior does not get: an agent started through them
+# takes no slot, shows in no `status` and runs on a model no routing chose. Provisional, minted
+# 2026-12-22 (UTC).
+WITHHELD_FROM_SONNET = ('Agent', 'SendMessage')
+# Provisional, minted 2026-12-22 (UTC).
+SONNET_NOTE = ('Launcher note (script/opencode_junior): you are a Claude Sonnet senior in a '
+               'session that ends with your last message, and a background command ends with it. '
+               'You hold no Agent and no SendMessage. Do not start a reviewer: post the WAITING '
+               'plan-review or WAITING final-review line, release the owner line and end. Start a '
+               'junior with mint and hand-off.')
+# The model of a lane whose plan was sent back twice (nifeos/agent_workflow#418): only a lane role
+# runs on it, only from the proof of `refuse_sonnet_start`. No role is routed to it, and a declined
+# run has no fallback. Provisional, minted 2026-12-22 (UTC).
+CLAUDE_SONNET = 'claude-code/claude-sonnet-5.6'
 # The name Claude Code takes for each launcher model: the `--model` value a Claude Code run is
 # given.
-CLAUDE_CODE_MODELS = {CLAUDE_OPUS: 'claude-opus-5-6', CLAUDE_OPUS_FALLBACK: 'claude-opus-5-5'}
+CLAUDE_CODE_MODELS = {CLAUDE_OPUS: 'claude-opus-5-6', CLAUDE_OPUS_FALLBACK: 'claude-opus-5-5',
+                      CLAUDE_SONNET: 'claude-sonnet-5-6'}
 # The settings a Claude Code run gets: a request the model flags ends the run as an error, never on
 # a model nobody named. Without this Claude Code switches to another model and reports success.
 CLAUDE_SETTINGS = {'switchModelsOnFlag': False}
@@ -805,6 +881,12 @@ BUILTIN_TRAILERS = {
         'address': 'noreply@anthropic.com',
         'snapshot': NO_SNAPSHOT,
     },
+    # The Claude model of a Sonnet senior (nifeos/agent_workflow#418).
+    CLAUDE_SONNET: {
+        'name': 'Claude Sonnet 5.6',
+        'address': 'noreply@anthropic.com',
+        'snapshot': NO_SNAPSHOT,
+    },
     'openrouter/openrouter/free': {
         'name': 'OpenRouter Free Models Router',
         'address': 'noreply@openrouter.ai',
@@ -820,6 +902,8 @@ COMMAND_WIDTH = 2000
 DEFAULT_WAIT = 86400
 WAIT_POLL = 2
 SESSION_FORM = r'ses_[0-9a-f]{26}'
+# the UUID `claude_session_id` makes of such a session
+CLAUDE_SESSION_FORM = r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{8}0000'
 # any opencode session id: opencode's own (mixed case) or this launcher's
 ANY_SESSION_FORM = r'ses_[0-9A-Za-z]{26}'
 PULL_REQUEST_FORM = r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([1-9][0-9]*)'
@@ -915,6 +999,11 @@ class Capped(Refusal):
     """A new lane refused at the limit on unfinished pull requests, or with the count unreadable."""
 
 
+class SonnetRefused(Refusal):
+    """A Claude Sonnet senior that the pull request does not prove due, or that already runs or has
+    started too often. Name: provisional, minted 2026-12-22 (UTC)."""
+
+
 def role_model(role, routes=None):
     """The model `role` starts on, from ROUTES; Failure when the role has no route."""
     table = ROUTES if routes is None else routes
@@ -926,22 +1015,24 @@ def role_model(role, routes=None):
 
 
 def refuse_model(model, role):
-    """Refuse a model this launcher does not run for `role`: Claude through a gateway, and Claude
-    under Claude Code for any role but a reviewer. Called before admission, so a refusal leaves no
-    row and no queue entry."""
+    """Refuse a model this launcher does not run for `role`: Claude through a gateway, Claude Opus
+    under Claude Code for any role but a reviewer, and Claude Sonnet for any role but a lane's.
+    Called before admission, so a refusal leaves no row and no queue entry."""
     if model.startswith(('openrouter/anthropic/', 'vercel/anthropic/')):
         raise Failure('Claude runs only under Claude Code; start a reviewer with --model '
                       + CLAUDE_OPUS)
-    if model in CLAUDE_CODE_MODELS and role != REVIEW_ROLE:
-        raise Failure('only a pull-request-reviewer runs on Claude through this launcher; the '
-                      'maintainer starts a Claude senior from a Claude Code session')
+    if model in CLAUDE_OPUS_MODELS and role != REVIEW_ROLE:
+        raise Failure('only a pull-request-reviewer runs on Claude Opus through this launcher; the '
+                      'maintainer starts an Opus senior from a Claude Code session')
+    if model == CLAUDE_SONNET and role not in LANE_ROLES:
+        raise Failure('only a senior-engineer or lane runs on Claude Sonnet through this launcher')
 
 
 def refuse_continue_claude(model):
     """Refuse to continue a Claude Code model, or a session that ran one: its session id is not one
     Claude Code can resume."""
     if model in CLAUDE_CODE_MODELS:
-        raise Failure('a Claude Code reviewer is not continued; start a new one')
+        raise Failure('a Claude Code session is not continued; start a new one')
 
 
 def primary_role(name):
@@ -1366,12 +1457,51 @@ def opencode_env(worktree):
     return env
 
 
+def claude_session_id(session):
+    """The version 4 UUID that Claude Code takes for the session id `ses_` and 26 hexadecimal
+    digits. Name: provisional, minted 2026-12-22 (UTC)."""
+    h = session[len('ses_'):]
+    d = h[0:12] + '4' + h[12:15] + '8' + h[15:26] + '0000'
+    return f'{d[0:8]}-{d[8:12]}-{d[12:16]}-{d[16:20]}-{d[20:]}'
+
+
+def session_of_claude(value):
+    """The session id that `claude_session_id` turned into the UUID `value`, or None for a UUID of
+    another form. Name: provisional, minted 2026-12-22 (UTC)."""
+    if not re.fullmatch(CLAUDE_SESSION_FORM, value):
+        return None
+    d = value.replace('-', '')
+    return 'ses_' + d[0:12] + d[13:16] + d[17:28]
+
+
+def ledger_record(ids, session, records=None):
+    """The agent ledger record of `session`: the row with that handle, else the row of the Claude
+    Code session that `claude_session_id` makes of it. `records` is the folded ledger, read here
+    when not given; OSError when it cannot be read. Name: provisional, minted 2026-12-22 (UTC)."""
+    if records is None:
+        records = ids.agents(ids.read_rows(ids.default_ledger()))
+    record = ids.by_handle(records, session)
+    if record is None and re.fullmatch(SESSION_FORM, session):
+        record = ids.by_handle(records, 'session-' + claude_session_id(session))
+    return record
+
+
+def claude_tools(role, source):
+    """The tools a Claude Code run of `role` gets, from the role's definition `source`: the whole
+    `tools:` line for a reviewer, and the line without WITHHELD_FROM_SONNET for a lane's role.
+    Name: provisional, minted 2026-12-22 (UTC)."""
+    tools = role_tools(source)
+    if role == REVIEW_ROLE:
+        return tools
+    return [tool for tool in tools if tool not in WITHHELD_FROM_SONNET]
+
+
 def claude_env(worktree):
     """The environment a Claude Code run gets: this process's without `CLAUDECODE` and `OPENCODE`
     and any name starting `CLAUDE_CODE_`, `OPENCODE_` or `ANTHROPIC_`, except
     `CLAUDE_CODE_OAUTH_TOKEN`. Without the `ANTHROPIC_` names, neither an API key nor another
     provider's address and token can outrank the subscription login; that token is a way the login
-    is given. It then sets `OPENCODE_JUNIOR_LAUNCHED`, so a start inside the reviewer is refused,
+    is given. It then sets `OPENCODE_JUNIOR_LAUNCHED`, so a start inside the session is refused,
     `PWD`, and `PATH` with `script/session_path` first."""
     keep = {'CLAUDE_CODE_OAUTH_TOKEN'}
     env = {}
@@ -1888,25 +2018,29 @@ def claude_declined(obj):
 
 
 def run_claude(binary, worktree, session, model, role, prompt, timeout):
-    """Run one Claude Code reviewer, and return what `run_junior` returns: `(text, exit code,
-    code)`.
+    """Run one Claude Code session, a reviewer or a Sonnet senior, and return what `run_junior`
+    returns: `(text, exit code, code)`.
 
     This checkout's definition of `role` is passed as `--agents`, so nothing need be installed in
-    the home directory, and the prompt goes to an unnamed temporary file on standard input, so it
-    is in no argument list. A run Claude Code ended before its first turn is a refused start,
-    since it wrote no review: `script/review_wait` then prints `review-refused` and the wait
-    stands. An exit 0 whose output is no result object is a run without a review, not a refused
-    start. A run the model declined exits 1, and its message opens with the model and the fallback
-    `CLAUDE_FALLBACKS` gives it. A signal is never a refused start, since a run killed after it
-    posted a review must reach `review_wait`'s read of the pull request."""
+    the home directory, and the prompt goes to an unnamed temporary file on standard input, so it is
+    in no argument list. A Sonnet senior's `--session-id` is `claude_session_id(session)`, a
+    reviewer's a random UUID; `claude_tools` gives the tools. A run Claude Code ended before its
+    first turn is a refused start, since it wrote no review: `script/review_wait` then prints
+    `review-refused` and the wait stands. An exit 0 whose output is no result object is a run
+    without a review, not a refused start. A run the model declined exits 1, and its message opens
+    with the model and the fallback `CLAUDE_FALLBACKS` gives it. A signal is never a refused start,
+    since a run killed after it posted a review must reach `review_wait`'s read of the pull request."""
     source = read_text(os.path.join(ROOT, 'agents', role + '.md'), 'definition')
     description_lines, body = split_source(source)
-    tools = role_tools(source)
+    tools = claude_tools(role, source)
     agents = {role: {'description': ' '.join(line.strip() for line in description_lines),
                      'prompt': body, 'tools': tools}}
-    command = [binary, '-p', '--agent', role, '--agents', json.dumps(agents),
+    claude_id = claude_session_id(session) if model == CLAUDE_SONNET else str(uuid.uuid4())
+    who = 'reviewer' if role == REVIEW_ROLE else role
+    command = [binary, '-p', '--agent', role, '--session-id', claude_id,
+               '--agents', json.dumps(agents),
                '--model', CLAUDE_CODE_MODELS[model], '--output-format', 'json',
-               '--session-id', str(uuid.uuid4()), '--settings', json.dumps(CLAUDE_SETTINGS),
+               '--settings', json.dumps(CLAUDE_SETTINGS),
                '--permission-mode', 'dontAsk',
                '--allowedTools', ', '.join(tools).replace(', ', ',')]
     with tempfile.TemporaryFile(mode='w+', encoding='utf-8') as stdin:
@@ -1924,10 +2058,10 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout):
     else:
         signum = None
     if obj is None and code != 0 and not timed_out and signum is None:
-        raise Failure('Claude Code did not start the reviewer: '
+        raise Failure(f'Claude Code did not start the {who}: '
                       + collapse(last_line(err) or f'exit {code}'))
     if not declined and not claude_started(obj):
-        raise Failure('Claude Code did not start the reviewer: '
+        raise Failure(f'Claude Code did not start the {who}: '
                       + collapse(obj.get('result') or last_line(err) or f'exit {code}'))
     if signum is not None:
         exit_code = 128 + signum
@@ -2061,9 +2195,9 @@ def local_host():
     return socket.gethostname().split('.')[0].lower()
 
 
-def owner_note(host, agent):
+def owner_note(host, agent, harness='opencode'):
     return (f'Launcher note (script/opencode_junior): your own owner string is '
-            f'opencode@{host}/{agent}. The lane\'s owner is the one your brief names; use your '
+            f'{harness}@{host}/{agent}. The lane\'s owner is the one your brief names; use your '
             f'own string only where the brief tells you to take a lane.')
 
 
@@ -2112,9 +2246,11 @@ def launcher_notes(role, host, agent, line, model=None):
     """The notes above a brief: the owner and trailer notes for a role that writes, and one saying
     it is read-only for a role that does not, since that role commits nothing. A Claude Code
     reviewer gets the trailer note alone, since it takes no lane and so has no owner to be told
-    of."""
+    of. A Claude Sonnet senior gets its owner note, the trailer note and SONNET_NOTE."""
     if read_only(role):
         return [read_only_note(role)]
+    if model == CLAUDE_SONNET:
+        return [owner_note(host, agent, 'claude-code'), trailer_note(line), SONNET_NOTE]
     if model in CLAUDE_CODE_MODELS:
         return [trailer_note(line)]
     return [owner_note(host, agent), trailer_note(line)]
@@ -2166,6 +2302,40 @@ def load_unfinished_cap(path=UNFINISHED_CAP_PATH):
     try:
         loader = importlib.machinery.SourceFileLoader('unfinished_cap', path)
         spec = importlib.util.spec_from_loader('unfinished_cap', loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    except Exception as err:
+        raise Failure(f'cannot load {path}: {err}')
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
+def load_sonnet_fallback(path=SONNET_FALLBACK_PATH):
+    """script/sonnet_fallback.py as a module, without a `__pycache__` in the checkout. Name:
+    provisional, minted 2026-12-22 (UTC)."""
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader('sonnet_fallback', path)
+        spec = importlib.util.spec_from_loader('sonnet_fallback', loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    except Exception as err:
+        raise Failure(f'cannot load {path}: {err}')
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
+def load_beside(name, path):
+    """The script at `path` as module `name`, without a `__pycache__` in the checkout. Name:
+    provisional, minted 2026-12-22 (UTC)."""
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader(name, path)
+        spec = importlib.util.spec_from_loader(name, loader)
         module = importlib.util.module_from_spec(spec)
         loader.exec_module(module)
     except Exception as err:
@@ -2301,9 +2471,13 @@ def parent_arg(value):
 
 
 def mint_junior(ids, session, parent, model, agent=AGENT):
-    """The new junior's UUID, from a launch row in the agent ledger whose handle is `session`."""
+    """The new agent's UUID, from a launch row in the agent ledger whose handle is `session`, or,
+    for a Claude Sonnet senior, the handle the rule hook gives its Claude Code session."""
+    harness, handle = 'opencode', session
+    if model == CLAUDE_SONNET:
+        harness, handle = 'claude-code', 'session-' + claude_session_id(session)
     try:
-        return ids.mint(ids.default_ledger(), parent, 'opencode', handle=session, model=model,
+        return ids.mint(ids.default_ledger(), parent, harness, handle=handle, model=model,
                         agent_type=agent)
     except (ids.LedgerError, OSError) as err:
         raise Failure(str(err))
@@ -2313,7 +2487,7 @@ def session_role(ids, session):
     """The role that started `session`, from its agent ledger row; the default junior when the
     ledger has no row, or a row naming no role of this repository."""
     try:
-        record = ids.by_handle(ids.agents(ids.read_rows(ids.default_ledger())), session)
+        record = ledger_record(ids, session)
     except OSError:
         return AGENT
     role = record.get('agent_type') if record else None
@@ -2323,7 +2497,7 @@ def session_role(ids, session):
 def session_model(ids, session):
     """The model `session` started on, from its agent ledger row, else None."""
     try:
-        record = ids.by_handle(ids.agents(ids.read_rows(ids.default_ledger())), session)
+        record = ledger_record(ids, session)
     except OSError:
         return None
     return record.get('model') if record else None
@@ -2419,7 +2593,138 @@ def refuse_new_lane(orchestrator, issue):
         raise Capped(f'{count} unfinished pull requests, {refused}')
 
 
+def sonnet_lock(pull_request):
+    """The descriptor of an exclusive `flock` on the Sonnet senior of `pull_request`, beside the
+    session states. SonnetRefused when another holds it. The descriptor is not inherited across an
+    `exec`, and a forked launcher shares it, so the lock lasts as long as that launcher. Its name
+    does not end in `.lock`, since `script/canary` counts each such name there as a session. Name:
+    provisional, minted 2026-12-22 (UTC)."""
+    owner, repo, number = re.fullmatch(PULL_REQUEST_FORM, pull_request.lower()).groups()
+    path = session_path(f'{owner}-{repo}-{number}', '.sonnet-lock')
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        raise SonnetRefused(f'sonnet senior refused: a Sonnet senior already runs on '
+                            f'{pull_request}')
+    return fd
+
+
+def sonnet_starts(pull_request, hours):
+    """The Claude Sonnet seniors this host started on `pull_request` in the last `hours` hours,
+    from the session states, leaving out those that ended `launcher error`. A state whose `started`
+    cannot be read counts. Name: provisional, minted 2026-12-22 (UTC)."""
+    directory = os.path.dirname(session_path('x', '.json'))
+    try:
+        names = os.listdir(directory)
+    except FileNotFoundError:
+        return 0
+    oldest = utc_clock() - datetime.timedelta(hours=hours)
+    count = 0
+    for name in names:
+        state = read_state(os.path.join(directory, name)) if name.endswith('.json') else None
+        if (state is None or state.get('model') != CLAUDE_SONNET
+                or str(state.get('pull_request')).lower() != pull_request.lower()
+                or state.get('exit') == 'launcher error'):
+            continue
+        try:
+            recent = parse_utc(state.get('started')) > oldest
+        except (TypeError, ValueError):
+            recent = True
+        count += recent
+    return count
+
+
+def junior_state(session):
+    """`running`, `ended` or `unknown` (no state file) for the junior session `session`. Name:
+    provisional, minted 2026-12-22 (UTC)."""
+    state = read_state(session_path(session, '.json'))
+    if state is None:
+        return 'unknown'
+    if state.get('status') == 'ended' or not launcher_running(session):
+        return 'ended'
+    return 'running'
+
+
+def senior_present(pull_request, session):
+    """Whether a senior other than `session` runs or waits on `pull_request` on this host: a
+    session state of a lane role whose launcher runs, or a queued start of a lane role. Name:
+    provisional, minted 2026-12-23 (UTC)."""
+    def same(found):
+        return str(found).lower() == pull_request.lower()
+
+    directory = os.path.dirname(session_path('x', '.json'))
+    try:
+        names = os.listdir(directory)
+    except FileNotFoundError:
+        names = []
+    for name in names:
+        state = read_state(os.path.join(directory, name)) if name.endswith('.json') else None
+        other = name[:-len('.json')]
+        if (state is not None and other != session and state.get('agent') in LANE_ROLES
+                and same(state.get('pull_request')) and launcher_running(other)):
+            return True
+    orchestrator = load_orchestrator()
+    queue = orchestrator.snapshot(orchestrator.default_state_path())['queue']
+    for entry in queue:
+        queued = entry.get('args') or {}
+        if (queued.get('session') != session and queued.get('agent') in LANE_ROLES
+                and same(queued.get('pull_request'))):
+            return True
+    return False
+
+
+def refuse_sonnet_start(pull_request, session):
+    """The lock of the Claude Sonnet senior `session` on `pull_request`, once no other senior runs
+    or waits there and the pull request proves it due; SonnetRefused otherwise.
+    `script/sonnet_fallback.py` holds the rules. Name: provisional, minted 2026-12-22 (UTC)."""
+    fallback = load_sonnet_fallback()
+    fd = sonnet_lock(pull_request)
+    try:
+        try:
+            present = senior_present(pull_request, session)
+        except Exception as err:
+            raise SonnetRefused('sonnet senior refused: ' + ' '.join(str(err).split())[:200])
+        if present:
+            raise SonnetRefused(f'sonnet senior refused: a senior already runs or waits on '
+                                f'{pull_request}')
+        if sonnet_starts(pull_request, fallback.START_HOURS) >= fallback.START_LIMIT:
+            raise SonnetRefused(f'sonnet senior refused: {fallback.START_LIMIT} Sonnet seniors '
+                                f'started on {pull_request} in {fallback.START_HOURS} hours')
+        try:
+            triage = load_repo_script('triage')
+            stale = load_beside('stale_lanes', STALE_LANES_PATH)
+            senior_model = load_beside('senior_model', SENIOR_MODEL_PATH)
+            stale.load_review_trust = lambda: (triage, triage.trust.load_review_trust(
+                triage.config.load(), run=gh_read))
+            reason = fallback.refusal(
+                fallback.read(pull_request, gh_read), pull_request, stale,
+                stale.wait_author_trusted, senior_model.security_refusal, junior_state)
+        except Exception as err:
+            reason = ' '.join(str(err).split())[:200]
+        if reason is not None:
+            raise SonnetRefused(f'sonnet senior refused: {reason}')
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
 def run_start(args, admitted=None):
+    held = []
+    try:
+        return start_run(args, admitted, held)
+    finally:
+        # A detached launcher is forked inside and ends there, so only the parent, a queued start
+        # and a failure close these, and the launcher keeps its lock.
+        for fd in held:
+            os.close(fd)
+
+
+def start_run(args, admitted, held):
+    """`run_start`, which closes the descriptors this puts on `held`."""
     if admitted is None:
         refuse_gate()
     repository = getattr(args, 'repository', None)
@@ -2450,7 +2755,7 @@ def run_start(args, admitted=None):
     need_directory(args.worktree)
     model = args.model or role_model(role)
     refuse_model(model, role)
-    if args.detach and model in CLAUDE_CODE_MODELS:
+    if args.detach and model in CLAUDE_CODE_MODELS and role == REVIEW_ROLE:
         raise Failure('a Claude Code reviewer runs in the foreground; drop --detach')
     binary = find_claude() if model in CLAUDE_CODE_MODELS else find_binary()
     line = trailer(model)
@@ -2464,6 +2769,8 @@ def run_start(args, admitted=None):
         parent = parent_arg(args.parent)
         owner = owner_of(ids, parent)
         session = admitted['session'] if admitted is not None else mint_session()
+    if model == CLAUDE_SONNET:
+        held.append(refuse_sonnet_start(args.pull_request, session))
     orchestrator = load_orchestrator()
     state_path = orchestrator.default_state_path()
     if role in LANE_ROLES and args.pull_request is None:
@@ -2548,7 +2855,8 @@ def run_start(args, admitted=None):
                 orchestrator.release(session, state_path)
             except orchestrator.Error as err:
                 raise Failure(str(err))
-    state = {'session': session, 'owner': f'opencode@{host}/{agent}',
+    harness = 'claude-code' if model in CLAUDE_CODE_MODELS else 'opencode'
+    state = {'session': session, 'owner': f'{harness}@{host}/{agent}',
              'worktree': os.path.realpath(args.worktree),
              'branch': git_out(args.worktree, 'branch', '--show-current'),
              'pull_request': args.pull_request,
@@ -2559,9 +2867,13 @@ def run_start(args, admitted=None):
              'base': git_out(args.worktree, 'rev-parse', 'HEAD'),
              'runs': 1, 'status': 'running', 'launcher_pid': None,
              'started': utc_now(), 'ended': None, 'exit': None, 'summary': None}
+    def work():
+        if model in CLAUDE_CODE_MODELS:
+            return run_claude(binary, args.worktree, session, model, role, prompt, args.timeout)
+        return run_junior(binary, args.worktree, run_args, args.timeout, role)
+
     try:
-        return detach(session_path(session, '.json'), state,
-                      lambda: run_junior(binary, args.worktree, run_args, args.timeout, role))
+        return detach(session_path(session, '.json'), state, work)
     except BaseException:
         try:
             orchestrator.release(session, state_path)
@@ -2622,8 +2934,9 @@ def run_drain(args):
                 orchestrator.release(session, orchestrator.default_state_path())
             except orchestrator.Error as failed:
                 raise Failure(str(failed))
-            # A capped entry is dropped, so that it does not hold the ones behind it.
-            if not isinstance(err, Capped):
+            # A capped or refused Sonnet entry is dropped, so that it does not hold the ones
+            # behind it.
+            if not isinstance(err, (Capped, SonnetRefused)):
                 raise
             print(f"opencode_junior: dropped the queued start of {result['request'].get('lane')}: "
                   f"{err}", file=sys.stderr)
@@ -2912,7 +3225,7 @@ def run_status(args, count=None, now=None):
             except OSError:
                 records = {}
             ledger_records.append(records)
-        entry = ids.by_handle(ledger_records[0], row['session'])
+        entry = ledger_record(ids, row['session'], ledger_records[0])
         agent = entry.get('agent_type') if entry else None
         return agent if agent in ROLES else 'unknown'
 
@@ -3153,7 +3466,8 @@ def run_hand_off(args, table=None, pid=None, state_path=None):
     ids = load_agent_id()
     if ids.parse_brief_line(text) is not None:
         raise Failure('the brief begins with an Agent line; the launcher writes it')
-    caller = launched_session(process_arguments() if table is None else table, pid)
+    table = process_arguments() if table is None else table
+    caller = launched_session(table, pid) or launched_claude(table, pid)
     if (caller is None or caller[1] not in REVIEW_PARENTS
             or launched_row(caller[0], caller[2], state_path) is None):
         raise Failure('hand-off is only for a senior-engineer, lane or shepherd session that this '
@@ -3279,7 +3593,8 @@ def run_withdraw(args, table=None, pid=None):
     inside = inside_lane_session(table=table, pid=pid)
     caller = None
     if inside:
-        caller = launched_session(process_arguments() if table is None else table, pid)
+        table = process_arguments() if table is None else table
+        caller = launched_session(table, pid) or launched_claude(table, pid)
     found = False
     for ending in (HAND_OFF, HAND_OFF_STARTING):
         path = session_path(args.session, ending)
@@ -3610,6 +3925,28 @@ def launched_session(table, pid=None):
     return None
 
 
+def launched_claude(table, pid=None):
+    """`launched_session` for a Claude Code session: `(launcher pid, role, session)` of the
+    `claude` that the nearest launcher ancestor started on this process's own line, read from the
+    arguments `run_claude` writes (`-p --agent <role> --session-id <uuid>`, at their places after
+    the binary), with the session `session_of_claude` gives; else None. Name: provisional, minted
+    2026-12-22 (UTC)."""
+    ancestor = launcher_ancestor(table, pid)
+    if ancestor is None:
+        return None
+    at = os.getpid() if pid is None else pid
+    while table[at][0] != ancestor:
+        at = table[at][0]
+    words = table[at][1]
+    for b in (0, 1):
+        if (words[b + 1:b + 3] == ['-p', '--agent'] and words[b + 4:b + 5] == ['--session-id']
+                and len(words) > b + 5):
+            session = session_of_claude(words[b + 5])
+            if session is not None:
+                return ancestor, words[b + 3], session
+    return None
+
+
 def launched_row(ancestor, session, state_path=None):
     """The orchestrator row of `session`, held by the launcher `ancestor`, whose launcher still
     runs, else None. `snapshot` does not reclaim stale rows, so a row whose session lock is free is
@@ -3631,7 +3968,7 @@ def agent_of_session(session):
     ids = load_agent_id()
     ledger = ids.default_ledger()
     try:
-        record = ids.by_handle(ids.agents(ids.read_rows(ledger)), session)
+        record = ledger_record(ids, session)
     except OSError as err:
         raise Failure(f'cannot read the agent ledger {ledger}: {err.strerror}')
     return record['agent'] if record is not None else None
@@ -3794,6 +4131,9 @@ def parse(argv):
         raise Failure(f'--repository needs --agent {SEAT_ROLE}')
     if ns.repository is not None and ns.pull_request is not None:
         raise Failure('--repository names the repository; drop --pull-request')
+    if (command == 'start' and ns.model == CLAUDE_SONNET
+            and (not ns.detach or ns.pull_request is None or ns.issue is not None)):
+        raise Failure('a Claude Sonnet senior needs --detach and --pull-request')
     if ns.issue is not None:
         if not re.fullmatch(PULL_REQUEST_FORM, ns.issue):
             raise Failure(f'bad --issue {ns.issue!r}')
@@ -5014,8 +5354,8 @@ def selftest_nested_reviewers(expect):
                 expect('nested reviewer 9 an owner seat cannot start a Claude senior',
                        (first('secure.code'), first('secure.err'), secure),
                        ('1', 'opencode_junior: only a pull-request-reviewer runs on Claude '
-                             'through this launcher; the maintainer starts a Claude senior from '
-                             'a Claude Code session', None))
+                             'Opus through this launcher; the maintainer starts an Opus senior '
+                             'from a Claude Code session', None))
                 r = run('start', tmp, brief, '--agent', 'shepherd', '--parent', 'none',
                         '--detach', '--pull-request', 'o/r#3', FAKE_OPENCODE_SAY='done',
                         FAKE_OPENCODE_RUN=f'sh {q(shep)}', FAKE_OPENCODE_RUN_DONE=shep_done)
@@ -7650,9 +7990,9 @@ def selftest_claude(expect):
             agents = json.dumps({'pull-request-reviewer': {
                 'description': ' '.join(line.strip() for line in description),
                 'prompt': body, 'tools': tools}})
-            wanted = ['-p', '--agent', 'pull-request-reviewer', '--agents', agents,
-                      '--model', 'claude-opus-5-6', '--output-format', 'json',
-                      '--session-id', '<uuid>', '--settings',
+            wanted = ['-p', '--agent', 'pull-request-reviewer', '--session-id', '<uuid>',
+                      '--agents', agents, '--model', 'claude-opus-5-6', '--output-format', 'json',
+                      '--settings',
                       '{"switchModelsOnFlag": false}', '--permission-mode', 'dontAsk',
                       '--allowedTools', ', '.join(tools).replace(', ', ',')]
             marked = [w if w is not None else '<uuid>' for w in wanted]
@@ -7865,12 +8205,12 @@ def selftest_claude(expect):
                 ('a Claude senior',
                  launcher('start', tmp, brief, '--agent', 'senior-engineer', '--model',
                           CLAUDE_OPUS, '--parent', 'none'),
-                 'only a pull-request-reviewer runs on Claude through this launcher; the '
-                 'maintainer starts a Claude senior from a Claude Code session'),
+                 'only a pull-request-reviewer runs on Claude Opus through this launcher; the '
+                 'maintainer starts an Opus senior from a Claude Code session'),
                 ('a Claude junior',
                  launcher('start', tmp, brief, '--model', CLAUDE_OPUS, '--parent', 'none'),
-                 'only a pull-request-reviewer runs on Claude through this launcher; the '
-                 'maintainer starts a Claude senior from a Claude Code session'),
+                 'only a pull-request-reviewer runs on Claude Opus through this launcher; the '
+                 'maintainer starts an Opus senior from a Claude Code session'),
                 ('a detached Claude reviewer',
                  launcher('start', tmp, brief, '--agent', 'pull-request-reviewer', '--model',
                           CLAUDE_OPUS, '--parent', 'none', '--detach', '--pull-request',
@@ -7883,13 +8223,684 @@ def selftest_claude(expect):
                  'claude-code/claude-opus-5.6'),
                 ('continue a Claude Code session',
                  launcher('continue', tmp, claude_session, message),
-                 'a Claude Code reviewer is not continued; start a new one'),
+                 'a Claude Code session is not continued; start a new one'),
             ]
             expect('claude refusals',
                    [(label, r.returncode, message in r.stderr, empty_state())
                     for label, r, message in refusals],
                    [(label, 1, True, (0, 0)) for label, _r, _m in refusals])
     finally:
+        for name, value in previous.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
+def selftest_sonnet_senior(expect):
+    """A Claude Sonnet senior the launcher starts (#418): the start, each refusal of the proof, the
+    lock, the start limit, a queued entry that `drain` drops, the usage limit, the exact command,
+    the session's identity, what it may run inside itself and `status`. A stand-in `claude` and a
+    stand-in `gh` that answers only the fields a query asks for. No model, no network."""
+    names = ('XDG_CACHE_HOME', 'XDG_STATE_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
+             'AGENT_WORKFLOW_LEDGER', 'CLAUDE_BIN', 'PATH', 'FAKE_CLAUDE_OUT', 'FAKE_CLAUDE_CODE',
+             'FAKE_CLAUDE_ERR', 'FAKE_CLAUDE_RUN', 'FAKE_CLAUDE_DIR')
+    previous = {name: os.environ.get(name) for name in names}
+    script = os.path.abspath(__file__)
+    agent_id = os.path.join(os.path.dirname(script), 'agent_id')
+    q = shlex.quote
+    watched = []
+    stand_in_gh = r'''
+import json, os, re, sys
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+args = sys.argv[1:]
+if args[:2] == ['api', '--paginate']:
+    print('member')
+    sys.exit(0)
+if os.path.exists(os.path.join(ROOT, 'gh-fails')):
+    sys.exit('gh: no')
+words = dict(word.split('=', 1) for word in args if '=' in word)
+tokens = re.findall(r'\w+|[{}()]|[^\s\w{}()]+', words['query'])
+
+
+def past(i):
+    depth = 0
+    while True:
+        depth += {'(': 1, ')': -1}.get(tokens[i], 0)
+        i += 1
+        if not depth:
+            return i
+
+
+def selection(i):
+    tree, i = {}, i + 1
+    while tokens[i] != '}':
+        name, i = tokens[i], i + 1
+        if tokens[i] == '(':
+            i = past(i)
+        sub = {}
+        if tokens[i] == '{':
+            sub, i = selection(i)
+        tree[name] = sub
+    return tree, i + 1
+
+
+def prune(value, tree):
+    if isinstance(value, list):
+        return [prune(one, tree) for one in value]
+    if isinstance(value, dict):
+        return {key: prune(value[key], sub) if sub else value[key]
+                for key, sub in tree.items() if key in value}
+    return value
+
+
+with open(os.path.join(ROOT, 'pr-%s.json' % words['number'])) as f:
+    node = json.load(f)
+tree = selection(past(tokens.index('(')))[0]
+print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
+'''
+    member = {'__typename': 'User', 'login': 'member'}
+    app = {'__typename': 'Bot', 'login': 'nifeos-agents'}
+    outsider = {'__typename': 'User', 'login': 'stranger'}
+    stop = 'STOP sonnet-fallback'
+    body = '**Lane:** `lane/x` \u00b7 **Owner:** `none` since t\n\nSecurity: no\n'
+
+    def when(hour):
+        return f'2026-01-01T{hour:02d}:00:00Z'
+
+    def said(hour, text, author=member):
+        return {'createdAt': when(hour), 'body': text, 'author': author}
+
+    def raises_failure(thunk):
+        try:
+            thunk()
+        except Failure as err:
+            return str(err)
+        return None
+
+    def reviewed(hour, text, author=member):
+        return {'submittedAt': when(hour), 'body': text, 'author': author}
+
+    def listed(key, values, total=None):
+        return {'totalCount': len(values) if total is None else total,
+                'nodes': [{key: value} for value in values]}
+
+    def pull(comments=None, reviews=(), **changes):
+        node = {'state': 'OPEN', 'isDraft': True, 'isCrossRepository': False, 'body': body,
+                'lastEditedAt': None, 'createdAt': when(0), 'author': member,
+                'labels': listed('name', []), 'files': listed('path', []),
+                'closingIssuesReferences': {'totalCount': 0, 'nodes': []},
+                'comments': {'nodes': [said(1, stop)] if comments is None else list(comments)},
+                'reviews': {'nodes': list(reviews)}}
+        node.update(changes)
+        return node
+
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ['XDG_CACHE_HOME'] = os.path.join(tmp, 'cache')
+            os.environ['XDG_STATE_HOME'] = os.path.join(tmp, 'state')
+            os.environ['AGENT_WORKFLOW_LEDGER'] = os.path.join(tmp, 'agents.jsonl')
+            policy = os.path.join(tmp, 'policy.toml')
+
+            def slots(count):
+                with open(policy, 'w', encoding='utf-8') as f:
+                    f.write(f'[host]\nslots = {count}\nper_owner = 9\ndisk_floor_gb = 0\n'
+                            'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
+                            '[queue]\norder = "oldest-waiting-first"\n')
+
+            slots(9)
+            os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
+            bindir = os.path.join(tmp, 'bin')
+            os.mkdir(bindir)
+            with open(os.path.join(bindir, 'gh'), 'w') as f:
+                f.write(f'#!{sys.executable}\n{stand_in_gh}')
+            os.chmod(os.path.join(bindir, 'gh'), 0o755)
+            fake = os.path.join(tmp, 'fake_claude')
+            with open(fake, 'w') as f:
+                f.write('#!/bin/sh\n'
+                        'echo run >> "$FAKE_CLAUDE_DIR/runs"\n'
+                        'printf "%s\\n" "$@" > "$FAKE_CLAUDE_DIR/args"\n'
+                        'cat > "$FAKE_CLAUDE_DIR/stdin"\n'
+                        'if [ -n "$FAKE_CLAUDE_RUN" ]; then sh -c "$FAKE_CLAUDE_RUN"; fi\n'
+                        'printf "%s" "$FAKE_CLAUDE_ERR" >&2\n'
+                        'printf "%s" "$FAKE_CLAUDE_OUT"\n'
+                        'exit "${FAKE_CLAUDE_CODE:-0}"\n')
+            os.chmod(fake, 0o755)
+            os.environ['CLAUDE_BIN'] = fake
+            os.environ['PATH'] = bindir + os.pathsep + os.environ['PATH']
+            os.environ['FAKE_CLAUDE_DIR'] = tmp
+            os.environ['FAKE_CLAUDE_OUT'] = json.dumps(
+                {'type': 'result', 'subtype': 'success', 'is_error': False, 'num_turns': 9,
+                 'total_cost_usd': 0.1, 'result': 'done'})
+            for name in ('FAKE_CLAUDE_CODE', 'FAKE_CLAUDE_ERR', 'FAKE_CLAUDE_RUN'):
+                os.environ.pop(name, None)
+            tree = os.path.join(tmp, 'tree')
+            git_env = {key: value for key, value in os.environ.items()
+                       if not key.startswith('GIT_')}
+            for words in (['init', '-q', '-b', 'lane/x', tree],
+                          ['-C', tree, '-c', 'user.name=t', '-c', 'user.email=t@example.com',
+                           'commit', '-q', '--allow-empty', '-m', 'x']):
+                subprocess.run(['git', *words], env=git_env, check=True, capture_output=True)
+            brief = os.path.join(tmp, 'brief.md')
+            with open(brief, 'w') as f:
+                f.write('carry on')
+            ids = load_agent_id()
+            orchestrator = load_orchestrator()
+            parent = ids.mint(ids.default_ledger(), None, 'claude-code')
+
+            def put(number, node):
+                with open(os.path.join(tmp, f'pr-{number}.json'), 'w') as f:
+                    json.dump(node, f)
+
+            def read(name):
+                try:
+                    with open(os.path.join(tmp, name)) as f:
+                        return f.read()
+                except FileNotFoundError:
+                    return ''
+
+            def forget(*found):
+                for name in found:
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(os.path.join(tmp, name))
+
+            def words_of(pull_request):
+                return ['start', tree, brief, '--agent', 'senior-engineer', '--parent', parent,
+                        '--model', CLAUDE_SONNET, '--detach', '--pull-request', pull_request]
+
+            def run(*args, **extra):
+                return subprocess.run([script, *args], env=dict(os.environ, **extra), text=True,
+                                      stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+
+            def start(pull_request, **extra):
+                r = run(*words_of(pull_request), **extra)
+                session = session_of_text(r.stdout)
+                if session:
+                    watched.append(session)
+                return r, session
+
+            def until(test):
+                for _ in range(600):
+                    if test():
+                        return True
+                    time.sleep(0.05)
+                return False
+
+            def ended(session):
+                if session is None:
+                    return {}
+                until(lambda: not launcher_running(session))
+                return read_state(session_path(session, '.json')) or {}
+
+            def rows():
+                state = orchestrator.snapshot(orchestrator.default_state_path())
+                return len(state['rows']), len(state['queue'])
+
+            def said_by(r):
+                return r.returncode, r.stderr.split('\n')[0]
+
+            def refused(reason):
+                return 2, f'opencode_junior: sonnet senior refused: {reason}'
+
+            def proof(node, pull_request='o/r#2'):
+                """The refusal's reason for `node`, or None when the senior would start."""
+                put(pull_request.split('#')[1], node)
+                try:
+                    os.close(refuse_sonnet_start(pull_request, mint_session()))
+                except SonnetRefused as err:
+                    return str(err).replace('sonnet senior refused: ', '', 1)
+                return None
+
+            def lock_free(pull_request):
+                try:
+                    os.close(sonnet_lock(pull_request))
+                except SonnetRefused:
+                    return False
+                return True
+
+            def session_file(session, **fields):
+                write_state(session_path(session, '.json'), dict(fields, session=session))
+
+            # 1: the start, and 12 and 13 from the same run
+            put(1, pull())
+            forget('runs', 'args')
+            r, first = start('o/r#1')
+            state = ended(first)
+            owner = re.fullmatch(r'claude-code@([^/]+)/(.+)', str(state.get('owner')))
+            expect('sonnet 1 a proven pull request starts a senior',
+                   (r.returncode, state.get('model'), state.get('pull_request'),
+                    state.get('agent'), bool(owner), state.get('exit')),
+                   (0, CLAUDE_SONNET, 'o/r#1', 'senior-engineer', True, 0))
+            first = first or mint_session()
+            derived = claude_session_id(first)
+            got = read('args').splitlines()
+            tools = 'Bash,Read,Edit,Write,ToolSearch,WebFetch,WebSearch'
+            with open(os.path.join(ROOT, 'agents', 'senior-engineer.md')) as f:
+                description, prompt = split_source(f.read())
+            agents = json.dumps({'senior-engineer': {
+                'description': ' '.join(line.strip() for line in description),
+                'prompt': prompt, 'tools': tools.split(',')}})
+            expect('sonnet 12 the exact command', got,
+                   ['-p', '--agent', 'senior-engineer', '--session-id', derived, '--agents',
+                    agents, '--model', 'claude-sonnet-5-6', '--output-format', 'json',
+                    '--settings', '{"switchModelsOnFlag": false}', '--permission-mode',
+                    'dontAsk', '--allowedTools', tools])
+            agent = owner.group(2) if owner else None
+            expect('sonnet 12 the notes above the brief', read('stdin').split('\n')[1:4],
+                   [owner_note(local_host(), agent, 'claude-code'),
+                    trailer_note('Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>'),
+                    SONNET_NOTE])
+            sample = 'ses_0123456789abcdef0123456789'
+            records = ids.agents(ids.read_rows(ids.default_ledger()))
+            expect('sonnet 13 one identity for the session',
+                   (claude_session_id(sample), session_of_claude(claude_session_id(sample)),
+                    uuid.UUID(claude_session_id(sample)).version,
+                    session_of_claude(str(uuid.UUID(int=0))),
+                    [(record['agent'], record['harness'], record['handle'])
+                     for record in records.values()
+                     if record['handle'] in (first, 'session-' + derived)]),
+                   ('01234567-89ab-4cde-8f01-234567890000', sample, 4, None,
+                    [(agent, 'claude-code', 'session-' + derived)]))
+
+            # 2: no STOP
+            put(2, pull(comments=[]))
+            forget('runs')
+            before = len(ids.read_rows(ids.default_ledger()))
+            r, session = start('o/r#2')
+            expect('sonnet 2 with no STOP nothing starts',
+                   (said_by(r), read('runs'), rows(),
+                    len(ids.read_rows(ids.default_ledger())) - before, session),
+                   (refused('no trusted STOP sonnet-fallback line'), '', (0, 0), 0, None))
+
+            # 3: who may write the STOP, and where
+            none = 'no trusted STOP sonnet-fallback line'
+            expect('sonnet 3 the STOP line and its author',
+                   [proof(pull(comments=[said(1, stop, app)])),
+                    proof(pull(comments=[said(1, stop, app),
+                                         said(2, 'WAITING plan-review o/r#2', app)])),
+                    proof(pull(comments=[said(1, stop, outsider)])),
+                    proof(pull(comments=[said(1, f'```\n{stop}\n```')])),
+                    proof(pull(comments=[], body=body + stop + '\n')),
+                    proof(pull(comments=[said(1, stop + ' is what the shepherd writes')]))],
+                   [None, 'it waits on plan-review o/r#2', none, none, none, none])
+
+            # 4: a security lane
+            unstated = ('its body has no Security: no line; apply the test in '
+                        'script/senior_model, then add the line or start an Opus senior')
+            lane = body.replace('Security: no\n', '')
+            expect('sonnet 4 a security lane is refused',
+                   [proof(pull(labels=listed('name', ['security']))),
+                    proof(pull(files=listed('path', ['kernel/src/revoke.rs'])), 'nifeos/nife#2'),
+                    proof(pull(body=lane + 'Security: yes (a token)\n')),
+                    proof(pull(body=lane)),
+                    proof(pull(body=lane + 'Security: not decided\n')),
+                    proof(pull(body=lane + 'Security: no (texts only)\n'))],
+                   ['it carries the security label',
+                    'it changes kernel/src/revoke.rs, which the security test lists',
+                    'its body says Security: yes', unstated, unstated, None])
+            issue = {'number': 156, 'repository': {'nameWithOwner': 'nifeos/agent_workflow'},
+                     'labels': listed('name', [])}
+            expect('sonnet 4 a security issue is refused',
+                   proof(pull(closingIssuesReferences={'totalCount': 1, 'nodes': [issue]})),
+                   'its issue is nifeos/agent_workflow#156, a security lane')
+
+            # 5: the state of the pull request
+            draft = 'it is not an open draft'
+            ours = 'its branch or its author is not ours'
+            asked = 'an Ask: waits for its ruling'
+            expect('sonnet 5 the pull request itself',
+                   [proof(pull(body=body.replace('`none`', '`claude-code@h/x`'))),
+                    proof(pull(state='CLOSED')), proof(pull(isDraft=False)),
+                    proof(pull(isCrossRepository=True)), proof(pull(author=outsider)),
+                    proof(pull(labels=listed('name', ['needs-architect']))),
+                    proof(pull(comments=[said(1, stop), said(2, 'Ask: which way?')])),
+                    proof(pull(comments=[said(1, 'Ask: which way?'), said(2, stop)])),
+                    proof(pull(comments=[said(1, 'Ask: which way?'),
+                                         said(2, '## Ruling\n\ngo'), said(3, stop)])),
+                    proof(pull(comments=[said(1, stop), said(2, 'Ask: which way?')],
+                               reviews=[reviewed(3, '## Rulings read')]))],
+                   ['its owner line names claude-code@h/x', draft, draft, ours, ours,
+                    'it waits on needs-architect', asked, asked, None, asked])
+
+            # 6: what followed the STOP
+            gone_junior, busy_junior, no_junior = ('ses_' + c * 26 for c in 'abc')
+            session_file(gone_junior, status='ended', exit=0)
+            session_file(busy_junior, status='running')
+            held = take_lock(session_path(busy_junior, '.lock'))
+            try:
+                wait = 'WAITING plan-review o/r#2'
+                after = [
+                    proof(pull(comments=[said(1, stop), said(2, wait)])),
+                    proof(pull(comments=[said(1, stop), said(2, f'WAITING junior {busy_junior}')])),
+                    proof(pull(comments=[said(1, stop), said(2, wait)],
+                               reviews=[reviewed(3, '# Plan review of o/r#2\n\nfine')])),
+                    proof(pull(comments=[said(1, stop), said(2, f'WAITING junior {gone_junior}')])),
+                    proof(pull(comments=[said(1, stop), said(
+                        2, f'WAITING junior-start {gone_junior} on o/r#2')])),
+                    proof(pull(comments=[said(1, stop), said(
+                        2, f'WAITING junior-start {no_junior} on o/r#2')]))]
+            finally:
+                os.close(held)
+            expect('sonnet 6 a stale or answered STOP', after,
+                   ['it waits on plan-review o/r#2', f'it waits on junior {busy_junior}', None,
+                    None, None, f'it waits on junior-start {no_junior} on o/r#2'])
+
+            # 7 and 16: a second start while the first runs, and status of the first
+            put(7, pull())
+            forget('runs')
+            release = os.path.join(tmp, 'release')
+            holding = f'while [ ! -e {q(release)} ]; do sleep 0.05; done'
+            r, held_session = start('o/r#7', FAKE_CLAUDE_RUN=holding)
+            second, other = start('o/r#7', FAKE_CLAUDE_RUN=holding)
+            until(lambda: read('runs'))
+            held_session = held_session or mint_session()
+
+            def shown():
+                for line in run('status').stdout.split('\n'):
+                    if line.startswith(f'row {held_session} '):
+                        return (re.search(r' agent=(\S+)', line).group(1),
+                                re.search(r' target=(\S+)', line).group(1))
+                return None
+
+            with_state = shown()
+            state_file = session_path(held_session, '.json')
+            without_state = None
+            if os.path.exists(state_file):
+                os.rename(state_file, state_file + '.away')
+                without_state = shown()
+                os.rename(state_file + '.away', state_file)
+            open(release, 'w').close()
+            ended(held_session)
+            ended(other)
+            os.unlink(release)
+            expect('sonnet 7 a second start while the first runs is refused',
+                   (said_by(second), read('runs')),
+                   (refused('a Sonnet senior already runs on o/r#7'), 'run\n'))
+            expect('sonnet 16 status shows the run with its role and target',
+                   (with_state, without_state and without_state[0]),
+                   (('senior-engineer', 'o/r#7'), 'senior-engineer'))
+
+            # 8: the start limit
+            now = utc_now()
+            numbers = itertools.count(0x808000)
+
+            def started(count, **fields):
+                for _ in range(count):
+                    session_file(f'ses_{next(numbers):026x}', **dict(
+                        {'model': CLAUDE_SONNET, 'pull_request': 'o/r#8', 'started': now,
+                         'status': 'ended', 'exit': 0}, **fields))
+
+            started(9)
+            started(1, exit='launcher error')
+            started(1, started=when(0))
+            started(1, pull_request='o/r#88')
+            started(1, model=FLASH)
+            tenth = proof(pull(), 'o/r#8')
+            started(1)
+            expect('sonnet 8 the tenth start is allowed and the eleventh refused',
+                   (tenth, proof(pull(), 'o/r#8')),
+                   (None, '10 Sonnet seniors started on o/r#8 in 24 hours'))
+
+            # 9: a queued entry whose STOP is superseded
+            put(9, pull())
+            put(10, pull())
+            forget('runs')
+            slots(1)
+            blocker = 'ses_' + 'd' * 26
+            with subprocess.Popen(['sleep', '60']) as sleeper:
+                try:
+                    orchestrator.admit(orchestrator.load_policy(),
+                                       orchestrator.default_state_path(), {}, blocker, 'none',
+                                       'lane', pid=sleeper.pid)
+                    queued = [run(*words_of(f'o/r#{n}')).stdout.split(' (')[0] for n in (9, 10)]
+                finally:
+                    sleeper.kill()
+            orchestrator.release(blocker, orchestrator.default_state_path())
+            put(9, pull(body=body.replace('`none`', '`claude-code@h/x`')))
+            r = run('drain')
+            drained = session_of_text(r.stdout)
+            if drained:
+                watched.append(drained)
+            state = ended(drained)
+            expect('sonnet 9 drain drops a refused entry and starts the one behind it',
+                   (queued, r.returncode, r.stderr.split('\n')[0], state.get('pull_request'),
+                    read('runs'), rows()),
+                   (['orchestrator: queued 1', 'orchestrator: queued 2'], 0,
+                    'opencode_junior: dropped the queued start of tree: sonnet senior refused: '
+                    'its owner line names claude-code@h/x', 'o/r#10', 'run\n', (0, 0)))
+            slots(9)
+
+            # 10: what cannot be read
+            open(os.path.join(tmp, 'gh-fails'), 'w').close()
+            failed = proof(pull())
+            forget('gh-fails')
+            expect('sonnet 10 an unreadable pull request is refused',
+                   (failed, proof(pull(files=listed('path', ['README.md'], total=2))),
+                    proof(pull(labels=None))),
+                   ('gh: no', 'it has more files than one read shows',
+                    'the pull request cannot be read'))
+
+            # 11: the usage limit. This process is the parent, so a lock it keeps shows.
+            put(11, pull())
+            forget('runs')
+            os.environ.update(FAKE_CLAUDE_CODE='1', FAKE_CLAUDE_OUT='',
+                              FAKE_CLAUDE_ERR='usage limit reached')
+            text = io.StringIO()
+            with contextlib.redirect_stdout(text):
+                try:
+                    code = run_start(parse(words_of('o/r#11'))[1])
+                except Failure as err:
+                    code = str(err)
+            limited = session_of_text(text.getvalue())
+            if limited:
+                watched.append(limited)
+            state = ended(limited)
+            free = (lock_free('o/r#11'), rows())
+            r, again = start('o/r#11')
+            ended(again)
+            for name in ('FAKE_CLAUDE_CODE', 'FAKE_CLAUDE_ERR'):
+                os.environ.pop(name)
+            expect('sonnet 11 the usage limit changes nothing',
+                   (code, state.get('exit'), state.get('summary'), free, r.returncode,
+                    read('runs')),
+                   (0, 'launcher error',
+                    'launcher error: Claude Code did not start the senior-engineer: usage limit '
+                    'reached', (True, (0, 0)), 0, 'run\nrun\n'))
+
+            # 14: from inside the senior
+            put(14, pull())
+            another = 'ses_' + 'e' * 26
+            write_state(session_path(another, HAND_OFF), {'session': another,
+                                                           'by': 'ses_' + 'f' * 26})
+            done = os.path.join(tmp, 'inside.done')
+
+            def call(name, *words):
+                at = q(os.path.join(tmp, name))
+                return (f'env -u FAKE_CLAUDE_RUN {q(script)} {" ".join(words)} > {at}.out '
+                        f'2> {at}.err; echo $? > {at}.code')
+
+            inside = os.path.join(tmp, 'inside.sh')
+            start_words = [q(tree), q(brief), '--parent', '"$ME"']
+            with open(inside, 'w') as f:
+                f.write('\n'.join([
+                    'U=$(awk \'/^--session-id$/{getline; print; exit}\' "$FAKE_CLAUDE_DIR/args")',
+                    f'ME=$({q(agent_id)} show "session-$U" | '
+                    "awk '$1==\"agent\"{print $2; exit}')",
+                    f'J=$({q(script)} mint --parent "$ME" | '
+                    "awk '$1==\"session\"{print $2}')",
+                    f'echo "$J" > {q(tmp)}/junior',
+                    call('offer', 'hand-off', q(tree), q(brief), '--session', '"$J"',
+                         '--pull-request', "'o/r#14'"),
+                    call('mine', 'withdraw', '"$J"'),
+                    call('theirs', 'withdraw', another),
+                    call('reviewer', 'start', *start_words, '--agent', 'pull-request-reviewer',
+                         '--model', CLAUDE_OPUS),
+                    call('senior', 'start', *start_words, '--agent', 'senior-engineer',
+                         '--model', CLAUDE_SONNET, '--detach', '--pull-request', "'o/r#14'"),
+                    f'touch {q(done)}']) + '\n')
+            r, session = start('o/r#14', FAKE_CLAUDE_RUN=f'sh {q(inside)}')
+            ended(session)
+
+            def result(name):
+                text = read(name + '.err') or read(name + '.out')
+                return read(name + '.code').strip(), text.split('\n')[0]
+
+            junior = read('junior').strip()
+            expect('sonnet 14 a senior hands off and withdraws its junior',
+                   (os.path.exists(done), result('offer'), result('mine'), result('theirs')),
+                   (True, ('0', f'WAITING junior-start {junior} on o/r#14'),
+                    ('0', f'withdrawn {junior}'),
+                    ('1', 'opencode_junior: a launched session withdraws only a hand-off of its '
+                          'own')))
+            expect('sonnet 14 a senior starts no reviewer and no senior',
+                   (result('reviewer'), result('senior')),
+                   (('1', f'opencode_junior: --agent {REVIEW_ROLE} inside a lane session is '
+                          'allowed only to the senior-engineer, lane or shepherd that the '
+                          'launcher started, which waits for it'),
+                    ('1', 'opencode_junior: --detach is refused inside a lane session: the '
+                          'detached launcher dies with this tool call; launch the child from the '
+                          'session that started this one')))
+            os.unlink(session_path(another, HAND_OFF))
+
+            # 17a: only a comment line that the pass sees too
+            stop_forms = [pull(comments=[], reviews=[reviewed(1, stop)]),
+                          pull(comments=[said(1, f'> {stop}')]),
+                          pull(comments=[said(1, f'- {stop}')]),
+                          pull(comments=[said(1, f'  {stop}  ')])]
+            expect('sonnet 17a only a comment line that is the STOP starts',
+                   [proof(node, 'o/r#17') for node in stop_forms], [none, none, none, None])
+
+            # 17b: a senior that runs or waits on the pull request
+            put(18, pull())
+            forget('runs')
+            own, other = 'ses_' + '1' * 26, 'ses_' + '2' * 26
+            already = 'a senior already runs or waits on o/r#18'
+            waiting = {'session': other, 'agent': 'senior-engineer', 'pull_request': 'o/r#18',
+                       'worktree': tree}
+            state_path = orchestrator.default_state_path()
+
+            def queue_holds(*entries):
+                orchestrator.save_state(state_path, {'rows': [], 'last_prune': None, 'queue': [
+                    {'requested': when(0), 'owner': 'none', 'lane': 'tree', 'args': entry}
+                    for entry in entries]})
+
+            def seen(session, running, **fields):
+                state = dict({'status': 'running', 'agent': 'lane', 'pull_request': 'o/r#18'},
+                             **fields)
+                session_file(session, **state)
+                held = take_lock(session_path(session, '.lock')) if running else None
+                try:
+                    r, started_session = start('o/r#18')
+                    ended(started_session)
+                    return said_by(r), rows()
+                finally:
+                    if held is not None:
+                        os.close(held)
+                    os.unlink(session_path(session, '.json'))
+
+            live = seen(other, True)
+            queue_holds(waiting)
+            r, _session = start('o/r#18')
+            queued_one = (said_by(r), rows(), read('runs'))
+            queue_holds()
+            said_refused = f'opencode_junior: sonnet senior refused: {already}'
+            expect('sonnet 17b a live or a queued senior holds the start',
+                   (live, queued_one),
+                   (((2, said_refused), (0, 0)), ((2, said_refused), (0, 1), '')))
+            quiet = [seen(other, False, status='ended'),
+                     seen(other, True, pull_request='o/r#19'),
+                     seen(other, True, agent=AGENT)]
+            session_file(own, status='running', agent='senior-engineer', pull_request='o/r#18')
+            held = take_lock(session_path(own, '.lock'))
+            queue_holds(dict(waiting, session=own))
+            try:
+                os.close(refuse_sonnet_start('o/r#18', own))
+                mine = None
+            except SonnetRefused as err:
+                mine = str(err)
+            finally:
+                os.close(held)
+                queue_holds()
+                os.unlink(session_path(own, '.json'))
+            expect('sonnet 17b an ended senior, another pull request and the start itself do not',
+                   (quiet, mine), ([((0, ''), (0, 0))] * 3, None))
+
+            # 17c: whatever starts Sonnet also holds the pass
+            passing = load_beside('orchestrator_pass',
+                                  os.path.join(ROOT, 'script', 'orchestrator_pass.py'))
+            stale = load_beside('stale_lanes', STALE_LANES_PATH)
+            fallback = load_sonnet_fallback()
+            triage = load_repo_script('triage')
+            stale.load_review_trust = lambda: (triage, triage.trust.load_review_trust(
+                triage.config.load(), run=gh_read))
+            records = {'own': {'handle': 'ses_junior', 'parent': 'senior'},
+                       'senior': {'handle': 'ses_senior', 'parent': None, 'model': FLASH,
+                                  'harness': 'opencode', 'agent_type': 'senior-engineer'}}
+            stub_ids = type('Ids', (), {'by_handle': staticmethod(
+                lambda found, handle: next((record for record in found.values()
+                                            if record['handle'] == handle), None))})()
+            launcher = type('Launcher', (), {
+                '__getattr__': lambda self, name: globals()[name]})()
+            stub = type('Stub', (), {'junior': launcher, 'clock': staticmethod(utc_clock)})()
+            found = {'session': 'ses_junior', 'worktree': tree, 'pull_request': 'o/r#17'}
+
+            def held_by_pass(text):
+                answer = type('Answer', (), {'labels': [], 'total': 1, 'comments': [text]})()
+                return passing.Round.why_held(stub, found, answer, stub_ids, records)
+
+            table = [stop, f'  {stop}\t', f'{stop}\r\nmore', f'said\n{stop}\nmore', f'> {stop}',
+                     f'- {stop}', f'```\n{stop}\n```', f'{stop} is what the shepherd writes']
+            starts = [fallback.refusal(
+                pull(comments=[said(1, text)]), 'o/r#17', stale, stale.wait_author_trusted,
+                load_beside('senior_model', SENIOR_MODEL_PATH).security_refusal, junior_state)
+                is None for text in table]
+            expect('sonnet 17c what starts Sonnet holds the pass',
+                   (starts, [held_by_pass(text) for text, one in zip(table, starts) if one]),
+                   ([True] * 4 + [False] * 4, ['sonnet fallback'] * 4))
+
+            # 18: the refusals of the parse form and of continue
+            words = words_of('o/r#1')
+            forms = [[word for word in words if word != '--detach'],
+                     words[:words.index('--pull-request')],
+                     [*words, '--issue', 'o/r#1']]
+            r = run('continue', tree, first, brief)
+            expect('sonnet 18 the start form and continue are refused',
+                   ([raises_failure(lambda form=form: parse(form)) for form in forms], said_by(r)),
+                   (['a Claude Sonnet senior needs --detach and --pull-request'] * 3,
+                    (1, 'opencode_junior: a Claude Code session is not continued; start a new one')))
+
+            # 19: the lock of a start is not a session's lock, which `script/canary` counts
+            def locks():
+                directory = os.path.dirname(session_path('x', '.json'))
+                return sorted(name for name in os.listdir(directory) if name.endswith('.lock'))
+
+            put(31, pull(comments=[]))
+            before = locks()
+            r, _session = start('o/r#31')
+            expect('sonnet 19 the lock of a start is no session',
+                   (said_by(r), locks(),
+                    os.path.exists(session_path('o-r-31', '.sonnet-lock'))),
+                   (refused(none), before, True))
+
+            # 15: which role runs on which Claude model
+            sonnet_only = ('only a senior-engineer or lane runs on Claude Sonnet through this '
+                           'launcher')
+            expect('sonnet 15 each Claude model has its roles',
+                   [raises_failure(lambda m=m, role=role: refuse_model(m, role))
+                    for m, role in ((CLAUDE_SONNET, REVIEW_ROLE), (CLAUDE_SONNET, AGENT),
+                                    (CLAUDE_OPUS, 'senior-engineer'),
+                                    (CLAUDE_SONNET, 'senior-engineer'), (CLAUDE_SONNET, 'lane'),
+                                    (CLAUDE_OPUS, REVIEW_ROLE))],
+                   [sonnet_only, sonnet_only,
+                    'only a pull-request-reviewer runs on Claude Opus through this launcher; the '
+                    'maintainer starts an Opus senior from a Claude Code session',
+                    None, None, None])
+    finally:
+        for session in watched:
+            state = read_state(session_path(session, '.json'))
+            if state is not None and launcher_running(session):
+                with contextlib.suppress(ProcessLookupError, PermissionError, TypeError):
+                    os.kill(state['launcher_pid'], signal.SIGTERM)
         for name, value in previous.items():
             if value is None:
                 os.environ.pop(name, None)
@@ -9010,6 +10021,7 @@ def selftest_cases():
     selftest_nested_reviewers(expect)
     selftest_hand_off(expect)
     selftest_claude(expect)
+    selftest_sonnet_senior(expect)
     selftest_reap(expect)
     selftest_orchestrator(expect)
     load_unfinished_cap().selftest(expect)

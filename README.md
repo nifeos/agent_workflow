@@ -41,7 +41,7 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/installation_token --selftest`, `script/app_installations --selftest`,
 `script/sandbox --selftest`, `script/ownership_table --selftest`,
 `script/visible_text --selftest`, `script/owners --selftest`, `script/gh_reads --selftest`,
-`script/stable --selftest`, `script/stable_worktree --selftest`,
+`script/stable --selftest`, `script/stable_worktree --selftest`, `script/canary --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
 duplicate action or a missing owner definition is a red run.
@@ -99,6 +99,25 @@ and `script/opencode_junior drain` in its place. Its returning senior is a child
 shepherd's script, since the stand-in for opencode has no `subagent` tool. `read.py`, `ruling.py`
 and `deps.py migrate` are not run; and the stand-in knows only what is written in it, so a change in
 GitHub's own answers is not seen.
+
+## The canary
+
+`script/canary` seats one repository owner in one repository, with the real launcher and real
+models, counts everything that seat causes, and stops it when a limit is passed: the sessions, the
+Opus sessions, the Flash tokens, the Flash dollars, the Opus tokens or the minutes. It has its own
+state and cache, so it counts only its own runs and closing its gate stops no run of the fleet. It
+checks the limits only, not that an issue was merged.
+
+No repository is set in `script/canary.toml`, so `script/canary run` refuses. Each live run needs
+calef's word.
+
+- `script/canary run` runs one canary and prints its report.
+- `script/canary stop` stops what a canary that was killed left running.
+
+Its files are in `$XDG_STATE_HOME/agent_workflow/canary/` (by default under `~/.local/state`): one
+folder for each run, with `run.json`, `report.txt`, that run's own policy and repository owner
+settings, and its own state and cache. Its docstring gives the counts, the stop and what it cannot
+do.
 
 ## Model routing
 
@@ -534,10 +553,13 @@ Some work stays on Claude:
   ends
   (`skills/queue/SKILL.md`, "The watch run"). Either way its mechanical actions go to DeepSeek
   V4.1 Flash 1017 juniors through `script/opencode_junior`.
+- The Claude Sonnet senior of a lane whose plan was sent back twice. It runs under Claude Code,
+  and `script/opencode_junior` starts it from `STOP sonnet-fallback` when the pull request proves it
+  due (`skills/queue/SKILL.md`, "The Sonnet senior"); a security lane is always refused.
 - The Claude Opus plan and final reviews of a Flash lane, and the senior and reviews of a
   security lane. They run under Claude Code on the subscription, never through a gateway. The
   launcher starts a reviewer with `--model claude-code/claude-opus-5.6` and refuses every other
-  role on Claude, so the maintainer starts a security lane's senior. A review that Opus 5.6
+  role on Claude Opus, so the maintainer starts a security lane's senior. A review that Opus 5.6
   declines runs once more on Opus 5.5 (`script/review_wait`). A launched senior starts its own
   reviewer in the foreground (`start --agent pull-request-reviewer --parent <its agent>`), counted
   in `status`; a refused one waits in the host's review list (`script/review_wait`), and the rule
@@ -643,6 +665,10 @@ there, "Unattended passes hold this repository: two owner seats in a row failed"
 to the open one. Close the issue to end the hold. A provider refusal or a stopped run does not
 count. A hold costs one REST request in each pass that would otherwise have seated the repository.
 
+At the cap on unfinished pull requests a pass seats an owner for a ready issue only when the
+launcher would start its lane, which costs one search and the two member lists in each pass that has
+such an issue to decide.
+
 The policy may hold `[pass]` with `starts_per_day`, 200 when absent; 0 means that a pass starts
 nothing. It counts only the starts that passes make, not what a started run starts in turn and not a
 start a person makes, so it stops a loop that runs away and is not a budget. 200 is above the
@@ -650,6 +676,14 @@ roughly 165 starts that the 24 hours before it was chosen would have made, with 
 65 owner seats on one host. A launcher from a checkout older than the one that added `[pass]`
 refuses a policy file that holds it ("unknown section"), so add the section only after the checkout
 that the fleet runs from has it. The names `pass` and `starts_per_day` are provisional.
+
+`[pass]` may also hold `seat_first` and `seat_skip`, lists of `<owner>/<repo>` that are empty when
+absent, and `seats_max`, which is no limit when absent: passes seat the first list before the other
+repositories and the second never, and start no owner while `seats_max` of them run or are queued on
+the host, whoever started them (0 seats nobody). A checkout from before these keys refuses the whole
+file ("unknown key"), so add them only once every checkout on the host that starts runs has them,
+and take them out before one goes back behind them. `script/orchestrator pass --dry-run` shows what
+they do. The three names are provisional.
 
 ### The timer
 
@@ -677,7 +711,9 @@ hourly sweep; the watch runs that an ended sweep, shepherd or senior asks for; a
 owner in each repository that has work. It does not start: the senior that answers a review, which
 the
 next sweep starts; a run that a reboot or a signal cut short (nifeos/agent_workflow#387); a senior
-on Claude for a security lane, or on Sonnet after a second send-back; and anything that waits on a
+on Claude for a security lane; a Claude Sonnet senior after a second send-back, which
+`script/opencode_junior` starts from `STOP sonnet-fallback` when the session that runs the
+orchestrator asks it (`skills/queue/SKILL.md`, "The Sonnet senior"); and anything that waits on a
 person's ruling. It merges nothing itself: the runs it starts arm pull requests by their own rules.
 
 ## The promoted commit
@@ -780,20 +816,23 @@ stalled: the owner line names an owner or its newest waiting line is an unanswer
 or `final-review ` wait, neither the head commit nor the body has changed for 20 minutes
 (`--minutes N`), no check is running on the head, and there is no merge-queue entry. It prints
 one line each, with the owner, the minutes idle, a route and its cause, and the last `WAITING`
-reason, and exits 1 when it lists any. Only a pull request by a trusted author is listed, and only a
-trusted author's `WAITING` line counts. The shepherd's hourly sweep runs it
-(`skills/queue/SKILL.md`), and acts on each line's route (`agents/shepherd.md`, "Stalled lanes"); a
-listing alone never releases an owner line. Private repositories are left out.
+reason, and exits 1 when it lists any. It also lists a pull request whose owner is on another host
+and has shown no activity for two hours, and one that is ready, CLEAN, not held and not armed. Only a
+pull request by a trusted author is listed, and only a trusted author's `WAITING` line counts. The
+shepherd's hourly sweep runs it (`skills/queue/SKILL.md`), and acts on each line's route
+(`agents/shepherd.md`, "Stalled lanes"); only a `new-lane` or `release` route releases an owner line.
+Private repositories are left out.
 
 The route comes from the state of the owner, and of each owner string its `WAITING` reason names,
 as `script/owner_state show` gives it on this machine ("Owner state"): `leave` while one of them
 is running, `resume` for an owner idle in the caller's own session, `new-lane` for an owner that
 has ended with nothing it waits on still running, `review` for an owner `none` whose newest wait
 is an unanswered `plan-review` or `final-review` wait, `junior-start` for an owner that is the
-junior of a hand-off waiting on this machine, and `maintainer` for everything else, including an
-owner running for longer than `--running-minutes` (default 180), since an end event can be lost. An
-answered review wait prints `answered` before `waiting` and routes `new-lane`. The rules are at the
-top of the script.
+junior of a hand-off waiting on this machine, `arm` for a ready pull request nobody armed, `release`
+for an owner on another host that has gone stale (a live one there reads `leave`), and `maintainer`
+for everything else, including an owner running for longer than `--running-minutes` (default 180),
+since an end event can be lost. An answered review wait prints `answered` before `waiting` and routes
+`new-lane`. The rules are at the top of the script.
 
 It runs one GraphQL search, about 3 points per 50 pull requests, and at most one member-list read
 for each trusted organization, reads the owner state from this machine's files, and changes nothing.

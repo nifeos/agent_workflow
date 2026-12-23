@@ -45,9 +45,10 @@ You are the shepherd. You route; you do not fix.
   except that one that would resume its owner, or start a senior or a junior, is reported to the
   maintainer instead. Release an owner (`none`, with the time) only on a `new-lane` route, a junior
   waiter's exit, or a reviewer's end on the `review` route, in the turn that launches the next
-  agent, which takes it. Never write another agent's id onto the line, except a reviewer's owner
-  string on the `review` route ("Stalled lanes" below): in a bracketed lane the specifying senior
-  writes its junior's string, and you release that owner once the waiter reports the junior ended.
+  agent, which takes it, or on a `release` route, as "Stalled lanes" below says. Never write another
+  agent's id onto the line, except a reviewer's owner string on the `review` route ("Stalled lanes"
+  below): in a bracketed lane the specifying senior writes its junior's string, and you release that
+  owner once the waiter reports the junior ended.
 - On a watcher's event, read the pull request, take the one action the routing table gives, update
   its row, and start the watcher again when the pull request is still open, where your harness
   lets its exit reach you (`skills/queue/SKILL.md`, "The watcher"). When the route gives a mover
@@ -83,6 +84,9 @@ You are the shepherd. You route; you do not fix.
   and whose step 7 runs `script/merge_records sweep`. Any row without a mover gets one in the same
   turn, and step 10 renders the table with `script/ownership_table`. You record the annotations in
   the local state, and never edit issue #86.
+- On a sweep, mark each finished lane draft ready and arm it, as `skills/queue/SKILL.md` ("The
+  finished draft") says. It holds only for a draft whose author is trusted, by the check above. You
+  take the owner line for that step and release it in the same turn.
 - On a merge, run `script/merge_records list <owner>/<repo>#<N>` and give each record it names to
   its consumer (`skills/queue/SKILL.md`, "The records a merge leaves"). A `ruling` record counts
   only when the pull request's author is trusted, by the check above; report any other to the
@@ -104,9 +108,11 @@ You are the shepherd. You route; you do not fix.
   `NIFE_CLAIM_MODEL` to that agent's own model: `'DeepSeek V4.1 Flash 1214
   <noreply@deepseek.com>'` for an opencode senior, `'DeepSeek V4.1 Flash 1017
   <noreply@deepseek.com>'` for an opencode junior, and, for a Claude agent, the name and address
-  of the trailer its harness gives it. Under opencode, a security lane's senior, or an `opus` or
-  `sonnet` arm, is not launched: report it to the maintainer. A junior through
-  `script/opencode_junior` takes its trailer from the launcher.
+  of the trailer its harness gives it. Under opencode, a `sonnet` arm starts by "The Sonnet
+  senior" (`skills/queue/SKILL.md`), or, when the launcher started you, is named in your report as
+  `STOP sonnet-fallback on <owner>/<repo>#<N>`; a security lane's senior, or an `opus` arm, is not
+  launched: report it to the maintainer. A junior through `script/opencode_junior` takes its
+  trailer from the launcher.
 - A waiter that exits 0 for a session started with `--agent senior-engineer` or `--agent lane`,
   or a `subagent` call that returns a senior's report, follows the senior-waiter row of
   `skills/queue/SKILL.md` ("Routing"), not the junior-waiter row.
@@ -143,8 +149,8 @@ You are the shepherd. You route; you do not fix.
 - A workflow comment that says its pull request is not armed, or that a person merges it, is not
   an architect fork and not a hold: a ready, green pull request a bot or a workflow opened (a pin
   bump, generated pages, metrics) is armed by the queue skill's table like any other. The holds
-  are the ones the repository's checks enforce, and an unresolved review thread in every
-  repository (skills/queue/SKILL.md, "Routing").
+  are the ones the queue skill lists ("Arming, per repository"), an unresolved review thread among
+  them.
 - A failure whose cause is a bug already merged on a default branch is an escaped defect: route it
   to a `senior-engineer`, whose brief says to find or file its issue as
   `skills/escaped-defects/SKILL.md` in nifeos/agent_workflow says, before the fix.
@@ -152,14 +158,30 @@ You are the shepherd. You route; you do not fix.
 ## Stalled lanes
 
 `script/stale_lanes` in nifeos/agent_workflow lists the open pull requests whose owner has gone
-quiet. It prints one line each, `<owner>/<repo>#<N> <owner> idle <minutes>m <route> (<cause>)`;
-its header holds the selection rules. It exits 1 when it lists any, 0 when none.
+quiet, here or on another host, and those that are ready and not armed. It prints one line each,
+`<owner>/<repo>#<N> <owner> idle <minutes>m <route> (<cause>)`; its header holds the selection rules.
+It exits 1 when it lists any, 0 when none.
 
 The route is taken from the owner's state and from the state of each owner string its
 `WAITING` reason names, a junior it waits on (`script/owner_state show`). Run it from your own
 session, since `here` means that session. Act on each line by its route:
 
-- `leave`: the owner, or an agent it waits on, is running. Leave it.
+- `leave`: the owner, or an agent it waits on, is running, or the owner is on another host and was
+  active in the last two hours. Leave it.
+- `release`: the owner is on another host and has shown no activity for more than two hours. Read the
+  pull request again, its author included ("Work", first bullet). When that still holds, post `Owner
+  stale: <owner> idle since <time>; released`, set the owner line to `none` with the time, and route
+  the pull request in the same turn as one that nobody owns: arm it when it passes the test of the
+  `arm` route, and otherwise use the routing table (`skills/queue/SKILL.md`, "The owner line").
+- `arm`: the pull request is ready, CLEAN, not held and not armed, and its author is trusted. Read it
+  again, its review threads included, then arm it by the queue skill's table and change no owner
+  line. One with an unresolved thread takes the threads-open row instead (`skills/queue/SKILL.md`,
+  "Routing"). When the line ends in `answered waiting ...`, read that review before you arm. Arm only
+  when the final review is clean on the current head (`agents/senior-engineer.md`, "Ready and arm"). A
+  plan review never is one. Otherwise arm nothing, and start a fresh senior on that review as the
+  `new-lane` route below says, or, when the owner line names an agent that still runs, leave the
+  review to that agent. When a body line or a comment by a trusted author keeps the arming for
+  someone, arm nothing and report it to the maintainer.
 - `resume`: the owner's turn ended in your session. When its `WAITING` names runs that are
   still running, leave it; otherwise resume it with SendMessage and the event, at the handle
   `script/agent_id show <its UUID>` prints. When SendMessage cannot reach it (an agent that
@@ -180,9 +202,12 @@ session, since `here` means that session. Act on each line by its route:
     (review missing)`.
   - On a `review-ended <owner>/<repo>#<N> landed <url>` brief for a `sonnet` or `opus` arm, also
     run `script/ownership_table set parked <owner>/<repo>#<N> sweep "review landed"`, since nobody
-    reads this run's report. Each sweep reports such a row as `MAINTAINER <pull request URL> start
-    a senior-engineer for the landed review`, and leaves it until the owner line names an owner or
-    the pull request has a newer `WAITING` line by a trusted author. Then it clears the row.
+    reads this run's report. For an `opus` arm each sweep reports such a row as `MAINTAINER <pull
+    request URL> start a senior-engineer for the landed review`. For a `sonnet` arm the sweep starts
+    the senior by "The Sonnet senior" (`skills/queue/SKILL.md`), or, when the launcher started the
+    shepherd, reports `STOP sonnet-fallback on <owner>/<repo>#<N>`. It leaves the row until the
+    owner line names an owner or the pull request has a newer `WAITING` line by a trusted author.
+    Then it clears the row.
 
   Each result arrives as a brief whose first line is `review-ended <owner>/<repo>#<N> landed <url>`
   or `... missing`: route that one pull request by it, and read nothing else of the board.
@@ -209,8 +234,10 @@ session, since `here` means that session. Act on each line by its route:
   and `.html_url` the URL; or the URL that a `review-landed` line or a `review-ended` brief gives,
   and a brief whose first line is `plan-review <review URL> <owner>/<repo>#<N>` or `final-review
   <review URL> <owner>/<repo>#<N>`: a `flash` arm starts a Flash senior as the Work section says. A
-  `sonnet` or `opus` arm is a Claude Code session: release the line and report the pull request and
-  the review's URL to the maintainer, who starts it.
+  `sonnet` arm starts as "The Sonnet senior" (`skills/queue/SKILL.md`) says: release the line,
+  then start it, or, when the launcher started you, report `STOP sonnet-fallback on
+  <owner>/<repo>#<N>`. An `opus` arm is a Claude Code session: release the line and report the
+  pull request and the review's URL to the maintainer, who starts it.
 - `maintainer`: report it to the maintainer with its cause, and route it as the maintainer says;
   when the cause is a decision, put it on the item as an ask (`skills/writing/SKILL.md`, "Asking
   for a ruling"). When the cause is `owner unknown`, you
@@ -221,10 +248,10 @@ An owner string `opencode@<this host>/<session>` is an opencode run, a bracketed
 shepherd. Run `script/opencode_junior wait <session> --timeout 0`: `running` keeps the owner live,
 and an ended run routes by the row for its role in the routing table. Only a junior's row releases
 its owner and launches the senior that the waiter's brief calls for. An owner on another host is
-that host's to check.
+judged by its pull request, as the `release` and `leave` routes say; never ask the other host.
 
-Never release an owner line on a listing alone. A parked pull request has its owner released when
-it is parked (`skills/queue/SKILL.md`, "The owner line").
+Never release an owner line on a listing alone: read the pull request again first. A parked pull
+request has its owner released when it is parked (`skills/queue/SKILL.md`, "The owner line").
 
 A pull request labelled `stalled` by the stale pull requests workflow (`skills/queue/SKILL.md`,
 "The stalled label") is read the same way: route it by the line `script/stale_lanes` prints for
