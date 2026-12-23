@@ -371,9 +371,10 @@ The same `per_owner` value bounds seats per repository and a seat's lanes at onc
 whose `per_owner` is below `[ledger] wip_limit` fills a seat's lanes only that far (the built-in
 default, 1, allows one). It is never queued: a refusal prints
 `opencode_junior: not admitted (<reason>); a seat lane is never queued` and exits 1, with
-nothing recorded. The state names the issue under `issue` and the seat's session under
-`seat_session`. The name `--issue` and the term seat lane are provisional, minted 2026-12-21
-(UTC) in nifeos/agent_workflow#320.
+nothing recorded. One such reason is `slots kept <n> for waiting work, <m> free`: a pass keeps
+those slots from new work (`script/orchestrator_pass.py`, "THE KEPT SLOTS"). The state names the
+issue under `issue` and the seat's session under `seat_session`. The name `--issue` and the term
+seat lane are provisional, minted 2026-12-21 (UTC) in nifeos/agent_workflow#320.
 When the seat's run ends, however it ends, its launcher stops every seat lane still running
 (`stop_seat_lanes`), so a seat launches nothing that outlives it. Its `wait` brief opens
 `lane <session> <succeeded|failed> <owner>/<repo>#<N>` and wakes no senior.

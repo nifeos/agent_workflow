@@ -32,7 +32,10 @@ call ends as failed, a pass then starts nothing on that provider for 30 minutes,
 which a seat and its lane are killed while the start of a second seat is queued: both runs stay
 listed as dead, and the next `drain` takes their slots back and starts the queued seat.
 `host-restarts` fails when an interrupted run is counted as going, is not listed or keeps its slot,
-or when a queued start is lost.
+or when a queued start is lost. In `slots-kept` a lane holds the only slot and a second is queued,
+a dry pass counts it, the slots are kept for it, and a third lane started when the first has ended
+is queued behind the second. `slots-kept` fails when a pass does not count waiting work, when new
+work takes a kept slot, or when a queued start does not get it.
 
 Each scenario prints `rehearsal <name>: pass (<seconds> s)` or `rehearsal <name>: FAIL`, then one
 line for each failed expectation with what it got and wanted, then the output files of the role
@@ -52,9 +55,10 @@ BUGS.
 - No junior runs in any scenario, so the hand-off is not rehearsed.
 - The refill comes from the next seat. A seat that has filled the pool does not launch again when
   one of its own lanes ends, since "The top-up" waits for the lanes after the last launch.
-- Of `script/orchestrator pass` only the dry run is run, in `provider-refuses`: a real pass is
-  refused inside a session the launcher started, and a scenario must pass there. `reviewer-refused`
-  runs `script/review_wait next` and `script/opencode_junior drain` in place of a pass.
+- Of `script/orchestrator pass` only the dry run is run, in `provider-refuses` and `slots-kept`: a
+  real pass is refused inside a session the launcher started, and a scenario must pass there.
+  `reviewer-refused` runs `script/review_wait next` and `script/opencode_junior drain` in place of
+  a pass.
 - A refusal on which opencode waits without an error, which a pass reads from `exit timeout`, is
   not rehearsed.
 - The returning senior in `reviewer-refused` is a child process of the shepherd's script, since the
@@ -958,16 +962,23 @@ def stable_followed(scenario, tmp, out, env):
     scenario.expect('refused is empty', state['refused'], [])
 
 
-def start_lane(scenario, tmp, out, env, seat, repo, extra):
+def lane_environment(tmp, seat, repo):
+    """What the run of a lane of `repo` for issue 2 gets, as the seat name `seat`."""
+    command = ('sh ' + shlex.quote(os.path.join(FIXTURES, 'senior.sh')) + ' '
+               + shlex.quote(repo) + ' 2')
+    return {'FAKE_OPENCODE_RUN': command,
+            'FAKE_OPENCODE_RUN_DONE': os.path.join(tmp, f'{seat}.done'),
+            'FAKE_OPENCODE_SAY': 'done', 'REHEARSAL_SEAT': seat}
+
+
+def start_lane(scenario, tmp, out, env, seat, repo, extra, queued=None):
     """Start a lane of `repo` for issue 2, detached, as the seat name `seat`; its session, or
-    None."""
+    None. With `queued`, the start is one the launcher queues, and that is what it prints."""
     folder = os.path.join(out, seat)
     os.makedirs(folder, exist_ok=True)
     brief = os.path.join(tmp, 'lane-brief.md')
     with open(brief, 'w', encoding='utf-8') as f:
         f.write(LANE_BRIEF)
-    command = ('sh ' + shlex.quote(os.path.join(FIXTURES, 'senior.sh')) + ' '
-               + shlex.quote(repo) + ' 2')
     # rehearsal: a lane has its own worktree, since a start refuses one where another lane works
     worktree = os.path.join(tmp, f'worktree-{seat}')
     cloned = run(['git', 'clone', '--quiet', env['REHEARSAL_ROOT'], worktree], env)
@@ -979,10 +990,12 @@ def start_lane(scenario, tmp, out, env, seat, repo, extra):
     started = run([junior_of(env), 'start', worktree, brief,
                    '--agent', 'senior-engineer', '--parent', 'none', '--detach',
                    '--pull-request', f'{repo}#3'], env,
-                  extra={'FAKE_OPENCODE_RUN': command,
-                         'FAKE_OPENCODE_RUN_DONE': os.path.join(tmp, f'{seat}.done'),
-                         'FAKE_OPENCODE_SAY': 'done', 'REHEARSAL_SEAT': seat, **extra})
+                  extra={**lane_environment(tmp, seat, repo), **extra})
     scenario.write(folder, 'lane-start', started.stdout + started.stderr)
+    if queued is not None:
+        scenario.expect(f'the start of the lane {seat} is queued', first_line(started.stdout),
+                        queued)
+        return None
     session = session_of(started.stdout)
     if session is None:
         scenario.failures.append(f'the lane {seat} starts: got no session, want a session')
@@ -1421,6 +1434,71 @@ def provider_refuses(scenario, tmp, out, env):
                     {2: 'OPEN', 3: 'OPEN'})
 
 
+def slots_kept(scenario, tmp, out, env):
+    first_repo, second_repo, third_repo = REFILLED
+    go = os.path.join(tmp, 'go')
+    os.makedirs(go, exist_ok=True)
+
+    def ends(seat, session, repo):
+        with open(os.path.join(go, f'{repo.split("/")[1]}-2'), 'w', encoding='utf-8'):
+            pass
+        # from skills/queue/SKILL.md: script/opencode_junior wait <session>
+        waited = run([junior_of(env), 'wait', session, '--timeout', str(scenario.limit())], env)
+        scenario.write(os.path.join(out, seat), 'lane-wait', waited.stdout + waited.stderr)
+        scenario.expect(f'the wait for the lane {seat} exits 0', waited.returncode, 0)
+        scenario.wait_for(
+            f'the row of the lane {seat} to be released',
+            lambda: session not in {row['session'] for row in
+                                    Status(scenario, out, env, 'status-released').rows})
+        items = load_json(env['REHEARSAL_GITHUB'])['repositories'][repo]['items']
+        scenario.expect(f'the pull request of {seat} is merged',
+                        [one['state'] for one in items if one['number'] == 3], ['MERGED'])
+
+    def started_by_drain(seat, repo, name):
+        line = drain(scenario, out, env, name, extra=lane_environment(tmp, seat, repo))
+        session = session_of(line)
+        if session is None:
+            scenario.failures.append(f'drain starts the lane {seat}: got {line!r}, want a session')
+        return session
+
+    first = start_lane(scenario, tmp, out, env, 'first', first_repo, {})
+    if first is None:
+        return
+    start_lane(scenario, tmp, out, env, 'second', second_repo, {},
+               queued='orchestrator: queued 1 (slots full 1/1)')
+
+    lines, parts = dry_pass(scenario, out, env, 'pass-1')
+    scenario.expect('a dry pass keeps the slot for the queued start',
+                    (parts[-1:], 'kept 1' in parts), (['slots-full'], True))
+
+    # rehearsal: a real pass writes this, and is refused inside a session
+    wrote = run([sys.executable, '-c',
+                 'import sys; sys.path.insert(0, sys.argv[1]); import orchestrator; '
+                 'orchestrator.keep_slots(1)', os.path.join(ROOT, 'script')], env)
+    scenario.expect('the note is written', (wrote.returncode, wrote.stderr), (0, ''))
+
+    ends('first', first, first_repo)
+    start_lane(scenario, tmp, out, env, 'third', third_repo, {},
+               queued='orchestrator: queued 2 (slots kept 1 for waiting work, 1 free)')
+
+    second = started_by_drain('second', second_repo, 'drain-second')
+    if second is None:
+        return
+    ends('second', second, second_repo)
+    third = started_by_drain('third', third_repo, 'drain-third')
+    if third is None:
+        return
+    ends('third', third, third_repo)
+
+    final = Status(scenario, out, env, 'status-after')
+    scenario.expect('no slot is used', (final.used, 'queue 0' in final.lines), ('slots 0/1', True))
+    state = load_json(env['REHEARSAL_GITHUB'])
+    merged = [one for repo in REFILLED for one in state['repositories'][repo]['items']
+              if one['kind'] == 'pull_request' and one['state'] == 'MERGED']
+    scenario.expect('three pull requests are merged', len(merged), 3)
+    scenario.expect('refused is empty', state['refused'], [])
+
+
 def host_restarts(scenario, tmp, out, env):
     """What a restart of the host keeps: the launcher's state on disk names each run that was
     going, `status` shows it as dead, `wait` says that its launcher is gone, and a queued start is
@@ -1559,6 +1637,7 @@ def host_restarts(scenario, tmp, out, env):
 
 # name: (function, orchestrator policy, first GitHub state)
 SCENARIOS = {
+    'slots-kept': (slots_kept, POLICY.format(slots=1), followed_state),
     'filed-to-merged': (filed_to_merged, POLICY.format(slots=4), filed_state),
     'slots-refilled': (slots_refilled, POLICY.format(slots=5), refilled_state),
     'stable-followed': (stable_followed, POLICY.format(slots=5), followed_state),
