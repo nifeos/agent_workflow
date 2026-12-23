@@ -9890,6 +9890,14 @@ def load_policy(env=None, announce=True):
                     'launcher error: Claude Code did not start the senior-engineer: usage limit '
                     'reached', (True, (0, 0)), started_well, started_well))
 
+            started(9, model=CLAUDE_OPUS, pull_request='o/r#66')
+            started(1, model=CLAUDE_SONNET, pull_request='o/r#66')
+            tenth = opus_proof(secured(), 'o/r#66')
+            started(1, model=CLAUDE_OPUS, pull_request='o/r#66')
+            expect('opus 9 the tenth start is allowed and the eleventh refused',
+                   (tenth, opus_proof(secured(), 'o/r#66')),
+                   (None, '10 Opus seniors started on o/r#66 in 24 hours'))
+
             # opus 10: a declined run
             put(49, secured())
             r, session = begin(opus_words('o/r#49'), FAKE_CLAUDE_OUT=json.dumps(
