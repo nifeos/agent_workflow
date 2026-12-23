@@ -603,12 +603,14 @@ a scratch directory), the trailer table (the snapshot read from a model id, a ro
 row that cannot, and a row that contradicts its id) and its notes, the parser's new forms, the
 outcome and the return brief, and three runs against `fake_opencode` (a timeout, a SIGTERM and an
 orphaned job) that must leave no grandchild alive (the SIGTERM run also holds its lock while it runs
-and lets it go when it ends), `run_child` in process with a signal raised at a chosen step (with the
-wait's lock taken, a second one during the ending, after the exit was collected, at once with a
-timeout and during a timeout's ending), a foreground start and a foreground continue refused while
-another run holds the session's lock (one of opencode's own mixed-case ids among them), a foreground
-continue of a malformed id refused, and detached runs against `fake_opencode` (done, stopped, a
-SIGTERM, a dead launcher continued, the nested `--detach` refusals, a nested `start` and
+and lets it go when it ends), `run_child` in process with a signal raised at a chosen step (before
+the child can be ended, with the wait's lock taken, a second one during the ending, after the exit
+was collected, at once with a timeout and during a timeout's ending), a signal at any line before
+the wait, a long wait, a wait's timeout, a child that cannot start, a failure after the start, a
+status row read from a directory that is gone, a foreground start and a foreground continue refused
+while another run holds the session's lock (one of opencode's own mixed-case ids among them), a
+foreground continue of a malformed id refused, and detached runs against `fake_opencode` (done,
+stopped, a SIGTERM, a dead launcher continued, the nested `--detach` refusals, a nested `start` and
 `continue --detach` run with both variables unset by a session under a launcher and refused (on
 Linux also from an orphan), a seat that launches two seat lanes, both counted in `status` while both
 run and the second launched while the first runs, a third refused at `per_owner` and not queued,
@@ -726,10 +728,10 @@ a lane writes into a title or a shell command. It does not hold against a proces
 that sets out to pass as a seat, such as a script it names `opencode_junior` that starts a child
 with a seat's arguments: like a caller that runs `opencode run` itself, that is outside what the
 nested-start refusal guards, which is a launch that dies with its tool call or escapes the count by
-mistake. An opencode subagent inside a seat's own process counts as the seat. A SIGTERM or SIGHUP
-that reaches the launcher after it has ended opencode's tree, while it reads the session's export,
-ends the launcher at once, and its state file still says `running`. A SIGINT there is recorded as
-`launcher error`.
+mistake. An opencode subagent inside a seat's own process counts as the seat. A SIGTERM, SIGHUP or
+SIGINT that reaches the launcher after it has ended opencode's tree, while it reads the session's
+export, ends the launcher without a result. The state file of a detached run then still says
+`running`, or `launcher error` after a SIGINT.
 On macOS, which has no subreaper, a command that double-forks (`(cmd &)`, `nohup`, `setsid`) leaves
 an orphan under `launchd`. On either system a command handed to a process outside the tree
 (`systemd-run --user`, `launchctl`, `at`, a `tmux` server already running) has no launcher above it,
@@ -1978,6 +1980,23 @@ def reap_orphans(opencode, stop):
 SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 
 
+WAIT_SLICE = 1.0
+
+
+def wait_in_slices(proc, timeout):
+    """`proc.wait(timeout)`, in waits of at most WAIT_SLICE seconds. Python 3.15 waits for the whole
+    of a timeout in one system call, and runs the handler of a signal that lands just before that
+    call only when the call returns."""
+    deadline = time.monotonic() + timeout
+    while True:
+        left = deadline - time.monotonic()
+        try:
+            return proc.wait(timeout=max(0, min(left, WAIT_SLICE)))
+        except subprocess.TimeoutExpired:
+            if left <= WAIT_SLICE:
+                raise
+
+
 def run_child(command, worktree, env, timeout, stdin=None, seat=None):
     """Run `command` in `worktree` with `env`, and return `(code, interrupted, log, err)`.
 
@@ -1987,61 +2006,66 @@ def run_child(command, worktree, env, timeout, stdin=None, seat=None):
     grandchild's exit status. `seat` is a seat's session, whose seat lanes are stopped with it."""
     reaping = become_subreaper()
     log, err = log_paths()
+    proc = None
     interrupted = None
-    ending = False
+    ending = True
 
     def stop_lanes():
         if seat is not None:
             stop_seat_lanes(seat)
 
+    def stop_reaping():
+        stop.set()
+        if reaper.is_alive():
+            reaper.join(timeout=2)
+
+    def end_tree():
+        stop_reaping()
+        stop_lanes()
+        kill_tree(proc.pid, orphans=True)
+        stop_lanes()
+
+    def handler(signum, frame):
+        # While `ending` is set, the handler only records: there is no child to end yet, or the
+        # timeout ends it. A second signal does nothing. A signal after opencode's exit was
+        # collected, while the launcher cleans up, does not change the result.
+        nonlocal interrupted
+        if interrupted is not None or proc is not None and proc.returncode is not None:
+            return
+        interrupted = signum
+        if not ending:
+            end_tree()
+
     with open(log, 'wb') as out, open(err, 'wb') as errf:
-        proc = subprocess.Popen(command, cwd=worktree, env=env,
-                                stdin=subprocess.DEVNULL if stdin is None else stdin,
-                                stdout=out, stderr=errf,
-                                start_new_session=True)
-        stop = threading.Event()
-        reaper = threading.Thread(target=reap_orphans, args=(proc.pid, stop), daemon=True)
-        if reaping:
-            reaper.start()
-
-        def stop_reaping():
-            stop.set()
-            if reaper.is_alive():
-                reaper.join(timeout=2)
-
-        def handler(signum, frame):
-            # A second signal during the ending does nothing. A signal after opencode's exit was
-            # collected, while the launcher cleans up, does not change the result.
-            nonlocal interrupted
-            if interrupted is not None or proc.returncode is not None:
-                return
-            interrupted = signum
-            if ending:
-                return
-            stop_reaping()
-            stop_lanes()
-            kill_tree(proc.pid, orphans=True)
-            stop_lanes()
-
         previous = {sig: signal.signal(sig, handler) for sig in SIGNALS}
         try:
-            code = proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            ending = True
-            stop_reaping()
-            stop_lanes()
-            kill_tree(proc.pid, orphans=True)
-            stop_lanes()
-            proc.wait()
-            code = 'timeout'
-        else:
-            if interrupted is None:
-                stop_reaping()
-                stop_lanes()
-                kill_tree(proc.pid, orphans=True)
-                stop_lanes()
+            proc = subprocess.Popen(command, cwd=worktree, env=env,
+                                    stdin=subprocess.DEVNULL if stdin is None else stdin,
+                                    stdout=out, stderr=errf,
+                                    start_new_session=True)
+            stop = threading.Event()
+            reaper = threading.Thread(target=reap_orphans, args=(proc.pid, stop), daemon=True)
+            if reaping:
+                reaper.start()
+            ending = False
+            if interrupted is not None:
+                end_tree()
+            try:
+                code = wait_in_slices(proc, timeout)
+            except subprocess.TimeoutExpired:
+                ending = True
+                end_tree()
+                proc.wait()
+                code = 'timeout'
+            else:
+                if interrupted is None:
+                    end_tree()
         finally:
-            stop_reaping()
+            if proc is not None and proc.returncode is None:
+                # The reaper could not start, or the wait failed.
+                end_tree()
+            elif proc is not None:
+                stop_reaping()
             for sig, old in previous.items():
                 signal.signal(sig, old)
     if interrupted is not None:
@@ -3665,7 +3689,11 @@ def status_row_directory(row):
         binary = find_binary()
     except Failure:
         return 'unknown'
-    info = export_session(binary, row['session'], os.getcwd())
+    try:
+        cwd = os.getcwd()
+    except OSError:
+        cwd = ROOT
+    info = export_session(binary, row['session'], cwd)
     directory = session_directory(info)
     return directory if directory else 'unknown'
 
@@ -6426,6 +6454,7 @@ def selftest_orchestrator(expect):
             def __init__(self, command, **kwargs):
                 recorded.append(command)
                 self.pid = 0
+                self.returncode = 0
 
             def wait(self, timeout=None):
                 return 0
@@ -7838,6 +7867,7 @@ def selftest_orchestrator(expect):
                     def __init__(self, command, **kwargs):
                         started.append(command)
                         self.pid = 0
+                        self.returncode = 0
 
                     def wait(self, timeout=None):
                         return 0
@@ -8523,8 +8553,11 @@ def selftest_reap(expect):
 
 def selftest_signals(expect):
     """`run_child` in process, with a signal raised at a chosen step by a `Popen` subclass or by a
-    stand-in for the wait's lock, `kill_tree` or `threading`. A signal is raised only while the
-    handlers of `run_child` are installed, so that a fault cannot end the self-test."""
+    stand-in for the wait's lock, `kill_tree` or `threading` (before the child can be ended among
+    them), and at any line before the wait by a trace function; a long wait, a wait's timeout, a
+    child that cannot start, a failure after the start, and a status row read from a directory that
+    is gone. A signal is raised only while the handlers of `run_child` are installed, so that a
+    fault cannot end the self-test."""
     real_popen = subprocess.Popen
     real_kill_tree = kill_tree
     real_threading = threading
@@ -8536,7 +8569,7 @@ def selftest_signals(expect):
         if signal.getsignal(signum) != outside[signum]:
             signal.raise_signal(signum)
 
-    def run(command, timeout=30, lock=None, waiting=None):
+    def run(command, timeout=30, lock=None, waiting=None, first=None):
         """What `run_child(command)` gives, `(code, interrupted)` or its exception, and the pid of
         its child. `lock` stands in for the child's wait lock and `waiting` for its `wait`."""
         children = []
@@ -8548,6 +8581,8 @@ def selftest_signals(expect):
                     children.append(self.pid)
                     if lock is not None:
                         self._waitpid_lock = lock
+                    if first is not None:
+                        raise_in_run(first)
 
             if lock is not None:
                 # Python 3.15 waits on a pidfd or a kqueue first, and takes the lock only later.
@@ -8663,7 +8698,100 @@ def selftest_signals(expect):
             expect('a signal after the exit was collected leaves the result',
                    run(['sh', '-c', 'exit 3'], waiting=signal_after_exit)[0], (3, None))
             expect('a signal wins over a timeout',
-                   run(sleep, waiting=signal_and_time_out)[0], stopped)
+                   run(sleep, timeout=0.5, waiting=signal_and_time_out)[0], stopped)
+            asked = []
+
+            def note(wait, timeout):
+                if timeout is not None:
+                    asked.append(timeout)
+                return wait(timeout)
+
+            expect('a signal before the child can be ended ends it before the wait',
+                   (run(sleep, timeout=3, first=signal.SIGTERM, waiting=note)[0], len(asked)),
+                   (stopped, 1))
+            asked.clear()
+            expect('a long wait is taken in slices',
+                   (run(['sleep', '1.5'], waiting=note)[0], len(asked) > 1,
+                    max(asked) <= WAIT_SLICE), ((0, None), True, True))
+            expect('a wait in slices ends at its timeout',
+                   run(['sleep', '5'], timeout=1.2)[0], ('timeout', None))
+            try:
+                run_child([os.path.join(tmp, 'none')], tmp, dict(os.environ), 30)
+                got = 'started'
+            except FileNotFoundError:
+                got = 'not found'
+            expect('a child that cannot start leaves the signal handlers as they were',
+                   (got, {sig: signal.getsignal(sig) for sig in SIGNALS}), ('not found', outside))
+            ended = []
+
+            def ending_tree(pid, orphans=False):
+                ended.append(pid)
+                real_kill_tree(pid, orphans)
+
+            def fail(wait, timeout):
+                raise RuntimeError('no wait')
+
+            globals()['kill_tree'] = ending_tree
+            try:
+                got, pid = run(sleep, waiting=fail)
+            finally:
+                globals()['kill_tree'] = real_kill_tree
+            expect('a failure after the start ends the child',
+                   (str(got), ended == [pid], {sig: signal.getsignal(sig) for sig in SIGNALS}),
+                   ('no wait', True, outside))
+            bad, tried = [], 0
+            while True:
+                at, ran_out = [], []
+
+                def trace(frame, event, arg):
+                    """Raise SIGTERM at the line event `tried` of `run_child` under its handlers."""
+                    if frame.f_code is not run_child.__code__:
+                        return None
+                    if (event == 'line'
+                            and signal.getsignal(signal.SIGTERM) != outside[signal.SIGTERM]):
+                        at.append(frame.f_lineno)
+                        if len(at) == tried + 1:
+                            raise_in_run(signal.SIGTERM)
+                    return trace
+
+                def waited(wait, timeout):
+                    sys.settrace(None)
+                    try:
+                        return wait(timeout)
+                    except subprocess.TimeoutExpired:
+                        ran_out.append(timeout)
+                        raise
+
+                before = sys.gettrace()
+                sys.settrace(trace)
+                try:
+                    got, pid = run(sleep, timeout=2, waiting=waited)
+                finally:
+                    sys.settrace(before)
+                if len(at) <= tried:
+                    break
+                if got != stopped or not gone(pid) or ran_out:
+                    bad.append((at[tried], got))
+                tried += 1
+            expect('a signal at any line before the wait ends the child',
+                   (bad, tried > 5), ([], True))
+            asked_in = []
+            real = (os.getcwd, find_binary, export_session)
+
+            def no_directory():
+                raise FileNotFoundError(2, 'No such file or directory')
+
+            try:
+                os.getcwd = no_directory
+                globals()['find_binary'] = lambda: 'opencode'
+                globals()['export_session'] = lambda binary, session, cwd: asked_in.append(cwd)
+                got = status_row_directory({'session': 'ses_none'})
+            except OSError as err:
+                got = err
+            finally:
+                os.getcwd, globals()['find_binary'], globals()['export_session'] = real
+            expect('a status row asks from the checkout when the current directory is gone',
+                   (got, asked_in), ('unknown', [ROOT]))
             globals()['threading'] = types.SimpleNamespace(Thread=real_threading.Thread,
                                                            Event=Event)
             expect('a signal during a timeout\'s ending starts no second one',
@@ -11133,6 +11261,7 @@ def selftest_cases():
             def __init__(self, command, **kwargs):
                 recorded.append(command)
                 self.pid = 0
+                self.returncode = 0
 
             def wait(self, timeout=None):
                 return 0
