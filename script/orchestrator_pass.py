@@ -61,7 +61,11 @@ fleet paused meanwhile ends the pass (`paused`). End when no slot is free (`slot
 review, hand-off or queued start waits and every free slot is spoken for, end without a read of
 GitHub (`seat-slots`), unless a sweep is due or an ended junior waits to be returned to. A ledger
 that cannot be read fails the pass before anything starts. End on the daily limit (`daily-limit`,
-`[pass] starts_per_day`). End on `credit-<word>` when the word allows nothing and no review waits:
+`[pass] starts_per_day`). Every pass that read its memory and policy, one that ends early too, says
+on its line when starts come back, after `credit <word>` and `kept <n>`: `starts <n>/<limit>, back
+<time>` at the limit, `starts <n>/<limit>, seats back <time>` from the share at which seats stop
+("THE SEATS"), and `starts <n>/0`, with no time, under a limit of 0. The time is the earliest one,
+since starts made in the meantime move it back. End on `credit-<word>` when the word allows nothing and no review waits:
 reviews run on the Claude subscription, so the word of the fleet's provider does not stop them. End
 when GitHub's hourly GraphQL or REST allowance is under `GITHUB_FLOOR` (`github-low`) or cannot be
 read (`github-failed`).
@@ -205,8 +209,11 @@ THE SEATS. The slots spoken for come off the slots that seats may use: one for e
 for each review that waits and does not rest, and for each running seat that has no lane, because
 work that already waits and the first lane of a seat keep their slots. What waits starts first and
 may take the slot kept for a seat's lane. A pass ends this step with `seat-slots` while fewer than
-`SEAT_SLOTS` slots are free, with `daily-limit` or `credit-<word>` at those limits, and with
-`github-failed <message>` when a read fails; what already started stays started. It reads the
+`SEAT_SLOTS` slots are free, with `daily-limit` or `credit-<word>` at those limits, with
+`seat-daily-limit` once `SEAT_SHARE_PERCENT` (80) percent of `starts_per_day` are used, rounded up,
+so that the rest of the day's starts finish work that is already open (reviews, juniors, queued
+starts, returns, Sonnet seniors, sweeps and watch runs; a seat that is already queued still starts),
+and with `github-failed <message>` when a read fails; what already started stays started. It reads the
 repositories that have a ledger (kept `REPOSITORIES_MINUTES`), the lease issue, and one probe query
 for each `PROBE_SIZE` repositories that counts the ready and held issues, the open issues and the
 open pull requests and gives the newest update, the repository's activity. It drops a repository
@@ -378,7 +385,9 @@ that something other than a slot holds: an owner at `per_owner`, a return that G
 or a credit word that allows nothing. A slot that then frees stays empty until the next pass. No
 slot is kept for a sweep, a watch run or a Sonnet senior that is due, so in a busy pool new work
 can go first. A seat whose first lane is refused a kept slot ends without a lane, so its repository
-rests `IDLE_REST_MINUTES` as after an idle seat; one refused for full slots rests the same way.
+rests `IDLE_REST_MINUTES` as after an idle seat; one refused for full slots rests the same way. With
+fewer starts left in the day than reviews waiting, the pass ends `daily-limit` under the limit, and
+the line names at most the time when seats come back, not when the reviews can start.
 
 Name: provisional, `orchestrator_pass`, its constants and `pass.lock`, `pass.json` and `pass.log`,
 minted 2026-12-22 (UTC) by lane/388-orchestrator-pass; `SEAT_SLOTS`, `REST_MINUTES`,
@@ -418,7 +427,9 @@ provisional, minted 2026-12-23 (UTC) by lane/508-cap-rest; `Round.untriaged`, `R
 `untriaged-rests`, provisional, minted 2026-12-23 (UTC) by lane/525-untriaged-seat; `Round.sonnets`,
 provisional, minted 2026-12-23 (UTC) by lane/388-pass-sonnet-senior, whose other names
 `script/orchestrator_sonnets.py` lists; `Round.keep`, `Round.kept`, `Round.unfit`, `Round.waiting`
-and `Round.begun`, provisional, minted 2026-12-23 (UTC) by lane/451-kept-slots.
+and `Round.begun`, provisional, minted 2026-12-23 (UTC) by lane/451-kept-slots;
+`SEAT_SHARE_PERCENT`, `seat_limit`, `Round.seat_limited`, `starts_part` and the word
+`seat-daily-limit`, provisional, minted 2026-12-23 (UTC) by lane/388-seat-daily-limit.
 """
 
 import contextlib
@@ -483,6 +494,8 @@ FOLLOWED = ('releasing', 'started')
 # slots a seat needs: its own and one for a lane, or seats would fill every slot and their lanes
 # would have none; `Round.held` keeps the second one while a running seat has no lane
 SEAT_SLOTS = 2
+# the percentage of the day's starts at which a pass stops seating owners
+SEAT_SHARE_PERCENT = 80
 # how long a repository rests after a seat that started a lane, and after any attempt by a pass:
 # the seating tests do not see all of the launchable test, so a seat that finds nothing is not
 # started again at once. After a seat that the cap stopped, the attempt rests `CAP_REST_MINUTES`
@@ -576,6 +589,27 @@ def parse_minute(text):
             tzinfo=datetime.timezone.utc)
     except (TypeError, ValueError):
         return None
+
+
+def seat_limit(limit):
+    """How many of the day's `limit` starts may be used before a pass seats no owner."""
+    return -(-limit * SEAT_SHARE_PERCENT // 100)
+
+
+def starts_part(starts, limit):
+    """The part of a pass's line that says when seats or starts come back, or None."""
+    if len(starts) < seat_limit(limit):
+        return None
+    said = f'starts {len(starts)}/{limit}'
+    if limit == 0:
+        return said
+    if len(starts) >= limit:
+        word, bound = 'back', limit
+    else:
+        word, bound = 'seats back', seat_limit(limit)
+    # the count is under `bound` once this start is 24 hours old
+    last = sorted(starts, key=parse_time)[len(starts) - bound]
+    return f'{said}, {word} {stamp(parse_time(last) + datetime.timedelta(hours=24))}'
 
 
 def folder(module):
@@ -1486,10 +1520,12 @@ class Round:
         state = self.module.snapshot()
         live = [row for row in state['rows'] if self.module.is_alive(row.get('pid'))]
         starting = self.junior.hand_offs(self.junior.HAND_OFF_STARTING)
+        back = starts_part(self.memory['starts'], self.policy['starts_per_day'])
         parts = [f'{stamp(self.clock())} pass: started {len(self.started)}',
                  f'slots {len(live)}/{self.slots}', f"queued {len(state['queue'])}",
                  f'starting {len(starting)}', f'credit {self.word}',
-                 *([f'kept {self.kept}'] if self.kept > 0 else []), *self.started, *self.notes]
+                 *([f'kept {self.kept}'] if self.kept > 0 else []), *([back] if back else []),
+                 *self.started, *self.notes]
         for (reason, detail), count in self.tally.items():
             parts.append(f'{reason} {count}' + (f' ({detail})' if detail else ''))
         for reason, names in self.left_out.items():
@@ -2468,6 +2504,15 @@ class Round:
             return f'credit-{self.word}'
         return None
 
+    def seat_limited(self, free, limit, allowed):
+        """`limited`, or `seat-daily-limit` once the seats' share of the day's starts is used."""
+        word = self.limited(free, limit, allowed)
+        if word is not None:
+            return word
+        if len(self.memory['starts']) >= seat_limit(limit):
+            return 'seat-daily-limit'
+        return None
+
     def drop(self, repository, reason):
         """Leave a repository out. A real pass only counts it: the list is long and the same at
         each pass."""
@@ -2555,7 +2600,7 @@ class Round:
             return f'github-failed {err}'
 
     def fill(self, free, limit, allowed):
-        word = self.limited(free, limit, allowed)
+        word = self.seat_limited(free, limit, allowed)
         if word is not None:
             return word
         scripts = self.read(self.load_scripts)
@@ -2586,7 +2631,7 @@ class Round:
             check = self.untriaged if second else self.work
             later = []
             for repository, capped in entries:
-                word = self.limited(free, limit, allowed)
+                word = self.seat_limited(free, limit, allowed)
                 if word is not None:
                     return word
                 if most is not None and owners >= most:
@@ -2620,7 +2665,7 @@ class Round:
                 state = self.module.snapshot()
                 owners = max(owners, self.owner_seats(state))
                 free = min(free, self.slots - self.live(state) - self.held(state))
-                word = self.limited(free, limit, allowed)
+                word = self.seat_limited(free, limit, allowed)
                 if word is not None:
                     return word
                 if self.seated(state, repository):
@@ -9113,6 +9158,108 @@ def selftest(junior, module):
                 r = once()
                 expect('pass drain ignores kept',
                        (r.commands.made(), module.snapshot()['queue']), ([('drain',)], []))
+
+            # -- the share of the day's starts at which seats stop --
+
+            def day_starts(*hours):
+                """Starts made that many hours ago, in the order given."""
+                return [ago(hours=each) for each in hours]
+
+            def back_at(hours):
+                """When a start made `hours` ago leaves the count."""
+                return stamp(now + datetime.timedelta(hours=24 - hours))
+
+            def starts_said(result):
+                return [part for part in result.parts if part.startswith('starts ')]
+
+            # not in order of time
+            made = (3, 20, 1, 5, 7, 9, 11, 18, 2, 4)
+
+            # `one` names something else by here
+            repository = ['o/r']
+
+            def limited_pass(count, limit=10, world=None):
+                """One pass after `count` starts of the day, over `world` or one repository."""
+                with scratch():
+                    set_policy(limit=limit)
+                    remember(starts=day_starts(*made[:count]))
+                    return once(gh=Allowance(world=world or World(*repository)))
+
+            expect('seats under the share', seats_of(limited_pass(7)), repository)
+            world = World(*repository)
+            r = limited_pass(8, world=world)
+            expect('seats stop at the share with a ready issue',
+                   (seats_of(r), r.parts[-1], r.gh.calls, world.lease_reads),
+                   ([], 'seat-daily-limit', [('api', 'rate_limit')], 0))
+            r = limited_pass(8, world=World().add('o/a', ready=[], untriaged={1: {}}))
+            expect('seats stop at the share with untriaged issues',
+                   (seats_of(r), r.parts[-1]), ([], 'seat-daily-limit'))
+
+            with scratch(swept=None):
+                set_policy(slots=16, limit=20)
+                remember(starts=[ago(hours=1)] * 16)
+                state = ended()
+                hand_off(a)
+                r = passed(returning(), Pulls(state, world=World(*repository)))
+                expect('seats stop, a hand-off, a return and a sweep go on',
+                       (r.commands.made()[:1], [call[6] for call in starts_of(r)], r.parts[-1]),
+                       ([('junior-start', a)], ['senior-engineer', 'shepherd'],
+                        'seat-daily-limit'))
+
+            with scratch(swept=55):
+                watch_policy(limit=10)
+                remember(starts=day_starts(*made[:8]))
+                source('w', ['WAITING watch nifeos/r#1'], minutes=50)
+                r = watching()
+                expect('seats stop, a watch run goes on', watched(r), ['nifeos/r#1'])
+
+            with scratch():
+                set_policy(limit=10)
+                remember(starts=day_starts(*made[:8]))
+                state_with(queue=[queued_entry(seat_owner('o/r'))])
+                r = once(gh=Allowance(world=World(*repository)))
+                expect('seats stop, a queued seat starts',
+                       (r.commands.made(), module.snapshot()['queue']), ([('drain',)], []))
+
+            r = limited_pass(7, world=World('o/a', 'o/b'))
+            expect('seats stop in the middle of a pass',
+                   (seats_of(r), r.parts[-1], starts_said(r)),
+                   (['o/a'], 'seat-daily-limit', [f'starts 8/10, seats back {back_at(20)}']))
+            r = limited_pass(9)
+            expect('seats back after the second oldest start',
+                   (seats_of(r), starts_said(r)),
+                   ([], [f'starts 9/10, seats back {back_at(18)}']))
+            r = limited_pass(10)
+            expect('starts back at the limit', (r.parts[-1], starts_said(r)),
+                   ('daily-limit', [f'starts 10/10, back {back_at(20)}']))
+            r = limited_pass(10, limit=5)
+            expect('starts back under a lowered limit', starts_said(r),
+                   [f'starts 10/5, back {back_at(5)}'])
+            expect('seats under a limit of 1', seats_of(limited_pass(0, limit=1)), repository)
+            r = limited_pass(0, limit=0)
+            expect('seats under a limit of 0', (seats_of(r), starts_said(r)), ([], ['starts 0/0']))
+
+            with scratch():
+                set_policy(limit=10)
+                remember(starts=day_starts(*made[:8]))
+                state_with(gate={'state': 'paused', 'since': ago(hours=1)})
+                r = once()
+                expect('a paused pass says when seats come back', r.parts[-2:],
+                       [f'starts 8/10, seats back {back_at(20)}', 'paused'])
+
+            expect('no part under the share', starts_said(limited_pass(6, world=World())), [])
+
+            with scratch():
+                set_policy(limit=10)
+                remember(starts=[*day_starts(*range(1, 8)), ago(hours=23, minutes=59)])
+                world = World(*repository)
+                before = once(gh=Allowance(world=world),
+                              at=now + datetime.timedelta(seconds=59))
+                then = once(gh=Allowance(world=world), at=later(1))
+                expect('seats come back at the named time',
+                       (seats_of(before), before.parts[-1], starts_said(before), seats_of(then)),
+                       ([], 'seat-daily-limit',
+                        [f'starts 8/10, seats back {stamp(later(1))}'], repository))
         finally:
             signal.signal(signal.SIGINT, interrupt)
             for name, value in saved.items():
