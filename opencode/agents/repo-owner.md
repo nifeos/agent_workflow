@@ -542,10 +542,11 @@ a sweep serves the same line at the same time: `add` keeps one entry, and a seco
 the live owner.
 
 Then launch lanes for new issues, as follows. While `script/opencode_junior status` prints
-`slots <used>/<total>` with `<used>` below `<total>`, launch a lane for the next launchable issue, until
-the slots are full, the cap refuses a start, or no launchable issue is left. The pool is shared by
-every owner seat, the orchestrator and the shepherd, and a seat's own row counts toward `<used>`, so
-read the status again before each launch. `status` reads the pool of the host it runs on.
+`slots <used>/<total>` with `<used>` below `<total>`, launch a lane for the next launchable issue,
+until the slots are full, the cap refuses a start, or no launchable issue is left. The pool is
+shared by every owner seat, the orchestrator and the shepherd, and a seat's own row counts toward
+`<used>`, so read the status again before each launch. `status` reads the pool of the host it runs
+on.
 
 The lanes in flight are the open pull requests in the repository whose body's first line is the
 owner line (`skills/queue/SKILL.md`, "The owner line"), draft or ready, whatever owner it names.
