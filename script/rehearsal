@@ -946,8 +946,15 @@ def start_lane(scenario, tmp, out, env, seat, repo, extra):
         f.write(LANE_BRIEF)
     command = ('sh ' + shlex.quote(os.path.join(FIXTURES, 'senior.sh')) + ' '
                + shlex.quote(repo) + ' 2')
+    # rehearsal: a lane has its own worktree, since a start refuses one where another lane works
+    worktree = os.path.join(tmp, f'worktree-{seat}')
+    cloned = run(['git', 'clone', '--quiet', env['REHEARSAL_ROOT'], worktree], env)
+    if cloned.returncode != 0:
+        scenario.failures.append(f'the worktree of the lane {seat}: got {cloned.stderr!r}, '
+                                 f'want a clone')
+        return None
     # rehearsal: a lane with no seat, whose pull request is the first it opens, `#3`
-    started = run([junior_of(env), 'start', env['REHEARSAL_ROOT'], brief,
+    started = run([junior_of(env), 'start', worktree, brief,
                    '--agent', 'senior-engineer', '--parent', 'none', '--detach',
                    '--pull-request', f'{repo}#3'], env,
                   extra={'FAKE_OPENCODE_RUN': command,
