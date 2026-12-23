@@ -1,11 +1,14 @@
 # The App installations check's table (part of #212): the Apps to check, the organizations whose
-# repositories they must cover, the repositories they must not cover, and the canary account and
-# its repositories. `script/app_installations` reads it and never changes it; the architect
-# changes it in a pull request.
+# repositories they must cover, the repositories they must not cover, whose report issue `report`
+# treats as its own (`report_creators`), and the canary account and its repositories.
+# `script/app_installations` reads it and never changes it; the architect changes it in a pull
+# request.
 report_repository = "nifeos/agent_workflow"
 apps = ["agents", "reviewer"]
 organizations = ["nifeos", "partsfoundry"]
 excluded = ["nifeos/lab", "nifeos/operations", "partsfoundry/org-policy"]
+# Whose open issue `report` treats as its own: the maintainer's login and the agents App's bot.
+report_creators = ["calef", "nifeos-agents[bot]"]
 
 [canary]
 account = "calef"

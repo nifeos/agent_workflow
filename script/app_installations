@@ -9,10 +9,11 @@ THE TABLE. `script/app_installations.toml` beside this script, unless `--table` 
 file. `report_repository` is where `report` keeps its issue. `apps` names the Apps to check, each
 an App in `script/role_permissions.toml`; `organizations` the GitHub organizations whose
 repositories each App must cover; `excluded` the repositories it must not cover under those
-organizations; and `[canary]` the account whose own repositories must be exactly `repositories`,
-with the account in `account`. Every key is required, an unknown key is refused, every name is
-compared case-insensitively, and a name that is not a repository or a login is refused. The
-architect changes the table in a pull request.
+organizations; `report_creators` the logins whose open issue `report` treats as its own, a bot's
+with its `[bot]`; and `[canary]` the account whose own repositories must be exactly
+`repositories`, with the account in `account`. Every key is required, an unknown key is refused,
+every name is compared case-insensitively, and a name that is not a repository or a login is
+refused. The architect changes the table in a pull request.
 
 THE VERDICTS. For each App and each owner, every repository the listing holds gets one verdict:
 
@@ -41,7 +42,10 @@ succeeded, keeps one issue marked `<!-- app-installations: report -->` in `repor
 mismatch opens the issue with the `needs-architect` label and a comment, or updates its title and
 body and the label when they differ, and adds the label alone when only that is missing; a match
 comments on the open issue and closes it. The issue names each finding's settings page and the
-repositories to add and to remove. Private repositories are counted and never named: the body says
+repositories to add and to remove. The issue is the lowest-numbered open one whose body starts
+with the marker and whose creator `report_creators` names, whoever runs `report`; the creator is
+checked because anyone can open an issue with the marker in a public repository. Private
+repositories are counted and never named: the body says
 `Add: 1 private repository` and names only public ones. `report`'s stdout holds no repository
 name; on a fault its stderr can name one, a private one included, and stays at the terminal,
 while `check` still prints every name. The body holds no run time and no run URL,
@@ -65,11 +69,10 @@ until a pull request fixes the table. A ConfigError message can name the configu
 the key file's path; it is printed on stderr for the person at the terminal, and it never belongs
 in public text. A failed `gh` call's first line of stderr, which the read error carries, can name
 a path on your machine, such as `gh`'s own configuration file; it too is printed for the person at
-the terminal and never belongs in public text. The report issue is found by the `gh` login as its
-creator, so an issue opened under another login is not found and a second one is opened. A second
-open marked issue is left alone, and only the lowest is kept. `report`, like `check`, needs the
-maintainer's login with `repo` and both Apps' key files; when the repo owner moves to its own
-token (#158), the listing and the issue's creator move with it, which #232 tracks.
+the terminal and never belongs in public text. A second open marked issue is left alone, and only
+the lowest is kept. `report`, like `check`, needs the maintainer's login with `repo` and both
+Apps' key files; when the repo owner moves to its own token (#158), the listing moves with it,
+which #232 tracks.
 
 The names are provisional (nifeos/record:design/naming.md).
 """
@@ -101,7 +104,8 @@ TABLE = os.path.join(HERE, "app_installations.toml")
 BODY_LIMIT = 1048576
 TIMEOUT = 30
 USER_AGENT = "agent-workflow-app-installations"
-TABLE_KEYS = ("report_repository", "apps", "organizations", "excluded", "canary")
+TABLE_KEYS = ("report_repository", "apps", "organizations", "excluded", "report_creators",
+              "canary")
 CANARY_KEYS = ("account", "repositories")
 MARKER = "<!-- app-installations: report -->"
 TITLE = "App installations do not match script/app_installations.toml"
@@ -130,6 +134,7 @@ class Table:
     apps: tuple
     organizations: tuple
     excluded: tuple
+    report_creators: tuple
     canary_account: str
     canary_repositories: tuple
 
@@ -210,6 +215,7 @@ def load_table(path):
     apps = _strings(name, "apps", document["apps"])
     organizations = _strings(name, "organizations", document["organizations"])
     excluded = _strings(name, "excluded", document["excluded"])
+    report_creators = _strings(name, "report_creators", document["report_creators"])
     canary = document["canary"]
     if not isinstance(canary, dict):
         raise TableError(f"{name}: canary: not a table")
@@ -225,7 +231,7 @@ def load_table(path):
         raise TableError(f"{name}: canary.account: not a string")
     canary_repositories = _strings(name, "canary.repositories", canary["repositories"])
     for key, values in (("apps", apps), ("organizations", organizations),
-                        ("excluded", excluded),
+                        ("excluded", excluded), ("report_creators", report_creators),
                         ("canary.repositories", canary_repositories)):
         if not values and key != "excluded":
             raise TableError(f"{name}: {key}: empty")
@@ -259,8 +265,11 @@ def load_table(path):
         if repository.split("/", 1)[0].lower() != account.lower():
             raise TableError(f"{name}: canary.repositories: {repository}: its owner is not "
                              f"canary.account")
+    for value in report_creators:
+        if not _is_login(value.removesuffix("[bot]")):
+            raise TableError(f"{name}: report_creators: {value!r} is not a GitHub login")
     return Table(report_repository=report_repository, apps=apps, organizations=organizations,
-                 excluded=excluded, canary_account=account,
+                 excluded=excluded, report_creators=report_creators, canary_account=account,
                  canary_repositories=canary_repositories)
 
 
@@ -600,13 +609,13 @@ def counts_text(findings):
                      for finding in findings)
 
 
-def find_issue(repository, login):
-    """The lowest-numbered open issue `login` created whose body starts with `MARKER`."""
-    output = gh("api", "--paginate",
-                f"repos/{repository}/issues?state=open&creator={login}&per_page=100",
+def find_issue(repository, creators):
+    """The lowest-numbered open issue one of `creators` made whose body starts with `MARKER`."""
+    output = gh("api", "--paginate", f"repos/{repository}/issues?state=open&per_page=100",
                 "--jq", '.[] | {number: .number, title: .title, body: (.body // ""), '
-                        'labels: [.labels[].name], pull_request: (.pull_request != null)} | '
-                        'tojson')
+                        'creator: (.user.login // ""), labels: [.labels[].name], '
+                        'pull_request: (.pull_request != null)} | tojson')
+    trusted = {creator.lower() for creator in creators}
     items = []
     for line in output.splitlines():
         item = _json(line.encode("utf-8"))
@@ -614,12 +623,13 @@ def find_issue(repository, login):
         if (not isinstance(number, int) or isinstance(number, bool)
                 or not isinstance(item.get("title"), str)
                 or not isinstance(item.get("body"), str)
+                or not isinstance(item.get("creator"), str)
                 or not isinstance(item.get("labels"), list)
                 or not all(isinstance(label, str) for label in item["labels"])
                 or not isinstance(item.get("pull_request"), bool)):
             raise ReadError(f"{repository}: the issue search answered {line!r}, which is not "
                             f"an issue")
-        if item["pull_request"]:
+        if item["pull_request"] or item["creator"].lower() not in trusted:
             continue
         if item["body"].replace("\r\n", "\n").startswith(MARKER):
             items.append(item)
@@ -648,9 +658,8 @@ def _without_one_newline(text):
 
 def file_issue(table, findings, run_url):
     """Keep the report issue as the specification's table says, and return the action line."""
-    login = gh_login()
     repository = table.report_repository
-    issue = find_issue(repository, login)
+    issue = find_issue(repository, table.report_creators)
     body = issue_body(findings)
     if not any(finding.missing or finding.excess for finding in findings):
         if issue is None:
@@ -919,9 +928,10 @@ def selftest():
                 INCLUDE_USER: scopes}
 
     ISSUE_JQ = ('.[] | {number: .number, title: .title, body: (.body // ""), '
-                'labels: [.labels[].name], pull_request: (.pull_request != null)} | tojson')
+                'creator: (.user.login // ""), labels: [.labels[].name], '
+                'pull_request: (.pull_request != null)} | tojson')
     SEARCH = ("api", "--paginate",
-              "repos/nifeos/agent_workflow/issues?state=open&creator=canary-user&per_page=100",
+              "repos/nifeos/agent_workflow/issues?state=open&per_page=100",
               "--jq", ISSUE_JQ)
     OPEN_ISSUE = ("api", "-X", "POST", "repos/nifeos/agent_workflow/issues", "--input", "-")
     REPORT_RUN = "https://github.com/nifeos/agent_workflow/pull/241"
@@ -930,8 +940,9 @@ def selftest():
         return ("api", "-X", method, f"repos/nifeos/agent_workflow/issues/{number}{suffix}",
                 "--input", "-")
 
-    def issue_line(number, title=TITLE, body="", labels=(), pull_request=False):
-        return json.dumps({"number": number, "title": title, "body": body,
+    def issue_line(number, title=TITLE, body="", labels=(), pull_request=False,
+                   creator="canary-user"):
+        return json.dumps({"number": number, "title": title, "body": body, "creator": creator,
                            "labels": list(labels), "pull_request": pull_request}) + "\n"
 
     def gh_report(search="", writes=None, organization=ORG_LIST):
@@ -940,7 +951,9 @@ def selftest():
         answers.update(writes or {})
         return answers
 
-    REPORT = 'report_repository = "nifeos/agent_workflow"\n'
+    REPOSITORY_LINE = 'report_repository = "nifeos/agent_workflow"\n'
+    CREATORS = 'report_creators = ["canary-user", "helper[bot]"]\n'
+    REPORT = REPOSITORY_LINE + CREATORS
     APPS = 'apps = ["agents", "reviewer"]\n'
     ORGANIZATIONS = 'organizations = ["example-org"]\n'
     EXCLUDED = 'excluded = ["example-org/secret"]\n'
@@ -1284,6 +1297,15 @@ def selftest():
              REPORT + APPS + ORGANIZATIONS + EXCLUDED + "\n"
              + '[canary]\naccount = "canary-user"\n'
              + 'repositories = ["other-user/probe"]\n', "canary.repositories"),
+            ("table no report creators",
+             REPOSITORY_LINE + APPS + ORGANIZATIONS + EXCLUDED + "\n" + CANARY,
+             "report_creators"),
+            ("table empty report creators",
+             REPOSITORY_LINE + 'report_creators = []\n' + APPS + ORGANIZATIONS + EXCLUDED + "\n"
+             + CANARY, "report_creators"),
+            ("table bad report creator",
+             REPOSITORY_LINE + 'report_creators = ["not a login[bot]"]\n' + APPS + ORGANIZATIONS
+             + EXCLUDED + "\n" + CANARY, "report_creators"),
         )
         for label, text, key in variants:
             check, finish = begin(label)
@@ -1761,8 +1783,8 @@ def selftest():
         check(len(searches) == 1, f"{len(searches)} searches")
         if searches:
             check(any("state=open" in str(part) for part in searches[0]), "no state=open")
-            check(any("creator=canary-user" in str(part) for part in searches[0]),
-                  "no creator=canary-user")
+            check(not any("creator=" in str(part) for part in searches[0]),
+                  "the search asks GitHub for one creator")
         check(OPEN_ISSUE in calls, "no issue was opened")
         check(not any(call[:3] == ("api", "-X", "PATCH") for call in calls), "a PATCH was made")
         finish()
@@ -1892,6 +1914,47 @@ def selftest():
         check(out.splitlines()[-1:] == ["issue nifeos/agent_workflow#7 already lists these "
                                         "installations; left as it is"],
               f"last line {out.splitlines()[-1:]!r}")
+        finish()
+
+        # A trusted creator's issue is updated, whoever the `gh` login is.
+        check, finish = begin("report creators")
+        before_args = len(gh_arguments)
+        status, out, err = run(
+            ["report", "--table", clean_table],
+            answer_fetch(mismatch_fetch(), []),
+            answer_gh(gh_report(issue_line(7, body=MARKER + "\nold list\n", labels=[LABEL],
+                                           creator="Helper[bot]"),
+                                {issue_call("PATCH", 7): "",
+                                 issue_call("POST", 7, "/comments"): ""}), gh_arguments))
+        calls = gh_arguments[before_args:]
+        check(status == 1, f"exit {status!r}, not 1")
+        check(issue_call("PATCH", 7) in calls, "no PATCH went to issues/7")
+        check(OPEN_ISSUE not in calls, "an issue was opened")
+        finish()
+
+        # A stranger's issue with the marker is left alone, and a new one is opened.
+        check, finish = begin("report stranger's issue")
+        before_args = len(gh_arguments)
+        status, out, err = run(
+            ["report", "--table", clean_table],
+            answer_fetch(mismatch_fetch(), []),
+            answer_gh(gh_report(issue_line(7, body=MARKER + "\nold list\n", labels=[LABEL],
+                                           creator="stranger"),
+                                {OPEN_ISSUE: '{"number": 8}',
+                                 issue_call("POST", 8, "/comments"): ""}), gh_arguments))
+        calls = gh_arguments[before_args:]
+        check(status == 1, f"exit {status!r}, not 1")
+        check(OPEN_ISSUE in calls, "no issue was opened")
+        check(not any("issues/7" in str(argument) for call in calls for argument in call),
+              "something was written to issues/7")
+        finish()
+
+        # The shipped table loads.
+        check, finish = begin("shipped table loads")
+        try:
+            load_table(TABLE)
+        except TableError as error:
+            check(False, str(error))
         finish()
 
         # 32. no secret printed, over every case above.
