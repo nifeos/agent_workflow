@@ -918,7 +918,11 @@ committed, at `$XDG_STATE_HOME/agent_workflow/ownership-table.json` (default
 `script/ownership_table` renders it: one row per open pull request in nifeos and partsfoundry, with
 its owner line's owner and time and the thing moving it. The renderer lists each organization's
 repositories and reads their open pull requests through `gh`, one GraphQL call per ten
-repositories, and prints the rows sorted by repository and number. It is print-only and has no
+repositories, and prints the rows sorted by repository and number. A pull request that is not
+accepted by the trust rules (`agents/repo-owner/scripts/trust.py`) reads `untrusted intake` in the
+owner column, and nothing from its body is printed. For that the renderer reads each organization's
+members, and each outside pull request once, up to `[trust] pull_request_reads_per_run` in a run.
+When the members cannot be read, it prints no table and exits 2. It is print-only and has no
 `--write`; issue #86 and its `ownership-table` label are retired.
 
 The state file is one JSON object with a `rows` object keyed `<owner>/<repo>#<N>`, the row's pull
