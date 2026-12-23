@@ -144,8 +144,9 @@
 #   - a heredoc ends at the first line that begins with its tag (`EOF.x`, or `  EOF` after a plain
 #     `<<`), where bash wants the tag alone, so a `<<TAG` after that line can hide the lines after
 #     the real terminator (nifeos/agent_workflow#282);
-#   - each `<<TAG` that finds no terminator scans the rest of the command, so thousands of them
-#     make the hook slow: about 15 s for 12,000 on one line (nifeos/agent_workflow#283);
+#   - thousands of heredocs whose opening line begins, once the heredoc is dropped, with a word that
+#     ends an earlier `<<TAG` (`<<X`, then `<<A X` and `A` again and again), after a line of
+#     thousands of `<<TAG`s that end nowhere, make the hook slow: 15 s or more for 48 KB;
 #   - a git alias that expands to a refused command passes;
 #   - `git reset <sha>` and `git reset <branch>` move HEAD under the default `--mixed` mode and
 #     pass; only a revision spelled with `~`, `^` or `@{` is caught;
@@ -212,6 +213,7 @@
 #   - the subagent files' location is read from Claude Code's layout, which its documentation does
 #     not promise; when it moves, a subagent is bound only when it returns (PostToolUse), and each
 #     agent it launches before then has its line say `Parent: none`.
+import bisect
 import contextlib
 import hashlib
 import importlib.machinery
@@ -219,6 +221,7 @@ import importlib.util
 import io
 import json
 import os
+import random
 import re
 import shutil
 import socket
@@ -314,12 +317,10 @@ _OWNER_FORM = re.compile(r"^([^@/\s]+)@([^/\s]+)/(\S+)$")
 _COMMIT_PUSH = re.compile(r"\bgit\b[^;&|\n]*\b(?:commit|push)\b")
 _CD = re.compile(r"(?:^|[;&|(\n]\s*)cd\s+(?:'([^']*)'|\"([^\"]*)\"|([^\s;&|()]+))")
 
-_HEREDOC = re.compile(
-    r"(?<!<)<<-?\s*(?P<q>['\"]?)(?P<tag>[A-Za-z_][A-Za-z0-9_]*)(?P=q)"
-    r"(?P<rest>(?:[^\\\n]|\\.|\\\n)*)\n"
-    r"(?:.*\n)*?"
-    r"[ \t]*(?P=tag)\b[^\n]*(?:\n|$)"
-)
+_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
+_OPENING = re.compile(r"(?<!<)<<-?\s*(?P<q>['\"]?)(?P<tag>" + _NAME + r")(?P=q)")
+_REST = re.compile(r"(?:[^\\\n]|\\.|\\\n)*")
+_FIRST_WORD = re.compile(r"^[ \t]*(" + _NAME + r")\b", re.MULTILINE)
 _SUBST = re.compile(r"\$\(([^()]*)\)")
 _BACKTICK = re.compile(r"`([^`]*)`")
 _SPLIT = re.compile(r";|\n|&&|\|\||\||\(|\)|`|(?<![<>&])&(?![&>])")
@@ -332,16 +333,79 @@ _GIT_NO_VALUE = {"-P", "--no-pager", "--paginate", "-p", "--bare", "--no-replace
                  "--literal-pathspecs"}
 
 
+def _record_ends(ends, text, first, last):
+    """Add the lines of `text[first:last]` to `ends`, which maps a word to the lines that begin with
+    it, each as its distance from the end of `text`, in increasing order. A distance stays true when
+    text before its line is dropped. No line of `ends` with one of these words may be before
+    `last`."""
+    for m in reversed(list(_FIRST_WORD.finditer(text, first, last))):
+        ends.setdefault(m.group(1), []).append(len(text) - m.start())
+
+
+def _forget_ends(ends, text, first, last):
+    """For each word that begins a line of `text[first:last]`, take every line before `last` out of
+    `ends`."""
+    for m in _FIRST_WORD.finditer(text, first, last):
+        found = ends.get(m.group(1), [])
+        while found and found[-1] > len(text) - last:
+            found.pop()
+
+
 def drop_heredocs(command):
     """`command` with each heredoc's body and terminator line dropped. The rest of the line that
-    opens one is kept, so a command after `<<TAG` is still judged. The leftmost heredoc is
-    dropped first and the search starts over, since that rest can open the next heredoc and that
-    heredoc's body can hold a `<<` of its own."""
+    opens one is kept, so a command after `<<TAG` is still judged. The leftmost heredoc is dropped
+    first and the search starts over, since that rest can open the next heredoc and that heredoc's
+    body can hold a `<<` of its own. A heredoc ends at the first line that begins with its tag or,
+    when no line does and the tag is unquoted, with the longest beginning of the tag that has one.
+
+    The time is near linear in the length: `_record_ends` finds every line that can end a heredoc
+    once, and the search starts over at the heredoc just dropped. A drop can make an earlier `<<` a
+    heredoc in two ways only, and the search goes back for them: a `<<` with nothing but white space
+    after it now has a tag, and the line that opened the heredoc now begins with a word that ends an
+    earlier one (`<<X`, then `<<A X`). `slow_drop_heredocs` in the self-test is the definition this
+    must agree with."""
+    text, ends = command, {}
+    _record_ends(ends, text, 0, len(text))
+    sizes = sorted({len(word) for word in ends}, reverse=True)
+    start, newline, passed = 0, -1, False
     while True:
-        m = _HEREDOC.search(command)
+        m = _OPENING.search(text, start)
         if not m:
-            return command
-        command = command[:m.start()] + " " + m.group("rest") + "\n" + command[m.end():]
+            return text
+        if m.end() > newline:
+            newline = _REST.match(text, m.end()).end()
+            if text[newline:newline + 1] != "\n":
+                return text
+        tag, quoted = m.group("tag"), bool(m.group("q"))
+        for size in [len(tag)] if quoted else [s for s in sizes if s <= len(tag)]:
+            found = ends.get(tag[:size], [])
+            after = bisect.bisect_left(found, len(text) - newline)
+            if after:
+                break
+        else:
+            start, passed = m.end(), True
+            continue
+        end = text.find("\n", len(text) - found[after - 1]) + 1 or len(text)
+        _forget_ends(ends, text, newline + 1, end)
+        rest = text[m.end() if quoted else m.start("tag") + size:newline]
+        before = text[:m.start()]
+        text = before + " " + rest + "\n" + text[end:]
+        start, newline = len(before), len(before) + 1 + len(rest)
+        blank = before.rstrip()
+        if blank.endswith(("<<", "<<-")):
+            start = blank.rindex("<<")
+        line = before.rfind("\n") + 1
+        word = _FIRST_WORD.match(text, line) if passed else None
+        if not word or word.end() <= len(before):
+            continue
+        word = word.group(1)
+        opening = r"(?<!<)<<-?\s*(?:%s[A-Za-z0-9_]*|(['\"])%s\1)" % (word, word)
+        earlier = re.compile(opening).search(text, 0, line)
+        if earlier and _REST.match(text, earlier.end()).end() < line:
+            _forget_ends(ends, text, line, newline + 1)
+            _record_ends(ends, text, line, newline + 1)
+            sizes = sorted({len(word) for word in ends}, reverse=True)
+            start, newline = earlier.start(), -1
 
 
 def strip_noise(command):
@@ -489,7 +553,6 @@ def judge_git(sub, args, cvals):
     return None
 
 
-_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
 _PATH = (r"((?:\"[^\"`()\n]*\"|'[^'\n]*'|[^\s\"'`()<>;&|])+)"
          r"(?:\s+2>\s*/dev/null)?")
 _PID_FORM = (r"(\$!|\$\{!\})"
@@ -2022,6 +2085,83 @@ def agent_id_cases(ids, tmp, check):
           and ids.by_handle(records(), "a21") is None)
 
 
+# What `drop_heredocs` must agree with: the definition it had before it was made fast, slow on a
+# command of many `<<TAG`s (nifeos/agent_workflow#283).
+_SLOW_HEREDOC = re.compile(
+    r"(?<!<)<<-?\s*(?P<q>['\"]?)(?P<tag>[A-Za-z_][A-Za-z0-9_]*)(?P=q)"
+    r"(?P<rest>(?:[^\\\n]|\\.|\\\n)*)\n"
+    r"(?:.*\n)*?"
+    r"[ \t]*(?P=tag)\b[^\n]*(?:\n|$)"
+)
+HEREDOC_SHAPES = (
+    "cat <<EOF\nbody\nEOF\nls", "cat <<'EOF'\nbody\nEOF\nls", 'cat <<"EOF"\nbody\nEOF\nls',
+    "cat <<-EOF\n\tbody\n\tEOF\nls", "cat <<- 'EOF' | wc\nbody\nEOF", "cat <<EOF\nbody\nEOF",
+    "cat <<A <<B\na\nA\nb\nB\nls", "cat <<B <<A\na\nA\nb\nB\nls", "cat <<EOF\nbody", "cat <<EOF",
+    "cat <<A <<B\nb\nB\nls", "cat <<A \\\n| wc\na\nA\nls", "cat <<A \\\\\na\nA\nls",
+    "cat <<A \\", "echo '<<A'\nA\nls", 'echo "x <<A y"\nA\nls', "cat <<'A\nA\nls",
+    "cat <<'A B'\nA B\nls", "cat <<<A\nA\nls", "cat <<\nA\nA\nls", "cat <<A\nA.x\nls\nA\n",
+    "cat <<A\nA\u00e9\nls\nA\n", "cat <<A\r\nb\r\nA\r\nls", "cat <<A\n<<B\nA\nls\nB\n",
+    # no line ends the tag, and one ends the beginning of it
+    "cat <<EOF\nE\nls", "cat <<'EOF'\nE\nls", "cat <<EOF\nE\nEO\nls", "cat <<EOF\nE\nEOF\nls",
+    # a drop gives an earlier `<<` its tag
+    "<< <<A B\nA\nB\nls", "<<- <<A B\nA\nB\nls", "<<\n<<A B\nA\nB\nls", "<<< <<A B\nA\nB\nls",
+    # a drop makes a line that ends an earlier heredoc
+    "<<X\n<<A X\nA\nls", "<<XY\n<<A X\nA\nls", "<<'X'\n<<A X\nA\nls", "<<'XY'\n<<A X\nA\nls",
+    "<<LONG\n<<A LONG\nA\nls", "<<-\nA\n<<BA\nB\n\\\nls", "B<<\nB\n<<AB\nA<<",
+    "<<X\nb <<A X\nA\nls", "<<X \\\n<<A X\nA\nls", "<<Y <<X\n<<A X\nA\n<<Y\nls\nY\n",
+    "<<Y\n<<X Y\n<<A X\nA\nls",
+    # the same, and the line goes on past a backslash
+    "<<X\n<<A X \\\nb\nA\nls", "<<- <<X A\n<<A X\\\n A b\nA\nls", "<<- <<X A\n<<A X\\\nb\nA\nls",
+)
+_SHAPE_PARTS = ("<<", "<<", "<<", "<<-", "<<<", "<", "A", "A", "B", "AB", "ABA", "\u00e9", "\n",
+                "\n", "\n", "\n", " ", "\t", "\\", "\\\n", "'", '"', "-", "'A'", '"B"', "\r",
+                "\u2028", "<<A", "<<B", "\n<<A B\n", "\nA\n", "\nB\n", "\n<<AB A", "0", "<<\n",
+                ";")
+RANDOM_SHAPES = 20000
+# Commands the slow definition takes from ten seconds to minutes on. The bound is on processor
+# time, and a hundred times what `drop_heredocs` needs, so a busy machine does not reach it.
+HEREDOC_SECONDS = 5
+LONG_HEREDOCS = (
+    ("many on one line", "<<A " * 12000), ("many, one per line", "<<A\n" * 12000),
+    ("one long tag", "<<" + "A" * 48000 + "\n"),
+    ("many before many that end", "<<B " * 4800 + "\n" + "<<A\nA\n" * 4800),
+    ("many after many ends", "A\n" * 12000 + "<<A " * 6000 + "\n"),
+)
+
+
+def slow_drop_heredocs(command):
+    while True:
+        m = _SLOW_HEREDOC.search(command)
+        if not m:
+            return command
+        command = command[:m.start()] + " " + m.group("rest") + "\n" + command[m.end():]
+
+
+def heredoc_selftest():
+    """`drop_heredocs` against `slow_drop_heredocs`, then its time on long commands. The random
+    shapes are the same in every run."""
+    failures = 0
+    chance = random.Random(283)
+    shapes = list(HEREDOC_SHAPES)
+    for _ in range(RANDOM_SHAPES):
+        parts = chance.sample(_SHAPE_PARTS, chance.randint(4, len(_SHAPE_PARTS)))
+        shapes.append("".join(chance.choice(parts) for _ in range(chance.randint(2, 30))))
+    for shape in shapes:
+        want, got = slow_drop_heredocs(shape), drop_heredocs(shape)
+        if got != want:
+            print(f"heredoc shape {shape!r}: expected {want!r}, got {got!r}", file=sys.stderr)
+            failures += 1
+    for name, command in LONG_HEREDOCS:
+        began = time.process_time()
+        hit = refusal(command + "\ngit push --force origin main\n", os.curdir)
+        took = time.process_time() - began
+        if not hit or hit[0] != "force-push" or took > HEREDOC_SECONDS:
+            print(f"long heredocs, {name}: expected force-push, got {hit and hit[0]} in "
+                  f"{took:.2f} s", file=sys.stderr)
+            failures += 1
+    return len(shapes) + len(LONG_HEREDOCS), failures
+
+
 CASE_SECONDS = 0.5
 
 
@@ -2070,8 +2210,9 @@ def selftest():
                 os.environ["AGENT_WORKFLOW_LEDGER"] = saved
     uuid_run, uuid_failures = owner_uuid_selftest()
     ids_run, ids_failures = agent_id_selftest()
-    total = len(CASES) + owner_run + uuid_run + ids_run
-    failures += owner_failures + uuid_failures + ids_failures
+    heredoc_run, heredoc_failures = heredoc_selftest()
+    total = len(CASES) + owner_run + uuid_run + ids_run + heredoc_run
+    failures += owner_failures + uuid_failures + ids_failures + heredoc_failures
     if failures:
         print(f"refuse-rule-breaks --selftest: {failures} of {total} cases failed",
               file=sys.stderr)

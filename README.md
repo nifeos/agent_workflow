@@ -105,11 +105,14 @@ GitHub's own answers is not seen.
 `script/canary` seats one repository owner in one repository, with the real launcher and real
 models, counts everything that seat causes, and stops it when a limit is passed: the sessions, the
 Opus sessions, the Flash tokens, the Flash dollars, the Opus tokens or the minutes. It has its own
-state and cache, so it counts only its own runs and closing its gate stops no run of the fleet. It
-checks the limits only, not that an issue was merged.
+state and cache, so it counts only its own runs and closing its gate stops no run of the fleet. A
+run carries one seeded issue to a merge: `canary ended` means that a pull request made in the run
+was merged inside the limits.
 
-No repository is set in `script/canary.toml`, so `script/canary run` refuses. Each live run needs
-calef's word.
+The repository is set in `script/canary.toml`. `script/canary run` is a live run: it starts real
+models and writes to that public repository. Each one needs its own ruling by calef on
+nifeos/agent_workflow#446, and nothing in the script checks for one. Before it, seed the repository
+as "THE SEED" in the docstring of `script/canary` says.
 
 - `script/canary run` runs one canary and prints its report.
 - `script/canary stop` stops what a canary that was killed left running.
@@ -373,10 +376,8 @@ one under test. It mints the canary token, then the same row's token on
 `calef/agent-workflow-permission-canary-sibling`, which reads the sibling's README as the control.
 With the canary token it then reads that README, opens an issue and writes a file on the sibling,
 each expected refused. Last it mints the row on `partsfoundry/crate-workflows-test`, which shows
-the App is installed in partsfoundry, and on `partsfoundry/org-policy`, expected refused. Before
-each mint beyond the canary it removes that row's cached token, so it never revokes a token another
-session cached there before the run; a cached canary token is still revoked, as BUGS in
-`script/permission_probe` says.
+the App is installed in partsfoundry, and on `partsfoundry/org-policy`, expected refused. It mints
+every token outside the shared cache, so it never revokes a token that another session holds.
 
 Measured on 2026-12-19 (UTC) from nifeos/agent_workflow@`2c1a37b8003d` with run tag
 `reach-202612192337`.
@@ -660,8 +661,10 @@ more for each blocker, ready issue, held issue and open pull request it reads. A
 minutes after a pass tried to seat it or its seat ended, and 120 minutes after a seat that failed or
 started no lane, because the seating tests do not see the whole launchable test. A pass first runs
 `script/stable_worktree move`, and one that moved the checkout ends there, so the next runs the new
-code. Where following `stable` is off, no new owner starts while a session holds a checkout that is
-behind; waiting reviews, hand-offs and queued starts still do.
+code. Where following `stable` is off, a pass starts its reviews, sweeps, watch runs and owners from
+a worktree of current main, which `script/stable_worktree make` makes, so a checkout that a session
+keeps behind holds none of them back; the pass itself, its hand-offs, its queued starts and the
+seniors it returns still use the checkout's code.
 
 When two owner seats in a row fail in one repository, passes seat it no more and open one issue
 there, "Unattended passes hold this repository: two owner seats in a row failed", or add a comment
@@ -730,7 +733,8 @@ A host follows `stable` only after a person turns it on there with `script/stabl
 and each worktree. While it is on, every start follows `stable` wherever the launcher is run from,
 a lane's own worktree of this repository included: the run uses the launcher, the roles, the
 configuration and the rule hook of the promoted commit, from that commit's own worktree. A run that
-is going keeps its own commit.
+is going keeps its own commit. While following is off, a pass uses the same folder of worktrees for
+the runs it starts, at the newest commit of main.
 
 A rollback stops automatic promotion, because the next merge to `main` would otherwise bring back
 what was just rolled back. Promoting a commit by name lifts the hold. To roll back, to promote and
