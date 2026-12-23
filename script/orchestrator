@@ -87,7 +87,8 @@ review <pull request>`, `would start junior <session> <pull request>`, `would st
 sweep` or `skip sweep <word>`, `would watch <pull request>`, `would hold <repository> (<session>
 <session>)`, `would seat <repository> (<reference>)`, `skip <repository> <reason>` and a last line
 that begins `dry-run`; it starts nothing and writes no file of the pass. The policy's `[pass]`
-`starts_per_day` (200 when absent) limits the starts that passes make.
+`starts_per_day` (200 when absent) limits the starts that passes make, and passes seat no owner once
+80 percent of them are used.
 
 `take <session>` claims the lane of the ended junior `<session>` for an agent that is about to route
 it, so that no pass starts a senior on it too. It waits up to a minute for a pass that runs, reads

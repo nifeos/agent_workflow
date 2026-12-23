@@ -24,7 +24,8 @@ minted by lane/unfinished-cap.
 `[pass]` `starts_per_day` is read by `script/orchestrator pass` alone, is an integer at least 0
 (0 means that a pass starts nothing) and is 200 when absent, from `PASS_DEFAULTS`. It counts the
 starts that passes make in the last 24 hours. It does not count what a started run starts in turn,
-nor a start that a person makes, so it stops a loop that runs away and is not a budget. It is 200
+nor a start that a person makes, so it stops a loop that runs away and is not a budget. Passes seat
+no owner once 80 percent of it is used ("THE SEATS" in script/orchestrator_pass.py). It is 200
 because the 24 hours before it was chosen had 99 senior runs and 65 owner seats on one host, about
 165 starts that passes would make. A launcher from a checkout older than the one that added
 `[pass]` refuses a policy file that holds it (`unknown section`), so a person adds the section only
