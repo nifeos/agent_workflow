@@ -638,14 +638,14 @@ process tables (a launcher above opencode, a shell whose command names the launc
 itself, a loop, a table without the process, a parent the table contradicts, the stand-in
 exception), and prints `opencode_junior selftest: <n> cases pass`. No network and no real opencode.
 
-It also runs the Claude Sonnet senior over a stand-in `claude` and a stand-in `gh` that answers
-only the fields the query asks for: the start, each refusal of the proof, the lock, the start limit,
-a queued entry that `drain` drops, the usage limit, the exact command, the identity of the session,
+It also runs the Claude Sonnet senior over a stand-in `claude` and a stand-in `gh` that answers only
+the fields the query asks for: the start, each refusal of the proof, the lock, the start limit, a
+queued entry that `drain` drops, the usage limit, the exact command, the identity of the session,
 what it may run inside itself, `status`, the refusal of a start without `--detach`, without
-`--pull-request` or with `--issue`, and the refusal to continue its session. It runs the Claude
-Opus senior over the same stand-ins, with `claude_seniors` in the policy file: the start, the class in both directions, the trusted text, the bound, the lock, a declined
-run, the usage limit, the form, a queued entry that `drain` drops, and the refusal of an opencode
-senior on a security lane.
+`--pull-request` or with `--issue`, and the refusal to continue its session. It runs the Claude Opus
+senior over the same stand-ins, with `claude_seniors` in the policy file: the start, the class in
+both directions, the trusted text, the bound, the lock, a declined run, the usage limit, the form, a
+queued entry that `drain` drops, and the refusal of an opencode senior on a security lane.
 
 On Linux it also runs `reap_orphans` in process, where it must collect a finished child and leave a
 stand-in for opencode to report its own exit code, and runs `fake_opencode` with a command that
