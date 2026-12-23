@@ -50,6 +50,8 @@ CI also runs `script/opencode_junior --selftest`, `script/trial_log --selftest`,
 junior's double fork, `setsid` and lock must behave as on Linux, `fcntl.flock` must behave as it
 does there (across an `exec` too), and so must the `ps` output `script/owner_state` reads.
 `script/stranger_run --selftest` checks the stranger runner's verdicts without starting a container.
+`script/rule_hook_plugin_test` checks that the opencode plugin refuses what the rule hook refuses, and
+refuses every call when the hook cannot run.
 A separate job, `rehearsal`, runs `script/rehearsal` on every pull request, every merge-group check
 and every push to `main`; "The rehearsal" below says what it covers. A pull request merges with a
 merge commit whose message is the pull request's title and body, so the specification at the top of
@@ -77,15 +79,19 @@ is left behind. `script/rehearsal --list` prints its scenarios:
   merges, and the next seat takes the lease over once it is stale and finishes the work. It fails
   when a dead owner's live lease can be taken, when its stale one cannot, when the lane that it
   left does not merge, or when its slot is not given back.
+- `provider-refuses`: a seat whose provider refuses its first call ends as failed, a pass then
+  starts nothing on that provider for 30 minutes, and then one start. It fails when a refusal is not
+  read as one, or when a pass starts work on a provider that refused in the last 30 minutes.
 
 A run prints `rehearsal <scenario>: pass (<seconds> s)` or `FAIL` with each failed expectation, and
 its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
 
 What runs for real: `script/opencode_junior` with its orchestrator state and queue,
 `script/agent_id`, the repo-owner scripts `lease.py`, `triage.py`, `ledger.py`, `trust.py` and
-`deps.py`, `script/pr_wait` and `script/review_wait`. Each runs as a process under a scratch home,
-state folder and cache, so no token or configuration of the host reaches it. The scenarios are in
-`script/rehearsal` and the role scripts are in `script/fixtures/rehearsal/`.
+`deps.py`, `script/pr_wait`, `script/review_wait` and `script/orchestrator pass --dry-run`. Each
+runs as a process under a scratch home, state folder and cache, so no token or configuration of the
+host reaches it. The scenarios are in `script/rehearsal` and the role scripts are in
+`script/fixtures/rehearsal/`.
 
 What is stood in for: opencode is `script/fixtures/opencode_junior/fake_opencode`; Claude Code is
 `script/fixtures/rehearsal/claude`; the model's decisions are the shell scripts `owner.sh`,
@@ -98,12 +104,12 @@ with `# from <file>: <text>`, and a scenario fails before it runs when that text
 file.
 
 What it cannot show: whether a model follows its definition. No junior runs, so the hand-off is not
-rehearsed. `script/orchestrator pass` is not run, since it refuses to run inside a session the
-launcher started and a scenario must pass there; `reviewer-refused` runs `script/review_wait next`
-and `script/opencode_junior drain` in its place. Its returning senior is a child process of the
-shepherd's script, since the stand-in for opencode has no `subagent` tool. `read.py`, `ruling.py`
-and `deps.py migrate` are not run; and the stand-in knows only what is written in it, so a change in
-GitHub's own answers is not seen.
+rehearsed. Of `script/orchestrator pass` only the dry run is run, in `provider-refuses`, since a
+real pass refuses to run inside a session the launcher started and a scenario must pass there;
+`reviewer-refused` runs `script/review_wait next` and `script/opencode_junior drain` in place of a
+pass. Its returning senior is a child process of the shepherd's script, since the stand-in for
+opencode has no `subagent` tool. `read.py`, `ruling.py` and `deps.py migrate` are not run; and the
+stand-in knows only what is written in it, so a change in GitHub's own answers is not seen.
 
 ## The canary
 
@@ -238,14 +244,15 @@ you then delete.
 
 Under opencode the same script runs through `opencode/plugins/rule_hook`, before every shell and
 `subagent` tool call, with `"harness": "opencode"` in the event: a shell call carries the session
-id, its parent session and its first message, and a `subagent` call is an Agent call. The hook
-binds the session's row to the line its brief names, or mints it under its parent session, and at
-a `subagent` call it mints the child and puts the child's line at the top of its prompt. An
-opencode junior's owner string is `opencode@<host>/<its uuid>`, from the row `script/opencode_junior`
-mints for it ("Agent IDs"). The plugin loads only when opencode runs with `OPENCODE_CONFIG_DIR` at
-this repository's `opencode/`, which `script/opencode_junior` sets; the machine's global opencode
-configuration does not change. Unlike Claude Code, the plugin refuses the command when the hook
-cannot run.
+id, its parent session and its first message, and a `subagent` call is an Agent call.
+`script/rule_hook_plugin_test` covers the plugin's refusals and the child's line, with a stand-in
+for opencode's context. The hook binds the session's row to the line its brief names, or mints it
+under its parent session, and at a `subagent` call it mints the child and puts the child's line at
+the top of its prompt. An opencode junior's owner string is `opencode@<host>/<its uuid>`, from the
+row `script/opencode_junior` mints for it ("Agent IDs"). The plugin loads only when opencode runs
+with `OPENCODE_CONFIG_DIR` at this repository's `opencode/`, which `script/opencode_junior` sets;
+the machine's global opencode configuration does not change. Unlike Claude Code, the plugin refuses
+the command when the hook cannot run.
 
 The prose in `agents/*.md` stays the rule, because the hook covers only machines where it is wired;
 force-push and branch deletion are also refused on the server by a ruleset.
