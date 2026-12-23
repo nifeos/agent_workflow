@@ -1,0 +1,20 @@
+# The limits of the live canary, `script/canary` (nifeos/agent_workflow#446). calef sets them, and
+# each live run needs his word. A missing key is refused by name: the program has no default.
+#
+# repository     the repository the canary seats an owner in, as "<owner>/<repository>"
+# sessions       the most sessions that one run may start
+# opus_sessions  the most Claude Code reviews that one run may start
+# flash_tokens   the most tokens of the opencode sessions, cache reads included
+# flash_dollars  the most dollars that opencode records for those sessions
+# opus_tokens    the most tokens of the Claude Code reviews, cache reads included
+# minutes        the most minutes that one run may take
+
+# repository = ""
+
+[limits]
+sessions = 10
+opus_sessions = 3
+flash_tokens = 60000000
+flash_dollars = 1.0
+opus_tokens = 10000000
+minutes = 180
