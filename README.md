@@ -116,6 +116,8 @@ as "THE SEED" in the docstring of `script/canary` says.
 
 - `script/canary run` runs one canary and prints its report.
 - `script/canary stop` stops what a canary that was killed left running.
+- `script/canary record` records a run that passed on the commit it tested, for "The promoted
+  commit". A person runs it after such a run, on the host that ran it.
 
 Its files are in `$XDG_STATE_HOME/agent_workflow/canary/` (by default under `~/.local/state`): one
 folder for each run, with `run.json`, `report.txt`, that run's own policy and repository owner
@@ -729,6 +731,12 @@ the commit of the newest successful deployment to the environment `stable`; ther
 commit on `main`'s first-parent line whose check `rehearsal` (added by nifeos/agent_workflow#449)
 has passed is promoted, and `script/stable` records each promotion and rollback.
 
+A canary ("The canary") that passed is recorded on its commit, and each promotion records whether one
+was. A promotion by name of a commit with no passed canary is refused unless it gives a reason as
+`no_canary`. An automatic promotion needs none and records that there was none: each canary needs its
+own ruling, so requiring one would stop automatic promotion. Both `script/stable show` and
+`script/stable_worktree status` print `no canary` for such a commit. A rollback needs none.
+
 A host follows `stable` only after a person turns it on there with `script/stable_worktree on`, and
 `script/stable_worktree off` turns it off again; `script/stable_worktree status` shows the commit
 and each worktree. While it is on, every start follows `stable` wherever the launcher is run from,
@@ -743,7 +751,8 @@ to read the record:
 
 ```
 gh workflow run stable.yml -R nifeos/agent_workflow -f action=rollback -f reason='<why>'
-gh workflow run stable.yml -R nifeos/agent_workflow -f action=promote -f commit=<commit>
+gh workflow run stable.yml -R nifeos/agent_workflow -f action=promote -f commit=<commit> \
+    -f no_canary='<why>'
 script/stable show
 ```
 

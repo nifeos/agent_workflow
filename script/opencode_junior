@@ -254,8 +254,9 @@ launcher that drains it) and prints
 start. Under `earliest-deadline-first` a request's deadline is the time it was queued plus its rank
 times the policy's `minutes_per_rank` (default 60). `status` prints the slots used, then the line
 of `script/stable_worktree` for the commit new sessions run (`commit <sha> from=<checkout|stable>
-behind=<n>`, and more from `stable`), or `commit unknown problem=<the reason as a JSON string>`
-when it cannot tell, with the exit code unchanged, then every row with
+behind=<n>`, and `canary=` and more from `stable`), or `commit unknown
+problem=<the reason as a JSON string>` when it cannot tell, with the exit code unchanged, then every
+row with
 its session's start directory as `dir=<path>` (the last field), its role as `agent=<role>`
 (`unknown` when neither its state file nor the ledger names one of `ROLES`), what it works on as
 `target=<target>` (`pull_request`, else `issue`, else `repository`, else `-`), and whether its
