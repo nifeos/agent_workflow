@@ -26,7 +26,9 @@ configured ignore list (`labels.ignore`); the configured `[lease] label` and `[o
 and sent labels are added to that list. Health's `untriaged` count uses `triage.py`'s `untriaged`
 definition, so it excludes ready, claimed, closed-label, ledger-label and ignored issues exactly as
 `triage.py` does. An issue carrying a label in `labels.closed` is not listed in Next and is not
-counted in Health's `ready` count, as `triage.ready` excludes it. Open issues are read through
+counted in Health's `ready` count, as `triage.ready` excludes it. `Now` lists assigned issues and
+every lane: an open pull request whose body starts with the owner line, draft or ready, whatever
+owner it names. Open issues are read through
 `triage.py`'s paginated `issues()`, so every open issue is read.
 
 Exit 0 on success, 1 when GitHub fails, 2 on bad usage.
@@ -92,6 +94,11 @@ def owner_line(body):
     return None
 
 
+def is_lane(body):
+    """Whether a pull request's body opens with the owner line, as every lane's does."""
+    return (body or '').startswith('**Lane:**')
+
+
 def short_ref(ref, repo):
     """`#N` for this repository, the full `owner/repo#N` otherwise."""
     prefix = repo + '#'
@@ -134,11 +141,10 @@ def sections(repo, issues, pulls, labels, edges=()):
         else:
             next_items.append(f"- #{issue['number']} {issue['title']}")
     for pull in pulls:
-        if pull.get('isDraft'):
+        if not is_lane(pull.get('body')):
             continue
-        owner = owner_line(pull.get('body'))
-        if owner and owner != 'none':
-            now_items.append(f"- #{pull['number']} {pull['title']}: {owner}")
+        now_items.append(f"- #{pull['number']} {pull['title']}: "
+                         f"{owner_line(pull.get('body')) or 'none'}")
     out.append('## Now (WIP {})'.format(len(now_items)))
     out += now_items or ['- none']
     out.append('')
@@ -436,10 +442,10 @@ def selftest():
     merged = edits[0] if edits else ''
     cases = [
         ('now header counts work in progress without a limit',
-         ('## Now (WIP 3)' in text, '## Now (WIP 3/' in text), (True, False)),
+         ('## Now (WIP 4)' in text, '## Now (WIP 4/' in text), (True, False)),
         ('now has claimed issue', '- #3 active: calef' in text, True),
         ('now has lane', '- #7 lane: opencode@h/ses_a' in text, True),
-        ('draft is absent', '#8' in text, False),
+        ('now lists a draft lane', '- #8 draft: opencode@h/ses_b' in text, True),
         ('next has ready issue', '- #2 ready' in text, True),
         ('blocked has hold', '- #4 held: needs-bench' in text, True),
         ('blocked has dependency', '- #5 waits: Blocked-by: #2' in text, True),
@@ -524,6 +530,17 @@ def selftest():
          (len(fresh_issues), '- open issues: 201' in fresh_text, '- untriaged: 201' in fresh_text),
          (201, True, True)))
 
+    unowned = sections('o/r', [], [
+        {'number': 30, 'title': 'unowned', 'isDraft': True, 'labels': [],
+         'body': '**Lane:** `z` · **Owner:** `none`'}], labels)
+    cases.append(('now lists a lane that nobody owns',
+                  ('- #30 unowned: none' in unowned, '## Now (WIP 1)' in unowned), (True, True)))
+    other = sections('o/r', [], [
+        {'number': 31, 'title': 'other', 'isDraft': False, 'labels': [],
+         'body': 'A fix.\n**Owner:** `opencode@h/ses_c`'}], labels)
+    cases.append(('now leaves out a pull request that is no lane',
+                  ('#31' in other, '## Now (WIP 0)' in other), (False, True)))
+
     def error_of(thunk):
         try:
             thunk()
@@ -543,7 +560,7 @@ def selftest():
             ('override ledger label', alt_labels['ledger'], 'ledger-x'),
             ('override ledger title', alt_labels['ledger_title'], 'Ledger X'),
             ('override labels keep the WIP header without a limit',
-             ('## Now (WIP 4)' in alt_text and '## Now (WIP 4/' not in alt_text), True),
+             ('## Now (WIP 5)' in alt_text and '## Now (WIP 5/' not in alt_text), True),
         ]
         missing = os.path.join(tmp, 'missing.toml')
         cases.append(('missing config refused',
@@ -630,8 +647,8 @@ def selftest():
                 os.environ[config.ENV] = saved_env
         cases += [
             ('render prints the Now count without a limit',
-             (code, '## Now (WIP 3)' in out.getvalue(),
-              '## Now (WIP 3/' not in out.getvalue()), (0, True, True)),
+             (code, '## Now (WIP 4)' in out.getvalue(),
+              '## Now (WIP 4/' not in out.getvalue()), (0, True, True)),
             ('retired ledger config is refused by render',
              (retired_code, 'unknown section [ledger]' in err.getvalue()), (1, True)),
         ]
