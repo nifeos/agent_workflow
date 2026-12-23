@@ -7,9 +7,19 @@ THE POLICY. `POLICY_ENV` (`AGENT_WORKFLOW_ORCHESTRATOR`) names an explicit TOML 
 variable is unset, the policy is `$XDG_CONFIG_HOME/agent_workflow/orchestrator.toml`, with
 `~/.config` when `XDG_CONFIG_HOME` is unset or empty. A policy that is absent falls back to
 `DEFAULTS` and says so once on stderr. A found file overlays `DEFAULTS` key by key; an unknown
-section or key, or a value of the wrong type or range, is refused. The eight keys are `slots`,
-`per_owner`, `disk_floor_gb`, `reserve_usd`, `prune_command`, `order`, `minutes_per_rank` and
-`starts_per_day`; `load_policy` adds `source`, the path it read or `built-in-defaults`.
+section or key, or a value of the wrong type or range, is refused. The thirteen keys are `slots`,
+`per_owner`, `disk_floor_gb`, `reserve_usd`, `unfinished_limit`, `unfinished_exempt`,
+`prune_command`, `order`, `minutes_per_rank`, `starts_per_day`, `seat_first`, `seat_skip` and
+`seats_max`; `load_policy` adds `source`, the path it read or `built-in-defaults`.
+
+`[host]` `unfinished_limit` and `unfinished_exempt` are read by the launcher's cap on unfinished
+pull requests (`script/unfinished_cap.py`). `unfinished_limit` is an integer at least 0 and is 24
+when absent. `unfinished_exempt` is a list of `<owner>/<repo>` or `<owner>/<repo>#<N>` strings,
+compared without case, and is `[]` when absent; an entry covers itself only, not its sub-issues or
+the issues it blocks. Both come from `CAP_DEFAULTS`. A launcher from a checkout older than the one
+that added them refuses a whole policy file that holds either (`unknown key`), so a person adds
+them only after the checkout that the fleet runs from has this code. Both names are provisional,
+minted by lane/unfinished-cap.
 
 `[pass]` `starts_per_day` is read by `script/orchestrator pass` alone, is an integer at least 0
 (0 means that a pass starts nothing) and is 200 when absent, from `PASS_DEFAULTS`. It counts the
@@ -21,7 +31,18 @@ because the 24 hours before it was chosen had 99 senior runs and 65 owner seats 
 after the checkout that the fleet runs from has this key. The names `starts_per_day` and `[pass]`
 are provisional.
 
-Name: provisional, `starts_per_day`, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass.
+`[pass]` `seat_first`, `seat_skip` and `seats_max` are read by `script/orchestrator pass` alone,
+for the repository owners it seats, from `PASS_DEFAULTS`. `seat_first` and `seat_skip` are lists of
+`<owner>/<repo>` strings, compared without case, and are `[]` when absent: a pass seats the
+repositories of `seat_first` before the others, in that order, and seats none of `seat_skip`, which
+wins over `seat_first`. `seats_max` is an integer at least 0 (0 seats nobody) and is no limit when
+absent: a pass starts no seat while that many run or are queued on the host, whoever started them.
+A launcher and a pass from a checkout older than the one that added these keys refuse a policy file
+that holds one (`unknown key`), so a person adds them only once every checkout on the host that
+starts runs has this code, and takes them out again before one goes back behind it.
+
+Name: provisional, `starts_per_day`, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass;
+`seat_first`, `seat_skip` and `seats_max`, minted 2026-12-23 (UTC) by lane/388-pass-seat-policy.
 
 THE STATE. `default_state_path()` is `$XDG_STATE_HOME/agent_workflow/orchestrator.json`, else
 `~/.local/state/agent_workflow/orchestrator.json`. Every read-modify-write holds an exclusive
@@ -61,17 +82,19 @@ deadline never moves, so no request starves, and ranks keep their order however 
 grows. `register_pid` and `release` set and remove a row; `continue` resumes a session and
 takes no slot.
 
-THE REVIEWS. `reviews` holds the plan and final reviews that found no slot, apart from `queue`:
-`drain` and `next_index` never read it, and `admit` does not change. `script/review_wait` writes it.
+THE REVIEWS. `reviews` holds the plan and final reviews that wait, apart from `queue`: those that
+found no slot and those that `script/review_wait add` queued. `drain` and `next_index` never read
+it, and `admit` does not change. `script/review_wait` writes it.
 An entry is a dict: `pull_request` (`<owner>/<repo>#<N>`, unique in the list), `worktree`
 (absolute), `parent` and `owner` (the agent that asked and its owner string), `model` and `timeout`
 (the start's `--model` and `--timeout`), `brief` (the brief's text, at most `REVIEW_BRIEF_BYTES` in
 UTF-8), `requested` (when this review was last asked for), `queued` (when the pull request first
-entered the list, which sets the order), `accepted` (true once the launcher has answered
-`not admitted` for it), `pid` and `held` (the process that runs it and since when, both null while
-it waits), `failures` and, after a failed run, `failed_at` (when it failed). An entry is held while
-its `pid` is alive and `held` is less than its `timeout` plus `REVIEW_GRACE_SECONDS` ago, the time
-bound so that a reused pid cannot hold it for ever. One that is not held and is accepted waits.
+entered the list, which sets the order), `accepted` (true once a start that found no slot (the
+launcher answered `not admitted`) or `add` has put it there), `pid` and `held` (the process that
+runs it and since when, both null while it waits), `failures` and, after a failed run, `failed_at`
+(when it failed). An entry is held while its `pid` is alive and `held` is less than its `timeout`
+plus `REVIEW_GRACE_SECONDS` ago, the time bound so that a reused pid cannot hold it for ever. One
+that is not held and is accepted waits.
 `hold_review` takes an entry for a direct run, `return_review` puts it back and `drop_review`
 removes it. `start_reviews` removes the damaged and the never accepted, counts a failure for a
 holder that is gone, and starts the waiting entries, oldest first, while `slots` and `per_owner`
@@ -136,12 +159,16 @@ DEFAULTS = {
 }
 # The keys only `script/orchestrator pass` reads, apart from DEFAULTS, which the launcher's
 # self-test compares.
-PASS_DEFAULTS = {'starts_per_day': 200}
+PASS_DEFAULTS = {'starts_per_day': 200, 'seat_first': [], 'seat_skip': [], 'seats_max': None}
+# The launcher's cap on unfinished pull requests, apart from DEFAULTS for the same reason.
+CAP_DEFAULTS = {'unfinished_limit': 24, 'unfinished_exempt': []}
+UNFINISHED_ENTRY = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(#[1-9][0-9]*)?')
 SECTIONS = {
-    'host': ('slots', 'per_owner', 'disk_floor_gb', 'reserve_usd'),
+    'host': ('slots', 'per_owner', 'disk_floor_gb', 'reserve_usd', 'unfinished_limit',
+             'unfinished_exempt'),
     'remediate': ('prune_command',),
     'queue': ('order', 'minutes_per_rank'),
-    'pass': ('starts_per_day',),
+    'pass': ('starts_per_day', 'seat_first', 'seat_skip', 'seats_max'),
 }
 ORDER = 'oldest-waiting-first'
 DEADLINE_ORDER = 'earliest-deadline-first'
@@ -224,6 +251,22 @@ def _check_value(path, key, value):
     elif key == 'starts_per_day':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: starts_per_day must be an integer at least 0')
+    elif key in ('seat_first', 'seat_skip'):
+        if not isinstance(value, list) or not all(
+                isinstance(entry, str) and '#' not in entry and UNFINISHED_ENTRY.fullmatch(entry)
+                for entry in value):
+            raise Error(f"{path}: {key} must be a list of '<owner>/<repo>' strings")
+    elif key == 'seats_max':
+        if not _is_int(value) or value < 0:
+            raise Error(f'{path}: seats_max must be an integer at least 0')
+    elif key == 'unfinished_limit':
+        if not _is_int(value) or value < 0:
+            raise Error(f'{path}: unfinished_limit must be an integer at least 0')
+    elif key == 'unfinished_exempt':
+        if not isinstance(value, list) or not all(
+                isinstance(entry, str) and UNFINISHED_ENTRY.fullmatch(entry) for entry in value):
+            raise Error(f"{path}: unfinished_exempt must be a list of '<owner>/<repo>' or "
+                        f"'<owner>/<repo>#<N>' strings")
 
 
 def _overlay(path, document, values):
@@ -240,16 +283,16 @@ def _overlay(path, document, values):
 
 
 def load_policy(env=None, announce=True):
-    """The flat policy: the eight keys and `source`. A missing default file falls back to
-    DEFAULTS and PASS_DEFAULTS and says so on stderr; an explicit file that is missing or bad is an
-    Error."""
+    """The flat policy: the thirteen keys and `source`. A missing default file falls back to
+    DEFAULTS, PASS_DEFAULTS and CAP_DEFAULTS and says so on stderr; an explicit file that is missing
+    or bad is an Error."""
     env = os.environ if env is None else env
     explicit = env.get(POLICY_ENV)
     path = policy_path(env)
     if not os.path.exists(path):
         if explicit:
             raise Error(f'{path}: no such policy file')
-        values = {**DEFAULTS, **PASS_DEFAULTS}
+        values = {**DEFAULTS, **PASS_DEFAULTS, **CAP_DEFAULTS}
         values['source'] = 'built-in-defaults'
         if announce:
             print(_defaults_line(DEFAULTS), file=sys.stderr)
@@ -261,7 +304,7 @@ def load_policy(env=None, announce=True):
         raise Error(f'{path}: cannot read: {err.strerror}')
     except (tomllib.TOMLDecodeError, ValueError) as err:
         raise Error(f'{path}: cannot parse: {err}')
-    values = {**DEFAULTS, **PASS_DEFAULTS}
+    values = {**DEFAULTS, **PASS_DEFAULTS, **CAP_DEFAULTS}
     _overlay(path, document, values)
     values['source'] = path
     return values

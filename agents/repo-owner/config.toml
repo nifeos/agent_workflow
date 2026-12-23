@@ -7,7 +7,11 @@ ttl_minutes = 240
 [outbox]
 repository = ""
 # The smelter App of the organization that holds the outbox (partsfoundry/outbound). Its approval is a
-# workflow dispatch in that repository, so a session logged in as a person cannot write it.
+# workflow dispatch in that repository. The approval guards against a mistake. It is a boundary only
+# against a session that holds no token that can start or change a workflow in the outbox's
+# repository, administer it, or write to the target by itself. `post` refuses an approval comment
+# whose edit time differs from its creation time. GitHub gives both to the second, so this does not
+# exclude an edit within the same second.
 approver = "partsfoundry-smelter[bot]"
 pending_label = "outbound-pending"
 sent_label = "outbound-sent"
@@ -56,6 +60,11 @@ bots = ["dependabot[bot]", "github-actions[bot]", "nife-smelter[bot]", "partsfou
 # `script/review_wait`), beside the members of the organizations. Such a login is trusted for
 # nothing else, and a login in `bots` posts no review, so it does not count as a reviewer.
 review_bots = ["nifeos-reviewer[bot]"]
+# Bot logins whose `WAITING` line counts as a lane's wait and whose own pull request is read as a
+# lane (`script/stale_lanes`), beside the members of the organizations. Such a login is trusted for
+# nothing else. It holds the App that mints the tokens of the roles that post a wait
+# (`script/role_permissions.toml`).
+wait_bots = ["nifeos-agents[bot]"]
 # A human member applies this label to accept an outside issue. It counts only when the timeline's
 # labeled event names a human member (type User, no performed_via_github_app) and falls after
 # acceptance_not_before. An outside pull request is accepted instead by a human member's review of

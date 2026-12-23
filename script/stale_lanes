@@ -1,34 +1,66 @@
 #!/usr/bin/env python3
-"""List the open pull requests in nifeos and partsfoundry whose lane looks stalled.
+"""List the open pull requests in nifeos and partsfoundry that need the sweep: the lane looks
+stalled, the owner on another host is stale, or nobody armed a ready one.
 
-    script/stale_lanes [--minutes N] [--running-minutes N]
+    script/stale_lanes [--minutes N] [--running-minutes N] [--repository <owner>/<repo>]
     script/stale_lanes --selftest
 
-A pull request, draft or ready, is stalled when all four hold:
+A pull request, draft or ready, is stalled when all five hold:
 
-1. the first line of its body is an owner line (skills/queue/SKILL.md, "The owner line") whose
+1. its author is trusted: a member of a trusted organization or a bot in `[trust] wait_bots`, since
+   the body holds the owner line and can hold the wait;
+2. the first line of its body is an owner line (skills/queue/SKILL.md, "The owner line") whose
    owner is not `none`, or whose newest waiting line is an unanswered `plan-review ` or
-   `final-review ` wait. A pull request with owner `none` and any other waiting reason, an
-   answered review wait, or no waiting reason stays skipped;
-2. neither its head commit nor its body has changed for N minutes (default 20): the newer of the
+   `final-review ` wait; or whose owner is `none` and that waits for its next senior. That is one
+   of two cases, neither with the label `needs-architect`. One carries a comment by a trusted
+   author with the line `STOP sonnet-fallback` and waits for a Sonnet senior: it is a draft, not
+   from a fork, without `needs-bench`, `stop_refusal` in `script/sonnet_fallback.py` gives no line,
+   and either no trusted review is newer than the STOP or the newest review is unread. The other
+   carries no such line, has an answered review wait and an unread newest review, and no
+   `needs-bench`. A review is unread when it is newer than the body's last edit (`lastEditedAt`,
+   else `createdAt`) and at least N minutes old. Any other pull request with owner `none` and any
+   other waiting reason, an answered review wait, or no waiting reason stays skipped;
+3. neither its head commit nor its body has changed for N minutes (default 20): the newer of the
    head commit's `committedDate` and the body's `lastEditedAt` (its `createdAt` when never edited)
    is at least N minutes old;
-3. no check on the head is running: no check run is QUEUED, IN_PROGRESS, WAITING or PENDING, and
+4. no check on the head is running: no check run is QUEUED, IN_PROGRESS, WAITING or PENDING, and
    no status context is PENDING;
-4. it has no merge-queue entry (GraphQL `mergeQueueEntry` is null).
+5. it has no merge-queue entry (GraphQL `mergeQueueEntry` is null).
 
-It prints one line per stalled pull request, the longest idle first (then by `<owner>/<repo>#<N>`):
+One by a trusted author, with an owner line, is listed too, however short its idle time and whatever
+its checks do, in two more cases:
+
+- its owner is remote and stale. An owner is remote when the host in its owner string is not this
+  machine's and the pull request is not from a fork, whose author writes its body. It is stale
+  when the owner line's `since` time and the newest activity are both more than 120 minutes old.
+  Activity is the head commit's `committedDate`, the body's `lastEditedAt` (its `createdAt` when
+  never edited), and each comment or review whose author `wait_author_trusted` accepts;
+- it is ready to arm: not a draft, not from a fork, `mergeStateStatus` CLEAN (GitHub's verdict over
+  the newest run of each check and the branch's other rules), not held, not armed, and not waiting
+  for a review nobody has answered. Held means a label in `HOLD_LABELS`, or a body line that opens
+  `Do not mark this pull request ready`, `Held on` or `Blocked-by:`, or `Blocked on` or `Blocked by`
+  and an issue or a pull request, even one inside a fenced code block.
+
+Armed means a merge-queue entry or a non-null `autoMergeRequest`. One with a remote owner is not
+listed while it can still move: it has a merge-queue entry, or auto-merge is set and a check on the
+head is running or `mergeStateStatus` is CLEAN or UNKNOWN. Any other armed one, such as one in
+conflict, needs a mover, so its remote owner is judged like any other.
+
+It prints one line per listed pull request, the longest idle first (then by `<owner>/<repo>#<N>`):
 
     <owner>/<repo>#<N> <owner string> idle <minutes>m <route> (<cause>) waiting <reason>
     <owner>/<repo>#<N> <owner string> idle <minutes>m <route> (<cause>) answered waiting <reason>
 
-`<route>` is one of `leave`, `resume`, `junior-start`, `review`, `new-lane` and `maintainer`, picked
-by "THE ROUTES" below from the state of the owner and of each owner string its `WAITING` reason
-names.
+`<route>` is one of `leave`, `resume`, `junior-start`, `sonnet`, `review`, `release`, `arm`,
+`new-lane` and `maintainer`, picked by "THE ROUTES" below from the state of the owner and of each
+owner string its `WAITING` reason names.
 
 `<reason>` is the text after `WAITING ` on the last line that states one (below) in the newest of
-its last five comments and last 20 reviews, read together in time order, that states one, else in
-its body; with neither, the ` waiting <reason>` part is left out. A review with an empty body or no
+the last 100 comments and the last 100 reviews, read together in time order, that states one and
+whose author is trusted, else in its body; with neither, the ` waiting <reason>` part is left out.
+A `WAITING ` line in a comment or a review counts only when its author is a member of a trusted
+organization or a bot in `[trust] wait_bots` (`wait_author_trusted`); any other author's is
+ignored, since the line decides which agent the sweep starts. A review with an empty body or no
 `submittedAt` (a pending review) is not read. An answered review wait keeps its reason, and
 `answered` prints before ` waiting` from that boolean, never from the reason's wording: a reason's
 own text is printed only after ` waiting`, so it cannot forge the marker.
@@ -63,6 +95,19 @@ matches gives the route and the cause printed in parentheses:
 10. the owner is `idle`, not `here`: `maintainer`, `owner idle in another session`;
 11. otherwise, the owner is `unknown`: `maintainer`, `owner unknown`.
 
+Six routes come before or between the numbered rules:
+
+- before rule 1, a pull request that is ready to arm is `arm`, `ready clean unarmed`, whoever owns
+  it, unless its owner is remote and stale;
+- between rules 1 and 2, one whose owner is remote and stale is `release`, `owner remote idle`,
+  ready to arm or not: the shepherd releases the owner and arms it in the same turn;
+- between rules 4 and 5, `junior-start` (the next paragraph), and after it, one whose owner is
+  remote and not stale is `leave`, `owner remote live`;
+- directly before rule 5, one whose owner is `none` and that waits for a Sonnet senior (item 2
+  above) is `sonnet`, `second plan send-back`; it prints no reason and no `answered`;
+- directly after rule 5, one whose owner is `none` and whose review wait is answered is
+  `new-lane`, `review answered`.
+
 Between rules 4 and 5, a pull request whose owner is the junior of a hand-off that waits on this
 machine for that same pull request is `junior-start`, `hand-off <session> waits`: a session outside
 every launched one runs `script/opencode_junior junior-start <session>`. The record that
@@ -86,11 +131,13 @@ non-review wait is never answered by a review. Any other author's is ignored, an
 An answered wait keeps its reason, and its line carries `answered`
 before ` waiting`, so an ended reviewer routes `new-lane (owner ended)` with
 `answered waiting plan-review on <target>` and the sweep launches the fresh senior on the lane's
-arm. A pull request with owner `none` labelled `needs-architect` is never routed to a reviewer,
-since a parked pull request is not waiting for one.
+arm. With owner `none`, an answered wait whose newest review is unread routes `new-lane
+(review answered)`, so that it is found when the reviewer's wake is lost. A pull request with owner
+`none` labelled `needs-architect` is never routed to a reviewer, since a parked pull request is not
+waiting for one.
 
-Exit 0 when no pull request is stalled, 1 when any is, 2 on bad usage, when GitHub gives no answer,
-when the trusted reviewers cannot be read, or when its answer has an unexpected shape (one line on
+Exit 0 when no pull request is listed, 1 when any is, 2 on bad usage, when GitHub gives no answer,
+when the trusted authors cannot be read, or when its answer has an unexpected shape (one line on
 stderr). `--selftest` runs the checks over
 the fixtures in `script/fixtures/stale_lanes/` with no network call and prints
 `stale_lanes selftest: <n> cases pass`, or one line per failing case on stderr and exits 1.
@@ -101,35 +148,62 @@ review_wait, REVIEW_HEADERS, opens_review, timed_events, waiting_state and
 the `review` route word: provisional, minted 2026-12-19 (UTC) by lane/senior-routing (#176).
 load_beside, live_hand_offs and the `junior-start` route word: provisional, minted 2026-12-22 (UTC)
 by lane/178-junior-start (#178). load_review_trust, review_author_trusted and ReviewTrustUnread:
-provisional, minted 2026-12-22 (UTC) by lane/468-review-author (#468).
+provisional, minted 2026-12-22 (UTC) by lane/468-review-author (#468). trusted_authors and
+wait_author_trusted: provisional, minted 2026-12-22 (UTC) by lane/waiting-author. The `release` and
+`arm` route words, REMOTE_MINUTES, HOLD_LABELS, OWNER_SINCE, OWNER_HOST, HOLD_LINE,
+parse_owner_since, last_activity, remote_owner_state, is_held, is_armable and live_host:
+provisional, minted 2026-12-22 (UTC) by lane/328-remote-owner-arm (#439). newest_review_time,
+review_unread, waits_for_sonnet, load_sonnet_fallback, junior_state, --repository and the `sonnet`
+route word: provisional, minted 2026-12-23 (UTC) by lane/451-seat-first.
 
 # THE API CONTRACT
 
 It shares one API budget with every agent and script on the account, so:
 
 1. It runs one GraphQL search,
-   `is:pr is:open is:public archived:false org:nifeos org:partsfoundry`, 50 pull requests a page
-   (about 2 points a page), through `gh api graphql`. Each node reads its body, its
-   `comments(last:5)` and `reviews(last:20)` for the waiting line, and its `labels(first:20)`. It
-   never runs `gh pr checks`, whose gh 2.106.0 has no `--json`, nor `gh pr view --json`, which has
-   no `mergeQueueEntry`. When an idle pull request holds a review heading (rule 5), it also makes
-   one member-list read for each trusted organization, once per run.
+   `is:pr is:open is:public archived:false org:nifeos org:partsfoundry`, or with
+   `--repository <owner>/<repo>`, whose owner is one of those two, `repo:<owner>/<repo>` in place of
+   the `org:` words, 50 pull requests a page
+   (about 3 points a page), through `gh api graphql`. Each node reads its body, its `author`, its
+   `comments(last:100)` and `reviews(last:100)` for the waiting line and the remote owner's activity,
+   its `labels(first:20)`, and `isCrossRepository`, `mergeStateStatus` and `autoMergeRequest` for
+   the arm route. It also reads `headRefName`, and the `url` of each comment and review, which this
+   script does not use: `script/orchestrator_sonnets.py` runs the same query, and a field costs no
+   point. It never runs `gh pr checks`, whose gh 2.106.0 has no `--json`, nor `gh pr view
+   --json`, which has no `mergeQueueEntry`. When an idle pull request has an owner line, when one
+   that looks ready to arm does, or when one with a remote owner has any comment or review, it also
+   makes one member-list read for each trusted organization, once per run.
 2. It does not poll and does not loop on a timer: it runs once and exits.
 3. It reads the owner state from this machine's files, with no network call, and changes nothing.
 
-BUGS. A commit's `committedDate` is when it was made, not when it was pushed, so a commit made
-long before its push reads as old. A comment on the pull request is not activity: only the head
-commit and the body count, so a lane that talks only in comments reads as idle. A search returns
-at most 1000 pull requests; past that, one line on stderr names the count and the rest are not
-read. Private repositories are left out on purpose (`is:public`), since a WAITING reason from one
-could carry machine-local text into the public ownership table; a lane there is swept by hand.
-Only the last five comments and last 20 reviews are read for a WAITING reason. An owner line
-anywhere but the body's first line is not read. An owner on another machine, or one the hook has no record of, reads
-`unknown` and routes to the maintainer; the routes are only as exact as `script/owner_state` (its
-BUGS). An owner string in a WAITING reason is read only from the reason's last WAITING line. A
-review with an empty body, such as a reply to an inline thread, or with a null `submittedAt` is
-skipped, so the review that answers a wait needs its own body; only the last 20 reviews are read,
-and a newer reply can push the opening review out of that window.
+BUGS. A commit's `committedDate` is when it was made, not when it was pushed, so a commit made long
+before its push reads as old. For the idle time, a comment on the pull request is not activity: only
+the head commit and the body count, so a lane that talks only in comments reads as idle. A search
+returns at most 1000 pull requests; past that, one line on stderr names the count and the rest are
+not read. Private repositories are left out on purpose (`is:public`), since a WAITING reason from
+one could carry machine-local text into the public ownership table; a lane there is swept by hand.
+Only the last 100 comments and the last 100 reviews are read, for a WAITING reason and for activity.
+An owner line anywhere but the body's first line is not read. An owner on another machine is judged
+by its pull request alone, never by asking that machine, so a remote owner that works for more than
+two hours without a push, an edit or a comment is released, and any trusted author's comment, a
+sweep's included, keeps a dead one for two hours more. A remote owner whose line has no readable
+`since`, or an owner whose state `script/owner_state` cannot read, reads `unknown` and routes to the
+maintainer. A hold line still holds after its item closes, and prose or an example that opens a line
+with `Held on` holds too, inside a fenced code block as well. Review threads are not read, so an
+`arm` line can name a pull request with one unresolved; the shepherd checks. `mergeStateStatus` can
+read UNKNOWN while GitHub computes it, and that pull request waits for the next run. The routes are
+only as exact as `script/owner_state` (its BUGS). An owner string in a WAITING reason is read only
+from the reason's last WAITING line. A review with an empty body, such as a reply to an inline
+thread, or with a null `submittedAt` is skipped, so the review that answers a wait needs its own
+body; only the last 100 comments and the last 100 reviews are read, and a newer reply can push the
+opening review out of that window. The member lists are read with the session's own login. When a
+read fails or names no member, the script exits 2 and lists nothing; a login that sees only some of
+the members gives a smaller list with no error, and the lines of the members it cannot see are
+ignored. A pull request by any other author is not listed, even one that a member accepted: it is
+routed by hand. An edit of the body after a review lands, by anyone and for any reason, hides an
+answered wait whose owner is `none`, and a STOP that the review followed. A STOP that 100 newer
+comments follow is not read. A Sonnet senior's junior that ran on another host reads as unknown,
+so its lane is not listed here.
 """
 
 import contextlib
@@ -140,27 +214,38 @@ import io
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
+import types
 from unittest import mock
 
 ORGS = ('nifeos', 'partsfoundry')
 DEFAULT_MINUTES = 20
 DEFAULT_RUNNING_MINUTES = 180
+REMOTE_MINUTES = 120
+HOLD_LABELS = {'needs-architect', 'needs-bench', 'blocked', 'held-by-lane', 'held-for-red-trunk'}
 RUNNING_CHECK_STATES = {'QUEUED', 'IN_PROGRESS', 'WAITING', 'PENDING'}
 RUNNING_STATUS_STATES = {'PENDING'}
 REASON_LIMIT = 120
 REVIEW_WAITS = ('plan-review', 'final-review')
 REVIEW_HEADERS = ('# Plan review of', '# Plan re-review of', '# Review of')
 OWNER_IN_REASON = re.compile(r'(?:claude-code|opencode)@[A-Za-z0-9][A-Za-z0-9.-]*/[A-Za-z0-9_-]+')
+OWNER_SINCE = re.compile(r'\bsince\s+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(?::\d{2})?Z')
+OWNER_HOST = re.compile(r'[A-Za-z0-9_.-]+@([A-Za-z0-9_.-]+)/\S+')
+HOLD_LINE = re.compile(
+    r'[\s>*_-]*(?:\d+[.)]\s+)?[*_]*(?:do not mark this pull request ready\b|held on\b|'
+    r'blocked[- ]by[*_]*:|blocked[- ](?:on|by)\b[\s:*_]*'
+    r'(?:(?:pr|pull request|issue)\s+)?(?:\[[^\]]*\]\()?'
+    r'(?:[\w.-]+/[\w.-]+#\d+|#\d+|https://github\.com/\S+/(?:pull|issues)/\d+))', re.IGNORECASE)
 STATE_LINE = re.compile(r'^(\S+) (running|idle|ended|unknown)(?: ([0-9]+)m since (\S+))?( here)?$')
 SEARCH_QUERY = '''query($q:String!,$after:String){search(query:$q,type:ISSUE,first:50,after:$after){issueCount pageInfo{hasNextPage endCursor}
-nodes{... on PullRequest{number isDraft createdAt lastEditedAt body repository{nameWithOwner}
-mergeQueueEntry{state}
+nodes{... on PullRequest{number isDraft isCrossRepository createdAt lastEditedAt body author{__typename login} repository{nameWithOwner} headRefName
+mergeStateStatus autoMergeRequest{enabledAt} mergeQueueEntry{state}
 labels(first:20){nodes{name}}
-comments(last:5){nodes{body createdAt author{__typename login}}}
-reviews(last:20){nodes{body submittedAt author{__typename login}}}
+comments(last:100){nodes{body createdAt url author{__typename login}}}
+reviews(last:100){nodes{body submittedAt url author{__typename login}}}
 commits(last:1){nodes{commit{oid committedDate statusCheckRollup{contexts(first:1){checkRunCountsByState{state count} statusContextCountsByState{state count}}}}}}}}}}'''
 
 
@@ -250,7 +335,7 @@ def opens_review(body):
 
 
 class ReviewTrustUnread(RuntimeError):
-    """The trusted reviewers could not be read, so no review can be judged."""
+    """The trusted reviewers could not be read, so no review and no wait can be judged."""
 
 
 _review_trust = []
@@ -262,6 +347,20 @@ def load_review_trust():
     return triage, triage.trust.load_review_trust(triage.config.load())
 
 
+def trusted_authors():
+    """`(triage, trusted)` as `load_review_trust` gives it, read once, at the first call.
+
+    `ReviewTrustUnread`, a `RuntimeError`, when it cannot be read, so that no caller decides
+    without it.
+    """
+    if not _review_trust:
+        try:
+            _review_trust.append(load_review_trust())
+        except Exception as error:
+            raise ReviewTrustUnread(f'the trusted reviewers could not be read: {error}')
+    return _review_trust[0]
+
+
 def review_author_trusted(author):
     """True when a review by `author` counts: a member of a trusted organization, or a bot in
     `[trust] review_bots` (`agents/repo-owner/config.toml`).
@@ -270,20 +369,29 @@ def review_author_trusted(author):
     once, at the first call. `ReviewTrustUnread`, a `RuntimeError`, when it cannot be read, so
     that no caller decides without it.
     """
-    if not _review_trust:
-        try:
-            _review_trust.append(load_review_trust())
-        except Exception as error:
-            raise ReviewTrustUnread(f'the trusted reviewers could not be read: {error}')
-    triage, trusted = _review_trust[0]
+    triage, trusted = trusted_authors()
     return triage.trust.author_trusted(triage.author_login(author), trusted)
+
+
+def wait_author_trusted(author):
+    """True when a `WAITING` line, or a pull request's own body, by `author` counts: a member of a
+    trusted organization, or a bot in `[trust] wait_bots` (`agents/repo-owner/config.toml`).
+
+    `author` is as `review_author_trusted` takes it, and it raises `ReviewTrustUnread` as that
+    function does.
+    """
+    triage, trusted = trusted_authors()
+    return triage.trust.author_trusted(triage.author_login(author),
+                                       triage.trust.wait_trust(trusted))
 
 
 def timed_events(node):
     """Every comment and review of `node` as `(time, body, author)`, in time order.
 
-    `author` is the node's `author` object, or None. Every author's entry is listed here; only a
-    review whose author `review_author_trusted` accepts sets the flag in `waiting_state`.
+    `author` is the node's `author` object, or None. Every author's entry is listed here;
+    `waiting_state` takes a `WAITING` line only from an author `wait_author_trusted` accepts,
+    ignores any other author's line, and sets its flag only for a review whose author
+    `review_author_trusted` accepts.
 
     A comment's time is its `createdAt`; a review's is its `submittedAt`. A review whose body is
     empty or whitespace-only, or whose `submittedAt` is null, is skipped. When any event has a
@@ -309,9 +417,10 @@ def waiting_state(events, body, body_time=None):
 
     Scan `events` newest to oldest: a review is not a wait, and it sets the `newer_review` flag
     only when `review_author_trusted` accepts its author, and the first event holding a WAITING
-    line gives the line. When no event holds one, the body's line is used, and the wait is answered
-    only by a review whose author `review_author_trusted` accepts, with a timestamp strictly later
-    than `body_time` (the body's `lastEditedAt`, else its `createdAt`), ISO strings comparing
+    line whose author `wait_author_trusted` accepts gives the line; any other author's line is
+    ignored. When no event gives one, the body's line is used, and the wait is answered only by a
+    review whose author `review_author_trusted` accepts, with a timestamp strictly later than
+    `body_time` (the body's `lastEditedAt`, else its `createdAt`), ISO strings comparing
     lexicographically; when no event has a timestamp, the array order decides, as it does for an
     event wait. The wait is answered when it is a review wait and a newer review was seen; a
     non-review wait is never answered by a review.
@@ -323,7 +432,7 @@ def waiting_state(events, body, body_time=None):
             newer_review = newer_review or review_author_trusted(author)
             continue
         candidate = waiting_line(text)
-        if candidate is not None:
+        if candidate is not None and wait_author_trusted(author):
             line = candidate
             break
     if line is None:
@@ -335,6 +444,54 @@ def waiting_state(events, body, body_time=None):
                                for time, text, author in events)
     answered = review_wait(line) is not None and newer_review
     return line, answered
+
+
+def newest_review_time(events):
+    """The time of the newest of `events` that `opens_review` and whose author
+    `review_author_trusted` accepts, or None when there is none or it has no time."""
+    for time, text, author in reversed(events):
+        if opens_review(text) and review_author_trusted(author):
+            return time
+    return None
+
+
+def review_unread(time, body_time, now, minutes):
+    """True when a review at `time` is newer than the body's edit at `body_time`, so that nobody
+    has taken the lane since, and at least `minutes` old at `now`, so that the shepherd that it
+    wakes goes first. A None `time` gives False."""
+    if time is None or time <= body_time:
+        return False
+    return (now - parse_time(time)).total_seconds() >= minutes * 60
+
+
+def load_sonnet_fallback():
+    """`script/sonnet_fallback.py` as a module (`load_beside`)."""
+    return load_beside('sonnet_fallback.py')
+
+
+def junior_state(session):
+    """`junior_state` of `script/opencode_junior` for the junior session `session`."""
+    return load_beside('opencode_junior').junior_state(session)
+
+
+def waits_for_sonnet(node, events, body_time, now, minutes):
+    """`(stopped, due)` for a pull request with owner `none`: whether it carries a trusted
+    `STOP sonnet-fallback`, and whether it waits for a Sonnet senior, by item 2 of the selection.
+    The labels are the caller's to test."""
+    fallback = load_sonnet_fallback()
+    stop = fallback.newest_stop(node, wait_author_trusted)
+    if stop is None:
+        return (False, False)
+    if node.get('isDraft') is not True or node.get('isCrossRepository') is not False:
+        return (True, False)
+    stale = types.SimpleNamespace(parse_owner=parse_owner, timed_events=timed_events,
+                                  waiting_state=waiting_state)
+    if fallback.stop_refusal(node, stale, wait_author_trusted, junior_state) is not None:
+        return (True, False)
+    review = newest_review_time(events)
+    if review is not None and review > stop:
+        return (True, review_unread(review, body_time, now, minutes))
+    return (True, True)
 
 
 def waited_owners(line, owner):
@@ -366,19 +523,25 @@ def parse_state_line(owner, line):
 
 
 def route(owner, owner_state, waited, running_minutes, reason=None, answered=False,
-          hand_off=None):
+          hand_off=None, remote=False, stale_remote=False, arm=False, sonnet=False):
     """`(route, cause)` for one owner, by the rules of "THE ROUTES".
 
     `owner_state` is `(state, minutes, here, top_level)`; `waited` a list of
     `(owner string, (state, minutes, here, top_level))` in reason order; `reason` the cut waiting
     reason, which rule 5 reads for a review wait; `answered` the boolean from `waiting_state`,
     which keeps an answered review wait from being routed to a reviewer; `hand_off` is the
-    session whose hand-off waits for this owner and pull request, or None.
+    session whose hand-off waits for this owner and pull request, or None. `remote` and
+    `stale_remote` are from `remote_owner_state`, and `arm` is true when the pull request is
+    ready to arm; `sonnet` is true when it waits for a Sonnet senior.
     """
     state, minutes, here, top_level = owner_state
+    if arm and not stale_remote:
+        return ('arm', 'ready clean unarmed')
     for name, (wstate, wminutes, _, _) in waited:
         if wstate == 'running' and (wminutes is None or wminutes < running_minutes):
             return ('leave', f'waits on {name} running')
+    if stale_remote:
+        return ('release', 'owner remote idle')
     if state == 'running' and (minutes is None or minutes < running_minutes):
         return ('leave', 'owner running')
     if state == 'running':
@@ -389,9 +552,15 @@ def route(owner, owner_state, waited, running_minutes, reason=None, answered=Fal
                     f'waits on {name} running {wminutes}m, past {running_minutes}m')
     if hand_off is not None:
         return ('junior-start', f'hand-off {hand_off} waits')
+    if remote:
+        return ('leave', 'owner remote live')
+    if owner == 'none' and sonnet:
+        return ('sonnet', 'second plan send-back')
     kind = review_wait(reason)
     if owner == 'none' and kind is not None and not answered:
         return ('review', f'waiting {kind}')
+    if owner == 'none' and kind is not None and answered:
+        return ('new-lane', 'review answered')
     if state == 'idle' and here and not top_level:
         return ('resume', 'owner idle here')
     if state == 'ended' and all(
@@ -428,49 +597,130 @@ def checks_running(commit):
     return False
 
 
-def assess(node, now, minutes):
+def parse_owner_since(body):
+    """The UTC datetime the owner line's `since` names, or None when it names none."""
+    matched = OWNER_SINCE.search(body.split('\n')[0])
+    try:
+        return parse_time(matched.group(1) + ':00Z') if matched else None
+    except ValueError:
+        return None
+
+
+def last_activity(node, commit):
+    """The newest of the head commit, the body's edit, and each comment and review whose author
+    `wait_author_trusted` accepts, as a UTC datetime."""
+    times = [commit['committedDate'], node.get('lastEditedAt') or node['createdAt']]
+    for kind, field in (('comments', 'createdAt'), ('reviews', 'submittedAt')):
+        times += [item[field] for item in (node.get(kind) or {}).get('nodes') or []
+                  if item.get(field) and wait_author_trusted(item.get('author'))]
+    return max(parse_time(time) for time in times)
+
+
+def remote_owner_state(owner, node, commit, now, local_host):
+    """`(remote, stale)` for `owner`, by the rule at the top of this file.
+
+    `(False, False)`, so that the owner's own state decides, when `local_host` is None, when the
+    owner string names no host or this one, when the pull request is from a fork, and when the
+    owner line has no readable `since`.
+    """
+    matched = OWNER_HOST.fullmatch(owner)
+    since = parse_owner_since(node.get('body') or '')
+    if (local_host is None or matched is None or since is None or node.get('isCrossRepository')
+            or matched.group(1).lower() == local_host.lower()):
+        return (False, False)
+    activity = last_activity(node, commit)
+    idle_since = max(since, activity)
+    return (True, (now - idle_since).total_seconds() > REMOTE_MINUTES * 60)
+
+
+def is_held(node):
+    """True when `node` has a label in `HOLD_LABELS`, or a body line that `HOLD_LINE` matches. A
+    fence is not read: a miscounted one would hide a hold, and a hold wrongly read only waits."""
+    if any(label.get('name') in HOLD_LABELS
+           for label in (node.get('labels') or {}).get('nodes') or []):
+        return True
+    return any(HOLD_LINE.match(line) for line in (node.get('body') or '').split('\n'))
+
+
+def is_armable(node):
+    """True when `node` is ready, not from a fork, CLEAN, unarmed and not held."""
+    return (node.get('isDraft') is False
+            and node.get('isCrossRepository') is False
+            and node.get('mergeStateStatus') == 'CLEAN'
+            and node.get('autoMergeRequest') is None
+            and node.get('mergeQueueEntry') is None
+            and not is_held(node))
+
+
+def assess(node, now, minutes, local_host=None):
     """One search node judged at `now`, as None or
-    `(target, owner, idle, reason, waited, answered)`.
+    `(target, owner, idle, reason, waited, answered, remote, stale_remote, arm, sonnet)`.
 
     A node is skipped when it carries no number, when its owner line names no owner, when it has
-    a merge-queue entry, when it has no head commit, when a check on that head is running, or
-    when the newer of the head commit and the body is under `minutes` old. An owner of `none` is
-    accepted only for an unanswered `plan-review ` or `final-review ` wait, and with the
-    `needs-architect` label it is skipped. The reason comes from the newest review event or body
-    line that states a WAITING line (`timed_events` and `waiting_state`); `waited` is
-    `waited_owners` of the uncut line the reason comes from. The reason is `cut_reason` of that
-    line and never carries an ` answered` suffix; `answered` is the boolean `waiting_state`
-    returns, measured against the body's time for a body wait.
+    no head commit, when it is armed, can still move and has a remote owner, and when its author
+    is not trusted (`wait_author_trusted`), whatever else is true of it. One with a stale remote
+    owner, or ready to arm (`is_armable`, and no unanswered review wait), is not skipped by what
+    follows. Any other
+    is skipped when it has a merge-queue entry, when a check on that head is running, or when the
+    newer of the head commit and the body is under `minutes` old. An owner of `none` is accepted
+    only for an unanswered `plan-review ` or `final-review ` wait, for an answered one whose newest
+    review is unread (`review_unread`), and when it waits for a Sonnet senior (`waits_for_sonnet`),
+    where `sonnet` is true, the reason None and `answered` False; the last two not with the
+    `needs-bench` label, and with the `needs-architect` label it is skipped. The reason comes from
+    the newest event by a trusted author that states a WAITING line, else the body (`timed_events`
+    and `waiting_state`); `waited` is `waited_owners`
+    of the uncut line the reason comes from. The reason is `cut_reason` of that line and never
+    carries an ` answered` suffix; `answered` is the boolean `waiting_state` returns, measured
+    against the body's time for a body wait.
     """
     if not node.get('number'):
         return None
     owner = parse_owner(node.get('body') or '')
     if owner is None:
         return None
-    if node.get('mergeQueueEntry') is not None:
-        return None
     commits = (node.get('commits') or {}).get('nodes') or []
     if not commits:
         return None
     commit = commits[0]['commit']
-    if checks_running(commit):
+    remote, stale_remote = remote_owner_state(owner, node, commit, now, local_host)
+    queued = node.get('mergeQueueEntry') is not None
+    moving = checks_running(commit) or node.get('mergeStateStatus') in ('CLEAN', 'UNKNOWN')
+    if remote and (queued or (node.get('autoMergeRequest') is not None and moving)):
         return None
     last = max(parse_time(commit['committedDate']),
                parse_time(node.get('lastEditedAt') or node['createdAt']))
     idle = int((now - last).total_seconds() // 60)
-    if idle < minutes:
+    quiet = not queued and not checks_running(commit) and idle >= minutes
+    arm = is_armable(node)
+    if not (stale_remote or arm or quiet):
         return None
-    line, answered = waiting_state(
-        timed_events(node), node.get('body') or '', node.get('lastEditedAt') or node['createdAt'])
-    labels = [label.get('name') for label in (node.get('labels') or {}).get('nodes') or []]
-    if owner == 'none' and 'needs-architect' in labels:
+    if not wait_author_trusted(node.get('author')):
         return None
-    if owner == 'none' and (line is None or answered or review_wait(line) is None):
-        return None
+    events = timed_events(node)
+    body_time = node.get('lastEditedAt') or node['createdAt']
+    line, answered = waiting_state(events, node.get('body') or '', body_time)
+    arm = arm and (answered or review_wait(line) is None)
+    sonnet = False
+    if not (stale_remote or arm):
+        if not quiet:
+            return None
+        labels = [label.get('name') for label in (node.get('labels') or {}).get('nodes') or []]
+        if owner == 'none' and 'needs-architect' in labels:
+            return None
+        if owner == 'none':
+            bench = 'needs-bench' in labels
+            unanswered = not answered and review_wait(line) is not None
+            stopped, due = waits_for_sonnet(node, events, body_time, now, minutes)
+            if stopped and due and not bench:
+                sonnet, line, answered = True, None, False
+            elif not unanswered and (
+                    stopped or bench or not answered
+                    or not review_unread(newest_review_time(events), body_time, now, minutes)):
+                return None
     reason = cut_reason(line)
     waited = waited_owners(line, owner)
     target = f"{node['repository']['nameWithOwner']}#{node['number']}"
-    return target, owner, idle, reason, waited, answered
+    return target, owner, idle, reason, waited, answered, remote, stale_remote, arm, sonnet
 
 
 def format_line(stalled):
@@ -488,21 +738,23 @@ def format_line(stalled):
     return line
 
 
-def collect(fetch, now, minutes, states, running_minutes, hand_offs=dict):
-    """Every stalled tuple from all pages `fetch` serves, sorted by `(-idle, target)`.
+def collect(fetch, now, minutes, states, running_minutes, hand_offs=dict, local_host=None):
+    """Every listed tuple from all pages `fetch` serves, sorted by `(-idle, target)`.
 
     `fetch(after)` takes a cursor (None for the first page) and returns the `data` object of one
     search page, or raises `RuntimeError`. The first page's `issueCount` above 1000 earns one line
     on stderr, since only the first 1000 are read. Each node is passed to `assess`, a None node is
     skipped, and `pageInfo` is followed until it has no next page.
 
-    After gathering, `states(owners, now)` is called once, and not at all when nothing is stalled,
+    After gathering, `states(owners, now)` is called once, and not at all when nothing is listed,
     with the sorted distinct owner strings among the owners and their waited lists. It returns a
     dict from owner string to `(state, minutes, here, top_level)`; a missing key reads
     `('unknown', None, False, False)`. Each result becomes
     `(target, owner, idle, reason, route, cause, answered)`, the reason and the answered flag
-    passed to `route` for rule 5. `hand_offs()` gives the hand-offs that wait on this
-    machine, a dict from `(owner string, pull request)` to the session.
+    passed to `route` for rule 5, and the `sonnet` flag with them. `hand_offs()` gives the
+    hand-offs that wait on this
+    machine, a dict from `(owner string, pull request)` to the session. `local_host` is this
+    machine's short hostname; with None no owner reads as remote.
     """
     stalled = []
     after = None
@@ -516,7 +768,7 @@ def collect(fetch, now, minutes, states, running_minutes, hand_offs=dict):
         for node in search['nodes']:
             if node is None:
                 continue
-            result = assess(node, now, minutes)
+            result = assess(node, now, minutes, local_host)
             if result is not None:
                 stalled.append(result)
         info = search['pageInfo']
@@ -531,23 +783,28 @@ def collect(fetch, now, minutes, states, running_minutes, hand_offs=dict):
     waiting = hand_offs()
     unknown = ('unknown', None, False, False)
     routed = []
-    for target, owner, idle, reason, waited, answered in stalled:
+    for (target, owner, idle, reason, waited, answered, remote, stale_remote,
+         arm, sonnet) in stalled:
         waited_states = [(name, known.get(name, unknown)) for name in waited]
         route_name, cause = route(owner, known.get(owner, unknown), waited_states,
                                   running_minutes, reason=reason, answered=answered,
-                                  hand_off=waiting.get((owner, target)))
+                                  hand_off=waiting.get((owner, target)), remote=remote,
+                                  stale_remote=stale_remote, arm=arm, sonnet=sonnet)
         routed.append((target, owner, idle, reason, route_name, cause, answered))
     return sorted(routed, key=lambda item: (-item[2], item[0]))
 
 
-def live_fetch(after):
+def live_fetch(after, repository=None):
     """The `data` object of one search page from GitHub, or `RuntimeError` when it gives none.
 
-    The query is `SEARCH_QUERY` over both organizations, run as one `gh api graphql` call with the
+    The query is `SEARCH_QUERY` over both organizations, or over `repository`, an
+    `<owner>/<repo>`, when it is not None, run as one `gh api graphql` call with the
     cursor `after` when it is not None. A non-zero exit, output that is not JSON with a `data` key,
     or a non-empty `errors` key raises `RuntimeError` with gh's stderr or the errors, stripped.
     """
-    search = 'is:pr is:open is:public archived:false ' + ' '.join('org:' + o for o in ORGS)
+    scope = (' '.join('org:' + o for o in ORGS) if repository is None
+             else 'repo:' + repository)
+    search = 'is:pr is:open is:public archived:false ' + scope
     cmd = ['gh', 'api', 'graphql', '-f', 'query=' + SEARCH_QUERY, '-f', 'q=' + search]
     if after is not None:
         cmd += ['-f', 'after=' + after]
@@ -591,6 +848,16 @@ def load_beside(name):
     finally:
         sys.dont_write_bytecode = saved
     return module
+
+
+def live_host():
+    """This machine's short hostname, from `script/owner_state`, or None when it cannot be read. One
+    line then prints on stderr, and no owner reads as remote."""
+    try:
+        return load_owner_state().local_host()
+    except Exception as error:
+        print(f'stale_lanes: host name unavailable: {error}', file=sys.stderr)
+        return None
 
 
 def live_hand_offs():
@@ -641,11 +908,12 @@ def live_states(owners, now):
 
 
 def main(argv):
-    """Run `script/stale_lanes`: 1 when it lists a stalled pull request, else 0; 2 on bad usage.
+    """Run `script/stale_lanes`: 1 when it lists a pull request, else 0; 2 on bad usage.
 
     `--selftest` alone runs `selftest` and returns its value. Otherwise the accepted arguments are
-    `--minutes N` and `--running-minutes N`, each at most once, in any order, each N a decimal
-    integer of at least 1; anything else prints the usage block to stderr. A `ReviewTrustUnread`
+    `--minutes N`, `--running-minutes N` and `--repository <owner>/<repo>`, each at most once, in
+    any order, each N a decimal integer of at least 1, the owner in `ORGS` and the name matching
+    `[A-Za-z0-9_.-]+`; anything else prints the usage block to stderr. A `ReviewTrustUnread`
     from `collect` prints its own message and returns 2. A `RuntimeError`,
     `KeyError`, `TypeError` or `ValueError` from `collect` prints `GitHub gave no answer` and
     returns 2. Each stalled tuple is printed by `format_line`.
@@ -655,25 +923,36 @@ def main(argv):
     args = argv[1:]
     minutes = DEFAULT_MINUTES
     running_minutes = DEFAULT_RUNNING_MINUTES
+    repository = None
     seen = set()
     index = 0
     while index < len(args):
         flag = args[index]
         value = args[index + 1] if index + 1 < len(args) else None
-        if (flag not in ('--minutes', '--running-minutes') or flag in seen
-                or value is None or not re.fullmatch(r'[0-9]+', value)
-                or int(value) < 1):
+        if flag == '--repository':
+            owner, _, name = (value or '').partition('/')
+            good = owner in ORGS and re.fullmatch(r'[A-Za-z0-9_.-]+', name) is not None
+        else:
+            good = (flag in ('--minutes', '--running-minutes') and value is not None
+                    and re.fullmatch(r'[0-9]+', value) is not None and int(value) >= 1)
+        if not good or flag in seen:
             print(__doc__.split('\n\n')[1], file=sys.stderr)
             return 2
         seen.add(flag)
-        if flag == '--minutes':
+        if flag == '--repository':
+            repository = value
+        elif flag == '--minutes':
             minutes = int(value)
         else:
             running_minutes = int(value)
         index += 2
+    fetch = live_fetch
+    if repository is not None:
+        def fetch(after):
+            return live_fetch(after, repository)
     try:
-        stalled = collect(live_fetch, datetime.datetime.now(datetime.timezone.utc), minutes,
-                          live_states, running_minutes, live_hand_offs)
+        stalled = collect(fetch, datetime.datetime.now(datetime.timezone.utc), minutes,
+                          live_states, running_minutes, live_hand_offs, live_host())
     except ReviewTrustUnread as error:
         print(f'stale_lanes: {error}', file=sys.stderr)
         return 2
@@ -695,6 +974,18 @@ def selftest():
     """
     global live_fetch, live_states, load_owner_state, load_review_trust
 
+    def bytecode():
+        """Each file in `script/__pycache__` with its modification time, empty when it is absent."""
+        try:
+            with os.scandir(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                         '__pycache__')) as entries:
+                return {entry.name: entry.stat().st_mtime_ns for entry in entries}
+        except FileNotFoundError:
+            return {}
+
+    # Read before the first `load_beside`, since a load that leaves bytecode does so once.
+    bytecode_before = bytecode()
+
     def node(**kw):
         fields = {'number': 1,
                   'isDraft': True,
@@ -702,7 +993,11 @@ def selftest():
                   'lastEditedAt': None,
                   'body': '**Lane:** `lane/x` · **Owner:** `claude-code@anvil/a1` '
                           'since 2026-12-13T09:00Z\n',
+                  'author': {'__typename': 'User', 'login': 'calef'},
                   'repository': {'nameWithOwner': 'nifeos/nife'},
+                  'isCrossRepository': False,
+                  'mergeStateStatus': 'BLOCKED',
+                  'autoMergeRequest': None,
                   'mergeQueueEntry': None,
                   'labels': {'nodes': []},
                   'comments': {'nodes': []},
@@ -716,7 +1011,11 @@ def selftest():
             'createdAt': fields['createdAt'],
             'lastEditedAt': fields['lastEditedAt'],
             'body': fields['body'],
+            'author': fields['author'],
             'repository': fields['repository'],
+            'isCrossRepository': fields['isCrossRepository'],
+            'mergeStateStatus': fields['mergeStateStatus'],
+            'autoMergeRequest': fields['autoMergeRequest'],
             'mergeQueueEntry': fields['mergeQueueEntry'],
             'labels': fields['labels'],
             'comments': fields['comments'],
@@ -752,7 +1051,8 @@ def selftest():
         checks.append((case, label, got, want))
 
     def stalled(value, reason, waited=(), answered=False):
-        return (target, 'claude-code@anvil/a1', value, reason, list(waited), answered)
+        return (target, 'claude-code@anvil/a1', value, reason, list(waited), answered,
+                False, False, False, False)
 
     def st(state_name, minutes=None, here=False, top_level=False):
         return (state_name, minutes, here, top_level)
@@ -1001,12 +1301,11 @@ def selftest():
                     os.environ[name] = value
                 else:
                     os.environ.pop(name, None)
-    pycache = os.path.join(os.path.dirname(os.path.abspath(__file__)), '__pycache__')
     check(20, 'a real read of no records',
           (got if not isinstance(got, dict) else {owner: value[0] for owner, value in got.items()},
-           os.path.exists(pycache)),
+           bytecode()),
           ({'claude-code@' + host + '/session-x': 'unknown',
-            'opencode@elsewhere/ses_x': 'unknown'}, False))
+            'opencode@elsewhere/ses_x': 'unknown'}, bytecode_before))
 
     for argv in (['stale_lanes', '--running-minutes', '0'],
                  ['stale_lanes', '--running-minutes'],
@@ -1081,7 +1380,8 @@ def selftest():
     none_body = '**Lane:** `lane/x` · **Owner:** `none` since 2026-12-13T09:00Z\n'
     check(27, 'owner none with an unanswered plan review', assess(node(
         body=none_body + '\nWAITING plan-review on nifeos/nife#1\n'), now, 20),
-        ('nifeos/nife#1', 'none', 60, 'plan-review on nifeos/nife#1', [], False))
+        ('nifeos/nife#1', 'none', 60, 'plan-review on nifeos/nife#1', [], False,
+           False, False, False, False))
     check(27, 'owner none with another wait', assess(node(
         body=none_body + '\nWAITING blocked on x\n'), now, 20), None)
     check(27, 'needs-architect with owner none', assess(node(
@@ -1095,7 +1395,7 @@ def selftest():
     check(28, 'a review answers a final-review wait on a named owner',
           assess(answered_review, now, 20),
           stalled(60, 'final-review on nifeos/nife#1', answered=True))
-    check(28, 'and leaves owner none skipped', assess(node(
+    check(28, 'and leaves owner none skipped while the review is new', assess(node(
         body=none_body + '\nWAITING final-review on nifeos/nife#1\n',
         reviews={'nodes': [review('# Review of nifeos/nife#1', '2026-12-13T11:55:00Z')]}),
         now, 20), None)
@@ -1142,7 +1442,7 @@ def selftest():
         ('new-lane', 'owner ended'))
     check(33, 'owner none, an answered review wait', route(
         'none', st('ended', 5), [], 180, reason='plan-review on x', answered=True),
-        ('new-lane', 'owner ended'))
+        ('new-lane', 'review answered'))
 
     wording = node(
         body='**Lane:** `lane/x` · **Owner:** `none` since 2026-12-13T09:00Z\n'
@@ -1150,7 +1450,8 @@ def selftest():
     check(34, 'a reason that ends in answered is not an answered wait',
           assess(wording, now, 20),
           ('nifeos/nife#1', 'none', 60,
-           'plan-review on nifeos/nife#1, round 3 findings answered', [], False))
+           'plan-review on nifeos/nife#1, round 3 findings answered', [], False,
+           False, False, False, False))
     check(34, 'and it still routes to a reviewer', route(
         'none', st('ended', 5), [], 180,
         reason='plan-review on nifeos/nife#1, round 3 findings answered'),
@@ -1162,7 +1463,8 @@ def selftest():
         comments={'nodes': [comment('# Plan review of nifeos/nife#1',
                                     '2026-12-13T10:00:00Z')]})
     check(35, 'a review older than the body edit does not answer', assess(body_wait, now, 20),
-          ('nifeos/nife#1', 'none', 60, 'plan-review on nifeos/nife#1', [], False))
+          ('nifeos/nife#1', 'none', 60, 'plan-review on nifeos/nife#1', [], False,
+           False, False, False, False))
 
     body_answered = node(
         body=owner_line + '\nWAITING plan-review on nifeos/nife#1\n',
@@ -1187,18 +1489,80 @@ def selftest():
           assess(junior_wait, now, 20),
           stalled(60, 'junior ses_x on nifeos/nife#1'))
 
+    session = 'ses_' + 'a' * 26
+    owner = ''
+    with tempfile.TemporaryDirectory() as store_dir, \
+            tempfile.TemporaryDirectory() as cache_home, \
+            tempfile.TemporaryDirectory() as owners_home, \
+            tempfile.TemporaryDirectory() as state_home:
+        store = os.path.join(store_dir, 'opencode.db')
+        connection = sqlite3.connect(store)
+        try:
+            connection.execute(
+                'create table session_message (id text primary key, session_id text, '
+                'type text, seq integer, time_created integer, time_updated integer, data text)')
+            connection.execute(
+                'create table kv (key text primary key, value text not null, '
+                'time_created integer not null, time_updated integer not null)')
+            connection.execute(
+                'create table session_inbox (id text primary key, session_id text not null, '
+                'type text not null, payload text not null, delivery text not null, '
+                'enqueued_seq integer not null, time_created integer not null)')
+            connection.execute(
+                'insert into session_message values (?, ?, ?, ?, ?, ?, ?)',
+                (session + '-1', session, 'idle', 1, 1797162900000, 1797162900000,
+                 '{"time":{"created":1797162900000},"outcome":"interrupted"}'))
+            connection.commit()
+        finally:
+            connection.close()
+        saved = {name: os.environ.get(name)
+                 for name in ('OPENCODE_DB', 'XDG_CACHE_HOME', 'AGENT_WORKFLOW_OWNERS',
+                              'XDG_STATE_HOME')}
+        had = {name: name in os.environ for name in saved}
+        try:
+            os.environ['OPENCODE_DB'] = store
+            os.environ['XDG_CACHE_HOME'] = cache_home
+            os.environ['AGENT_WORKFLOW_OWNERS'] = owners_home
+            os.environ['XDG_STATE_HOME'] = state_home
+            host = load_owner_state().local_host()
+            owner = 'opencode@' + host + '/' + session
+            page = {'search': {'issueCount': 1,
+                               'pageInfo': {'hasNextPage': False, 'endCursor': None},
+                               'nodes': [node(body='**Lane:** `lane/x` · **Owner:** `' + owner
+                                              + '` since 2026-12-13T09:00Z\n')]}}
+
+            def page_fetch(after):
+                return page
+            got = collect(page_fetch, now, 20, live_states, 180)
+        except Exception as error:
+            got = f'raised {error!r}'
+        finally:
+            for name, value in saved.items():
+                if had[name]:
+                    os.environ[name] = value
+                else:
+                    os.environ.pop(name, None)
+    check(38, 'a store-backed ended owner routes new-lane', got,
+          [('nifeos/nife#1', owner, 60, None, 'new-lane', 'owner ended', False)])
+
     session = 'ses_' + '0' * 26
     junior = 'claude-code@anvil/a1'
     start_wait = f'junior-start {session} on nifeos/nife#1'
-    stranger_wait = comment('WAITING for a friend', '2026-12-13T11:51:00Z')
+    stranger = {'__typename': 'User', 'login': 'stranger'}
+    app = {'__typename': 'Bot', 'login': 'nifeos-reviewer'}
+    agents_app = {'__typename': 'Bot', 'login': 'nifeos-agents'}
+    member_wait = comment('WAITING for a friend', '2026-12-13T11:51:00Z')
+    stranger_wait = comment('WAITING for a friend', '2026-12-13T11:51:00Z', stranger)
     pair = {(junior, 'nifeos/nife#1'): session}
     starts = f'junior-start (hand-off {session} waits)'
     ended, unknown = ('ended', None, False, False), ('unknown', None, False, False)
     for label, waiting, state, others, want in (
             ('a waiting hand-off', pair, unknown, [], f'{starts} waiting {start_wait}'),
             ('a waiting hand-off of a fix', pair, ended, [], f'{starts} waiting {start_wait}'),
-            ('a later comment by someone else', pair, ended, [stranger_wait],
+            ('a later wait by a member', pair, ended, [member_wait],
              f'{starts} waiting for a friend'),
+            ('a later wait by someone else is ignored', pair, ended, [stranger_wait],
+             f'{starts} waiting {start_wait}'),
             ('no comment', pair, ended, None, starts),
             ('a junior that runs', pair, ('running', None, False, False), [],
              f'leave (owner running) waiting {start_wait}'),
@@ -1224,8 +1588,6 @@ def selftest():
     with mock.patch.dict(globals(), load_beside=lambda name: launcher):
         check(37, 'a record that lacks a key hides no other', live_hand_offs(), pair)
 
-    stranger = {'__typename': 'User', 'login': 'stranger'}
-    app = {'__typename': 'Bot', 'login': 'nifeos-reviewer'}
     final = 'final-review on nifeos/nife#1'
     heading = '# Review of nifeos/nife#1'
     asked = comment('WAITING ' + final, '2026-12-13T11:50:00Z')
@@ -1252,7 +1614,8 @@ def selftest():
             **{form + 's': {'nodes': [{'comment': comment, 'review': review}[form](
                 heading, at, stranger)]}}), now, 20)
         check(43, f'on owner none the wait still routes to a reviewer: {form}',
-              unowned, ('nifeos/nife#1', 'none', 60, final, [], False))
+              unowned, ('nifeos/nife#1', 'none', 60, final, [], False, False, False, False,
+                        False))
         check(43, f'on owner none the wait still routes to a reviewer: route, {form}',
               route('none', st('unknown'), [], 180, reason=final, answered=False),
               ('review', 'waiting final-review'))
@@ -1277,27 +1640,388 @@ def selftest():
         trust_calls.append(1)
         raise RuntimeError('no member list')
 
-    for label, headings in (('a heading', [('comment', calef, at)]), ('no heading', [])):
+    for label, asking in (
+            ('a heading', with_headings('comment', ('comment', calef, at))),
+            ('no heading', with_headings('comment')),
+            ('no heading and no wait', node(comments={'nodes': [comment('Pushed.', at)]}))):
         trust_calls.clear()
         _review_trust.clear()
-        page = {'search': {'issueCount': 1, 'nodes': [with_headings('comment', *headings)],
+        page = {'search': {'issueCount': 1, 'nodes': [asking],
                            'pageInfo': {'hasNextPage': False}}}
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.dict(globals(), load_review_trust=no_review_trust,
                              live_fetch=lambda after, page=page: page,
-                             live_states=lambda owners, when: {}, live_hand_offs=dict), \
+                             live_states=lambda owners, when: {}, live_hand_offs=dict,
+                             live_host=lambda: 'anvil'), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             got = main(['stale_lanes'])
         _review_trust.clear()
-        if headings:
-            check(44, f'no trust, no answer: {label}',
-                  (got, out.getvalue(), err.getvalue().startswith(
-                      'stale_lanes: the trusted reviewers could not be read')), (2, '', True))
+        check(44, f'no trust, no answer: {label}',
+              (got, out.getvalue(), err.getvalue().startswith(
+                  'stale_lanes: the trusted reviewers could not be read')), (2, '', True))
+
+    just_now = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    for label, asking in (
+            ('no owner line', node(body='Fixes the parser.')),
+            ('in a merge queue', node(mergeQueueEntry={'state': 'QUEUED'})),
+            ('a queued check run', node(rollup=rollup(check_runs=[('QUEUED', 1)]))),
+            ('changed a moment ago', node(lastEditedAt=just_now))):
+        trust_calls.clear()
+        _review_trust.clear()
+        page = {'search': {'issueCount': 1, 'nodes': [asking],
+                           'pageInfo': {'hasNextPage': False}}}
+        out = io.StringIO()
+        with mock.patch.dict(globals(), load_review_trust=no_review_trust,
+                             live_fetch=lambda after, page=page: page,
+                             live_states=lambda owners, when: {}, live_hand_offs=dict,
+                             live_host=lambda: 'anvil'), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            got = main(['stale_lanes'])
+        _review_trust.clear()
+        check(44, f'no trust read: {label}', (got, out.getvalue(), list(trust_calls)),
+              (0, '', []))
+
+    smelter = {'__typename': 'Bot', 'login': 'nife-smelter'}
+    look_alike = {'__typename': 'User', 'login': 'nifeos-agents'}
+
+    def with_wait(form, author, body=owner_line, said=(), reviews=(), line='5 on lint'):
+        """A node with `said` and `reviews`, then `author`'s later wait for `line` as a `form`."""
+        said, reviews = list(said), list(reviews)
+        if form == 'comment':
+            said.append(comment('WAITING ' + line, later, author))
         else:
-            check(44, f'no trust, no answer: {label}',
-                  (got, re.sub(r' idle \d+m ', ' ', out.getvalue()), trust_calls),
-                  (1, 'nifeos/nife#1 claude-code@anvil/a1 maintainer (owner unknown) '
-                      f'waiting {final}\n', []))
+            reviews.append(review('WAITING ' + line, later, author))
+        return node(body=body, comments={'nodes': said}, reviews={'nodes': reviews})
+
+    for form in ('comment', 'review'):
+        for label, author in (('a stranger', stranger), ('a null author', None),
+                              ('the reviewer App', app), ('another bot', smelter),
+                              ('a user named like the agents App', look_alike)):
+            for where, got, want in (
+                    ('after a wait', with_wait(form, author, said=[asked]), stalled(60, final)),
+                    ('after an answered wait', with_wait(
+                        form, author, said=[asked], reviews=[review(heading, at)]),
+                     stalled(60, final, answered=True)),
+                    ('over the body', with_wait(
+                        form, author, body=owner_line + '\nWAITING ' + final + '\n'),
+                     stalled(60, final)),
+                    ('alone', with_wait(form, author), stalled(60, None)),
+                    ('alone on owner none', with_wait(form, author, body=none_body, line=final),
+                     None)):
+                check(45, f'an untrusted wait is ignored: {label}, {form}, {where}',
+                      assess(got, now, 20), want)
+        for label, author in (('a member', calef), ('the agents App', agents_app)):
+            check(45, f'a trusted wait counts: {label}, {form}',
+                  assess(with_wait(form, author, said=[asked]), now, 20),
+                  stalled(60, '5 on lint'))
+
+    none_wait = none_body + '\nWAITING ' + final + '\n'
+    for label, author, trusted in (
+            ('a stranger', stranger, False), ('a null author', None, False),
+            ('the reviewer App', app, False), ('another bot', smelter, False),
+            ('a user named like the agents App', look_alike, False),
+            ('a member', calef, True), ('the agents App', agents_app, True)):
+        unowned = ('nifeos/nife#1', 'none', 60, final, [], False, False, False, False, False)
+        for where, got, want in (
+                ('a named owner', node(author=author), stalled(60, None)),
+                ('owner none, wait in the body', node(author=author, body=none_wait), unowned),
+                ('owner none, wait in a comment', node(
+                    author=author, body=none_body, comments={'nodes': [asked]}), unowned)):
+            check(46, f"the pull request's author: {label}, {where}",
+                  assess(got, now, 20), want if trusted else None)
+
+    reads = []
+
+    def counting_review_trust():
+        reads.append(1)
+        return member_review_trust()
+
+    held = [node(number=number, comments={'nodes': [asked, comment(heading, at)]})
+            for number in (1, 2)]
+    page = {'search': {'issueCount': 2, 'nodes': held, 'pageInfo': {'hasNextPage': False}}}
+    _review_trust.clear()
+    with mock.patch.dict(globals(), load_review_trust=counting_review_trust,
+                         live_fetch=lambda after: page,
+                         live_states=lambda owners, when: {}, live_hand_offs=dict,
+                         live_host=lambda: 'anvil'), \
+            contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        main(['stale_lanes'])
+    _review_trust.clear()
+    check(47, 'the member list is read once in a run', len(reads), 1)
+
+    for text in ('comments(last:100)', 'reviews(last:100)', 'body author{__typename login}',
+                 'headRefName', 'body createdAt url', 'body submittedAt url'):
+        check(48, f'the query reads {text}', text in SEARCH_QUERY, True)
+    check(48, 'a wait followed by 99 comments that hold none', assess(node(
+        comments={'nodes': [asked] + [comment('Pushed.', later)] * 99}), now, 20),
+        stalled(60, final))
+
+    def listed(value):
+        """The lines `collect` gives for the one node `value` on the host `anvil`."""
+        page = {'search': {'issueCount': 1, 'nodes': [value], 'pageInfo': {'hasNextPage': False}}}
+        return [format_line(item) for item in collect(
+            lambda after: page, now, 20, lambda owners, when: {}, 180, dict, 'anvil')]
+
+    remote_line = owner_line.replace('@anvil/', '@patagonia/')
+
+    def far(body=remote_line, committed='2026-12-13T09:30:00Z', **kw):
+        """A node whose owner is on another host."""
+        return node(body=body, committedDate=committed, **kw)
+
+    def ready(body=none_body, **kw):
+        """A node that is ready to arm unless `kw` says otherwise."""
+        return node(**{'body': body, 'isDraft': False, 'mergeStateStatus': 'CLEAN',
+                       'committedDate': '2026-12-13T11:55:00Z',
+                       'rollup': rollup(check_runs=[('SUCCESS', 3)]), **kw})
+
+    def by_remote(minutes, rest):
+        return [f'nifeos/nife#1 claude-code@patagonia/a1 idle {minutes}m {rest}']
+
+    released, live = 'release (owner remote idle)', 'leave (owner remote live)'
+    unread = 'maintainer (owner unknown)'
+    armed = {'enabledAt': '2026-12-13T10:00:00Z'}
+    recent = '2026-12-13T11:30:00Z'
+    actions = {'__typename': 'Bot', 'login': 'github-actions'}
+
+    label = 'a remote owner idle past 2 hours is released'
+    check(49, label, listed(far()), by_remote(150, released))
+    check(49, f'{label}, its checks running', listed(far(
+        rollup=rollup(check_runs=[('IN_PROGRESS', 1)]))), by_remote(150, released))
+    check(49, f'{label}, ready to arm', listed(ready(
+        remote_line, committedDate='2026-12-13T09:30:00Z')), by_remote(150, released))
+    check(49, f'{label}, since with seconds', listed(far(
+        remote_line.replace('09:00Z', '09:00:00Z'))), by_remote(150, released))
+    check(49, 'not when it is armed', listed(far(
+        autoMergeRequest=armed, mergeStateStatus='CLEAN')), [])
+    check(49, f'{label}, armed and in conflict', listed(far(
+        autoMergeRequest=armed, mergeStateStatus='DIRTY')), by_remote(150, released))
+    check(49, 'not while an agent it waits on runs', route(
+        'claude-code@patagonia/a1', st('unknown'), [('opencode@anvil/ses_r', st('running', 5))],
+        180, remote=True, stale_remote=True), ('leave', 'waits on opencode@anvil/ses_r running'))
+
+    label = 'a remote owner active within 2 hours is kept'
+    check(50, f'{label}: push', listed(far(committed=recent)), by_remote(30, live))
+    check(50, f'{label}: edit', listed(far(lastEditedAt=recent)), by_remote(30, live))
+    check(50, f'{label}: since', listed(far(
+        remote_line.replace('T09:00Z', 'T11:30Z'))), by_remote(150, live))
+    check(50, f'{label}: 120 minutes', listed(far(committed='2026-12-13T10:00:00Z')),
+          by_remote(120, live))
+    for who, author, want in (('a member', calef, live), ('the agents App', agents_app, live),
+                              ('a stranger', stranger, released),
+                              ('another bot', actions, released), ('a null author', None, released)):
+        check(50, f'{label}: comment by {who}', listed(far(
+            comments={'nodes': [comment('Pushed.', recent, author)]})), by_remote(150, want))
+        check(50, f'{label}: review by {who}', listed(far(
+            reviews={'nodes': [review('Read.', recent, author)]})), by_remote(150, want))
+    check(50, 'a since that names no date is unknown', listed(far(
+        remote_line.replace('2026-12-13T09:00Z', '2026-99-99T99:99Z'))), by_remote(150, unread))
+    check(50, "a fork's owner line is not read as remote", listed(far(isCrossRepository=True)),
+          by_remote(150, unread))
+
+    to_arm = ['nifeos/nife#1 none idle 5m arm (ready clean unarmed)']
+    label = 'ready, clean and unarmed is routed to arm'
+    check(51, label, listed(ready()), to_arm)
+    check(51, f'{label}, a live remote owner', listed(ready(remote_line)),
+          by_remote(5, 'arm (ready clean unarmed)'))
+    check(51, f'{label}, old failed runs', listed(ready(rollup=rollup(
+        check_runs=[('SUCCESS', 50), ('FAILURE', 1), ('CANCELLED', 4)]))), to_arm)
+    check(51, f'{label}, over a hand-off', route(
+        'claude-code@anvil/a1', st('ended', 5), [], 180, arm=True, hand_off='ses_x'),
+        ('arm', 'ready clean unarmed'))
+    for why, kw in (('a draft', {'isDraft': True}), ('a fork', {'isCrossRepository': True}),
+                    ('blocked', {'mergeStateStatus': 'BLOCKED'}),
+                    ('auto-merge set', {'autoMergeRequest': armed}),
+                    ('queued', {'mergeQueueEntry': {'state': 'QUEUED'}})):
+        check(51, f'not armed: {why}', listed(ready(**kw)), [])
+
+    label = 'a ready pull request with a hold is not armed'
+    for name in sorted(HOLD_LABELS):
+        check(52, f'{label}: {name}', listed(ready(labels={'nodes': [{'name': name}]})), [])
+    for line in ('Blocked-by: nifeos/nife#9', 'Held on nifeos/nife#9', 'Blocked on: nifeos/nife#9',
+                 'Blocked on nifeos/nife#9', '**Blocked on:** #9', '> Held on #9',
+                 '**Held on #9** for now', 'held ON #9', '- Blocked by: #9',
+                 'Blocked on https://github.com/nifeos/nife/issues/9',
+                 '```\nBlocked-by: nifeos/nife#9\n```',
+                 'Do not mark this pull request ready and do not arm it: a bench session.',
+                 'Blocked on PR #9', 'Blocked by nifeos/nife#9', '1. Held on #9',
+                 'Blocked on [the fix](https://github.com/nifeos/nife/pull/9)'):
+        check(52, f'{label}: {line}', listed(ready(f'{none_body}\n{line}\n')), [])
+    for line in ('Blocked on: nothing', 'Blocked on: the owner marking this ready'):
+        check(52, f'no hold: {line!r}', listed(ready(f'{none_body}\n{line}\n')), to_arm)
+    waits = {'comments': {'nodes': [asked]}, 'committedDate': '2026-12-13T11:00:00Z'}
+    check(52, 'an unanswered review wait is not armed', listed(ready(**waits)),
+          [f'nifeos/nife#1 none idle 60m review (waiting final-review) waiting {final}'])
+    check(52, 'nor is a named owner that waits for one', listed(ready(owner_line, **waits)),
+          [f'nifeos/nife#1 claude-code@anvil/a1 idle 60m {unread} waiting {final}'])
+    check(52, 'an answered one is armed', listed(ready(
+        **waits, reviews={'nodes': [review(heading, at)]})),
+        [f'nifeos/nife#1 none idle 60m arm (ready clean unarmed) answered waiting {final}'])
+
+    with open(os.path.join(fixtures, 'ready_wait_arm.json')) as f:
+        steps = json.load(f)['steps']
+    for step in steps:
+        check(53, f"{step['label']}: the owner line", parse_owner(step['node']['body']), junior)
+        lines = listed(step['node'])
+        check(53, step['label'], lines[0].split()[4] if lines else None, step['want'])
+
+    for label, author in (('a stranger', stranger), ('a null author', None),
+                          ('the reviewer App', app), ('another bot', smelter),
+                          ('a user named like the agents App', look_alike)):
+        for where, value in (
+                ('ready to arm', ready(author=author)),
+                ('ready to arm, a named owner', ready(owner_line, author=author)),
+                ('a stale remote owner', far(author=author)),
+                ('a live remote owner', far(committed=recent, author=author))):
+            check(54, f"not listed, the pull request's author is {label}: {where}",
+                  listed(value), [])
+    check(54, "the agents App's own is armed", listed(ready(author=agents_app)), to_arm)
+    check(54, "the agents App's own is released", listed(far(author=agents_app)),
+          by_remote(150, released))
+
+    plan = 'plan-review on nifeos/nife#1'
+    stop = 'STOP sonnet-fallback'
+    none_line = 'nifeos/nife#1 none idle 60m '
+    answered_line = [f'{none_line}new-lane (review answered) answered waiting {plan}']
+    review_line = [f'{none_line}review (waiting plan-review) waiting {plan}']
+    due_line = [f'{none_line}sonnet (second plan send-back)']
+    reviewed = '# Plan review of nifeos/nife#1'
+
+    def none_node(said=(), reviews=(), **kw):
+        """A draft with owner `none`, idle 60 minutes, that holds `said` and `reviews`."""
+        return node(**{'body': none_body, 'comments': {'nodes': list(said)},
+                       'reviews': {'nodes': list(reviews)}, **kw})
+
+    def on(day_time):
+        return f'2026-12-13T{day_time}:00Z'
+
+    def labelled(name):
+        return {'nodes': [{'name': name}]}
+
+    def untimed(lines):
+        return [re.sub(r' idle \d+m ', ' idle 60m ', line) for line in lines]
+
+    # Sessions of a junior: one that ended, one that runs, one that this host does not know.
+    over, busy, lost = ('ses_' + letter * 26 for letter in 'abc')
+    junior_states = {over: 'ended', busy: 'running', lost: 'unknown'}
+
+    wait_said = comment('WAITING ' + plan, on('11:00'))
+    review_said = comment(reviewed, on('11:30'))
+    in_comment = none_node([wait_said, review_said])
+    in_body = none_node([review_said], body=none_body + '\nWAITING ' + plan + '\n')
+
+    def reviewed_at(at, **kw):
+        return none_node([wait_said, comment(reviewed, at)], **kw)
+
+    with mock.patch.dict(globals(), junior_state=junior_states.__getitem__):
+        check(55, 'answered, wait in a comment', listed(in_comment), answered_line)
+        check(55, 'answered, wait in the body', listed(in_body), answered_line)
+        check(55, 'the body was edited after the review', listed(none_node(
+            [wait_said, review_said], lastEditedAt=on('11:35'))), [])
+        check(55, 'the review is 19 minutes old', listed(reviewed_at(on('11:41'))), [])
+        check(55, 'the review is 20 minutes old', listed(reviewed_at(on('11:40'))), answered_line)
+        check(55, "the review's author is not trusted", listed(none_node(
+            [wait_said, comment(reviewed, on('11:30'), stranger)])), review_line)
+        for name in ('needs-architect', 'needs-bench'):
+            check(55, name, listed(none_node(
+                [wait_said, review_said], labels=labelled(name))), [])
+
+        stop_said = comment(stop, on('11:00'))
+
+        def stopped(*later, **kw):
+            return none_node([stop_said, *later], **kw)
+
+        def junior_said(session):
+            return comment(f'WAITING junior-start {session} on nifeos/nife#1', on('11:10'))
+
+        answered_wait = [comment('WAITING ' + plan, on('11:10')), comment(reviewed, on('11:30'))]
+        due = [
+            ('a STOP alone', stopped()),
+            ('after an older answered plan review wait', none_node(
+                [comment('WAITING ' + plan, on('10:00')), comment(reviewed, on('10:30')),
+                 stop_said])),
+            ('after a later answered wait, its review unread', stopped(*answered_wait)),
+            ('after a junior-start whose session ended', stopped(junior_said(over))),
+            ('after a later plan send-back', stopped(
+                comment('Plan send-back 3: the split', on('11:10')))),
+            ("a later review's author is not trusted", stopped(
+                comment(reviewed, on('11:30'), stranger))),
+        ]
+        for label, value in due:
+            check(56, label, listed(value), due_line)
+        check(56, 'an unanswered review wait after the STOP', listed(
+            stopped(comment('WAITING ' + plan, on('11:10')))), review_line)
+
+        # Each carries an answered, unread wait after the STOP, so it must not list as answered.
+        asks = [('a newer Ask: with no ruling', stopped(
+            comment('Ask: which of the two?', on('11:05')), *answered_wait))]
+        juniors = [('a junior that runs', stopped(junior_said(busy))),
+                   ('a junior that is unknown', stopped(junior_said(lost)))]
+        for label, value in [
+                ('a STOP by an author who is not trusted', none_node(
+                    [comment(stop, on('11:00'), stranger)])),
+                ('in fenced code', none_node([comment(f'```\n{stop}\n```', on('11:00'))])),
+                ('quoted', none_node([comment(f'> {stop}', on('11:00'))])),
+                ('in a review', none_node(reviews=[review(stop, on('11:00'))])),
+                ('in the body only', none_node(body=f'{none_body}\n{stop}\n')),
+                ('on a longer line', none_node(
+                    [comment(f'{stop} is what I write', on('11:00'))])),
+                ('a WAITING line', none_node([comment(f'WAITING {stop}', on('11:00'))])),
+                *asks, *juniors,
+                ('a later review that an edit follows', stopped(
+                    comment(reviewed, on('11:10')), lastEditedAt=on('11:20'))),
+                ('a later review 19 minutes old', stopped(comment(reviewed, on('11:41')))),
+                ('not a draft', stopped(*answered_wait, isDraft=False)),
+                ('a fork', stopped(*answered_wait, isCrossRepository=True)),
+                ('needs-architect', stopped(labels=labelled('needs-architect'))),
+                ('needs-bench', stopped(labels=labelled('needs-bench')))]:
+            check(56, f'skipped: {label}', untimed(listed(value)), [])
+
+        for state_name, want in (('ended', 'new-lane (owner ended)'),
+                                 ('running', 'leave (owner running)')):
+            page = {'search': {'issueCount': 1, 'pageInfo': {'hasNextPage': False},
+                               'nodes': [stopped(body=owner_line)]}}
+            check(56, f'an owner that is {state_name}', [format_line(item) for item in collect(
+                lambda after, page=page: page, now, 20,
+                lambda owners, at, state=state_name: {
+                    name: (state, 5, False, False) for name in owners}, 180)],
+                [f'nifeos/nife#1 claude-code@anvil/a1 idle 60m {want}'])
+
+        fallback = load_sonnet_fallback()
+        sweep = types.SimpleNamespace(parse_owner=parse_owner, timed_events=timed_events,
+                                      waiting_state=waiting_state)
+
+        def refused(value):
+            return fallback.stop_refusal(value, sweep, wait_author_trusted, junior_state)
+
+        for label, value in due:
+            check(57, f'no refusal: {label}', refused(value), None)
+        for label, value in asks + juniors:
+            check(57, f'a refusal: {label}', refused(value) is not None, True)
+
+    searched = []
+
+    def fake_run(cmd, **kw):
+        searched.extend(part for part in cmd if part.startswith('q='))
+        empty = {'search': {'issueCount': 0, 'nodes': [], 'pageInfo': {'hasNextPage': False}}}
+        return subprocess.CompletedProcess(cmd, 0, json.dumps({'data': empty}), '')
+
+    common = 'q=is:pr is:open is:public archived:false '
+    for argv, scope in (([], 'org:nifeos org:partsfoundry'),
+                        (['--repository', 'nifeos/agent_workflow'],
+                         'repo:nifeos/agent_workflow')):
+        searched.clear()
+        with mock.patch.object(subprocess, 'run', fake_run), \
+                mock.patch.dict(globals(), live_host=lambda: 'anvil'):
+            got = main(['stale_lanes', *argv])
+        check(58, f'the search {argv}', (got, list(searched)), (0, [common + scope]))
+    for argv in (['--repository', 'elsewhere/x'], ['--repository', 'nifeos'],
+                 ['--repository', 'nifeos/a b'], ['--repository', 'nifeos/x/y'],
+                 ['--repository'],
+                 ['--repository', 'nifeos/x', '--repository', 'nifeos/y']):
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            got = main(['stale_lanes', *argv])
+        check(58, ' '.join(argv), (got, bool(stderr.getvalue())), (2, True))
 
     load_review_trust = real_load_review_trust
     _review_trust.clear()

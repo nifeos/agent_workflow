@@ -6,8 +6,8 @@ it loads. Procedures shared between roles live in `../skills/`; rules live in
 
 | agent | model | tools | role | loads |
 |---|---|---|---|---|
-| `senior-engineer` | opus, or sonnet after two plan send-backs | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | runs a lane: claims, specifies, gets its plan and final reviews, splits large work, hands off, reviews, records the lane | nife's lane skills |
-| `lane` | opus, or sonnet after two plan send-backs | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | the same definition under its older launch name | nife's lane skills |
+| `senior-engineer` | flash under opencode, or sonnet after two plan send-backs; opus for a security lane | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | runs a lane: claims, specifies, gets its plan and final reviews, splits large work, hands off, reviews, records the lane | nife's lane skills |
+| `lane` | flash under opencode, or sonnet after two plan send-backs; opus for a security lane | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | the same definition under its older launch name | nife's lane skills |
 | `junior-engineer` | DeepSeek V4.1 Flash 1017 under opencode, or sonnet | Bash, Read, Edit, Write | carries out a specification exactly | nife's lane skills |
 | `research-gatherer` | DeepSeek V4.1 Flash 1017 under opencode, or sonnet | Read, Glob, Grep, ToolSearch, WebFetch, WebSearch | gathers research and reports every finding with a citation; read-only, so no edit, commit or push | nothing; launched with `--agent` |
 | `shepherd` | sonnet | Bash, Read, Write, Agent, SendMessage, ToolSearch | carries every open pull request to merge | `queue` |
@@ -55,7 +55,8 @@ definitions keep their own models.
 
 A senior lane is bracketed: a senior writes the specification on 1214, a junior carries it out on
 1017, and a fresh senior judges the result on 1214; a Flash senior whose plan is sent back twice
-moves to a Claude Sonnet senior as `agents/senior-engineer.md` ("The bracket") says.
+moves to a Claude Sonnet senior, which `script/opencode_junior` starts, as
+`agents/senior-engineer.md` ("The bracket") says.
 `agents/senior-engineer.md` ("The bracket") states the model of each of those three phases, and
 `script/opencode_junior check` fails when that table and `ROUTES` disagree. A role with no row in `ROUTES`, a route to a model with no
 `TRAILERS` row, or a route `opencode/opencode.json` does not pin is a refusal:

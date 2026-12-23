@@ -4,6 +4,13 @@ per_owner = 2
 disk_floor_gb = 20
 reserve_usd = 1.0
 
+# The launcher refuses a new lane while this many pull requests are unfinished (24 when absent), and
+# `unfinished_exempt` names the issues and repositories it does not refuse ([] when absent).
+# A launcher from a checkout older than these two keys refuses a file that has either
+# ("unknown key"), so add them only after the checkout that the fleet runs from has them.
+unfinished_limit = 24
+unfinished_exempt = ["o/r", "o/r#7"]
+
 [remediate]
 prune_command = "python3 helpers/prune_worktrees.py --remove && python3 helpers/prune_build_output.py --remove"
 
@@ -22,3 +29,11 @@ minutes_per_rank = 60
 # that the fleet runs from has it.
 [pass]
 starts_per_day = 200
+# The next three say where passes seat repository owners. A checkout older than these keys refuses
+# the file ("unknown key"), so add them only once each checkout that starts runs has them.
+# Repositories that a pass seats before the others, in this order; [] when absent.
+seat_first = ["o/r"]
+# Repositories that a pass never seats; [] when absent.
+seat_skip = ["o/s"]
+# No seat starts while this many run or are queued on the host; no limit when absent, 0 none.
+seats_max = 4
