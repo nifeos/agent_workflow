@@ -664,23 +664,26 @@ on the host. `script/orchestrator pass` does one round and exits. Work that alre
 host starts before new work, in this order: the plan and final reviews that found no slot or that a
 sweep queued (`script/review_wait next`), the juniors whose hand-offs wait (oldest first), the
 starts that the launcher queued (`script/opencode_junior drain`, once for each), a senior for each
-junior that ended and that nobody took in ten minutes, the hourly sweep when it is due, the watch
-runs that an ended sweep, shepherd or senior asks for, and then a repository owner in each
-repository that passes the seating tests of `skills/queue/SKILL.md`, while
-two slots are free for each. A sweep is due when the previous one began an hour ago or longer and
-none runs or is queued, and it needs one slot. The two free slots are for the owner and its first
-lane. A running owner that has no lane keeps the second one, in later passes too, and only new
-owners are held back by it. Reviews run on the Claude subscription, so they start whatever the
-credit word of the fleet's provider is. Under `order = "earliest-deadline-first"` a hand-off behind
-an earlier queued deadline waits for a later pass. A pass returns a senior only where a Flash senior
-specified the lane, and it releases the junior's owner first (`script/orchestrator_pass.py`, "THE
-RETURNS"). It does so while a sweep runs too, and an agent that routes an ended junior itself runs
-`script/orchestrator take <session>` first. A pass calls no model and waits for no run. A person
-runs it, or the timer below, once a person has turned that on. Like `pause` and `start`, it is
-refused inside a session the launcher started. `script/orchestrator pass --dry-run` prints what a
-pass would do, starts nothing and is allowed there. `script/orchestrator status` also prints the
-last pass, and `checkout not moved since <time> (<why>)` when passes have not moved the checkout for
-more than 30 minutes. That line does not say that the checkout is behind main.
+junior that ended and that nobody took in ten minutes, the Claude Sonnet senior of each lane that is
+due, the hourly sweep when it is due, the watch runs that an ended sweep, shepherd or senior asks
+for, and then a repository owner in each repository that passes the seating tests of
+`skills/queue/SKILL.md`, while two slots are free for each. A sweep is due when the previous one
+began an hour ago or longer and none runs or is queued, and it needs one slot. The two free slots
+are for the owner and its first lane. A running owner that has no lane keeps the second one, in
+later passes too, and only new owners are held back by it. Reviews run on the Claude subscription,
+so they start whatever the credit word of the fleet's provider is. Under `order =
+"earliest-deadline-first"` a hand-off behind an earlier queued deadline waits for a later pass. A
+pass returns a senior only where a Flash senior specified the lane, and it releases the junior's
+owner first (`script/orchestrator_pass.py`, "THE RETURNS"). It starts the Sonnet senior of a lane
+with `STOP sonnet-fallback` on the STOP, after an answered review and after its junior's end
+(`script/orchestrator_sonnets.py`, "THE SONNET SENIORS"). It returns a senior while a sweep runs
+too, and an agent that routes an ended junior itself runs `script/orchestrator take <session>`
+first. A pass calls no model and waits for no run. A person runs it, or the timer below, once a
+person has turned that on. Like `pause` and `start`, it is refused inside a session the launcher
+started. `script/orchestrator pass --dry-run` prints what a pass would do, starts nothing and is
+allowed there. `script/orchestrator status` also prints the last pass, and `checkout not moved since
+<time> (<why>)` when passes have not moved the checkout for more than 30 minutes. That line does not
+say that the checkout is behind main.
 
 A pass ends without a start when the fleet is paused, when the checkout that holds the launcher is
 on a branch, when it moved the checkout, when its checkout has changes or could not be moved, when
@@ -690,11 +693,13 @@ answers (after the waiting reviews), or when GitHub's hourly allowance is low.
 does to a pass, and every pass adds one line to `pass.log`, beside the orchestrator's state file.
 
 An idle pass costs 1 REST request and 1 GraphQL point, and once an hour 1 search request; at a pass
-every 5 minutes that is 288 of each a day. It also costs one `git fetch`, and, where following
-`stable` is on, one more GraphQL request to read the record. A pass that has a new junior end to
-read costs one GraphQL point more. When GitHub does not know one of those pull requests, it costs
-one more for each. The full check of a repository runs at most once in 15 minutes, and once an hour
-when nothing changes there, and costs a few requests for its issues and asks and more for each
+every 5 minutes that is 288 of each a day. With a slot free, a start left and the credit, it also
+reads the draft pull requests for the Sonnet seniors, about 3 GraphQL points for each 50, and, while
+a lane has a STOP, 2 REST requests for the member lists. It also costs one `git fetch`, and, where
+following `stable` is on, one more GraphQL request to read the record. A pass that has a new junior
+end to read costs one GraphQL point more. When GitHub does not know one of those pull requests, it
+costs one more for each. The full check of a repository runs at most once in 15 minutes, and once an
+hour when nothing changes there, and costs a few requests for its issues and asks and more for each
 blocker, ready issue, held issue and open pull request it reads. A repository rests 30 minutes after
 a pass tried to seat it or its seat ended, and 120 minutes after a seat that failed or started no
 lane, because the seating tests do not see the whole launchable test. A seat that exited 0, started
@@ -756,14 +761,13 @@ the last 30 minutes or more did not move the checkout, `checkout not moved since
 
 A pass starts, within the limits above: the plan and final reviews that wait for a slot; the juniors
 whose hand-offs wait; the senior that follows a junior; the starts that the launcher queued; the
-hourly sweep; the watch runs that an ended sweep, shepherd or senior asks for; and a repository
-owner in each repository that has work. It does not start: the senior that answers a review, which a
-repository owner's turn or the next sweep starts; a run that a reboot or a signal cut short
-(nifeos/agent_workflow#387); a senior on Claude for a security lane; a Claude Sonnet senior after a
-second send-back, which `script/opencode_junior` starts from `STOP sonnet-fallback` when the session
-that runs the orchestrator asks it (`skills/queue/SKILL.md`, "The Sonnet senior"); and anything that
-waits on a person's ruling. It merges nothing itself: the runs it starts arm pull requests by their
-own rules.
+hourly sweep; the Claude Sonnet senior of a lane after a second send-back, which
+`script/opencode_junior` starts when the pull request proves it due; the watch runs that an ended
+sweep, shepherd or senior asks for; and a repository owner in each repository that has work. It does
+not start: the senior that answers a review, which a repository owner's turn or the next sweep
+starts; a run that a reboot or a signal cut short (nifeos/agent_workflow#387); a senior on Claude
+for a security lane; and anything that waits on a person's ruling. It merges nothing itself: the
+runs it starts arm pull requests by their own rules.
 
 ## The promoted commit
 

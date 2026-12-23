@@ -191,7 +191,9 @@ session, since `here` means that session. Act on each line by its route:
 - `sonnet`: the owner is `none` and the pull request proves a Sonnet senior due, by the rule that
   the launcher applies. Start it as "The Sonnet senior" (`skills/queue/SKILL.md`) says and act on
   the outcome by its table, its row `parked: sweep (sonnet start)` included, or, when the launcher
-  started you, report `STOP sonnet-fallback on <owner>/<repo>#<N>`. Change no owner line.
+  started you, report `STOP sonnet-fallback on <owner>/<repo>#<N>`. Write that line in your report
+  still when `script/orchestrator pass` runs on a timer: the pass acts on it from the pull request.
+  Change no owner line.
 - `review`: the owner is `none` and the newest waiting line is an unanswered `plan-review` or
   `final-review` wait. Put the review on the review queue, from a checkout of
   nifeos/agent_workflow: `script/review_wait add <owner>/<repo>#<N> plan|final <worktree> --parent
