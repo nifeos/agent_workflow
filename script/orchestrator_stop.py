@@ -257,7 +257,9 @@ def stop(junior, module, going, run_line, grace, table=None, kill=None, clock=ti
         try:
             wait_for_end(module, going, grace * 60, clock, sleep)
         except KeyboardInterrupt:
-            print(f'stopped waiting; {len(going(module))} runs still going and no new one starts')
+            rest = (' and no new one starts' if still_stopped(module, mark)
+                    else f'; {STARTED_AGAIN}')
+            print(f'stopped waiting; {len(going(module))} runs still going{rest}')
             return 130
         if not still_stopped(module, mark):
             print(STARTED_AGAIN)
@@ -440,7 +442,12 @@ class Fleet:
         given.update(options)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = stop(self.junior, self.module, self.going, self.run_line, grace, **given)
+            try:
+                code = stop(self.junior, self.module, self.going, self.run_line, grace, **given)
+            except self.module.Error as err:
+                # as `run` does, so that a damaged gate fails its case and not the self-test
+                print(f'orchestrator: {err}')
+                code = 1
         return code, out.getvalue().splitlines()
 
     def entries(self):
@@ -676,6 +683,18 @@ def selftest(expect, junior, module, going, run_line, say, scratch, person):
         code, lines = made.stop(grace=1)
         expect('started again in the grace period', (code, made.sent, made.entries(), lines[-1]),
                (1, [], [], STARTED_AGAIN))
+
+    with fleet() as made:
+        made.run(name('a'), SEAT_PID)
+
+        def opened_then_interrupted(current):
+            module.set_gate(module.STARTED)
+            interrupt(current)
+
+        made.on_sleep = opened_then_interrupted
+        code, lines = made.stop(grace=1)
+        expect('started again, then interrupted in the grace period', (code, made.sent, lines[-1]),
+               (130, [], f'stopped waiting; 1 runs still going; {STARTED_AGAIN}'))
 
     with fleet() as made:
         made.run(name('a'), SEAT_PID)
