@@ -24,16 +24,18 @@ per pull request with a trusted `STOP sonnet-fallback`, `event`, `since` and `at
 and `names`, or empty; `seats`, per repository `at`, the time a pass last tried to seat it or failed
 to read it; `capped_seats`, per session of a seat, the time a pass last found that the cap may have
 stopped it; `checked`, per repository `at` and `activity`, written when the full check found no
-work, with `cap`, true, when the cap dropped a ready issue there; and `holds`, `since`, the time
+work, with `cap`, true, when the cap dropped a ready or an untriaged issue there; `untriaged`, per
+repository `issues`, the digest of the untriaged issues of its last seat for them, `seats`, how
+many it has had for that digest, and `at`, the time of the newest; and `holds`, `since`, the time
 from which failed seats count, and `repositories`, per repository `since`, `issue` (its hold issue,
-or null) and `tried` (the time the issue last could not be written, or null). `seats` and `checked`
-drop every name that is not in a list that has names; the names under `holds` stay. It is written
-through a temporary file and `os.replace`. `pass.log` has one line for each pass. A `pass.json` that
-cannot be parsed refuses the pass, because the count of starts is unknown. A pass that holds the
-lock and fails writes `<time> pass: failed <error>` there and exits 1. The folder `pass-briefs/`
-(0700) holds one brief for each repository a pass seated, `<owner>--<repository>.md` (0600),
-`sweep.md` (0600) for the sweeps, `watch--<owner>--<repository>--<N>.md` (0600) for each watch run,
-`return--<session>.md` (0600) for each junior a pass returned a senior to, and
+or null) and `tried` (the time the issue last could not be written, or null). `seats`, `checked` and
+`untriaged` drop every name that is not in a list that has names; the names under `holds` stay. It
+is written through a temporary file and `os.replace`. `pass.log` has one line for each pass. A
+`pass.json` that cannot be parsed refuses the pass, because the count of starts is unknown. A pass
+that holds the lock and fails writes `<time> pass: failed <error>` there and exits 1. The folder
+`pass-briefs/` (0700) holds one brief for each repository a pass seated, `<owner>--<repository>.md`
+(0600), `sweep.md` (0600) for the sweeps, `watch--<owner>--<repository>--<N>.md` (0600) for each
+watch run, `return--<session>.md` (0600) for each junior a pass returned a senior to, and
 `sonnet--<owner>--<repo>--<N>.md` (0600) for each Sonnet senior; each stays, because a queued start
 keeps its path and reads it later. `drain-<pid>-<n>.log` (0600) holds the output of the `n`th
 `drain` of the pass whose process is `<pid>`. The pass removes it when the command has ended, and
@@ -206,16 +208,22 @@ may take the slot kept for a seat's lane. A pass ends this step with `seat-slots
 `SEAT_SLOTS` slots are free, with `daily-limit` or `credit-<word>` at those limits, and with
 `github-failed <message>` when a read fails; what already started stays started. It reads the
 repositories that have a ledger (kept `REPOSITORIES_MINUTES`), the lease issue, and one probe
-query for each `PROBE_SIZE` repositories that counts the ready and held issues and the open pull
-requests and gives the newest update, the repository's activity. It drops a repository that has a
-seat running or queued (`seated`), has a live lease (`leased`), rests (`resting`: `REST_MINUTES`
-after an attempt or a seat, and `IDLE_REST_MINUTES` after a seat that failed or started no lane,
-save one that the cap stopped), has not changed since the full check found no work (`nothing-new`:
-`RECHECK_MINUTES`, or `CHANGED_MINUTES` whatever changed), or has nothing counted (`no-work`). The
-others are taken one at a time, one never tried first and the one tried longest ago next. A
-repository qualifies when an issue passes tests 1 to 4 of the launchable test, or an ask waits on
-the owner. Just before a start the slots are read again. Each seat starts with the launcher of the
-checkout that `run_root` gives, in it. A start that does not answer with a session ends the step.
+query for each `PROBE_SIZE` repositories that counts the ready and held issues, the open issues and
+the open pull requests and gives the newest update, the repository's activity. It drops a repository
+that has a seat running or queued (`seated`), has a live lease (`leased`), rests (`resting`:
+`REST_MINUTES` after an attempt or a seat, and `IDLE_REST_MINUTES` after a seat that failed or
+started no lane, save one that the cap stopped), has not changed since the full check found no work
+(`nothing-new`: `RECHECK_MINUTES`, or `CHANGED_MINUTES` whatever changed), or has nothing counted
+(`no-work`). The others are taken one at a time, one never tried first and the one tried longest ago
+next. A repository qualifies for a ready issue that passes tests 1 to 4 of the launchable test, for
+an ask that waits on the owner or, when no candidate has either, for an untriaged issue that an
+owner can act on (`triage.for_owner`). So there are two rounds over the candidates in the same
+order: the first for ready issues and asks, the second, over those it found nothing in, for
+untriaged issues. The same untriaged issues, with the same bodies and labels, get `UNTRIAGED_SEATS`
+seats and then none for `UNTRIAGED_HOURS` (`untriaged-rests`), since a seat that starts no lane
+would otherwise be started again at every rest. Just before a start the slots are read again. Each
+seat starts with the launcher of the checkout that `run_root` gives, in it. A start that does not
+answer with a session ends the step.
 
 A seat that only the cap on unfinished pull requests stopped does not rest as idle. Each pass, one
 that ends early too, reads the count that the launcher keeps and, when it is at the limit, records
@@ -363,14 +371,17 @@ by lane/388-pass-seat-policy; `take`, `TAKE_SECONDS`, `lane_runs`, the key `take
 and the word `worktree-failed`, provisional, minted 2026-12-23 (UTC) by lane/388-pass-worktree;
 the key `capped_seats`, `CAP_SEEN_MINUTES`, `CAP_REST_MINUTES`, `Round.record_capped` and the
 argument `again`, `NOT_MOVED_MINUTES`, `not_moved_since` and the line `checkout not moved since`,
-provisional, minted 2026-12-23 (UTC) by lane/508-cap-rest; `Round.sonnets`, provisional, minted
-2026-12-23 (UTC) by lane/388-pass-sonnet-senior, whose other names `script/orchestrator_sonnets.py`
-lists.
+provisional, minted 2026-12-23 (UTC) by lane/508-cap-rest; `Round.untriaged`, `Round.tried_enough`,
+`UNTRIAGED_SEATS`, `UNTRIAGED_HOURS`, the key `untriaged` of `pass.json` and the word
+`untriaged-rests`, provisional, minted 2026-12-23 (UTC) by lane/525-untriaged-seat; `Round.sonnets`,
+provisional, minted 2026-12-23 (UTC) by lane/388-pass-sonnet-senior, whose other names
+`script/orchestrator_sonnets.py` lists.
 """
 
 import contextlib
 import datetime
 import fcntl
+import hashlib
 import io
 import json
 import os
@@ -463,6 +474,11 @@ CHANGED_MINUTES = 15
 # how long one read of a seating test may take: the `gh` of the repo-owner scripts has no time
 # limit, and a read that hangs would hold `pass.lock` for good
 READ_SECONDS = 120
+# seats that the same untriaged issues get before a pass stops, so that an issue that no owner can
+# finish does not cost a start at every rest
+UNTRIAGED_SEATS = 2
+# how long it then stops, unless those issues change
+UNTRIAGED_HOURS = 24
 # repositories in one probe query: small enough for GitHub to answer in one query
 PROBE_SIZE = 50
 # the title of the issue that says a repository is held, by which a pass finds it again
@@ -764,6 +780,7 @@ def probe_query(names, ready, held):
             f'r{index}:repository(owner:{json.dumps(owner)},name:{json.dumps(repository)}){{'
             f'ready:issues(states:OPEN,labels:{json.dumps(list(ready))}){{totalCount}} '
             f'held:issues(states:OPEN,labels:{json.dumps(list(held))}){{totalCount}} '
+            'issues:issues(states:OPEN){totalCount} '
             'open:pullRequests(states:OPEN){totalCount} '
             f'latestIssue:issues({newest}){{nodes{{updatedAt}}}} '
             f'latestPull:pullRequests({newest}){{nodes{{updatedAt}}}}}}')
@@ -771,13 +788,15 @@ def probe_query(names, ready, held):
 
 
 def parse_probe(out, names):
-    """Per name `((ready, held, open), activity)`; ReadFailed when the answer is not whole."""
+    """Per name `((ready, held, open, others), activity)`, where `others` is the open issues less
+    one for the ledger, at least 0; ReadFailed when the answer is not whole."""
     try:
         data = json.loads(out)['data']
         found = {}
         for index, name in enumerate(names):
             entry = data[f'r{index}']
-            counts = tuple(entry[key]['totalCount'] for key in ('ready', 'held', 'open'))
+            counts = tuple(entry[key]['totalCount']
+                           for key in ('ready', 'held', 'open', 'issues'))
             times = []
             for key in ('latestIssue', 'latestPull'):
                 nodes = entry[key]['nodes']
@@ -786,7 +805,7 @@ def parse_probe(out, names):
                 times.append(nodes[0]['updatedAt'] if nodes else '-')
             if not all(type(count) is int for count in counts):
                 raise TypeError('totalCount')
-            found[name] = (counts, ' '.join(times))
+            found[name] = ((*counts[:3], max(counts[3] - 1, 0)), ' '.join(times))
     except (KeyError, TypeError, ValueError):
         raise ReadFailed('the probe answer is malformed')
     return found
@@ -806,7 +825,7 @@ def session_states(junior):
 
 def well_formed(memory):
     """Whether the seats' three keys of `pass.json`, the capped seats', the sweep's, the watch
-    runs', the returns', the Sonnet seniors' and the holds' have their shapes."""
+    runs', the returns', the Sonnet seniors', the holds' and `untriaged` have their shapes."""
     if 'holds' in memory:
         holds = memory['holds']
         if not (isinstance(holds, dict) and parse_time(holds.get('since'))
@@ -824,6 +843,12 @@ def well_formed(memory):
                for value in (repositories, seats, checked, sweep, capped)):
         return False
     if not all(parse_time(at) for at in capped.values()):
+        return False
+    untriaged = memory['untriaged']
+    if not (isinstance(untriaged, dict) and all(
+            isinstance(entry, dict) and isinstance(entry.get('issues'), str)
+            and type(entry.get('seats')) is int and parse_time(entry.get('at'))
+            for entry in untriaged.values())):
         return False
     if sweep and not parse_time(sweep.get('at')):
         return False
@@ -1345,6 +1370,10 @@ class Round:
         self.lists = None
         self.capped = None
         self.cap_module = None
+        # per repository, the issues that `work` or `untriaged` read in this pass
+        self.issues = {}
+        # per repository, the digest of its untriaged issues that `tried_enough` made in this pass
+        self.digests = {}
 
     # -- pass.json and pass.log --
 
@@ -1359,7 +1388,7 @@ class Round:
             raise self.junior.Failure(f'{path}: cannot parse: {err}')
         if isinstance(memory, dict):
             for key in ('repositories', 'seats', 'checked', 'sweep', 'watches', 'returns',
-                        'capped_seats', 'sonnets'):
+                        'capped_seats', 'sonnets', 'untriaged'):
                 memory.setdefault(key, {})
         if not (isinstance(memory, dict) and isinstance(memory.get('hand_offs'), dict)
                 and isinstance(memory.get('starts'), list)
@@ -2401,8 +2430,8 @@ class Round:
         return self.capped.full
 
     def lane_starts(self, scripts, reference, issue):
-        """Whether the launcher would start the lane of the ready `issue`, as `triage.issues`
-        gives it, so that a seat for it is of use."""
+        """Whether the launcher would start the lane of the ready or untriaged `issue`, as
+        `triage.issues` gives it, so that a seat for it is of use."""
         cap = self.cap()
         if cap.exempt(reference, self.policy['unfinished_exempt']):
             return True
@@ -2439,7 +2468,7 @@ class Round:
         names = self.repositories(scripts.settings)
         if not names:
             return None
-        for key in ('seats', 'checked'):
+        for key in ('seats', 'checked', 'untriaged'):
             self.memory[key] = {name: entry for name, entry in self.memory[key].items()
                                 if name in names}
         # before anything of a repository is read or written
@@ -2456,51 +2485,74 @@ class Round:
         self.hold_repositories(names, states)
         most = self.policy['seats_max']
         owners = self.owner_seats(self.module.snapshot())
-        for repository in self.candidates(scripts, names, probed, leased):
-            word = self.limited(free, limit, allowed)
-            if word is not None:
-                return word
-            if most is not None and owners >= most:
-                self.leave_out(repository, 'seats-max')
-                continue
-            if self.on_hold(repository):
-                continue
-            counts, activity = probed[repository]
-            try:
-                reference, capped = self.work(scripts, repository, counts)
-            except ReadFailed as err:
-                # it rests and then sorts behind those never tried, so it cannot hold the rest
-                self.memory['seats'][repository] = {'at': stamp(self.clock())}
-                self.save()
-                return f'github-failed {repository} {err}'
-            if reference is None:
-                entry = {'at': stamp(self.clock()), 'activity': activity}
-                self.memory['checked'][repository] = entry
-                if capped:
-                    entry['cap'] = True
-                    self.leave_out(repository, 'cap')
-                else:
-                    self.drop(repository, 'no-work')
-                continue
-            # the reads can take half a minute, and a start that finds no slot would stay queued
-            state = self.module.snapshot()
-            owners = max(owners, self.owner_seats(state))
-            free = min(free, self.slots - self.live(state) - self.held(state))
-            word = self.limited(free, limit, allowed)
-            if word is not None:
-                return word
-            if self.seated(state, repository):
-                self.drop(repository, 'seated')
-                continue
-            if most is not None and owners >= most:
-                self.leave_out(repository, 'seats-max')
-                continue
-            if not self.seat(repository, reference):
-                return None
-            owners += 1
-            free -= SEAT_SLOTS
-            if allowed is not None:
-                allowed -= 1
+        # first the launchable work of each candidate; then, over those with none, the untriaged
+        # issues. Each entry says whether the cap has cut short the check of its repository.
+        entries = [(name, False) for name in self.candidates(scripts, names, probed, leased)]
+        for second in (False, True):
+            check = self.untriaged if second else self.work
+            later = []
+            for repository, capped in entries:
+                word = self.limited(free, limit, allowed)
+                if word is not None:
+                    return word
+                if most is not None and owners >= most:
+                    self.leave_out(repository, 'seats-max')
+                    continue
+                if self.on_hold(repository):
+                    continue
+                counts, activity = probed[repository]
+                try:
+                    reference, cut = check(scripts, repository, counts)
+                except ReadFailed as err:
+                    # it rests and then sorts behind those never tried, so it cannot hold the rest
+                    self.memory['seats'][repository] = {'at': stamp(self.clock())}
+                    self.save()
+                    return f'github-failed {repository} {err}'
+                capped = capped or cut
+                if reference is None:
+                    if not second:
+                        later.append((repository, capped))
+                        continue
+                    entry = {'at': stamp(self.clock()), 'activity': activity}
+                    self.memory['checked'][repository] = entry
+                    if capped:
+                        entry['cap'] = True
+                        self.leave_out(repository, 'cap')
+                    elif repository not in self.left_out.get('untriaged-rests', ()):
+                        self.drop(repository, 'no-work')
+                    continue
+                # the reads can take half a minute, and a start that finds no slot would stay
+                # queued
+                state = self.module.snapshot()
+                owners = max(owners, self.owner_seats(state))
+                free = min(free, self.slots - self.live(state) - self.held(state))
+                word = self.limited(free, limit, allowed)
+                if word is not None:
+                    return word
+                if self.seated(state, repository):
+                    self.drop(repository, 'seated')
+                    continue
+                if most is not None and owners >= most:
+                    self.leave_out(repository, 'seats-max')
+                    continue
+                if not self.seat(repository, reference):
+                    return None
+                if second:
+                    # a new digest, or an entry that is old enough, starts again at 1
+                    entry = self.memory['untriaged'].get(repository)
+                    same = (entry is not None and entry['issues'] == self.digests[repository]
+                            and self.clock() - parse_time(entry['at'])
+                            < datetime.timedelta(hours=UNTRIAGED_HOURS))
+                    self.memory['untriaged'][repository] = {
+                        'issues': self.digests[repository],
+                        'seats': entry['seats'] + 1 if same else 1,
+                        'at': stamp(self.clock())}
+                    self.save()
+                owners += 1
+                free -= SEAT_SLOTS
+                if allowed is not None:
+                    allowed -= 1
+            entries = later
         return None
 
     def repositories(self, settings):
@@ -2622,6 +2674,8 @@ class Round:
                 return True
             if closed is not None:
                 entries[repository] = {'since': closed, 'issue': None, 'tried': None}
+                # the second round asks again, and the hold has ended
+                self.holding.discard(repository)
                 self.count('hold-cleared', repository)
                 return False
         if self.dry:
@@ -2714,11 +2768,11 @@ class Round:
     def work(self, scripts, repository, counts):
         """`(reference, capped)`: the reference that gives the repository work, or None, and
         whether the cap dropped a ready issue."""
-        ready, held, pulls = counts
+        ready, held, pulls, _others = counts
         settings = scripts.settings
         capped = False
         if ready > 0:
-            issues = self.read(scripts.triage.issues, repository)
+            issues = self.issues[repository] = self.read(scripts.triage.issues, repository)
             found = scripts.triage.ready(issues, settings['labels'])
             # before the blockers are read, which at the cap would be for nothing
             kept = [issue for issue in found if self.lane_starts(
@@ -2750,6 +2804,44 @@ class Round:
                 if len(words) > 1 and words[1] in ('owner', 'review'):
                     return words[0], capped
         return None, capped
+
+    def untriaged(self, scripts, repository, counts):
+        """`(reference, capped)` as `work` gives it, for the untriaged issues that an owner can
+        act on."""
+        if counts[3] == 0:
+            return None, False
+        issues = self.issues.get(repository)
+        if issues is None:
+            issues = self.issues[repository] = self.read(scripts.triage.issues, repository)
+        labels = scripts.settings['labels']
+        if not scripts.triage.untriaged(issues, labels):
+            return None, False
+        found = self.read(scripts.triage.for_owner, repository, issues, labels,
+                          self.trust(scripts), scripts.settings)
+        # at the cap an owner could start no lane for the others, so they wait
+        kept = [issue for issue in found if self.lane_starts(
+            scripts, f"{repository}#{issue['number']}", issue)]
+        if not kept:
+            return None, len(kept) < len(found)
+        # over `found`: an owner triages every one of them, whatever the cap is
+        if self.tried_enough(repository, found):
+            self.leave_out(repository, 'untriaged-rests')
+            return None, False
+        return f'untriaged {len(kept)}', False
+
+    def tried_enough(self, repository, found):
+        """Whether the issues `found` have had their seats. It keeps their digest in
+        `digests`."""
+        listed = sorted([issue['number'], issue.get('body') or '',
+                         sorted(label['name'] for label in issue.get('labels', []))]
+                        for issue in found)
+        digest = self.digests[repository] = hashlib.sha256(
+            json.dumps(listed).encode('utf-8')).hexdigest()
+        entry = self.memory['untriaged'].get(repository)
+        return (entry is not None and entry['issues'] == digest
+                and entry['seats'] >= UNTRIAGED_SEATS
+                and self.clock() - parse_time(entry['at'])
+                < datetime.timedelta(hours=UNTRIAGED_HOURS))
 
     def write_brief(self, name, text):
         directory = os.path.join(folder(self.module), 'pass-briefs')
@@ -3230,6 +3322,9 @@ def selftest(junior, module):
                 data[alias] = {'ready': {'totalCount': len(repo['ready'])},
                                'held': {'totalCount': repo['held']},
                                'open': {'totalCount': repo['open']},
+                               # the last one is the ledger
+                               'issues': {'totalCount': len(
+                                   {*repo['ready'], *repo['untriaged']}) + 1},
                                'latestIssue': {'nodes': at}, 'latestPull': {'nodes': []}}
             return json.dumps({'data': data})
 
@@ -3246,10 +3341,11 @@ def selftest(junior, module):
 
     class World:
         """What GitHub holds: per repository, its ready issues, their bodies, authors and further
-        labels, its blocked edges, the closing pull requests, the authors that are not accepted,
-        the counts and the asks; and the open pull requests that the cap counts. The stand-ins
-        for the repo-owner scripts answer from it; `lease.parse_table`, `lease.live`,
-        `triage.ready`, `triage.author_login`, `triage.severity_word`, `deps.refs`,
+        labels, its untriaged issues, its blocked edges, the closing pull requests, the authors
+        that are not accepted, the counts and the asks; and the open pull requests that the cap
+        counts. The stand-ins for the repo-owner scripts answer from it; `lease.parse_table`,
+        `lease.live`, `triage.ready`, `triage.untriaged`, `triage.for_owner`,
+        `triage.author_login`, `triage.severity_word`, `deps.refs`,
         `trust.wait_trust`, `trust.author_trusted` and the configuration are the real ones."""
 
         def __init__(self, *names):
@@ -3272,7 +3368,8 @@ def selftest(junior, module):
 
         def add(self, name, **fields):
             repo = {'ready': [1], 'edges': [], 'closers': {}, 'untrusted': (), 'held': 0,
-                    'open': 0, 'asks': [], 'updated': '2026-11-30T00:00:00Z', 'fields': {}}
+                    'open': 0, 'asks': [], 'updated': '2026-11-30T00:00:00Z', 'fields': {},
+                    'untriaged': {}}
             repo.update(fields)
             self.repos[name] = repo
             return self
@@ -3292,6 +3389,12 @@ def selftest(junior, module):
                 labels = ('triaged', *fields.get('labels', ()))
                 found.append({'number': number, 'labels': [{'name': each} for each in labels],
                               'assignees': [], 'body': fields.get('body', ''),
+                              'author': {'login': fields.get('author', 'm'), 'is_bot': False}})
+            for number, fields in self.repos[name]['untriaged'].items():
+                found.append({'number': number,
+                              'labels': [{'name': each} for each in fields.get('labels', ())],
+                              'assignees': [], 'body': fields.get('body', ''),
+                              'comments': fields.get('comments', []),
                               'author': {'login': fields.get('author', 'm'), 'is_bot': False}})
             return found
 
@@ -3329,6 +3432,7 @@ def selftest(junior, module):
                                             live=shipped.lease.live),
                 triage=types.SimpleNamespace(
                     issues=self.issues, ready=shipped.triage.ready,
+                    untriaged=shipped.triage.untriaged, for_owner=shipped.triage.for_owner,
                     author_login=shipped.triage.author_login,
                     severity_word=shipped.triage.severity_word),
                 deps=types.SimpleNamespace(graph=self.graph, refs=shipped.deps.refs),
@@ -4334,7 +4438,8 @@ def selftest(junior, module):
                 expect('pass part 1 memory still reads',
                        (r.code, seats_of(r), sorted(memory()), len(memory()['starts'])),
                        (0, one, ['capped_seats', 'checked', 'hand_offs', 'holds', 'repositories',
-                                 'returns', 'seats', 'sonnets', 'starts', 'sweep', 'watches'], 2))
+                                 'returns', 'seats', 'sonnets', 'starts', 'sweep', 'untriaged',
+                                 'watches'], 2))
 
             got = []
             damaged = ({'repositories': []}, {'repositories': {'at': 'x', 'names': []}},
@@ -4765,6 +4870,164 @@ def selftest(junior, module):
                        (r.skips(), r.commands.calls, read('pass.json')),
                        (['skip o/r cap'], [], None))
 
+            # -- the second round: untriaged issues --
+
+            complete = ('Customer: a\nDriver: b\nScope: c\nAcceptance: d\n'
+                        'Dependencies: none\nPriority: low')
+
+            def inbox(issues, name='o/a', **fields):
+                """A world in which `name` has the untriaged `issues` and no ready one."""
+                return World().add(name, ready=[], untriaged=issues, **fields)
+
+            def asked_of(author):
+                return [{'author': {'login': author}, 'body': 'Triage: missing Driver.'}]
+
+            def second_round(world, **policy):
+                """One pass over `world`: the seats, and the words for the repositories."""
+                with scratch():
+                    r = seat_pass(world, **policy)
+                    return seated_in(r), said(r, 'no-work', *seating)
+
+            expect('pass untriaged issues seat',
+                   [second_round(inbox({1: {}}))[0],
+                    second_round(inbox({1: {'body': complete}, 2: {}}))[0]], [['o/a']] * 2)
+            world = World().add('o/a', ready=[])
+            expect('pass only the ledger open', (second_round(world), world.read_issues),
+                   (([], ['no-work 1']), []))
+            expect('pass issue waiting on its author',
+                   second_round(inbox({1: {'comments': asked_of('m')}})), ([], ['no-work 1']))
+            expect('pass comment of an untrusted author',
+                   second_round(inbox({1: {'comments': asked_of('outsider')}}))[0], ['o/a'])
+            expect('pass waiting issue once complete',
+                   second_round(inbox({1: {'body': complete, 'comments': asked_of('m')}}))[0],
+                   ['o/a'])
+            expect('pass held incomplete issue',
+                   second_round(inbox({1: {'labels': ['needs-bench']}})), ([], ['no-work 1']))
+
+            def inbox_and_ready():
+                """`o/a` untriaged and never tried, `o/b` ready and tried longest ago."""
+                remember(seats={'o/b': {'at': ago(hours=5)}})
+                return inbox({1: {}}).add('o/b')
+
+            with scratch():
+                set_policy(slots=2)
+                r = once(gh=Allowance(world=inbox_and_ready()))
+                expect('pass ready work first, slots for one', seated_in(r), ['o/b'])
+            with scratch():
+                r = seat_pass(inbox_and_ready())
+                expect('pass ready work first, slots for both', seated_in(r), ['o/b', 'o/a'])
+            expect('pass ready work first, seat_first',
+                   second_round(inbox({1: {}}).add('o/b'), seat_first=['o/a'])[0],
+                   ['o/b', 'o/a'])
+
+            world = World().add('o/a', edges=[('o/x#9', 'o/a#1')], untriaged={2: {}})
+            expect('pass blocked and untriaged issues',
+                   (second_round(world)[0], world.read_issues), (['o/a'], ['o/a']))
+
+            def full_inbox(issues):
+                world = full()
+                world.add('o/a', ready=[], untriaged=issues)
+                return world
+
+            with scratch():
+                r = seat_pass(full_inbox({1: {}}), unfinished_limit=1)
+                expect('pass untriaged at the cap',
+                       (seated_in(r), said(r, *seating), memory()['checked']),
+                       ([], ['unfinished 1/1', 'cap 1 (o/a)'],
+                        {'o/a': {'at': stamp(now), 'activity': '2026-11-30T00:00:00Z -',
+                                 'cap': True}}))
+            expect('pass untriaged escaped defect at the cap',
+                   second_round(full_inbox({1: defect('m')}), unfinished_limit=1)[0], ['o/a'])
+
+            def pass_at(world, minute, commands=None, **policy):
+                """A pass `minute` minutes after `now` in the state of `scratch`, the provider
+                just heard from and no sweep due."""
+                set_policy(slots=16, **policy)
+                ran('9', minutes=10 - minute)
+                kept = memory()
+                kept['sweep'] = {'at': stamp(later(minute))}
+                remember(**kept)
+                return once(commands, Allowance(world=world), at=later(minute))
+
+            def outcome(result):
+                return seated_in(result), said(result, 'untriaged-rests')
+
+            seated, rests_now = (['o/a'], []), ([], ['untriaged-rests 1 (o/a)'])
+            # past the rest of a repository that was tried
+            turn = REST_MINUTES + 1
+
+            def two_seats(world):
+                """The two passes that seat `o/a`."""
+                return [outcome(pass_at(world, minute)) for minute in (0, turn)]
+
+            with scratch():
+                world = inbox({1: {}})
+                first = two_seats(world)
+                third = pass_at(world, 2 * turn)
+                expect('pass two seats then rests',
+                       (first, outcome(third), said(third, 'no-work'),
+                        memory()['untriaged']['o/a']['seats'],
+                        memory()['untriaged']['o/a']['at'], 'o/a' in memory()['checked']),
+                       ([seated] * 2, rests_now, [], 2, stamp(later(turn)), True))
+
+            with scratch():
+                world = inbox({1: {}, 2: {}})
+                two_seats(world)
+                world.repos['o/a']['untriaged'][2] = {'body': 'more'}
+                r = pass_at(world, 2 * turn)
+                expect('pass changed issue seats again',
+                       (outcome(r), memory()['untriaged']['o/a']['seats']), (seated, 1))
+
+            with scratch():
+                world = inbox({1: {}})
+                two_seats(world)
+                day = turn + UNTRIAGED_HOURS * 60
+                early = pass_at(world, day - 1)
+                # past the hour for which the check that found no work stands
+                r = pass_at(world, day + RECHECK_MINUTES)
+                expect('pass seats again a day later',
+                       (outcome(early), outcome(r), memory()['untriaged']['o/a']['seats']),
+                       (rests_now, seated, 1))
+
+            with scratch():
+                # a high-severity escaped defect, which the cap lets through, and another issue;
+                # the cap is on at every second pass
+                world = full()
+                world.add('o/a', ready=[], untriaged={1: defect('m'), 2: {}})
+                pulls, got = world.pulls, []
+                for number in range(3):
+                    world.pulls = pulls if number % 2 else []
+                    got.append(outcome(pass_at(world, number * turn, unfinished_limit=1)))
+                expect('pass the cap on at every second pass', got, [seated, seated, rests_now])
+
+            with scratch():
+                queued = Commands({('start', detached): lambda _argv: (
+                    0, 'orchestrator: queued 1 (slots full 16/16)\n', '', False)})
+                r = pass_at(inbox({1: {}}), 0, queued)
+                expect('pass queued start is not counted',
+                       ('seat-queued 1 (o/a 1 (slots full 16/16))' in r.parts,
+                        memory()['untriaged']), (True, {}))
+
+            with scratch():
+                set_policy(slots=16)
+                r = once(gh=Allowance(world=inbox({number: {} for number in range(1, 6)})),
+                         dry=True)
+                expect('pass untriaged dry run', (r.lines[0], read('pass.json')),
+                       ('would seat o/a (untriaged 5)', None))
+
+            got = []
+            entry = {'issues': 'x', 'seats': 1, 'at': ago(minutes=1)}
+            damaged = ([], {'o/a': []}, {'o/a': dict(entry, issues=1)},
+                       {'o/a': dict(entry, seats='1')}, {'o/a': dict(entry, seats=True)},
+                       {'o/a': dict(entry, at='x')})
+            for value in damaged:
+                with scratch():
+                    remember(untriaged=value)
+                    r = once(gh=Allowance(world=World(*one)))
+                    got.append((r.code, r.commands.calls,
+                                'cannot parse: not the record of a pass' in r.err))
+            expect('pass damaged untriaged memory refuses', got, [(1, [], True)] * len(damaged))
+
             # -- the order of the starts --
 
             def kinds(result):
@@ -5076,7 +5339,8 @@ def selftest(junior, module):
             expect('pass real scripts load',
                    [f'{name}.{function}' for name, functions in (
                        ('lease', ('find_issue', 'parse_table', 'live')),
-                       ('triage', ('issues', 'ready', 'author_login', 'severity_word')),
+                       ('triage', ('issues', 'ready', 'untriaged', 'for_owner', 'author_login',
+                                   'severity_word')),
                        ('deps', ('graph', 'refs')),
                        ('trust', ('load_trust', 'item', 'acceptance', 'TRUSTED', 'ACCEPTED',
                                   'author_trusted', 'wait_trust')),
@@ -6318,6 +6582,17 @@ def selftest(junior, module):
                 r = once(gh=gh)
                 expect('hold after the limits', (seats_of(r), gh.of_holds(), r.parts[-1]),
                        (['o/a'], [], 'seat-slots'))
+
+            with scratch():
+                remember(holds=held_since({'o/a': hold_of(4)}))
+                gh = Tracker('o/a')
+                gh.world = inbox({1: {}})
+                gh.add(4, 'o/a', state='closed', closed_at=ago(minutes=5))
+                r = once(gh=gh)
+                expect('pass untriaged after a closed hold',
+                       (seats_of(r), [part for part in r.parts if part.startswith('hold')
+                                      or part.startswith('held')]),
+                       (['o/a'], ['hold-cleared 1 (o/a)']))
 
             with scratch():
                 two_failed()
