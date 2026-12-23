@@ -51,7 +51,8 @@ THE STATE. `default_state_path()` is `$XDG_STATE_HOME/agent_workflow/orchestrato
 `{"rows": [...], "queue": [...], "last_prune": null-or-object}`. `gate` is absent until it is
 first set, and an object after that; a null one refuses, as THE GATE says. `reviews` is absent
 until it is first written, and a list after that, as THE REVIEWS says; an entry of it has
-`failed_at` once a run of it has failed. A row is
+`failed_at` once a run of it has failed. `kept` is `{"slots": <integer over 0>, "at": <time>}`,
+the slots kept for the work that waits, and is absent when nothing is kept. A row is
 `{"session", "owner", "lane", "started", "heartbeat", "pid"}`; a queue entry is `{"requested",
 "owner", "lane", "args"}`, where `args` holds what a `start` needs to run again.
 
@@ -78,10 +79,11 @@ ADMISSION AND THE QUEUE. `admit` reclaims rows whose launch pid is gone, then ad
 slot and the requester's `per_owner` cap allow and, under `order = "earliest-deadline-first"`,
 no queued request whose owner is under `per_owner` has a deadline at or before the new
 request's. Otherwise it appends the request to the queue and names its position, with the
-reason (`slots full`, `per_owner cap` or `queued behind deadline <time>`); the launcher prints
-that line and exits 0. With `queue` false, a refusal records nothing and returns the same reason
-with no position; the launcher uses it for a seat lane, which is never queued. `drain` starts the request `next_index` names when a slot frees, or
-reports the same refusal with the queue unchanged. Under `order = "oldest-waiting-first"` (the
+reason (`slots full`, `per_owner cap`, `slots kept` or `queued behind deadline <time>`); the
+launcher prints that line and exits 0. With `queue` false, a refusal records nothing and returns
+the same reason with no position; the launcher uses it for a seat lane, which is never queued.
+`drain` starts the request `next_index` names when a slot frees, or reports the same refusal with
+the queue unchanged. Under `order = "oldest-waiting-first"` (the
 default) that is the oldest request. Under `"earliest-deadline-first"` a request's deadline is
 the time it was queued plus its rank (a queue entry's `args.rank`, 0 when it names none) times
 `minutes_per_rank`, and `drain` starts the earliest deadline, then the oldest request on a tie,
@@ -90,6 +92,18 @@ rank (`script/opencode_junior`). A `requested` time that does not parse counts a
 deadline never moves, so no request starves, and ranks keep their order however deep the queue
 grows. `register_pid` and `release` set and remove a row; `continue` resumes a session and
 takes no slot.
+
+A pass that leaves work waiting for want of a slot writes `kept` with `keep_slots`, and `admit`
+then refuses new work those slots: after the tests of `slots` and `per_owner` and before that of
+the deadline, a new start is refused as `slots kept <kept> for waiting work, <free> free` when the
+free slots are no more than `kept_slots` gives. New work is a request with `queue` true or one
+that names an `issue`, so a reviewer and a handed-off junior still take a kept slot. A start so
+refused goes where one for full slots goes. The note lasts `KEPT_MINUTES`, so it goes away by
+itself where no pass runs. It is an order of work and not a safety limit, so a damaged or old note
+refuses nothing. `drain` does not read it: a queued start waits already.
+
+Name: provisional, `kept`, `keep_slots`, `kept_slots` and `KEPT_MINUTES`, minted 2026-12-23 (UTC)
+by lane/451-kept-slots.
 
 THE REVIEWS. `reviews` holds the plan and final reviews that wait, apart from `queue`: those that
 found no slot and those that `script/review_wait add` queued. `drain` and `next_index` never read
@@ -196,6 +210,8 @@ REVIEW_TRIES = 3
 # How long a failed review rests: three tries then take five hours, the length of the
 # subscription's shorter limit.
 REVIEW_REST_MINUTES = 150
+# how long the slots that a pass keeps for the work that waits stay kept: two passes of the timer
+KEPT_MINUTES = 10
 
 
 class Error(Exception):
@@ -612,13 +628,48 @@ def _refuse(state, path, queue, owner, lane, request, reason):
     return {'admitted': False, 'position': len(state['queue']), 'reason': reason}
 
 
+def keep_slots(count, path=None):
+    """Keep `count` slots from new work from now; 0 keeps none. With 0 and nothing kept, it
+    writes nothing."""
+    path = default_state_path() if path is None else path
+    with locked(path):
+        state = load_state(path)
+        if count:
+            state['kept'] = {'slots': count, 'at': utc_now()}
+        elif 'kept' in state:
+            del state['kept']
+        else:
+            return
+        save_state(path, state)
+
+
+def kept_slots(state, now=None):
+    """The slots that `state` keeps from new work at `now`, an aware time that is the present one
+    when None. A note that is absent, damaged, in the future or `KEPT_MINUTES` old keeps none."""
+    note = state.get('kept')
+    if not isinstance(note, dict):
+        return 0
+    count = note.get('slots')
+    try:
+        at = datetime.datetime.strptime(note.get('at'), '%Y-%m-%dT%H:%M:%SZ').replace(
+            tzinfo=datetime.timezone.utc)
+    except (TypeError, ValueError):
+        return 0
+    if now is None:
+        now = datetime.datetime.now(datetime.timezone.utc)
+    if (not _is_int(count) or count <= 0
+            or not datetime.timedelta() <= now - at < datetime.timedelta(minutes=KEPT_MINUTES)):
+        return 0
+    return count
+
+
 def admit(policy, path, request, session, owner, lane, pid, measure=disk_free_gb,
           run_shell=run_shell, out=sys.stderr, queue=True):
     """Admit a start, or queue it and name its position.
 
-    Admit a start when a slot and the owner cap allow and, under earliest-deadline-first, no queued
-    request with a deadline at or before the new request's could take the slot; else queue it and
-    name its position.
+    Admit a start when a slot and the owner cap allow, the slot is not one kept from new work and,
+    under earliest-deadline-first, no queued request with a deadline at or before the new
+    request's could take the slot; else queue it and name its position.
     """
     with locked(path):
         state = load_state(path)
@@ -633,6 +684,11 @@ def admit(policy, path, request, session, owner, lane, pid, measure=disk_free_gb
         per_owner = policy['per_owner']
         if count >= per_owner:
             reason = f'per_owner cap {count}/{per_owner} for {owner}'
+            return _refuse(state, path, queue, owner, lane, request, reason)
+        new_work = queue or request.get('issue') is not None
+        kept = kept_slots(state)
+        if new_work and slots - len(rows) <= kept:
+            reason = f'slots kept {kept} for waiting work, {slots - len(rows)} free'
             return _refuse(state, path, queue, owner, lane, request, reason)
         if policy['order'] == DEADLINE_ORDER:
             entry = _requested(owner, lane, request)
