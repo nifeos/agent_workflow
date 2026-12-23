@@ -1,11 +1,13 @@
 #!/bin/sh
-# One senior-engineer lane, <owner>/<repo> <N>, as a model would run it, up to the merge.
+# One senior-engineer lane, <owner>/<repo> <N>, as a model would run it, up to the merge, or up
+# to a refused final review when REHEARSAL_REVIEW is set.
 set -eu
 
 REPO=$1
 N=$2
 OUT="$REHEARSAL_DIR/out/$REHEARSAL_SEAT"
-ROOT="$REHEARSAL_ROOT"
+# rehearsal: the directory the session started in, as a model reads it
+ROOT=$(pwd)
 
 finish() {
     code=$?
@@ -13,6 +15,9 @@ finish() {
     touch "$FAKE_OPENCODE_RUN_DONE"
 }
 trap finish EXIT
+
+# rehearsal: the scenario checks which `gh` a session finds first
+command -v gh > "$OUT/gh-senior-$N"
 
 # rehearsal: a lane reads its ID from the Agent line of its brief, which this script is not given
 AGENT=$("$ROOT/script/agent_id" show "$FAKE_OPENCODE_SESSION" |
@@ -41,6 +46,32 @@ while [ ! -e "$REHEARSAL_DIR/go/all" ] && [ ! -e "$REHEARSAL_DIR/go/${REPO#*/}-$
     [ "$(date +%s)" -lt "$end" ] || exit 1
     sleep 0.1
 done
+
+# rehearsal: the scenario asks for the lane that is refused its final reviewer
+if [ -n "${REHEARSAL_REVIEW:-}" ]; then
+    # rehearsal: the brief of the final review, which a model writes
+    printf 'final https://github.com/%s/pull/%s\n' "$REPO" "$PR" > "$OUT/final-brief"
+
+    # from agents/senior-engineer.md: script/review_wait run <owner>/<repo>#<N> -- start
+    # <worktree> <brief-file> --agent pull-request-reviewer --parent <your uuid> --model
+    # claude-code/claude-opus-5.6 --line --timeout 3000
+    code=0
+    "$ROOT/script/review_wait" run "$REPO#$PR" -- start "$ROOT" "$OUT/final-brief" \
+        --agent pull-request-reviewer --parent "$AGENT" --model claude-code/claude-opus-5.6 \
+        --line --timeout 3000 > "$OUT/review-wait-$N" 2>&1 || code=$?
+    # rehearsal: no slot is free, so the review is queued and the exit is 4
+    [ "$code" -eq 4 ] || exit 1
+
+    # from agents/senior-engineer.md: or `WAITING final-review on <owner>/<repo>#<N>`, releases
+    # the owner line (`none`, with the time) and ends its turn
+    printf 'WAITING final-review on %s#%s\n' "$REPO" "$PR" > "$OUT/waiting-$N"
+    gh pr comment "$PR" -R "$REPO" --body-file "$OUT/waiting-$N" > "$OUT/pr-comment-$N" 2>&1
+    gh pr view "$PR" -R "$REPO" --json body --jq .body > "$BODY"
+    sed "1s/\*\*Owner:\*\* \`[^\`]*\` since .*/**Owner:** \`none\` since $(date -u +%Y-%m-%dT%H:%MZ)/" \
+        "$BODY" > "$BODY.released"
+    gh pr edit "$PR" -R "$REPO" --body-file "$BODY.released" > "$OUT/pr-edit-$N" 2>&1
+    exit 0
+fi
 
 # from skills/queue/SKILL.md: gh pr ready <N>
 gh pr ready "$PR" -R "$REPO" > "$OUT/pr-ready-$N" 2>&1

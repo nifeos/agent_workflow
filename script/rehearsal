@@ -7,15 +7,23 @@
 A scenario builds one temporary directory, from nothing: a home, a cache, a state folder, a
 configuration folder, a data folder, a scratch orchestrator policy and the stand-in for `gh`. It
 then runs the real `script/opencode_junior`, its orchestrator state and queue, `script/agent_id`,
-`lease.py`, `triage.py`, `ledger.py`, `trust.py`, `deps.py` and `script/pr_wait`, each as a
-process, with `script/fixtures/opencode_junior/fake_opencode` in place of opencode and
+`lease.py`, `triage.py`, `ledger.py`, `trust.py`, `deps.py`, `script/pr_wait` and
+`script/review_wait`, each as a process, with `script/fixtures/opencode_junior/fake_opencode` in
+place of opencode, `script/fixtures/rehearsal/claude` in place of Claude Code and
 `script/fixtures/rehearsal/gh` in place of GitHub. The role scripts in `script/fixtures/rehearsal/`
-are what a model would run: `owner.sh` for a repo-owner seat and `senior.sh` for one lane.
+are what a model would run: `owner.sh` for a repo-owner seat, `senior.sh` for one lane,
+`shepherd.sh` for the shepherd that a landed review wakes and `returning.sh` for the senior that
+returns to it.
 
 The scenarios are `filed-to-merged`, one seat that takes an issue filed and an issue triaged to
-merged pull requests, and `slots-refilled`, in which the lanes of two repositories fill the slot
-pool, two of them end, and the lanes of a third repository fill it again while a lane of the second
-still runs.
+merged pull requests; `slots-refilled`, in which the lanes of two repositories fill the slot pool,
+two of them end, and the lanes of a third repository fill it again while a lane of the second still
+runs; `stable-followed`, in which the fleet follows a promotion and a rollback, each seat from
+the worktree of the commit that was promoted when it started, with the real `exec` of
+`script/opencode_junior`. That one builds a scratch repository of this checkout's tracked files and
+runs the launcher of a clone of it; and `reviewer-refused`, in which a lane whose final reviewer is
+refused because every slot is taken is carried to merge, and a repo-owner seat queued before the
+review starts only after it.
 
 Each scenario prints `rehearsal <name>: pass (<seconds> s)` or `rehearsal <name>: FAIL`, then one
 line for each failed expectation with what it got and wanted, then the output files of the role
@@ -32,18 +40,20 @@ is still in its file, with runs of white space in both made one space, and fails
 rehearsal instead of passing a command nobody runs.
 
 BUGS.
-- No junior and no reviewer runs in any scenario, so the hand-off and the review waits are not
-  rehearsed.
+- No junior runs in any scenario, so the hand-off is not rehearsed.
 - The refill comes from the next seat. A seat that has filled the pool does not launch again when
   one of its own lanes ends, since "The top-up" waits for the lanes after the last launch.
-- A queued seat is not rehearsed: `script/orchestrator pass` starts it when a slot is free, and no
-  scenario runs a pass.
-- No two seats write the lease table at the same moment, since one of the writes can be lost
-  (nifeos/agent_workflow#464). The pull request that fixes it lets two seats end together.
+- `script/orchestrator pass` is not run: it refuses to run inside a session the launcher started,
+  and a scenario must pass there. `reviewer-refused` runs `script/review_wait next` and
+  `script/opencode_junior drain` in its place.
+- The returning senior in `reviewer-refused` is a child process of the shepherd's script, since the
+  stand-in for opencode has no `subagent` tool.
 - `read.py`, `ruling.py` and `deps.py migrate`, which an owner also runs each turn, are not run.
 - The stand-in for GitHub knows only what is written in it: a change in GitHub's own answers is not
   seen.
 - Whether a model follows its definition is not tested.
+- SIGTERM ends the script without its cleanup: the temporary directory stays, and the stand-ins end
+  by themselves at their own time limits.
 """
 
 import contextlib
@@ -195,7 +205,9 @@ def make_environment(tmp, policy_text, first_state):
     state = os.path.join(tmp, 'state')
     config = os.path.join(tmp, 'config')
     data = os.path.join(tmp, 'data')
-    for path in (home, cache, state, config, data):
+    # `script/review_wait` leaves the shepherd's brief in the temporary directory
+    temporary = os.path.join(tmp, 'tmp')
+    for path in (home, cache, state, config, data, temporary):
         os.makedirs(path, exist_ok=True)
     policy = os.path.join(tmp, 'orchestrator.toml')
     with open(policy, 'w', encoding='utf-8') as f:
@@ -210,6 +222,7 @@ def make_environment(tmp, policy_text, first_state):
         'XDG_STATE_HOME': state,
         'XDG_CONFIG_HOME': config,
         'XDG_DATA_HOME': data,
+        'TMPDIR': temporary,
         'LANG': 'C.UTF-8',
         'PYTHONDONTWRITEBYTECODE': '1',
         'GIT_CEILING_DIRECTORIES': os.path.dirname(os.path.realpath(tmp)),
@@ -225,8 +238,9 @@ def make_environment(tmp, policy_text, first_state):
 def definition_problems():
     """Every `# from <file>: <text>` a role script carries, and its definition still holding it."""
     problems = []
-    paths = [os.path.join(FIXTURES, 'owner.sh'), os.path.join(FIXTURES, 'senior.sh'),
-             os.path.abspath(__file__)]
+    paths = [os.path.join(FIXTURES, name)
+             for name in ('owner.sh', 'senior.sh', 'shepherd.sh', 'returning.sh', 'claude')]
+    paths.append(os.path.abspath(__file__))
     pattern = re.compile(r'\s*# from ([^:]+): (.*)$')
     for path in paths:
         try:
@@ -269,7 +283,7 @@ def run(args, env, timeout=120, input_text=None, extra=None):
     step_env = dict(env)
     if extra:
         step_env.update(extra)
-    return subprocess.run(args, cwd=ROOT, env=step_env, input=input_text,
+    return subprocess.run(args, cwd=env['REHEARSAL_ROOT'], env=step_env, input=input_text,
                           capture_output=True, text=True, timeout=timeout)
 
 
@@ -323,9 +337,49 @@ def running_launchers(sessions):
     return pids
 
 
+def held_reviews(env):
+    """The entries of `reviews` in the scratch orchestrator state (`default_state_path` in
+    `script/orchestrator.py`) that a process holds."""
+    path = os.path.join(env['XDG_STATE_HOME'], 'agent_workflow', 'orchestrator.json')
+    try:
+        state = load_json(path)
+    except FileNotFoundError:
+        return []
+    return [entry for entry in state.get('reviews', []) if entry.get('pid') is not None]
+
+
+def note_carries(env):
+    """Add to `<tmp>/carries` the process ID of each `carry` that holds a review now."""
+    with open(os.path.join(env['REHEARSAL_DIR'], 'carries'), 'a', encoding='utf-8') as f:
+        for entry in held_reviews(env):
+            f.write(f'{entry["pid"]}\n')
+
+
+def running_carries(env):
+    """The process IDs in `<tmp>/carries` that are alive; signal 0 sends nothing."""
+    alive = []
+    for word in read_text(os.path.join(env['REHEARSAL_DIR'], 'carries')).split():
+        try:
+            os.kill(int(word), 0)
+        except (ProcessLookupError, PermissionError):
+            continue
+        alive.append(int(word))
+    return alive
+
+
 def cleanup(env):
-    """Stop every launcher the scenario started that still runs: SIGTERM, on which a launcher
-    stops its own process tree and a seat's lanes, then SIGKILL for what still holds its lock."""
+    """Let every `carry` and its reviewer end, then stop every launcher the scenario started that
+    still runs: SIGTERM, on which a launcher stops its own process tree and a seat's lanes, then
+    SIGKILL for what still holds its lock. A `carry` drops its entry before it wakes the shepherd,
+    so its process is waited for too."""
+    note_carries(env)
+    go = os.path.join(env['REHEARSAL_DIR'], 'go')
+    os.makedirs(go, exist_ok=True)
+    with open(os.path.join(go, 'stop'), 'w', encoding='utf-8'):
+        pass
+    deadline = time.monotonic() + 10
+    while (held_reviews(env) or running_carries(env)) and time.monotonic() < deadline:
+        time.sleep(0.1)
     sessions = os.path.join(env['XDG_CACHE_HOME'], 'agent_workflow', 'opencode', 'sessions')
     for pid in running_launchers(sessions):
         with contextlib.suppress(ProcessLookupError, PermissionError):
@@ -358,8 +412,22 @@ def code_values(out):
     return [text.strip() for name, text in output_files(out) if name.endswith('.code')]
 
 
-def start_seat(scenario, tmp, out, env, seat, repo, extra=None):
-    """Start the repo-owner seat `seat` for `repo`, detached; its session, or None."""
+def junior_of(env):
+    """The launcher a scenario runs: that of its checkout."""
+    return os.path.join(env['REHEARSAL_ROOT'], 'script', 'opencode_junior')
+
+
+def seat_environment(env, tmp, seat, repo):
+    """The variables that make the stand-in for opencode run the repo-owner seat `seat`."""
+    return {'FAKE_OPENCODE_RUN': 'sh ' + shlex.quote(os.path.join(FIXTURES, 'owner.sh')) + ' '
+                                 + shlex.quote(repo),
+            'FAKE_OPENCODE_RUN_DONE': os.path.join(tmp, f'{seat}.done'),
+            'FAKE_OPENCODE_SAY': 'done', 'REHEARSAL_SEAT': seat}
+
+
+def start_seat(scenario, tmp, out, env, seat, repo, extra=None, queued=None):
+    """Start the repo-owner seat `seat` for `repo`, detached; its session, or None. With
+    `queued`, the start must be queued with that line, and None is returned."""
     folder = os.path.join(out, seat)
     os.makedirs(folder, exist_ok=True)
     brief = os.path.join(tmp, f'{seat}-brief.md')
@@ -370,15 +438,15 @@ def start_seat(scenario, tmp, out, env, seat, repo, extra=None):
 
     # from skills/queue/SKILL.md: script/opencode_junior start <checkout> <brief> --agent
     # repo-owner --repository <owner>/<repo> --parent <uuid|none> --detach
-    started = run([JUNIOR, 'start', ROOT, brief,
+    started = run([junior_of(env), 'start', env['REHEARSAL_ROOT'], brief,
                    '--agent', 'repo-owner', '--repository', repo,
                    '--parent', 'none', '--detach'], env,
-                  extra={'FAKE_OPENCODE_RUN': 'sh ' + shlex.quote(
-                             os.path.join(FIXTURES, 'owner.sh')) + ' ' + shlex.quote(repo),
-                         'FAKE_OPENCODE_RUN_DONE': os.path.join(tmp, f'{seat}.done'),
-                         'FAKE_OPENCODE_SAY': 'done', 'REHEARSAL_SEAT': seat,
-                         **(extra or {})})
+                  extra={**seat_environment(env, tmp, seat, repo), **(extra or {})})
     scenario.write(folder, 'seat-start', started.stdout + started.stderr)
+    if queued is not None:
+        scenario.expect(f'the start of the seat {seat} is queued',
+                        (started.returncode, first_line(started.stdout)), (0, queued))
+        return None
     session = session_of(started.stdout)
     if session is None:
         scenario.failures.append(f'the seat {seat} starts: got no session, want a session')
@@ -514,7 +582,7 @@ class Status:
 
     def __init__(self, scenario, out, env, name):
         # from agents/repo-owner.md: script/opencode_junior status
-        status = run([JUNIOR, 'status'], env)
+        status = run([junior_of(env), 'status'], env)
         scenario.write(out, name, status.stdout + status.stderr)
         self.lines = status.stdout.splitlines()
         self.used = first_line(status.stdout)
@@ -551,7 +619,7 @@ def seat_succeeds(scenario, out, env, seat, session, repo):
     if session is None:
         return
     # from skills/queue/SKILL.md: script/opencode_junior wait <session>
-    waited = run([JUNIOR, 'wait', session, '--timeout', str(scenario.limit())], env)
+    waited = run([junior_of(env), 'wait', session, '--timeout', str(scenario.limit())], env)
     scenario.write(os.path.join(out, seat), 'seat-wait', waited.stdout + waited.stderr)
     if waited.returncode == 2:
         scenario.give_up(f'the seat {seat} to end')
@@ -566,7 +634,7 @@ def status_line_after(scenario, out, env, name):
         os.remove(os.path.join(env['XDG_STATE_HOME'], 'agent_workflow', 'launchable.json'))
 
     # from skills/queue/SKILL.md: script/opencode_junior status --line
-    line = run([JUNIOR, 'status', '--line'], env)
+    line = run([junior_of(env), 'status', '--line'], env)
     scenario.write(out, name, line.stdout + line.stderr)
     return first_line(line.stdout)
 
@@ -631,15 +699,14 @@ def slots_refilled(scenario, tmp, out, env):
     scenario.expect('step 5: the lane of nifeos/second still runs',
                     status.lane('nifeos/second#2'), held)
 
-    # rehearsal: the two seats end one after the other, since two seats that write the lease table
-    # at once can lose a row (nifeos/agent_workflow#464)
     go_on('second-2')
-    seat_succeeds(scenario, out, env, 'second-1', second, 'nifeos/second')
-    wait_released(scenario, out, env, ['nifeos/second'])
     go_on('third-2')
     go_on('third-3')
+    seat_succeeds(scenario, out, env, 'second-1', second, 'nifeos/second')
     seat_succeeds(scenario, out, env, 'third-1', third, 'nifeos/third')
-    wait_released(scenario, out, env, ['nifeos/third'])
+    wait_released(scenario, out, env, ['nifeos/second', 'nifeos/third'])
+    leases = load_json(env['REHEARSAL_GITHUB'])['repositories']['nifeos/agent_workflow']
+    scenario.expect('no lock label is left', leases.get('made_labels', {}), {})
 
     scenario.expect('step 7: slots 0/5 with one launchable issue',
                     status_line_after(scenario, out, env, 'step-7-status-line'),
@@ -704,10 +771,366 @@ def slots_refilled(scenario, tmp, out, env):
     scenario.expect('refused is empty', load_json(env['REHEARSAL_GITHUB'])['refused'], [])
 
 
+def followed_state():
+    state = github_state({
+        repo: {
+            'labels': ['repo-ledger', 'triaged'],
+            'next': 3,
+            'items': [ledger_item(repo),
+                      item(2, 'issue', 'a triaged issue', FIELDS.format(scope=f'{repo}#2'),
+                           ['triaged'], created='2026-12-21T00:00:00Z')],
+        }
+        for repo in REFILLED})
+    state['deployments'] = []
+    return state
+
+
+def scratch_git(where, *args):
+    """What `git -C where` prints, with no configuration of the host."""
+    env = {name: value for name, value in os.environ.items() if not name.startswith('GIT_')}
+    env.update({'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1',
+                'GIT_AUTHOR_NAME': 'rehearsal', 'GIT_AUTHOR_EMAIL': 'rehearsal@example.invalid',
+                'GIT_COMMITTER_NAME': 'rehearsal',
+                'GIT_COMMITTER_EMAIL': 'rehearsal@example.invalid'})
+    return subprocess.run(['git', '-C', where, *args], env=env, check=True, capture_output=True,
+                          text=True, timeout=60).stdout
+
+
+def scratch_checkout(tmp):
+    """A scratch origin whose `main` is C1, the tracked files of this checkout as they are now,
+    and C2, which adds one file; a clone of it detached at C1. Returns `(clone, C1, C2)`."""
+    work, origin, clone = (os.path.join(tmp, name) for name in ('work', 'origin.git', 'clone'))
+    scratch_git(tmp, 'init', '--quiet', '--bare', '--initial-branch=main', origin)
+    scratch_git(tmp, 'init', '--quiet', '--initial-branch=main', work)
+    for name in scratch_git(ROOT, 'ls-files', '-z').split('\0'):
+        source = os.path.join(ROOT, name)
+        if name and os.path.lexists(source):
+            os.makedirs(os.path.dirname(os.path.join(work, name)), exist_ok=True)
+            shutil.copy2(source, os.path.join(work, name), follow_symlinks=False)
+    commits = []
+    for message in ('C1', 'C2'):
+        if message == 'C2':
+            with open(os.path.join(work, 'rehearsal-promoted'), 'w', encoding='utf-8') as f:
+                f.write('C2\n')
+        scratch_git(work, 'add', '--all', '--force')
+        scratch_git(work, 'commit', '--quiet', '-m', message)
+        commits.append(scratch_git(work, 'rev-parse', 'HEAD').strip())
+    scratch_git(work, 'push', '--quiet', origin, 'main')
+    scratch_git(tmp, 'clone', '--quiet', origin, clone)
+    scratch_git(clone, 'checkout', '--quiet', '--detach', commits[0])
+    return os.path.realpath(clone), commits[0], commits[1]
+
+
+def record_deployment(env, commit, task):
+    """Add to the deployments of the stand-in for GitHub, under its own lock."""
+    path = env['REHEARSAL_GITHUB']
+    with open(path + '.lock', 'a', encoding='utf-8') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = load_json(path)
+        state['deployments'].append({'commit': commit, 'task': task})
+        with open(path + '.new', 'w', encoding='utf-8') as f:
+            json.dump(state, f)
+        os.replace(path + '.new', path)
+
+
+def stable_followed(scenario, tmp, out, env):
+    clone, first_commit, second_commit = scratch_checkout(tmp)
+    env['REHEARSAL_ROOT'] = clone
+    env['OPENCODE_BIN'] = os.path.join(clone, 'script', 'fixtures', 'opencode_junior',
+                                       'fake_opencode')
+    go = os.path.join(tmp, 'go')
+    os.makedirs(go, exist_ok=True)
+    folder = os.path.join(env['XDG_STATE_HOME'], 'agent_workflow', 'stable')
+    os.makedirs(folder, mode=0o700)
+    # rehearsal: what `script/stable_worktree on` writes, which is refused inside a session
+    with open(os.path.join(folder, 'state.json'), 'w', encoding='utf-8') as f:
+        json.dump({'since': '2026-12-22T00:00:00Z', 'commit': first_commit,
+                   'read': '2026-12-22T00:00:00Z', 'problem': None}, f)
+    trees = {commit: os.path.join(os.path.realpath(folder), commit)
+             for commit in (first_commit, second_commit)}
+    record_deployment(env, first_commit, 'promote')
+
+    def go_on(name):
+        with open(os.path.join(go, name), 'w', encoding='utf-8'):
+            pass
+
+    def launched(seat, repo):
+        session = start_seat(scenario, tmp, out, env, seat, repo, extra={'REHEARSAL_HOLD': '1'})
+        if session is not None:
+            scenario.wait_for(f'the seat {seat} to launch its lane',
+                              lambda: os.path.exists(os.path.join(out, seat, 'launched')))
+        return session
+
+    def rows_of(status, repo):
+        """The rows of the seat of `repo` and of its lane, by their `lane=`."""
+        return {row['lane']: row for row in status.rows if row.get('lane') in (repo, f'{repo}#2')}
+
+    def follows(step, status, seat, repo, commit):
+        tree = trees[commit]
+        expect_dirs = {repo: tree, f'{repo}#2': tree}
+        scenario.expect(f'{step}: the seat and its lane run in the promoted worktree',
+                        {lane: row.get('dir') for lane, row in rows_of(status, repo).items()},
+                        expect_dirs)
+        for name in ('gh-owner', 'gh-senior-2'):
+            path = os.path.join(out, seat, name)
+            scenario.wait_for(f'{seat}/{name}', lambda: read_text(path).endswith('\n'))
+            scenario.expect(f'{step}: {seat}/{name} finds the gh of its worktree',
+                            read_text(path).strip(),
+                            os.path.join(tree, 'script', 'session_path', 'gh'))
+
+    def second_line(status, commit, behind):
+        words = status.lines[1].split() if len(status.lines) > 1 else []
+        scenario.expect(f'status names {commit[:7]} on its second line', words[:4],
+                        ['commit', commit, 'from=stable', f'behind={behind}'])
+
+    def ends(seat, session, repo, number):
+        go_on(f'{repo.split("/")[1]}-{number}')
+        seat_succeeds(scenario, out, env, seat, session, repo)
+        wait_released(scenario, out, env, [repo])
+
+    first = launched('example-1', 'nifeos/example')
+    status = Status(scenario, out, env, 'step-1-status')
+    follows('step 1', status, 'example-1', 'nifeos/example', first_commit)
+    second_line(status, first_commit, 1)
+    held = rows_of(status, 'nifeos/example').get('nifeos/example#2', {})
+
+    record_deployment(env, second_commit, 'promote')
+    second = launched('second-1', 'nifeos/second')
+    status = Status(scenario, out, env, 'step-2-status')
+    follows('step 2', status, 'second-1', 'nifeos/second', second_commit)
+    second_line(status, second_commit, 0)
+    kept = ('session', 'pid', 'dir', 'alive')
+    scenario.expect('step 2: the first lane keeps its session, process and directory',
+                    [rows_of(status, 'nifeos/example').get('nifeos/example#2', {}).get(name)
+                     for name in kept],
+                    [held.get(name) for name in kept])
+
+    ends('example-1', first, 'nifeos/example', 2)
+    ends('second-1', second, 'nifeos/second', 2)
+
+    record_deployment(env, first_commit, 'rollback')
+    third = launched('third-1', 'nifeos/third')
+    status = Status(scenario, out, env, 'step-4-status')
+    follows('step 4', status, 'third-1', 'nifeos/third', first_commit)
+    ends('third-1', third, 'nifeos/third', 2)
+
+    values = code_values(out)
+    scenario.expect('every role script wrote one code file, 0 for each',
+                    (len(values), sorted(set(values))), (6, ['0']))
+    state = load_json(env['REHEARSAL_GITHUB'])
+    merged = [one for repo in REFILLED for one in state['repositories'][repo]['items']
+              if one['kind'] == 'pull_request' and one['state'] == 'MERGED']
+    scenario.expect('three pull requests are merged', len(merged), 3)
+    leases = state['repositories']['nifeos/agent_workflow']
+    scenario.expect('no lock label is left', leases.get('made_labels', {}), {})
+    final = Status(scenario, out, env, 'status-after')
+    scenario.expect('no slot is used', (final.used, 'queue 0' in final.lines), ('slots 0/5', True))
+    for repo in REFILLED:
+        # from skills/queue/SKILL.md: lease.py status <owner>/<repo>
+        lease = run([LEASE, 'status', repo], env)
+        scenario.write(out, f'lease-status-{repo.split("/")[1]}', lease.stdout + lease.stderr)
+        scenario.expect(f'the lease of {repo} is free after the run', first_line(lease.stdout),
+                        f'{repo}: free')
+    scenario.expect('refused is empty', state['refused'], [])
+
+
+def start_lane(scenario, tmp, out, env, seat, repo, extra):
+    """Start a lane of `repo` for issue 2, detached, as the seat name `seat`; its session, or
+    None."""
+    folder = os.path.join(out, seat)
+    os.makedirs(folder, exist_ok=True)
+    brief = os.path.join(tmp, 'lane-brief.md')
+    with open(brief, 'w', encoding='utf-8') as f:
+        f.write(LANE_BRIEF)
+    command = ('sh ' + shlex.quote(os.path.join(FIXTURES, 'senior.sh')) + ' '
+               + shlex.quote(repo) + ' 2')
+    # rehearsal: a lane with no seat, whose pull request is the first it opens, `#3`
+    started = run([junior_of(env), 'start', env['REHEARSAL_ROOT'], brief,
+                   '--agent', 'senior-engineer', '--parent', 'none', '--detach',
+                   '--pull-request', f'{repo}#3'], env,
+                  extra={'FAKE_OPENCODE_RUN': command,
+                         'FAKE_OPENCODE_RUN_DONE': os.path.join(tmp, f'{seat}.done'),
+                         'FAKE_OPENCODE_SAY': 'done', 'REHEARSAL_SEAT': seat, **extra})
+    scenario.write(folder, 'lane-start', started.stdout + started.stderr)
+    session = session_of(started.stdout)
+    if session is None:
+        scenario.failures.append(f'the lane {seat} starts: got no session, want a session')
+    return session
+
+
+def drain(scenario, out, env, name, extra=None):
+    """One `opencode_junior drain`, saved under `out`; its first line."""
+    # from .opencode/agents/orchestrator.md: run `script/opencode_junior drain` again and again
+    drained = run([junior_of(env), 'drain'], env, extra=extra)
+    scenario.write(out, name, drained.stdout + drained.stderr)
+    return first_line(drained.stdout)
+
+
+def reviewer_refused(scenario, tmp, out, env):
+    go = os.path.join(tmp, 'go')
+    os.makedirs(go, exist_ok=True)
+    lane_repo, held_repo, queued_repo = REFILLED
+    pull = f'{lane_repo}#3'
+    folder = os.path.join(out, 'reviewed')
+
+    def go_on(name):
+        with open(os.path.join(go, name), 'w', encoding='utf-8'):
+            pass
+
+    def items():
+        return load_json(env['REHEARSAL_GITHUB'])['repositories'][lane_repo]['items']
+
+    def numbered(number):
+        return next((one for one in items() if one['number'] == number), {})
+
+    def owner_released():
+        return '**Owner:** `none`' in first_line(numbered(3).get('body', ''))
+
+    def rows(name):
+        return Status(scenario, out, env, name).rows
+
+    def lane_ends(seat, session):
+        if session is None:
+            return
+        # from skills/queue/SKILL.md: script/opencode_junior wait <session>
+        waited = run([junior_of(env), 'wait', session, '--timeout', str(scenario.limit())], env)
+        scenario.write(os.path.join(out, seat), 'lane-wait', waited.stdout + waited.stderr)
+        if waited.returncode == 2:
+            scenario.give_up(f'the lane {seat} to end')
+        scenario.expect(f'the wait for the lane {seat} exits 0', waited.returncode, 0)
+        scenario.wait_for(
+            f'the row of the lane {seat} to be released',
+            lambda: session not in {row['session'] for row in rows('status-released')})
+
+    sessions = {'reviewed': start_lane(scenario, tmp, out, env, 'reviewed', lane_repo,
+                                       {'REHEARSAL_REVIEW': '1'}),
+                'held': start_lane(scenario, tmp, out, env, 'held', held_repo, {})}
+    for seat in sessions:
+        path = os.path.join(out, seat, 'pr-create-2')
+        scenario.wait_for(f'the lane {seat} to open its pull request',
+                          lambda: '/pull/' in read_text(path) and read_text(path).endswith('\n'))
+    scenario.expect('step 1: slots 2/2', Status(scenario, out, env, 'step-1-status').used,
+                    'slots 2/2')
+    record = load_rows(env).get(sessions['reviewed']) or {}
+    lane_agent = record.get('agent')
+    owner = f'opencode@{record.get("host")}/{lane_agent}'
+
+    start_seat(scenario, tmp, out, env, 'third-1', queued_repo,
+               queued='orchestrator: queued 1 (slots full 2/2)')
+
+    go_on('example-2')
+    lane_ends('reviewed', sessions['reviewed'])
+    scenario.expect('step 3: the first line of review-wait-2',
+                    first_line(read_text(os.path.join(folder, 'review-wait-2'))),
+                    f'event {pull} review-queued 1 (slots full 2/2)')
+    comments = numbered(3).get('comments') or [{}]
+    scenario.expect('step 3: the last comment on the pull request',
+                    comments[-1].get('body', '').strip(), f'WAITING final-review on {pull}')
+    scenario.expect('step 3: the owner of the pull request is `none`', owner_released(), True)
+    status = Status(scenario, out, env, 'step-3-status')
+    scenario.expect('step 3: slots 1/2, one review waiting, for the owner of the lane',
+                    (status.used, 'reviews waiting 1' in status.lines,
+                     any(line.startswith(f'review {pull} state=waiting owner={owner} ')
+                         for line in status.lines)),
+                    ('slots 1/2', True, True))
+
+    # from .opencode/agents/orchestrator.md: `script/review_wait next` once
+    started = run([os.path.join(env['REHEARSAL_ROOT'], 'script', 'review_wait'), 'next'], env,
+                  extra={'FAKE_OPENCODE_RUN': 'sh ' + shlex.quote(
+                             os.path.join(FIXTURES, 'shepherd.sh')) + ' ' + shlex.quote(pull),
+                         'FAKE_OPENCODE_RUN_DONE': os.path.join(tmp, 'shepherd.done'),
+                         'FAKE_OPENCODE_SAY': 'done', 'REHEARSAL_SEAT': 'reviewed'})
+    scenario.write(out, 'step-4-next', started.stdout + started.stderr)
+    scenario.expect('step 4: next starts the review',
+                    (started.returncode, started.stdout.splitlines()),
+                    (0, [f'event {pull} review-started', 'reviews waiting 0']))
+    note_carries(env)
+
+    scenario.wait_for('the reviewer to start',
+                      lambda: os.path.exists(os.path.join(folder, 'reviewer-started')))
+    status = Status(scenario, out, env, 'step-5-status')
+    reviewers = [row for row in status.rows if row.get('agent') == 'pull-request-reviewer']
+    scenario.expect('step 5: slots 2/2, one queued, one reviewer for the owner of the lane',
+                    (status.used, 'queue 1' in status.lines,
+                     [row.get('owner') for row in reviewers]),
+                    ('slots 2/2', True, [owner]))
+
+    scenario.expect('step 6: the review has the slot that the seat waits for',
+                    drain(scenario, out, env, 'step-6-drain'),
+                    'orchestrator: queued 1 (slots full 2/2)')
+
+    go_on('review')
+    scenario.wait_for('the pull request to be merged', lambda: numbered(3).get('state') == 'MERGED')
+    log = os.path.join(env['XDG_STATE_HOME'], 'agent_workflow', 'reviews.log')
+    scenario.wait_for('reviews.log to say that the review landed',
+                      lambda: f'event {pull} review-landed ' in read_text(log))
+    scenario.wait_for('the row of the shepherd to be released',
+                      lambda: not any(row.get('agent') == 'shepherd'
+                                      for row in rows('status-released')))
+    issue = numbered(2)
+    scenario.expect('step 7: the issue is closed as completed',
+                    (issue.get('state'), issue.get('state_reason')), ('CLOSED', 'COMPLETED'))
+    scenario.expect('step 7: the owner of the pull request is `none`', owner_released(), True)
+    reviews = numbered(3).get('reviews') or [{}]
+    scenario.expect('step 7: the body records the review',
+                    f'Code review: {reviews[0].get("html_url")}; each finding answered.'
+                    in numbered(3).get('body', ''), True)
+    status = Status(scenario, out, env, 'step-7-status')
+    scenario.expect('step 7: slots 1/2, one queued and no review',
+                    (status.used, 'queue 1' in status.lines,
+                     [line for line in status.lines if line.startswith('review ')]),
+                    ('slots 1/2', True, []))
+
+    go_on('second-2')
+    lane_ends('held', sessions['held'])
+
+    line = drain(scenario, out, env, 'step-9-drain',
+                 seat_environment(env, tmp, 'third-1', queued_repo))
+    third = session_of(line)
+    scenario.expect('step 9: drain starts the queued seat', third is not None, True)
+    seat_succeeds(scenario, out, env, 'third-1', third, queued_repo)
+    wait_released(scenario, out, env, [queued_repo])
+
+    values = code_values(out)
+    scenario.expect('every role script wrote one code file, 0 for each',
+                    (len(values), sorted(set(values))), (7, ['0']))
+    state = load_json(env['REHEARSAL_GITHUB'])
+    merged = [one for repo in REFILLED for one in state['repositories'][repo]['items']
+              if one['kind'] == 'pull_request' and one['state'] == 'MERGED']
+    scenario.expect('three pull requests are merged', len(merged), 3)
+
+    ledger = load_rows(env)
+    by_agent = {row.get('agent'): row for row in ledger.values()}
+    shepherd = read_text(os.path.join(folder, 'shepherd-agent')).strip()
+    returning = read_text(os.path.join(folder, 'returning-agent')).strip()
+    reviewer = reviewers[0]['session'] if reviewers else None
+    scenario.expect('the agent ledger names the parents of the reviewer, the shepherd and the '
+                    'returning senior',
+                    [(ledger.get(reviewer) or {}).get('parent'),
+                     (by_agent.get(shepherd) or {}).get('parent'),
+                     (by_agent.get(returning) or {}).get('parent')],
+                    [lane_agent, lane_agent, shepherd or 'a shepherd agent'])
+
+    final = Status(scenario, out, env, 'status-after')
+    scenario.expect('slots 0/2 and queue 0 after the run',
+                    (final.used, 'queue 0' in final.lines), ('slots 0/2', True))
+    scenario.expect('slots 0/2, launchable 0, queued 0 at the end',
+                    status_line_after(scenario, out, env, 'status-line-after'),
+                    'slots 0/2 \u00b7 launchable 0 \u00b7 queued 0')
+    # from skills/queue/SKILL.md: lease.py status <owner>/<repo>
+    lease = run([LEASE, 'status', queued_repo], env)
+    scenario.write(out, 'lease-status-third', lease.stdout + lease.stderr)
+    scenario.expect(f'the lease of {queued_repo} is free after the run', first_line(lease.stdout),
+                    f'{queued_repo}: free')
+    scenario.expect('refused is empty', load_json(env['REHEARSAL_GITHUB'])['refused'], [])
+
+
 # name: (function, orchestrator policy, first GitHub state)
 SCENARIOS = {
     'filed-to-merged': (filed_to_merged, POLICY.format(slots=4), filed_state),
     'slots-refilled': (slots_refilled, POLICY.format(slots=5), refilled_state),
+    'stable-followed': (stable_followed, POLICY.format(slots=5), followed_state),
+    'reviewer-refused': (reviewer_refused, POLICY.format(slots=2), followed_state),
 }
 
 
