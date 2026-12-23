@@ -7,13 +7,13 @@
 A scenario builds one temporary directory, from nothing: a home, a cache, a state folder, a
 configuration folder, a data folder, a scratch orchestrator policy and the stand-in for `gh`. It
 then runs the real `script/opencode_junior`, its orchestrator state and queue, `script/agent_id`,
-`lease.py`, `triage.py`, `ledger.py`, `trust.py`, `deps.py`, `script/pr_wait` and
-`script/review_wait`, each as a process, with `script/fixtures/opencode_junior/fake_opencode` in
-place of opencode, `script/fixtures/rehearsal/claude` in place of Claude Code and
-`script/fixtures/rehearsal/gh` in place of GitHub. The role scripts in `script/fixtures/rehearsal/`
-are what a model would run: `owner.sh` for a repo-owner seat, `senior.sh` for one lane,
-`shepherd.sh` for the shepherd that a landed review wakes and `returning.sh` for the senior that
-returns to it.
+`lease.py`, `triage.py`, `ledger.py`, `trust.py`, `deps.py`, `script/pr_wait`, `script/review_wait`
+and `script/orchestrator pass --dry-run`, each as a process, with
+`script/fixtures/opencode_junior/fake_opencode` in place of opencode,
+`script/fixtures/rehearsal/claude` in place of Claude Code and `script/fixtures/rehearsal/gh` in
+place of GitHub. The role scripts in `script/fixtures/rehearsal/` are what a model would run:
+`owner.sh` for a repo-owner seat, `senior.sh` for one lane, `shepherd.sh` for the shepherd that a
+landed review wakes and `returning.sh` for the senior that returns to it.
 
 The scenarios are `filed-to-merged`, one seat that takes an issue filed and an issue triaged to
 merged pull requests; `slots-refilled`, in which the lanes of two repositories fill the slot pool,
@@ -21,9 +21,11 @@ two of them end, and the lanes of a third repository fill it again while a lane 
 runs; `stable-followed`, in which the fleet follows a promotion and a rollback, each seat from
 the worktree of the commit that was promoted when it started, with the real `exec` of
 `script/opencode_junior`. That one builds a scratch repository of this checkout's tracked files and
-runs the launcher of a clone of it; and `reviewer-refused`, in which a lane whose final reviewer is
+runs the launcher of a clone of it; `reviewer-refused`, in which a lane whose final reviewer is
 refused because every slot is taken is carried to merge, and a repo-owner seat queued before the
-review starts only after it.
+review starts only after it; and `provider-refuses`, in which a seat whose provider refuses its
+first call ends as failed, a pass then starts nothing for 30 minutes, and then one start.
+nifeos/agent_workflow#429 extends that one with one report and a probe.
 
 Each scenario prints `rehearsal <name>: pass (<seconds> s)` or `rehearsal <name>: FAIL`, then one
 line for each failed expectation with what it got and wanted, then the output files of the role
@@ -43,9 +45,11 @@ BUGS.
 - No junior runs in any scenario, so the hand-off is not rehearsed.
 - The refill comes from the next seat. A seat that has filled the pool does not launch again when
   one of its own lanes ends, since "The top-up" waits for the lanes after the last launch.
-- `script/orchestrator pass` is not run: it refuses to run inside a session the launcher started,
-  and a scenario must pass there. `reviewer-refused` runs `script/review_wait next` and
-  `script/opencode_junior drain` in its place.
+- Of `script/orchestrator pass` only the dry run is run, in `provider-refuses`: a real pass is
+  refused inside a session the launcher started, and a scenario must pass there. `reviewer-refused`
+  runs `script/review_wait next` and `script/opencode_junior drain` in place of a pass.
+- A refusal on which opencode waits without an error, which a pass reads from `exit timeout`, is
+  not rehearsed.
 - The returning senior in `reviewer-refused` is a child process of the shepherd's script, since the
   stand-in for opencode has no `subagent` tool.
 - `read.py`, `ruling.py` and `deps.py migrate`, which an owner also runs each turn, are not run.
@@ -185,18 +189,25 @@ def filed_state():
     })
 
 
+def triaged_repository(repo):
+    """`repo` with its ledger issue and the triaged issues #2 and #3."""
+    return {
+        'labels': ['repo-ledger', 'triaged'],
+        'next': 4,
+        'items': [ledger_item(repo)] + [
+            item(number, 'issue', 'a triaged issue',
+                 FIELDS.format(scope=f'{repo}#{number}'), ['triaged'],
+                 created=f'2026-12-21T00:0{number}:00Z')
+            for number in (2, 3)],
+    }
+
+
 def refilled_state():
-    return github_state({
-        repo: {
-            'labels': ['repo-ledger', 'triaged'],
-            'next': 4,
-            'items': [ledger_item(repo)] + [
-                item(number, 'issue', 'a triaged issue',
-                     FIELDS.format(scope=f'{repo}#{number}'), ['triaged'],
-                     created=f'2026-12-21T00:0{number}:00Z')
-                for number in (2, 3)],
-        }
-        for repo in REFILLED})
+    return github_state({repo: triaged_repository(repo) for repo in REFILLED})
+
+
+def one_example_state():
+    return github_state({'nifeos/example': triaged_repository('nifeos/example')})
 
 
 def make_environment(tmp, policy_text, first_state):
@@ -1127,12 +1138,92 @@ def reviewer_refused(scenario, tmp, out, env):
     scenario.expect('refused is empty', load_json(env['REHEARSAL_GITHUB'])['refused'], [])
 
 
+def dry_pass(scenario, out, env, name):
+    """Run a dry pass and save its output under `name`. Returns the lines that begin `would ` and
+    the parts of the last line."""
+    # rehearsal: a dry run starts nothing, and is allowed inside a session, where a pass is refused
+    done = run([os.path.join(env['REHEARSAL_ROOT'], 'script', 'orchestrator'), 'pass',
+                '--dry-run'], env)
+    scenario.write(out, name, done.stdout + done.stderr)
+    scenario.expect(f'{name}: the dry run exits 0', done.returncode, 0)
+    lines = done.stdout.splitlines()
+    would = [line for line in lines if line.startswith('would ')]
+    return would, (lines[-1] if lines else '').split(' \u00b7 ')
+
+
+def provider_refuses(scenario, tmp, out, env):
+    repo = 'nifeos/example'
+
+    def started(parts):
+        # the first part is `dry-run <time> pass: started <n>`
+        return parts[0].split(' ', 2)[-1]
+
+    would, parts = dry_pass(scenario, out, env, 'step-1-pass')
+    scenario.expect('step 1: a pass would start the sweep',
+                    (would, started(parts), 'credit unproven' in parts),
+                    (['would sweep'], 'pass: started 1', True))
+
+    seat = 'example-1'
+    session = start_seat(
+        scenario, tmp, out, env, seat, repo,
+        extra={'FAKE_OPENCODE_ERROR': 'provider.quota the budget is used up'})
+    if session is None:
+        return
+    # from skills/queue/SKILL.md: script/opencode_junior wait <session>
+    waited = run([junior_of(env), 'wait', session, '--timeout', str(scenario.limit())], env)
+    scenario.write(os.path.join(out, seat), 'seat-wait', waited.stdout + waited.stderr)
+    if waited.returncode == 2:
+        scenario.give_up(f'the seat {seat} to end')
+    scenario.expect('step 2: the seat fails', (waited.returncode, first_line(waited.stdout)),
+                    (0, f'repo-owner {session} failed {repo}'))
+    scenario.expect('step 2: the summary holds the error of the provider',
+                    'error provider.quota: the budget is used up' in waited.stdout.splitlines(),
+                    True)
+    wait_released(scenario, out, env, [repo])
+
+    would, parts = dry_pass(scenario, out, env, 'step-3-pass')
+    scenario.expect('step 3: a pass starts nothing on a provider that refused',
+                    (would, started(parts), 'credit refused' in parts, parts[-1]),
+                    ([], 'pass: started 0', True, 'credit-refused'))
+
+    # from skills/queue/SKILL.md: lease.py status <owner>/<repo>
+    lease = run([LEASE, 'status', repo], env)
+    scenario.write(out, 'step-4-lease-status', lease.stdout + lease.stderr)
+    scenario.expect('step 4: the refused seat holds no lease', first_line(lease.stdout),
+                    f'{repo}: free')
+    scenario.expect('step 4: the two issues wait and no slot is used',
+                    status_line_after(scenario, out, env, 'step-4-status-line'),
+                    'slots 0/3 \u00b7 launchable 2 \u00b7 queued 0')
+
+    # rehearsal: 31 minutes pass; the end of the session moves back, in the launcher's own form
+    path = os.path.join(env['XDG_CACHE_HOME'], 'agent_workflow', 'opencode', 'sessions',
+                        session + '.json')
+    state = load_json(path)
+    state['ended'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - 31 * 60))
+    with open(path + '.aged', 'w', encoding='utf-8') as f:
+        json.dump(state, f)
+    os.replace(path + '.aged', path)
+
+    would, parts = dry_pass(scenario, out, env, 'step-5-pass')
+    scenario.expect('step 5: after 30 minutes a pass would make one start',
+                    (would, started(parts), 'credit unproven' in parts),
+                    (['would sweep'], 'pass: started 1', True))
+
+    state = load_json(env['REHEARSAL_GITHUB'])
+    scenario.expect('step 6: refused is empty', state['refused'], [])
+    scenario.expect('step 6: #2 and #3 are open',
+                    {one['number']: one['state'] for one in example_items(state)
+                     if one['number'] in (2, 3)},
+                    {2: 'OPEN', 3: 'OPEN'})
+
+
 # name: (function, orchestrator policy, first GitHub state)
 SCENARIOS = {
     'filed-to-merged': (filed_to_merged, POLICY.format(slots=4), filed_state),
     'slots-refilled': (slots_refilled, POLICY.format(slots=5), refilled_state),
     'stable-followed': (stable_followed, POLICY.format(slots=5), followed_state),
     'reviewer-refused': (reviewer_refused, POLICY.format(slots=2), followed_state),
+    'provider-refuses': (provider_refuses, POLICY.format(slots=3), one_example_state),
 }
 
 
