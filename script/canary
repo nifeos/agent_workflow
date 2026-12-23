@@ -376,8 +376,9 @@ class Canary:
         for name in ('state', 'cache'):
             os.mkdir(os.path.join(folder, name), 0o700)
         self.attach(folder)
-        write_file(self.env['AGENT_WORKFLOW_ORCHESTRATOR'], self.policy())
-        write_file(self.env['REPO_OWNER_CONFIG'], read_owner_config(self.repository))
+        write_file(os.path.join(folder, 'policy.toml'), self.policy())
+        write_file(os.path.join(folder, 'repo-owner.toml'),
+                   read_owner_config(self.repository))
         self.record = {'repository': self.repository,
                        'commit': junior.git_out(self.checkout, 'rev-parse', 'HEAD'),
                        'changes': checkout_changes(self.checkout),
