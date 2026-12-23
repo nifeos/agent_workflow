@@ -18,7 +18,7 @@
   "deps": {
     "script": "agents/repo-owner/scripts/deps.py",
     "owner": "repo-owner",
-    "description": "Read, check and migrate the issue and pull request dependency graph."
+    "description": "Read, check and migrate the issue and pull request dependency graph, and print what refuses an issue a new lane."
   },
   "request": {
     "script": "agents/repo-owner/scripts/request.py",
