@@ -77,15 +77,21 @@ is left behind. `script/rehearsal --list` prints its scenarios:
   merges, and the next seat takes the lease over once it is stale and finishes the work. It fails
   when a dead owner's live lease can be taken, when its stale one cannot, when the lane that it
   left does not merge, or when its slot is not given back.
+- `host-restarts`: a seat and its lane are killed, as a restart of the host ends them, while the
+  start of a second seat is queued. Both runs stay listed as dead, and the next `drain` takes their
+  slots back and starts the queued seat; nothing resumes an interrupted run
+  (nifeos/agent_workflow#387). It fails when an interrupted run is counted as going, is not listed
+  or keeps its slot, or when a queued start is lost.
 
 A run prints `rehearsal <scenario>: pass (<seconds> s)` or `FAIL` with each failed expectation, and
 its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
 
 What runs for real: `script/opencode_junior` with its orchestrator state and queue,
 `script/agent_id`, the repo-owner scripts `lease.py`, `triage.py`, `ledger.py`, `trust.py` and
-`deps.py`, `script/pr_wait` and `script/review_wait`. Each runs as a process under a scratch home,
-state folder and cache, so no token or configuration of the host reaches it. The scenarios are in
-`script/rehearsal` and the role scripts are in `script/fixtures/rehearsal/`.
+`deps.py`, `script/pr_wait`, `script/review_wait` and `script/orchestrator status`. Each runs as a
+process under a scratch home, state folder and cache, so no token or configuration of the host
+reaches it. The scenarios are in `script/rehearsal` and the role scripts are in
+`script/fixtures/rehearsal/`.
 
 What is stood in for: opencode is `script/fixtures/opencode_junior/fake_opencode`; Claude Code is
 `script/fixtures/rehearsal/claude`; the model's decisions are the shell scripts `owner.sh`,
