@@ -711,13 +711,13 @@ round, which the next pass checks again, and costs a few requests for its issues
 for each blocker, ready issue, held issue and open pull request it reads. An untriaged issue by an
 author who is not trusted costs the reads of its acceptance. A repository rests 30 minutes after a
 pass tried to seat it or its seat ended, and 120 minutes after a seat that failed or started no
-lane, because the seating tests do not see the whole launchable test. A pass seats owners for ready
-issues and asks first, and then, in the repositories where it found neither, for untriaged issues
-that an owner can act on. The same untriaged issues, unchanged, get two seats and then none for 24
-hours. A seat that exited 0, started no lane and ran while the cap on unfinished pull requests was
-full is the exception: its repository rests 10 minutes after the attempt, and after that only while
-the count is at the limit. The cap does this once for a repository: while a second such seat is
-still recorded, which ends 2 hours after a pass last recorded it, the repository rests as usual. A
+lane, because the seating tests do not see the whole launchable test. A seat that exited 0, started
+no lane and ran while the cap on unfinished pull requests was full is the exception: its repository
+rests 10 minutes after the attempt, and after that only while the count is at the limit. The cap
+does this once for a repository: while a second such seat is still recorded, which ends 2 hours
+after a pass last recorded it, the repository rests as usual. A pass seats owners for ready issues
+and asks first, and then, in the repositories where it found neither, for untriaged issues that an
+owner can act on. The same untriaged issues, unchanged, get two seats and then none for 24 hours. A
 pass first runs `script/stable_worktree move`, and one that moved the checkout ends there, so the
 next runs the new code. Where following `stable` is off, a pass starts its reviews, sweeps, watch
 runs and owners from a worktree of current main, which `script/stable_worktree make` makes, so a

@@ -207,23 +207,23 @@ work that already waits and the first lane of a seat keep their slots. What wait
 may take the slot kept for a seat's lane. A pass ends this step with `seat-slots` while fewer than
 `SEAT_SLOTS` slots are free, with `daily-limit` or `credit-<word>` at those limits, and with
 `github-failed <message>` when a read fails; what already started stays started. It reads the
-repositories that have a ledger (kept `REPOSITORIES_MINUTES`), the lease issue, and one probe
-query for each `PROBE_SIZE` repositories that counts the ready and held issues, the open issues and
-the open pull requests and gives the newest update, the repository's activity. It drops a repository
+repositories that have a ledger (kept `REPOSITORIES_MINUTES`), the lease issue, and one probe query
+for each `PROBE_SIZE` repositories that counts the ready and held issues, the open issues and the
+open pull requests and gives the newest update, the repository's activity. It drops a repository
 that has a seat running or queued (`seated`), has a live lease (`leased`), rests (`resting`:
 `REST_MINUTES` after an attempt or a seat, and `IDLE_REST_MINUTES` after a seat that failed or
 started no lane, save one that the cap stopped), has not changed since the full check found no work
 (`nothing-new`: `RECHECK_MINUTES`, or `CHANGED_MINUTES` whatever changed), or has nothing counted
 (`no-work`). The others are taken one at a time, one never tried first and the one tried longest ago
 next. A repository qualifies for a ready issue that passes tests 1 to 4 of the launchable test, for
-an ask that waits on the owner or, when no candidate has either, for an untriaged issue that an
-owner can act on (`triage.for_owner`). So there are two rounds over the candidates in the same
-order: the first for ready issues and asks, the second, over those it found nothing in, for
-untriaged issues. The same untriaged issues, with the same bodies and labels, get `UNTRIAGED_SEATS`
-seats and then none for `UNTRIAGED_HOURS` (`untriaged-rests`), since a seat that starts no lane
-would otherwise be started again at every rest. Just before a start the slots are read again. Each
-seat starts with the launcher of the checkout that `run_root` gives, in it. A start that does not
-answer with a session ends the step.
+an ask that waits on the owner or, when it has neither, for an untriaged issue that an owner can act
+on (`triage.for_owner`). So there are two rounds over the candidates in the same order: the first
+for ready issues and asks, the second, over those it found nothing in, for untriaged issues. The
+same untriaged issues, with the same bodies and labels, get `UNTRIAGED_SEATS` seats and then none
+for `UNTRIAGED_HOURS` (`untriaged-rests`), since a seat that starts no lane would otherwise be
+started again at every rest. Just before a start the slots are read again. Each seat starts with the
+launcher of the checkout that `run_root` gives, in it. A start that does not answer with a session
+ends the step.
 
 A seat that only the cap on unfinished pull requests stopped does not rest as idle. Each pass, one
 that ends early too, reads the count that the launcher keeps and, when it is at the limit, records
@@ -233,19 +233,19 @@ repository rests `CAP_REST_MINUTES` after an attempt, and after that, where it w
 only while the pass finds the count at the limit. This holds once for a repository: with a second
 such seat still recorded, it rests as for any other.
 
-The host's policy bounds what this step starts in four ways (`script/orchestrator.py`).
-`seat_skip`: a listed repository is left out before the lease issue, the probe and the holds, so
-the pass seats it for no ready issue and no ask, reads nothing of it and writes no hold issue there;
-when no repository is left, the step ends. A seat that is already queued is still started.
-`seat_first`: the listed repositories that pass the tests above come first, in the list's order,
-and the others follow as before; a listed one that is left out stays left out. `seats_max`: while
-that many owner seats run or are queued on the host, whoever started them, each candidate is left
-out, for an ask too. The cap on unfinished pull requests (`unfinished_limit` and
-`unfinished_exempt`, `script/unfinished_cap.py`): a ready issue gives a repository work only when
-the launcher would start its lane, so it is exempt, or the count that the pass reads once is under
-the limit, or another exception of the launcher holds. A count that cannot be read is at the limit.
-An ask still seats an owner at the cap. A repository whose check the cap cut short is not checked
-in full again while the pass is at the cap and its entry of `checked` would stand, and is checked in
+The host's policy bounds what this step starts in four ways (`script/orchestrator.py`). `seat_skip`:
+a listed repository is left out before the lease issue, the probe and the holds, so the pass seats
+it for no issue and no ask, reads nothing of it and writes no hold issue there; when no repository
+is left, the step ends. A seat that is already queued is still started. `seat_first`: the listed
+repositories that pass the tests above come first, in the list's order, and the others follow as
+before; a listed one that is left out stays left out. `seats_max`: while that many owner seats run
+or are queued on the host, whoever started them, each candidate is left out, for an ask too. The cap
+on unfinished pull requests (`unfinished_limit` and `unfinished_exempt`,
+`script/unfinished_cap.py`): a ready or an untriaged issue gives a repository work only when the
+launcher would start its lane, so it is exempt, or the count that the pass reads once is under the
+limit, or another exception of the launcher holds. A count that cannot be read is at the limit. An
+ask still seats an owner at the cap. A repository whose check the cap cut short is not checked in
+full again while the pass is at the cap and its entry of `checked` would stand, and is checked in
 the first pass under it.
 
 The words for a repository that these leave out are `seat-skip`, `seats-max` and `cap`. A dry run

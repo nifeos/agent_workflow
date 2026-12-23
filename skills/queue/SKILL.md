@@ -962,9 +962,10 @@ A repository also gets its owner when tests 1 and 2 hold and `agents/repo-owner/
 asks <owner>/<repo>` prints a line whose second word is `owner` or `review`, whatever test 4
 says: an ask waits on the owner.
 
-When tests 1 and 2 hold and no repository passes test 4, `script/orchestrator pass` also seats an
-owner where an untriaged issue does not wait on its author (`agents/repo-owner/scripts/triage.py`,
-`for_owner`).
+When tests 1 and 2 hold and a repository has neither an issue that passes test 4 nor such an ask,
+`script/orchestrator pass` also seats an owner there when an untriaged issue does not wait on its
+author (`agents/repo-owner/scripts/triage.py`, `for_owner`), after every repository that has one of
+the two.
 
 It seats one owner at a time, and only while `script/opencode_junior status` prints
 `slots <used>/<total>` with `<used>` below `<total>`; when the slots are full, the pass ends. It
