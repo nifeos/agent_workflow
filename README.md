@@ -494,12 +494,12 @@ identity (`script/opencode_junior mint`), takes the lane for the junior's owner 
 DeepSeek V4.1 Flash 1017 junior detached (`start --detach`) and ends. A senior that the launcher
 itself started cannot start one, so it records the start with `script/opencode_junior hand-off`, and
 the session outside runs `script/opencode_junior junior-start <session>` (`skills/queue/SKILL.md`,
-"The junior hand-off"). The junior carries out the
-whole specification, gates and pushes included, and ends with an `Outcome:` line. The agent that launched
-the senior runs `script/opencode_junior wait`. When the junior ends, that agent releases the
-junior's owner and launches a fresh senior with the waiter's output: the returning senior on
-`done`, an answering senior on `stopped` or `failed`. The returning senior judges the diff against
-the specification, runs the code review, and finishes the lane (`agents/senior-engineer.md`,
+"The junior hand-off"). The junior carries out the whole specification, gates and pushes included,
+and ends with an `Outcome:` line. The agent that launched the senior runs `script/opencode_junior
+wait`. When the junior ends, that agent, or a pass, for an end that nobody took in ten minutes,
+releases the junior's owner and launches a fresh senior with the waiter's output: the returning
+senior on `done`, an answering senior on `stopped` or `failed`. The returning senior judges the diff
+against the specification, runs the code review, and finishes the lane (`agents/senior-engineer.md`,
 "Return").
 
 The three phases run on the model in "Model routing" above, and `agents/senior-engineer.md` ("The
@@ -601,15 +601,17 @@ A senior engineer that the launcher started may not start its junior, so it leav
 on the host. `script/orchestrator pass` does one round and exits. Work that already waits on this
 host starts before new work, in this order: the plan and final reviews that found no slot or that a
 sweep queued (`script/review_wait next`), the juniors whose hand-offs wait (oldest first), the
-starts that the launcher queued (`script/opencode_junior drain`, once for each), the hourly sweep
-when it is due, and then a repository owner in each repository that passes the seating tests of
-`skills/queue/SKILL.md`, while two slots are free for each. A sweep is due when the previous one
-began an hour ago or longer and none runs or is queued, and it needs one slot. The two free slots
-are for the owner and its first lane. A running owner that has no lane keeps the second one, in
-later passes too, and only new owners are held back by it. Reviews run on the Claude subscription,
-so they start whatever the credit word of the fleet's provider is. Under
-`order = "earliest-deadline-first"` a hand-off behind an earlier queued deadline waits for a later
-pass. A pass calls no model and waits for no run. A person runs it, or the timer below, once a
+starts that the launcher queued (`script/opencode_junior drain`, once for each), a senior for each
+junior that ended and that nobody took in ten minutes, the hourly sweep when it is due, and then a
+repository owner in each repository that passes the seating tests of `skills/queue/SKILL.md`, while
+two slots are free for each. A sweep is due when the previous one began an hour ago or longer and
+none runs or is queued, and it needs one slot. The two free slots are for the owner and its first
+lane. A running owner that has no lane keeps the second one, in later passes too, and only new
+owners are held back by it. Reviews run on the Claude subscription, so they start whatever the
+credit word of the fleet's provider is. Under `order = "earliest-deadline-first"` a hand-off behind
+an earlier queued deadline waits for a later pass. A pass returns a senior only where a Flash senior
+specified the lane, and it releases the junior's owner first (`script/orchestrator_pass.py`, "THE
+RETURNS"). A pass calls no model and waits for no run. A person runs it, or the timer below, once a
 person has turned that on. Like `pause` and `start`, it is refused inside a session the launcher
 started. `script/orchestrator pass --dry-run` prints what a pass would do, starts nothing and is
 allowed there. `script/orchestrator status` also prints the last pass.
@@ -623,15 +625,15 @@ does to a pass, and every pass adds one line to `pass.log`, beside the orchestra
 
 An idle pass costs 1 REST request and 1 GraphQL point, and once an hour 1 search request; at a pass
 every 5 minutes that is 288 of each a day. It also costs one `git fetch`, and, where following
-`stable` is on, one more GraphQL request to read the record. The full check of a repository runs at
-most once in 15 minutes, and once an hour when nothing changes there, and costs a few requests for
-its issues and asks and more for each blocker, ready issue, held issue and open pull request it
-reads. A repository rests 30 minutes after a pass tried to seat it or its seat ended, and 120
-minutes after a seat that failed or started no lane, because the seating tests do not see the whole
-launchable test. A pass first runs `script/stable_worktree move`, and one that moved the checkout
-ends there, so the next runs the new code. Where following `stable` is off, no new owner starts
-while a session holds a checkout that is behind; waiting reviews, hand-offs and queued starts still
-do.
+`stable` is on, one more GraphQL request to read the record. A pass that has a new junior end to
+read costs one GraphQL point more. The full check of a repository runs at most once in 15 minutes,
+and once an hour when nothing changes there, and costs a few requests for its issues and asks and
+more for each blocker, ready issue, held issue and open pull request it reads. A repository rests 30
+minutes after a pass tried to seat it or its seat ended, and 120 minutes after a seat that failed or
+started no lane, because the seating tests do not see the whole launchable test. A pass first runs
+`script/stable_worktree move`, and one that moved the checkout ends there, so the next runs the new
+code. Where following `stable` is off, no new owner starts while a session holds a checkout that is
+behind; waiting reviews, hand-offs and queued starts still do.
 
 The policy may hold `[pass]` with `starts_per_day`, 200 when absent; 0 means that a pass starts
 nothing. It counts only the starts that passes make, not what a started run starts in turn and not a
@@ -662,14 +664,14 @@ says so when it is off.
 is a run that outlived its pass, as it should.
 
 A pass starts, within the limits above: the plan and final reviews that wait for a slot; the juniors
-whose hand-offs wait; the starts that the launcher queued; the hourly sweep; and a repository owner
-in each repository that has work. It does not start: the watch runs that a sweep asks for
-(nifeos/agent_workflow#474); the senior that answers a review, which the next sweep starts; a run
-that a reboot or a signal cut short (nifeos/agent_workflow#387); a senior on Claude for a security
-lane; a Claude Sonnet senior after a second send-back, which `script/opencode_junior` starts from
-`STOP sonnet-fallback` when the session that runs the orchestrator asks it (`skills/queue/SKILL.md`,
-"The Sonnet senior"); and anything that waits on a person's ruling. It merges nothing itself: the
-runs it starts arm pull requests by their own rules.
+whose hand-offs wait; the senior that follows a junior; the starts that the launcher queued; the
+hourly sweep; and a repository owner in each repository that has work. It does not start: the watch
+runs that a sweep asks for (nifeos/agent_workflow#474); the senior that answers a review, which the
+next sweep starts; a run that a reboot or a signal cut short (nifeos/agent_workflow#387); a senior
+on Claude for a security lane; a Claude Sonnet senior after a second send-back, which
+`script/opencode_junior` starts from `STOP sonnet-fallback` when the session that runs the
+orchestrator asks it (`skills/queue/SKILL.md`, "The Sonnet senior"); and anything that waits on a
+person's ruling. It merges nothing itself: the runs it starts arm pull requests by their own rules.
 
 ## The promoted commit
 
