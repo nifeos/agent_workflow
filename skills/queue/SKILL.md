@@ -135,9 +135,10 @@ Rules:
   the line, except that a bracketed lane's specifying senior writes the owner string that
   `script/opencode_junior mint` printed for the junior it is about to start
   (`agents/senior-engineer.md`, step 6). In a bracketed lane, whoever runs the junior waiter
-  releases the junior's owner when the junior ends, or a pass, for an end that nobody took in ten
-  minutes. A pull request parked for the architect or the bench has its owner set to `none`, with
-  the time, when it is parked.
+  releases the junior's owner when the junior ends and `script/orchestrator take` lets it go on
+  ("The junior waiter"), or a pass, for an end that nobody took in ten minutes. A pull request
+  parked for the architect or the bench has its owner set to `none`, with the time, when it is
+  parked.
 - **A remote owner goes stale.** An owner on another host cannot be asked whether it still runs, so
   its pull request answers for it. It is stale when its `since` time and the newest push, body edit,
   and comment or review by a trusted author ("Routing") are all more than two hours old.
@@ -407,6 +408,17 @@ request on which six seniors started in 24 hours. The next sweep routes a held l
 returned senior ended without taking it gets the junior's owner back too, and the pass starts no
 other senior for that end.
 
+Before you release the owner of a junior that ran on this host, run
+`script/orchestrator take <session>`, in the same turn. A pass takes ended juniors too, while a
+sweep runs as well, and this command says which of you has the lane. It can wait up to a minute. On
+`taken <session> <pull request>` (exit 0) no pass takes this end. Read the body again now. When its
+owner line still names the junior, release the owner and start the senior in the same turn. When it
+names anyone else, or `none`, change nothing and start nothing. On `untracked <session>` (exit 4),
+go on as for `taken` once `script/owner_state show <owner>` says `ended`. On `left <session> <pull
+request> (<why>)` (exit 3) a pass or another run has it: change nothing on the pull request, start
+nothing for it, leave its row as it is and go on. On any other exit, do as for `left` and report the
+line.
+
 The same command waits on a session of another role that names a pull request, a senior or a watch
 run. Its first line is then `<role> <session> <ended|failed> <owner>/<repo>#<N>`, for example
 `senior-engineer <session> ended ...`. `ended` says only that the session exited 0. `failed` says
@@ -437,7 +449,7 @@ threads-open row instead of arming it. List the threads with the first query in
 | a credential, a bench session or a crates.io step | report to the maintainer and park it; never route these to a lane. A bench session runs under `bench-operator` (`agents/bench-operator.md`), with the architect at the desk |
 | the waiter on a session started with `--agent senior-engineer` or `--agent lane` exits 0 (`script/agent_id show <session>` names its `agent_type`) | first, before any line is read: when the waiter's output says `Claude Code did not start the <who>`, record `parked: sweep (sonnet start)` and start nothing in this turn. Then, when the pull request is armed or has merged, do nothing, whatever its older lines say; otherwise read its newest `WAITING` or `STOP` line by a trusted author (below) that is newer than the start the output's last line names ("The junior waiter"): `WAITING junior-start <session>` starts that junior ("The junior hand-off"); `WAITING junior <session>` starts that junior's waiter; `WAITING watch <owner>/<repo>#<N>` starts a watch run ("The watch run"); `WAITING plan-review` or `WAITING final-review` does nothing, since the `review` route takes it; `STOP sonnet-fallback` starts the Sonnet senior ("The Sonnet senior"); anything else goes to the maintainer |
 | the waiter on a session started with `--agent shepherd` exits 0 (`script/agent_id show <session>` names its `agent_type` `shepherd`) | read its last message as a shepherd report: start each `WAITING watch` line and each `WAITING junior-start` line it names, start the Sonnet senior for each `STOP sonnet-fallback on <pull request>` line ("The Sonnet senior"), and report every maintainer item; no other senior is launched from a report |
-| the junior waiter exits 0 (`junior <session> done`, `stopped` or `failed`) | release the junior's owner (`none`, with the time), then launch a fresh `senior-engineer` on the lane's arm (`sonnet` when the pull request carries a `STOP sonnet-fallback` line, `opus` for a security lane, else `flash`) with the waiter's whole output as its brief, and nothing about marking ready or arming (below the table); a `sonnet` arm starts as "The Sonnet senior" says; a shepherd under opencode reports a security lane's senior, or an `opus` arm, to the maintainer instead of launching it; or a pass does it, for an end that nobody took in ten minutes, and starts only the `flash` arm, on a lane that a Flash senior specified, with a brief that says when that senior may mark ready and arm ("The junior waiter") |
+| the junior waiter exits 0 (`junior <session> done`, `stopped` or `failed`) | run `script/orchestrator take <session>` ("The junior waiter"), and only when "The junior waiter" lets you go on: release the junior's owner (`none`, with the time), then launch a fresh `senior-engineer` on the lane's arm (`sonnet` when the pull request carries a `STOP sonnet-fallback` line, `opus` for a security lane, else `flash`) with the waiter's whole output as its brief, and nothing about marking ready or arming (below the table); a `sonnet` arm starts as "The Sonnet senior" says; a shepherd under opencode reports a security lane's senior, or an `opus` arm, to the maintainer instead of launching it; or a pass does it, for an end that nobody took in ten minutes, and starts only the `flash` arm, on a lane that a Flash senior specified, with a brief that says when that senior may mark ready and arm ("The junior waiter") |
 | the junior waiter exits 2 (`running`) | not an event; start the waiter again |
 | `script/review_wait` prints `review-landed <url>` (exit 0), or a shepherd's brief opens `review-ended <owner>/<repo>#<N> landed <url>` | the reviewer ended and its review is on the pull request: take the `new-lane` route for that one pull request in the same turn, without waiting for the sweep or for the lane to read as idle, and read no other pull request |
 | `script/review_wait` prints `review-missing <result line>` (exit 2), or a brief opens `review-ended <owner>/<repo>#<N> missing` | the reviewer ended without posting a review: a failure, never an answered wait. A review that Opus 5.6 declined has already run once more on Opus 5.5 when its time allowed, so start no second reviewer for this wait; record `parked: sweep (review missing)` and report the result line to the maintainer |
@@ -785,8 +797,9 @@ Each sweep runs these steps:
    ("Stalled lanes") says. Check too that its owner is live (`script/owner_state show
    <owner>`); release an owner only on a `new-lane` or `release` route (step 2). For an owner
    `opencode@<host>/<session>` on this host, run `script/opencode_junior wait <session> --timeout
-   0`: `running` keeps the owner live, and an ended run routes by its role's row in the table. An owner
-   on another host is live unless `script/stale_lanes` printed `release` for it ("The owner line").
+   0`: `running` keeps the owner live, and an ended run routes by its role's row in the table, which
+   for a junior begins with `script/orchestrator take <session>`. An owner on another host is live
+   unless `script/stale_lanes` printed `release` for it ("The owner line").
 5. For each draft, read its hold paragraph and check every item it waits on. Mark each finished draft
    ready ("The finished draft"), and put an ask on each stalled one ("The stalled draft"). A draft
    that "The finished draft" calls finished or nearly finished is never a stalled one.

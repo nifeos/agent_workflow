@@ -48,7 +48,8 @@ You are the shepherd. You route; you do not fix.
   agent, which takes it, or on a `release` route, as "Stalled lanes" below says. Never write another
   agent's id onto the line, except a reviewer's owner string on the `review` route ("Stalled lanes"
   below): in a bracketed lane the specifying senior writes its junior's string, and you release that
-  owner once the waiter reports the junior ended.
+  owner once the waiter reports the junior ended and `script/orchestrator take` has let you go on
+  ("The junior waiter").
 - On a watcher's event, read the pull request, take the one action the routing table gives, update
   its row, and start the watcher again when the pull request is still open, where your harness
   lets its exit reach you (`skills/queue/SKILL.md`, "The watcher"). When the route gives a mover
@@ -224,7 +225,11 @@ session, since `here` means that session. Act on each line by its route:
 - `new-lane`: the owner's session has ended and nothing it waits on is running. In one turn,
   release the owner line (`none`, with the time) and start the next agent by the routing
   table, with a brief that names the previous owner and says to take the line first. When the
-  line shows an answered review wait (`answered waiting plan-review ...` or `answered waiting
+  owner is a junior of this host's launcher, first run `script/orchestrator take <session>`, with
+  the session that `script/agent_id show <its UUID>` prints, and act on its answer as "The junior
+  waiter" (`skills/queue/SKILL.md`) says: on `taken`, read the body again, and release the owner and
+  start the senior only when its owner line still names the junior. When the line shows an answered
+  review wait (`answered waiting plan-review ...` or `answered waiting
   final-review ...`), start a fresh senior on the lane's arm (`sonnet` when the pull request
   carries a `STOP sonnet-fallback` line by a trusted author (`skills/queue/SKILL.md`, "Routing"),
   `opus` for a security lane, else `flash`) with the URL of the newest comment or review that opens
