@@ -1042,14 +1042,15 @@ The weekly checks are all green.
         saved = globals()['gh']
         triage.gh = fake_triage_gh(nodes)
         globals()['gh'] = fake
+        found = []
         try:
             with contextlib.redirect_stdout(io.StringIO()):
-                found = find_by_title('o/r', labels, trusted)
+                refusal = error_of(lambda: found.append(find_by_title('o/r', labels, trusted)))
         finally:
             globals()['gh'] = saved
             triage.gh = saved_triage_gh
-        return found and found['number'], [args[2] for args in calls
-                                            if args[:2] == ('issue', 'edit')]
+        number = refusal or (found[0] and found[0]['number'])
+        return number, [args[2] for args in calls if args[:2] == ('issue', 'edit')]
 
     outside = {'number': 51, 'title': labels['ledger_title'], 'author': stranger}
     inside = {'number': 52, 'title': labels['ledger_title'], 'author': member}
