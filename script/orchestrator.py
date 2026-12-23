@@ -70,8 +70,9 @@ A stopped fleet is a paused fleet with a mark: the gate is `{"state": "paused", 
 returns that time: over a pause it keeps `since`, and over a stop it writes nothing. `set_gate`
 keeps the mark when it pauses a stopped fleet and drops it when it starts one.
 `stopped_since(state)` gives the time, None without the mark, and an `Error` when the value is not a
-string. The mark is not a third word because every reader of the gate then refuses as it does for a pause, with the
-same line, and so does a checkout from before the mark, to which a third word is an unknown gate.
+string. The mark is not a third word because every reader of the gate then refuses as it does for a
+pause, with the same line, and so does a checkout from before the mark, to which a third word is an
+unknown gate.
 
 ADMISSION AND THE QUEUE. `admit` reclaims rows whose launch pid is gone, then admits when a
 slot and the requester's `per_owner` cap allow and, under `order = "earliest-deadline-first"`,
