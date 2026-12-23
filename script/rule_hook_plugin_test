@@ -20,7 +20,8 @@ it prints the number of cases that pass and exits 0.
 
 BUGS. The context is a stand-in, so a change in opencode's own plugin interface is not seen, and
 neither is whether opencode loads the plugin. `execute.after` is not tested. The hook's 15 second
-limit is not tested, since that would take 15 seconds.
+limit is not tested, since that would take 15 seconds. The event's `parent_session`, `prompt` and
+`agent_type` are not checked.
 
 Provisional name, minted 2026-12-23 (UTC) under nifeos/agent_workflow#446.
 """
@@ -118,6 +119,16 @@ def stand_in(folder, script, mode=0o755):
     return plugin
 
 
+def commit_messages(folder):
+    """Write a message the hook refuses in `folder`, and another in the folder `inner` below it."""
+    inner = folder / 'inner'
+    inner.mkdir(parents=True)
+    message = 'subject\n\nClaude-Session: https://claude.ai/code/session_x\n'
+    (folder / 'outer.txt').write_text(message, encoding='utf-8')
+    (inner / 'inner.txt').write_text(message, encoding='utf-8')
+    return inner
+
+
 def ledger_parent_line(result, folder):
     """Whether the prompt got the child's line, whose parent is the ledger's row for ses_test."""
     ledger = folder / 'agents.jsonl'
@@ -143,7 +154,17 @@ def runs(tmp):
                 lambda r, _: refused(r[0], 'refuse-rule-breaks [stash]:')),
                ('git push --force is refused', 'a refusal by the rule force-push',
                 lambda r, _: refused(r[1], 'refuse-rule-breaks [force-push]:'))])
-    yield (tmp / 'read', real, [['read', {'path': 'README.md'}]], [
+    # The hook reads a message file from the call's directory, so these show which one it was given.
+    folder = tmp / 'messages'
+    inner = commit_messages(folder)
+    yield (folder, real,
+           [['shell', {'command': 'git commit -F outer.txt'}],
+            ['shell', {'command': 'git commit -F inner.txt', 'workdir': str(inner)}]], [
+               ('a message file in the session directory is read', 'a refusal by attribution',
+                lambda r, _: refused(r[0], 'refuse-rule-breaks [attribution]:')),
+               ('a message file in the call workdir is read', 'a refusal by attribution',
+                lambda r, _: refused(r[1], 'refuse-rule-breaks [attribution]:'))])
+    yield (tmp / 'read', real,[['read', {'path': 'README.md'}]], [
         ('a tool it does not judge goes through', 'it allowed', lambda r, _: r[0]['ok'])])
     yield (tmp / 'line', real, [STATUS, SUBAGENT], [
         ('a subagent prompt gets the child line',
