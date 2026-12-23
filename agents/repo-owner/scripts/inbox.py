@@ -17,7 +17,8 @@ Trust. `trust.py` decides on each item before its text is fetched and again afte
 4). An item that is not accepted prints `#<number> untrusted intake` and nothing else. An accepted
 item prints through `visible_text.item`, and each of its comments by a trusted author through
 `visible_text.body`; text with no rendering prints `not rendered`, never its source. An untrusted
-comment's text is never asked for.
+comment's text is never asked for. A comment read whose `updated_at` is before the one its item's
+timeline listed is an old copy, and is refused: printed, it would be recorded as the edit.
 
 Each line of an item's or a comment's text starts with `| `, and no line of this reader's own does,
 so text cannot pass for a header, a note or the last line.
@@ -54,7 +55,8 @@ BUGS.
 2. A deleted comment and a push print nothing: a commit event has no time.
 3. A pull request's review text and inline comments are not printed. A trusted review makes the
    pull request need the owner, and its text is read on the pull request.
-4. One item, comment or timeline that cannot be read fails the whole read, and nothing is recorded.
+4. One item, comment or timeline that cannot be read, or one old copy of an edited comment, fails
+   the whole command, and nothing is recorded.
 5. An item larger than `PRINT_LIMIT` is printed whole, and markers are never held back, so about
    1,000 untrusted items in one read also pass the limit. Text that a harness then cuts off is
    recorded as printed. `item` has no limit.
@@ -317,6 +319,8 @@ def _comment_block(repository, number, comment, run):
         and _is_id(document.get('id')) and document['id'] == identifier
         and isinstance(document.get('user'), dict)
         and document['user'].get('login') == author
+        and _is_time(document.get('updated_at'))
+        and trust._when(document['updated_at']) >= trust._when(comment['at'])
         and 'body' in document
         and (document['body'] is None or isinstance(document['body'], str))
         and (document.get('body_html') is None or isinstance(document['body_html'], str)))
@@ -574,6 +578,7 @@ class _Fake:
         self.errors = {}
         self.comment_errors = {}
         self.comment_authors = {}
+        self.comment_changes = {}
         self.edits = {}
         self.reviews = {}
         self.heads = {}
@@ -720,8 +725,10 @@ class _Fake:
             raise Failure(self.comment_errors[identifier])
         comment = next(e for events in self.timelines.values() for e in events
                        if e['event'] == 'commented' and e['id'] == identifier)
-        document = {key: comment[key] for key in ('id', 'user', 'body', 'body_html')
+        document = {key: comment[key]
+                    for key in ('id', 'user', 'body', 'body_html', 'updated_at')
                     if comment[key] is not None}
+        document.update(self.comment_changes.get(identifier, {}))
         if identifier in self.comment_authors:
             document['user'] = {'login': self.comment_authors[identifier]}
         return json.dumps(document)
@@ -1083,6 +1090,19 @@ def case_other_author(home):
     return (home.run(fake), home.state()), ((1, '', error), None)
 
 
+def case_old_copy(home):
+    fake = _Fake([_issue(7)], {7: [_comment(71, body='edited', at=RECENT)]})
+    found = []
+    for updated_at in (NEW, None):
+        fake.comment_changes = {71: {'body_html': '<p>before</p>', 'updated_at': updated_at}}
+        found += [home.run(fake), home.run(fake, ('item', 'o/r#7')), home.state()]
+    fake.comment_changes = {71: {'updated_at': LATER}}
+    found.append(home.run(fake))
+    refused = (1, '', 'inbox.py: o/r#7 comment 71: the comment read is malformed\n')
+    out = _printed('#7 trusted author', 'T7', 'B7') + _said(7, 71, 'edited') + _end(1)
+    return found, [refused, refused, None] * 2 + [(0, out, '')]
+
+
 def case_item(home):
     fake = _Fake([_issue(7)], {7: [
         _comment(100, body='old', at=OLD), _comment(101, 'stranger', 'SECRET', RECENT),
@@ -1238,6 +1258,8 @@ CASES = [
     ('an item accepted again prints its text and no comment printed before',
      case_accepted_again),
     ('a fetched comment by another author is refused', case_other_author),
+    ('a comment read older than its listed edit is refused, and the next read prints the edit',
+     case_old_copy),
     ('item prints the item and its trusted comments and leaves state unchanged', case_item),
     ('item prints untrusted intake for an item that is not accepted', case_item_untrusted),
     ('item withholds an issue edited during the body read', case_item_edited),
