@@ -8679,7 +8679,10 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                               FAKE_CLAUDE_ERR='usage limit reached')
             text = io.StringIO()
             with contextlib.redirect_stdout(text):
-                code = run_start(parse(words_of('o/r#11'))[1])
+                try:
+                    code = run_start(parse(words_of('o/r#11'))[1])
+                except Failure as err:
+                    code = str(err)
             limited = session_of_text(text.getvalue())
             if limited:
                 watched.append(limited)
