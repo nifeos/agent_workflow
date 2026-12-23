@@ -65,6 +65,15 @@ the time and writing nothing when the state already names that word. `admit` and
 closed gate right after they load the state, before they reclaim, queue or save anything, so a start
 refused while the fleet is paused is not queued.
 
+A stopped fleet is a paused fleet with a mark: the gate is `{"state": "paused", "since": ...}` with
+`"stopped": <time>` beside them. `set_stopped(path)` writes it, for `script/orchestrator stop`, and
+returns that time: over a pause it keeps `since`, and over a stop it writes nothing. `set_gate`
+keeps the mark when it pauses a stopped fleet and drops it when it starts one.
+`stopped_since(state)` gives the time, None without the mark, and an `Error` when the value is not a
+string. The mark is not a third word because every reader of the gate then refuses as it does for a
+pause, with the same line, and so does a checkout from before the mark, to which a third word is an
+unknown gate.
+
 ADMISSION AND THE QUEUE. `admit` reclaims rows whose launch pid is gone, then admits when a
 slot and the requester's `per_owner` cap allow and, under `order = "earliest-deadline-first"`,
 no queued request whose owner is under `per_owner` has a deadline at or before the new
@@ -425,6 +434,38 @@ def set_gate(word, path=None):
         state['gate'] = {'state': word, 'since': utc_now()}
         save_state(path, state)
         return word, state['gate']['since'], True
+
+
+def stopped_since(state):
+    """The time of the gate's `stopped` mark; None unless the gate is paused and has one."""
+    word, _since = gate(state)
+    if word != PAUSED or 'stopped' not in state['gate']:
+        return None
+    value = state['gate']['stopped']
+    if isinstance(value, str):
+        return value
+    raise Error(f"the state names no known gate: {json.dumps(state['gate'])}")
+
+
+def set_stopped(path=None):
+    """Pause the fleet and mark it stopped; return the time of the mark.
+
+    A pause keeps its `since`, and a stopped fleet keeps its mark and writes nothing. A damaged gate
+    raises.
+    """
+    path = default_state_path() if path is None else path
+    with locked(path):
+        state = load_state(path)
+        word, _since = gate(state)
+        already = stopped_since(state)
+        if already is not None:
+            return already
+        now = utc_now()
+        if word == STARTED:
+            state['gate'] = {'state': PAUSED, 'since': now}
+        state['gate']['stopped'] = now
+        save_state(path, state)
+        return now
 
 
 def is_alive(pid):

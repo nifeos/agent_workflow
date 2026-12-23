@@ -18,7 +18,7 @@
   "deps": {
     "script": "agents/repo-owner/scripts/deps.py",
     "owner": "repo-owner",
-    "description": "Read, check and migrate the issue and pull request dependency graph."
+    "description": "Read, check and migrate the issue and pull request dependency graph, and print what refuses an issue a new lane."
   },
   "request": {
     "script": "agents/repo-owner/scripts/request.py",
@@ -43,7 +43,7 @@
   "inbox": {
     "script": "agents/repo-owner/scripts/inbox.py",
     "owner": "repo-owner",
-    "description": "Print a repository's new trusted items and comments after the trust gate, and record what was printed."
+    "description": "Print a repository's new trusted items and comments after the trust gate and record what was printed, or print one item and its trusted comments and record nothing."
   },
   "trust": {
     "script": "agents/repo-owner/scripts/trust.py",
@@ -99,6 +99,11 @@
     "script": "script/lint",
     "owner": "repo-owner",
     "description": "Check every agent definition, skill and Markdown rule in this repository."
+  },
+  "line_coverage": {
+    "script": "script/line_coverage",
+    "owner": "repo-owner",
+    "description": "Measure which lines of each script its self-tests run, and compare two measures."
   },
   "merge_records": {
     "script": "script/merge_records",
