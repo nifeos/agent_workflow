@@ -226,9 +226,10 @@ session, since `here` means that session. Act on each line by its route:
 - `new-lane`: the owner's session has ended and nothing it waits on is running, or the owner is
   `none` and its review wait is answered. First run `script/opencode_junior status`, and go no
   further on this route while it prints a `row` with `agent=senior-engineer` whose `target=` is this
-  pull request or the issue it closes, or a `queued` line whose `worktree=` is this pull request's
-  worktree: an earlier start runs or waits there. Then, when the owner is a junior of this host's
-  launcher, run `script/orchestrator take <session>`, with the session that
+  pull request, or whose `target=` or `lane=` is an issue it closes, or a `queued` line whose
+  `worktree=` is this pull request's worktree: an earlier start runs or waits there. Then, when the
+  owner is a junior of this host's launcher, run `script/orchestrator take <session>`, with the
+  session that
   `script/agent_id show <its UUID>` prints, and act on its answer as "The junior waiter"
   (`skills/queue/SKILL.md`) says: on `taken`, read the body again, and release the owner and start
   the senior only when its owner line still names the junior. In one turn, release the owner line
