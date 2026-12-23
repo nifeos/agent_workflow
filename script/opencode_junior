@@ -6096,6 +6096,19 @@ def selftest_busy(expect):
                    (got, sum('writes' in each for each in orchestrator.load_state(path)['rows'])),
                    (([0, 2], '', [mine, second], 0, 0), 1))
 
+            def dead_row(pid):
+                state_of([row(mine), row(other, pid, writes=True, dir=work)])
+                got = outcome_of(lambda: claim_directory(path, mine, work, True, True))
+                kept = orchestrator.load_state(path)['rows'][0]
+                return got, kept.get('writes'), kept.get('dir')
+
+            with subprocess.Popen(['true']) as ended:
+                pass
+            expect('busy dead row', [dead_row(ended.pid), dead_row(os.getpid())],
+                   [((None, '', [mine, other], 0, 0), True, work),
+                    ((2, f'opencode_junior: the junior-engineer {other} still runs in {work}; '
+                         'nothing started', [mine, other], 0, 0), None, None)])
+
             listed, rowed, probed = sorted(mint_session() for _ in range(3))
             admitted = mint_session()
 
