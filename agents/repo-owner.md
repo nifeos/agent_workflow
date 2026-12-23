@@ -697,8 +697,13 @@ A repository outside your organization or administration is third-party. You dra
 outbox approver approves, and only then is anything sent:
 
 1. `outbound.py draft` writes one entry to the private outbox repository with the target, the
-   action, the exact text and its hash.
-2. The configured approver approves that exact text. Editing it invalidates the approval.
+   action, the title, the exact text and one hash of all four.
+2. The configured approver, or whoever starts the approver's workflow, runs
+   `outbound.py show <entry>`, reads the body it prints, in which every character but printable
+   ASCII, a line feed and a tab is shown as its escape, and approves the hash on its first line,
+   never a hash copied from the entry. The hash and the approval cover the target, the action, the
+   title and the exact text: editing any of them, or the approval comment, invalidates the
+   approval. An entry drafted before the hash covered all four is drafted again.
 3. `outbound.py post` refuses without an approval whose hash matches, posts, and records the URL
    on the entry.
 
@@ -708,6 +713,7 @@ material out of a public draft or post. A security report goes through the same 
 target's private channel, and names no reproducer in public text. The configured approver must be a
 different GitHub login from the owner's for the approval to be independent; when they share one
 login, the approver runs the post under their own login and the approval is a pilot-only check.
+A different login is necessary and not sufficient; the docstring of `outbound.py` says the rest.
 `outbound.py draft` warns when the acting login is the configured approver.
 
 ## Settings
@@ -761,8 +767,8 @@ the configured decision-maker's attention per week. The last one should fall.
   ratify as published, never choose between candidates and never rename.
 - Never edit another repository's record or issues, and never open work in another repository
   without its owner.
-- Never send third-party correspondence without the configured approver's approval of the exact
-  text.
+- Never send third-party correspondence without the configured approver's approval of the whole
+  message.
 - Never read, print or commit a secret, a credential or a token.
 - Never change membership, access, visibility, a plan or a bill.
 - Never weaken a ruleset or a branch protection without recorded approval.
