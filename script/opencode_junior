@@ -126,7 +126,10 @@ is any process left after opencode exits normally. While the run lasts, it also 
 second, for every child that has exited other than opencode, so no orphan stays a zombie that
 `kill -0` reports alive; it never collects opencode's own exit status, which it reports. On
 SIGTERM, SIGINT or SIGHUP they kill the tree the same way, record `exit signal <NAME>` (for
-example `exit signal SIGTERM`), and exit `128 + signal number`. Then they print, to stdout:
+example `exit signal SIGTERM`), and exit `128 + signal number`. A second signal during the ending
+is ignored, a signal while the launcher ends what opencode left behind does not change the exit
+code, and a signal during a timeout's ending is recorded in place of `timeout`. At the end of a run
+they print, to stdout:
 
     session <id>
     exit <opencode exit code, or timeout>
@@ -560,49 +563,46 @@ names `location.directory` and one whose start time cannot be read, the summary 
 session id and of one with `error` events, `agent` over a fixture source, the research role's
 generated definition and `--agent` (its refusals and the note a read-only role gets), `check` on a
 stale agent and an unpinned configuration, the bracket table against `ROUTES` (each phase, a wrong
-model and a missing row), `descendants` on a hand-written process table, the commands file,
-mint, the ledger rows and the line that mint and start write and their refusals (with the agent
-ledger in a scratch directory), the trailer table (the snapshot read from a model id, a row that
-names one, a row that cannot, and a row that contradicts its id) and its notes, the parser's new
-forms, the outcome and the return brief, and three runs against `fake_opencode` (a timeout, a
-SIGTERM and an orphaned job) that must leave no grandchild alive (the SIGTERM run also holds its
-lock while it runs and lets it go when it ends), a foreground start and a foreground continue
-refused while another run holds the session's lock (one of opencode's own mixed-case ids among
-them), a foreground continue of a malformed id refused, and detached runs against `fake_opencode`
-(done, stopped, a SIGTERM, a dead launcher continued, the nested `--detach` refusals, a nested
-`start` and `continue --detach` run with both variables unset by a session under a launcher and
-refused (on Linux also from an orphan), a seat that launches two seat lanes, both counted in
-`status` while both run and the second launched while the first runs, a third refused at
-`per_owner` and not queued, another repository, another parent, a seat that is gone, a launcher's
-child that is not a seat, a junior's forged orchestrator state, a row of another session and a
-seat's words out of place refused,
-both stopped when the seat ends and when it times out, a seat stopped by SIGTERM stopping its
-lane, and `--issue` refused outside a seat and
-inside a seat lane, a nested `start` with a forged `ps` first on `PATH` and one
-with a `sitecustomize` on `PYTHONPATH` and one through a tree of symbolic links to the checkout,
-each refused, a continue from the wrong directory refused naming the row's directory, a continue
-with no row saying so, a
-`status` row carrying `dir=`, and the others), the one-line result (`--line`: a junior's, a seat's,
-another role's, an empty one, the `Outcome:` line skipped, the cut, collapsed whitespace, a URL
-kept whole, and a failed run's error and log line), `wait --line` on an ended state and without it,
-a foreground `start --line` and a
-drained `--line` request, `parse`'s `--line` forms, and the `agent=`, `target=` and `alive=` row
-fields, the orchestrator (the example policy and the defaults
-line, an unknown key and value, a full slot table and an owner overrun and the queued `start` line,
-the disk floor with a prune and one that does not free enough, the reserve and the credit shapes
-with no network, an admit that may not queue, a reclaimed stale row, `status`, `status --line` (the
-line, a kept count and its age, a read after 5 minutes, a refused refresh, a refused first read,
-a lock held with and without a count, a malformed record and a `tried` in the future, a failed
-write, and each launchable test refusing an issue), and `drain` empty, blocked and
-starting), the model configuration (the shipped
-defaults, an override, a route with no trailer row, a stated snapshot, `none`, no snapshot, the
-retained `none` of an overridden free row, a non-string snapshot, a missing or malformed explicit
-config and the built-in fallback), the depth refusal of a marked foreground `start`, a marked
-`continue` and a marked `drain`, the reading of `ps` output (a duplicated pid refused), and the
-ancestry walk over fixed process tables (a launcher above opencode, a shell whose command names the
-launcher, the process itself, a loop, a table without the process, a parent the table contradicts,
-the stand-in exception), and prints
-`opencode_junior selftest: <n> cases pass`. No network and no real opencode.
+model and a missing row), `descendants` on a hand-written process table, the commands file, mint,
+the ledger rows and the line that mint and start write and their refusals (with the agent ledger in
+a scratch directory), the trailer table (the snapshot read from a model id, a row that names one, a
+row that cannot, and a row that contradicts its id) and its notes, the parser's new forms, the
+outcome and the return brief, and three runs against `fake_opencode` (a timeout, a SIGTERM and an
+orphaned job) that must leave no grandchild alive (the SIGTERM run also holds its lock while it runs
+and lets it go when it ends), `run_child` in process with a signal raised at a chosen step (with the
+wait's lock taken, a second one during the ending, after the exit was collected, at once with a
+timeout and during a timeout's ending), a foreground start and a foreground continue refused while
+another run holds the session's lock (one of opencode's own mixed-case ids among them), a foreground
+continue of a malformed id refused, and detached runs against `fake_opencode` (done, stopped, a
+SIGTERM, a dead launcher continued, the nested `--detach` refusals, a nested `start` and
+`continue --detach` run with both variables unset by a session under a launcher and refused (on
+Linux also from an orphan), a seat that launches two seat lanes, both counted in `status` while both
+run and the second launched while the first runs, a third refused at `per_owner` and not queued,
+another repository, another parent, a seat that is gone, a launcher's child that is not a seat, a
+junior's forged orchestrator state, a row of another session and a seat's words out of place
+refused, both stopped when the seat ends and when it times out, a seat stopped by SIGTERM stopping
+its lane, and `--issue` refused outside a seat and inside a seat lane, a nested `start` with a
+forged `ps` first on `PATH` and one with a `sitecustomize` on `PYTHONPATH` and one through a tree of
+symbolic links to the checkout, each refused, a continue from the wrong directory refused naming the
+row's directory, a continue with no row saying so, a `status` row carrying `dir=`, and the others),
+the one-line result (`--line`: a junior's, a seat's, another role's, an empty one, the `Outcome:`
+line skipped, the cut, collapsed whitespace, a URL kept whole, and a failed run's error and log
+line), `wait --line` on an ended state and without it, a foreground `start --line` and a drained
+`--line` request, `parse`'s `--line` forms, and the `agent=`, `target=` and `alive=` row fields, the
+orchestrator (the example policy and the defaults line, an unknown key and value, a full slot table
+and an owner overrun and the queued `start` line, the disk floor with a prune and one that does not
+free enough, the reserve and the credit shapes with no network, an admit that may not queue, a
+reclaimed stale row, `status`, `status --line` (the line, a kept count and its age, a read after 5
+minutes, a refused refresh, a refused first read, a lock held with and without a count, a malformed
+record and a `tried` in the future, a failed write, and each launchable test refusing an issue), and
+`drain` empty, blocked and starting), the model configuration (the shipped defaults, an override, a
+route with no trailer row, a stated snapshot, `none`, no snapshot, the retained `none` of an
+overridden free row, a non-string snapshot, a missing or malformed explicit config and the built-in
+fallback), the depth refusal of a marked foreground `start`, a marked `continue` and a marked
+`drain`, the reading of `ps` output (a duplicated pid refused), and the ancestry walk over fixed
+process tables (a launcher above opencode, a shell whose command names the launcher, the process
+itself, a loop, a table without the process, a parent the table contradicts, the stand-in
+exception), and prints `opencode_junior selftest: <n> cases pass`. No network and no real opencode.
 
 It also runs the Claude Sonnet senior over a stand-in `claude` and a stand-in `gh` that answers
 only the fields the query asks for: the start, each refusal of the proof, the lock, the start limit,
@@ -688,9 +688,10 @@ a lane writes into a title or a shell command. It does not hold against a proces
 that sets out to pass as a seat, such as a script it names `opencode_junior` that starts a child
 with a seat's arguments: like a caller that runs `opencode run` itself, that is outside what the
 nested-start refusal guards, which is a launch that dies with its tool call or escapes the count by
-mistake. An opencode subagent inside a seat's own process counts as the seat. A signal that reaches
-a seat's launcher while it waits on its lanes at the normal end or the timeout records the seat as
-`launcher error`; the lanes are still stopped.
+mistake. An opencode subagent inside a seat's own process counts as the seat. A SIGTERM or SIGHUP
+that reaches the launcher after it has ended opencode's tree, while it reads the session's export,
+ends the launcher at once, and its state file still says `running`. A SIGINT there is recorded as
+`launcher error`.
 On macOS, which has no subreaper, a command that double-forks (`(cmd &)`, `nohup`, `setsid`) leaves
 an orphan under `launchd`. On either system a command handed to a process outside the tree
 (`systemd-run --user`, `launchctl`, `at`, a `tmux` server already running) has no launcher above it,
@@ -770,6 +771,7 @@ import tempfile
 import threading
 import time
 import traceback
+import types
 import uuid
 
 if __name__ == '__main__' and not sys.flags.isolated:
@@ -1903,12 +1905,6 @@ def reap_orphans(opencode, stop):
                 os.waitpid(info.si_pid, os.WNOHANG)
 
 
-class Interrupted(Exception):
-    def __init__(self, signum):
-        super().__init__(signum)
-        self.signum = signum
-
-
 SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 
 
@@ -1922,6 +1918,7 @@ def run_child(command, worktree, env, timeout, stdin=None, seat=None):
     reaping = become_subreaper()
     log, err = log_paths()
     interrupted = None
+    ending = False
 
     def stop_lanes():
         if seat is not None:
@@ -1943,35 +1940,42 @@ def run_child(command, worktree, env, timeout, stdin=None, seat=None):
                 reaper.join(timeout=2)
 
         def handler(signum, frame):
+            # A second signal during the ending does nothing. A signal after opencode's exit was
+            # collected, while the launcher cleans up, does not change the result.
+            nonlocal interrupted
+            if interrupted is not None or proc.returncode is not None:
+                return
+            interrupted = signum
+            if ending:
+                return
             stop_reaping()
             stop_lanes()
             kill_tree(proc.pid, orphans=True)
             stop_lanes()
-            raise Interrupted(signum)
 
         previous = {sig: signal.signal(sig, handler) for sig in SIGNALS}
         try:
             code = proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
+            ending = True
             stop_reaping()
             stop_lanes()
             kill_tree(proc.pid, orphans=True)
             stop_lanes()
             proc.wait()
             code = 'timeout'
-        except Interrupted as stop_signal:
-            proc.wait()
-            interrupted = stop_signal.signum
-            code = f'signal {signal.Signals(interrupted).name}'
         else:
-            stop_reaping()
-            stop_lanes()
-            kill_tree(proc.pid, orphans=True)
-            stop_lanes()
+            if interrupted is None:
+                stop_reaping()
+                stop_lanes()
+                kill_tree(proc.pid, orphans=True)
+                stop_lanes()
         finally:
             stop_reaping()
             for sig, old in previous.items():
                 signal.signal(sig, old)
+    if interrupted is not None:
+        code = f'signal {signal.Signals(interrupted).name}'
     return code, interrupted, log, err
 
 
@@ -8337,6 +8341,161 @@ def selftest_reap(expect):
         expect('run_junior never lets the reaper take opencode', code, 3)
 
 
+def selftest_signals(expect):
+    """`run_child` in process, with a signal raised at a chosen step by a `Popen` subclass or by a
+    stand-in for the wait's lock, `kill_tree` or `threading`. A signal is raised only while the
+    handlers of `run_child` are installed, so that a fault cannot end the self-test."""
+    real_popen = subprocess.Popen
+    real_kill_tree = kill_tree
+    real_threading = threading
+    outside = {sig: signal.getsignal(sig) for sig in SIGNALS}
+    cache = os.environ.get('XDG_CACHE_HOME')
+    sleep = ['sleep', '60']
+
+    def raise_in_run(signum):
+        if signal.getsignal(signum) != outside[signum]:
+            signal.raise_signal(signum)
+
+    def run(command, timeout=30, lock=None, waiting=None):
+        """What `run_child(command)` gives, `(code, interrupted)` or its exception, and the pid of
+        its child. `lock` stands in for the child's wait lock and `waiting` for its `wait`."""
+        children = []
+
+        class Child(real_popen):
+            def __init__(self, args, *rest, **options):
+                super().__init__(args, *rest, **options)
+                if self.args == command:
+                    children.append(self.pid)
+                    if lock is not None:
+                        self._waitpid_lock = lock
+
+            if lock is not None:
+                # Python 3.15 waits on a pidfd or a kqueue first, and takes the lock only later.
+                def _wait_pidfd(self, timeout):
+                    return False
+
+                _wait_kqueue = _wait_pidfd
+
+            def wait(self, timeout=None):
+                if self.args == command and waiting is not None:
+                    return waiting(super().wait, timeout)
+                return super().wait(timeout)
+
+        subprocess.Popen = Child
+        try:
+            code, interrupted, _, _ = run_child(command, tmp, dict(os.environ), timeout)
+            got = (code, interrupted)
+        except Exception as err:
+            got = err
+            with contextlib.suppress(ChildProcessError, ProcessLookupError):
+                os.kill(children[0], signal.SIGKILL)
+                os.waitpid(children[0], 0)
+        finally:
+            subprocess.Popen = real_popen
+        return got, children[0]
+
+    def run_counting(command, first=None, **options):
+        """As `run`, with the number of calls of `kill_tree`, whose first call raises `first`."""
+        calls = []
+
+        def counting(pid, orphans=False):
+            calls.append(pid)
+            if first is not None and len(calls) == 1:
+                raise_in_run(first)
+            real_kill_tree(pid, orphans)
+
+        globals()['kill_tree'] = counting
+        try:
+            got, _ = run(command, **options)
+        finally:
+            globals()['kill_tree'] = real_kill_tree
+        return (*got, len(calls)) if isinstance(got, tuple) else got
+
+    class Lock:
+        """The wait's lock: the first take raises SIGTERM before it returns, and a take that would
+        block for ever raises instead."""
+
+        def __init__(self):
+            self.lock = real_threading.Lock()
+            self.takes = itertools.count()
+
+        def acquire(self, blocking=True):
+            if self.lock.acquire(blocking=False):
+                if next(self.takes) == 0:
+                    raise_in_run(signal.SIGTERM)
+                return True
+            if blocking:
+                raise RuntimeError('the lock is still held')
+            return False
+
+        def release(self):
+            self.lock.release()
+
+        def __enter__(self):
+            self.acquire()
+
+        def __exit__(self, *exc):
+            self.release()
+
+    exits = itertools.count()
+
+    def signal_after_exit(wait, timeout):
+        code = wait(timeout)
+        if next(exits) == 0:
+            raise_in_run(signal.SIGTERM)
+        return code
+
+    waits = itertools.count()
+
+    def signal_and_time_out(wait, timeout):
+        if next(waits) == 0:
+            raise_in_run(signal.SIGTERM)
+            raise subprocess.TimeoutExpired(sleep, timeout)
+        return wait(timeout)
+
+    sets = itertools.count()
+
+    class Event(real_threading.Event):
+        """The first `set` raises SIGTERM, and a `set` inside another raises instead of waiting for
+        the event's lock."""
+        entered = False
+
+        def set(self):
+            if self.entered:
+                raise RuntimeError('set was entered again')
+            self.entered = True
+            try:
+                if next(sets) == 0:
+                    raise_in_run(signal.SIGTERM)
+                super().set()
+            finally:
+                self.entered = False
+
+    stopped = ('signal SIGTERM', signal.SIGTERM)
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ['XDG_CACHE_HOME'] = tmp
+        try:
+            got, pid = run(sleep, lock=Lock())
+            expect('a signal that finds the wait\'s lock taken ends the run',
+                   (got, gone(pid)), (stopped, True))
+            expect('a second signal during the ending is ignored',
+                   run_counting(sleep, first=signal.SIGINT, lock=Lock()), (*stopped, 1))
+            expect('a signal after the exit was collected leaves the result',
+                   run(['sh', '-c', 'exit 3'], waiting=signal_after_exit)[0], (3, None))
+            expect('a signal wins over a timeout',
+                   run(sleep, waiting=signal_and_time_out)[0], stopped)
+            globals()['threading'] = types.SimpleNamespace(Thread=real_threading.Thread,
+                                                           Event=Event)
+            expect('a signal during a timeout\'s ending starts no second one',
+                   run_counting(sleep, timeout=0.3), (*stopped, 1))
+        finally:
+            globals()['threading'] = real_threading
+            if cache is None:
+                os.environ.pop('XDG_CACHE_HOME', None)
+            else:
+                os.environ['XDG_CACHE_HOME'] = cache
+
+
 def selftest_claude(expect):
     """A Claude Code reviewer the launcher starts (#376): the exact command and its environment,
     the result line and exit it reports, a refused start, its slot, its skipped credit reserve and
@@ -10480,6 +10639,7 @@ def selftest_cases():
     selftest_claude(expect)
     selftest_sonnet_senior(expect)
     selftest_reap(expect)
+    selftest_signals(expect)
     selftest_orchestrator(expect)
     load_unfinished_cap().selftest(expect)
     selftest_models(expect)
