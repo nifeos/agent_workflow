@@ -507,11 +507,42 @@ brief, or let the hook or the launcher write it.
 Every owner run except a triage-only run ends its work by topping up. The throttle is the
 organization's launcher slot pool and the launcher's cap on unfinished pull requests, not a
 per-repository limit: one repository with launchable issues may take every free slot it can fill.
-While `script/opencode_junior status` prints `slots <used>/<total>` with `<used>` below
-`<total>`, launch a lane for the next launchable issue, until the slots are full, the cap refuses a
-start, or no launchable issue is left. The pool is shared by every owner seat, the orchestrator and
-the shepherd, and a seat's own row counts toward `<used>`, so read the status again before each
-launch. `status` reads the pool of the host it runs on.
+
+Work that already waits comes before a new issue. Run `script/stale_lanes --repository
+<owner>/<repo>` once and act on each line whose route is `review` or `new-lane (review answered)`,
+the longest idle first. The sweep acts on every other line, a `sonnet` one included, so do nothing
+for it. Exit 0 lists nothing and exit 1 lists lines. On exit 2, put its message in the report and go
+on to new issues.
+
+- `review`: run `script/review_wait add <owner>/<repo>#<N> plan|final <dir> --parent <uuid>`, with
+  `<dir>` the directory your run started in and `<uuid>` the agent part of your own owner string. It
+  starts nothing, takes no slot and returns at once. Put a `review-refused` line in the report.
+- `new-lane (review answered)`: read the pull request. Leave it to the sweep, and name it in Not
+  doing, when its hold paragraph names an open item, when it is a security lane (test 6), or when it
+  closes no open issue of this repository. Otherwise start a fresh senior with the launch command
+  below that fits your session (the seat lane for a seat that `script/opencode_junior` started, the
+  background command for any other owner session), `--issue` naming the issue that the pull request
+  closes. The brief's first line is `plan-review <review URL> <owner>/<repo>#<N>` or `final-review
+  <review URL> <owner>/<repo>#<N>`, where `<review URL>` is the newest comment or review by a
+  trusted author that opens a review. The brief also says to take the owner line first and to stop
+  at another live owner. It says nothing about marking ready or arming ("Delegation"). Start none
+  while `script/opencode_junior status` prints a `row` with `agent=senior-engineer` whose `target=`
+  is this pull request or the issue it closes, or a `queued` line whose `worktree=` is this pull
+  request's worktree: an earlier start runs or waits there.
+
+`--issue` never names the pull request: the launcher reads that number as an issue, for the cap and
+for the lane's record. The cap never refuses an issue that an open lane pull request closes.
+`not admitted` ends the launches of this run, as below. The rule that holds an issue whose lane
+returned without a pull request does not apply to a lane started for a pull request. It is safe when
+a sweep serves the same line at the same time: `add` keeps one entry, and a second senior stops at
+the live owner.
+
+Then launch lanes for new issues, as follows. While `script/opencode_junior status` prints
+`slots <used>/<total>` with `<used>` below `<total>`, launch a lane for the next launchable issue,
+until the slots are full, the cap refuses a start, or no launchable issue is left. The pool is
+shared by every owner seat, the orchestrator and the shepherd, and a seat's own row counts toward
+`<used>`, so read the status again before each launch. `status` reads the pool of the host it runs
+on.
 
 The lanes in flight are the open pull requests in the repository whose body's first line is the
 owner line (`skills/queue/SKILL.md`, "The owner line"), draft or ready, whatever owner it names.

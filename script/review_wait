@@ -114,7 +114,8 @@ and `REVIEW_TRIES` of them remove it. A failed review rests `REVIEW_REST_MINUTES
   that many at once.
 - The wake can find no free slot, and then goes on the ordinary queue as any refused start does. A
   wake refused for another reason, such as a paused fleet, is lost: `reviews.log` says so, and after
-  a landed review no sweep finds the lane until nifeos/agent_workflow#479 lists it.
+  a landed review the next sweep finds the lane by `script/stale_lanes`, so its next step is late
+  and not lost.
 - `carry` runs from the checkout `next` ran in, which can move under it.
 - Where a harness gives each shell call its own process namespace, `carry` dies with the call, and
   the next `next` finds the dead pid and tries again.
