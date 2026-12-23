@@ -3,14 +3,17 @@
 
     outbound.py draft --target <URL or owner/repo> --action open-issue|comment|reply \
         --why TEXT --text-file PATH [--title TEXT] [--outbox OWNER/REPO]
+    outbound.py show <entry> [--outbox OWNER/REPO]
     outbound.py post <entry> [--outbox OWNER/REPO] [--approver LOGIN]
     outbound.py audit [--outbox OWNER/REPO] [--approver LOGIN]
     outbound.py --selftest
 
 The repo owner never opens, comments on or replies to a third-party issue directly. It drafts one
-entry in a private outbox repository. The configured approver reads the raw body of the entry and
-comments `Approved: <hash>`. The hash and the approval cover the target, the action, the title and
-the exact text: a change to any of them, or to the approval comment, invalidates the approval.
+entry in a private outbox repository. The configured approver runs `show`, which checks the entry and
+prints its hash with the body the hash was computed from, reads that body and comments
+`Approved: <hash>` with the hash that `show` printed, never one copied from the entry. The hash and
+the approval cover the target, the action, the title and the exact text: a change to any of them, or
+to the approval comment, invalidates the approval.
 `post` refuses without that comment from the approver, when the four no longer hash to the value in
 the entry, when the entry does not have the layout that `draft` writes, and when the entry was
 posted before. An entry drafted before the hash covered all four is refused too: draft it again.
@@ -26,8 +29,8 @@ The approval guards against a mistake. It is a boundary only against a session t
 that can start or change a workflow in the outbox's repository, administer it, or write to the
 target by itself. `post` refuses an approval comment whose edit time differs from its creation
 time. GitHub gives both to the second, so this does not exclude an edit within the same second. An
-approval serves for one post. A session that can edit the entry and delete comments in the outbox
-can undo that.
+approval serves for one post, once the entry records it. A session that can edit the entry and edit
+or delete comments in the outbox can undo that.
 
 Exit 0 on success, 1 when the approval is missing or the call fails, 2 on bad usage.
 """
@@ -43,6 +46,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -53,6 +57,7 @@ FULL = re.compile(r'(?:https?://github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+
                   r'(?:/(?:issues|pull)/|#)([0-9]+)')
 REPO = re.compile(r'^(?:https?://github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/?$')
 APPROVED = re.compile(r'^\s*Approved:\s*([0-9a-f]{64})\s*$', re.I)
+BIDIRECTIONAL = frozenset(map(chr, (0x200e, 0x200f, *range(0x202a, 0x202f), *range(0x2066, 0x206a))))
 HASH_PLACEHOLDER = '<sha256 of the target, action, title and exact text>'
 LAYOUT = re.compile(
     r'# Outbound: (?P<heading>[^\r\n]+)\n\n\*\*Target:\*\* (?P<target>[^\r\n]+)\n\n'
@@ -209,6 +214,23 @@ def fetch(repo, entry):
     return json.loads(out)
 
 
+def visible(text):
+    """`text` with every character that could hide another on a terminal as its escape."""
+    return ''.join(
+        c.encode('unicode_escape').decode('ascii')
+        if c in BIDIRECTIONAL or (unicodedata.category(c) == 'Cc' and c not in '\n\t') else c
+        for c in text)
+
+
+def show(args, settings):
+    repo = outbox(args, settings)
+    issue = fetch(repo, args.entry)
+    fields = parse_entry(issue['body'])
+    check(args.entry, fields)
+    print(f'hash {digest_of(fields)}\n\n{visible(issue["body"])}')
+    return 0
+
+
 def post(args, settings):
     repo = outbox(args, settings)
     issue = fetch(repo, args.entry)
@@ -243,10 +265,14 @@ def post(args, settings):
     body = set_field(issue['body'], 'Approval', 'pending',
                      f'approved by {args.approver} at {now()}')
     body = set_field(body, 'Posted', '-', url)
-    gh('issue', 'edit', str(args.entry), '-R', repo, '--body-file', '-', input_text=body)
-    gh('issue', 'edit', str(args.entry), '-R', repo, '--add-label', settings['sent_label'],
-       '--remove-label', settings['pending_label'])
-    gh('issue', 'comment', str(args.entry), '-R', repo, '--body', f'Posted: {url}')
+    try:
+        gh('issue', 'edit', str(args.entry), '-R', repo, '--body-file', '-', input_text=body)
+        gh('issue', 'edit', str(args.entry), '-R', repo, '--add-label', settings['sent_label'],
+           '--remove-label', settings['pending_label'])
+        gh('issue', 'comment', str(args.entry), '-R', repo, '--body', f'Posted: {url}')
+    except Failure as err:
+        raise Failure(f'entry {args.entry}: posted at {url}, but the entry does not record it: '
+                      f'{err}; do not post it again') from err
     print(url)
     return 0
 
@@ -259,7 +285,13 @@ def audit(args, settings):
     bad = 0
     for issue in entries:
         labels = {label['name'] for label in issue.get('labels', [])}
-        if settings['pending_label'] in labels:
+        if settings['pending_label'] in labels and settings['sent_label'] not in labels:
+            try:
+                check(issue['number'], parse_entry(issue['body']))
+            except Failure as err:
+                print(f'pending but changed #{issue["number"]} {issue["title"]}: {err}')
+                bad += 1
+                continue
             print(f'pending #{issue["number"]} {issue["title"]} opened {issue["createdAt"]}')
         if settings['sent_label'] in labels:
             try:
@@ -291,6 +323,9 @@ def main(argv):
     d.add_argument('--text-file', required=True)
     d.add_argument('--title')
     d.add_argument('--outbox')
+    s = sub.add_parser('show', add_help=False)
+    s.add_argument('entry', type=int)
+    s.add_argument('--outbox')
     p = sub.add_parser('post', add_help=False)
     p.add_argument('entry', type=int)
     p.add_argument('--outbox')
@@ -310,7 +345,8 @@ def main(argv):
         settings = config.load()['outbox']
         if args.command in ('post', 'audit') and args.approver is None:
             args.approver = settings['approver']
-        return {'draft': draft, 'post': post, 'audit': audit}[args.command](args, settings)
+        commands = {'draft': draft, 'show': show, 'post': post, 'audit': audit}
+        return commands[args.command](args, settings)
     except Failure as err:
         print(f'outbound.py: {err}', file=sys.stderr)
         return 1
@@ -501,10 +537,29 @@ def selftest():
                     return body
             return ''
 
-        def run_audit(entry, comments):
+        def run_show(entry):
+            calls = []
+
+            def fake_gh(*args, input_text=None):
+                calls.append((args, input_text))
+                return json.dumps({'body': entry})
+
+            saved = gh
+            globals()['gh'] = fake_gh
+            out = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(out):
+                    rc = show(type('ShowArgs', (), {'entry': 9, 'outbox': 'o/out'})(), settings)
+            except Failure as err:
+                rc = str(err)
+            finally:
+                globals()['gh'] = saved
+            return rc, out.getvalue(), [c for c in calls if not is_read(c[0])]
+
+        def run_audit(entry, comments, label='outbound-sent'):
             calls = []
             issue = {'number': 9, 'title': 'Outbound: o/r#5', 'body': entry,
-                     'labels': [{'name': 'outbound-sent'}], 'createdAt': created}
+                     'labels': [{'name': label}], 'createdAt': created}
 
             def fake_gh(*args, input_text=None):
                 calls.append(args)
@@ -697,6 +752,40 @@ def selftest():
         cases.append(('audit refuses an edited approval',
                       run_audit(sent, approved(old, updated_at='2026-01-01T00:00:01Z')),
                       (1, 'sent without approval #9 Outbound: o/r#5\n', 1)))
+        cases.append(('show prints the hash and the body of a drafted entry', run_show(comment),
+                      (0, f'hash {old}\n\n{comment}\n', [])))
+        other_hash = comment.replace(old, held(new_hash))
+        cases.append(('show refuses an entry that holds the hash of another message',
+                      run_show(other_hash), refused(stale(held(new_hash)))))
+        hiding = 'A\t\x1b[2K\rB\u202eC'
+        hiding_entry = rehashed(comment.replace(post_text, hiding))
+        shown = hiding_entry.replace(hiding, 'A\t\\x1b[2K\\rB\\u202eC')
+        cases.append(('show prints what could hide text as escapes', run_show(hiding_entry),
+                      (0, f'hash {held(hiding_entry)}\n\n{shown}\n', [])))
+
+        cases.append(('audit names a pending entry that holds the hash of another message',
+                      run_audit(other_hash, [], label='outbound-pending'),
+                      (1, 'pending but changed #9 Outbound: o/r#5: ' + stale(held(new_hash)) + '\n',
+                       0)))
+        cases.append(('audit accepts a pending entry as drafted',
+                      run_audit(comment, [], label='outbound-pending'),
+                      (0, f'pending #9 Outbound: o/r#5 opened {created}\n'
+                          'audit: every sent entry has an approval\n', 0)))
+
+        rc, out, calls = run_post(comment, approved(old),
+                                  fail=lambda args: args[:2] == ('issue', 'edit'))
+        cases.append(('post says that it posted when the record fails',
+                      (rc, out, calls[:1], len(calls)),
+                      (f'entry 9: posted at {url}, but the entry does not record it: the write '
+                       'failed; do not post it again', '', [write], 2)))
+
+        title = '<the reason for this message>'
+        entry = entry_of('o/r', 'open-issue', title=title)
+        rc, _, calls = run_post(entry, approved(held(entry)))
+        cases.append(('post keeps a title that is a placeholder', (rc, calls[:1]),
+                      (0, [(('issue', 'create', '-R', 'o/r', '--title', title, '--body-file', '-'),
+                            post_text)])))
+
         missing = os.path.join(tmp, 'missing.toml')
         cases.append(('missing config refused',
                       missing in (error_of(lambda: config.load(

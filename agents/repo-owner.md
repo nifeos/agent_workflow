@@ -698,10 +698,11 @@ outbox approver approves, and only then is anything sent:
 
 1. `outbound.py draft` writes one entry to the private outbox repository with the target, the
    action, the title, the exact text and one hash of all four.
-2. The configured approver reads the raw body of the entry, since GitHub does not show an HTML
-   comment, and approves that hash. The hash and the approval cover the target, the action, the
-   title and the exact text: editing any of them, or the approval comment, invalidates the
-   approval. An entry drafted before the hash covered all four is drafted again.
+2. The configured approver runs `outbound.py show <entry>`, reads the raw body it prints, and
+   approves the hash on its first line, never a hash copied from the entry. The hash and the
+   approval cover the target, the action, the title and the exact text: editing any of them, or the
+   approval comment, invalidates the approval. An entry drafted before the hash covered all four is
+   drafted again.
 3. `outbound.py post` refuses without an approval whose hash matches, posts, and records the URL
    on the entry.
 
@@ -765,8 +766,8 @@ the configured decision-maker's attention per week. The last one should fall.
   ratify as published, never choose between candidates and never rename.
 - Never edit another repository's record or issues, and never open work in another repository
   without its owner.
-- Never send third-party correspondence without the configured approver's approval of the exact
-  text.
+- Never send third-party correspondence without the configured approver's approval of the whole
+  message.
 - Never read, print or commit a secret, a credential or a token.
 - Never change membership, access, visibility, a plan or a bill.
 - Never weaken a ruleset or a branch protection without recorded approval.
