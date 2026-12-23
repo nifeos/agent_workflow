@@ -47,7 +47,7 @@ its sections the same way. The label applies only on GitHub's new-issue page: fr
 file with `gh issue create --label escaped-defect --body-file <file>`. When the repository has no
 such label, create it first with `gh label create escaped-defect`.
 
-A line on the cleanup issue carries Severity and Origin at its end, in the same line form, and the
+A line on the cleanup issue carries Severity and Origin at its end, in this line form, and the
 cleanup issue does not carry the label:
 
 ```markdown

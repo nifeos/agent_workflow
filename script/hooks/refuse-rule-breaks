@@ -2118,14 +2118,15 @@ _SHAPE_PARTS = ("<<", "<<", "<<", "<<-", "<<<", "<", "A", "A", "B", "AB", "ABA",
                 "\u2028", "<<A", "<<B", "\n<<A B\n", "\nA\n", "\nB\n", "\n<<AB A", "0", "<<\n",
                 ";")
 RANDOM_SHAPES = 20000
-# Commands the slow definition takes from ten seconds to minutes on. The bound is on processor
-# time, and a hundred times what `drop_heredocs` needs, so a busy machine does not reach it.
+# Commands that the slow definition takes from about twenty seconds to minutes on. The bound is on
+# processor time, and about fifty times what a check with `drop_heredocs` needs, so a busy machine
+# does not reach it.
 HEREDOC_SECONDS = 5
 LONG_HEREDOCS = (
-    ("many on one line", "<<A " * 12000), ("many, one per line", "<<A\n" * 12000),
+    ("many on one line", "<<A " * 12000), ("many, one per line", "<<A\n" * 24000),
     ("one long tag", "<<" + "A" * 48000 + "\n"),
     ("many before many that end", "<<B " * 4800 + "\n" + "<<A\nA\n" * 4800),
-    ("many after many ends", "A\n" * 12000 + "<<A " * 6000 + "\n"),
+    ("many after many ends", "A\n" * 24000 + "<<A " * 12000 + "\n"),
 )
 
 

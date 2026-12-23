@@ -189,6 +189,7 @@ PRIVATE_DEFAULTS = (
     ("agent-workflow-config", ".config/agent_workflow"),
     ("agent-workflow-cache", ".cache/agent_workflow"),
     ("agent-workflow-state", ".local/state/agent_workflow"),
+    ("partsfoundry-steward-config", ".config/partsfoundry-steward"),
     ("netrc", ".netrc"),
     ("git-credentials", ".git-credentials"),
     ("aws", ".aws"),
@@ -2183,6 +2184,16 @@ def _case_private_paths(temporary):
         pass
     else:
         return "a directory holding a private path was accepted"
+    steward = os.path.join(home, ".config", "partsfoundry-steward")
+    os.makedirs(steward)
+    try:
+        check_read_only(steward, home=home, root=os.path.join(temporary, "root-private"),
+                        private=private)
+    except Refusal as refusal:
+        if str(refusal) != "--read-only: the path is private":
+            return f"the steward App's folder was refused as {refusal}"
+    else:
+        return "the steward App's folder was accepted"
     for label, _relative in PRIVATE_DEFAULTS:
         path = paths[label]
         if not inside(path, home) or inside(path, other):
