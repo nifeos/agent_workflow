@@ -434,6 +434,9 @@ def api(state, words):
             raise Unmatched('--jq must be last')
         jq = words[at + 1]
         words = words[:at]
+    if words == ['rate_limit'] and jq is None:
+        # the two values that a pass of `script/orchestrator` reads
+        return emit({'resources': {name: {'remaining': 5000} for name in ('core', 'graphql')}})
     if words == ['graphql', '--input', '-'] and jq is None:
         return emit(deployments(state, sys.stdin.read()))
     if words[:1] == ['graphql']:
