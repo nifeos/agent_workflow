@@ -3,6 +3,7 @@
 
     script/canary run         a live run; each one needs a ruling by calef first
     script/canary stop
+    script/canary record      after a run that passed
     script/canary --selftest
 
 `run` starts real models and writes to a public repository. Each live run needs its own ruling by
@@ -12,8 +13,8 @@ repository and the six limits: `sessions`, `opus_sessions`, `flash_tokens`, `fla
 `run` exits 2 and names each missing key, or the key that is wrong. It also exits 2 while the fleet
 is paused, while another canary runs (`canary.lock`), while a session of an earlier canary is still
 held, which it names, and when the sessions of an earlier run folder cannot be listed. So the newest
-run folder is always the one that `stop` must act on. `run` and `stop` are refused inside a session
-the launcher started. It exits 2 too when the shipped `agents/repo-owner/config.toml` cannot be read
+run folder is always the one that `stop` must act on. `run`, `stop` and `record` are refused inside
+a session the launcher started. It exits 2 too when the shipped `agents/repo-owner/config.toml` cannot be read
 or the two replacements that make the run's copy do not fit it.
 
 A run makes the folder `<state>/agent_workflow/canary/<UTC stamp>/`, where `<state>` is
@@ -58,9 +59,20 @@ opencode running and spending. A session whose lock is still held is reported as
 `run` prints its report and exits 0 for `canary ended`, else 1. `ended` means that a pull request
 made in the run was merged inside the limits. The report's `commit` line says `with uncommitted
 changes` or `changes unknown` when the checkout is not known to be that commit; the run goes on.
+A run that has no other reason to fail reads HEAD and the changes of the checkout again at its end.
+When either differs from what `run.json` holds, it fails as `the checkout changed during the run`.
 
 `stop` prints one `stopped`, `gone` or `still runs` line for each session, and exits 0, 1 when
 anything still runs or the gate could not be closed, or 2 with no run folder.
+
+`record` puts a passed run on record, so that `script/stable promote` knows of it. A person runs it,
+on the host that ran the canary. It reads `report.txt` of the newest run folder, and records the
+commit that the run tested and the first merged pull request that the report names, with
+`record_canary` of `script/stable`. It writes to nifeos/agent_workflow, which is the one write of
+this script outside the canary repository. It prints `recorded <commit>: <pull request>` and exits
+0, or 1 when the record fails. It records nothing and exits 2 when there is no run folder or no
+report, when the report does not begin `canary ended`, when a session still ran or the gate was not
+closed, when the run did not test one known commit, or when it names no merged pull request.
 
 BUGS.
 - An Opus review's tokens are known only when it ends. The Opus limit therefore stops what comes
@@ -89,6 +101,7 @@ BUGS.
   it can.
 - That the sessions use only the checkout under test is an instruction in their briefs and is not
   enforced.
+- `record` reads only the newest run, so a later run hides an earlier one.
 - The canary follows one lane. With more than one launchable issue, only the hand-offs of the
   others are started, one after another, and only the last session is followed.
 - A review that ended without posting is not run again; the run then ends as
@@ -103,7 +116,8 @@ Name: provisional, minted 2026-12-22 (UTC) by lane/446-canary, with its subcomma
 `script/canary.toml` and its keys, `run.json`, `report.txt` and `canary.lock`. `policy.toml` and
 `repo-owner.toml` are provisional, minted 2026-12-23 (UTC) by lane/446-canary-host.
 `script/canary-seed.md`, `return-<n>.md` and `body.md` are provisional, minted 2026-12-23 (UTC) by
-lane/504-canary-chain.
+lane/504-canary-chain. `record` is provisional, minted 2026-12-23 (UTC) by
+lane/446-canary-evidence.
 """
 
 import contextlib
@@ -1025,9 +1039,48 @@ class Canary:
         return 1 if reason or still or error else 0
 
 
+def record_run(env):
+    """Record the newest run on the commit it tested, when it passed; the exit code."""
+    def refuse(why):
+        print(f'canary: {why}', file=sys.stderr)
+        return 2
+
+    folder = newest_run(env)
+    if folder is None:
+        return refuse('no run to record')
+    try:
+        with open(os.path.join(folder, 'report.txt'), encoding='utf-8') as f:
+            lines = f.read().split('\n')
+    except FileNotFoundError:
+        return refuse('the newest run has no report')
+    if lines[0] != 'canary ended':
+        return refuse(f'the newest run did not pass: {lines[0]}')
+    # such a run exited 1
+    for line in lines:
+        if line.startswith(('still runs ', 'gate not closed: ')):
+            return refuse(f'the newest run did not stop cleanly: {line}')
+    commits = [found[1] for line in lines
+               if (found := re.fullmatch(r'commit ([0-9a-f]{40})', line))]
+    if not commits:
+        return refuse('the newest run did not test one known commit')
+    pulls = [found[1] for line in lines
+             if (found := re.fullmatch(r'pull request ([^/ ]+/[^/ #]+#[0-9]+) MERGED', line))]
+    if not pulls:
+        return refuse('the newest run names no merged pull request')
+    stable = load_file('stable', os.path.join(ROOT, 'script', 'stable'))
+    try:
+        stable.record_canary(stable.DEFAULT_REPO, env, commits[0], pulls[0])
+    except stable.Failed as err:
+        print(f'canary: {err}', file=sys.stderr)
+        return 1
+    print(f'recorded {commits[0]}: {pulls[0]}')
+    return 0
+
+
 def command(argv, env=None, table=None, pid=None):
-    """Carry out `run` or `stop` with the paths read from the environment; the exit code."""
-    if argv not in (['run'], ['stop']):
+    """Carry out `run`, `stop` or `record` with the paths read from the environment; the exit
+    code."""
+    if argv not in (['run'], ['stop'], ['record']):
         print(USAGE, file=sys.stderr)
         return 2
     junior, _module = modules()
@@ -1048,6 +1101,8 @@ def command(argv, env=None, table=None, pid=None):
         limits = {key: config[key] for key in LIMIT_KEYS if key != 'minutes'}
         limits['seconds'] = config['minutes'] * 60
         return Canary(config['repository'], limits, env=env).run()
+    if argv == ['record']:
+        return record_run(env)
     folder = newest_run(env)
     if folder is None:
         print('canary: no run to stop', file=sys.stderr)
@@ -1810,7 +1865,7 @@ def check_guard(rig, expect):
                 99: (1, ['python3', '/x/script/opencode_junior', 'start', 'd', 'b'])}
     env = dict(rig.env)
     del env['OPENCODE_BIN']
-    for word in ('run', 'stop'):
+    for word in ('run', 'stop', 'record'):
         for label, environment, table in (
                 ('the variable', dict(env, OPENCODE_JUNIOR_LAUNCHED='1'), plain),
                 ('a launcher ancestor', env, launched),
@@ -2317,6 +2372,73 @@ def check_outcome(rig, expect):
            (1, 'canary failed: flash tokens 15 over 1', 0, True))
 
 
+def check_record(rig, expect):
+    """Case 29."""
+    stable = load_file('stable', os.path.join(ROOT, 'script', 'stable'))
+    commit = 'a' * 40
+    good = ('canary ended', 'repository o/r', f'commit {commit}', 'pull request o/r#1 MERGED',
+            'pull request o/r#2 MERGED')
+    calls = []
+    fails = []
+
+    def gh(args, body=None):
+        calls.append((args, json.loads(body)))
+        if fails:
+            return 1, '', 'gh: Bad Gateway (HTTP 502)\n'
+        answer = ({'state': 'success'} if args[3].endswith('/statuses')
+                  else {'id': 1, 'sha': commit})
+        return 0, json.dumps(answer), ''
+
+    def record():
+        calls.clear()
+        return quiet(lambda: command(['record'], env=rig.env, table={100: (1, ['sh'])}, pid=100))
+
+    def report(*lines):
+        with open(os.path.join(folder, 'report.txt'), 'w', encoding='utf-8') as f:
+            f.write('\n'.join(lines) + '\n')
+
+    def refused(label, why):
+        code, out, err = record()
+        expect(29, label, (code, out, err, calls), (2, '', f'canary: {why}\n', []))
+
+    def without(start, *instead):
+        return [line for line in good if not line.startswith(start)] + list(instead)
+
+    saved, stable.run_gh = stable.run_gh, gh
+    try:
+        refused('no run folder', 'no run to record')
+        folder = os.path.join(canary_folder(rig.env), '20260101T000000.000000Z')
+        os.makedirs(folder)
+        write_file(os.path.join(folder, 'run.json'), '{}\n')
+        refused('no report', 'the newest run has no report')
+        report('canary failed: no pull request merged', *good[1:])
+        refused('a failed run',
+                'the newest run did not pass: canary failed: no pull request merged')
+        for line in ('still runs ses_a', 'gate not closed: no state'):
+            report(*good, line)
+            refused(line, f'the newest run did not stop cleanly: {line}')
+        for changes in (' with uncommitted changes', ', changes unknown'):
+            report(*without('commit ', f'commit {commit}{changes}'))
+            refused(changes, 'the newest run did not test one known commit')
+        report(*without('pull request ', 'pull request o/r#1 OPEN'))
+        refused('no merged pull request', 'the newest run names no merged pull request')
+
+        report(*good)
+        code, out, err = record()
+        expect(29, 'a passed run', (code, out, err, len(calls)),
+               (0, f'recorded {commit}: o/r#1\n', '', 2))
+        sent = calls[0][1] if calls else {}
+        expect(29, 'what is sent',
+               (sent.get('environment'), sent.get('ref'),
+                sent.get('payload', {}).get('pull_request')),
+               ('canary', commit, 'o/r#1'))
+        fails.append(True)
+        code, out, err = record()
+        expect(29, 'GitHub fails', (code, out, err.startswith('canary: gh ')), (1, '', True))
+    finally:
+        stable.run_gh = saved
+
+
 def selftest():
     """Every case over the stand-ins, in scratch folders: no model and no network."""
     saved = dict(os.environ)
@@ -2332,7 +2454,7 @@ def selftest():
               check_reused, check_isolation, check_unreadable, check_killed, check_ends,
               check_guard, check_signal, check_person, check_busy, check_no_session,
               check_damaged, check_terminal, check_second_run, check_commit, check_settings,
-              check_chain, check_waited, check_host_refusals, check_outcome)
+              check_chain, check_waited, check_host_refusals, check_outcome, check_record)
     try:
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, 'bin'))

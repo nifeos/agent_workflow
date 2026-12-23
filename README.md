@@ -116,6 +116,8 @@ as "THE SEED" in the docstring of `script/canary` says.
 
 - `script/canary run` runs one canary and prints its report.
 - `script/canary stop` stops what a canary that was killed left running.
+- `script/canary record` records a run that passed on the commit it tested, for "The promoted
+  commit". A person runs it after such a run, on the host that ran it.
 
 Its files are in `$XDG_STATE_HOME/agent_workflow/canary/` (by default under `~/.local/state`): one
 folder for each run, with `run.json`, `report.txt`, that run's own policy and repository owner
