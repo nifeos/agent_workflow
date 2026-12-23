@@ -112,7 +112,8 @@ nothing. Otherwise the start is tried again. At `RETURN_TRIES` failures, or when
 is `RETURN_HOURS` old, the pass writes the owner back too, on its own line only, save that a third
 failure that finds such a senior makes the record `started`. Each time it counts `return-given-up
 <pull request>`; a failed edit keeps the record for the next pass. Writing an owner back needs no
-slot and no start.
+slot and no start once the pass gets this far; one that ends before this step (`slots-full`,
+`daily-limit` or `credit-<word>`) leaves it for a later pass.
 
 THE SWEEP. The hourly sweep of `skills/queue/SKILL.md` ("The hourly sweep") starts after the queued
 starts and before the seats, when a slot is free, the day has a start left, the credit word allows
@@ -166,8 +167,9 @@ return is lost. No repository has the label `security` yet, so a security lane i
 its junior's Claude parent; one wrongly launched on Flash gets a Flash senior again. A junior whose
 launcher was killed still reads `running`, and a pass leaves it for the sweep. A pull request that
 GitHub does not know fails the one read, and with it every return, until that end is `RETURN_HOURS`
-old, and the sweep finds those lanes until then. A released lane whose junior's state file goes, or
-whose junior runs again without taking the line, keeps the owner `none` until a person sees it. A
+old, or, when a pass has released its lane, until a person removes its record from `pass.json`; the
+sweep finds the other lanes until then. A released lane whose junior's state file goes, or whose
+junior runs again without taking the line, keeps the owner `none` until a person sees it. A
 `releasing` record rests `HAND_OFF_MINUTES` before a pass looks at it again, so a senior whose start
 was queued or timed out, and that ended without taking the lane, is noticed up to an hour late.
 `written` has the precision of a minute, as the lane line has: a senior that takes the lane and
