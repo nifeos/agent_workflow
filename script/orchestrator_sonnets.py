@@ -80,7 +80,8 @@ CLONES = 5
 
 BOARD = 'is:pr is:open is:public draft:true archived:false org:nifeos org:partsfoundry'
 WAITS_ON_A_PERSON = ('needs-architect', 'needs-bench')
-ORIGIN = r'(?:https://github\.com/|git@github\.com:){}(?:\.git)?/?'
+ORIGIN = (r'(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)'
+          r'{}(?:\.git)?/?')
 
 
 def pull_request_of(node):

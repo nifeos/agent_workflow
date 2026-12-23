@@ -8206,6 +8206,19 @@ def selftest(junior, module):
                 expect('sonnet senior started with an issue', sonnet_starts_in(r),
                        [sonnet_argv()])
 
+            got = []
+            for url in ('ssh://git@github.com/nifeos/r', 'ssh://git@github.com/nifeos/r.git',
+                        'ssh://git@github.com.example/nifeos/r.git'):
+                with lanes(seniors=False):
+                    senior_ran(pull_request=None, issue='nifeos/r#1')
+                    git('-C', clone, 'remote', 'set-url', 'origin', url)
+                    try:
+                        got.append(len(sonnet_starts_in(passing(Board(lane())))))
+                    finally:
+                        git('-C', clone, 'remote', 'set-url', 'origin',
+                            'https://github.com/nifeos/r.git')
+            expect('sonnet ssh origin', got, [1, 1, 0])
+
             with lanes():
                 for index, directory in enumerate(newer):
                     senior_ran(str(index), directory, pull_request=None, repository='nifeos/r',
