@@ -811,6 +811,10 @@ nifeos/agent_workflow. Step 0 comes first, once for each check and before that c
    request names as part of its work; stop at the first that does. Tests 5 and 6 need reading,
    and they are the owner's.
 
+`script/orchestrator pass` seats no repository that it holds: after two failed seats in a row it
+opens an issue there whose title begins "Unattended passes hold this repository", and it goes on
+once that issue is closed. The orchestrator's session leaves such a repository alone too.
+
 A repository also gets its owner when tests 1 and 2 hold and `agents/repo-owner/scripts/ruling.py
 asks <owner>/<repo>` prints a line whose second word is `owner` or `review`, whatever test 4
 says: an ask waits on the owner.
