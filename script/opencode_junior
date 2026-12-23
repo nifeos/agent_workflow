@@ -394,7 +394,7 @@ with another session id, a lane role and this pull request has a live launcher, 
 with another session id, a lane role and this pull request waits.
 
 The proof. Before admission, and again when `drain` starts a queued entry, `refuse_sonnet_start`
-takes a lock on `sonnet-<owner>-<repo>-<N>.lock` beside the session states, which the launcher holds
+takes a lock on `<owner>-<repo>-<N>.sonnet-lock` beside the session states, which the launcher holds
 as long as it lives; applies the test above; counts the Sonnet seniors this host started on the pull
 request in the last 24 hours, leaving out those that ended `launcher error`, and refuses at 10; and
 reads the pull request and applies the rules of `script/sonnet_fallback.py`, with the security
@@ -2596,10 +2596,11 @@ def refuse_new_lane(orchestrator, issue):
 def sonnet_lock(pull_request):
     """The descriptor of an exclusive `flock` on the Sonnet senior of `pull_request`, beside the
     session states. SonnetRefused when another holds it. The descriptor is not inherited across an
-    `exec`, and a forked launcher shares it, so the lock lasts as long as that launcher. Name:
+    `exec`, and a forked launcher shares it, so the lock lasts as long as that launcher. Its name
+    does not end in `.lock`, since `script/canary` counts each such name there as a session. Name:
     provisional, minted 2026-12-22 (UTC)."""
     owner, repo, number = re.fullmatch(PULL_REQUEST_FORM, pull_request.lower()).groups()
-    path = session_path(f'sonnet-{owner}-{repo}-{number}', '.lock')
+    path = session_path(f'{owner}-{repo}-{number}', '.sonnet-lock')
     os.makedirs(os.path.dirname(path), exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
@@ -8867,6 +8868,19 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                    ([raises_failure(lambda form=form: parse(form)) for form in forms], said_by(r)),
                    (['a Claude Sonnet senior needs --detach and --pull-request'] * 3,
                     (1, 'opencode_junior: a Claude Code session is not continued; start a new one')))
+
+            # 19: the lock of a start is not a session's lock, which `script/canary` counts
+            def locks():
+                directory = os.path.dirname(session_path('x', '.json'))
+                return sorted(name for name in os.listdir(directory) if name.endswith('.lock'))
+
+            put(31, pull(comments=[]))
+            before = locks()
+            r, _session = start('o/r#31')
+            expect('sonnet 19 the lock of a start is no session',
+                   (said_by(r), locks(),
+                    os.path.exists(session_path('o-r-31', '.sonnet-lock'))),
+                   (refused(none), before, True))
 
             # 15: which role runs on which Claude model
             sonnet_only = ('only a senior-engineer or lane runs on Claude Sonnet through this '
