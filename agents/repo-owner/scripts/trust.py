@@ -177,7 +177,8 @@ def load_review_trust(settings, run=gh):
 
 
 def wait_trust(trust):
-    """The authors whose `WAITING` line counts: the members of `trust`, and `wait_bots`."""
+    """The authors whose `WAITING` line, or own pull request, counts as a lane's: the members of
+    `trust`, and `wait_bots`."""
     bots = frozenset(login.lower() for login in trust.settings['wait_bots'])
     return dataclasses.replace(trust, bots=bots)
 

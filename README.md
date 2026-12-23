@@ -768,10 +768,10 @@ stalled: the owner line names an owner or its newest waiting line is an unanswer
 or `final-review ` wait, neither the head commit nor the body has changed for 20 minutes
 (`--minutes N`), no check is running on the head, and there is no merge-queue entry. It prints
 one line each, with the owner, the minutes idle, a route and its cause, and the last `WAITING`
-reason, and exits 1 when it lists any. Only a trusted author's `WAITING` line counts. The
-shepherd's hourly sweep runs it (`skills/queue/SKILL.md`), and acts on each line's route
-(`agents/shepherd.md`, "Stalled lanes"); a listing alone never releases an owner line. Private
-repositories are left out.
+reason, and exits 1 when it lists any. Only a pull request by a trusted author is listed, and only a
+trusted author's `WAITING` line counts. The shepherd's hourly sweep runs it
+(`skills/queue/SKILL.md`), and acts on each line's route (`agents/shepherd.md`, "Stalled lanes"); a
+listing alone never releases an owner line. Private repositories are left out.
 
 The route comes from the state of the owner, and of each owner string its `WAITING` reason names,
 as `script/owner_state show` gives it on this machine ("Owner state"): `leave` while one of them
@@ -783,9 +783,8 @@ owner running for longer than `--running-minutes` (default 180), since an end ev
 answered review wait prints `answered` before `waiting` and routes `new-lane`. The rules are at the
 top of the script.
 
-It runs one GraphQL search, about 2 points per 50 pull requests, and at most one member-list read
-for each trusted organization, reads the owner state from this machine's files, and changes
-nothing.
+It runs one GraphQL search, about 3 points per 50 pull requests, and at most one member-list read
+for each trusted organization, reads the owner state from this machine's files, and changes nothing.
 
 ## The ownership table
 
