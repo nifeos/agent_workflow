@@ -30,8 +30,10 @@ sets the period, and `--now` is `--grace 0`. It prints `stopped since <time>`, a
 waits, an `interrupted` line for each run it cut short, and last either `nothing that the launcher
 started is running; the host can be powered off` (exit 0), or a `still running <session>
 pid=<pid>` line for each process it still sees and `do not power off the host: <n> still running`
-(exit 1). A keyboard interrupt in the grace period ends nothing and exits 130.
-`script/orchestrator_stop.py` says each step.
+(exit 1). A keyboard interrupt in the grace period ends nothing and exits 130. When a person starts
+the fleet again while `stop` runs, it prints `the fleet was started again; do not power off the
+host` in place of that last answer and exits 1; after a `start` in the grace period it signals
+nothing. `script/orchestrator_stop.py` says each step.
 
 `start` writes the gate as started and prints `started since <since>`, or `started` when the
 state held no gate, which is already started, and nothing was written; with a queue that is not
@@ -147,6 +149,8 @@ state file. A review that `stop` ended stays listed until `INTERRUPTED_DAYS` pas
 queued again and posted: it runs in the foreground, has no state file and cannot be continued. A
 launcher of `script/canary` is in no row of the fleet, so `stop` names it as still running and does
 not end it; `script/canary stop` does. On macOS a job that left its run's process tree is not found.
+A detached run that ends by itself in the moment between the read of the process table and the read
+of its state file keeps its entry, so `status` can list a finished run as `stopped`.
 
 Name: provisional, minted 2026-12-22 (UTC) by lane/387-fleet-gate, with its subcommands and the
 state key gate; `pass` is provisional, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass,

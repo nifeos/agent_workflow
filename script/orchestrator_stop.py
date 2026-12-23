@@ -9,7 +9,8 @@ minutes, `table` returns a process table as `junior.process_arguments` does, and
 
 1. It marks the gate stopped (`module.set_stopped`) and prints `stopped since <time>`. From here no
    start is admitted.
-2. With `grace` above 0 it waits that long for the runs to end by themselves.
+2. With `grace` above 0 it waits that long for the runs to end by themselves. When the gate then no
+   longer has the mark of step 1, a person started the fleet again: it signals nothing and exits 1.
 3. For each run that is left it takes the first of these that the table shows as a launcher run:
    the row's pid, the `launcher_pid` of a state file that says `running`, and the one `continue`
    that names the session. A run with none of them is out of reach and gets no signal.
@@ -24,7 +25,8 @@ minutes, `table` returns a process table as `junior.process_arguments` does, and
 7. It drops the entries of the runs that finished by themselves.
 8. It prints the line of each entry that is left.
 9. It says what still runs, from the runs going and the process table: exit 0 and that the host can
-   be powered off, else exit 1.
+   be powered off, else exit 1. It reads the gate again before that answer, and for another mark it
+   says that the fleet was started again, exit 1.
 
 A keyboard interrupt ends the waiting: in the grace period nothing is ended and the exit code is
 130, and after the signals it goes on with step 7.
@@ -64,6 +66,7 @@ LAST_READS = 3
 SIGNALLED_EXITS = ('signal SIGTERM', 143, 'launcher error')
 TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
 UNREADABLE = 'the process table cannot be read; do not power off the host on this answer'
+STARTED_AGAIN = 'the fleet was started again; do not power off the host'
 POWER_OFF = 'nothing that the launcher started is running; the host can be powered off'
 
 
@@ -229,6 +232,11 @@ def still_running(junior, module, going, table):
     return found
 
 
+def still_stopped(module, mark):
+    """Whether the gate still has the mark of this `stop`: a `start` since then drops it."""
+    return module.stopped_since(module.snapshot()) == mark
+
+
 def wait_for_end(module, going, seconds, clock, sleep):
     """Poll until no run is going or `seconds` are over."""
     deadline = clock() + seconds
@@ -241,7 +249,8 @@ def stop(junior, module, going, run_line, grace, table=None, kill=None, clock=ti
     """Stop the fleet and print what happened; the exit code. The steps are above."""
     table = junior.process_arguments if table is None else table
     kill = kill_process if kill is None else kill
-    print(f'stopped since {module.set_stopped()}', flush=True)
+    mark = module.set_stopped()
+    print(f'stopped since {mark}', flush=True)
 
     if grace > 0 and going(module):
         print(f'{len(going(module))} runs still going; waiting up to {grace} minutes', flush=True)
@@ -250,6 +259,9 @@ def stop(junior, module, going, run_line, grace, table=None, kill=None, clock=ti
         except KeyboardInterrupt:
             print(f'stopped waiting; {len(going(module))} runs still going and no new one starts')
             return 130
+        if not still_stopped(module, mark):
+            print(STARTED_AGAIN)
+            return 1
 
     runs = going(module)
     processes = table() if runs else {}
@@ -284,6 +296,9 @@ def stop(junior, module, going, run_line, grace, table=None, kill=None, clock=ti
             break
     if not processes:
         print(UNREADABLE)
+        return 1
+    if not still_stopped(module, mark):
+        print(STARTED_AGAIN)
         return 1
     if not left:
         print(POWER_OFF)
@@ -648,6 +663,27 @@ def selftest(expect, junior, module, going, run_line, say, scratch, person):
                (code, made.sent, lines[-1], sorted(module.snapshot()['gate'])),
                (130, [], 'stopped waiting; 1 runs still going and no new one starts',
                 ['since', 'state', 'stopped']))
+
+    with fleet() as made:
+        made.run(name('a'), SEAT_PID)
+
+        def opened(current):
+            if current.slept == 2:
+                module.set_gate(module.STARTED)
+                current.run(name('b'), LANE_PID)
+
+        made.on_sleep = opened
+        code, lines = made.stop(grace=1)
+        expect('started again in the grace period', (code, made.sent, made.entries(), lines[-1]),
+               (1, [], [], STARTED_AGAIN))
+
+    with fleet() as made:
+        made.run(name('a'), SEAT_PID)
+        end = made.on_kill[SEAT_PID]
+        made.on_kill[SEAT_PID] = lambda: (end(), module.set_gate(module.STARTED))
+        code, lines = made.stop()
+        expect('started again while the runs end', (code, made.pids(), lines[-1]),
+               (1, [SEAT_PID], STARTED_AGAIN))
 
     with fleet() as made:
         session = name('a')
