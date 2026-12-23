@@ -895,6 +895,11 @@ nifeos/agent_workflow. Step 0 comes first, once for each check and before that c
 opens an issue there whose title begins "Unattended passes hold this repository", and it goes on
 once that issue is closed. The orchestrator's session leaves such a repository alone too.
 
+`script/orchestrator pass` also keeps to `seat_first`, `seat_skip` and `seats_max` in the `[pass]`
+section of the host's policy, and at the cap on unfinished pull requests it seats an owner for a
+ready issue only when the launcher would start its lane (`script/orchestrator_pass.py`, "THE
+SEATS"). The orchestrator's session keeps to the same values when it seats.
+
 A repository also gets its owner when tests 1 and 2 hold and `agents/repo-owner/scripts/ruling.py
 asks <owner>/<repo>` prints a line whose second word is `owner` or `review`, whatever test 4
 says: an ask waits on the owner.

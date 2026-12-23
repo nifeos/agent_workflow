@@ -662,6 +662,10 @@ there, "Unattended passes hold this repository: two owner seats in a row failed"
 to the open one. Close the issue to end the hold. A provider refusal or a stopped run does not
 count. A hold costs one REST request in each pass that would otherwise have seated the repository.
 
+At the cap on unfinished pull requests a pass seats an owner for a ready issue only when the
+launcher would start its lane, which costs one search and the two member lists in each pass that has
+such an issue to decide.
+
 The policy may hold `[pass]` with `starts_per_day`, 200 when absent; 0 means that a pass starts
 nothing. It counts only the starts that passes make, not what a started run starts in turn and not a
 start a person makes, so it stops a loop that runs away and is not a budget. 200 is above the
@@ -669,6 +673,14 @@ roughly 165 starts that the 24 hours before it was chosen would have made, with 
 65 owner seats on one host. A launcher from a checkout older than the one that added `[pass]`
 refuses a policy file that holds it ("unknown section"), so add the section only after the checkout
 that the fleet runs from has it. The names `pass` and `starts_per_day` are provisional.
+
+`[pass]` may also hold `seat_first` and `seat_skip`, lists of `<owner>/<repo>` that are empty when
+absent, and `seats_max`, which is no limit when absent: passes seat the first list before the other
+repositories and the second never, and start no owner while `seats_max` of them run or are queued on
+the host, whoever started them (0 seats nobody). A checkout from before these keys refuses the whole
+file ("unknown key"), so add them only once every checkout on the host that starts runs has them,
+and take them out before one goes back behind them. `script/orchestrator pass --dry-run` shows what
+they do. The three names are provisional.
 
 ### The timer
 
