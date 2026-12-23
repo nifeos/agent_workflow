@@ -59,7 +59,9 @@ the key out of every repository and away from other users. Two callers that find
 at the same moment both mint: tokens are independent, so this costs a request, not correctness. A
 cache write that fails leaves the token uncached, and a temporary file a crash leaves behind
 (`.tmp-*`) is never read and never removed. A token the cache holds stays valid at GitHub until it
-expires; `forget` drops the file and does not revoke the token; `revoke` does both. The cache
+expires; `forget` drops the file and does not revoke the token; `revoke` does both. When GitHub's
+answer to a mint is lost, malformed or cut off, GitHub may have made a token that nothing here
+knows: it is not revoked, and stays valid until it expires. The cache
 directory follows `XDG_CACHE_HOME` and `HOME`, so a caller who controls the environment chooses
 which cached token is served; part 3's broker sets its own. The API address is fixed at
 `https://api.github.com`, so GitHub Enterprise Server is not supported. The caller chooses the
@@ -86,6 +88,7 @@ import base64
 import datetime
 import errno
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -296,7 +299,8 @@ def _opener():
 
 
 def _request(opener, method, url, *, jwt=None, token=None, body=None):
-    """One request, returning its status and raw body. A 3xx or a network fault is a `MintError`."""
+    """One request, returning its status and raw body. A 3xx, a network fault or a malformed or
+    cut-off answer is a `MintError`."""
     data = None
     if body is not None:
         data = json.dumps(body).encode()
@@ -311,13 +315,17 @@ def _request(opener, method, url, *, jwt=None, token=None, body=None):
     if data is not None:
         message.add_header("Content-Type", "application/json")
     try:
-        with opener.open(message, timeout=TIMEOUT) as response:
-            return response.status, response.read()
-    except urllib.error.HTTPError as error:
-        status = error.code
-        if 300 <= status < 400:
-            raise MintError(f"GitHub answered {status}, which is refused")
-        return status, error.read()
+        try:
+            with opener.open(message, timeout=TIMEOUT) as response:
+                return response.status, response.read()
+        except urllib.error.HTTPError as error:
+            status = error.code
+            if 300 <= status < 400:
+                raise MintError(f"GitHub answered {status}, which is refused")
+            return status, error.read()
+    except http.client.HTTPException as error:
+        # The exception's text can be the line the server sent, so only its name is reported.
+        raise MintError(f"the request to GitHub failed: {type(error).__name__}") from None
     except OSError as error:
         raise MintError(f"the request to GitHub failed: {error}")
 
@@ -611,8 +619,9 @@ def revoke(token, config=None, roles=None):
     """Ask GitHub to revoke `token`, then remove its cache file; return GitHub's status.
 
     204 means revoked. A value that is not header-safe is never sent and raises `MintError`, as
-    does a network fault or a redirect. The cache file is removed in every case. When the request
-    failed, its `MintError` is raised even if the removal failed too. When only the removal failed,
+    does a network fault, a malformed answer or a redirect. The cache file is removed in every case.
+    When the request failed, its `MintError` is raised even if the removal failed too. When only
+    the removal failed,
     `CacheError` carries GitHub's status. `roles` replaces the role table for the selftest in
     process only.
     """

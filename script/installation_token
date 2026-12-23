@@ -68,6 +68,8 @@ stale at the same moment both mint: tokens are independent, so this costs a requ
 correctness. A cache write that fails leaves the token uncached, and a temporary file a crash
 leaves behind (`.tmp-*`) is never read and never removed. A token the cache holds stays valid at
 GitHub until it expires; `forget` drops the file and does not revoke the token; `revoke` does both.
+When GitHub's answer to a mint is lost, malformed or cut off, GitHub may have made a token that
+nothing here knows: it is not revoked, and stays valid until it expires.
 The cache directory follows `XDG_CACHE_HOME` and `HOME`, so a caller who controls the environment
 chooses which cached token is served; part 3's broker sets its own. GitHub Enterprise Server is not
 supported, because the API address is fixed. The caller chooses the configuration file, and so
@@ -350,6 +352,7 @@ class _Stub:
         self.last_jwt = None
         self.switch = None
         self.repository = None
+        self.fault = None
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, *_args):
@@ -379,12 +382,27 @@ class _Stub:
                 self.end_headers()
                 self.close_connection = True
 
+            def _fault(self, fault):
+                """Answer with a malformed status line, or with a body that is cut off."""
+                self.close_connection = True
+                if fault == "status line":
+                    self.wfile.write(b"ghs_test_token_echo nonsense\r\n\r\n")
+                    return
+                self.send_response(500 if fault == "cut error body" else 200)
+                self.send_header("Content-Length", "100")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
             def _route(self):
                 length = int(self.headers.get("Content-Length", 0) or 0)
                 raw = self.rfile.read(length) if length else b""
                 path = urllib.parse.urlsplit(self.path).path
                 method = self.command
                 stub.requests.append((method, path))
+                if stub.fault is not None:
+                    self._fault(stub.fault)
+                    return
                 if method == "DELETE" and path == "/installation/token":
                     if stub.switch == "delete307":
                         self._redirect(307, "/revoked")
@@ -570,6 +588,7 @@ class _Selftest:
                     ("identity", self.check_identity),
                     ("cache", self.check_cache),
                     ("revoke", self.check_revoke),
+                    ("malformed answer", self.check_malformed_answer),
                     ("credential helper", self.check_credential_helper),
                     ("no secret", self.check_no_secret)):
                 self.check(name, function)
@@ -1422,6 +1441,42 @@ class _Selftest:
                     os.environ.pop(key, None)
                 else:
                     os.environ[key] = value
+
+    def check_malformed_answer(self):
+        config = dataclasses.replace(installation_tokens.load_config(), api=self.stub.url)
+        for fault, name in (("status line", "BadStatusLine"),
+                            ("cut body", "IncompleteRead"),
+                            ("cut error body", "IncompleteRead")):
+            want = f"the request to GitHub failed: {name}"
+            shutil.rmtree(installation_tokens.cache_directory(), ignore_errors=True)
+            token = installation_tokens.mint("lane", "nifeos/example", config=config)
+            if len(self.cache_files()) != 1:
+                return f"{fault}: the mint left {len(self.cache_files())} cache files, want 1"
+            self.stub.fault = fault
+            try:
+                try:
+                    installation_tokens.mint("lane", "nifeos/other", config=config)
+                except MintError as error:
+                    if str(error) != want:
+                        return f"{fault}: mint raised {str(error)!r}"
+                else:
+                    return f"{fault}: mint raised nothing"
+                try:
+                    installation_tokens.revoke(token, config=config)
+                except MintError as error:
+                    if str(error) != want:
+                        return f"{fault}: revoke raised {str(error)!r}"
+                else:
+                    return f"{fault}: revoke raised nothing"
+                if self.cache_files() != []:
+                    return f"{fault}: revoke left the cache file"
+                code, out, err = self.run_main(
+                    ["token", "--role", "lane", "--repository", "nifeos/other"])
+                if code != 1 or err != f"installation_token: {want}\n" or out:
+                    return f"{fault}: token exits {code}, stdout {out!r}, stderr {err!r}"
+            finally:
+                self.stub.fault = None
+        return None
 
     def answer_lines(self):
         """The three lines a `get` answers with, from the cache the mint wrote."""
