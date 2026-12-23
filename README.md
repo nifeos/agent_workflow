@@ -734,7 +734,8 @@ has passed is promoted, and `script/stable` records each promotion and rollback.
 A canary ("The canary") that passed is recorded on its commit, and each promotion records whether one
 was. A promotion by name of a commit with no passed canary is refused unless it gives a reason as
 `no_canary`. An automatic promotion needs none and records that there was none: each canary needs its
-own ruling, so requiring one would stop automatic promotion. A rollback needs none.
+own ruling, so requiring one would stop automatic promotion. Both `script/stable show` and
+`script/stable_worktree status` print `no canary` for such a commit. A rollback needs none.
 
 A host follows `stable` only after a person turns it on there with `script/stable_worktree on`, and
 `script/stable_worktree off` turns it off again; `script/stable_worktree status` shows the commit

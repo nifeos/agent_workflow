@@ -882,6 +882,8 @@ def stable_followed(scenario, tmp, out, env):
         words = status.lines[1].split() if len(status.lines) > 1 else []
         scenario.expect(f'status names {commit[:7]} on its second line', words[:4],
                         ['commit', commit, 'from=stable', f'behind={behind}'])
+        scenario.expect(f'status says what is known of a canary on {commit[:7]}',
+                        'canary="no canary on record"' in ' '.join(status.lines[1:2]), True)
 
     def ends(seat, session, repo, number):
         go_on(f'{repo.split("/")[1]}-{number}')

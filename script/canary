@@ -14,8 +14,8 @@ repository and the six limits: `sessions`, `opus_sessions`, `flash_tokens`, `fla
 is paused, while another canary runs (`canary.lock`), while a session of an earlier canary is still
 held, which it names, and when the sessions of an earlier run folder cannot be listed. So the newest
 run folder is always the one that `stop` must act on. `run`, `stop` and `record` are refused inside
-a session the launcher started. It exits 2 too when the shipped `agents/repo-owner/config.toml` cannot be read
-or the two replacements that make the run's copy do not fit it.
+a session the launcher started. It exits 2 too when the shipped `agents/repo-owner/config.toml`
+cannot be read or the two replacements that make the run's copy do not fit it.
 
 A run makes the folder `<state>/agent_workflow/canary/<UTC stamp>/`, where `<state>` is
 `$XDG_STATE_HOME` or `~/.local/state`, with `run.json`, `brief.md`, `report.txt`, `policy.toml`,
