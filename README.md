@@ -72,6 +72,11 @@ is left behind. `script/rehearsal --list` prints its scenarios:
   to merge by the queued review, the shepherd it wakes and the returning senior, and a repo-owner
   seat queued before the review starts only after it. It fails when a refused review is lost, when
   nobody is woken by a review that landed, or when a queued seat takes the slot of a waiting review.
+- `dead-owner`: a seat is killed while its lane runs; its lease refuses another owner while it is
+  live, the lane, which a killed launcher cannot stop (`script/opencode_junior`, BUGS), still
+  merges, and the next seat takes the lease over once it is stale and finishes the work. It fails
+  when a dead owner's live lease can be taken, when its stale one cannot, when the lane that it
+  left does not merge, or when its slot is not given back.
 
 A run prints `rehearsal <scenario>: pass (<seconds> s)` or `FAIL` with each failed expectation, and
 its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
