@@ -378,10 +378,9 @@ starts with `script/opencode_junior start <worktree> <brief> --agent senior-engi
 Sonnet senior under Claude Code, which the launcher starts from the `STOP sonnet-fallback` line; an
 Opus senior is started by the maintainer. `script/orchestrator pass` starts the Sonnet senior, or,
 where no timer runs, the session that runs the waiter does (`skills/queue/SKILL.md`, "The Sonnet
-senior"), and it takes the lane, makes its own empty `claim:`
-commit
-with its trailer, revises the specification, and gets the Opus reviews step 5 and step 8 give a
-Flash lane; the trial row records `arm=sonnet` and `notes+=fallback_from=flash`.
+senior"), and it takes the lane, makes its own empty `claim:` commit with its trailer, revises the
+specification, and gets the Opus reviews step 5 and step 8 give a Flash lane; the trial row records
+`arm=sonnet` and `notes+=fallback_from=flash`.
 
 ## Return
 

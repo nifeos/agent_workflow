@@ -5,10 +5,11 @@ sweep when it is due, then seat repository owners.
 `script/orchestrator` imports this module for `pass`, `take` and `status`; it is not a command. A
 pass calls no model and waits for no run. It starts, in this order, the plan and final reviews that
 wait, the junior hand-offs that wait (oldest first), the starts that the launcher queued, the
-seniors for the juniors that ended and that nobody took, the Claude Sonnet seniors that are due,
-the sweep that is due, the watch runs that ended runs ask for, and then a repository owner in each repository that passes the seating tests of
-`skills/queue/SKILL.md` ("Seating owners"), within the limits below. A person runs it, or the timer
-that `script/orchestrator timer on` installs; nothing here starts, enables or installs a unit.
+seniors for the juniors that ended and that nobody took, the Claude Sonnet seniors that are due, the
+sweep that is due, the watch runs that ended runs ask for, and then a repository owner in each
+repository that passes the seating tests of `skills/queue/SKILL.md` ("Seating owners"), within the
+limits below. A person runs it, or the timer that `script/orchestrator timer on` installs; nothing
+here starts, enables or installs a unit.
 
 THE FILES, in the folder of the orchestrator's state file, created 0600. `pass.lock` is held by the
 one pass that runs, or for a moment by a `take`. `pass.json` holds `hand_offs`, per session `at`,
@@ -17,27 +18,26 @@ last 24 hours' starts; `sweep`, `at`, the time a pass last tried to start a swee
 `watches`, per pull request `at`, the time a start of a watch run last failed; `returns`, per ended
 junior session `ended`, the end it is about, `at`, `step` (`releasing`, `started`, `resting` or
 `done`), `failures`, for `releasing` and `started`, `written`, the time the pass writes on the lane
-line with `none`, and, for an end that `take` claimed, `taken`, the time of the claim;
-`sonnets`, per pull request with a trusted `STOP sonnet-fallback`, `event`, `since` and `at`
-(`script/orchestrator_sonnets.py`);
-`repositories`, the list of repositories with a ledger, as `at` and `names`, or empty; `seats`, per
-repository `at`, the time a pass last tried to seat it or failed to read it; `capped_seats`, per
-session of a seat, the time a pass last found that the cap may have stopped it; `checked`, per
-repository `at` and `activity`, written when the full check found no work, with `cap`, true, when
-the cap dropped a ready issue there; and `holds`, `since`, the time from which failed seats count,
-and `repositories`, per repository `since`, `issue` (its hold issue, or null) and `tried` (the time
-the issue last could not be written, or null). `seats` and `checked` drop every name that is not in
-a list that has names; the names under `holds` stay. It is written through a temporary file and
-`os.replace`. `pass.log` has one line for each pass. A `pass.json` that cannot be parsed refuses the
-pass, because the count of starts is unknown. A pass that holds the lock and fails writes
-`<time> pass: failed <error>` there and exits 1. The folder `pass-briefs/` (0700) holds one brief
-for each repository a pass seated, `<owner>--<repository>.md` (0600), `sweep.md` (0600) for the
-sweeps, `watch--<owner>--<repository>--<N>.md` (0600) for each watch run and `return--<session>.md`
-(0600) for each junior a pass returned a senior to, and
-`sonnet--<owner>--<repo>--<N>.md` (0600) for each Sonnet senior; each stays, because a queued start keeps its
-path and reads it later.
-`drain-<pid>-<n>.log` (0600) holds the output of the `n`th `drain` of the pass whose process is
-`<pid>`. The pass removes it when the command has ended, and leaves it otherwise.
+line with `none`, and, for an end that `take` claimed, `taken`, the time of the claim; `sonnets`,
+per pull request with a trusted `STOP sonnet-fallback`, `event`, `since` and `at`
+(`script/orchestrator_sonnets.py`); `repositories`, the list of repositories with a ledger, as `at`
+and `names`, or empty; `seats`, per repository `at`, the time a pass last tried to seat it or failed
+to read it; `capped_seats`, per session of a seat, the time a pass last found that the cap may have
+stopped it; `checked`, per repository `at` and `activity`, written when the full check found no
+work, with `cap`, true, when the cap dropped a ready issue there; and `holds`, `since`, the time
+from which failed seats count, and `repositories`, per repository `since`, `issue` (its hold issue,
+or null) and `tried` (the time the issue last could not be written, or null). `seats` and `checked`
+drop every name that is not in a list that has names; the names under `holds` stay. It is written
+through a temporary file and `os.replace`. `pass.log` has one line for each pass. A `pass.json` that
+cannot be parsed refuses the pass, because the count of starts is unknown. A pass that holds the
+lock and fails writes `<time> pass: failed <error>` there and exits 1. The folder `pass-briefs/`
+(0700) holds one brief for each repository a pass seated, `<owner>--<repository>.md` (0600),
+`sweep.md` (0600) for the sweeps, `watch--<owner>--<repository>--<N>.md` (0600) for each watch run
+and `return--<session>.md` (0600) for each junior a pass returned a senior to, and
+`sonnet--<owner>--<repo>--<N>.md` (0600) for each Sonnet senior; each stays, because a queued start
+keeps its path and reads it later. `drain-<pid>-<n>.log` (0600) holds the output of the `n`th
+`drain` of the pass whose process is `<pid>`. The pass removes it when the command has ended, and
+leaves it otherwise.
 
 THE STEPS, in order. A step that ends the pass writes its line and exits 0. Take the lock, or print
 that a pass is running. End when the fleet is paused (`paused`). End when the checkout that holds
@@ -55,15 +55,14 @@ hexadecimal digits and is a directory. Anything else gives none: the pass notes 
 (<message>)`, starts no review, sweep, watch run or seat, and rests nothing for it. The pass
 itself, its hand-offs, its queued starts (a queued seat or sweep included) and the seniors it
 returns use the code of this checkout. After a move that goes on, the state is read again, and a
-fleet paused meanwhile ends the pass (`paused`). End when no slot is free
-(`slots-full`). When no review, hand-off or queued start waits and every free slot is spoken for,
-end without a read of GitHub (`seat-slots`), unless a sweep is due or an
-ended junior waits to be returned to. A ledger that cannot be read fails the pass before anything
-starts. End on the daily limit (`daily-limit`, `[pass] starts_per_day`). End on
-`credit-<word>` when the word allows nothing and no review waits: reviews run on the Claude
-subscription, so the word of the fleet's provider does not stop them. End when GitHub's hourly
-GraphQL or REST allowance is under `GITHUB_FLOOR` (`github-low`) or cannot be read
-(`github-failed`).
+fleet paused meanwhile ends the pass (`paused`). End when no slot is free (`slots-full`). When no
+review, hand-off or queued start waits and every free slot is spoken for, end without a read of
+GitHub (`seat-slots`), unless a sweep is due or an ended junior waits to be returned to. A ledger
+that cannot be read fails the pass before anything starts. End on the daily limit (`daily-limit`,
+`[pass] starts_per_day`). End on `credit-<word>` when the word allows nothing and no review waits:
+reviews run on the Claude subscription, so the word of the fleet's provider does not stop them. End
+when GitHub's hourly GraphQL or REST allowance is under `GITHUB_FLOOR` (`github-low`) or cannot be
+read (`github-failed`).
 
 THE REVIEWS. When a review waits and does not rest after a failure, run `script/review_wait next`
 of the checkout that `run_root` gives, once, so that the shepherd that follows a review uses it too.
@@ -115,9 +114,9 @@ on a lane that a Flash senior specified, and holds the others, leaving the line,
 <pull request> (<why>)`: `claude lane`, `unknown parent`, `security` (the label, or 100 labels),
 `sonnet fallback` (a comment line `STOP sonnet-fallback`, or over 100 comments), `no worktree` and
 `over the limit` (`RETURN_LIMIT` senior starts on the pull request in 24 hours). A lane held as
-`sonnet fallback` is the next step's. Where the line is
-the pass's own, the hold writes the junior's owner back in the same pass, as giving up does below,
-and then counts `return-held`; when that edit fails, the record stays `releasing` for the next pass.
+`sonnet fallback` is the next step's. Where the line is the pass's own, the hold writes the junior's
+owner back in the same pass, as giving up does below, and then counts `return-held`; when that edit
+fails, the record stays `releasing` for the next pass.
 
 For each other one, while a slot, the daily limit and the credit allow, the pass takes the brief
 from `script/opencode_junior wait <session> --timeout 0` and adds a last line that repeats the rule
@@ -145,8 +144,8 @@ slot and no start once the pass gets this far; one that ends before this step (`
 `daily-limit` or `credit-<word>`) leaves it for a later pass.
 
 THE SONNET SENIORS. After the returns and before the sweep, a pass starts the Claude Sonnet senior
-of each lane that is due, or releases the lane for the next pass
-(`script/orchestrator_sonnets.py`, "THE SONNET SENIORS").
+of each lane that is due, or releases the lane for the next pass (`script/orchestrator_sonnets.py`,
+"THE SONNET SENIORS").
 
 THE SWEEP. The hourly sweep of `skills/queue/SKILL.md` ("The hourly sweep") starts after the queued
 starts and before the seats, when a slot is free, the day has a start left, the credit word allows
@@ -265,15 +264,15 @@ opencode waits without an error at the provider's five-hour limit.
 
 A DRY RUN does not fetch or move its checkout. It takes no lock, runs no `stable_worktree make`,
 `review_wait`, `junior-start`, `drain`, `wait` or `start`, runs no command for the Sonnet seniors
-but `git remote get-url origin` and `git worktree list --porcelain`, assumes that each start succeeds and
-writes no file of the pass; reading the state may create the launcher's own
+but `git remote get-url origin` and `git worktree list --porcelain`, assumes that each start
+succeeds and writes no file of the pass; reading the state may create the launcher's own
 `orchestrator.json.lock`. It prints `would start review <pull request>`, `would start junior
 <session> <pull request>`, `would start queued <owner> <lane>`, `would return <pull request>` or
 `skip return <pull request> <why>` (after the one read; it runs no `wait` and edits nothing), `would
-sweep` or `skip sweep <word>`, `would watch <pull request>`, `would start sonnet <pull request>`, `would release <pull request>` or `skip sonnet
-<pull request> <reason>`, `would hold <repository> (<session>
-<session>)`, `would seat
-<repository> (<reference>)` and, for each repository it drops, `skip <repository> <reason>`.
+sweep` or `skip sweep <word>`, `would watch <pull request>`, `would start sonnet <pull request>`,
+`would release <pull request>` or `skip sonnet <pull request> <reason>`, `would hold <repository>
+(<session> <session>)`, `would seat <repository> (<reference>)` and, for each repository it drops,
+`skip <repository> <reason>`.
 
 BUGS. A record that is `hand-off-starting` is counted and never touched; a person looks at it. An
 edit that somebody else makes to the body of a pull request between the read and the write of a
