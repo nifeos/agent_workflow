@@ -55,8 +55,9 @@ BUGS.
 7. The state grows by one key for each trusted comment and event, and is never pruned by age.
 8. An untrusted item, or one whose trust cannot be decided, prints its marker at each read that
    lists it. A transferred item stays in `again` for good if GitHub keeps failing it.
-9. Each listed item costs its text and its whole timeline again (#213), and an outside pull request
-   two reads of the budget.
+9. Each listed item costs its text and its whole timeline again, however long; `trust.py` caps
+   only its own read of an outside issue's timeline. An outside pull request costs two reads of the
+   budget.
 10. The logins in `[trust] review_bots` and `wait_bots` are trusted for nothing here.
 11. A timeline read through the App's allowance (`script/gh_reads.py`) may leave out an event that
     names a private repository.
@@ -571,6 +572,11 @@ class _Fake:
             return self._timeline(int(args[2].split('/')[4]), *args[3:])
         if args[:2] == ('api', 'graphql'):
             return self._graphql(args)
+        if args[:1] == ('api',) and args[2:] == ('--jq', trust.PROJECTION):
+            match = re.fullmatch(
+                r'repos/o/r/issues/(\d+)/timeline\?per_page=100&page=(\d+)', args[1])
+            if match:
+                return self._timeline_page(int(match.group(1)), int(match.group(2)))
         if args[:3] == ('api', '-H', 'Accept: application/vnd.github.full+json'):
             return self._full(args[3])
         if args[:1] == ('api',) and args[2:] == ('--jq', trust.ITEM_PROJECTION):
@@ -612,16 +618,19 @@ class _Fake:
                        for number in numbers[page * size:(page + 1) * size])
         return '\n'.join(out) + '\n'
 
+    def _timeline_page(self, number, page):
+        entries = self.timelines.get(number, [])[(page - 1) * 100:page * 100]
+        found = [
+            {'event': e['event'], 'created_at': e['created_at'],
+             'label': e.get('label', {}).get('name'),
+             'actor': {'login': e['actor']['login'], 'type': e['actor']['type']},
+             'app': False}
+            for e in entries if e['event'] in ('labeled', 'unlabeled', 'renamed')]
+        return ''.join(json.dumps(line) + '\n' for line in (len(entries), *found))
+
     def _timeline(self, number, flag, projection):
         events = self.timelines.get(number, [])
-        if flag == '--jq' and projection == trust.PROJECTION:
-            found = [
-                {'event': e['event'], 'created_at': e['created_at'],
-                 'label': e.get('label', {}).get('name'),
-                 'actor': {'login': e['actor']['login'], 'type': e['actor']['type']},
-                 'app': False}
-                for e in events if e['event'] in ('labeled', 'unlabeled', 'renamed')]
-        elif flag == '--jq' and projection == TIMELINE_COPY:
+        if flag == '--jq' and projection == TIMELINE_COPY:
             found = []
             for e in events:
                 if e['event'] in ('mentioned', 'subscribed', 'unsubscribed'):

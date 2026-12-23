@@ -519,10 +519,10 @@ the session outside runs `script/opencode_junior junior-start <session>` (`skill
 "The junior hand-off"). The junior carries out the whole specification, gates and pushes included,
 and ends with an `Outcome:` line. The agent that launched the senior runs `script/opencode_junior
 wait`. When the junior ends, that agent, or a pass, for an end that nobody took in ten minutes,
-releases the junior's owner and launches a fresh senior with the waiter's output: the returning
-senior on `done`, an answering senior on `stopped` or `failed`. The returning senior judges the diff
-against the specification, runs the code review, and finishes the lane (`agents/senior-engineer.md`,
-"Return").
+claims the end (for an agent, `script/orchestrator take <session>`), releases the junior's owner and
+launches a fresh senior with the waiter's output: the returning senior on `done`, an answering
+senior on `stopped` or `failed`. The returning senior judges the diff against the specification,
+runs the code review, and finishes the lane (`agents/senior-engineer.md`, "Return").
 
 The three phases run on the model in "Model routing" above, and `agents/senior-engineer.md` ("The
 bracket") states the same table. `script/opencode_junior check` reads that table and fails when it
@@ -548,8 +548,9 @@ Some work stays on Claude:
   roles as opencode subagents and runs `script/opencode_junior wait` and `script/pr_wait` in the
   foreground of a turn, since opencode has no background command that wakes it. On a sweep, each
   pull request that needs a watch run gets the local state annotation `parked: sweep (no watch
-  run)` and a `WAITING watch <owner>/<repo>#<N>` line in its report; whoever launched the shepherd
-  starts one `watch` run for each line, which holds a launcher slot until it ends
+  run)` and a `WAITING watch <owner>/<repo>#<N>` line in its report; whoever launched the shepherd,
+  or a pass on that host, starts one `watch` run for each line, which holds a launcher slot until it
+  ends
   (`skills/queue/SKILL.md`, "The watch run"). Either way its mechanical actions go to DeepSeek
   V4.1 Flash 1017 juniors through `script/opencode_junior`.
 - The Claude Sonnet senior of a lane whose plan was sent back twice. It runs under Claude Code,
@@ -615,7 +616,8 @@ person runs `pause` and `start`: both are refused inside a session the launcher 
 `status` is allowed there, since it changes nothing. A damaged gate, which refuses every start and
 every command of `script/orchestrator`, is repaired by removing the `gate` key from the
 orchestrator's state file while no launcher runs; no key means started.
-`script/orchestrator timer off` is the one command that a damaged gate does not refuse.
+`script/orchestrator timer off` and `script/orchestrator take` are the two commands that a damaged
+gate does not refuse.
 
 ### One pass
 
@@ -624,8 +626,9 @@ on the host. `script/orchestrator pass` does one round and exits. Work that alre
 host starts before new work, in this order: the plan and final reviews that found no slot or that a
 sweep queued (`script/review_wait next`), the juniors whose hand-offs wait (oldest first), the
 starts that the launcher queued (`script/opencode_junior drain`, once for each), a senior for each
-junior that ended and that nobody took in ten minutes, the hourly sweep when it is due, and then a
-repository owner in each repository that passes the seating tests of `skills/queue/SKILL.md`, while
+junior that ended and that nobody took in ten minutes, the hourly sweep when it is due, the watch
+runs that an ended sweep, shepherd or senior asks for, and then a repository owner in each
+repository that passes the seating tests of `skills/queue/SKILL.md`, while
 two slots are free for each. A sweep is due when the previous one began an hour ago or longer and
 none runs or is queued, and it needs one slot. The two free slots are for the owner and its first
 lane. A running owner that has no lane keeps the second one, in later passes too, and only new
@@ -633,10 +636,12 @@ owners are held back by it. Reviews run on the Claude subscription, so they star
 credit word of the fleet's provider is. Under `order = "earliest-deadline-first"` a hand-off behind
 an earlier queued deadline waits for a later pass. A pass returns a senior only where a Flash senior
 specified the lane, and it releases the junior's owner first (`script/orchestrator_pass.py`, "THE
-RETURNS"). A pass calls no model and waits for no run. A person runs it, or the timer below, once a
-person has turned that on. Like `pause` and `start`, it is refused inside a session the launcher
-started. `script/orchestrator pass --dry-run` prints what a pass would do, starts nothing and is
-allowed there. `script/orchestrator status` also prints the last pass.
+RETURNS"). It does so while a sweep runs too, and an agent that routes an ended junior itself runs
+`script/orchestrator take <session>` first. A pass calls no model and waits for no run. A person
+runs it, or the timer below, once a person has turned that on. Like `pause` and `start`, it is
+refused inside a session the launcher started. `script/orchestrator pass --dry-run` prints what a
+pass would do, starts nothing and is allowed there. `script/orchestrator status` also prints the
+last pass.
 
 A pass ends without a start when the fleet is paused, when the checkout that holds the launcher is
 on a branch, when it moved the checkout, when its checkout has changes or could not be moved, when
@@ -705,10 +710,10 @@ is a run that outlived its pass, as it should.
 
 A pass starts, within the limits above: the plan and final reviews that wait for a slot; the juniors
 whose hand-offs wait; the senior that follows a junior; the starts that the launcher queued; the
-hourly sweep; and a repository owner in each repository that has work. It does not start: the watch
-runs that a sweep asks for (nifeos/agent_workflow#474); the senior that answers a review, which the
-next sweep starts; a run that a reboot or a signal cut short (nifeos/agent_workflow#387); a senior
-on Claude for a security lane; a Claude Sonnet senior after a second send-back, which
+hourly sweep; the watch runs that an ended sweep, shepherd or senior asks for; and a repository
+owner in each repository that has work. It does not start: the senior that answers a review, which
+the next sweep starts; a run that a reboot or a signal cut short (nifeos/agent_workflow#387); a
+senior on Claude for a security lane; a Claude Sonnet senior after a second send-back, which
 `script/opencode_junior` starts from `STOP sonnet-fallback` when the session that runs the
 orchestrator asks it (`skills/queue/SKILL.md`, "The Sonnet senior"); and anything that waits on a
 person's ruling. It merges nothing itself: the runs it starts arm pull requests by their own rules.
