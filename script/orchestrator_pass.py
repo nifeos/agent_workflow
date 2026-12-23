@@ -5,11 +5,11 @@ sweep when it is due, then seat repository owners.
 `script/orchestrator` imports this module for `pass`, `take` and `status`; it is not a command. A
 pass calls no model and waits for no run. It starts, in this order, the plan and final reviews that
 wait, the junior hand-offs that wait (oldest first), the starts that the launcher queued, the
-seniors for the juniors that ended and that nobody took, the Claude Sonnet seniors that are due, the
-sweep that is due, the watch runs that ended runs ask for, and then a repository owner in each
-repository that passes the seating tests of `skills/queue/SKILL.md` ("Seating owners"), within the
-limits below. A person runs it, or the timer that `script/orchestrator timer on` installs; nothing
-here starts, enables or installs a unit.
+seniors for the juniors that ended and that nobody took, the Claude Sonnet and Opus seniors that are
+due, the sweep that is due, the watch runs that ended runs ask for, and then a repository owner in
+each repository that passes the seating tests of `skills/queue/SKILL.md` ("Seating owners"), within
+the limits below. A person runs it, or the timer that `script/orchestrator timer on` installs;
+nothing here starts, enables or installs a unit.
 
 THE FILES, in the folder of the orchestrator's state file, created 0600. `pass.lock` is held by the
 one pass that runs, or for a moment by a `take`. `pass.json` holds `hand_offs`, per session `at`,
@@ -19,27 +19,28 @@ last 24 hours' starts; `sweep`, `at`, the time a pass last tried to start a swee
 junior session `ended`, the end it is about, `at`, `step` (`releasing`, `started`, `resting` or
 `done`), `failures`, for `releasing` and `started`, `written`, the time the pass writes on the lane
 line with `none`, and, for an end that `take` claimed, `taken`, the time of the claim; `sonnets`,
-per pull request with a trusted `STOP sonnet-fallback`, `event`, `since` and `at`
-(`script/orchestrator_sonnets.py`); `repositories`, the list of repositories with a ledger, as `at`
-and `names`, or empty; `seats`, per repository `at`, the time a pass last tried to seat it or failed
-to read it; `capped_seats`, per session of a seat, the time a pass last found that the cap may have
-stopped it; `checked`, per repository `at` and `activity`, written when the full check found no
-work, with `cap`, true, when the cap dropped a ready or an untriaged issue there; `untriaged`, per
-repository `issues`, the digest of the untriaged issues of its last seat for them, `seats`, how
-many it has had for that digest, and `at`, the time of the newest; and `holds`, `since`, the time
-from which failed seats count, and `repositories`, per repository `since`, `issue` (its hold issue,
-or null) and `tried` (the time the issue last could not be written, or null). `seats`, `checked` and
-`untriaged` drop every name that is not in a list that has names; the names under `holds` stay. It
-is written through a temporary file and `os.replace`. `pass.log` has one line for each pass. A
-`pass.json` that cannot be parsed refuses the pass, because the count of starts is unknown. A pass
-that holds the lock and fails writes `<time> pass: failed <error>` there and exits 1. The folder
-`pass-briefs/` (0700) holds one brief for each repository a pass seated, `<owner>--<repository>.md`
-(0600), `sweep.md` (0600) for the sweeps, `watch--<owner>--<repository>--<N>.md` (0600) for each
-watch run, `return--<session>.md` (0600) for each junior a pass returned a senior to, and
-`sonnet--<owner>--<repo>--<N>.md` (0600) for each Sonnet senior; each stays, because a queued start
-keeps its path and reads it later. `drain-<pid>-<n>.log` (0600) holds the output of the `n`th
-`drain` of the pass whose process is `<pid>`. The pass removes it when the command has ended, and
-leaves it otherwise.
+per pull request with a trusted `STOP sonnet-fallback`, and over a `claude_seniors` of 0 per Opus
+lane, `event`, `since` and `at` (`script/orchestrator_sonnets.py`); `repositories`, the list of
+repositories with a ledger, as `at` and `names`, or empty; `seats`, per repository `at`, the time a
+pass last tried to seat it or failed to read it; `capped_seats`, per session of a seat, the time a
+pass last found that the cap may have stopped it; `checked`, per repository `at` and `activity`,
+written when the full check found no work, with `cap`, true, when the cap dropped a ready or an
+untriaged issue there; `untriaged`, per repository `issues`, the digest of the untriaged issues of
+its last seat for them, `seats`, how many it has had for that digest, and `at`, the time of the
+newest; and `holds`, `since`, the time from which failed seats count, and `repositories`, per
+repository `since`, `issue` (its hold issue, or null) and `tried` (the time the issue last could not
+be written, or null). `seats`, `checked` and `untriaged` drop every name that is not in a list that
+has names; the names under `holds` stay. It is written through a temporary file and `os.replace`.
+`pass.log` has one line for each pass. A `pass.json` that cannot be parsed refuses the pass, because
+the count of starts is unknown. A pass that holds the lock and fails writes `<time> pass: failed
+<error>` there and exits 1. The folder `pass-briefs/` (0700) holds one brief for each repository a
+pass seated, `<owner>--<repository>.md` (0600), `sweep.md` (0600) for the sweeps,
+`watch--<owner>--<repository>--<N>.md` (0600) for each watch run, `return--<session>.md` (0600) for
+each junior a pass returned a senior to, and `sonnet--<owner>--<repo>--<N>.md` (0600) for each
+Sonnet senior and `opus--<owner>--<repo>--<N>.md` (0600) for each Opus senior; each stays, because a
+queued start keeps its path and reads it later. `drain-<pid>-<n>.log` (0600) holds the output of the
+`n`th `drain` of the pass whose process is `<pid>`. The pass removes it when the command has ended,
+and leaves it otherwise.
 
 THE STEPS, in order. A step that ends the pass writes its line and exits 0. Take the lock, or print
 that a pass is running. End when the fleet is paused (`paused`). End when the checkout that holds
@@ -147,7 +148,9 @@ slot and no start once the pass gets this far; one that ends before this step (`
 
 THE SONNET SENIORS. After the returns and before the sweep, a pass starts the Claude Sonnet senior
 of each lane that is due, or releases the lane for the next pass (`script/orchestrator_sonnets.py`,
-"THE SONNET SENIORS").
+"THE SONNET SENIORS"). Over a `claude_seniors` of 0 in `[host]` the same step starts the Claude Opus
+senior of a security lane that is due ("THE OPUS SENIORS" there). At 0, which it is when absent, it
+starts none.
 
 THE SWEEP. The hourly sweep of `skills/queue/SKILL.md` ("The hourly sweep") starts after the queued
 starts and before the seats, when a slot is free, the day has a start left, the credit word allows
@@ -302,16 +305,17 @@ session states on this host; `credit_word` gives the rule. A timeout counts as a
 opencode waits without an error at the provider's five-hour limit.
 
 A DRY RUN does not fetch or move its checkout. It takes no lock, runs no `stable_worktree make`,
-`review_wait`, `junior-start`, `drain`, `wait` or `start`, runs no command for the Sonnet seniors
+`review_wait`, `junior-start`, `drain`, `wait` or `start`, runs no command for the Claude seniors
 but `git remote get-url origin` and `git worktree list --porcelain`, assumes that each start
 succeeds and writes no file of the pass; reading the state may create the launcher's own
 `orchestrator.json.lock`. It prints `would start review <pull request>`, `would start junior
 <session> <pull request>`, `would start queued <owner> <lane>`, `would return <pull request>` or
 `skip return <pull request> <why>` (after the one read; it runs no `wait` and edits nothing), `would
 sweep` or `skip sweep <word>`, `would watch <pull request>`, `would start sonnet <pull request>`,
-`would release <pull request>` or `skip sonnet <pull request> <reason>`, `would hold <repository>
-(<session> <session>)`, `would seat <repository> (<reference>)` and, for each repository it drops,
-`skip <repository> <reason>`.
+`would release <pull request>` or `skip sonnet <pull request> <reason>`, and for an Opus lane `would
+start opus <pull request>`, `would release <pull request>` or `skip opus <pull request> <reason>`,
+`would hold <repository> (<session> <session>)`, `would seat <repository> (<reference>)` and, for
+each repository it drops, `skip <repository> <reason>`.
 
 BUGS. A record that is `hand-off-starting` is counted and never touched; a person looks at it. An
 edit that somebody else makes to the body of a pull request between the read and the write of a
@@ -371,12 +375,12 @@ the checkout right. Under `earliest-deadline-first`, new work that is refused a 
 queue, and the queue can then hold back the hand-off that the slot was kept for, when its deadline
 is the earlier one. The next pass drains it first, as it does any queued start with the earlier
 deadline. A returning senior that a sweep starts, a junior that its senior starts directly, a
-Sonnet senior and a shepherd (a sweep, a watch run or the follow-up of a review) count as new work,
+Claude senior and a shepherd (a sweep, a watch run or the follow-up of a review) count as new work,
 since `admit` cannot tell them from it. They are queued, and stay queued after the note has
 expired, until a pass or a `drain` starts them. While every slot is taken, a pass also counts work
 that something other than a slot holds: an owner at `per_owner`, a return that GitHub would hold,
 or a credit word that allows nothing. A slot that then frees stays empty until the next pass. No
-slot is kept for a sweep, a watch run or a Sonnet senior that is due, so in a busy pool new work
+slot is kept for a sweep, a watch run or a Claude senior that is due, so in a busy pool new work
 can go first. A seat whose first lane is refused a kept slot ends without a lane, so its repository
 rests `IDLE_REST_MINUTES` as after an idle seat; one refused for full slots rests the same way.
 
@@ -2322,13 +2326,14 @@ class Round:
     # -- the Sonnet seniors --
 
     def sonnets(self, free, limit, allowed):
-        """Start the Claude Sonnet seniors that are due (`script/orchestrator_sonnets.py`):
+        """Start the Claude seniors that are due (`script/orchestrator_sonnets.py`):
         `(free, allowed, stop)`, where `stop` ends the pass's new starts."""
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'orchestrator_sonnets.py')
         step = self.junior.load_beside('orchestrator_sonnets', path)
         passing = types.SimpleNamespace(
             HAND_OFF_MINUTES=HAND_OFF_MINUTES, RETURN_MAY_ARM=RETURN_MAY_ARM,
-            START_SECONDS=START_SECONDS, STOP_SECONDS=STOP_SECONDS, ReadFailed=ReadFailed,
+            START_SECONDS=START_SECONDS, STOP_SECONDS=STOP_SECONDS, LINE_LIMIT=LINE_LIMIT,
+            ReadFailed=ReadFailed,
             parse_time=parse_time, stamp=stamp, session_states=session_states,
             ledger_agents=ledger_agents, lane_runs=lane_runs, return_entry=return_entry,
             reowned=reowned)
@@ -3166,14 +3171,15 @@ def selftest(junior, module):
 
     def policy_text(slots=4, limit=None, order='oldest-waiting-first', per_owner=1,
                     seat_first=None, seat_skip=None, seats_max=None, unfinished_limit=None,
-                    unfinished_exempt=None):
+                    unfinished_exempt=None, claude_seniors=None):
         def lines(**values):
             return ''.join(f'{key} = {json.dumps(value)}\n' for key, value in values.items()
                            if value is not None)
 
         text = (f'[host]\nslots = {slots}\nper_owner = {per_owner}\ndisk_floor_gb = 0\n'
                 'reserve_usd = 1.0\n'
-                + lines(unfinished_limit=unfinished_limit, unfinished_exempt=unfinished_exempt)
+                + lines(unfinished_limit=unfinished_limit, unfinished_exempt=unfinished_exempt,
+                        claude_seniors=claude_seniors)
                 + f'\n[remediate]\nprune_command = ""\n\n[queue]\norder = "{order}"\n')
         passes = lines(starts_per_day=limit, seat_first=seat_first, seat_skip=seat_skip,
                        seats_max=seats_max)
@@ -8341,8 +8347,11 @@ def selftest(junior, module):
                                   author=stranger)
 
             def lane(number=3, owner='none', comments=None, reviews=(), labels=(), draft=True,
-                     fork=False, author=member, branch='lane/x', security=True, edited=None):
-                body = body_of(owner) + ('\nSecurity: no\n' if security else '')
+                     fork=False, author=member, branch='lane/x', security=True, edited=None,
+                     stated=None):
+                if stated is None:
+                    stated = 'Security: no' if security else None
+                body = body_of(owner) + ('' if stated is None else f'\n{stated}\n')
                 return {'number': number, 'repository': {'nameWithOwner': 'nifeos/r'},
                         'headRefName': branch, 'isDraft': draft, 'isCrossRepository': fork,
                         'body': body, 'author': author, 'createdAt': '2026-12-01T08:00:00Z',
@@ -8385,9 +8394,9 @@ def selftest(junior, module):
                 return passed(Commands() if commands is None else commands, gh, **options)
 
             @contextlib.contextmanager
-            def lanes(per_owner=3, seniors=True, **options):
+            def lanes(per_owner=3, seniors=True, claude_seniors=None, **options):
                 with scratch(**options):
-                    set_policy(per_owner=per_owner)
+                    set_policy(per_owner=per_owner, claude_seniors=claude_seniors)
                     if seniors:
                         senior_ran()
                     yield
@@ -8818,6 +8827,276 @@ def selftest(junior, module):
                     r = passing(Board(lane()))
                     got.append((r.code, sonnet_starts_in(r)))
                 expect('sonnet pass.json malformed', got, [(1, [])] * 4)
+
+            # -- the Opus seniors --
+
+            def opus_starts_in(result):
+                return [call for call in result.commands.calls
+                        if call[2] == 'start' and junior.CLAUDE_OPUS in call]
+
+            def opus_parts(result):
+                return [part for part in result.parts
+                        if part.startswith(('opus', 'claude-', 'github-'))]
+
+            def opus_brief(number=3):
+                return os.path.join(folder(module), 'pass-briefs', f'opus--nifeos--r--{number}.md')
+
+            def opus_argv(worktree=tree, number=3):
+                return [sys.executable, script, 'start', worktree, opus_brief(number), '--agent',
+                        'senior-engineer', '--parent', 'none', '--model', junior.CLAUDE_OPUS,
+                        '--detach', '--pull-request', f'nifeos/r#{number}']
+
+            plan_wait = said('WAITING plan-review x', 10, 30, number=2)
+            final_wait = said('WAITING final-review x', 12, 30, number=4)
+
+            def secure(number=3, **changes):
+                '''An Opus lane with an answered plan review.'''
+                return lane(number, **dict({'security': False, 'stated': 'Security: yes',
+                                            'comments': [plan_wait], 'reviews': [reviewed()]},
+                                           **changes))
+
+            def labelled(number=3, **changes):
+                return secure(number, **dict({'stated': None, 'labels': ['security']}, **changes))
+
+            def sonnet_lane(number=5):
+                return lane(number)
+
+            with lanes(claude_seniors=1):
+                gh = Board(secure())
+                r = passing(gh)
+                url = 'https://github.com/nifeos/r/pull/3#r9'
+                expect('opus answered review',
+                       (r.commands.calls, contents(opus_brief()), entries(), r.parts[-1],
+                        gh.edits),
+                       ([opus_argv()], f'plan-review {url} {sonnet_pr}\n\n{may_arm}\n',
+                        {sonnet_key: {'event': f'plan-review {url}', 'since': stamp(now),
+                                      'at': stamp(now)}},
+                        f'opus {seat_session} {sonnet_pr}', []))
+                gh.put(secure(comments=[plan_wait, final_wait],
+                              reviews=[reviewed(), reviewed(hour=13, number=8)]))
+                url = 'https://github.com/nifeos/r/pull/3#r8'
+                r = passing(gh, at=later(1))
+                expect('opus answered review',
+                       (opus_starts_in(r), contents(opus_brief()),
+                        entries()[sonnet_key]['event'], r.parts[-1]),
+                       ([opus_argv()], f'final-review {url} {sonnet_pr}\n\n{may_arm}\n',
+                        f'final-review {url}', f'opus {seat_session} {sonnet_pr}'))
+
+            with lanes(claude_seniors=1):
+                r = passing(Board(labelled()))
+                expect('opus by its label', opus_starts_in(r), [opus_argv()])
+
+            got = []
+            for bound_of in (None, 0):
+                with lanes(claude_seniors=bound_of):
+                    empty = Board()
+                    passing(empty)
+                for one in (secure(), labelled()):
+                    with lanes(claude_seniors=bound_of):
+                        gh = Board(one)
+                        r = passing(gh)
+                        got.append((r.commands.calls, entries(), opus_parts(r),
+                                    gh.reads == empty.reads))
+            expect('opus at a bound of 0', got, [([], {}, [], True)] * 4)
+
+            got = {}
+            for case, one in (
+                    ('no wait line', secure(comments=[], reviews=[])),
+                    ('unanswered', secure(reviews=[])),
+                    ('a stranger reviews', secure(reviews=[reviewed(author=stranger)])),
+                    ('unknown junior', secure(comments=[said(
+                        f'WAITING junior {sid("f")} on {sonnet_pr}', 10, 30)])),
+                    ('ask', secure(comments=[plan_wait, said('Ask: which?', 10, 40)])),
+                    ('held', labelled(labels=['security', 'needs-architect'])),
+                    ('bench', labelled(labels=['security', 'needs-bench'])),
+                    ('fork', secure(fork=True)), ('ready', secure(draft=False)),
+                    ('untrusted author', secure(author=stranger)),
+                    ('not security', secure(stated='Security: no')),
+                    ('both lines', secure(stated='Security: yes\nSecurity: no')),
+                    ('a sentence', secure(stated='It is not Security: yes work.')),
+                    ('another owner', secure(owner='claude-code@h/y'))):
+                with lanes(claude_seniors=1):
+                    gh = Board(one)
+                    r = passing(gh)
+                    got[case] = (len(starts_of(r)), len(gh.edits), r.code)
+            expect('opus not due', got, dict.fromkeys(got, (0, 0, 0)))
+
+            got = []
+            for bound_of in (1, 0):
+                with lanes(claude_seniors=bound_of):
+                    r = passing(Board(secure(comments=[stop_comment, plan_wait])))
+                    got.append((len(opus_starts_in(r)), len(sonnet_starts_in(r))))
+            expect('opus and a STOP', got, [(1, 0), (0, 1)])
+
+            claude_parent = {'harness': 'claude-code', 'model': junior.CLAUDE_OPUS}
+
+            def handed_off(parent=claude_parent, **changes):
+                '''An Opus lane whose ended junior is named on the owner line: `(gh, state)`.'''
+                state = ended('e', worktree=tree, parent=dict(parent))
+                line = said(f"WAITING junior-start {state['session']} on {sonnet_pr}", 10, 30)
+                return secure(comments=[line], reviews=[], owner=state['owner'], **changes), state
+
+            with lanes(claude_seniors=1):
+                one, state = handed_off()
+                gh = Board(one)
+                r = passing(gh, returning())
+                expect('opus release',
+                       (opus_starts_in(r), gh.body().split('\r\n')[0], opus_parts(r), entries()),
+                       ([], lane_line('none', now_minutes), [f'opus-released {sonnet_pr}'], {}))
+                r = passing(gh, returning(), at=later(1))
+                expect('opus release then start', (opus_starts_in(r), contents(opus_brief())),
+                       ([opus_argv()],
+                        junior.return_brief(state, 'def') + '\n' + may_arm + '\n'))
+
+            got = []
+            for changes in ({'stated': 'Security: no', 'labels': ['security']},
+                            {'stated': 'Security: yes\nSecurity: no'}):
+                with lanes(claude_seniors=1):
+                    one, state = handed_off(**changes)
+                    gh = Board(one)
+                    r = passing(gh, returning())
+                    got.append((len(gh.edits), opus_parts(r)))
+            expect('opus release by its label and not of both lines', got,
+                   [(1, [f'opus-released {sonnet_pr}']), (0, [])])
+
+            with lanes(claude_seniors=1):
+                one, state = handed_off(parent={})
+                gh = Board(one)
+                commands = returning()
+                commands.answers[('start', tree)] = refuse('opus senior')
+                r = passing(gh, commands)
+                first = ([part for part in r.parts if part.startswith('return')], opus_parts(r))
+                r = passing(gh, returning(), at=later(1))
+                expect('opus release after a refused return', (first, opus_starts_in(r)),
+                       (([f'return-failed 1 ({sonnet_pr} opus senior)'], []), [opus_argv()]))
+
+            class ManyFiles(Board):
+                '''A board whose proof read shows more files than it holds.'''
+
+                def sonnet_read(self, args):
+                    answer = super().sonnet_read(args)
+                    if answer is None or 'query=' + proof_query not in args:
+                        return answer
+                    found = json.loads(answer)
+                    found['data']['repository']['pullRequest']['files']['totalCount'] = 101
+                    return json.dumps(found)
+
+            with lanes(claude_seniors=1):
+                one, state = handed_off()
+                gh = ManyFiles(one)
+                r = passing(gh, returning())
+                expect('opus release refused by the proof',
+                       (gh.edits, opus_starts_in(r), opus_parts(r)),
+                       ([], [], [f'opus-held 1 ({sonnet_pr} it has more files than one read '
+                                 'shows)']))
+                r = passing(gh, returning(), at=later(30))
+                expect('opus release refused rests', opus_parts(r),
+                       [f'opus-rests 1 ({sonnet_pr})'])
+
+            did_not_start = 'Claude Code did not start the senior-engineer: x'
+
+            def refusal_of(bound_of, minutes, model=junior.CLAUDE_OPUS, after=None,
+                           summary=f'launcher error: {did_not_start}', refused=False):
+                '''A pass after a Claude senior that did not start `minutes` ago, `after` being how
+                long ago a later one ran: `(Claude starts, seats, parts)`.'''
+                with lanes(5, claude_seniors=bound_of):
+                    senior_ran('q', tree, model, minutes, code='launcher error', summary=summary)
+                    if after is not None:
+                        senior_ran('s', tree, model, after)
+                    gh = Board(secure(3), secure(4), sonnet_lane(), world=World('o/r'))
+                    calls = {('start', tree): refuse('nope')} if refused else {}
+                    r = passing(gh, Commands(calls))
+                    claude = opus_starts_in(r) + sonnet_starts_in(r)
+                    seats = [call for call in starts_of(r) if '--repository' in call]
+                    return len(claude), len(seats), opus_parts(r), gh.edits
+
+            rests = [f'claude-rests 1 ({did_not_start})']
+            expect('opus subscription refused',
+                   [refusal_of(2, 10), refusal_of(2, 10, junior.CLAUDE_SONNET),
+                    refusal_of(2, 10, summary='\n')],
+                   [(0, 1, rests, []), (0, 1, rests, []),
+                    (0, 1, ['claude-rests 1 (no reason given)'], [])])
+            expect('opus subscription refused: after the rest, one try',
+                   [refusal_of(2, 61)[:2], refusal_of(2, 61, refused=True)[:2],
+                    refusal_of(2, 61, after=5)[0]], [(1, 1), (1, 1), 3])
+            expect('opus subscription refused: at a bound of 0',
+                   refusal_of(0, 10)[:2], (1, 1))
+
+            got = []
+            for model in (junior.CLAUDE_OPUS, junior.CLAUDE_SONNET):
+                with lanes(claude_seniors=1):
+                    with running('o', agent='senior-engineer', model=model,
+                                 pull_request='nifeos/r#9', started=stamp(now)):
+                        r = passing(Board(secure(), sonnet_lane()))
+                    got.append((len(opus_starts_in(r)), len(sonnet_starts_in(r)), opus_parts(r),
+                                sorted(entries())))
+            full = [f'opus-bound 1 ({sonnet_pr} 1 of 1 Claude seniors run)']
+            expect('opus bound', got, [(0, 1, full, ['nifeos/r#5'])] * 2)
+
+            got = []
+            for bound_of in (1, 2):
+                with lanes(claude_seniors=bound_of):
+                    r = passing(Board(secure(3), secure(4)))
+                    got.append((len(opus_starts_in(r)),
+                                [part for part in opus_parts(r) if part.startswith('opus-')]))
+            expect('opus bound of this pass', got,
+                   [(1, ['opus-bound 1 (nifeos/r#4 1 of 1 Claude seniors run)']), (2, [])])
+
+            def opus_ran(name, code=0):
+                senior_ran(name, tree, junior.CLAUDE_OPUS, 0, code=code)
+
+            with lanes(claude_seniors=1):
+                gh = Board(secure())
+                passing(gh)
+                opus_ran('s', 'launcher error')
+                opus_ran('t', 'launcher error')
+                got = [len(opus_starts_in(passing(gh, at=later(minutes))))
+                       for minutes in (59, 61)]
+                expect('opus two runs: a refusal does not count', got, [0, 1])
+
+            with lanes(claude_seniors=1):
+                gh = Board(secure())
+                passing(gh)
+                opus_ran('s')
+                opus_ran('t')
+                r = passing(gh, at=later(61))
+                expect('opus two runs', (opus_starts_in(r), opus_parts(r)),
+                       ([], [f'opus-held 1 ({sonnet_pr} 2 runs did not move it)']))
+
+            def opus_dry(gh, commands):
+                before = read('pass.json')
+                r = passing(gh, commands, dry=True)
+                return ([line for line in r.lines
+                         if line.startswith(('would start opus', 'would release', 'skip opus'))],
+                        r.commands.calls, gh.edits, read('pass.json') == before)
+
+            with lanes(5, claude_seniors=2):
+                one, state = handed_off()
+                got = opus_dry(Board(one, secure(4), secure(6, reviews=[])), returning())
+                expect('opus dry run', got,
+                       ([f'would release {sonnet_pr}', 'would start opus nifeos/r#4',
+                         'skip opus nifeos/r#6 it waits on plan-review x'], [], [], True))
+
+            with lanes(5, claude_seniors=2):
+                senior_ran('q', tree, junior.CLAUDE_OPUS, 61, code='launcher error')
+                got = opus_dry(Board(secure(3), secure(4)), Commands())
+                expect('opus dry run: one try', got[0], ['would start opus nifeos/r#3'])
+
+            with scratch():
+                set_policy(per_owner=4, claude_seniors=2)
+                senior_ran()
+
+                def refuse_the_third(argv):
+                    if argv[-1] == sonnet_pr:
+                        return refuse('nope')(argv)
+                    return seat_started(argv)
+
+                r = passing(Board(secure(3), secure(4)),
+                            Commands({('start', tree): refuse_the_third}))
+                expect('opus refused start',
+                       ([call[-1] for call in opus_starts_in(r)],
+                        [part for part in opus_parts(r) if part.startswith('opus-')]),
+                       ([sonnet_pr, 'nifeos/r#4'], [f'opus-failed 1 ({sonnet_pr} nope)']))
 
             # -- the kept slots --
 

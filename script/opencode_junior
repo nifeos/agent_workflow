@@ -450,8 +450,8 @@ THE OPUS SENIOR (nifeos/agent_workflow#495). A security lane takes a Claude Opus
 <owner>/<repo>#<N>` starts it, within a bound that the host sets: the number of Claude Code seniors,
 Opus and Sonnet together, that it runs at once. Only an Opus start is refused by it. `senior_bound`
 reads it as `claude_seniors` of `[host]` in the host policy, which is 0 when absent: at 0 the start
-is refused as it is for any other role, and no start reads GitHub for this. Over 0, the start needs
-`--detach` and
+is refused as it is for any other role, and no start reads GitHub for this. A pass starts it
+(`script/orchestrator_sonnets.py`, "THE OPUS SENIORS"). Over 0, the start needs `--detach` and
 `--pull-request` and takes no `--issue`: `a Claude Opus senior needs --detach and --pull-request`.
 No senior runs on Opus 5.5.
 
