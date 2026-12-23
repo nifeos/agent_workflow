@@ -607,20 +607,36 @@ started with. The definition is written by hand, outside `ROLES` and `ROUTES`, s
 `script/opencode_junior check` does not read it. The definition names DeepSeek V4.1 Flash 1017, the
 maintainer's choice for this session.
 
-### Pausing the fleet
+### Pausing and stopping the fleet
 
-To power cycle its host, a person runs `script/orchestrator pause` first. A pause refuses every new
-start on this host, `start`, `continue`, `junior-start` and `drain` alike, with exit 2 and the line
-`the fleet is paused since <time>; a person runs script/orchestrator start`. Runs already going
-finish by themselves, and `script/orchestrator status` shows when none is left. `start` allows
-starts again. The state survives a reboot, and a refused start is not queued, so a pause builds no
-backlog that begins at once. A pause does not end the maintainer's own interactive sessions. Only a
-person runs `pause` and `start`: both are refused inside a session the launcher started, and
-`status` is allowed there, since it changes nothing. A damaged gate, which refuses every start and
-every command of `script/orchestrator`, is repaired by removing the `gate` key from the
-orchestrator's state file while no launcher runs; no key means started.
+To power cycle its host and lose no run, a person runs `script/orchestrator pause` first. A pause
+refuses every new start on this host, `start`, `continue`, `junior-start` and `drain` alike, with
+exit 2 and the line `the fleet is paused since <time>; a person runs script/orchestrator start`.
+Runs already going finish by themselves, and `script/orchestrator status` shows when none is left.
+`start` allows starts again. The state survives a reboot, and a refused start is not queued, so a
+pause builds no backlog that begins at once. A pause does not end the maintainer's own interactive
+sessions. Only a person runs `pause`, `stop` and `start`: all three are refused inside a session the
+launcher started, and `status` is allowed there, since it changes nothing. A damaged gate, which
+refuses every start and every command of `script/orchestrator`, is repaired by removing the `gate`
+key from the orchestrator's state file while no launcher runs; no key means started.
 `script/orchestrator timer off` and `script/orchestrator take` are the two commands that a damaged
 gate does not refuse.
+
+To power cycle at once, a person runs `script/orchestrator stop`. It refuses new starts as a pause
+does, waits 10 minutes for the runs that go to finish by themselves, then ends each one that is
+left through its launcher and prints an `interrupted` line for it. `--grace <minutes>` sets another
+period, and `--now` waits none. Power the host off only after the line `nothing that the launcher
+started is running; the host can be powered off`. On `do not power off the host`, read each process
+that a `still running` line names with `ps -p <pid>`, and wait until they are gone. Run `stop --now`
+again only for a run that is not already ending. A line with `-` for the session can be a canary,
+which `script/canary stop` ends.
+
+After the boot, `script/orchestrator status` still says `stopped since`, and lists what was
+interrupted. `script/orchestrator start` allows starts again. `start` does not resume an
+interrupted run yet (nifeos/agent_workflow#387). After `start`, a pass returns a senior for a junior
+that `stop` ended, within the limits of `script/orchestrator_pass.py`, and the next sweep queues an
+interrupted review again. No pass returns a run listed as `lost`: a person continues it or starts it
+again.
 
 ### One pass
 
