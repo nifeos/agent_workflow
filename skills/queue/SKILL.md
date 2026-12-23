@@ -407,8 +407,8 @@ never trim it, and never add the junior's log to it. `script/orchestrator pass` 
 nobody has taken after ten minutes, and releases and starts as the junior-waiter row of "Routing"
 says, with a brief that repeats the rule of "Ready and arm" in `agents/senior-engineer.md`, and that
 refuses to let the senior mark ready or arm a pull request labelled `needs-architect` or
-`needs-bench` (nifeos/agent_workflow#489). It starts only a Flash senior, on a lane that a Flash
-senior specified.
+`needs-bench` (nifeos/agent_workflow#489). These returns start only a Flash senior, on a lane that a
+Flash senior specified.
 It holds, with the owner line as it is, or with the junior's owner written back where a pass had
 released it, a lane whose junior a Claude agent or an unknown one launched, a pull request labelled
 `security`, one with a `STOP sonnet-fallback` line, a junior whose worktree is gone, and a pull
