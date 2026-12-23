@@ -981,7 +981,7 @@ def _names_ratified():
             sorted(config.DEFAULTS['trust']), config.DEFAULTS['trust'].get('untrusted_label'))
 
 
-def selftest():
+def selftest(load=config.load):
     ratified = _names_ratified()
     wanted_names = (
         ['repository', 'item', 'trust', 'run'], ['item', 'trust', 'events', 'edited_at'], False,
@@ -995,9 +995,15 @@ def selftest():
         print(f'trust.py selftest: ratified trust names: {ratified!r}, want {wanted_names!r}',
               file=sys.stderr)
         return 1
-    settings = config.load(env={})
+    try:
+        settings = load(env={})
+    except Failure as err:
+        # Every case below needs these settings, or `_trust`, which reads the same file.
+        print(f'trust.py selftest: shipped config loads: {str(err)!r}, want None',
+              file=sys.stderr)
+        return 1
     trust = _trust()
-    cases = [('ratified trust names', ratified, wanted_names)]
+    cases = [('ratified trust names', ratified, wanted_names), ('shipped config loads', None, None)]
 
     def add(name, got, want):
         cases.append((name, got, want))
@@ -1011,6 +1017,17 @@ def selftest():
 
     def verdict(one, events, edited_at=None, trust=trust):
         return label_acceptance(one, trust, events, edited_at)
+
+    def broken(env):
+        raise Failure('o.toml: broken')
+
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+        broken_rc = selftest(load=broken)
+    add('shipped config that does not load named',
+        (broken_rc, stdout.getvalue(), stderr.getvalue()),
+        (1, '', "trust.py selftest: shipped config loads: 'o.toml: broken', want None\n"))
 
     add('shipped trust equals defaults', settings['trust'], config.DEFAULTS['trust'])
     add('shipped acceptance is off', settings['trust']['acceptance_not_before'], '')
