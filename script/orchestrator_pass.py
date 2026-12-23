@@ -65,10 +65,10 @@ that cannot be read fails the pass before anything starts. End on the daily limi
 on its line when starts come back, after `credit <word>` and `kept <n>`: `starts <n>/<limit>, back
 <time>` at the limit, `starts <n>/<limit>, seats back <time>` from the share at which seats stop
 ("THE SEATS"), and `starts <n>/0`, with no time, under a limit of 0. The time is the earliest one,
-since starts made in the meantime move it back. End on `credit-<word>` when the word allows nothing and no review waits:
-reviews run on the Claude subscription, so the word of the fleet's provider does not stop them. End
-when GitHub's hourly GraphQL or REST allowance is under `GITHUB_FLOOR` (`github-low`) or cannot be
-read (`github-failed`).
+since starts made in the meantime move it back. End on `credit-<word>` when the word allows nothing
+and no review waits: reviews run on the Claude subscription, so the word of the fleet's provider
+does not stop them. End when GitHub's hourly GraphQL or REST allowance is under `GITHUB_FLOOR`
+(`github-low`) or cannot be read (`github-failed`).
 
 THE REVIEWS. When a review waits and does not rest after a failure, run `script/review_wait next`
 of the checkout that `run_root` gives, once, so that the shepherd that follows a review uses it too.
@@ -213,10 +213,10 @@ may take the slot kept for a seat's lane. A pass ends this step with `seat-slots
 `seat-daily-limit` once `SEAT_SHARE_PERCENT` (80) percent of `starts_per_day` are used, rounded up,
 so that the rest of the day's starts finish work that is already open (reviews, juniors, queued
 starts, returns, Sonnet seniors, sweeps and watch runs; a seat that is already queued still starts),
-and with `github-failed <message>` when a read fails; what already started stays started. It reads the
-repositories that have a ledger (kept `REPOSITORIES_MINUTES`), the lease issue, and one probe query
-for each `PROBE_SIZE` repositories that counts the ready and held issues, the open issues and the
-open pull requests and gives the newest update, the repository's activity. It drops a repository
+and with `github-failed <message>` when a read fails; what already started stays started. It reads
+the repositories that have a ledger (kept `REPOSITORIES_MINUTES`), the lease issue, and one probe
+query for each `PROBE_SIZE` repositories that counts the ready and held issues, the open issues and
+the open pull requests and gives the newest update, the repository's activity. It drops a repository
 that has a seat running or queued (`seated`), has a live lease (`leased`), rests (`resting`:
 `REST_MINUTES` after an attempt or a seat, and `IDLE_REST_MINUTES` after a seat that failed or
 started no lane, save one that the cap stopped), has not changed since the full check found no work
