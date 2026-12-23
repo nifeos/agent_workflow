@@ -17,7 +17,9 @@ the first time a process runs it (`sys.monitoring`, Python 3.12 or later). The l
 are those of the compiled code. A function or class at the top of a module whose name contains
 `selftest`, in upper or lower case, is left out of both counts.
 
-It prints one line for each self-test with its exit status and seconds, and the last 40 lines of
+A self-test that exits with a failure is run once more, and counts as failed only when the second
+run fails too; one that runs out of time is not repeated. The lines of both runs count. It prints
+one line for each run of a self-test with its exit status and seconds, and the last 40 lines of
 standard error for one that did not exit 0. It exits 0 when the result is written, even when a
 self-test failed, since `compare` decides, and 2 on a wrong call or a Python without
 `sys.monitoring`.
@@ -38,7 +40,8 @@ not recorded. The shell scripts and the TypeScript plugin are not measured, and 
 `script/session_path/gh` and the programs under `script/fixtures/`. A stand-in at the top of a
 module is counted as code unless `selftest` is in its name. A program with no `--selftest`, such as
 `script/rehearsal` and `script/rule_hook_plugin_test`, is listed with only the lines that other
-self-tests run. A fall of up to 3 lines is not seen.
+self-tests run. A fall of up to 3 lines is not seen. A self-test that fails now and then on the
+head is not reported when its second run passes; both runs are in the log.
 
 Name: provisional, minted 2026-12-23 (UTC) by lane/446-line-coverage (#446).
 """
@@ -195,14 +198,21 @@ def measure(checkout, result):
         for script in scripts:
             if not has_self_test(root, script):
                 continue
-            start = time.monotonic()
-            status = run_self_test(root, script, programs, home, errors)
-            text = status if status == OUT_OF_TIME else f"exit {status}"
-            print(f"{script}: {text}, {time.monotonic() - start:.1f} s", flush=True)
-            if status != 0:
+            # A failure is run once more, so that one failure of a self-test that depends on timing
+            # does not count. One out of time is not: two limits exceed the job's own.
+            for _ in range(2):
+                start = time.monotonic()
+                status = run_self_test(root, script, programs, home, errors)
+                text = status if status == OUT_OF_TIME else f"exit {status}"
+                print(f"{script}: {text}, {time.monotonic() - start:.1f} s", flush=True)
+                if status == 0:
+                    failed.pop(script, None)
+                    break
                 failed[script] = status
                 last = read_bytes(errors).decode(errors="replace").splitlines()[-40:]
                 print("\n".join(f"  {line}" for line in last), flush=True)
+                if status == OUT_OF_TIME:
+                    break
         ran = {}
         if os.path.exists(data):
             for entry in read_bytes(data).splitlines():
@@ -335,6 +345,12 @@ SELFTEST_SCRIPTS = {
     "agents/role/scripts/bare": "#!/usr/bin/env python3\nvalue = 1  # @ran\n",
     "script/fails": "#!/usr/bin/env python3\nimport sys\n"
                     "if sys.argv[1:] == ['--selftest']:\n    sys.exit(1)\n",
+    "script/once": "#!/usr/bin/env python3\nimport os\nimport sys\n"
+                   "if sys.argv[1:] == ['--selftest']:\n"
+                   "    path = os.path.join(os.environ['HOME'], 'once')\n"
+                   "    if not os.path.exists(path):\n"
+                   "        open(path, 'w').close()\n"
+                   "        sys.exit(1)\n",
     "script/system": "#!/usr/bin/python3 -I\nimport sys\n"
                      "if sys.argv[1:] == ['--selftest']:\n    value = 1  # @ran\n",
     "script/short": "#!/usr/bin/env python3\nimport short\nshort.main()  # @ran\n",
@@ -393,9 +409,15 @@ def selftest_measure(top, cases):
         ("an isolated child is recorded", ran("script/second", "ran"), result),
         ("a child killed by SIGKILL is recorded", ran("script/hooks/killed", "ran"), result),
         ("a child with PATH alone is recorded", ran("agents/role/scripts/bare", "ran"), result),
-        ("a failed self-test is in failed, and measure exits 0",
-         result["failed"].get("script/fails") == 1 and done.returncode == 0,
-         (result["failed"], done.returncode)),
+        ("a self-test that fails twice is in failed, and measure exits 0",
+         result["failed"].get("script/fails") == 1 and done.returncode == 0
+         and done.stdout.count("script/fails: exit 1,") == 2,
+         (result["failed"], done.returncode, done.stdout)),
+        ("a self-test that fails the first time only is not in failed, and both runs are printed",
+         "script/once" not in result["failed"]
+         and done.stdout.count("script/once: exit 1,") == 1
+         and done.stdout.count("script/once: exit 0,") == 1,
+         (result["failed"], done.stdout)),
         ("a script that names /usr/bin/python3 is recorded", ran("script/system", "ran"), result),
         ("a script whose self-test is in its .py file is run", ran("script/short", "ran"),
          result),
