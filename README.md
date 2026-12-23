@@ -72,6 +72,11 @@ is left behind. `script/rehearsal --list` prints its scenarios:
   to merge by the queued review, the shepherd it wakes and the returning senior, and a repo-owner
   seat queued before the review starts only after it. It fails when a refused review is lost, when
   nobody is woken by a review that landed, or when a queued seat takes the slot of a waiting review.
+- `dead-owner`: a seat is killed while its lane runs; its lease refuses another owner while it is
+  live, the lane, which a killed launcher cannot stop (`script/opencode_junior`, BUGS), still
+  merges, and the next seat takes the lease over once it is stale and finishes the work. It fails
+  when a dead owner's live lease can be taken, when its stale one cannot, when the lane that it
+  left does not merge, or when its slot is not given back.
 - `provider-refuses`: a seat whose provider refuses its first call ends as failed, a pass then
   starts nothing on that provider for 30 minutes, and then one start. It fails when a refusal is not
   read as one, or when a pass starts work on a provider that refused in the last 30 minutes.
@@ -648,7 +653,8 @@ RETURNS"). It does so while a sweep runs too, and an agent that routes an ended 
 runs it, or the timer below, once a person has turned that on. Like `pause` and `start`, it is
 refused inside a session the launcher started. `script/orchestrator pass --dry-run` prints what a
 pass would do, starts nothing and is allowed there. `script/orchestrator status` also prints the
-last pass.
+last pass, and `checkout not moved since <time> (<why>)` when passes have not moved the checkout for
+more than 30 minutes. That line does not say that the checkout is behind main.
 
 A pass ends without a start when the fleet is paused, when the checkout that holds the launcher is
 on a branch, when it moved the checkout, when its checkout has changes or could not be moved, when
@@ -661,11 +667,15 @@ An idle pass costs 1 REST request and 1 GraphQL point, and once an hour 1 search
 every 5 minutes that is 288 of each a day. It also costs one `git fetch`, and, where following
 `stable` is on, one more GraphQL request to read the record. A pass that has a new junior end to
 read costs one GraphQL point more. When GitHub does not know one of those pull requests, it costs
-one more for each. The full check of a repository runs at most once in 15 minutes,
-and once an hour when nothing changes there, and costs a few requests for its issues and asks and
-more for each blocker, ready issue, held issue and open pull request it reads. A repository rests 30
-minutes after a pass tried to seat it or its seat ended, and 120 minutes after a seat that failed or
-started no lane, because the seating tests do not see the whole launchable test. A pass first runs
+one more for each. The full check of a repository runs at most once in 15 minutes, and once an hour
+when nothing changes there, and costs a few requests for its issues and asks and more for each
+blocker, ready issue, held issue and open pull request it reads. A repository rests 30 minutes after
+a pass tried to seat it or its seat ended, and 120 minutes after a seat that failed or started no
+lane, because the seating tests do not see the whole launchable test. A seat that exited 0, started
+no lane and ran while the cap on unfinished pull requests was full is the exception: its repository
+rests 10 minutes after the attempt, and after that only while the count is at the limit. The cap
+does this once for a repository: while a second such seat is still recorded, which ends 2 hours
+after a pass last recorded it, the repository rests as usual. A pass first runs
 `script/stable_worktree move`, and one that moved the checkout ends there, so the next runs the new
 code. Where following `stable` is off, a pass starts its reviews, sweeps, watch runs and owners from
 a worktree of current main, which `script/stable_worktree make` makes, so a checkout that a session
@@ -679,7 +689,7 @@ count. A hold costs one REST request in each pass that would otherwise have seat
 
 At the cap on unfinished pull requests a pass seats an owner for a ready issue only when the
 launcher would start its lane, which costs one search and the two member lists in each pass that has
-such an issue to decide.
+such an issue, or a seat that the cap stopped, to decide.
 
 The policy may hold `[pass]` with `starts_per_day`, 200 when absent; 0 means that a pass starts
 nothing. It counts only the starts that passes make, not what a started run starts in turn and not a
@@ -713,9 +723,10 @@ the timer: each pass ends as `paused` until `start`. Without `loginctl enable-li
 only while the user is logged in, and the last logout ends every run that a pass started; `timer on`
 says so when it is off.
 
-`script/orchestrator status` shows `timer on` or `timer off` and the last pass. `journalctl --user
--u agent-workflow-pass.service` has what each pass printed. The line `Found left-over process` there
-is a run that outlived its pass, as it should.
+`script/orchestrator status` shows `timer on` or `timer off`, the last pass and, when the passes of
+the last 30 minutes or more did not move the checkout, `checkout not moved since`.
+`journalctl --user -u agent-workflow-pass.service` has what each pass printed. The line
+`Found left-over process` there is a run that outlived its pass, as it should.
 
 A pass starts, within the limits above: the plan and final reviews that wait for a slot; the juniors
 whose hand-offs wait; the senior that follows a junior; the starts that the launcher queued; the
