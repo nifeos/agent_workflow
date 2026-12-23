@@ -8,7 +8,7 @@
 
 **Why:** <the reason for this message>
 
-**Hash:** <sha256 of the exact text>
+**Hash:** <sha256 of the target, action, title and exact text>
 
 **Approval:** pending
 

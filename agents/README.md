@@ -55,7 +55,8 @@ definitions keep their own models.
 
 A senior lane is bracketed: a senior writes the specification on 1214, a junior carries it out on
 1017, and a fresh senior judges the result on 1214; a Flash senior whose plan is sent back twice
-moves to a Claude Sonnet senior as `agents/senior-engineer.md` ("The bracket") says.
+moves to a Claude Sonnet senior, which `script/opencode_junior` starts, as
+`agents/senior-engineer.md` ("The bracket") says.
 `agents/senior-engineer.md` ("The bracket") states the model of each of those three phases, and
 `script/opencode_junior check` fails when that table and `ROUTES` disagree. A role with no row in `ROUTES`, a route to a model with no
 `TRAILERS` row, or a route `opencode/opencode.json` does not pin is a refusal:

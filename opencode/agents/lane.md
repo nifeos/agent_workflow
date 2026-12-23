@@ -54,6 +54,8 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    and what each
    must print or refuse; the exact gates, in order; the commits and what each message explains; what
    the junior engineer must stop on; and which design files in the tree the change updates (below).
+   The specification carries a line of its own, `Security: yes (<why>)` or `Security: no`, by the
+   test in `script/senior_model`.
 
    **Measurement of a narrowing change.** A permission or allow-list change, one that narrows what
    a role's session may run, read, write or reach (a command list, a token scope, a mount, a
@@ -120,7 +122,9 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    review then starts without it), posts a comment whose last line is
    `WAITING plan-review on <owner>/<repo>#<N>`
    or `WAITING final-review on <owner>/<repo>#<N>`, releases the owner line (`none`, with the
-   time) and ends its turn, reporting it to the maintainer. While the Claude subscription's
+   time) and ends its turn, reporting it to the maintainer. A Sonnet senior that the launcher
+   started starts no reviewer: it posts the wait, releases the owner line and ends. While the
+   Claude subscription's
    limit is reached, the wait stands (`skills/queue/SKILL.md`, "Routing"). A plan review whose verdict is `hand off after the
    blocking items` is a send-back; `needs the architect` is not one. The senior answering a
    send-back posts `Plan send-back <n>: <review URL>` on the pull request, where `n` is the
@@ -371,10 +375,12 @@ starts with `script/opencode_junior start <worktree> <brief> --agent senior-engi
 <uuid> --detach --pull-request <owner>/<repo>#<N>` (or `--agent lane`), and the launcher runs
 `script/opencode_junior wait <session>` and routes its exit by the senior-waiter row of
 `skills/queue/SKILL.md` ("Routing"). A Flash senior whose plan is sent back twice moves to a Claude
-Sonnet senior under Claude Code: its launcher reports the `STOP sonnet-fallback` to the maintainer,
-who starts it, and it takes the lane, makes its own empty `claim:` commit
-with its trailer, revises the specification, and gets the Opus reviews step 5 and step 8 give a
-Flash lane; the trial row records `arm=sonnet` and `notes+=fallback_from=flash`.
+Sonnet senior under Claude Code, which the launcher starts from the `STOP sonnet-fallback` line; an
+Opus senior is started by the maintainer. `script/orchestrator pass` starts the Sonnet senior, or,
+where no timer runs, the session that runs the waiter does (`skills/queue/SKILL.md`, "The Sonnet
+senior"), and it takes the lane, makes its own empty `claim:` commit with its trailer, revises the
+specification, and gets the Opus reviews step 5 and step 8 give a Flash lane; the trial row records
+`arm=sonnet` and `notes+=fallback_from=flash`.
 
 ## Return
 

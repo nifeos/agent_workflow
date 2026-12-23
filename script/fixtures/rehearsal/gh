@@ -50,10 +50,17 @@ TEST_FOUR_QUERY = '594f98384b8adf7e2f7fbd8fdcf8beceeb1047157d34636ca9c17e368902e
 PR_WAIT_QUERY = 'ba9422e1bcbc63dc1b8d540640765bb1e6193e09c32bd5a46605488d7e694202'
 # QUERY in script/stable
 STABLE_QUERY = '1929755cb17d855a525c4bc885f25af6349a0f886ffb082f2815f64e690eda09'
+# CANARY_QUERY in script/stable
+STABLE_CANARY_QUERY = '6cc0288cd1e2f8d76a33adcb4d1d8785d886f10cf408b792aa8c93517b5322d3'
 # ISSUE_QUERY in script/unfinished_cap.py
 UNFINISHED_QUERY = 'f6a1472d9d3fd58b0fc832b808d753df81ebe11e5a42cb302a210514db4ac9b0'
 # SEARCH in script/unfinished_cap.py
 UNFINISHED_SEARCH = 'org:nifeos org:partsfoundry is:pr is:open'
+# SEARCH_QUERY in script/stale_lanes
+BOARD_QUERY = 'fca71cc535dc0301eba85a7265e10c7624671db2231b1aa5d85af1179271e4b1'
+# BOARD in script/orchestrator_sonnets.py
+BOARD_SEARCH = ('is:pr is:open is:public draft:true archived:false org:nifeos '
+                'org:partsfoundry')
 # DELETE_LABEL in agents/repo-owner/scripts/lease.py
 DELETE_LABEL_QUERY = 'a9d29a6652cdce610fe40dbf150b794e953b00054c1ec3a78a6620a0828f0735'
 # the query of test 4 in agents/repo-owner.md, matched by its one full regular expression
@@ -74,6 +81,7 @@ PR_WAIT_CALL = ([], {'owner': '-F', 'name': '-F', 'n': '-F'})  # snapshot; no pa
 DELETE_LABEL_CALL = ([], {'id': '-f'})  # drop_lock
 # unfinished_cap.read; no page follows here
 UNFINISHED_CALL = ([], {'q': '-f', 'owner': '-f', 'name': '-f', 'number': '-F'})
+BOARD_CALL = ([], {'q': '-f'})  # read_board; no page follows here
 LITERAL_CALL = ([], {})
 
 # What `take_lock` sends after the name of the label it creates.
@@ -272,6 +280,16 @@ def unfinished(state, name, number):
                    'pageInfo': {'hasNextPage': False, 'endCursor': None}}}}
 
 
+def board(state):
+    """The draft pull requests that a pass reads for the Sonnet seniors: none, and a refusal
+    when the state holds an open one, so that none is hidden."""
+    if any(one['kind'] == 'pull_request' and is_open(one) and one['is_draft']
+           for repo in state['repositories'].values() for one in repo['items']):
+        raise Unmatched('the board has no answer for an open draft')
+    return {'data': {'search': {'issueCount': 0, 'nodes': [],
+                                'pageInfo': {'hasNextPage': False, 'endCursor': None}}}}
+
+
 def create_label(state, name, label_name):
     made = repository(state, name).setdefault('made_labels', {})
     if label_name in made:
@@ -329,7 +347,7 @@ def graphql(state, words, jq):
     literal = TEST_FOUR_LITERAL.fullmatch(normalize(query))
     calls = {ISSUES_QUERY: ISSUES_CALL, TEST_FOUR_QUERY: TEST_FOUR_CALL,
              PR_WAIT_QUERY: PR_WAIT_CALL, DELETE_LABEL_QUERY: DELETE_LABEL_CALL,
-             UNFINISHED_QUERY: UNFINISHED_CALL}
+             UNFINISHED_QUERY: UNFINISHED_CALL, BOARD_QUERY: BOARD_CALL}
     wanted = LITERAL_CALL if literal else calls.get(known)
     if wanted is None:
         raise Unmatched()
@@ -344,6 +362,10 @@ def graphql(state, words, jq):
         return test_four(state, f'{owner}/{name}', int(number))
     if known == DELETE_LABEL_QUERY:
         return delete_label(state, values['id'])
+    if known == BOARD_QUERY:
+        if values['q'] != BOARD_SEARCH:
+            raise Unmatched('graphql search')
+        return board(state)
     name = f'{values["owner"]}/{values["name"]}'
     if known == UNFINISHED_QUERY:
         if values['q'] != UNFINISHED_SEARCH:
@@ -358,13 +380,14 @@ def graphql(state, words, jq):
 
 def deployments(state, text):
     """The deployments that `script/stable` reads, newest first, from the list `deployments` of
-    the state, which holds `commit` and `task`, oldest first."""
+    the state, which holds `commit` and `task`, oldest first. It reads no canaries there."""
     try:
         body = json.loads(text)
         query, variables = body['query'], body['variables']
     except (ValueError, KeyError, TypeError):
         raise Unmatched('graphql --input is not a query and its variables')
-    if set(body) != {'query', 'variables'} or digest(query) != STABLE_QUERY:
+    known = digest(query)
+    if set(body) != {'query', 'variables'} or known not in (STABLE_QUERY, STABLE_CANARY_QUERY):
         raise Unmatched('graphql --input query')
     if variables != {'owner': 'nifeos', 'name': 'agent_workflow'} or 'deployments' not in state:
         raise Unmatched('graphql --input variables, or no deployments')
@@ -372,6 +395,8 @@ def deployments(state, text):
               'payload': '{}', 'createdAt': '2026-12-22T00:02:%02dZ' % number,
               'creator': {'login': 'calef'}, 'statuses': {'nodes': [{'state': 'SUCCESS'}]}}
              for number, one in enumerate(state['deployments'], 1)]
+    if known == STABLE_CANARY_QUERY:
+        nodes = []
     return {'data': {'repository': {'deployments': {'nodes': nodes[::-1]}}}}
 
 
@@ -429,6 +454,9 @@ def api(state, words):
             raise Unmatched('--jq must be last')
         jq = words[at + 1]
         words = words[:at]
+    if words == ['rate_limit'] and jq is None:
+        # the two values that a pass of `script/orchestrator` reads
+        return emit({'resources': {name: {'remaining': 5000} for name in ('core', 'graphql')}})
     if words == ['graphql', '--input', '-'] and jq is None:
         return emit(deployments(state, sys.stdin.read()))
     if words[:1] == ['graphql']:

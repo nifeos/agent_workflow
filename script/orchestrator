@@ -6,6 +6,7 @@ timer of the passes on or off.
     script/orchestrator start
     script/orchestrator status
     script/orchestrator pass [--dry-run]
+    script/orchestrator take <session>
     script/orchestrator timer on
     script/orchestrator timer off
     script/orchestrator --selftest
@@ -37,27 +38,42 @@ After the gate line, `status` also prints `last pass <the last line of pass.log>
 none`, and then `timer <word>`: `off`, `on`, `unread`, or `<UnitFileState> and <ActiveState>` as
 systemd gives them; on a host with no timer file it runs no command for this. It never opens
 `pass.json`, so a damaged one does not stop it, and it does not see the rest after a start that
-failed: it can say `next sweep due now` while a pass says `sweep-rests`.
+failed: it can say `next sweep due now` while a pass says `sweep-rests`. Right after the last pass
+it prints `checkout not moved since <time> (<why>)` when the newest lines of `pass.log` have said
+`not-moved` for more than `NOT_MOVED_MINUTES` of `script/orchestrator_pass.py`; the line does not
+say that the checkout is behind main, since `script/stable_worktree move` looks for a run in the
+checkout before it compares commits.
 
 `pass` does one round and exits. It first moves its checkout with `script/stable_worktree move`, and
 ends there when it moved it. Then it starts the waiting reviews, the juniors whose hand-offs wait on
-this host, oldest first, the starts that the launcher queued, and a senior for each junior that
-ended and that nobody took, within the limits of `script/orchestrator_pass.py`, which says each
-step, its limits and its files. It then starts a repository owner in each repository that passes the
-seating tests of `skills/queue/SKILL.md`. It calls no model and waits for no run. It prints
-`review <pull request>` for each review it starts, one line for each record,
-`junior <session> <pull request>` or `skip <session> <reason>`, `queued <session> <lane>` or
-`queued foreground <lane>` for each queued start, `return <session> <pull request>` for each senior
-it returns to a lane, `sweep <session>` for the sweep that was due, `hold <repository>#<number>` for
-each repository it puts on hold, one line `seat <session> <repository>` for each owner it starts,
-and then the line it adds to `pass.log`. `pass --dry-run` prints what a pass would do, as
-`would start review <pull request>`, `would start junior <session> <pull request>`,
-`would start queued <owner> <lane>`, `would return <pull request>` or
-`skip return <pull request> <why>`, `would sweep` or `skip sweep <word>`,
-`would hold <repository> (<session> <session>)`, `would seat <repository> (<reference>)`,
-`skip <repository> <reason>` and a last line that begins `dry-run`; it starts nothing and writes no
-file of the pass. The policy's `[pass]` `starts_per_day` (200 when absent) limits the starts that
-passes make.
+this host, oldest first, the starts that the launcher queued, a senior for each junior that ended
+and that nobody took, and the Claude Sonnet senior of each lane that is due
+(`script/orchestrator_sonnets.py`), within the limits of `script/orchestrator_pass.py`, which says
+each step, its limits and its files. It then starts a repository owner in each repository that
+passes the seating tests of `skills/queue/SKILL.md`, within the policy's `[pass]` `seat_first`,
+`seat_skip` and `seats_max` and the cap on unfinished pull requests ("THE SEATS" in
+`script/orchestrator_pass.py`). It calls no model and waits for no run. It prints `review <pull
+request>` for each review it starts, one line for each record, `junior <session> <pull request>` or
+`skip <session> <reason>`, `queued <session> <lane>` or `queued foreground <lane>` for each queued
+start, `return <session> <pull request>` for each senior it returns to a lane, `sonnet <session>
+<pull request>` for each Sonnet senior, `sweep <session>` for the sweep that was due, `watch
+<session> <pull request>` for each watch run it starts, `hold <repository>#<number>` for each
+repository it puts on hold, one line `seat <session> <repository>` for each owner it starts, and
+then the line it adds to `pass.log`. `pass --dry-run` prints what a pass would do, as `would start
+review <pull request>`, `would start junior <session> <pull request>`, `would start queued <owner>
+<lane>`, `would return <pull request>` or `skip return <pull request> <why>`, `would start sonnet
+<pull request>`, `would release <pull request>`, `skip sonnet <pull request> <reason>`, `would
+sweep` or `skip sweep <word>`, `would watch <pull request>`, `would hold <repository> (<session>
+<session>)`, `would seat <repository> (<reference>)`, `skip <repository> <reason>` and a last line
+that begins `dry-run`; it starts nothing and writes no file of the pass. The policy's `[pass]`
+`starts_per_day` (200 when absent) limits the starts that passes make.
+
+`take <session>` claims the lane of the ended junior `<session>` for an agent that is about to route
+it, so that no pass starts a senior on it too. It waits up to a minute for a pass that runs, reads
+local files only, and prints one line: `taken <session> <pull request>` (exit 0), `left <session>
+<pull request> (<why>)` (exit 3) when a pass, another taker or a run has the lane, or `untracked
+<session>` (exit 4) when this host has no end that a pass could take. A session of the wrong form or
+of another role, and a file that cannot be parsed, print `orchestrator: <message>` and exit 1.
 
 `timer on` installs a systemd user timer that runs `pass` from this checkout every 5 minutes, with
 the `PATH` of the shell that runs it, and `timer off` turns that timer off; it ends no pass and no
@@ -73,11 +89,15 @@ refused inside a session the launcher started, before anything is read or writte
 stderr and exit 2. The test is the launcher's `inside_lane_session`, run with `OPENCODE_BIN` left
 out of the environment, because there the self-test's stand-in would open the gate; no option and no
 variable selects the process table. `status` and `pass --dry-run` are allowed there, since they
-change nothing. Any other argument list prints the usage on stderr and exits 2, and an `Error` or a
-`Failure` prints `orchestrator: <message>` on stderr and exits 1. `--selftest` runs the command in
-process over a scratch `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME` and
-`AGENT_WORKFLOW_ORCHESTRATOR`, with no network, and prints `orchestrator selftest: <n> cases pass`,
-the cases of `script/orchestrator_pass.py` and `script/orchestrator_timer.py` among them.
+change nothing. `take` is allowed there too, since the shepherd that must run it is a launched
+session: it starts and stops nothing, changes neither the gate nor the queue nor a policy, and the
+most a wrong call does is to leave one ended lane to the next sweep. It does not read the gate,
+since a sweep that runs on while the fleet is paused still has to say what it takes. Any other
+argument list prints the usage on stderr and exits 2, and an `Error` or a `Failure` prints
+`orchestrator: <message>` on stderr and exits 1. `--selftest` runs the command in process over a
+scratch `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME` and `AGENT_WORKFLOW_ORCHESTRATOR`,
+with no network, and prints `orchestrator selftest: <n> cases pass`, the cases of
+`script/orchestrator_pass.py` and `script/orchestrator_timer.py` among them.
 
 BUGS. A launcher from a checkout older than this change does not read the gate, so it starts while
 the fleet is paused. A person who works inside a launched session is refused too, since the launcher
@@ -94,8 +114,8 @@ agent outside a launched session is not refused `timer on` or `timer off`, as wi
 `systemctl --user list-timers` shows what the manager runs.
 
 Name: provisional, minted 2026-12-22 (UTC) by lane/387-fleet-gate, with its subcommands and the
-state key gate; `pass` is provisional, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass, and
-`timer` by lane/388-timer.
+state key gate; `pass` is provisional, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass,
+`timer` by lane/388-timer, and `take` 2026-12-23 (UTC) by lane/388-return-during-sweep.
 """
 
 import contextlib
@@ -291,6 +311,9 @@ def command_status(junior, module, count=None, timer=None):
     state = module.snapshot()
     print(state_line(module, state))
     print(f'last pass {load_pass().last_pass(junior, module) or "none"}')
+    stuck = load_pass().not_moved_since(junior, module)
+    if stuck is not None:
+        print(f'checkout not moved since {stuck[0]} ({stuck[1]})')
     times = load_timer()
     try:
         # this process's environment: the `env` of `run` serves the session guard alone
@@ -320,7 +343,8 @@ def command_status(junior, module, count=None, timer=None):
     return 0
 
 
-def run(command, env=None, table=None, pid=None, count=None, dry=False, timer=None):
+def run(command, env=None, table=None, pid=None, count=None, dry=False, timer=None,
+        session=None):
     """Carry out `command`, with the paths read from the environment; its exit code."""
     junior, module = modules()
     env = os.environ if env is None else env
@@ -339,6 +363,9 @@ def run(command, env=None, table=None, pid=None, count=None, dry=False, timer=No
             return command_timer(command, module, timer)
         if command == 'pass':
             return load_pass().run_pass(junior, module, ROOT, dry=dry)
+        if command == 'take':
+            return load_pass().take(junior, module, session,
+                                    caller=env.get('OPENCODE_SESSION_ID') or None)
         print(USAGE, file=sys.stderr)
         return 2
     except junior.Failure as err:
@@ -359,6 +386,8 @@ def main(argv):
         return run(argv[1])
     if argv[1:] == ['pass', '--dry-run']:
         return run('pass', dry=True)
+    if len(argv) == 3 and argv[1] == 'take':
+        return run('take', session=argv[2])
     if argv[1:] in (['timer', 'on'], ['timer', 'off']):
         return run(' '.join(argv[1:]))
     print(USAGE, file=sys.stderr)
@@ -573,6 +602,32 @@ def selftest_cases():
                     os.path.exists(os.path.dirname(module.default_state_path()))),
                    ([(2, GUARD), (2, GUARD)], False))
 
+        session = 'ses_' + 'j' * 26
+        with scratch():
+            took = [say('take', session=session,
+                        **dict(person, env={'OPENCODE_JUNIOR_LAUNCHED': '1'})),
+                    say('take', session=session, env={}, table=launched, pid=50)]
+            refused = say('pass', **dict(person, env={'OPENCODE_JUNIOR_LAUNCHED': '1'}))
+            expect('take runs inside a launched session', (took, refused[0]),
+                   ([(4, f'untracked {session}\n', '')] * 2, 2))
+
+        with scratch():
+            passes = load_pass()
+            real_run, real_take, asked, callers = globals()['run'], passes.take, [], []
+            passes.take = lambda *_args, **options: callers.append(options['caller']) or 0
+            try:
+                for env in ({'OPENCODE_SESSION_ID': session}, {}):
+                    say('take', session=session, **dict(person, env=env))
+                globals()['run'] = (lambda command, **options:
+                                    asked.append((command, options)) or 0)
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    codes = [main(['orchestrator', *words]) for words in (
+                        ['take'], ['take', 'a', 'b'], ['take', 'a'])]
+            finally:
+                globals()['run'], passes.take = real_run, real_take
+            expect('take usage', (codes, asked, err.getvalue().count(USAGE), callers),
+                   ([2, 2, 0], [('take', {'session': 'a'})], 2, [session, None]))
+
         with scratch():
             allowed = say('pass', dry=True,
                           **dict(person, env={'OPENCODE_JUNIOR_LAUNCHED': '1'}))
@@ -590,6 +645,14 @@ def selftest_cases():
                     f.write(text)
             told = say('status', count=lambda: 0, **person)
             expect('status last pass', (told[0], told[1].split('\n')[1]), (0, 'last pass two'))
+            lines = [f'2026-12-01T{at}:00Z pass: started 0 \u00b7 not-moved (ses_x runs in it)'
+                     for at in ('11:00', '11:31')]
+            with open(os.path.join(folder, 'pass.log'), 'w', encoding='utf-8') as f:
+                f.write('\n'.join(lines) + '\n')
+            told = say('status', count=lambda: 0, **person)
+            expect('checkout not moved', (told[0], told[1].split('\n')[1:3]),
+                   (0, [f'last pass {lines[1]}',
+                        'checkout not moved since 2026-12-01T11:00:00Z (ses_x runs in it)']))
 
         with scratch():
             ids = _junior.load_agent_id()

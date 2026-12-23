@@ -3,6 +3,8 @@
 #
 #   gh workflow run stable.yml -R nifeos/agent_workflow -f action=rollback -f reason='<why>'
 #   gh workflow run stable.yml -R nifeos/agent_workflow -f action=promote -f commit=<commit>
+#
+# A promotion by name of a commit on which no canary passed also takes -f no_canary='<why>'.
 name: stable
 
 on:
@@ -21,6 +23,8 @@ on:
         description: The commit to promote (promote only)
       reason:
         description: Why the fleet rolls back (rollback only)
+      no_canary:
+        description: Why the commit is promoted with no canary (promote only)
 
 permissions: {}
 
@@ -59,7 +63,8 @@ jobs:
         if: inputs.action == 'promote'
         env:
           COMMIT: ${{ inputs.commit }}
-        run: python3 script/stable promote "$COMMIT"
+          NO_CANARY: ${{ inputs.no_canary }}
+        run: python3 script/stable promote "$COMMIT" ${NO_CANARY:+--no-canary="$NO_CANARY"}
       - name: roll back
         if: inputs.action == 'rollback'
         env:

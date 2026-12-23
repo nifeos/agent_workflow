@@ -185,6 +185,11 @@
     "owner": "repo-owner",
     "description": "Measure what an agent holds in context before it reads its brief."
   },
+  "rule_hook_plugin_test": {
+    "script": "script/rule_hook_plugin_test",
+    "owner": "repo-owner",
+    "description": "Test that the opencode plugin refuses what the rule hook refuses, and every call when the hook cannot run."
+  },
   "stranger_run": {
     "script": "script/stranger_run",
     "owner": "stranger",
@@ -204,5 +209,10 @@
     "script": "script/visible_text",
     "owner": "repo-owner",
     "description": "Reduce issue, pull request and comment text to what a person sees on GitHub."
+  },
+  "canary": {
+    "script": "script/canary",
+    "owner": "senior-engineer",
+    "description": "Run the fleet once on one seeded repository, inside limits, and report what it used."
   }
 }

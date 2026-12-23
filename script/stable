@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Promote a tested commit of main for the fleet, roll it back, and show the record.
 
-    script/stable promote <commit> [--automatic] [--repo <owner>/<repo>]
+    script/stable promote <commit> [--automatic | --no-canary <reason>] [--repo <owner>/<repo>]
     script/stable rollback --reason <text> [--repo <owner>/<repo>]
     script/stable show [--repo <owner>/<repo>]
     script/stable --selftest
@@ -21,6 +21,11 @@ Replayed oldest first, `promote X` appends X to a stack unless X is its last ent
 cuts the stack after the last X, or makes it `[X]` when X is not in it. The last entry is the
 current commit. The fleet is held when the newest record is a rollback.
 
+A canary that passed on a commit is a deployment of that commit to the environment `canary`, with
+the task `canary` and the pull request that the run merged; `script/canary record` makes it. The
+same rules say which of these count, and another query reads the newest 100 of them. None of them
+moves `stable`.
+
 # PROMOTE
 
 Only a commit on `main`'s first-parent line can become `stable`; both `promote` and `rollback` fetch
@@ -31,6 +36,11 @@ current commit, not held, prints `already stable: <sha>`; when the current commi
 `rollback`) and passed over by `--automatic`; and the check `rehearsal` must have passed on the
 commit: at least one run of it by GitHub Actions, each of them completed with success.
 
+Then the promotion records what is known of a canary: `canary passed` when one is on record for this
+exact commit, also when `--no-canary` was given; else `no canary: automatic promotion` with
+`--automatic`; else `no canary: <reason>` with `--no-canary <reason>`, which takes what `--reason`
+takes. A promotion by name with no canary and no `--no-canary` is refused.
+
 # ROLLBACK AND SHOW
 
 `rollback` goes to the last commit of the stack below the current one that is on `main`'s line and
@@ -38,8 +48,13 @@ is not the current commit, and holds automatic promotion until a commit is promo
 reads no check, since the target was promoted once. `--reason` is 1 to 300 printable characters.
 
 Recording creates a deployment and then gives it the status `success`; nothing has changed until
-the second call succeeds. `show` prints `stable <sha>` (or `stable none`), the hold when there is
-one, and the newest 10 records.
+the second call succeeds. `show` prints `stable <sha> (<text>)` (or `stable none`), the hold when
+there is one, and the newest 10 of the records and the passed canaries together, by time. The text of
+the first line is `canary passed` when a canary is on record for the commit, else what its newest
+promotion recorded, else `no canary on record`; so a canary recorded after the automatic promotion of
+its commit shows from then on. A promotion's line ends with `(<text>)` as recorded, unless its record
+holds nothing about a canary, and a canary's line ends with its pull request. With `stable none`
+nothing more is printed.
 
 Exit 0 done or nothing to do, 1 when `gh` or `git` fails or answers something unexpected, 2 on bad
 usage and 3 when refused. `--selftest` runs on a scratch repository with a stand-in for `gh`, with
@@ -52,12 +67,14 @@ those is at work. Whoever has write access to the repository can record a deploy
 means, so a reader must check that the commit is on `main`'s line, as this script does. A token
 with `actions: write` (the shepherd's) can dispatch the workflow, and a branch whose copy of the
 workflow was changed can record a deployment when it is dispatched; `by` names the account that ran
-it. It does not require `lint`, which `main` itself requires, nor the canary, which does not exist
-yet (part 7 of the design adds it, with the reason when it is skipped). When the answer to the
-second call is lost, the command exits 1 although the move was recorded. Run `show` before running
-`rollback` again.
+it. It does not require `lint`, which `main` itself requires. A passed canary counts for its exact
+commit only. Whoever has write access to the repository can record a canary by other means, as with
+a promotion, and only the newest 100 canaries are read. When the answer to the second call is lost,
+the command exits 1 although the move was recorded. Run `show` before running `rollback` again.
 
-Name: provisional, minted 2026-12-22 (UTC) by lane/446-stable.
+Name: provisional, minted 2026-12-22 (UTC) by lane/446-stable. `--no-canary`, the environment and
+task `canary`, and the workflow input `no_canary` are provisional, minted 2026-12-23 (UTC) by
+lane/446-canary-evidence.
 """
 
 import argparse
@@ -77,6 +94,7 @@ ENVIRONMENT = "stable"
 CHECK = "rehearsal"
 CHECK_APP = "github-actions"
 TASKS = ("promote", "rollback")
+CANARY = "canary"  # both the environment and the task of a passed canary
 SHOWN = 10
 REASON_LIMIT = 300
 NO_REASON = "no reason recorded"
@@ -98,6 +116,7 @@ QUERY = """query($owner:String!, $name:String!) {
     }
   }
 }"""
+CANARY_QUERY = QUERY.replace('environments:["stable"]', 'environments:["canary"]')
 
 
 class Failed(Exception):
@@ -191,29 +210,41 @@ def text_of(payload, key):
     return value if isinstance(value, str) and value else None
 
 
-def read_record(repo):
-    """The deployments that count, oldest first."""
+def read_deployments(repo, query, tasks):
+    """The deployments of `query` that succeeded with a task of `tasks`, oldest first."""
     owner, name = repo.split("/")
     answer = gh_json(["api", "graphql", "--input", "-"],
-                     {"query": QUERY, "variables": {"owner": owner, "name": name}})
+                     {"query": query, "variables": {"owner": owner, "name": name}})
     if answer.get("errors"):
         raise Failed(f"the deployments query answered errors: {json.dumps(answer['errors'])}")
     records = []
     try:
         for node in answer["data"]["repository"]["deployments"]["nodes"]:
             states = [status["state"] for status in node["statuses"]["nodes"]]
-            if "SUCCESS" not in states or node["task"] not in TASKS:
+            if "SUCCESS" not in states or node["task"] not in tasks:
                 continue
             payload = decode_payload(node["payload"])
             creator = (node["creator"] or {}).get("login")
             records.append({"commit": node["commitOid"], "task": node["task"],
                             "time": node["createdAt"],
                             "by": text_of(payload, "by") or creator or "unknown",
-                            "reason": text_of(payload, "reason")})
+                            "reason": text_of(payload, "reason"),
+                            "canary": text_of(payload, "canary"),
+                            "pull_request": text_of(payload, "pull_request")})
     except (KeyError, TypeError, AttributeError):
         raise Failed("the deployments query answered no repository or an unknown shape")
     records.reverse()
     return records
+
+
+def read_record(repo):
+    """The deployments that count, oldest first."""
+    return read_deployments(repo, QUERY, TASKS)
+
+
+def read_canaries(repo):
+    """The passed canaries on record, oldest first."""
+    return read_deployments(repo, CANARY_QUERY, (CANARY,))
 
 
 def replay(records):
@@ -267,21 +298,30 @@ def run_url(repo, env):
     return f"{server}/{env.get('GITHUB_REPOSITORY') or repo}/actions/runs/{env['GITHUB_RUN_ID']}"
 
 
-def record(repo, env, commit, task, automatic=False, reason=None):
+def record(repo, env, commit, task, automatic=False, reason=None, canary=None,
+           pull_request=None):
     payload = {}
     by = "automatic" if automatic else env.get("GITHUB_TRIGGERING_ACTOR")
     if by:
         payload["by"] = by
     if task == "promote":
         payload["tests"] = [CHECK]
+        payload["canary"] = canary
+    elif task == CANARY:
+        payload["pull_request"] = pull_request
     else:
         payload["reason"] = reason
     url = run_url(repo, env)
     if url:
         payload["run"] = url
     description = task if reason is None else f"{task}: {reason}"
+    if task == "promote":
+        description = f"{task} ({canary})"
+    environment = ENVIRONMENT
+    if task == CANARY:
+        description, environment = f"{task}: {pull_request}", CANARY
     answer = post(f"repos/{repo}/deployments",
-                  {"ref": commit, "task": task, "environment": ENVIRONMENT, "auto_merge": False,
+                  {"ref": commit, "task": task, "environment": environment, "auto_merge": False,
                    "required_contexts": [], "production_environment": False, "payload": payload,
                    "description": description[:140]})
     if answer.get("sha") != commit or not isinstance(answer.get("id"), int):
@@ -291,9 +331,23 @@ def record(repo, env, commit, task, automatic=False, reason=None):
         raise Failed(f"the status of the deployment answered {status.get('state')!r}")
 
 
+def canary_text(commit, records, canaries):
+    """What is known of a canary on `commit`."""
+    if any(entry["commit"] == commit for entry in canaries):
+        return "canary passed"
+    newest = next((entry for entry in reversed(records)
+                   if entry["task"] == "promote" and entry["commit"] == commit), None)
+    return (newest and newest["canary"]) or "no canary on record"
+
+
+def record_canary(repo, env, commit, pull_request):
+    """Record that a canary passed on `commit`; `script/canary record` calls this."""
+    record(repo, env, commit, CANARY, pull_request=pull_request)
+
+
 # the commands
 
-def promote(repo, env, root, name, automatic):
+def promote(repo, env, root, name, automatic, no_canary):
     line = main_line(root)
     found = git(root, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}")
     commit = found.stdout.strip()
@@ -317,8 +371,17 @@ def promote(repo, env, root, name, automatic):
             return
         raise Refused(f"older than {current}; use rollback")
     require_check(repo, commit)
-    record(repo, env, commit, "promote", automatic=automatic)
-    print(f"promoted {commit} (was {current or 'none'})")
+    if any(entry["commit"] == commit for entry in read_canaries(repo)):
+        canary = "canary passed"
+    elif automatic:
+        canary = "no canary: automatic promotion"
+    elif no_canary is not None:
+        canary = f"no canary: {no_canary}"
+    else:
+        raise Refused(f"no canary has passed on {commit}; give --no-canary <reason> to promote it "
+                      f"without one")
+    record(repo, env, commit, "promote", automatic=automatic, canary=canary)
+    print(f"promoted {commit} (was {current or 'none'}), {canary}")
 
 
 def rollback(repo, env, root, reason):
@@ -339,19 +402,30 @@ def show(repo):
     if not stack:
         print("stable none")
         return
-    print(f"stable {stack[-1]}")
+    canaries = read_canaries(repo)
+    print(f"stable {stack[-1]} ({printable(canary_text(stack[-1], records, canaries))})")
     if held:
         print(f"held since {held['time']}: {reason_of(held)}")
-    for entry in records[::-1][:SHOWN]:
+    entries = sorted(records + canaries, key=lambda entry: entry["time"])
+    for entry in entries[::-1][:SHOWN]:
         line = f"{entry['time']} {entry['task']} {entry['commit']} by {printable(entry['by'])}"
         if entry["task"] == "rollback":
             line += f" ({reason_of(entry)})"
+        elif entry["task"] == CANARY:
+            line += f" ({printable(entry['pull_request'] or 'unknown')})"
+        elif entry["canary"]:
+            line += f" ({printable(entry['canary'])})"
         print(line)
 
 
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         raise Usage(message)
+
+
+def require_reason(option, text):
+    if not (0 < len(text) <= REASON_LIMIT and text.isprintable()):
+        raise Usage(f"{option} takes 1 to {REASON_LIMIT} printable characters")
 
 
 def parse(argv, env):
@@ -363,6 +437,7 @@ def parse(argv, env):
         if name == "promote":
             command.add_argument("commit")
             command.add_argument("--automatic", action="store_true")
+            command.add_argument("--no-canary")
         if name == "rollback":
             command.add_argument("--reason", required=True)
     args = parser.parse_args(argv)
@@ -372,9 +447,12 @@ def parse(argv, env):
         raise Usage(f"not <owner>/<repo>: {args.repo!r}")
     if args.command == "promote" and not COMMIT.fullmatch(args.commit):
         raise Usage(f"not a commit name of 7 to 40 hex digits: {args.commit!r}")
-    if args.command == "rollback" and not (
-            0 < len(args.reason) <= REASON_LIMIT and args.reason.isprintable()):
-        raise Usage(f"--reason takes 1 to {REASON_LIMIT} printable characters")
+    if args.command == "rollback":
+        require_reason("--reason", args.reason)
+    if args.command == "promote" and args.no_canary is not None:
+        if args.automatic:
+            raise Usage("--no-canary is for a promotion by name")
+        require_reason("--no-canary", args.no_canary)
     return args
 
 
@@ -382,7 +460,7 @@ def command(argv, env, root):
     try:
         args = parse(argv, env)
         if args.command == "promote":
-            promote(args.repo, env, root, args.commit, args.automatic)
+            promote(args.repo, env, root, args.commit, args.automatic, args.no_canary)
         elif args.command == "rollback":
             rollback(args.repo, env, root, args.reason)
         else:
@@ -407,19 +485,23 @@ class Fake:
         self.wrong_sha = None
         self.statuses_sent = 0
 
-    def add(self, commit, task="promote", payload=None, states=("SUCCESS",)):
+    def add(self, commit, task="promote", payload=None, states=("SUCCESS",),
+            environment="stable"):
         number = len(self.deployments) + 1
         self.deployments.append({
             "databaseId": number, "commitOid": commit, "task": task,
             "payload": json.dumps(json.dumps({} if payload is None else payload)),
             "createdAt": f"2026-01-01T00:{number // 60:02}:{number % 60:02}Z",
-            "creator": {"login": "creator-login"}, "states": list(states)})
+            "creator": {"login": "creator-login"}, "states": list(states),
+            "environment": environment})
         return self.deployments[-1]
 
-    def nodes(self):
+    def nodes(self, environment):
         out = []
-        for deployment in reversed(self.deployments[-100:]):
-            node = {key: value for key, value in deployment.items() if key != "states"}
+        found = [d for d in self.deployments if d["environment"] == environment]
+        for deployment in reversed(found[-100:]):
+            node = {key: value for key, value in deployment.items()
+                    if key not in ("states", "environment", "description")}
             node["statuses"] = {"nodes": [{"state": state} for state in deployment["states"]]}
             out.append(node)
         return out
@@ -429,7 +511,9 @@ class Fake:
         if args == ["api", "graphql", "--input", "-"]:
             owner, name = self.repo.split("/")
             assert sent["variables"] == {"owner": owner, "name": name}, sent["variables"]
-            assert 'environments:["stable"], first:100' in sent["query"], sent["query"]
+            assert sent["query"] in (QUERY, CANARY_QUERY), sent["query"]
+            environment = "canary" if sent["query"] == CANARY_QUERY else "stable"
+            assert f'environments:["{environment}"], first:100' in sent["query"], sent["query"]
             if self.query_fault == "exit":
                 return 1, "", "gh: Bad Gateway (HTTP 502)\n"
             if self.query_fault == "null":
@@ -437,7 +521,7 @@ class Fake:
             if self.query_fault == "errors":
                 return 0, json.dumps({"errors": [{"message": "no permission"}], "data": {
                     "repository": {"deployments": {"nodes": []}}}}), ""
-            data = {"repository": {"deployments": {"nodes": self.nodes()}}}
+            data = {"repository": {"deployments": {"nodes": self.nodes(environment)}}}
             return 0, json.dumps({"data": data}), ""
         match = re.fullmatch(rf"repos/{re.escape(self.repo)}/commits/([0-9a-f]{{40}})/check-runs"
                              r"\?check_name=rehearsal&filter=latest", args[-1])
@@ -446,11 +530,13 @@ class Fake:
             return 0, json.dumps({"total_count": len(runs), "check_runs": runs}), ""
         if args[:3] == ["api", "-X", "POST"] and args[4:] == ["--input", "-"]:
             if args[3] == f"repos/{self.repo}/deployments":
-                assert sent["environment"] == "stable", sent
+                assert sent["environment"] in ("stable", "canary"), sent
                 assert sent["auto_merge"] is False and sent["required_contexts"] == [], sent
                 assert sent["production_environment"] is False, sent
                 assert len(sent["description"]) <= 140, sent
-                made = self.add(sent["ref"], sent["task"], sent["payload"], states=())
+                made = self.add(sent["ref"], sent["task"], sent["payload"], states=(),
+                                environment=sent["environment"])
+                made["description"] = sent["description"]
                 answer = {"id": made["databaseId"], "sha": self.wrong_sha or sent["ref"]}
                 return 0, json.dumps(answer), ""
             match = re.fullmatch(rf"repos/{re.escape(self.repo)}/deployments/(\d+)/statuses",
@@ -461,8 +547,10 @@ class Fake:
                 if self.status_fails:
                     return 1, "", "gh: Server Error (HTTP 500)\n"
                 number = int(match.group(1))
+                environment = self.deployments[number - 1]["environment"]
                 for deployment in self.deployments:
-                    if deployment["databaseId"] < number and "SUCCESS" in deployment["states"]:
+                    if (deployment["databaseId"] < number and "SUCCESS" in deployment["states"]
+                            and deployment["environment"] == environment):
                         deployment["states"].append("INACTIVE")
                     if deployment["databaseId"] == number:
                         deployment["states"].append("SUCCESS")
@@ -526,6 +614,8 @@ class World:
         return status, out.getvalue(), err.getvalue()
 
     def promote(self, letter, *more, want=0):
+        if "--automatic" not in more and "--no-canary" not in more:
+            more += ("--no-canary", "test")
         status, out, err = self.run("promote", self.commits[letter], *more)
         expect(f"promote {letter} {' '.join(more)} exit ({err.strip()})", status, want)
         return out + err
@@ -541,7 +631,7 @@ class World:
         return out
 
     def current(self):
-        return self.show().split("\n")[0]
+        return self.show().split("\n")[0].split(" (")[0]
 
     def is_current(self, letter):
         expect("current", self.current(), f"stable {self.commits[letter]}")
@@ -553,16 +643,18 @@ class World:
 def case_no_record(world):
     expect("show", world.show(), "stable none\n")
     out = world.promote("A", "--automatic")
-    expect("output", out, f"promoted {world.commits['A']} (was none)\n")
+    expect("output", out, f"promoted {world.commits['A']} (was none), "
+                          f"no canary: automatic promotion\n")
     made = world.fake.deployments[-1]
     expect("task", made["task"], "promote")
-    expect("payload", decode_payload(made["payload"]), {"by": "automatic", "tests": ["rehearsal"]})
+    expect("payload", decode_payload(made["payload"]),
+           {"by": "automatic", "tests": ["rehearsal"], "canary": "no canary: automatic promotion"})
     world.is_current("A")
     env = {"GITHUB_TRIGGERING_ACTOR": "someone", "GITHUB_RUN_ID": "7"}
-    status, _, _ = world.run("promote", world.commits["B"][:7], env=env)
+    status, _, _ = world.run("promote", world.commits["B"][:7], "--no-canary", "test", env=env)
     expect("by name exit", status, 0)
     expect("payload by name", decode_payload(world.fake.deployments[-1]["payload"]), {
-        "by": "someone", "tests": ["rehearsal"],
+        "by": "someone", "tests": ["rehearsal"], "canary": "no canary: test",
         "run": f"https://github.com/{DEFAULT_REPO}/actions/runs/7"})
 
 
@@ -650,7 +742,7 @@ def case_odd_records(world):
     broken = fake.add(commits["D"])
     broken["payload"] = json.dumps("{not json")
     shown = world.show().split("\n")
-    expect("current", shown[0], f"stable {commits['D']}")
+    expect("current", shown[0], f"stable {commits['D']} (no canary on record)")
     expect("by the creator", shown[1].endswith(f"promote {commits['D']} by creator-login"), True)
     expect("records shown", [line.split()[2] for line in shown[1:] if line],
            [commits["D"], commits["A"]])
@@ -762,9 +854,75 @@ def case_timeouts(world, real_gh=run_gh):
             GH_TIMEOUT, GIT_TIMEOUT, os.environ["PATH"] = saved
 
 
+def case_canary(world):
+    commits = world.commits
+
+    def canary_of():
+        return decode_payload(world.fake.deployments[-1]["payload"])["canary"]
+
+    def refused(letter):
+        before = world.count()
+        status, out, err = world.run("promote", commits[letter])
+        expect(f"{letter} with neither", (status, out, err), (3, "", (
+            f"stable: no canary has passed on {commits[letter]}; give --no-canary <reason> to "
+            f"promote it without one\n")))
+        expect(f"{letter} with neither: records", world.count(), before)
+
+    def promoted(letter):
+        status, _, err = world.run("promote", commits[letter])
+        expect(f"{letter} with neither exit ({err.strip()})", status, 0)
+
+    def shown():
+        return world.show().split("\n")
+
+    refused("B")
+    world.promote("B", "--no-canary", "urgent fix")
+    expect("a reason", canary_of(), "no canary: urgent fix")
+    world.promote("C", "--automatic")
+    automatic = "no canary: automatic promotion"
+    expect("automatic", (canary_of(), world.fake.deployments[-1]["description"],
+                         shown()[0].endswith(f" ({automatic})")),
+           (automatic, f"promote ({automatic})", True))
+    record_canary(DEFAULT_REPO, {}, commits["C"], "o/r#4")
+    lines = shown()
+    expect("a canary after the promotion",
+           (lines[0], [line.endswith(f" ({automatic})") for line in lines
+                       if f" promote {commits['C']} by " in line]),
+           (f"stable {commits['C']} (canary passed)", [True]))
+    record_canary(DEFAULT_REPO, {}, commits["D"], "o/r#1")
+    made = world.fake.deployments[-1]
+    expect("the canary's deployment",
+           (made["environment"], made["task"], made["commitOid"],
+            decode_payload(made["payload"]).get("pull_request")),
+           ("canary", "canary", commits["D"], "o/r#1"))
+    promoted("D")
+    expect("passed", canary_of(), "canary passed")
+    world.rollback()
+    world.promote("D", "--no-canary", "x")
+    expect("passed, again after a rollback", canary_of(), "canary passed")
+    world.fake.add(commits["E"], task="canary", states=(), environment="canary")
+    refused("E")
+    record_canary(DEFAULT_REPO, {}, commits["E"], "o/r#2")
+    world.promote("E", "--automatic")
+    expect("passed, automatic", canary_of(), "canary passed")
+    record_canary(DEFAULT_REPO, {}, commits["S"], "o/r#3")
+    lines = shown()
+    expect("current after a canary off the line", lines[0],
+           f"stable {commits['E']} (canary passed)")
+    expect("the canary's line",
+           [line.endswith(" (o/r#3)") for line in lines if f" canary {commits['S']} by " in line],
+           [True])
+    world.fake.add(commits["A"])
+    expect("nothing on record", shown()[0], f"stable {commits['A']} (no canary on record)")
+    for more in (("--no-canary", ""), ("--no-canary", "a\nb"), ("--no-canary", "x" * 301),
+                 ("--no-canary", "x", "--automatic")):
+        status, _, err = world.run("promote", commits["E"], *more)
+        expect(f"{more}", (status, err.startswith("stable: ")), (2, True))
+
+
 CASES = (case_no_record, case_two_rollbacks, case_held, case_lift, case_older, case_off_the_line,
          case_check, case_odd_records, case_half_a_move, case_bad_answers, case_usage,
-         case_long_record, case_current_off_the_line, case_timeouts)
+         case_long_record, case_current_off_the_line, case_timeouts, case_canary)
 
 
 def selftest():
