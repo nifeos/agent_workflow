@@ -12,16 +12,18 @@ variable gives another value.
 is paused, while another canary runs (`canary.lock`), while a session of an earlier canary is still
 held, which it names, and when the sessions of an earlier run folder cannot be listed. So the newest
 run folder is always the one that `stop` must act on. `run` and `stop` are refused inside a session
-the launcher started.
+the launcher started. It exits 2 too when the shipped `agents/repo-owner/config.toml` cannot be read
+or the two replacements that make the run's copy do not fit it.
 
 A run makes the folder `<state>/agent_workflow/canary/<UTC stamp>/`, where `<state>` is
-`$XDG_STATE_HOME` or `~/.local/state`, with `run.json`, `brief.md`, `report.txt` and the folders
-`state/` and `cache/`. The launcher it starts has `XDG_STATE_HOME` and `XDG_CACHE_HOME` set to
-those two, and no `AGENT_WORKFLOW_LEDGER`, `AGENT_WORKFLOW_OWNERS` or `OPENCODE_DB`. So the canary
-has its own agent ledger, owner records, gate, queue, slots, sessions and logs: what it counts is
-all its own, and closing its gate stops no run of the fleet. `following stable` is off there, so the
-checkout the canary was started from is the commit under test. `XDG_DATA_HOME` stays, because
-opencode keeps its login and its store there.
+`$XDG_STATE_HOME` or `~/.local/state`, with `run.json`, `brief.md`, `report.txt`, `policy.toml`,
+`repo-owner.toml` and the folders `state/` and `cache/`. The launcher it starts has `XDG_STATE_HOME`
+and `XDG_CACHE_HOME` set to those two folders, `AGENT_WORKFLOW_ORCHESTRATOR` and `REPO_OWNER_CONFIG`
+set to those two files, and no `AGENT_WORKFLOW_LEDGER`, `AGENT_WORKFLOW_OWNERS` or `OPENCODE_DB`.
+So the canary has its own agent ledger, owner records, gate, queue, slots, sessions and logs: what
+it counts is all its own, and closing its gate stops no run of the fleet. The host's policy file is
+not read. `following stable` is off there, so the checkout the canary was started from is the commit
+under test. `XDG_DATA_HOME` stays, because opencode keeps its login and its store there.
 
 Every TICK seconds it counts: the sessions (the `.lock` files of its own launcher), those of them
 that are Claude Code reviews, the Flash tokens and the dollars that opencode records for them (its
@@ -69,15 +71,13 @@ BUGS.
   a `run` that reaches a limit at the same moment can send both; the seat is then `still runs`.
 - While a session of an earlier canary is still held, `run` refuses. One that `stop` cannot end,
   because `run.json` does not name it, blocks `run` until the seat's `--timeout` ends it.
-- The launcher's cap on unfinished pull requests holds in the canary too, and it counts the fleet's:
-  at the limit, the seat can start no new lane unless the host's policy names the canary's
-  repository in `unfinished_exempt`.
 - Off Linux, a process's start time has a resolution of one second.
 - Nothing starts a junior, a returning senior or a waiting review yet.
 - It trusts the files in its own folder, which any process of the same user can write.
 
 Name: provisional, minted 2026-12-22 (UTC) by lane/446-canary, with its subcommands,
-`script/canary.toml` and its keys, `run.json`, `report.txt` and `canary.lock`.
+`script/canary.toml` and its keys, `run.json`, `report.txt` and `canary.lock`. `policy.toml` and
+`repo-owner.toml` are provisional, minted 2026-12-23 (UTC) by lane/446-canary-host.
 """
 
 import contextlib
@@ -114,6 +114,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG_PATH = os.path.join(ROOT, 'script', 'canary.toml')
 LAUNCHER = os.path.join(ROOT, 'script', 'opencode_junior')
 CONFIG_NAME = 'script/canary.toml'
+OWNER_CONFIG_NAME = 'agents/repo-owner/config.toml'
+OWNER_CONFIG_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'config.toml')
 LIMIT_KEYS = ('sessions', 'opus_sessions', 'flash_tokens', 'flash_dollars', 'opus_tokens',
               'minutes')
 TOKEN_KINDS = ('input', 'output', 'reasoning', 'cache_read', 'cache_write')
@@ -269,6 +271,29 @@ def load_config(path=CONFIG_PATH):
     return check_config(document)
 
 
+def owner_config(repository, text):
+    """`text`, the shipped repo-owner configuration, with `repository` as the lease repository and
+    no claim command. Raise ValueError when it does not fit."""
+    lines = text.split('\n')
+    for old, new in (('repository = "nifeos/agent_workflow"', f'repository = "{repository}"'),
+                     ('command = "script/claim"', 'command = ""')):
+        if lines.count(old) != 1:
+            raise ValueError(f'{lines.count(old)} lines are `{old}`, not 1')
+        lines = [new if line == old else line for line in lines]
+    result = '\n'.join(lines)
+    document = tomllib.loads(result)
+    if (document.get('lease', {}).get('repository') != repository
+            or document.get('claim', {}).get('command') != ''):
+        raise ValueError('the replaced lines do not set lease.repository and claim.command')
+    return result
+
+
+def read_owner_config(repository):
+    """`owner_config` of the shipped file."""
+    with open(OWNER_CONFIG_PATH, encoding='utf-8') as f:
+        return owner_config(repository, f.read())
+
+
 class Canary:
     """One run. `limits` holds the limit keys of the file, with `seconds` for `minutes`."""
 
@@ -282,6 +307,7 @@ class Canary:
         self.stop_seconds = stop_seconds
         self.launcher = LAUNCHER
         self.checkout = ROOT
+        self.disk_floor = 10
         self.folder = None
         self.env = None
         self.record = {}
@@ -299,6 +325,8 @@ class Canary:
             self.env.pop(name, None)
         self.env['XDG_STATE_HOME'] = os.path.join(folder, 'state')
         self.env['XDG_CACHE_HOME'] = os.path.join(folder, 'cache')
+        self.env['AGENT_WORKFLOW_ORCHESTRATOR'] = os.path.join(folder, 'policy.toml')
+        self.env['REPO_OWNER_CONFIG'] = os.path.join(folder, 'repo-owner.toml')
         return self
 
     def logs(self):
@@ -331,8 +359,16 @@ class Canary:
         write_file(os.path.join(self.folder, 'run.json'),
                    json.dumps(self.record, indent=2, sort_keys=True) + '\n')
 
+    def policy(self):
+        """The run's own launcher policy. The slot above the session limit lets a session past the
+        limit start and be counted."""
+        slots = self.limits['sessions'] + 1
+        return (f'[host]\nslots = {slots}\nper_owner = {slots}\n'
+                f'disk_floor_gb = {self.disk_floor}\n'
+                f'unfinished_exempt = [{json.dumps(self.repository)}]\n')
+
     def prepare(self):
-        """Make the run folder and write its first `run.json`."""
+        """Make the run folder, write its settings files and its first `run.json`."""
         junior, _module = modules()
         stamp = datetime.datetime.now(datetime.timezone.utc)
         folder = os.path.join(canary_folder(self.host_env), stamp.strftime('%Y%m%dT%H%M%S.%fZ'))
@@ -340,6 +376,9 @@ class Canary:
         for name in ('state', 'cache'):
             os.mkdir(os.path.join(folder, name), 0o700)
         self.attach(folder)
+        write_file(os.path.join(folder, 'policy.toml'), self.policy())
+        write_file(os.path.join(folder, 'repo-owner.toml'),
+                   read_owner_config(self.repository))
         self.record = {'repository': self.repository,
                        'commit': junior.git_out(self.checkout, 'rev-parse', 'HEAD'),
                        'changes': checkout_changes(self.checkout),
@@ -670,6 +709,12 @@ class Canary:
         except (module.Error, OSError) as err:
             print(f'canary: {err}', file=sys.stderr)
             return 2
+        try:
+            read_owner_config(self.repository)
+        except (OSError, ValueError) as err:
+            why = f'cannot read: {err.strerror}' if isinstance(err, OSError) else err
+            print(f'canary: {OWNER_CONFIG_NAME}: {why}', file=sys.stderr)
+            return 2
         os.makedirs(canary_folder(self.host_env), mode=0o700, exist_ok=True)
         lock = os.open(os.path.join(canary_folder(self.host_env), 'canary.lock'),
                        os.O_RDWR | os.O_CREAT, 0o600)
@@ -851,6 +896,7 @@ class Rig:
         env = dict(self.env, FAKE_OPENCODE_PID_FILE=self.pid_file, **(extra or {}))
         canary = Canary(REPOSITORY, values, env=env, tick=tick, unreadable=unreadable,
                         stop_seconds=20)
+        canary.disk_floor = 0
         self.canaries.append(canary)
         return canary
 
@@ -1637,6 +1683,55 @@ def check_commit(rig, expect):
     check('no repository', plain, 'unknown', 'commit unknown, changes unknown')
 
 
+def check_settings(rig, expect):
+    """Case 24."""
+    global OWNER_CONFIG_PATH
+    _junior, module = modules()
+    config = load_file('repo_owner_config',
+                       os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'config.py'))
+    with open(OWNER_CONFIG_PATH, encoding='utf-8') as f:
+        shipped = f.read()
+    lease = 'repository = "nifeos/agent_workflow"\n'
+    texts = (('no lease line', shipped.replace(lease, '')),
+             ('two lease lines', shipped.replace('repository = ""\n', lease)),
+             ('no claim line', shipped.replace('command = "script/claim"\n', '')))
+    for label, text in texts:
+        try:
+            owner_config(REPOSITORY, text)
+            refused = False
+        except ValueError:
+            refused = True
+        expect(24, label, (text != shipped, refused), (True, True))
+
+    saved = OWNER_CONFIG_PATH
+    unfit = rig.path('unfit.toml')
+    with open(unfit, 'w', encoding='utf-8') as f:
+        f.write(texts[0][1])
+    try:
+        for label, path in (('a text that does not fit', unfit),
+                            ('a file that cannot be read', rig.path('absent.toml'))):
+            OWNER_CONFIG_PATH = path
+            code, _out, err = quiet(rig.canary().run)
+            expect(24, f'run with {label}',
+                   (code, err.startswith(f'canary: {OWNER_CONFIG_NAME}: '),
+                    os.path.exists(canary_folder(rig.env))), (2, True, False))
+    finally:
+        OWNER_CONFIG_PATH = saved
+
+    os.makedirs(canary_folder(rig.env), exist_ok=True)
+    canary = rig.canary(sessions=3)
+    canary.prepare()
+    policy = module.load_policy(env=canary.env, announce=False)
+    expect(24, 'the policy',
+           tuple(policy[key] for key in (
+               'slots', 'per_owner', 'disk_floor_gb', 'unfinished_exempt', 'reserve_usd')),
+           (4, 4, 0, [REPOSITORY], module.DEFAULTS['reserve_usd']))
+    wanted = config.load(env={})
+    wanted['lease']['repository'] = REPOSITORY
+    wanted['claim']['command'] = ''
+    expect(24, 'the owner settings', config.load(env=canary.env), wanted)
+
+
 def selftest():
     """Every case over the stand-ins, in scratch folders: no model and no network."""
     saved = dict(os.environ)
@@ -1651,7 +1746,7 @@ def selftest():
     checks = (check_refusals, check_sessions, check_tokens, check_opus, check_time,
               check_reused, check_isolation, check_unreadable, check_killed, check_ends,
               check_guard, check_signal, check_person, check_busy, check_no_session,
-              check_damaged, check_terminal, check_second_run, check_commit)
+              check_damaged, check_terminal, check_second_run, check_commit, check_settings)
     try:
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, 'bin'))

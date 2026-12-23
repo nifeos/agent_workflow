@@ -115,8 +115,9 @@ calef's word.
 - `script/canary stop` stops what a canary that was killed left running.
 
 Its files are in `$XDG_STATE_HOME/agent_workflow/canary/` (by default under `~/.local/state`): one
-folder for each run, with `run.json`, `report.txt` and that run's own state and cache. Its
-docstring gives the counts, the stop and what it cannot do.
+folder for each run, with `run.json`, `report.txt`, that run's own policy and repository owner
+settings, and its own state and cache. Its docstring gives the counts, the stop and what it cannot
+do.
 
 ## Model routing
 
