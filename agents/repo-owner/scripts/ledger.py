@@ -38,17 +38,27 @@ every lane: an open pull request whose body starts with the owner line, draft or
 owner it names. Open issues are read through
 `triage.py`'s paginated `issues()`, so every open issue is read.
 
+An open issue or pull request is read under `trust.py`'s verdict, taken from `deps.items`. One that
+is not accepted, or whose check fails, has only the line `- #<number> untrusted intake`, under
+Blocked, with no title, body or owner line. Dependencies may still name its number in an edge that
+an accepted item states. The `intake-untrusted` label is not consulted.
+
 Exit 0 on success, 1 when GitHub fails, 2 on bad usage.
 
 BUGS. `read` lists the newest 200 open pull requests; past 200, the oldest pull requests are
 missing from every section, and Health undercounts them. A line already in the ledger stays until
-the owner edits it. `--write` replaces the body it read, so an edit made between the read and the
-write is lost.
+the owner edits it, even when the item it names stops being accepted. `--write` replaces the body it
+read, so an edit made between the read and the write is lost. An item's text is read before its
+verdict, so an acceptance given between the two, after an edit, prints text this run read before the
+edit; the window is one run's list-to-verdict time. `deps.items` reads the newest 1000 issues, and
+an older one is withheld. Past `pull_request_reads_per_run` outside pull requests in one run, the
+rest are withheld unread, even one that a member's review accepted.
 """
 
 import argparse
 import contextlib
 import datetime
+import functools
 import io
 import json
 import os
@@ -113,7 +123,7 @@ def short_ref(ref, repo):
     return '#' + ref[len(prefix):] if ref.startswith(prefix) else ref
 
 
-def sections(repo, issues, pulls, labels, edges=()):
+def sections(repo, issues, pulls, labels, accepted, edges=()):
     ready_labels = set(labels['ready'])
     hold_labels = set(labels['holds'])
     closed_labels = set(labels['closed'])
@@ -127,6 +137,9 @@ def sections(repo, issues, pulls, labels, edges=()):
     blocked = []
     requests = []
     for issue in issues:
+        if issue['number'] not in accepted:
+            blocked.append(f"- #{issue['number']} untrusted intake")
+            continue
         found = names(issue)
         is_ready = bool(found & ready_labels) and not bool(found & closed_labels)
         holds = sorted(found & hold_labels)
@@ -149,6 +162,9 @@ def sections(repo, issues, pulls, labels, edges=()):
         else:
             next_items.append(f"- #{issue['number']} {issue['title']}")
     for pull in pulls:
+        if pull['number'] not in accepted:
+            blocked.append(f"- #{pull['number']} untrusted intake")
+            continue
         if not is_lane(pull.get('body')):
             continue
         now_items.append(f"- #{pull['number']} {pull['title']}: "
@@ -180,10 +196,10 @@ def sections(repo, issues, pulls, labels, edges=()):
     return '\n'.join(out)
 
 
-def render(repo, issues, pulls, owner, labels, edges=()):
+def render(repo, issues, pulls, owner, labels, accepted, edges=()):
     head = [f'# Repo ledger: {repo}', '', f'Updated: {now()} by `{owner}`', '']
-    return ('\n'.join(head) + '\n' + sections(repo, issues, pulls, labels, edges)
-            + '\n')
+    return ('\n'.join(head) + '\n'
+            + sections(repo, issues, pulls, labels, accepted, edges) + '\n')
 
 
 def find(repo, label):
@@ -339,8 +355,11 @@ def main(argv):
         labels = settings['labels']
         trusted = trust.load_trust(settings, run=gh)
         issues, pulls = read(args.repo, labels)
-        edges = deps.graph(args.repo, settings, trusted)
-        text = render(args.repo, issues, pulls, args.owner, labels, edges)
+        # The text is read before the verdict, so an edit after an acceptance is not printed.
+        items = deps.items(args.repo, settings, trusted)
+        accepted = {item['number'] for item in items if item['accepted']}
+        edges = deps.graph_from(items, args.repo, functools.cache(deps.target_state))
+        text = render(args.repo, issues, pulls, args.owner, labels, accepted, edges)
         if args.write:
             write(args.repo, text, labels, trusted)
         else:
@@ -401,6 +420,8 @@ def selftest():
             return str(err)
         return None
 
+    everyone = set(range(1, 1000))
+
     def limit_of(args):
         """The value after `--limit` in a recorded call, or None when the call has none."""
         at = args.index('--limit') if '--limit' in args else None
@@ -438,7 +459,8 @@ def selftest():
 
     def as_node(issue):
         return {
-            'author': member,
+            'author': stranger if (issue.get('author') or {}).get('login') == 'stranger'
+            else member,
             'number': issue['number'],
             'title': issue.get('title'),
             'body': issue.get('body'),
@@ -467,7 +489,7 @@ def selftest():
     finally:
         globals()['gh'] = saved_gh
         triage.gh = saved_triage_gh
-    text = sections('o/r', read_issues, read_pulls, labels, edges)
+    text = sections('o/r', read_issues, read_pulls, labels, everyone, edges)
     existing = '\n'.join([
         '# Repo ledger: o/r',
         '',
@@ -500,7 +522,7 @@ def selftest():
             globals()['gh'] = saved
         return edits, refusal
 
-    whole = render('o/r', read_issues, read_pulls, 'me', labels, edges)
+    whole = render('o/r', read_issues, read_pulls, 'me', labels, everyone, edges)
     edits, _ = written(whole, existing)
     merged = edits[0] if edits else ''
     cases = [
@@ -515,16 +537,16 @@ def selftest():
         ('blocked has spaced dependency', '- #12 spaced: Blocked-by: #2' in text, True),
         ('blocked names a still-blocking edge',
          '- #5 waits: Blocked-by: #20' in sections(
-             'o/r', read_issues, read_pulls, labels, [('o/r#20', 'o/r#5')]), True),
+             'o/r', read_issues, read_pulls, labels, everyone, [('o/r#20', 'o/r#5')]), True),
         ('still-blocking edge in Dependencies',
          '- o/r#5: waits on o/r#20' in sections(
-             'o/r', read_issues, read_pulls, labels, [('o/r#20', 'o/r#5')]), True),
+             'o/r', read_issues, read_pulls, labels, everyone, [('o/r#20', 'o/r#5')]), True),
         ('cleared edge is not blocked',
          '- #5 waits: Blocked-by:' in sections(
-             'o/r', read_issues, read_pulls, labels, []), False),
+             'o/r', read_issues, read_pulls, labels, everyone, []), False),
         ('cleared edge is in Next',
          '\n- #5 waits\n' in sections(
-             'o/r', read_issues, read_pulls, labels, []), True),
+             'o/r', read_issues, read_pulls, labels, everyone, []), True),
         ('request listed', '- #6 request' in text, True),
         ('dependency edge', '- o/r#5: waits on o/r#2' in text, True),
         ('spaced dependency edge', '- o/r#12: waits on o/r#2' in text, True),
@@ -616,7 +638,7 @@ def selftest():
     finally:
         globals()['gh'] = saved_gh
         triage.gh = saved_triage_gh
-    fresh_text = sections('o/r', fresh_issues, fresh_pulls, labels)
+    fresh_text = sections('o/r', fresh_issues, fresh_pulls, labels, everyone)
     cases.append(
         ('read reads every open issue past 200',
          (len(fresh_issues), '- open issues: 201' in fresh_text, '- untriaged: 201' in fresh_text),
@@ -624,12 +646,12 @@ def selftest():
 
     unowned = sections('o/r', [], [
         {'number': 30, 'title': 'unowned', 'isDraft': True, 'labels': [],
-         'body': '**Lane:** `z` · **Owner:** `none`'}], labels)
+         'body': '**Lane:** `z` · **Owner:** `none`'}], labels, everyone)
     cases.append(('now lists a lane that nobody owns',
                   ('- #30 unowned: none' in unowned, '## Now (WIP 1)' in unowned), (True, True)))
     other = sections('o/r', [], [
         {'number': 31, 'title': 'other', 'isDraft': False, 'labels': [],
-         'body': 'A fix.\n**Owner:** `opencode@h/ses_c`'}], labels)
+         'body': 'A fix.\n**Owner:** `opencode@h/ses_c`'}], labels, everyone)
     cases.append(('now leaves out a pull request that is no lane',
                   ('#31' in other, '## Now (WIP 0)' in other), (False, True)))
 
@@ -640,7 +662,7 @@ def selftest():
                     'ledger_description = "Custom ledger."\nready = ["go"]\nholds = ["wait"]\n')
         alt = config.load(env={'REPO_OWNER_CONFIG': override_path})
         alt_labels = alt['labels']
-        alt_text = sections('o/r', read_issues, read_pulls, alt_labels, edges)
+        alt_text = sections('o/r', read_issues, read_pulls, alt_labels, everyone, edges)
         cases += [
             ('override ledger label', alt_labels['ledger'], 'ledger-x'),
             ('override ledger title', alt_labels['ledger_title'], 'Ledger X'),
@@ -684,7 +706,7 @@ def selftest():
         finally:
             globals()['gh'] = saved_gh
             triage.gh = saved_triage_gh
-        custom_text = sections('o/r', custom_read, custom_pulls, custom_labels)
+        custom_text = sections('o/r', custom_read, custom_pulls, custom_labels, everyone)
         cases += [
             ('custom lease label added to ignore',
              'lease-rows' in custom_labels['ignore'], True),
@@ -735,6 +757,82 @@ def selftest():
             ('retired ledger config is refused by render',
              (retired_code, 'unknown section [ledger]' in err.getvalue()), (1, True)),
         ]
+
+    def outsider(number, title, body='', labels_of=('triaged',)):
+        return {'number': number, 'title': title, 'body': body, 'assignees': [],
+                'labels': [{'name': name} for name in labels_of],
+                'author': {'login': 'stranger', 'is_bot': False}}
+
+    gate_issues = [
+        outsider(60, 'SENTINEL-ISSUE-TITLE', 'SENTINEL-ISSUE-BODY'),
+        outsider(61, 'SENTINEL-FAILS'),
+        outsider(62, 'welcome', labels_of=('triaged', 'intake-untrusted')),
+        {'number': 63, 'title': 'SENTINEL-UNLISTED', 'body': '', 'assignees': [],
+         'labels': [{'name': 'triaged'}]},
+    ]
+    gate_pulls = [
+        {**outsider(70, 'SENTINEL-PULL-TITLE',
+                    '**Lane:** `a` · **Owner:** `SENTINEL-OWNER`'), 'isDraft': True},
+        {**outsider(71, 'guest', '**Lane:** `b` · **Owner:** `opencode@h/ses_d`'),
+         'isDraft': False},
+    ]
+
+    def fake_acceptance(repository, item, trust_of, run=None):
+        if item['number'] == 61:
+            raise config.Failure('the check failed')
+        return trust.Verdict(item['number'] in (62, 71), 'faked')
+
+    gate_calls = []
+    saved_env = os.environ.pop(config.ENV, None)
+    saved_gh = globals()['gh']
+    saved_deps_gh = deps.gh
+    saved_acceptance = trust.acceptance
+    out = io.StringIO()
+    try:
+        triage.gh = globals()['gh'] = deps.gh = stand_in(
+            gate_calls, gate_issues, gate_pulls, verdict_issues=gate_issues[:3])
+        trust.acceptance = fake_acceptance
+        with contextlib.redirect_stdout(out):
+            gate_code = main(['render', 'o/r'])
+    finally:
+        trust.acceptance = saved_acceptance
+        globals()['gh'] = saved_gh
+        triage.gh = saved_triage_gh
+        deps.gh = saved_deps_gh
+        if saved_env is not None:
+            os.environ[config.ENV] = saved_env
+    gated = out.getvalue()
+    parts = {section_name(part): part for part in split_sections(gated)[1]}
+    withheld = parts.get('blocked', [])
+    org_reads = [args[2] for args in gate_calls
+                 if args[:2] == ('api', '--paginate') and args[2].startswith('orgs/')]
+    pull_read = next((i for i, args in enumerate(gate_calls)
+                      if args[:2] == ('pr', 'list') and limit_of(args) == '200'), None)
+    verdict_read = next((i for i, args in enumerate(gate_calls)
+                         if args[:2] == ('issue', 'list')), None)
+    cases += [
+        ('render withholds an unaccepted issue',
+         (gate_code, '- #60 untrusted intake' in withheld, 'SENTINEL-ISSUE' in gated,
+          '- ready: 1' in gated), (0, True, False, True)),
+        ('render withholds an unaccepted pull request',
+         ('- #70 untrusted intake' in withheld, 'SENTINEL-PULL' in gated,
+          'SENTINEL-OWNER' in gated, any('#70' in line for line in parts.get('now', []))),
+         (True, False, False, False)),
+        ('render withholds an item whose check fails',
+         ('- #61 untrusted intake' in withheld, 'SENTINEL-FAILS' in gated), (True, False)),
+        ('render prints an accepted outside issue despite the untrusted label',
+         '- #62 welcome' in parts.get('next', []), True),
+        ('render prints an accepted outside pull request',
+         '- #71 guest: opencode@h/ses_d' in parts.get('now', []), True),
+        ('render withholds an item the verdict read does not return',
+         ('- #63 untrusted intake' in withheld, 'SENTINEL-UNLISTED' in gated), (True, False)),
+        ('render reads the text before the verdict',
+         pull_read is not None and verdict_read is not None and pull_read < verdict_read, True),
+        ('render loads trust once',
+         (sorted(org_reads), len(org_reads) > 0),
+         (sorted({f'orgs/{org}/members?per_page=100'
+                  for org in settings['trust']['organizations']}), True)),
+    ]
 
     find_calls = []
 
