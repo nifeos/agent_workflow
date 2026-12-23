@@ -260,7 +260,9 @@ session, since `here` means that session. Act on each line by its route:
   `STOP sonnet-fallback on <owner>/<repo>#<N>` and record `parked: sweep (sonnet start)`. An `opus`
   arm is a Claude Code session: release the line when it names an owner, report the pull request and
   the review's URL to the maintainer, who starts it, and record `parked: sweep`, so that the next
-  sweep names it again while no senior has the line.
+  sweep names it again while no senior has the line. Record the same row when the line shows no
+  answered review wait, as when a junior ended, and you release the line but can only report the
+  start.
 - `maintainer`: report it to the maintainer with its cause, and route it as the maintainer says;
   when the cause is a decision, put it on the item as an ask (`skills/writing/SKILL.md`, "Asking
   for a ruling"). When the cause is `owner unknown`, you
