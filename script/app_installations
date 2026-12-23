@@ -1573,8 +1573,8 @@ def selftest():
              REPOSITORY_LINE + FALLBACK + APPS + ORGANIZATIONS + EXCLUDED + "\n" + CANARY,
              "report_creators"),
             ("table empty report creators",
-             REPOSITORY_LINE + FALLBACK + 'report_creators = []\n' + APPS + ORGANIZATIONS + EXCLUDED + "\n"
-             + CANARY, "report_creators"),
+             REPOSITORY_LINE + FALLBACK + 'report_creators = []\n' + APPS + ORGANIZATIONS
+             + EXCLUDED + "\n" + CANARY, "report_creators"),
             ("table bad report creator",
              REPOSITORY_LINE + FALLBACK + 'report_creators = ["not a login[bot]"]\n' + APPS
              + ORGANIZATIONS + EXCLUDED + "\n" + CANARY, "report_creators"),
@@ -2377,6 +2377,22 @@ def selftest():
         comments = [text for text in gh_inputs[before_inputs:] if text and "Closing." in text]
         check(len(comments) == 1 and "Repositories listed by partsfoundry-steward: example-org, "
               "canary-user. Closing." in comments[0], f"comments {comments!r}")
+        finish()
+
+        check, finish = begin("steward report, both sources")
+        before_inputs = len(gh_inputs)
+        # The organization comes from the steward and the canary account from the login.
+        status, out, err, requests, calls = run_steward(
+            steward_answers(user=False), canary_only_table, command=("report",),
+            gh_table=gh_report(issue_line(7, body=MARKER + "\n"), {
+                issue_call("POST", 7, "/comments"): "", issue_call("PATCH", 7): ""}))
+        check(status == 0, f"exit {status!r}, not 0; stderr {err!r}")
+        check([line.split(";")[0] for line in out.splitlines()[:2]] == [
+            "listing example-org: partsfoundry-steward, all repositories",
+            "listing canary-user: the gh login, and only what it can see"], f"stdout {out!r}")
+        comments = [text for text in gh_inputs[before_inputs:] if text and "Closing." in text]
+        check(len(comments) == 1 and "Repositories listed by partsfoundry-steward: example-org; "
+              "by the gh login: canary-user. Closing." in comments[0], f"comments {comments!r}")
         finish()
 
         gaps = (
