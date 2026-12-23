@@ -133,11 +133,6 @@ settle it, put `unknown (<why, in one clause>)` in the Origin field.
   pull request, writes its Severity and Origin lines in its pull request body, and completes them
   there when the cleanup line lacks one. It opens no issue for it and does not label the cleanup
   issue.
-- A lane that fixes a failure of the fleet itself, in nifeos/agent_workflow, adds the scenario that
-  would have caught it to `script/rehearsal`, and shows that the scenario fails without the fix.
-  When the rehearsal cannot show it, the pull request body says why and proposes the check that the
-  canary (README, "The canary") would need. This holds for a defect with an issue of its own and
-  for one without.
 - The exception is an accepted issue whose author is outside `[trust]`
   (`agents/repo-owner/config.toml`), one for which
   `agents/repo-owner/scripts/trust.py check <owner>/<repo>#<N>` prints `accepted` and not
@@ -146,6 +141,11 @@ settle it, put `unknown (<why, in one clause>)` in the Origin field.
   with the exact text for the form's Severity and Origin fields, asks a member to add them or
   rewrite the wrong one and then reapply the accepted label, and goes on with the fix without
   waiting.
+- A lane that fixes a failure of the fleet itself, in nifeos/agent_workflow, adds the scenario that
+  would have caught it to `script/rehearsal`, and shows that the scenario fails without the fix.
+  When the rehearsal cannot show it, the pull request body says why and proposes the check that the
+  canary (README, "The canary") would need. This holds for a defect with an issue of its own and
+  for one without.
 
 ## Security findings
 
