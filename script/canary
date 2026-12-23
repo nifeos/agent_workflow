@@ -2215,6 +2215,25 @@ def check_host_refusals(rig, expect):
     expect(27, 'a start that adds one', (canary.start([]), canary.reason),
            (None, 'sessions 2 over 1'))
 
+    def start_junior(session, failures, limit=9):
+        """`(result, reason, launcher calls)` over a launcher that fails `failures` times."""
+        canary.limits['sessions'], canary.reason = limit, None
+        count = rig.write('count', '')
+        rig.write('launcher', f'#!/bin/sh\necho >> "{count}"\n'
+                  f'[ $(wc -l < "{count}") -gt {failures} ] || '
+                  '{ echo "opencode_junior: not now"; exit 1; }\necho session ses_there\n')
+        rig.write(canary.session_file(session, junior.HAND_OFF), '{"pull_request": "o/r#1"}')
+        result = quiet(lambda: canary.start_junior(session))[0]
+        return result, canary.reason, rig.read('count').count('\n')
+
+    expect(27, 'two failed junior-starts', start_junior('ses_new', 2), ('ses_there', None, 3))
+    expect(27, 'a junior-start that always fails', start_junior('ses_new', 99),
+           (None, 'start failed: opencode_junior: not now', TRIES))
+    expect(27, 'a continued junior at the limit', start_junior('ses_there', 0, 1),
+           ('ses_there', None, 1))
+    expect(27, 'a new junior at the limit', start_junior('ses_new', 0, 1),
+           (None, 'sessions 2 over 1', 0))
+
 
 def check_outcome(rig, expect):
     """Case 28."""
