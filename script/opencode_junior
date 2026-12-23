@@ -606,11 +606,11 @@ orphaned job) that must leave no grandchild alive (the SIGTERM run also holds it
 and lets it go when it ends), `run_child` in process with a signal raised at a chosen step (before
 the child can be ended, with the wait's lock taken, a second one during the ending, after the exit
 was collected, at once with a timeout and during a timeout's ending), a signal at any line before
-the wait, a long wait, a wait's timeout, a child that cannot start, a status row read from a
-directory that is gone, a foreground start and a foreground continue refused while another run holds
-the session's lock (one of opencode's own mixed-case ids among them), a foreground continue of a
-malformed id refused, and detached runs against `fake_opencode` (done, stopped, a
-SIGTERM, a dead launcher continued, the nested `--detach` refusals, a nested `start` and
+the wait, a long wait, a wait's timeout, a child that cannot start, a failure after the start, a
+status row read from a directory that is gone, a foreground start and a foreground continue refused
+while another run holds the session's lock (one of opencode's own mixed-case ids among them), a
+foreground continue of a malformed id refused, and detached runs against `fake_opencode` (done,
+stopped, a SIGTERM, a dead launcher continued, the nested `--detach` refusals, a nested `start` and
 `continue --detach` run with both variables unset by a session under a launcher and refused (on
 Linux also from an orphan), a seat that launches two seat lanes, both counted in `status` while both
 run and the second launched while the first runs, a third refused at `per_owner` and not queued,
@@ -2061,7 +2061,10 @@ def run_child(command, worktree, env, timeout, stdin=None, seat=None):
                 if interrupted is None:
                     end_tree()
         finally:
-            if proc is not None:
+            if proc is not None and proc.returncode is None:
+                # The reaper could not start, or the wait failed.
+                end_tree()
+            elif proc is not None:
                 stop_reaping()
             for sig, old in previous.items():
                 signal.signal(sig, old)
@@ -8550,9 +8553,9 @@ def selftest_signals(expect):
     """`run_child` in process, with a signal raised at a chosen step by a `Popen` subclass or by a
     stand-in for the wait's lock, `kill_tree` or `threading` (before the child can be ended among
     them), and at any line before the wait by a trace function; a long wait, a wait's timeout, a
-    child that cannot start, and a status row read from a directory that is gone. A signal is raised
-    only while the handlers of `run_child` are installed, so that a fault cannot end the
-    self-test."""
+    child that cannot start, a failure after the start, and a status row read from a directory that
+    is gone. A signal is raised only while the handlers of `run_child` are installed, so that a
+    fault cannot end the self-test."""
     real_popen = subprocess.Popen
     real_kill_tree = kill_tree
     real_threading = threading
@@ -8717,6 +8720,23 @@ def selftest_signals(expect):
                 got = 'not found'
             expect('a child that cannot start leaves the signal handlers as they were',
                    (got, {sig: signal.getsignal(sig) for sig in SIGNALS}), ('not found', outside))
+            ended = []
+
+            def ending_tree(pid, orphans=False):
+                ended.append(pid)
+                real_kill_tree(pid, orphans)
+
+            def fail(wait, timeout):
+                raise RuntimeError('no wait')
+
+            globals()['kill_tree'] = ending_tree
+            try:
+                got, pid = run(sleep, waiting=fail)
+            finally:
+                globals()['kill_tree'] = real_kill_tree
+            expect('a failure after the start ends the child',
+                   (str(got), ended == [pid], {sig: signal.getsignal(sig) for sig in SIGNALS}),
+                   ('no wait', True, outside))
             bad, tried = [], 0
             while True:
                 at, ran_out = [], []
