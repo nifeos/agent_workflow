@@ -7195,6 +7195,25 @@ def selftest_orchestrator(expect):
                        (code, started, over(1, 'o/r#7') in err, left(path)),
                        (0, 0, True, (0, 0)))
 
+                path = capped('cap-queued-named', 0, slots=1)
+                orchestrator.save_state(path, seeded)
+                unfinished(0, fail='api')
+                globals()['detach'] = lambda path, state, work: started.append(state) or 0
+                globals()['git_out'] = lambda *a: 'x'
+                queued = called(lambda: run_start(lane_args(pull_request='o/r#3', detach=True)))
+                state = orchestrator.load_state(path)
+                state['rows'] = []
+                orchestrator.save_state(path, state)
+                started = []
+                code, refusal, _processes, out, err = drained()
+                globals()['detach'], globals()['git_out'] = real_detach, real_git_out
+                expect('cap 19 a senior queued for a pull request keeps its exemption',
+                       (queued[1], queued[3], code, refusal,
+                        [one['pull_request'] for one in started], err, gh_calls,
+                        orchestrator.load_state(path)['queue']),
+                       (None, 'orchestrator: queued 1 (slots full 1/1)\n', 0, None, ['o/r#3'], '',
+                        [], []))
+
                 path = capped('cap-named', 1, exempt=('o/r#7',))
                 unfinished(1)
                 direct = [called(lambda: run_start(lane_args(issue=issue)))[1]
