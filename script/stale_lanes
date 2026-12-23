@@ -167,7 +167,9 @@ It shares one API budget with every agent and script on the account, so:
    (about 3 points a page), through `gh api graphql`. Each node reads its body, its `author`, its
    `comments(last:100)` and `reviews(last:100)` for the waiting line and the remote owner's activity,
    its `labels(first:20)`, and `isCrossRepository`, `mergeStateStatus` and `autoMergeRequest` for
-   the arm route. It never runs `gh pr checks`, whose gh 2.106.0 has no `--json`, nor `gh pr view
+   the arm route. It also reads `headRefName`, and the `url` of each comment and review, which this
+   script does not use: `script/orchestrator_sonnets.py` runs the same query, and a field costs no
+   point. It never runs `gh pr checks`, whose gh 2.106.0 has no `--json`, nor `gh pr view
    --json`, which has no `mergeQueueEntry`. When an idle pull request has an owner line, when one
    that looks ready to arm does, or when one with a remote owner has any comment or review, it also
    makes one member-list read for each trusted organization, once per run.
@@ -239,11 +241,11 @@ HOLD_LINE = re.compile(
     r'(?:[\w.-]+/[\w.-]+#\d+|#\d+|https://github\.com/\S+/(?:pull|issues)/\d+))', re.IGNORECASE)
 STATE_LINE = re.compile(r'^(\S+) (running|idle|ended|unknown)(?: ([0-9]+)m since (\S+))?( here)?$')
 SEARCH_QUERY = '''query($q:String!,$after:String){search(query:$q,type:ISSUE,first:50,after:$after){issueCount pageInfo{hasNextPage endCursor}
-nodes{... on PullRequest{number isDraft isCrossRepository createdAt lastEditedAt body author{__typename login} repository{nameWithOwner}
+nodes{... on PullRequest{number isDraft isCrossRepository createdAt lastEditedAt body author{__typename login} repository{nameWithOwner} headRefName
 mergeStateStatus autoMergeRequest{enabledAt} mergeQueueEntry{state}
 labels(first:20){nodes{name}}
-comments(last:100){nodes{body createdAt author{__typename login}}}
-reviews(last:100){nodes{body submittedAt author{__typename login}}}
+comments(last:100){nodes{body createdAt url author{__typename login}}}
+reviews(last:100){nodes{body submittedAt url author{__typename login}}}
 commits(last:1){nodes{commit{oid committedDate statusCheckRollup{contexts(first:1){checkRunCountsByState{state count} statusContextCountsByState{state count}}}}}}}}}}'''
 
 
@@ -1747,7 +1749,8 @@ def selftest():
     _review_trust.clear()
     check(47, 'the member list is read once in a run', len(reads), 1)
 
-    for text in ('comments(last:100)', 'reviews(last:100)', 'body author{__typename login}'):
+    for text in ('comments(last:100)', 'reviews(last:100)', 'body author{__typename login}',
+                 'headRefName', 'body createdAt url', 'body submittedAt url'):
         check(48, f'the query reads {text}', text in SEARCH_QUERY, True)
     check(48, 'a wait followed by 99 comments that hold none', assess(node(
         comments={'nodes': [asked] + [comment('Pushed.', later)] * 99}), now, 20),

@@ -32,11 +32,12 @@ only when `wait_author_trusted` of `script/stale_lanes` accepts its author: a me
 organization, or a bot in `[trust] wait_bots`. The body is never read for the line, a line inside
 fenced code never counts, and a longer line that merely begins with those words never counts.
 
-ONE SENIOR, NOT TWO. `script/orchestrator pass` starts a Flash senior after a junior's end that
-nobody took, and both paths want an owner of `none`, or make it. So rule 8 takes only what that
-pass holds a lane for (`why_held` in `script/orchestrator_pass.py`: a comment line that, stripped,
-is the STOP, whoever wrote it, or over 100 comments), and the launcher refuses a start while
-another senior runs or waits on the pull request (`refuse_sonnet_start`).
+ONE SENIOR, NOT TWO. `script/orchestrator pass` starts both kinds: a Flash senior after a junior's
+end that nobody took, and the Sonnet senior of a lane that is due
+(`script/orchestrator_sonnets.py`). Both want an owner of `none`, or make it. So rule 8 takes only
+what that pass holds a Flash lane for (`why_held` in `script/orchestrator_pass.py`: a comment line
+that, stripped, is the STOP, whoever wrote it, or over 100 comments), and the launcher refuses a
+start while another senior runs or waits on the pull request (`refuse_sonnet_start`).
 
 A STALE OR ANSWERED STOP. Rule 10 reads the events newer than the newest STOP, with an empty body,
 through `stale_lanes.waiting_state`. With no `WAITING` line the senior starts. It starts too on an
