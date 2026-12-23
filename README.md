@@ -96,8 +96,7 @@ What runs for real: `script/opencode_junior` with its orchestrator state and que
 `deps.py`, `script/pr_wait`, `script/review_wait`, `script/orchestrator status` and
 `script/orchestrator pass --dry-run`. Each runs as a process under a scratch home, state folder and
 cache, so no token or configuration of the host reaches it. The scenarios are in `script/rehearsal`
-and the role scripts are in
-`script/fixtures/rehearsal/`.
+and the role scripts are in `script/fixtures/rehearsal/`.
 
 What is stood in for: opencode is `script/fixtures/opencode_junior/fake_opencode`; Claude Code is
 `script/fixtures/rehearsal/claude`; the model's decisions are the shell scripts `owner.sh`,
