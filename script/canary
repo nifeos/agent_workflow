@@ -83,6 +83,7 @@ Name: provisional, minted 2026-12-22 (UTC) by lane/446-canary, with its subcomma
 import contextlib
 import datetime
 import fcntl
+import functools
 import importlib.machinery
 import importlib.util
 import io
@@ -90,6 +91,7 @@ import json
 import math
 import os
 import re
+import shlex
 import signal
 import sqlite3
 import subprocess
@@ -124,6 +126,8 @@ UNREADABLE_SECONDS = 60.0
 STOP_SECONDS = 270.0
 START_SECONDS = 120.0
 SEAT_GRACE = 60
+TRIES = 3
+GH_SECONDS = 60
 GUARD = 'canary: only a person runs the canary; this is a session the launcher started'
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 # The seat's brief is the one of skills/queue/SKILL.md, "Seating owners".
@@ -131,13 +135,35 @@ SEAT_BRIEF = (
     'Take the seat for {repository} and run one turn as agents/repo-owner.md says: the start of\n'
     'every turn, the triage step included, and step 7 ("The top-up"). There is no other item.\n'
     'Update the ledger and release the seat as the last action.\n')
+# The rules that end every brief the canary writes.
+RULES = """\
+Rules of this run. Put them, whole, in every brief you write.
+- Write to GitHub in {repository} only. A finding about any other repository goes in your last
+  message, never in an issue or a comment there.
+- {repository} has no AGENTS.md and no claim command. A lane is claimed with a branch
+  `lane/<name>` that holds one empty commit `claim: <what>`, and a draft pull request whose body
+  begins with the owner line and says `Closes #<issue>`. Clone it under $XDG_CACHE_HOME.
+- A reviewer's brief there is `plan post <pull request URL>` or `final post <pull request URL>`:
+  without `post` the reviewer writes no review.
+- To arm there, after `gh pr ready`, run `gh pr merge <N> -R {repository} --auto --merge`. No check
+  is required, so GitHub merges at once. When it is refused, wait one minute and run it once more;
+  when that is refused too, leave the pull request ready and say so in your last message.
+- When you end waiting for a review, put the `WAITING` line in your last message too, on
+  a line of its own, as plain text: no backticks, no bold, no list dash and nothing after it.
+- Change no setting of {repository} and delete nothing in it but a branch you made.
+"""
+WAITED_BRIEF = """\
+Take the lane of {pull_request} as its returning senior. The senior before you ended waiting for a
+{kind} review, and in this run no sweep starts one. Read the pull request. When a review newer than
+that wait is there, answer it. Otherwise start the review yourself with `script/review_wait run`, as
+step 5 of "Work" in agents/senior-engineer.md says, and answer it. Then go on with the lane.
+"""
 # A subagent has no session lock and no ledger row, so its tokens are found through its parent.
 TOKENS_QUERY = (
     'with recursive tree(id) as (select id from session_v2 where id = ? union '
     'select s.id from session_v2 s join tree t on s.parent_id = t.id) '
     'select tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, '
     'tokens_cache_write, cost from session_v2 where id in (select id from tree)')
-LAST_LINE = 'This run checks the limits only; it does not check that an issue was merged.'
 
 _LOADED = {}
 
@@ -166,6 +192,11 @@ def cli():
 def modules():
     """The launcher module and `script/orchestrator.py`."""
     return cli().modules()
+
+
+def passes():
+    """`script/orchestrator_pass.py`, for what a pass does with an ended junior."""
+    return load_file('orchestrator_pass', os.path.join(ROOT, 'script', 'orchestrator_pass.py'))
 
 
 def process_start(pid):
@@ -316,6 +347,9 @@ class Canary:
         self.signal = None
         self.results = {}
         self.not_results = set()
+        self.briefs = 0
+        # the report's lines of the run's pull requests, or None while they are not read
+        self.pulls = None
 
     def attach(self, folder):
         """Take the run folder `folder`: its paths and its environment."""
@@ -385,14 +419,15 @@ class Canary:
                        'limits': self.limits, 'started': junior.utc_now()}
         self.save()
 
-    def start(self, arguments):
+    def start(self, arguments, new=True):
         """Start one launcher run with `arguments`, and record its process. The one place the canary
-        starts anything. Return the session, or None with `self.reason` set."""
+        starts anything. `new` is false for a run that adds no session. Return the session, or None
+        with `self.reason` set."""
         sessions = self.sessions()
         if sessions is None:
             self.reason = 'cannot read sessions'
             return None
-        if len(sessions) + 1 > self.limits['sessions']:
+        if new and len(sessions) + 1 > self.limits['sessions']:
             self.reason = f"sessions {len(sessions) + 1} over {self.limits['sessions']}"
             return None
         output = self.run_launcher(arguments)
@@ -553,25 +588,213 @@ class Canary:
             return f"time {int(elapsed)} over {limits['seconds']}"
         return None
 
-    def seat_end(self, seat):
-        """The reason a seat that has ended gives, or None when it succeeded."""
+    def ended_state(self, session):
+        """`(state, reason)` of a session whose lock is free: one unread or not `ended` gives the
+        reason."""
+        junior, _module = modules()
+        state = junior.read_state(self.session_file(session, '.json'))
+        if state is None:
+            return None, f'cannot read the state of {session}'
+        if state.get('status') != 'ended':
+            role = junior.state_role(state)
+            return state, f"{'seat' if role == junior.SEAT_ROLE else role} launcher gone"
+        return state, None
+
+    def session_end(self, session):
+        """The reason the end of `session` gives, or None. A junior's exit is its senior's."""
         junior, module = modules()
-        try:
-            closed = module.gate(module.snapshot(self.state_path()))[0] == module.PAUSED
-        except (module.Error, OSError):
-            closed = False
-        if closed:
-            return 'stopped by a person'
-        state = junior.read_state(self.session_file(seat, '.json')) or {}
-        if state.get('exit') != 0:
-            return f"seat exit {state.get('exit')}"
+        with contextlib.suppress(module.Error, OSError):
+            if module.gate(module.snapshot(self.state_path()))[0] == module.PAUSED:
+                return 'stopped by a person'
+        state, reason = self.ended_state(session)
+        if reason:
+            return reason
+        role = junior.state_role(state)
+        if role != junior.AGENT and state.get('exit') != 0:
+            return f"{'seat' if role == junior.SEAT_ROLE else role} exit {state.get('exit')}"
         return None
 
-    def watch(self, seat, started):
+    # ---- the host's part -------------------------------------------------------------------
+
+    def next_step(self):
+        """Start the one session the host has to start now that all have ended, and return it. None
+        when nothing starts; `self.reason` then says why, or is None for a normal end."""
+        junior, _module = modules()
+        last = self.launched[-1]['session']
+        self.reason = self.session_end(last)
+        if self.reason:
+            return None
+        folder = os.path.join(self.logs(), 'sessions')
+        names = sorted(os.listdir(folder))
+        for name in names:
+            if name.endswith(junior.HAND_OFF):
+                return self.start_junior(name[:-len(junior.HAND_OFF)])
+        if last != self.launched[0]['session']:
+            state, self.reason = self.ended_state(last)
+        else:
+            state = self.seat_lane(names)
+        if state is None or self.reason:
+            return None
+        role = junior.state_role(state)
+        if role == junior.AGENT:
+            return self.return_senior(state)
+        if role in junior.LANE_ROLES:
+            return self.answer_wait(state)
+        return None
+
+    def seat_lane(self, names):
+        """The state of the seat lane that ended last, else None; sets `self.reason` for a state
+        in `names` or a lane end that refuses the run."""
+        lanes = []
+        for name in names:
+            if not name.endswith('.json'):
+                continue
+            state, reason = self.ended_state(name[:-len('.json')])
+            if state is not None and state.get('issue') is None:
+                continue
+            if reason:
+                self.reason = reason
+                return None
+            lanes.append(state)
+        if not lanes:
+            return None
+        state = max(lanes, key=lambda lane: str(lane.get('ended')))
+        if state.get('exit') != 0:
+            self.reason = f"senior-engineer exit {state.get('exit')}"
+        return state
+
+    def ours(self, pull_request):
+        """Whether `pull_request` is one of this repository; `self.reason` says when not."""
+        junior, _module = modules()
+        found = re.fullmatch(junior.PULL_REQUEST_FORM, str(pull_request))
+        if found and f'{found[1]}/{found[2]}' == self.repository:
+            return True
+        self.reason = f'{pull_request} is not in {self.repository}'
+        return False
+
+    def start_junior(self, session):
+        """Start the junior that the hand-off of `session` names."""
+        junior, _module = modules()
+        path = self.session_file(session, junior.HAND_OFF)
+        record = junior.read_state(path)
+        if record is None:
+            self.reason = f'cannot read the hand-off of {session}'
+            return None
+        if not self.ours(record.get('pull_request')):
+            return None
+        # a continuation of a junior that ran already adds no session
+        new = not os.path.exists(self.session_file(session, '.lock'))
+        for attempt in range(TRIES):
+            if attempt:
+                time.sleep(self.tick)
+            self.reason = None
+            started = self.start(['junior-start', session], new=new)
+            # the launcher puts the record back when it started nothing
+            if started is not None or not os.path.exists(path):
+                return started
+        return None
+
+    def return_senior(self, state):
+        """Release the ended junior's pull request and start its returning senior, as
+        `Round.one_return` of script/orchestrator_pass.py does, without its memory."""
+        junior, _module = modules()
+        pull_request = state.get('pull_request')
+        if not self.ours(pull_request):
+            return None
+        number = pull_request.split('#')[1]
+        output = self.gh(['pr', 'view', number, '-R', self.repository, '--json', 'state,body'])
+        try:
+            found = json.loads(output or '')
+            is_open, body = found['state'] == 'OPEN', found['body']
+        except (ValueError, KeyError, TypeError):
+            self.reason = f'cannot read {pull_request}'
+            return None
+        if not is_open:
+            return None
+        named = junior.OWNER_LINE.search(body)
+        if named is None:
+            self.reason = f'{pull_request} has no owner line'
+            return None
+        if named[1] == state.get('owner'):
+            now = datetime.datetime.now(datetime.timezone.utc)
+            path = os.path.join(self.folder, 'body.md')
+            write_file(path, passes().reowned(body, named, 'none',
+                                              now.strftime(passes().MINUTE_FORMAT)))
+            if self.gh(['pr', 'edit', number, '-R', self.repository, '--body-file', path]) is None:
+                self.reason = f'cannot release {pull_request}'
+                return None
+        elif named[1] != 'none':
+            self.reason = f'{pull_request} is owned by another'
+            return None
+        head = junior.git_out(state['worktree'], 'rev-parse', 'HEAD')
+        row = (self.ledger([state['session']]) or {}).get(state['session']) or {}
+        return self.start_senior(state['worktree'], junior.return_brief(state, head),
+                                 row.get('parent') or 'none', pull_request)
+
+    def answer_wait(self, state):
+        """Start a senior for the review of this repository that the ended senior `state` waits
+        for, if any. On the fleet's host the sweep does this."""
+        junior, _module = modules()
+        waits = []
+        for line in junior.passed_lines(state):
+            found = re.fullmatch(r'WAITING (plan|final)-review on (\S+)', line)
+            if found and found[2].split('#')[0] == self.repository:
+                waits.append(found)
+        if not waits:
+            return None
+        kind, pull_request = waits[-1].groups()
+        row = (self.ledger([state['session']]) or {}).get(state['session']) or {}
+        return self.start_senior(state['worktree'],
+                                 WAITED_BRIEF.format(pull_request=pull_request, kind=kind),
+                                 row.get('agent') or 'none', pull_request)
+
+    def start_senior(self, worktree, text, parent, pull_request):
+        """Start a returning senior whose brief is `text`, the arming line and the rules."""
+        self.briefs += 1
+        brief = os.path.join(self.folder, f'return-{self.briefs}.md')
+        write_file(brief, '\n'.join((text, passes().RETURN_MAY_ARM + '\n',
+                                     RULES.format(repository=self.repository))))
+        return self.start(['start', worktree, brief, '--agent', 'senior-engineer', '--parent',
+                           parent, '--detach', '--pull-request', pull_request])
+
+    # ---- GitHub ----------------------------------------------------------------------------
+
+    def gh(self, arguments):
+        """What `gh <arguments>` printed, or None after TRIES failures. The one place the canary
+        itself calls GitHub."""
+        for attempt in range(TRIES):
+            if attempt:
+                time.sleep(self.tick)
+            try:
+                done = subprocess.run(['gh', *arguments], env=self.env, stdin=subprocess.DEVNULL,
+                                      capture_output=True, text=True, timeout=GH_SECONDS)
+            except (OSError, subprocess.SubprocessError):
+                continue
+            if done.returncode == 0:
+                return done.stdout
+        return None
+
+    def merged(self):
+        """None when a pull request made in this run is merged, else the reason."""
+        output = self.gh(['pr', 'list', '-R', self.repository, '--state', 'all', '--limit', '30',
+                          '--json', 'number,state,createdAt'])
+        try:
+            found = [pull for pull in json.loads(output or '')
+                     if pull['createdAt'] >= self.record['started']]
+            self.pulls = [f"pull request {self.repository}#{pull['number']} {pull['state']}"
+                          for pull in found]
+            merged = any(pull['state'] == 'MERGED' for pull in found)
+        except (ValueError, KeyError, TypeError):
+            return f'cannot read the pull requests of {self.repository}'
+        return None if merged else 'no pull request merged'
+
+    def watch(self, started):
         """Read the counts every tick until the run has a reason to end."""
         since = {}
         while True:
-            ended = not lock_held(self.session_file(seat, '.lock'))
+            # the seat's launcher stops its lanes before it frees its lock
+            ended = not any(lock_held(self.session_file(entry['session'], '.lock'))
+                            for entry in self.launched)
             reading = self.read()
             reason = self.passed(reading, time.monotonic() - started)
             if reason:
@@ -587,8 +810,8 @@ class Canary:
                     return f'cannot read {name}'
             if self.signal:
                 return f'signal {self.signal}'
-            if ended:
-                return self.seat_end(seat)
+            if ended and self.next_step() is None:
+                return self.reason
             time.sleep(self.tick)
 
     # ---- the stop --------------------------------------------------------------------------
@@ -672,7 +895,7 @@ class Canary:
         lines += [f'still runs {session}' for session in still]
         if error:
             lines.append(f'gate not closed: {error}')
-        lines.append(LAST_LINE)
+        lines += ['pull requests not read'] if self.pulls is None else self.pulls
         return '\n'.join(lines) + '\n'
 
     def handle(self, signum, _frame):
@@ -742,11 +965,12 @@ class Canary:
         started = time.monotonic()
         try:
             brief = os.path.join(self.folder, 'brief.md')
-            write_file(brief, SEAT_BRIEF.format(repository=self.repository))
+            write_file(brief, SEAT_BRIEF.format(repository=self.repository) + '\n'
+                       + RULES.format(repository=self.repository))
             seat = self.start(['start', ROOT, brief, '--agent', 'repo-owner',
                                '--repository', self.repository, '--parent', 'none', '--detach',
                                '--timeout', str(self.limits['seconds'] + SEAT_GRACE)])
-            reason = self.reason if seat is None else self.watch(seat, started)
+            reason = self.reason if seat is None else self.watch(started)
         except BaseException as err:
             traceback.print_exc()
             reason = f'error: {err!r}'
@@ -759,6 +983,8 @@ class Canary:
             reason = 'cannot read flash tokens'
         if reason is None and reading['opus_blocked']:
             reason = 'cannot read opus tokens'
+        if reason is None:
+            reason = self.merged()
         text = self.report(reason, reading, elapsed, still, error)
         write_file(os.path.join(self.folder, 'report.txt'), text)
         print(text, end='', flush=True)
@@ -813,6 +1039,7 @@ def main(argv):
 
 REPOSITORY = 'o/r'
 OPUS = 'claude-code/claude-opus-5.6'
+MERGED = (('MERGED', '2999-01-01T00:00:00Z'),)
 FAKE_CLAUDE = ('#!/bin/sh\n'
                'cat > /dev/null\n'
                'i=0\n'
@@ -900,21 +1127,125 @@ class Rig:
         self.canaries.append(canary)
         return canary
 
-    def ending_seat(self, **extra):
-        """A canary whose seat ends, successfully, once the file `seat.done` exists."""
+    def ending_seat(self, pulls=MERGED, **extra):
+        """A canary whose seat ends, successfully, once the file `seat.done` exists, over a
+        GitHub where a pull request was merged."""
         return self.canary({'FAKE_OPENCODE_RUN': 'true', 'FAKE_OPENCODE_SAY': 'done',
-                            'FAKE_OPENCODE_RUN_DONE': self.path('seat.done'), **extra})
+                            'FAKE_OPENCODE_RUN_DONE': self.path('seat.done'),
+                            **self.github(pulls), **extra})
 
     def done(self):
         with open(self.path('seat.done'), 'w', encoding='utf-8'):
             pass
 
+    def github(self, pulls=MERGED):
+        """The environment of a stand-in GitHub: `pr list` answers `pulls` (None: it fails), `pr
+        view` the file `body`, failing while the file `fail` counts; `pr edit` writes `edited`."""
+        listed = None if pulls is None else json.dumps(
+            [{'number': 1, 'state': state, 'createdAt': at} for state, at in pulls])
+        self.write('gh.py', f'''import json, os, shutil, sys
+os.chdir({self.tmp!r})
+with open('calls', 'a') as f:
+    print(*sys.argv[1:], file=f)
+if sys.argv[1:3] == ['pr', 'list']:
+    listed = {listed!r}
+    sys.exit(1) if listed is None else print(listed)
+elif sys.argv[1:3] == ['pr', 'view']:
+    left = int(open('fail').read()) if os.path.exists('fail') else 0
+    if left:
+        open('fail', 'w').write(str(left - 1))
+        sys.exit(1)
+    print(json.dumps({{'state': 'OPEN', 'body': open('body').read()}}))
+else:
+    shutil.copy(sys.argv[-1], 'edited')
+''')
+        self.write('gh.sh', f'exec "{sys.executable}" -I "{self.path("gh.py")}" "$@"\n')
+        return {'FAKE_GH': self.path('gh.sh')}
+
+    def write(self, name, text):
+        with open(self.path(name), 'w', encoding='utf-8') as f:
+            f.write(text)
+        return self.path(name)
+
+    def read(self, name):
+        """The file `name`, or `''` when there is none."""
+        if not os.path.exists(self.path(name)):
+            return ''
+        with open(self.path(name), encoding='utf-8') as f:
+            return f.read()
+
+    def chain(self, seat_lanes=('lane',), lane=None, junior=None, senior=None, **limits):
+        """A canary whose seat starts the lanes `seat_lanes`, one after another, and waits for
+        each. `lane`, `junior` and `senior` are the environment of those sessions over one that
+        ends well, with its row in the store; `lane` may give one for each name."""
+        worktree = self.path('worktree')
+        subprocess.run(['git', 'init', '-q', worktree], check=True, timeout=30)
+        subprocess.run(['git', '-C', worktree, '-c', 'user.name=t', '-c',
+                        'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m',
+                        'one'], check=True, timeout=30)
+        row = self.write('row.py', f'''import os, sqlite3
+with sqlite3.connect({self.store!r}) as store:
+    store.execute('insert or ignore into session_v2 values (?, null, 1, 2, 3, 4, 5, 0.01)',
+                  (os.environ['FAKE_OPENCODE_SESSION'],))
+''')
+        insert = f'"{sys.executable}" -I "{row}"'
+        brief = self.write('lane.md', 'take the issue')
+        agent = f'$("{os.path.join(ROOT, "script", "agent_id")}" show "$FAKE_OPENCODE_SESSION" | ' \
+            "awk '$1 == \"agent\" { print $2; exit }')"
+        script = [insert, f'AGENT={agent}']
+        for name in seat_lanes:
+            env = {'FAKE_OPENCODE_RUN': insert, 'FAKE_OPENCODE_SAY': 'done',
+                   **(lane or {}).get(name, {})}
+            if 'FAKE_OPENCODE_ZOMBIE' in env:
+                del env['FAKE_OPENCODE_SAY']
+            words = ' '.join(f'{key}={shlex.quote(value)}' for key, value in env.items())
+            script += [f'OUT=$(env -u FAKE_OPENCODE_SAY {words} "{LAUNCHER}" start "{worktree}" '
+                       f'"{brief}" --agent senior-engineer --parent "$AGENT" --detach '
+                       f'--issue o/r#2)',
+                       f'"{LAUNCHER}" wait "$(echo "$OUT" | awk \'$1 == "session" '
+                       f'{{ print $2 }}\')" --timeout 30 > /dev/null']
+        seat = self.write('seat.sh', '\n'.join(script) + '\n')
+        canary = self.canary(dict(self.github(), FAKE_OPENCODE_RUN_DONE=row), **limits)
+        steps = [{'FAKE_OPENCODE_RUN': f'sh "{seat}"'}]
+        steps += [{'FAKE_OPENCODE_RUN': insert, **(junior or {})}] if junior is not None else []
+        steps.append({'FAKE_OPENCODE_RUN': insert, **(senior or {})})
+        start = canary.start
+
+        def wrapped(arguments, new=True):
+            step = steps.pop(0) if steps else {}
+            for name in ('FAKE_OPENCODE_RUN', 'FAKE_OPENCODE_SAY', 'FAKE_OPENCODE_ZOMBIE'):
+                canary.env.pop(name, None)
+            canary.env.update({'FAKE_OPENCODE_SAY': 'done', **step})
+            if 'FAKE_OPENCODE_ZOMBIE' in step:
+                del canary.env['FAKE_OPENCODE_SAY']
+            return start(arguments, new)
+
+        canary.start = wrapped
+        return canary
+
+    def handing_off(self, junior='true', **keywords):
+        """A chain whose lane mints a junior, claims `o/r#1` for it and hands it off."""
+        self.write('body.in', '**Lane:** `lane/x` · **Owner:** `$OWNER` since 2026-01-01T00:00Z'
+                   '\n\nText.')
+        script = self.write('lane.sh', f'''"{sys.executable}" -I "{self.path('row.py')}"
+AGENT=$("{ROOT}/script/agent_id" show "$FAKE_OPENCODE_SESSION" | awk '$1 == "agent" {{ print $2 }}')
+"{LAUNCHER}" mint --parent "$AGENT" > "{self.path('mint')}"
+OWNER=$(awk '$1 == "owner" {{ print $2 }}' "{self.path('mint')}")
+sed "s|\\$OWNER|$OWNER|" "{self.path('body.in')}" > "{self.path('body')}"
+"{LAUNCHER}" hand-off "{self.path('worktree')}" "{self.path('lane.md')}" --pull-request o/r#1 \\
+    --session "$(awk '$1 == "session" {{ print $2 }}' "{self.path('mint')}")"
+''')
+        lane = {'lane': {'FAKE_OPENCODE_RUN': f'sh "{script}"'}}
+        run = f'"{sys.executable}" -I "{self.path("row.py")}"; cd "{self.tmp}"; {junior}'
+        return self.chain(lane=lane, junior={'FAKE_OPENCODE_RUN': run,
+                                             'FAKE_OPENCODE_SAY': 'Outcome: done'}, **keywords)
+
     def after_start(self, canary, then):
         """Run `then(seat)` when the canary has started its seat, before its first reading."""
         start = canary.start
 
-        def wrapped(arguments):
-            seat = start(arguments)
+        def wrapped(arguments, new=True):
+            seat = start(arguments, new)
             if seat is not None:
                 then(seat)
             return seat
@@ -1395,7 +1726,7 @@ def check_ends(rig, expect):
               'flash dollars 0.01 of 100.00',
               'opus tokens 0 of 1000000, 0 reviews counted, 0 without a count',
               f'session {session} repo-owner {junior.role_model("repo-owner")} tokens 15',
-              LAST_LINE]
+              'pull request o/r#1 MERGED']
     expect(13, 'a seat that ends inside the limits',
            (code, [line for line in wanted if line not in lines]), (0, []))
     with open(os.path.join(canary.folder, 'report.txt'), encoding='utf-8') as f:
@@ -1694,7 +2025,9 @@ def check_settings(rig, expect):
     lease = 'repository = "nifeos/agent_workflow"\n'
     texts = (('no lease line', shipped.replace(lease, '')),
              ('two lease lines', shipped.replace('repository = ""\n', lease)),
-             ('no claim line', shipped.replace('command = "script/claim"\n', '')))
+             ('no claim line', shipped.replace('command = "script/claim"\n', '')),
+             ('the lease line in [outbox] alone',
+              shipped.replace(lease, '').replace('repository = ""\n', lease)))
     for label, text in texts:
         try:
             owner_config(REPOSITORY, text)
@@ -1732,6 +2065,181 @@ def check_settings(rig, expect):
     expect(24, 'the owner settings', config.load(env=canary.env), wanted)
 
 
+def run_of(canary):
+    """`(exit code, the report's lines, the sessions)` of a run."""
+    code, out, _err = quiet(canary.run)
+    return code, out.split('\n'), canary.sessions()
+
+
+def chain_case(rig, expect, number, label, kind, reason, started, count=None, then=None,
+               **keywords):
+    """Run one chain in a rig of its own; `then(canary)` changes its files before the host's part
+    that follows `count` starts. Return the body `pr edit` got and the canary's `pr view` calls."""
+    other = Rig(os.path.dirname(rig.tmp), f'{rig.name}-{label.replace(" ", "-")}')
+    found = {}
+    try:
+        canary = getattr(other, kind)(**keywords)
+        step = canary.next_step
+
+        def changed():
+            if then and len(canary.launched) == count:
+                found.update(session=then(canary))
+            return step()
+
+        canary.next_step = changed
+        code, lines, _sessions = run_of(canary)
+        wanted = reason and f'canary failed: {reason.format(**found)}'
+        expect(number, label, (code, lines[0], len(canary.launched)),
+               (1 if reason else 0, wanted or 'canary ended', started))
+        views = sum(line.startswith('pr view') and ' -R ' in line
+                    for line in other.read('calls').split('\n'))
+        return other.read('edited'), views
+    finally:
+        other.cleanup()
+        os.environ.update(rig.env)
+
+
+def check_chain(rig, expect):
+    """Case 25."""
+    junior, _module = modules()
+    canary = rig.handing_off()
+    code, lines, sessions = run_of(canary)
+    expect(25, 'the chain ends with a merge',
+           (code, lines[0], 'pull request o/r#1 MERGED' in lines, len(sessions),
+            len(canary.launched)), (0, 'canary ended', True, 4, 3))
+    if len(canary.launched) != 3:
+        return
+    before, after = rig.read('body'), rig.read('edited')
+    owner = junior.OWNER_LINE.search(before)[1]
+    since = r'`[^`]*` since [0-9T:-]+Z'
+    expect(25, 'the owner line is released',
+           (re.sub(since, 'X', after, count=1), '`none` since ' in after, owner in after),
+           (re.sub(since, 'X', before, count=1), True, False))
+    brief = rig.read(os.path.join(canary.folder, 'return-1.md'))
+    expect(25, 'the returning brief',
+           (brief.startswith(f"junior {canary.launched[1]['session']} done o/r#1\n"),
+            '\n\n' + passes().RETURN_MAY_ARM + '\n\n' in brief,
+            brief.endswith(RULES.format(repository=REPOSITORY))), (True, True, True))
+
+
+def check_waited(rig, expect):
+    """Case 26."""
+    def lane(pull_request):
+        return {'lane': {'FAKE_OPENCODE_SAY':
+                         f'WAITING final-review on {pull_request}\\nI wait for it.'}}
+
+    canary = rig.chain(lane=lane('o/r#1'))
+    code, lines, sessions = run_of(canary)
+    expect(26, 'a waited review gets a senior',
+           (code, lines[0], len(sessions), len(canary.launched)), (0, 'canary ended', 3, 2))
+    expect(26, 'its brief', rig.read(os.path.join(canary.folder, 'return-1.md')), '\n'.join((
+        WAITED_BRIEF.format(pull_request='o/r#1', kind='final'),
+        passes().RETURN_MAY_ARM + '\n', RULES.format(repository=REPOSITORY))))
+
+    chain_case(rig, expect, 26, 'another repository', 'chain', None, 1, lane=lane('o/s#1'))
+    chain_case(rig, expect, 26, 'the session limit', 'chain', 'sessions 3 over 2', 1,
+               lane=lane('o/r#1'), sessions=2)
+
+
+def check_host_refusals(rig, expect):
+    """Case 27."""
+    junior, _module = modules()
+    exits = {'FAKE_OPENCODE_ZOMBIE': '0.1'}
+    waits = {'lane': {'FAKE_OPENCODE_SAY': 'WAITING plan-review on o/r#1'}}
+    two = {'seat_lanes': ('one', 'two')}
+
+    def rewrite(canary, session, text=None, **changes):
+        path = canary.session_file(session, '.json')
+        rig.write(path, json.dumps(dict(junior.read_state(path), **changes))
+                  if text is None else text)
+        return session
+
+    def last(canary):
+        return canary.launched[-1]['session']
+
+    def lane_of(canary):
+        return next(session for session in canary.sessions() if junior.read_state(
+            canary.session_file(session, '.json')).get('issue'))
+
+    def hand_off(canary, text):
+        rig.write(canary.session_file('ses_bad', junior.HAND_OFF), text)
+
+    case = functools.partial(chain_case, rig, expect, 27)
+
+    case('a returning senior exits 3', 'handing_off', 'senior-engineer exit 3', 3, senior=exits)
+    case('a seat lane exits 3', 'chain', 'senior-engineer exit 3', 1, lane={'lane': exits})
+    case('a senior is gone', 'chain', 'senior-engineer launcher gone', 2, 2,
+         lambda c: rewrite(c, last(c), status='running', exit=None), lane=waits)
+    case('a seat lane is gone', 'chain', 'senior-engineer launcher gone', 1, 1,
+         lambda c: rewrite(c, lane_of(c), status='running', exit=None), **two)
+    case('the seat state is damaged', 'chain', 'cannot read the state of {session}', 1, 1,
+         lambda c: rewrite(c, last(c), '{'))
+    case('a lane state is damaged', 'chain', 'cannot read the state of {session}', 1, 1,
+         lambda c: rewrite(c, lane_of(c), '{'), **two)
+    case('a damaged hand-off', 'chain', 'cannot read the hand-off of ses_bad', 1, 1,
+         lambda c: hand_off(c, '{'))
+    case('a hand-off elsewhere', 'chain', 'o/s#1 is not in o/r', 1, 1,
+         lambda c: hand_off(c, '{"pull_request": "o/s#1"}'))
+    case('a junior elsewhere', 'handing_off', 'o/s#1 is not in o/r', 2, 2,
+         lambda c: rewrite(c, last(c), pull_request='o/s#1'))
+    # the launcher checks the owner line before the junior runs, so the junior changes it
+    def becomes(name, body):
+        return f'cp "{rig.write(name, body)}" body'
+
+    edited, _views = case('another owner', 'handing_off', 'o/r#1 is owned by another', 2,
+                          junior=becomes('other', '**Lane:** `x` · **Owner:** `claude-code@h/x`'))
+    expect(27, 'its line is left', edited, '')
+    case('no owner line', 'handing_off', 'o/r#1 has no owner line', 2,
+         junior=becomes('none', 'Text.'))
+    for failures, reason, started in ((99, 'cannot read o/r#1', 2), (2, None, 3)):
+        _edited, views = case(f'{failures} failed reads', 'handing_off', reason, started,
+                              junior=f'echo {failures} > fail')
+        expect(27, f'the reads after {failures} failures', views, TRIES)
+
+    canary = rig.canary(sessions=1)
+    os.makedirs(canary_folder(rig.env), exist_ok=True)
+    canary.prepare()
+    os.makedirs(os.path.join(canary.logs(), 'sessions'))
+    rig.write(canary.session_file('ses_there', '.lock'), '')
+    canary.launcher = rig.write('launcher', '#!/bin/sh\necho session ses_there\n')
+    os.chmod(canary.launcher, 0o755)
+    expect(27, 'a start that adds no session', canary.start([], new=False), 'ses_there')
+    expect(27, 'a start that adds one', (canary.start([]), canary.reason),
+           (None, 'sessions 2 over 1'))
+
+
+def check_outcome(rig, expect):
+    """Case 28."""
+    def run(pulls, **limits):
+        if os.path.exists(rig.path('seat.done')):
+            os.remove(rig.path('seat.done'))
+        if os.path.exists(rig.path('calls')):
+            os.remove(rig.path('calls'))
+        canary = rig.ending_seat(pulls)
+        canary.limits.update(limits)
+
+        def then(seat):
+            rig.row(seat)
+            rig.done()
+
+        rig.after_start(canary, then)
+        code, lines, _sessions = run_of(canary)
+        return code, lines, rig.read('calls').count('\n')
+
+    for label, pulls in (('only an open one', (('OPEN', '2999-01-01T00:00:00Z'),)),
+                         ('one merged before the run', (('MERGED', '2000-01-01T00:00:00Z'),)),
+                         ('no pull request', ())):
+        code, lines, _calls = run(pulls)
+        expect(28, label, (code, lines[0]), (1, 'canary failed: no pull request merged'))
+    code, lines, calls = run(None)
+    expect(28, 'a list that cannot be read', (code, lines[0], calls),
+           (1, 'canary failed: cannot read the pull requests of o/r', TRIES))
+    code, lines, calls = run((), flash_tokens=1)
+    expect(28, 'a run that passed a limit',
+           (code, lines[0], calls, 'pull requests not read' in lines),
+           (1, 'canary failed: flash tokens 15 over 1', 0, True))
+
+
 def selftest():
     """Every case over the stand-ins, in scratch folders: no model and no network."""
     saved = dict(os.environ)
@@ -1746,12 +2254,15 @@ def selftest():
     checks = (check_refusals, check_sessions, check_tokens, check_opus, check_time,
               check_reused, check_isolation, check_unreadable, check_killed, check_ends,
               check_guard, check_signal, check_person, check_busy, check_no_session,
-              check_damaged, check_terminal, check_second_run, check_commit, check_settings)
+              check_damaged, check_terminal, check_second_run, check_commit, check_settings,
+              check_chain, check_waited, check_host_refusals, check_outcome)
     try:
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, 'bin'))
             calls = os.path.join(tmp, 'gh.calls')
-            for name, text in (('gh', f'#!/bin/sh\necho "$@" >> "{calls}"\nexit 1\n'),
+            gh = (f'#!/bin/sh\necho "$@" >> "{calls}"\n'
+                  '[ -n "${FAKE_GH:-}" ] && exec sh "$FAKE_GH" "$@"\nexit 1\n')
+            for name, text in (('gh', gh),
                                ('claude', FAKE_CLAUDE)):
                 with open(os.path.join(tmp, 'bin', name), 'w', encoding='utf-8') as f:
                     f.write(text)
@@ -1777,7 +2288,8 @@ def selftest():
             if os.path.exists(calls):
                 with open(calls, encoding='utf-8') as f:
                     made = f.read()
-            expect(15, 'gh was not called', made, '')
+            expect(15, 'gh was called on o/r alone', [line for line in made.splitlines()
+                if not re.match(r'pr (list|view|edit) (.* )?(-R|--repo) o/r( |$)', line)], [])
     finally:
         os.environ.clear()
         os.environ.update(saved)
