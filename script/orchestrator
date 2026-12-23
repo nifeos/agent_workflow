@@ -38,7 +38,11 @@ After the gate line, `status` also prints `last pass <the last line of pass.log>
 none`, and then `timer <word>`: `off`, `on`, `unread`, or `<UnitFileState> and <ActiveState>` as
 systemd gives them; on a host with no timer file it runs no command for this. It never opens
 `pass.json`, so a damaged one does not stop it, and it does not see the rest after a start that
-failed: it can say `next sweep due now` while a pass says `sweep-rests`.
+failed: it can say `next sweep due now` while a pass says `sweep-rests`. Right after the last pass
+it prints `checkout not moved since <time> (<why>)` when the newest lines of `pass.log` have said
+`not-moved` for more than `NOT_MOVED_MINUTES` of `script/orchestrator_pass.py`; the line does not
+say that the checkout is behind main, since `script/stable_worktree move` looks for a run in the
+checkout before it compares commits.
 
 `pass` does one round and exits. It first moves its checkout with `script/stable_worktree move`, and
 ends there when it moved it. Then it starts the waiting reviews, the juniors whose hand-offs wait on
@@ -307,6 +311,9 @@ def command_status(junior, module, count=None, timer=None):
     state = module.snapshot()
     print(state_line(module, state))
     print(f'last pass {load_pass().last_pass(junior, module) or "none"}')
+    stuck = load_pass().not_moved_since(junior, module)
+    if stuck is not None:
+        print(f'checkout not moved since {stuck[0]} ({stuck[1]})')
     times = load_timer()
     try:
         # this process's environment: the `env` of `run` serves the session guard alone
@@ -638,6 +645,14 @@ def selftest_cases():
                     f.write(text)
             told = say('status', count=lambda: 0, **person)
             expect('status last pass', (told[0], told[1].split('\n')[1]), (0, 'last pass two'))
+            lines = [f'2026-12-01T{at}:00Z pass: started 0 \u00b7 not-moved (ses_x runs in it)'
+                     for at in ('11:00', '11:31')]
+            with open(os.path.join(folder, 'pass.log'), 'w', encoding='utf-8') as f:
+                f.write('\n'.join(lines) + '\n')
+            told = say('status', count=lambda: 0, **person)
+            expect('checkout not moved', (told[0], told[1].split('\n')[1:3]),
+                   (0, [f'last pass {lines[1]}',
+                        'checkout not moved since 2026-12-01T11:00:00Z (ses_x runs in it)']))
 
         with scratch():
             ids = _junior.load_agent_id()

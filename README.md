@@ -642,7 +642,8 @@ RETURNS"). It does so while a sweep runs too, and an agent that routes an ended 
 runs it, or the timer below, once a person has turned that on. Like `pause` and `start`, it is
 refused inside a session the launcher started. `script/orchestrator pass --dry-run` prints what a
 pass would do, starts nothing and is allowed there. `script/orchestrator status` also prints the
-last pass.
+last pass, and `checkout not moved since <time> (<why>)` when passes have not moved the checkout for
+more than 30 minutes. That line does not say that the checkout is behind main.
 
 A pass ends without a start when the fleet is paused, when the checkout that holds the launcher is
 on a branch, when it moved the checkout, when its checkout has changes or could not be moved, when
@@ -711,9 +712,10 @@ the timer: each pass ends as `paused` until `start`. Without `loginctl enable-li
 only while the user is logged in, and the last logout ends every run that a pass started; `timer on`
 says so when it is off.
 
-`script/orchestrator status` shows `timer on` or `timer off` and the last pass. `journalctl --user
--u agent-workflow-pass.service` has what each pass printed. The line `Found left-over process` there
-is a run that outlived its pass, as it should.
+`script/orchestrator status` shows `timer on` or `timer off`, the last pass and, when the passes of
+the last 30 minutes or more did not move the checkout, `checkout not moved since`.
+`journalctl --user -u agent-workflow-pass.service` has what each pass printed. The line
+`Found left-over process` there is a run that outlived its pass, as it should.
 
 A pass starts, within the limits above: the plan and final reviews that wait for a slot; the juniors
 whose hand-offs wait; the senior that follows a junior; the starts that the launcher queued; the

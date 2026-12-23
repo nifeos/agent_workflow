@@ -310,7 +310,8 @@ run, and was idle for another reason, is recorded in `capped_seats` when another
 wrote the count meanwhile, which costs one short run in about two hours. The kept count holds only
 the newest one, so when a later count under the limit replaces the one that stopped a seat before a
 pass reads it, the seat rests as idle; so does a seat whose lane was refused because the count could
-not be read. The query sees the newest 100 open issues,
+not be read. A pass that ends before the move, such as one of a paused fleet, begins the span of
+`not_moved_since` again. The query sees the newest 100 open issues,
 so an older hold issue is not found again after `pass.json` is lost. Sweeps that fail are not
 counted: the next one starts an hour later. An entry of `seat_skip` that names no repository with a
 ledger is not reported, so a misspelled one skips nothing. Several seats of one pass can start under
@@ -352,7 +353,8 @@ by lane/388-pass-seat-policy; `take`, `TAKE_SECONDS`, `lane_runs`, the key `take
 `untracked`, provisional, minted 2026-12-23 (UTC) by lane/388-return-during-sweep; `Round.run_root`
 and the word `worktree-failed`, provisional, minted 2026-12-23 (UTC) by lane/388-pass-worktree;
 the key `capped_seats`, `CAP_SEEN_MINUTES`, `CAP_REST_MINUTES`, `Round.record_capped` and the
-argument `again`, provisional, minted 2026-12-23 (UTC) by lane/508-cap-rest.
+argument `again`, `NOT_MOVED_MINUTES`, `not_moved_since` and the line `checkout not moved since`,
+provisional, minted 2026-12-23 (UTC) by lane/508-cap-rest.
 """
 
 import contextlib
@@ -436,6 +438,9 @@ CAP_SEEN_MINUTES = 10
 # how long a repository rests after an attempt when the cap stopped its seat: the count can fall
 # under the limit minutes later
 CAP_REST_MINUTES = 10
+# how long passes may fail to move the checkout before `status` says so: a run that holds it
+# usually ends sooner
+NOT_MOVED_MINUTES = 30
 # how long the list of repositories is kept: a new ledger is rare and each list costs a search
 REPOSITORIES_MINUTES = 60
 # how long "no work" stands while nothing changes in the repository: a blocker elsewhere can close
@@ -510,6 +515,31 @@ def folder(module):
 def last_pass(junior, module):
     """The last line of `pass.log`, or None. It never opens `pass.json`."""
     return junior.last_line(os.path.join(folder(module), 'pass.log'))
+
+
+def not_moved_since(junior, module):
+    """`(time, why)`: since when no pass has moved the checkout, and why the last one did not, once
+    that has lasted more than `NOT_MOVED_MINUTES`; else None. It reads `pass.log` alone."""
+    try:
+        with open(os.path.join(folder(module), 'pass.log'), encoding='utf-8',
+                  errors='replace') as f:
+            lines = [line for line in f.read().splitlines() if line.strip()]
+    except OSError:
+        return None
+    prefix = 'not-moved ('
+    newest = oldest = why = None
+    for line in reversed(lines):
+        parts = [part for part in line.split(' \u00b7 ') if part.startswith(prefix)]
+        if not parts:
+            break
+        oldest = line.split()[0]
+        if newest is None:
+            newest, why = oldest, parts[0].removeprefix(prefix).removesuffix(')')
+    first, last = parse_time(oldest), parse_time(newest)
+    if (first is None or last is None
+            or last - first <= datetime.timedelta(minutes=NOT_MOVED_MINUTES)):
+        return None
+    return oldest, why
 
 
 def run_command(argv, seconds, stop_seconds):
@@ -5058,6 +5088,37 @@ def selftest(junior, module):
             r = moving(answer(code=-2, timed_out=True))
             expect('pass move time limit', (r.commands.calls, r.gh.calls, r.parts[-1]),
                    ([], [], 'move-timeout'))
+
+            def stuck(*lines):
+                """`not_moved_since` over a `pass.log` of `lines`, each `(minutes ago, why)`, or
+                text as it is."""
+                with scratch():
+                    os.makedirs(folder(module), exist_ok=True)
+                    with open(os.path.join(folder(module), 'pass.log'), 'w',
+                              encoding='utf-8') as f:
+                        for line in lines:
+                            if not isinstance(line, str):
+                                minutes, why = line
+                                part = '' if why is None else f' \u00b7 not-moved ({why})'
+                                line = (f'{ago(minutes=minutes)} pass: started 0{part}'
+                                        ' \u00b7 seat-slots')
+                            f.write(line + '\n')
+                    return not_moved_since(junior, module)
+
+            runs_a, runs_b = 'ses_a runs in it', 'ses_b runs in it'
+            expect('checkout not moved',
+                   stuck((31, runs_a), (15, runs_a), '', (0, runs_b)),
+                   (ago(minutes=31), runs_b))
+            expect('checkout not moved',
+                   [stuck((30, runs_a), (0, runs_b)),
+                    stuck((90, runs_a), (60, None), (31, runs_a), (0, runs_b)),
+                    stuck((90, runs_a), (60, None), (30, runs_a), (0, runs_b)),
+                    stuck((40, runs_a), (0, None)),
+                    stuck(f'x pass: started 0 \u00b7 not-moved ({runs_a})', (0, runs_b)),
+                    stuck((40, runs_a), f'x pass: started 0 \u00b7 not-moved ({runs_a})')],
+                   [None, (ago(minutes=31), runs_b), None, None, None, None])
+            with scratch():
+                expect('checkout not moved', not_moved_since(junior, module), None)
 
             got = []
             for options in ({'paused': True}, {'checkout': branch}, {'dry': True}):
