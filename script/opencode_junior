@@ -449,9 +449,9 @@ THE OPUS SENIOR (nifeos/agent_workflow#495). A security lane takes a Claude Opus
 --agent senior-engineer|lane --model claude-code/claude-opus-5.6 --detach --pull-request
 <owner>/<repo>#<N>` starts it, within a bound that the host sets: the number of Claude Code seniors,
 Opus and Sonnet together, that it runs at once. Only an Opus start is refused by it. `senior_bound`
-reads it as `claude_seniors` of the host policy. No policy key sets it yet, and
-`script/orchestrator.py` refuses an unknown key, so the bound is 0: the start is refused as it is
-for any other role, and no start reads GitHub for this. Over 0, the start needs `--detach` and
+reads it as `claude_seniors` of `[host]` in the host policy, which is 0 when absent: at 0 the start
+is refused as it is for any other role, and no start reads GitHub for this. Over 0, the start needs
+`--detach` and
 `--pull-request` and takes no `--issue`: `a Claude Opus senior needs --detach and --pull-request`.
 No senior runs on Opus 5.5.
 
@@ -643,8 +643,7 @@ only the fields the query asks for: the start, each refusal of the proof, the lo
 a queued entry that `drain` drops, the usage limit, the exact command, the identity of the session,
 what it may run inside itself, `status`, the refusal of a start without `--detach`, without
 `--pull-request` or with `--issue`, and the refusal to continue its session. It runs the Claude
-Opus senior over the same stand-ins and a checkout of links whose `script/orchestrator.py` gives the
-bound: the start, the class in both directions, the trusted text, the bound, the lock, a declined
+Opus senior over the same stand-ins, with `claude_seniors` in the policy file: the start, the class in both directions, the trusted text, the bound, the lock, a declined
 run, the usage limit, the form, a queued entry that `drain` drops, and the refusal of an opencode
 senior on a security lane.
 
@@ -1112,15 +1111,11 @@ def claude_senior(model, role):
 
 def senior_bound(orchestrator):
     """The Claude Code seniors this host runs at once, `claude_seniors` of its policy: 0 when the
-    key is absent or holds anything but an integer of at least 0. Name: provisional, minted
-    2026-12-23 (UTC)."""
+    key is absent. Name: provisional, minted 2026-12-23 (UTC)."""
     try:
-        bound = orchestrator.load_policy(announce=False).get('claude_seniors', 0)
+        return orchestrator.load_policy(announce=False)['claude_seniors']
     except orchestrator.Error as err:
         raise Failure(str(err))
-    if not isinstance(bound, int) or isinstance(bound, bool) or bound < 0:
-        return 0
-    return bound
 
 
 def refuse_model(model, role, seniors=0):
@@ -6516,6 +6511,7 @@ def selftest_orchestrator(expect):
                     'order': 'oldest-waiting-first', 'minutes_per_rank': 60})
             expect('orchestrator example cap keys',
                    (got['unfinished_limit'], got['unfinished_exempt']), (24, ['o/r', 'o/r#7']))
+            expect('orchestrator example leaves claude_seniors off', got['claude_seniors'], 0)
             empty_config = os.path.join(work, 'empty-config')
             buffer = io.StringIO()
             with contextlib.redirect_stderr(buffer):
@@ -6526,6 +6522,7 @@ def selftest_orchestrator(expect):
                    dict(orchestrator.DEFAULTS))
             expect('cap 14 the cap keys default',
                    (got['unfinished_limit'], got['unfinished_exempt']), (24, []))
+            expect('cap 14 claude_seniors defaults to 0', got['claude_seniors'], 0)
             expect('orchestrator defaults line', buffer.getvalue(),
                    'orchestrator: using built-in defaults (slots=4 per_owner=1 '
                    'disk_floor_gb=10 reserve_usd=1.0 prune_command="" '
@@ -6559,7 +6556,11 @@ def selftest_orchestrator(expect):
                     ('cap 14 exempt a string', '[host]\nunfinished_exempt = "o/r"\n'),
                     ('cap 14 exempt a number', '[host]\nunfinished_exempt = ["o/r", 1]\n'),
                     ('cap 14 exempt no owner', '[host]\nunfinished_exempt = ["r"]\n'),
-                    ('cap 14 exempt number zero', '[host]\nunfinished_exempt = ["o/r#0"]\n')):
+                    ('cap 14 exempt number zero', '[host]\nunfinished_exempt = ["o/r#0"]\n'),
+                    ('cap 14 claude_seniors a bool', '[host]\nclaude_seniors = true\n'),
+                    ('cap 14 claude_seniors negative', '[host]\nclaude_seniors = -1\n'),
+                    ('cap 14 claude_seniors text', '[host]\nclaude_seniors = "2"\n'),
+                    ('cap 14 claude_seniors a float', '[host]\nclaude_seniors = 1.0\n')):
                 bad = os.path.join(work, 'bad-value.toml')
                 with open(bad, 'w', encoding='utf-8') as f:
                     f.write(body)
@@ -6572,6 +6573,10 @@ def selftest_orchestrator(expect):
             got = orchestrator.load_policy(env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)
             expect('cap 14 the cap keys are read',
                    (got['unfinished_limit'], got['unfinished_exempt']), (0, ['O/r', 'o/r#70']))
+            with open(bad, 'w', encoding='utf-8') as f:
+                f.write('[host]\nclaude_seniors = 2\n')
+            got = orchestrator.load_policy(env={'AGENT_WORKFLOW_ORCHESTRATOR': bad}, announce=False)
+            expect('cap 14 claude_seniors is read', got['claude_seniors'], 2)
             expect('orchestrator refuses an explicit missing policy',
                    'no such policy file' in
                    (error_of(lambda: orchestrator.load_policy(
@@ -9036,8 +9041,8 @@ def selftest_sonnet_senior(expect):
     """A Claude Sonnet senior the launcher starts (#418): the start, each refusal of the proof, the
     lock, the start limit, a queued entry that `drain` drops, the usage limit, the exact command,
     the session's identity, what it may run inside itself and `status`. Then the Claude Opus senior
-    and the refusal of an opencode senior on a security lane (#495), through a checkout of links
-    that gives the bound. A stand-in `claude` and a stand-in `gh` that answers only the fields a
+    and the refusal of an opencode senior on a security lane (#495), under a `claude_seniors` in
+    the policy file. A stand-in `claude` and a stand-in `gh` that answers only the fields a
     query asks for. No model, no network."""
     names = ('XDG_CACHE_HOME', 'XDG_STATE_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
              'AGENT_WORKFLOW_LEDGER', 'CLAUDE_BIN', 'PATH', 'FAKE_CLAUDE_OUT', 'FAKE_CLAUDE_CODE',
@@ -9139,11 +9144,19 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
             os.environ['AGENT_WORKFLOW_LEDGER'] = os.path.join(tmp, 'agents.jsonl')
             policy = os.path.join(tmp, 'policy.toml')
 
+            # what `claude_seniors` of the policy holds, as TOML; None for no key
+            bound_of = [None]
+
             def slots(count):
+                key = '' if bound_of[0] is None else f'claude_seniors = {bound_of[0]}\n'
                 with open(policy, 'w', encoding='utf-8') as f:
                     f.write(f'[host]\nslots = {count}\nper_owner = 9\ndisk_floor_gb = 0\n'
-                            'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
+                            f'reserve_usd = 1.0\n{key}\n[remediate]\nprune_command = ""\n\n'
                             '[queue]\norder = "oldest-waiting-first"\n')
+
+            def bound(value):
+                bound_of[0] = value
+                slots(9)
 
             slots(9)
             os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
@@ -9693,44 +9706,12 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                     'maintainer starts an Opus senior from a Claude Code session',
                     None, None, None])
 
-            # THE OPUS SENIOR (#495). No policy file can hold the bound yet, so these cases run a
-            # checkout of links whose `script/orchestrator.py` adds it from the file `bound`.
+            # THE OPUS SENIOR (#495).
             slots(9)
             # `sonnet 11` left the stand-in saying nothing.
             os.environ['FAKE_CLAUDE_OUT'] = json.dumps(
                 {'type': 'result', 'subtype': 'success', 'is_error': False, 'num_turns': 9,
                  'total_cost_usd': 0.1, 'result': 'done'})
-            forge = os.path.join(tmp, 'forge')
-            os.makedirs(os.path.join(forge, 'script'))
-            for name in os.listdir(os.path.join(ROOT, 'script')):
-                if name != 'orchestrator.py':
-                    os.symlink(os.path.join(ROOT, 'script', name),
-                               os.path.join(forge, 'script', name))
-            for name in ('opencode', 'agents'):
-                os.symlink(os.path.join(ROOT, name), os.path.join(forge, name))
-            with open(os.path.join(forge, 'script', 'orchestrator.py'), 'w') as f:
-                f.write(f'''
-import importlib.machinery, importlib.util, os, sys
-sys.dont_write_bytecode = True
-_loader = importlib.machinery.SourceFileLoader(
-    'orchestrator_real', {os.path.join(ROOT, 'script', 'orchestrator.py')!r})
-_real = importlib.util.module_from_spec(
-    importlib.util.spec_from_loader('orchestrator_real', _loader))
-_loader.exec_module(_real)
-globals().update((k, v) for k, v in vars(_real).items() if not k.startswith('__'))
-
-
-def load_policy(env=None, announce=True):
-    values = _real.load_policy(env, announce)
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'bound')) as f:
-        values['claude_seniors'] = int(f.read())
-    return values
-''')
-            linked = os.path.join(forge, 'script', 'opencode_junior')
-
-            def bound(count):
-                with open(os.path.join(forge, 'script', 'bound'), 'w') as f:
-                    f.write(str(count))
 
             def repository(name):
                 path = os.path.join(tmp, name)
@@ -9762,12 +9743,12 @@ def load_policy(env=None, announce=True):
                 env.pop('OPENROUTER_API_KEY', None)
                 return env
 
-            def forged(words, launcher=linked, **extra):
-                return subprocess.run([launcher, *words], env=environment(**extra), text=True,
+            def forged(words, **extra):
+                return subprocess.run([script, *words], env=environment(**extra), text=True,
                                       stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
 
-            def begin(words, launcher=linked, **extra):
-                r = forged(words, launcher=launcher, **extra)
+            def begin(words, **extra):
+                r = forged(words, **extra)
                 session = session_of_text(r.stdout)
                 if session:
                     watched.append(session)
@@ -9849,39 +9830,39 @@ def load_policy(env=None, announce=True):
                     SENIOR_NOTE.format(name='Opus')])
 
             # opus 2: at a bound of 0 nothing has changed
-            bound(0)
             put(42, secured())
             forms = [opus_words('o/r#42'), without(opus_words('o/r#42'), '--detach')]
             answers = []
             for failing in (False, True):
                 if failing:
                     open(os.path.join(tmp, 'gh-fails'), 'w').close()
-                for launcher in (script, linked):
+                for count in (None, 0):
+                    bound(count)
                     for words in forms:
-                        answers.append(said_by(forged(words, launcher=launcher)))
+                        answers.append(said_by(forged(words)))
             flash, ran_on = [], []
-            for launcher in (script, linked):
-                r, session = begin(flash_words('o/r#42'), launcher=launcher)
+            for count in (None, 0):
+                bound(count)
+                r, session = begin(flash_words('o/r#42'))
                 state = ended(session)
                 flash.append(said_by(r))
                 ran_on.append((state.get('model'), state.get('exit')))
             forget('gh-fails')
             until(lambda: rows() == (0, 0))
 
-            def policy_of(value):
-                return type('Orchestrator', (), {
-                    'Error': orchestrator.Error,
-                    'load_policy': staticmethod(
-                        lambda announce=True: {} if value is None else {'claude_seniors': value})})
-
             expect('opus 2 at a bound of 0 the start is refused as before',
                    answers, [(1, f'opencode_junior: {opus_only}')] * 8)
             expect('opus 2 at a bound of 0 an opencode senior reads nothing',
                    (flash, ran_on), ([(0, '')] * 2, [(FLASH_STRONG, 0)] * 2))
-            expect('opus 2 a bound that is no count reads as 0',
-                   [senior_bound(policy_of(value))
-                    for value in (None, True, -1, '2', 1.0, 0, 2)],
-                   [0, 0, 0, 0, 0, 0, 2])
+            refused = []
+            for value in ('true', '-1', '"2"', '1.0'):
+                bound(value)
+                forget('runs')
+                r = forged(opus_words('o/r#42'))
+                refused.append((r.returncode,
+                                'claude_seniors must be an integer at least 0' in r.stderr,
+                                read('runs')))
+            expect('opus 2 a bound that is no count is refused', refused, [(1, True, '')] * 4)
 
             # opus 3: the class
             bound(1)
@@ -10179,7 +10160,7 @@ def load_policy(env=None, announce=True):
 
             def nested(name, *words):
                 at = q(os.path.join(tmp, name))
-                return (f'env -u FAKE_CLAUDE_RUN {q(linked)} {" ".join(words)} > {at}.out '
+                return (f'env -u FAKE_CLAUDE_RUN {q(script)} {" ".join(words)} > {at}.out '
                         f'2> {at}.err; echo $? > {at}.code')
 
             with open(inside, 'w') as f:
