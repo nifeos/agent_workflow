@@ -530,10 +530,13 @@ Some work stays on Claude:
   starts one `watch` run for each line, which holds a launcher slot until it ends
   (`skills/queue/SKILL.md`, "The watch run"). Either way its mechanical actions go to DeepSeek
   V4.1 Flash 1017 juniors through `script/opencode_junior`.
+- The Claude Sonnet senior of a lane whose plan was sent back twice. It runs under Claude Code,
+  and `script/opencode_junior` starts it from `STOP sonnet-fallback` when the pull request proves it
+  due (`skills/queue/SKILL.md`, "The Sonnet senior"); a security lane is always refused.
 - The Claude Opus plan and final reviews of a Flash lane, and the senior and reviews of a
   security lane. They run under Claude Code on the subscription, never through a gateway. The
   launcher starts a reviewer with `--model claude-code/claude-opus-5.6` and refuses every other
-  role on Claude, so the maintainer starts a security lane's senior. A review that Opus 5.6
+  role on Claude Opus, so the maintainer starts a security lane's senior. A review that Opus 5.6
   declines runs once more on Opus 5.5 (`script/review_wait`). A launched senior starts its own
   reviewer in the foreground (`start --agent pull-request-reviewer --parent <its agent>`), counted
   in `status`; a refused one waits in the host's review list (`script/review_wait`), and the rule
@@ -663,8 +666,10 @@ whose hand-offs wait; the starts that the launcher queued; the hourly sweep; and
 in each repository that has work. It does not start: the watch runs that a sweep asks for
 (nifeos/agent_workflow#474); the senior that answers a review, which the next sweep starts; a run
 that a reboot or a signal cut short (nifeos/agent_workflow#387); a senior on Claude for a security
-lane, or on Sonnet after a second send-back; and anything that waits on a person's ruling. It merges
-nothing itself: the runs it starts arm pull requests by their own rules.
+lane; a Claude Sonnet senior after a second send-back, which `script/opencode_junior` starts from
+`STOP sonnet-fallback` when the session that runs the orchestrator asks it (`skills/queue/SKILL.md`,
+"The Sonnet senior"); and anything that waits on a person's ruling. It merges nothing itself: the
+runs it starts arm pull requests by their own rules.
 
 ## The promoted commit
 

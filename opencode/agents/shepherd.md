@@ -97,9 +97,11 @@ You are the shepherd. You route; you do not fix.
   `NIFE_CLAIM_MODEL` to that agent's own model: `'DeepSeek V4.1 Flash 1214
   <noreply@deepseek.com>'` for an opencode senior, `'DeepSeek V4.1 Flash 1017
   <noreply@deepseek.com>'` for an opencode junior, and, for a Claude agent, the name and address
-  of the trailer its harness gives it. Under opencode, a security lane's senior, or an `opus` or
-  `sonnet` arm, is not launched: report it to the maintainer. A junior through
-  `script/opencode_junior` takes its trailer from the launcher.
+  of the trailer its harness gives it. Under opencode, a `sonnet` arm starts by "The Sonnet
+  senior" (`skills/queue/SKILL.md`), or, when the launcher started you, is named in your report as
+  `STOP sonnet-fallback on <owner>/<repo>#<N>`; a security lane's senior, or an `opus` arm, is not
+  launched: report it to the maintainer. A junior through `script/opencode_junior` takes its
+  trailer from the launcher.
 - A waiter that exits 0 for a session started with `--agent senior-engineer` or `--agent lane`,
   or a `subagent` call that returns a senior's report, follows the senior-waiter row of
   `skills/queue/SKILL.md` ("Routing"), not the junior-waiter row.
@@ -173,9 +175,12 @@ session, since `here` means that session. Act on each line by its route:
     (review missing)`.
   - On a `review-ended <owner>/<repo>#<N> landed <url>` brief for a `sonnet` or `opus` arm, also
     run `script/ownership_table set parked <owner>/<repo>#<N> sweep "review landed"`, since nobody
-    reads this run's report. Each sweep reports such a row as `MAINTAINER <pull request URL> start
-    a senior-engineer for the landed review`, and leaves it until the owner line names an owner or
-    the pull request has a newer `WAITING` line. Then it clears the row.
+    reads this run's report. For an `opus` arm each sweep reports such a row as `MAINTAINER <pull
+    request URL> start a senior-engineer for the landed review`. For a `sonnet` arm the sweep starts
+    the senior by "The Sonnet senior" (`skills/queue/SKILL.md`), or, when the launcher started the
+    shepherd, reports `STOP sonnet-fallback on <owner>/<repo>#<N>`. It leaves the row until the
+    owner line names an owner or the pull request has a newer `WAITING` line. Then it clears the
+    row.
 
   Each result arrives as a brief whose first line is `review-ended <owner>/<repo>#<N> landed <url>`
   or `... missing`: route that one pull request by it, and read nothing else of the board.
@@ -198,8 +203,10 @@ session, since `here` means that session. Act on each line by its route:
   newest review comment's or pull-request review's URL and a brief whose first line is
   `plan-review <review URL> <owner>/<repo>#<N>` or `final-review <review URL>
   <owner>/<repo>#<N>`: a `flash` arm starts a Flash senior as the Work section says. A
-  `sonnet` or `opus` arm is a Claude Code session: release the line and report the pull request and
-  the review's URL to the maintainer, who starts it.
+  `sonnet` arm starts as "The Sonnet senior" (`skills/queue/SKILL.md`) says: release the line,
+  then start it, or, when the launcher started you, report `STOP sonnet-fallback on
+  <owner>/<repo>#<N>`. An `opus` arm is a Claude Code session: release the line and report the
+  pull request and the review's URL to the maintainer, who starts it.
 - `maintainer`: report it to the maintainer with its cause, and route it as the maintainer says;
   when the cause is a decision, put it on the item as an ask (`skills/writing/SKILL.md`, "Asking
   for a ruling"). When the cause is `owner unknown`, you
