@@ -727,10 +727,10 @@ reads it again. A shepherd resolves no thread.
 
 The session that runs the orchestrator starts the sweeps, from its own session, for as long as it
 runs. `script/orchestrator pass` starts a due sweep too, as the orchestrator's session does and by
-the same two records below. A person turns on the timer that runs passes with
-`script/orchestrator timer on`; no agent does. While `script/orchestrator status` says `timer on`,
-the orchestrator's session starts no sweep, no seat, no queued start, no watch run and no Sonnet
-senior of its own, since the passes do. It still writes the report line, and it runs the waiter for each sweep that
+the same two records below. A person turns on the timer that runs passes with `script/orchestrator
+timer on`; no agent does. While `script/orchestrator status` says `timer on`, the orchestrator's
+session starts no sweep, no seat, no queued start, no watch run and no Sonnet senior of its own,
+since the passes do. It still writes the report line, and it runs the waiter for each sweep that
 `script/orchestrator status` lists, to read its maintainer items. Each sweep is one shepherd
 session, started from a checkout of nifeos/agent_workflow with `script/opencode_junior start
 <checkout> <brief> --agent shepherd --parent <uuid|none> --detach`, whose brief says `sweep the

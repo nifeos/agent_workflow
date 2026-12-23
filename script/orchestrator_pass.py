@@ -32,8 +32,8 @@ through a temporary file and `os.replace`. `pass.log` has one line for each pass
 cannot be parsed refuses the pass, because the count of starts is unknown. A pass that holds the
 lock and fails writes `<time> pass: failed <error>` there and exits 1. The folder `pass-briefs/`
 (0700) holds one brief for each repository a pass seated, `<owner>--<repository>.md` (0600),
-`sweep.md` (0600) for the sweeps, `watch--<owner>--<repository>--<N>.md` (0600) for each watch run
-and `return--<session>.md` (0600) for each junior a pass returned a senior to, and
+`sweep.md` (0600) for the sweeps, `watch--<owner>--<repository>--<N>.md` (0600) for each watch run,
+`return--<session>.md` (0600) for each junior a pass returned a senior to, and
 `sonnet--<owner>--<repo>--<N>.md` (0600) for each Sonnet senior; each stays, because a queued start
 keeps its path and reads it later. `drain-<pid>-<n>.log` (0600) holds the output of the `n`th
 `drain` of the pass whose process is `<pid>`. The pass removes it when the command has ended, and
@@ -8315,33 +8315,29 @@ def selftest(junior, module):
                 expect('sonnet unproven leaves the allowance',
                        (len(sonnet_starts_in(r)), len(starts_of(r))), (1, 2))
 
-            with lanes():
-                r = passing(Board(lane(3), lane(4)),
-                            returning(start=None))
-                gh = Board(lane(3), lane(4))
-                with scratch():
-                    set_policy(per_owner=4)
-                    senior_ran()
-                    senior_ran('q', pull_request='nifeos/r#4')
+            with scratch():
+                set_policy(per_owner=4)
+                senior_ran()
+                senior_ran('q', pull_request='nifeos/r#4')
 
-                    def refuse_the_first(argv):
-                        if argv[-1] == sonnet_pr:
-                            return refuse('nope')(argv)
-                        return seat_started(argv)
+                def refuse_the_first(argv):
+                    if argv[-1] == sonnet_pr:
+                        return refuse('nope')(argv)
+                    return seat_started(argv)
 
-                    r = passing(gh, Commands({('start', tree): refuse_the_first}))
-                    expect('sonnet a refused lane does not hold the next',
-                           [call[-1] for call in sonnet_starts_in(r)],
-                           [sonnet_pr, 'nifeos/r#4'])
-                with scratch():
-                    set_policy(per_owner=4)
-                    senior_ran()
-                    senior_ran('q', pull_request='nifeos/r#4')
-                    queued = Commands({('start', tree): lambda argv: (
-                        0, 'orchestrator: queued 1 (slots)\n', '', False)})
-                    r = passing(Board(lane(3), lane(4)), queued)
-                    expect('sonnet a queued start ends the pass',
-                           len(sonnet_starts_in(r)), 1)
+                r = passing(Board(lane(3), lane(4)), Commands({('start', tree): refuse_the_first}))
+                expect('sonnet a refused lane does not hold the next',
+                       [call[-1] for call in sonnet_starts_in(r)],
+                       [sonnet_pr, 'nifeos/r#4'])
+            with scratch():
+                set_policy(per_owner=4)
+                senior_ran()
+                senior_ran('q', pull_request='nifeos/r#4')
+                queued = Commands({('start', tree): lambda argv: (
+                    0, 'orchestrator: queued 1 (slots)\n', '', False)})
+                r = passing(Board(lane(3), lane(4)), queued)
+                expect('sonnet a queued start ends the pass',
+                       len(sonnet_starts_in(r)), 1)
 
             def answered_board(answer):
                 class Odd(Board):
