@@ -36,7 +36,8 @@ The owner line must be `none`, or name a junior of a known state that ended, who
 marked `done`, that nobody took and that nothing moves. The pass then releases the lane: it first
 asks the launcher's proof about the body as it would read with `none`, so that a lane which would
 be refused does not lose its owner, writes `written` into that record, and sets the line to `none`
-(`sonnet-released`). It drops the entry, so that the next pass starts the senior.
+(`sonnet-released`). It drops an entry that this pass made and keeps an older one of the same
+event, so that the next pass can start the senior and the runs that followed the event still count.
 
 A start needs two admissions of the passes' own owner under `per_owner`, so that one stays for the
 sweep (`sonnet-owner-cap`), and the checkout that `run_root` gives. After those, `at` is set. It is
@@ -342,9 +343,10 @@ class Step:
                       if re.fullmatch(form, line)]
         return '\n'.join(lines) + '\n\n' + self.passing.RETURN_MAY_ARM + '\n'
 
-    def release(self, kind, pull_request, found, entry):
+    def release(self, kind, pull_request, found, entry, new):
         """Set the owner line of a lane that names its ended junior `found` to `none`, when the
-        launcher's proof would then start its `kind` of senior."""
+        launcher's proof would then start its `kind` of senior. `new` says that this pass made
+        `entry`."""
         round_, junior, stale = self.round, self.junior, self.stale
         security = junior.load_beside('senior_model', junior.SENIOR_MODEL_PATH).security_refusal
 
@@ -371,7 +373,8 @@ class Step:
                 round_.save()
                 if round_.set_owner(found, 'none') == 'set':
                     round_.notes.append(f'{kind}-released {pull_request}')
-                    del round_.memory['sonnets'][pull_request.lower()]
+                    if new:
+                        del round_.memory['sonnets'][pull_request.lower()]
                 return
             word = f'{kind}-held'
         except self.passing.ReadFailed as err:
@@ -480,7 +483,7 @@ def sonnets(round_, passing, free, limit, allowed):
                           and record['step'] == 'done' and 'taken' not in record
                           and not step.moved(state)), None)
             if found is not None:
-                step.release(kind, pull_request, found, entry)
+                step.release(kind, pull_request, found, entry, new)
                 continue
             if new:
                 del memory[key]

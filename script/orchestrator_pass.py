@@ -9063,6 +9063,27 @@ def selftest(junior, module):
                 expect('opus two runs', (opus_starts_in(r), opus_parts(r)),
                        ([], [f'opus-held 1 ({sonnet_pr} 2 runs did not move it)']))
 
+            with lanes(claude_seniors=1):
+                one, state = handed_off(parent={})
+                gh = Board(one)
+                commands = returning()
+                commands.answers[('start', tree)] = refuse('opus senior')
+                passing(gh, commands)
+                names, seen, given_up_at = iter('stuv'), [], []
+                for minutes in (1, 62, 123, 184, 245):
+                    r = passing(gh, returning(), at=later(minutes))
+                    if f'return-given-up {sonnet_pr}' in r.parts:
+                        given_up_at.append(minutes)
+                    if opus_starts_in(r):
+                        # the run starts with this pass and ends with exit 0, the lane not taken
+                        senior_ran(next(names), tree, junior.CLAUDE_OPUS, -minutes)
+                    seen.append(opus_parts(r))
+                ran_once = [f'opus {seat_session} {sonnet_pr}']
+                held_now = [f'opus-held 1 ({sonnet_pr} 2 runs did not move it)']
+                expect('opus two runs over a release', (given_up_at, seen),
+                       ([62], [ran_once, [f'opus-released {sonnet_pr}'], ran_once, held_now,
+                               held_now]))
+
             def opus_dry(gh, commands):
                 before = read('pass.json')
                 r = passing(gh, commands, dry=True)
