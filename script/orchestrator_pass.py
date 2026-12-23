@@ -8285,6 +8285,18 @@ def selftest(junior, module):
                     got.append(starts)
             expect('sonnet two asks, each ruled', got, [[1, 1, 1], [1, 1, 0]])
 
+            got = []
+            for author in (member, stranger):
+                with lanes():
+                    gh = Board(lane())
+                    starts = [len(sonnet_starts_in(passing(gh)))]
+                    sonnet_ran('s')
+                    gh.put(lane(comments=[stop_comment,
+                                          said('Ruling: go on.', 10, 20, author=author)]))
+                    starts.append(len(sonnet_starts_in(passing(gh, at=later(1)))))
+                    got.append(starts)
+            expect('sonnet a ruling with no ask', got, [[1, 1], [1, 0]])
+
             def limit(rows=0, arrange=lambda: None, per_owner=3, **options):
                 """`(Sonnet starts, reads for it)` of a pass under a limit."""
                 with lanes(per_owner, **options):
