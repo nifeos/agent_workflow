@@ -257,9 +257,10 @@ session, since `here` means that session. Act on each line by its route:
   `final-review <review URL> <owner>/<repo>#<N>`: a `flash` arm starts a Flash senior as the Work
   section says. A `sonnet` arm starts as "The Sonnet senior" (`skills/queue/SKILL.md`) says: release
   the line when it names an owner, then start it, or, when the launcher started you, report
-  `STOP sonnet-fallback on <owner>/<repo>#<N>`. An `opus` arm is a Claude Code session: release the
-  line when it names an owner, and report the pull request and the review's URL to the maintainer,
-  who starts it.
+  `STOP sonnet-fallback on <owner>/<repo>#<N>` and record `parked: sweep (sonnet start)`. An `opus`
+  arm is a Claude Code session: release the line when it names an owner, report the pull request and
+  the review's URL to the maintainer, who starts it, and record `parked: sweep`, so that the next
+  sweep names it again while no senior has the line.
 - `maintainer`: report it to the maintainer with its cause, and route it as the maintainer says;
   when the cause is a decision, put it on the item as an ask (`skills/writing/SKILL.md`, "Asking
   for a ruling"). When the cause is `owner unknown`, you
