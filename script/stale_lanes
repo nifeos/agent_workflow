@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""List the open pull requests in nifeos and partsfoundry whose lane looks stalled.
+"""List the open pull requests in nifeos and partsfoundry that need the sweep: the lane looks
+stalled, the owner on another host is stale, or nobody armed a ready one.
 
     script/stale_lanes [--minutes N] [--running-minutes N]
     script/stale_lanes --selftest
@@ -19,14 +20,33 @@ A pull request, draft or ready, is stalled when all five hold:
    no status context is PENDING;
 5. it has no merge-queue entry (GraphQL `mergeQueueEntry` is null).
 
-It prints one line per stalled pull request, the longest idle first (then by `<owner>/<repo>#<N>`):
+One by a trusted author, with an owner line, is listed too, however short its idle time and whatever
+its checks do, in two more cases:
+
+- its owner is remote and stale. An owner is remote when the host in its owner string is not this
+  machine's and the pull request is not from a fork, whose author writes its body. It is stale
+  when the owner line's `since` time and the newest activity are both more than 120 minutes old.
+  Activity is the head commit's `committedDate`, the body's `lastEditedAt` (its `createdAt` when
+  never edited), and each comment or review whose author `wait_author_trusted` accepts;
+- it is ready to arm: not a draft, not from a fork, `mergeStateStatus` CLEAN (GitHub's verdict over
+  the newest run of each check and the branch's other rules), not held, not armed, and not waiting
+  for a review nobody has answered. Held means a label in `HOLD_LABELS`, or a body line that opens
+  `Do not mark this pull request ready`, `Held on` or `Blocked-by:`, or `Blocked on` or `Blocked by`
+  and an issue or a pull request, even one inside a fenced code block.
+
+Armed means a merge-queue entry or a non-null `autoMergeRequest`. One with a remote owner is not
+listed while it can still move: it has a merge-queue entry, or auto-merge is set and a check on the
+head is running or `mergeStateStatus` is CLEAN or UNKNOWN. Any other armed one, such as one in
+conflict, needs a mover, so its remote owner is judged like any other.
+
+It prints one line per listed pull request, the longest idle first (then by `<owner>/<repo>#<N>`):
 
     <owner>/<repo>#<N> <owner string> idle <minutes>m <route> (<cause>) waiting <reason>
     <owner>/<repo>#<N> <owner string> idle <minutes>m <route> (<cause>) answered waiting <reason>
 
-`<route>` is one of `leave`, `resume`, `junior-start`, `review`, `new-lane` and `maintainer`, picked
-by "THE ROUTES" below from the state of the owner and of each owner string its `WAITING` reason
-names.
+`<route>` is one of `leave`, `resume`, `junior-start`, `review`, `release`, `arm`, `new-lane` and
+`maintainer`, picked by "THE ROUTES" below from the state of the owner and of each owner string its
+`WAITING` reason names.
 
 `<reason>` is the text after `WAITING ` on the last line that states one (below) in the newest of
 the last 100 comments and the last 100 reviews, read together in time order, that states one and
@@ -68,6 +88,15 @@ matches gives the route and the cause printed in parentheses:
 10. the owner is `idle`, not `here`: `maintainer`, `owner idle in another session`;
 11. otherwise, the owner is `unknown`: `maintainer`, `owner unknown`.
 
+Four routes come before or between the numbered rules:
+
+- before rule 1, a pull request that is ready to arm is `arm`, `ready clean unarmed`, whoever owns
+  it, unless its owner is remote and stale;
+- between rules 1 and 2, one whose owner is remote and stale is `release`, `owner remote idle`,
+  ready to arm or not: the shepherd releases the owner and arms it in the same turn;
+- between rules 4 and 5, `junior-start` (the next paragraph), and after it, one whose owner is
+  remote and not stale is `leave`, `owner remote live`.
+
 Between rules 4 and 5, a pull request whose owner is the junior of a hand-off that waits on this
 machine for that same pull request is `junior-start`, `hand-off <session> waits`: a session outside
 every launched one runs `script/opencode_junior junior-start <session>`. The record that
@@ -94,7 +123,7 @@ before ` waiting`, so an ended reviewer routes `new-lane (owner ended)` with
 arm. A pull request with owner `none` labelled `needs-architect` is never routed to a reviewer,
 since a parked pull request is not waiting for one.
 
-Exit 0 when no pull request is stalled, 1 when any is, 2 on bad usage, when GitHub gives no answer,
+Exit 0 when no pull request is listed, 1 when any is, 2 on bad usage, when GitHub gives no answer,
 when the trusted authors cannot be read, or when its answer has an unexpected shape (one line on
 stderr). `--selftest` runs the checks over
 the fixtures in `script/fixtures/stale_lanes/` with no network call and prints
@@ -107,7 +136,10 @@ the `review` route word: provisional, minted 2026-12-19 (UTC) by lane/senior-rou
 load_beside, live_hand_offs and the `junior-start` route word: provisional, minted 2026-12-22 (UTC)
 by lane/178-junior-start (#178). load_review_trust, review_author_trusted and ReviewTrustUnread:
 provisional, minted 2026-12-22 (UTC) by lane/468-review-author (#468). trusted_authors and
-wait_author_trusted: provisional, minted 2026-12-22 (UTC) by lane/waiting-author.
+wait_author_trusted: provisional, minted 2026-12-22 (UTC) by lane/waiting-author. The `release` and
+`arm` route words, REMOTE_MINUTES, HOLD_LABELS, OWNER_SINCE, OWNER_HOST, HOLD_LINE,
+parse_owner_since, last_activity, remote_owner_state, is_held, armable and live_host: provisional,
+minted 2026-12-22 (UTC) by lane/328-remote-owner-arm (#439).
 
 # THE API CONTRACT
 
@@ -116,10 +148,12 @@ It shares one API budget with every agent and script on the account, so:
 1. It runs one GraphQL search,
    `is:pr is:open is:public archived:false org:nifeos org:partsfoundry`, 50 pull requests a page
    (about 3 points a page), through `gh api graphql`. Each node reads its body, its `author`, its
-   `comments(last:100)` and `reviews(last:100)` for the waiting line, and its `labels(first:20)`. It
-   never runs `gh pr checks`, whose gh 2.106.0 has no `--json`, nor `gh pr view --json`, which has
-   no `mergeQueueEntry`. When an idle pull request has an owner line, it also makes one member-list
-   read for each trusted organization, once per run.
+   `comments(last:100)` and `reviews(last:100)` for the waiting line and the remote owner's activity,
+   its `labels(first:20)`, and `isCrossRepository`, `mergeStateStatus` and `autoMergeRequest` for
+   the arm route. It never runs `gh pr checks`, whose gh 2.106.0 has no `--json`, nor `gh pr view
+   --json`, which has no `mergeQueueEntry`. When an idle pull request has an owner line, when one
+   that looks ready to arm does, or when one with a remote owner has any comment or review, it also
+   makes one member-list read for each trusted organization, once per run.
 2. It does not poll and does not loop on a timer: it runs once and exits.
 3. It reads the owner state from this machine's files, with no network call, and changes nothing.
 
@@ -129,11 +163,18 @@ commit and the body count, so a lane that talks only in comments reads as idle. 
 at most 1000 pull requests; past that, one line on stderr names the count and the rest are not
 read. Private repositories are left out on purpose (`is:public`), since a WAITING reason from one
 could carry machine-local text into the public ownership table; a lane there is swept by hand.
-Only the last 100 comments and the last 100 reviews are read for a WAITING reason. An owner line
-anywhere but the body's first line is not read. An owner on another machine, or one whose state
-`script/owner_state` cannot read, reads
-`unknown` and routes to the maintainer; the routes are only as exact as `script/owner_state` (its
-BUGS). An owner string in a WAITING reason is read only from the reason's last WAITING line. A
+Only the last 100 comments and the last 100 reviews are read, for a WAITING reason and for activity.
+An owner line anywhere but the body's first line is not read. An owner on another machine is judged
+by its pull request alone, never by asking that machine, so a remote owner that works for more than
+two hours without a push, an edit or a comment is released, and any trusted author's comment, a
+sweep's included, keeps a dead one for two hours more. A remote owner whose line has no readable
+`since`, or an owner whose state `script/owner_state` cannot read, reads `unknown` and routes to the
+maintainer. A hold line still holds after its item closes, and prose or an example that opens a line
+with `Held on` holds too, inside a fenced code block as well. Review threads are not read, so an
+`arm` line can name a pull request with one unresolved; the shepherd checks. `mergeStateStatus` can
+read UNKNOWN while GitHub computes it, and that pull request waits for the next run. The routes are
+only as exact as `script/owner_state` (its BUGS). An owner string in a WAITING reason is read only
+from the reason's last WAITING line. A
 review with an empty body, such as a reply to an inline thread, or with a null `submittedAt` is
 skipped, so the review that answers a wait needs its own body; only the last 100 comments and the
 last 100 reviews are read, and a newer reply can push the opening review out of that window. The
@@ -160,16 +201,25 @@ from unittest import mock
 ORGS = ('nifeos', 'partsfoundry')
 DEFAULT_MINUTES = 20
 DEFAULT_RUNNING_MINUTES = 180
+REMOTE_MINUTES = 120
+HOLD_LABELS = {'needs-architect', 'needs-bench', 'blocked', 'held-by-lane', 'held-for-red-trunk'}
 RUNNING_CHECK_STATES = {'QUEUED', 'IN_PROGRESS', 'WAITING', 'PENDING'}
 RUNNING_STATUS_STATES = {'PENDING'}
 REASON_LIMIT = 120
 REVIEW_WAITS = ('plan-review', 'final-review')
 REVIEW_HEADERS = ('# Plan review of', '# Plan re-review of', '# Review of')
 OWNER_IN_REASON = re.compile(r'(?:claude-code|opencode)@[A-Za-z0-9][A-Za-z0-9.-]*/[A-Za-z0-9_-]+')
+OWNER_SINCE = re.compile(r'\bsince\s+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(?::\d{2})?Z')
+OWNER_HOST = re.compile(r'[A-Za-z0-9_.-]+@([A-Za-z0-9_.-]+)/\S+')
+HOLD_LINE = re.compile(
+    r'[\s>*_-]*(?:\d+[.)]\s+)?[*_]*(?:do not mark this pull request ready\b|held on\b|'
+    r'blocked[- ]by[*_]*:|blocked[- ](?:on|by)\b[\s:*_]*'
+    r'(?:(?:pr|pull request|issue)\s+)?(?:\[[^\]]*\]\()?'
+    r'(?:[\w.-]+/[\w.-]+#\d+|#\d+|https://github\.com/\S+/(?:pull|issues)/\d+))', re.IGNORECASE)
 STATE_LINE = re.compile(r'^(\S+) (running|idle|ended|unknown)(?: ([0-9]+)m since (\S+))?( here)?$')
 SEARCH_QUERY = '''query($q:String!,$after:String){search(query:$q,type:ISSUE,first:50,after:$after){issueCount pageInfo{hasNextPage endCursor}
-nodes{... on PullRequest{number isDraft createdAt lastEditedAt body author{__typename login} repository{nameWithOwner}
-mergeQueueEntry{state}
+nodes{... on PullRequest{number isDraft isCrossRepository createdAt lastEditedAt body author{__typename login} repository{nameWithOwner}
+mergeStateStatus autoMergeRequest{enabledAt} mergeQueueEntry{state}
 labels(first:20){nodes{name}}
 comments(last:100){nodes{body createdAt author{__typename login}}}
 reviews(last:100){nodes{body submittedAt author{__typename login}}}
@@ -402,19 +452,25 @@ def parse_state_line(owner, line):
 
 
 def route(owner, owner_state, waited, running_minutes, reason=None, answered=False,
-          hand_off=None):
+          hand_off=None, remote=False, stale_remote=False, arm=False):
     """`(route, cause)` for one owner, by the rules of "THE ROUTES".
 
     `owner_state` is `(state, minutes, here, top_level)`; `waited` a list of
     `(owner string, (state, minutes, here, top_level))` in reason order; `reason` the cut waiting
     reason, which rule 5 reads for a review wait; `answered` the boolean from `waiting_state`,
     which keeps an answered review wait from being routed to a reviewer; `hand_off` is the
-    session whose hand-off waits for this owner and pull request, or None.
+    session whose hand-off waits for this owner and pull request, or None. `remote` and
+    `stale_remote` are from `remote_owner_state`, and `arm` is true when the pull request is
+    ready to arm.
     """
     state, minutes, here, top_level = owner_state
+    if arm and not stale_remote:
+        return ('arm', 'ready clean unarmed')
     for name, (wstate, wminutes, _, _) in waited:
         if wstate == 'running' and (wminutes is None or wminutes < running_minutes):
             return ('leave', f'waits on {name} running')
+    if stale_remote:
+        return ('release', 'owner remote idle')
     if state == 'running' and (minutes is None or minutes < running_minutes):
         return ('leave', 'owner running')
     if state == 'running':
@@ -425,6 +481,8 @@ def route(owner, owner_state, waited, running_minutes, reason=None, answered=Fal
                     f'waits on {name} running {wminutes}m, past {running_minutes}m')
     if hand_off is not None:
         return ('junior-start', f'hand-off {hand_off} waits')
+    if remote:
+        return ('leave', 'owner remote live')
     kind = review_wait(reason)
     if owner == 'none' and kind is not None and not answered:
         return ('review', f'waiting {kind}')
@@ -464,52 +522,117 @@ def checks_running(commit):
     return False
 
 
-def assess(node, now, minutes):
+def parse_owner_since(body):
+    """The UTC datetime the owner line's `since` names, or None when it names none."""
+    matched = OWNER_SINCE.search(body.split('\n')[0])
+    try:
+        return parse_time(matched.group(1) + ':00Z') if matched else None
+    except ValueError:
+        return None
+
+
+def last_activity(node, commit):
+    """The newest of the head commit, the body's edit, and each comment and review whose author
+    `wait_author_trusted` accepts, as a UTC datetime."""
+    times = [commit['committedDate'], node.get('lastEditedAt') or node['createdAt']]
+    for kind, field in (('comments', 'createdAt'), ('reviews', 'submittedAt')):
+        times += [item[field] for item in (node.get(kind) or {}).get('nodes') or []
+                  if item.get(field) and wait_author_trusted(item.get('author'))]
+    return max(parse_time(time) for time in times)
+
+
+def remote_owner_state(owner, node, commit, now, local_host):
+    """`(remote, stale)` for `owner`, by the rule at the top of this file.
+
+    `(False, False)`, so that the owner's own state decides, when `local_host` is None, when the
+    owner string names no host or this one, when the pull request is from a fork, and when the
+    owner line has no readable `since`.
+    """
+    matched = OWNER_HOST.fullmatch(owner)
+    since = parse_owner_since(node.get('body') or '')
+    if (local_host is None or matched is None or since is None or node.get('isCrossRepository')
+            or matched.group(1).lower() == local_host.lower()):
+        return (False, False)
+    activity = last_activity(node, commit)
+    idle_since = max(since, activity)
+    return (True, (now - idle_since).total_seconds() > REMOTE_MINUTES * 60)
+
+
+def is_held(node):
+    """True when `node` has a label in `HOLD_LABELS`, or a body line that `HOLD_LINE` matches. A
+    fence is not read: a miscounted one would hide a hold, and a hold wrongly read only waits."""
+    if any(label.get('name') in HOLD_LABELS
+           for label in (node.get('labels') or {}).get('nodes') or []):
+        return True
+    return any(HOLD_LINE.match(line) for line in (node.get('body') or '').split('\n'))
+
+
+def armable(node):
+    """True when `node` is ready, not from a fork, CLEAN, unarmed and not held."""
+    return (node.get('isDraft') is False
+            and node.get('isCrossRepository') is False
+            and node.get('mergeStateStatus') == 'CLEAN'
+            and node.get('autoMergeRequest') is None
+            and node.get('mergeQueueEntry') is None
+            and not is_held(node))
+
+
+def assess(node, now, minutes, local_host=None):
     """One search node judged at `now`, as None or
-    `(target, owner, idle, reason, waited, answered)`.
+    `(target, owner, idle, reason, waited, answered, remote, stale_remote, arm)`.
 
     A node is skipped when it carries no number, when its owner line names no owner, when it has
-    a merge-queue entry, when it has no head commit, when a check on that head is running, when
-    the newer of the head commit and the body is under `minutes` old, or when its author is not
-    trusted (`wait_author_trusted`). An owner of `none` is accepted only for an unanswered
-    `plan-review ` or `final-review ` wait, and with the `needs-architect` label it is skipped. The
-    reason comes from the newest event by a trusted author that states a WAITING line, else the body
-    (`timed_events` and `waiting_state`); `waited` is `waited_owners` of the uncut line the reason
-    comes from. The reason is `cut_reason` of that line and never carries an ` answered` suffix;
-    `answered` is the boolean `waiting_state` returns, measured against the body's time for a body
-    wait.
+    no head commit, when it is armed, can still move and has a remote owner, and when its author
+    is not trusted (`wait_author_trusted`), whatever else is true of it. One with a stale remote
+    owner, or ready to arm (`armable`, and no unanswered review wait), is not skipped by what
+    follows. Any other
+    is skipped when it has a merge-queue entry, when a check on that head is running, or when the
+    newer of the head commit and the body is under `minutes` old. An owner of `none` is accepted
+    only for an unanswered `plan-review ` or `final-review ` wait, and with the `needs-architect`
+    label it is skipped. The reason comes from the newest event by a trusted author that states a
+    WAITING line, else the body (`timed_events` and `waiting_state`); `waited` is `waited_owners`
+    of the uncut line the reason comes from. The reason is `cut_reason` of that line and never
+    carries an ` answered` suffix; `answered` is the boolean `waiting_state` returns, measured
+    against the body's time for a body wait.
     """
     if not node.get('number'):
         return None
     owner = parse_owner(node.get('body') or '')
     if owner is None:
         return None
-    if node.get('mergeQueueEntry') is not None:
-        return None
     commits = (node.get('commits') or {}).get('nodes') or []
     if not commits:
         return None
     commit = commits[0]['commit']
-    if checks_running(commit):
+    remote, stale_remote = remote_owner_state(owner, node, commit, now, local_host)
+    queued = node.get('mergeQueueEntry') is not None
+    moving = checks_running(commit) or node.get('mergeStateStatus') in ('CLEAN', 'UNKNOWN')
+    if remote and (queued or (node.get('autoMergeRequest') is not None and moving)):
         return None
     last = max(parse_time(commit['committedDate']),
                parse_time(node.get('lastEditedAt') or node['createdAt']))
     idle = int((now - last).total_seconds() // 60)
-    if idle < minutes:
+    quiet = not queued and not checks_running(commit) and idle >= minutes
+    arm = armable(node)
+    if not (stale_remote or arm or quiet):
         return None
     if not wait_author_trusted(node.get('author')):
         return None
     line, answered = waiting_state(
         timed_events(node), node.get('body') or '', node.get('lastEditedAt') or node['createdAt'])
-    labels = [label.get('name') for label in (node.get('labels') or {}).get('nodes') or []]
-    if owner == 'none' and 'needs-architect' in labels:
-        return None
-    if owner == 'none' and (line is None or answered or review_wait(line) is None):
-        return None
+    arm = arm and (answered or review_wait(line) is None)
+    if not (stale_remote or arm):
+        if not quiet:
+            return None
+        labels = [label.get('name') for label in (node.get('labels') or {}).get('nodes') or []]
+        if owner == 'none' and 'needs-architect' in labels:
+            return None
+        if owner == 'none' and (line is None or answered or review_wait(line) is None):
+            return None
     reason = cut_reason(line)
     waited = waited_owners(line, owner)
     target = f"{node['repository']['nameWithOwner']}#{node['number']}"
-    return target, owner, idle, reason, waited, answered
+    return target, owner, idle, reason, waited, answered, remote, stale_remote, arm
 
 
 def format_line(stalled):
@@ -527,21 +650,22 @@ def format_line(stalled):
     return line
 
 
-def collect(fetch, now, minutes, states, running_minutes, hand_offs=dict):
-    """Every stalled tuple from all pages `fetch` serves, sorted by `(-idle, target)`.
+def collect(fetch, now, minutes, states, running_minutes, hand_offs=dict, local_host=None):
+    """Every listed tuple from all pages `fetch` serves, sorted by `(-idle, target)`.
 
     `fetch(after)` takes a cursor (None for the first page) and returns the `data` object of one
     search page, or raises `RuntimeError`. The first page's `issueCount` above 1000 earns one line
     on stderr, since only the first 1000 are read. Each node is passed to `assess`, a None node is
     skipped, and `pageInfo` is followed until it has no next page.
 
-    After gathering, `states(owners, now)` is called once, and not at all when nothing is stalled,
+    After gathering, `states(owners, now)` is called once, and not at all when nothing is listed,
     with the sorted distinct owner strings among the owners and their waited lists. It returns a
     dict from owner string to `(state, minutes, here, top_level)`; a missing key reads
     `('unknown', None, False, False)`. Each result becomes
     `(target, owner, idle, reason, route, cause, answered)`, the reason and the answered flag
     passed to `route` for rule 5. `hand_offs()` gives the hand-offs that wait on this
-    machine, a dict from `(owner string, pull request)` to the session.
+    machine, a dict from `(owner string, pull request)` to the session. `local_host` is this
+    machine's short hostname; with None no owner reads as remote.
     """
     stalled = []
     after = None
@@ -555,7 +679,7 @@ def collect(fetch, now, minutes, states, running_minutes, hand_offs=dict):
         for node in search['nodes']:
             if node is None:
                 continue
-            result = assess(node, now, minutes)
+            result = assess(node, now, minutes, local_host)
             if result is not None:
                 stalled.append(result)
         info = search['pageInfo']
@@ -570,11 +694,13 @@ def collect(fetch, now, minutes, states, running_minutes, hand_offs=dict):
     waiting = hand_offs()
     unknown = ('unknown', None, False, False)
     routed = []
-    for target, owner, idle, reason, waited, answered in stalled:
+    for (target, owner, idle, reason, waited, answered, remote, stale_remote,
+         arm) in stalled:
         waited_states = [(name, known.get(name, unknown)) for name in waited]
         route_name, cause = route(owner, known.get(owner, unknown), waited_states,
                                   running_minutes, reason=reason, answered=answered,
-                                  hand_off=waiting.get((owner, target)))
+                                  hand_off=waiting.get((owner, target)), remote=remote,
+                                  stale_remote=stale_remote, arm=arm)
         routed.append((target, owner, idle, reason, route_name, cause, answered))
     return sorted(routed, key=lambda item: (-item[2], item[0]))
 
@@ -632,6 +758,16 @@ def load_beside(name):
     return module
 
 
+def live_host():
+    """This machine's short hostname, from `script/owner_state`, or None when it cannot be read. One
+    line then prints on stderr, and no owner reads as remote."""
+    try:
+        return load_owner_state().local_host()
+    except Exception as error:
+        print(f'stale_lanes: host name unavailable: {error}', file=sys.stderr)
+        return None
+
+
 def live_hand_offs():
     """The hand-offs that wait on this machine, from `(owner string, pull request)` to the session.
     A record that lacks one of the three is skipped. When they cannot be read, one line prints on
@@ -680,7 +816,7 @@ def live_states(owners, now):
 
 
 def main(argv):
-    """Run `script/stale_lanes`: 1 when it lists a stalled pull request, else 0; 2 on bad usage.
+    """Run `script/stale_lanes`: 1 when it lists a pull request, else 0; 2 on bad usage.
 
     `--selftest` alone runs `selftest` and returns its value. Otherwise the accepted arguments are
     `--minutes N` and `--running-minutes N`, each at most once, in any order, each N a decimal
@@ -712,7 +848,7 @@ def main(argv):
         index += 2
     try:
         stalled = collect(live_fetch, datetime.datetime.now(datetime.timezone.utc), minutes,
-                          live_states, running_minutes, live_hand_offs)
+                          live_states, running_minutes, live_hand_offs, live_host())
     except ReviewTrustUnread as error:
         print(f'stale_lanes: {error}', file=sys.stderr)
         return 2
@@ -743,6 +879,9 @@ def selftest():
                           'since 2026-12-13T09:00Z\n',
                   'author': {'__typename': 'User', 'login': 'calef'},
                   'repository': {'nameWithOwner': 'nifeos/nife'},
+                  'isCrossRepository': False,
+                  'mergeStateStatus': 'BLOCKED',
+                  'autoMergeRequest': None,
                   'mergeQueueEntry': None,
                   'labels': {'nodes': []},
                   'comments': {'nodes': []},
@@ -758,6 +897,9 @@ def selftest():
             'body': fields['body'],
             'author': fields['author'],
             'repository': fields['repository'],
+            'isCrossRepository': fields['isCrossRepository'],
+            'mergeStateStatus': fields['mergeStateStatus'],
+            'autoMergeRequest': fields['autoMergeRequest'],
             'mergeQueueEntry': fields['mergeQueueEntry'],
             'labels': fields['labels'],
             'comments': fields['comments'],
@@ -793,7 +935,8 @@ def selftest():
         checks.append((case, label, got, want))
 
     def stalled(value, reason, waited=(), answered=False):
-        return (target, 'claude-code@anvil/a1', value, reason, list(waited), answered)
+        return (target, 'claude-code@anvil/a1', value, reason, list(waited), answered,
+                False, False, False)
 
     def st(state_name, minutes=None, here=False, top_level=False):
         return (state_name, minutes, here, top_level)
@@ -1122,7 +1265,8 @@ def selftest():
     none_body = '**Lane:** `lane/x` · **Owner:** `none` since 2026-12-13T09:00Z\n'
     check(27, 'owner none with an unanswered plan review', assess(node(
         body=none_body + '\nWAITING plan-review on nifeos/nife#1\n'), now, 20),
-        ('nifeos/nife#1', 'none', 60, 'plan-review on nifeos/nife#1', [], False))
+        ('nifeos/nife#1', 'none', 60, 'plan-review on nifeos/nife#1', [], False,
+           False, False, False))
     check(27, 'owner none with another wait', assess(node(
         body=none_body + '\nWAITING blocked on x\n'), now, 20), None)
     check(27, 'needs-architect with owner none', assess(node(
@@ -1191,7 +1335,8 @@ def selftest():
     check(34, 'a reason that ends in answered is not an answered wait',
           assess(wording, now, 20),
           ('nifeos/nife#1', 'none', 60,
-           'plan-review on nifeos/nife#1, round 3 findings answered', [], False))
+           'plan-review on nifeos/nife#1, round 3 findings answered', [], False,
+           False, False, False))
     check(34, 'and it still routes to a reviewer', route(
         'none', st('ended', 5), [], 180,
         reason='plan-review on nifeos/nife#1, round 3 findings answered'),
@@ -1203,7 +1348,8 @@ def selftest():
         comments={'nodes': [comment('# Plan review of nifeos/nife#1',
                                     '2026-12-13T10:00:00Z')]})
     check(35, 'a review older than the body edit does not answer', assess(body_wait, now, 20),
-          ('nifeos/nife#1', 'none', 60, 'plan-review on nifeos/nife#1', [], False))
+          ('nifeos/nife#1', 'none', 60, 'plan-review on nifeos/nife#1', [], False,
+           False, False, False))
 
     body_answered = node(
         body=owner_line + '\nWAITING plan-review on nifeos/nife#1\n',
@@ -1353,7 +1499,7 @@ def selftest():
             **{form + 's': {'nodes': [{'comment': comment, 'review': review}[form](
                 heading, at, stranger)]}}), now, 20)
         check(43, f'on owner none the wait still routes to a reviewer: {form}',
-              unowned, ('nifeos/nife#1', 'none', 60, final, [], False))
+              unowned, ('nifeos/nife#1', 'none', 60, final, [], False, False, False, False))
         check(43, f'on owner none the wait still routes to a reviewer: route, {form}',
               route('none', st('unknown'), [], 180, reason=final, answered=False),
               ('review', 'waiting final-review'))
@@ -1389,7 +1535,8 @@ def selftest():
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.dict(globals(), load_review_trust=no_review_trust,
                              live_fetch=lambda after, page=page: page,
-                             live_states=lambda owners, when: {}, live_hand_offs=dict), \
+                             live_states=lambda owners, when: {}, live_hand_offs=dict,
+                             live_host=lambda: 'anvil'), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             got = main(['stale_lanes'])
         _review_trust.clear()
@@ -1410,7 +1557,8 @@ def selftest():
         out = io.StringIO()
         with mock.patch.dict(globals(), load_review_trust=no_review_trust,
                              live_fetch=lambda after, page=page: page,
-                             live_states=lambda owners, when: {}, live_hand_offs=dict), \
+                             live_states=lambda owners, when: {}, live_hand_offs=dict,
+                             live_host=lambda: 'anvil'), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             got = main(['stale_lanes'])
         _review_trust.clear()
@@ -1457,7 +1605,7 @@ def selftest():
             ('the reviewer App', app, False), ('another bot', smelter, False),
             ('a user named like the agents App', look_alike, False),
             ('a member', calef, True), ('the agents App', agents_app, True)):
-        unowned = ('nifeos/nife#1', 'none', 60, final, [], False)
+        unowned = ('nifeos/nife#1', 'none', 60, final, [], False, False, False, False)
         for where, got, want in (
                 ('a named owner', node(author=author), stalled(60, None)),
                 ('owner none, wait in the body', node(author=author, body=none_wait), unowned),
@@ -1478,7 +1626,8 @@ def selftest():
     _review_trust.clear()
     with mock.patch.dict(globals(), load_review_trust=counting_review_trust,
                          live_fetch=lambda after: page,
-                         live_states=lambda owners, when: {}, live_hand_offs=dict), \
+                         live_states=lambda owners, when: {}, live_hand_offs=dict,
+                         live_host=lambda: 'anvil'), \
             contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         main(['stale_lanes'])
     _review_trust.clear()
@@ -1489,6 +1638,128 @@ def selftest():
     check(48, 'a wait followed by 99 comments that hold none', assess(node(
         comments={'nodes': [asked] + [comment('Pushed.', later)] * 99}), now, 20),
         stalled(60, final))
+
+    def listed(value):
+        """The lines `collect` gives for the one node `value` on the host `anvil`."""
+        page = {'search': {'issueCount': 1, 'nodes': [value], 'pageInfo': {'hasNextPage': False}}}
+        return [format_line(item) for item in collect(
+            lambda after: page, now, 20, lambda owners, when: {}, 180, dict, 'anvil')]
+
+    remote_line = owner_line.replace('@anvil/', '@patagonia/')
+
+    def far(body=remote_line, committed='2026-12-13T09:30:00Z', **kw):
+        """A node whose owner is on another host."""
+        return node(body=body, committedDate=committed, **kw)
+
+    def ready(body=none_body, **kw):
+        """A node that is ready to arm unless `kw` says otherwise."""
+        return node(**{'body': body, 'isDraft': False, 'mergeStateStatus': 'CLEAN',
+                       'committedDate': '2026-12-13T11:55:00Z',
+                       'rollup': rollup(check_runs=[('SUCCESS', 3)]), **kw})
+
+    def by_remote(minutes, rest):
+        return [f'nifeos/nife#1 claude-code@patagonia/a1 idle {minutes}m {rest}']
+
+    released, live = 'release (owner remote idle)', 'leave (owner remote live)'
+    unread = 'maintainer (owner unknown)'
+    armed = {'enabledAt': '2026-12-13T10:00:00Z'}
+    recent = '2026-12-13T11:30:00Z'
+    actions = {'__typename': 'Bot', 'login': 'github-actions'}
+
+    label = 'a remote owner idle past 2 hours is released'
+    check(49, label, listed(far()), by_remote(150, released))
+    check(49, f'{label}, its checks running', listed(far(
+        rollup=rollup(check_runs=[('IN_PROGRESS', 1)]))), by_remote(150, released))
+    check(49, f'{label}, ready to arm', listed(ready(
+        remote_line, committedDate='2026-12-13T09:30:00Z')), by_remote(150, released))
+    check(49, f'{label}, since with seconds', listed(far(
+        remote_line.replace('09:00Z', '09:00:00Z'))), by_remote(150, released))
+    check(49, 'not when it is armed', listed(far(
+        autoMergeRequest=armed, mergeStateStatus='CLEAN')), [])
+    check(49, f'{label}, armed and in conflict', listed(far(
+        autoMergeRequest=armed, mergeStateStatus='DIRTY')), by_remote(150, released))
+    check(49, 'not while an agent it waits on runs', route(
+        'claude-code@patagonia/a1', st('unknown'), [('opencode@anvil/ses_r', st('running', 5))],
+        180, remote=True, stale_remote=True), ('leave', 'waits on opencode@anvil/ses_r running'))
+
+    label = 'a remote owner active within 2 hours is kept'
+    check(50, f'{label}: push', listed(far(committed=recent)), by_remote(30, live))
+    check(50, f'{label}: edit', listed(far(lastEditedAt=recent)), by_remote(30, live))
+    check(50, f'{label}: since', listed(far(
+        remote_line.replace('T09:00Z', 'T11:30Z'))), by_remote(150, live))
+    check(50, f'{label}: 120 minutes', listed(far(committed='2026-12-13T10:00:00Z')),
+          by_remote(120, live))
+    for who, author, want in (('a member', calef, live), ('the agents App', agents_app, live),
+                              ('a stranger', stranger, released),
+                              ('another bot', actions, released), ('a null author', None, released)):
+        check(50, f'{label}: comment by {who}', listed(far(
+            comments={'nodes': [comment('Pushed.', recent, author)]})), by_remote(150, want))
+        check(50, f'{label}: review by {who}', listed(far(
+            reviews={'nodes': [review('Read.', recent, author)]})), by_remote(150, want))
+    check(50, 'a since that names no date is unknown', listed(far(
+        remote_line.replace('2026-12-13T09:00Z', '2026-99-99T99:99Z'))), by_remote(150, unread))
+    check(50, "a fork's owner line is not read as remote", listed(far(isCrossRepository=True)),
+          by_remote(150, unread))
+
+    to_arm = ['nifeos/nife#1 none idle 5m arm (ready clean unarmed)']
+    label = 'ready, clean and unarmed is routed to arm'
+    check(51, label, listed(ready()), to_arm)
+    check(51, f'{label}, a live remote owner', listed(ready(remote_line)),
+          by_remote(5, 'arm (ready clean unarmed)'))
+    check(51, f'{label}, old failed runs', listed(ready(rollup=rollup(
+        check_runs=[('SUCCESS', 50), ('FAILURE', 1), ('CANCELLED', 4)]))), to_arm)
+    check(51, f'{label}, over a hand-off', route(
+        'claude-code@anvil/a1', st('ended', 5), [], 180, arm=True, hand_off='ses_x'),
+        ('arm', 'ready clean unarmed'))
+    for why, kw in (('a draft', {'isDraft': True}), ('a fork', {'isCrossRepository': True}),
+                    ('blocked', {'mergeStateStatus': 'BLOCKED'}),
+                    ('auto-merge set', {'autoMergeRequest': armed}),
+                    ('queued', {'mergeQueueEntry': {'state': 'QUEUED'}})):
+        check(51, f'not armed: {why}', listed(ready(**kw)), [])
+
+    label = 'a ready pull request with a hold is not armed'
+    for name in sorted(HOLD_LABELS):
+        check(52, f'{label}: {name}', listed(ready(labels={'nodes': [{'name': name}]})), [])
+    for line in ('Blocked-by: nifeos/nife#9', 'Held on nifeos/nife#9', 'Blocked on: nifeos/nife#9',
+                 'Blocked on nifeos/nife#9', '**Blocked on:** #9', '> Held on #9',
+                 '**Held on #9** for now', 'held ON #9', '- Blocked by: #9',
+                 'Blocked on https://github.com/nifeos/nife/issues/9',
+                 '```\nBlocked-by: nifeos/nife#9\n```',
+                 'Do not mark this pull request ready and do not arm it: a bench session.',
+                 'Blocked on PR #9', 'Blocked by nifeos/nife#9', '1. Held on #9',
+                 'Blocked on [the fix](https://github.com/nifeos/nife/pull/9)'):
+        check(52, f'{label}: {line}', listed(ready(f'{none_body}\n{line}\n')), [])
+    for line in ('Blocked on: nothing', 'Blocked on: the owner marking this ready'):
+        check(52, f'no hold: {line!r}', listed(ready(f'{none_body}\n{line}\n')), to_arm)
+    waits = {'comments': {'nodes': [asked]}, 'committedDate': '2026-12-13T11:00:00Z'}
+    check(52, 'an unanswered review wait is not armed', listed(ready(**waits)),
+          [f'nifeos/nife#1 none idle 60m review (waiting final-review) waiting {final}'])
+    check(52, 'nor is a named owner that waits for one', listed(ready(owner_line, **waits)),
+          [f'nifeos/nife#1 claude-code@anvil/a1 idle 60m {unread} waiting {final}'])
+    check(52, 'an answered one is armed', listed(ready(
+        **waits, reviews={'nodes': [review(heading, at)]})),
+        [f'nifeos/nife#1 none idle 60m arm (ready clean unarmed) answered waiting {final}'])
+
+    with open(os.path.join(fixtures, 'ready_wait_arm.json')) as f:
+        steps = json.load(f)['steps']
+    for step in steps:
+        check(53, f"{step['label']}: the owner line", parse_owner(step['node']['body']), junior)
+        lines = listed(step['node'])
+        check(53, step['label'], lines[0].split()[4] if lines else None, step['want'])
+
+    for label, author in (('a stranger', stranger), ('a null author', None),
+                          ('the reviewer App', app), ('another bot', smelter),
+                          ('a user named like the agents App', look_alike)):
+        for where, value in (
+                ('ready to arm', ready(author=author)),
+                ('ready to arm, a named owner', ready(owner_line, author=author)),
+                ('a stale remote owner', far(author=author)),
+                ('a live remote owner', far(committed=recent, author=author))):
+            check(54, f"not listed, the pull request's author is {label}: {where}",
+                  listed(value), [])
+    check(54, "the agents App's own is armed", listed(ready(author=agents_app)), to_arm)
+    check(54, "the agents App's own is released", listed(far(author=agents_app)),
+          by_remote(150, released))
 
     load_review_trust = real_load_review_trust
     _review_trust.clear()
