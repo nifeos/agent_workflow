@@ -164,7 +164,7 @@ def runs(tmp):
                 lambda r, _: refused(r[0], 'refuse-rule-breaks [attribution]:')),
                ('a message file in the call workdir is read', 'a refusal by attribution',
                 lambda r, _: refused(r[1], 'refuse-rule-breaks [attribution]:'))])
-    yield (tmp / 'read', real,[['read', {'path': 'README.md'}]], [
+    yield (tmp / 'read', real, [['read', {'path': 'README.md'}]], [
         ('a tool it does not judge goes through', 'it allowed', lambda r, _: r[0]['ok'])])
     yield (tmp / 'line', real, [STATUS, SUBAGENT], [
         ('a subagent prompt gets the child line',
