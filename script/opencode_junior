@@ -394,13 +394,13 @@ with another session id, a lane role and this pull request has a live launcher, 
 with another session id, a lane role and this pull request waits.
 
 The proof. Before admission, and again when `drain` starts a queued entry, `refuse_sonnet_start`
-takes a lock on `sonnet-<owner>-<repo>-<N>.lock` beside the session states, which the launcher
-holds as long as it lives; applies the test above; counts the Sonnet seniors this host started on the pull request in the
-last 24 hours, leaving out those that ended `launcher error`, and refuses at 10; and reads the pull
-request and applies the rules of `script/sonnet_fallback.py`, with the security refusal of
-`script/senior_model`. Anything that cannot be read is a refusal. A refusal is exit 2 and one line,
-`opencode_junior: sonnet senior refused: <reason>`, and leaves no session, row, queue entry or
-ledger row; `drain` drops a queued entry that is refused and goes on to the next.
+takes a lock on `sonnet-<owner>-<repo>-<N>.lock` beside the session states, which the launcher holds
+as long as it lives; applies the test above; counts the Sonnet seniors this host started on the pull
+request in the last 24 hours, leaving out those that ended `launcher error`, and refuses at 10; and
+reads the pull request and applies the rules of `script/sonnet_fallback.py`, with the security
+refusal of `script/senior_model`. Anything that cannot be read is a refusal. A refusal is exit 2 and
+one line, `opencode_junior: sonnet senior refused: <reason>`, and leaves no session, row, queue
+entry or ledger row; `drain` drops a queued entry that is refused and goes on to the next.
 
 The session. It takes a slot, counts under its parent's `per_owner`, waits on the queue when the
 slots are full and shows in `status`, and it skips the credit reserve at `start`. Its `--session-id`
@@ -581,7 +581,8 @@ the stand-in exception), and prints
 It also runs the Claude Sonnet senior over a stand-in `claude` and a stand-in `gh` that answers
 only the fields the query asks for: the start, each refusal of the proof, the lock, the start limit,
 a queued entry that `drain` drops, the usage limit, the exact command, the identity of the session,
-what it may run inside itself, and `status`.
+what it may run inside itself, `status`, the refusal of a start without `--detach`, without
+`--pull-request` or with `--issue`, and the refusal to continue its session.
 
 On Linux it also runs `reap_orphans` in process, where it must collect a finished child and leave a
 stand-in for opencode to report its own exit code, and runs `fake_opencode` with a command that
@@ -687,8 +688,8 @@ A Claude Code run writes an empty `.commands` file or none, since it is not open
 object holds no command log; its session id (`--session-id`) is not one Claude Code can resume
 through `continue`, so a Claude Code session is never continued; Claude Code's own hook mints a
 second ledger row for a reviewer's session, beside the launcher's, so the two disagree about its
-identity; and the never-started test reads `num_turns` and `total_cost_usd` as Claude Code 2.1.354 writes
-them.
+identity; and the never-started test reads `num_turns` and `total_cost_usd` as Claude Code 2.1.354
+writes them.
 The cap on unfinished pull requests does not check a `--pull-request` that is closed or does not
 exist: that would need a read on the road that must work when GitHub cannot be read. It does not
 check a role outside `LANE_ROLES` that claims a new issue, nor a lane that Claude Code or an
@@ -2017,14 +2018,14 @@ def run_claude(binary, worktree, session, model, role, prompt, timeout):
     returns: `(text, exit code, code)`.
 
     This checkout's definition of `role` is passed as `--agents`, so nothing need be installed in
-    the home directory, and the prompt goes to an unnamed temporary file on standard input, so it
-    is in no argument list. A Sonnet senior's `--session-id` is `claude_session_id(session)`, a
+    the home directory, and the prompt goes to an unnamed temporary file on standard input, so it is
+    in no argument list. A Sonnet senior's `--session-id` is `claude_session_id(session)`, a
     reviewer's a random UUID; `claude_tools` gives the tools. A run Claude Code ended before its
-    first turn is a refused start, since it wrote no review: `script/review_wait` then prints `review-refused` and the wait
-    stands. An exit 0 whose output is no result object is a run without a review, not a refused
-    start. A run the model declined exits 1, and its message opens with the model and the fallback
-    `CLAUDE_FALLBACKS` gives it. A signal is never a refused start, since a run killed after it
-    posted a review must reach `review_wait`'s read of the pull request."""
+    first turn is a refused start, since it wrote no review: `script/review_wait` then prints
+    `review-refused` and the wait stands. An exit 0 whose output is no result object is a run
+    without a review, not a refused start. A run the model declined exits 1, and its message opens
+    with the model and the fallback `CLAUDE_FALLBACKS` gives it. A signal is never a refused start,
+    since a run killed after it posted a review must reach `review_wait`'s read of the pull request."""
     source = read_text(os.path.join(ROOT, 'agents', role + '.md'), 'definition')
     description_lines, body = split_source(source)
     tools = claude_tools(role, source)
@@ -2672,8 +2673,8 @@ def senior_present(pull_request, session):
 
 def refuse_sonnet_start(pull_request, session):
     """The lock of the Claude Sonnet senior `session` on `pull_request`, once no other senior runs
-    or waits there and the pull request proves it due; SonnetRefused otherwise. `script/sonnet_fallback.py` holds the rules. Name: provisional,
-    minted 2026-12-22 (UTC)."""
+    or waits there and the pull request proves it due; SonnetRefused otherwise.
+    `script/sonnet_fallback.py` holds the rules. Name: provisional, minted 2026-12-22 (UTC)."""
     fallback = load_sonnet_fallback()
     fd = sonnet_lock(pull_request)
     try:
@@ -8850,8 +8851,20 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                    (starts, [held_by_pass(text) for text, one in zip(table, starts) if one]),
                    ([True] * 4 + [False] * 4, ['sonnet fallback'] * 4))
 
+            # 18: the refusals of the parse form and of continue
+            words = words_of('o/r#1')
+            forms = [[word for word in words if word != '--detach'],
+                     words[:words.index('--pull-request')],
+                     [*words, '--issue', 'o/r#1']]
+            r = run('continue', tree, first, brief)
+            expect('sonnet 18 the start form and continue are refused',
+                   ([raises_failure(lambda form=form: parse(form)) for form in forms], said_by(r)),
+                   (['a Claude Sonnet senior needs --detach and --pull-request'] * 3,
+                    (1, 'opencode_junior: a Claude Code session is not continued; start a new one')))
+
             # 15: which role runs on which Claude model
-            sonnet_only = 'only a senior-engineer or lane runs on Claude Sonnet through this launcher'
+            sonnet_only = ('only a senior-engineer or lane runs on Claude Sonnet through this '
+                           'launcher')
             expect('sonnet 15 each Claude model has its roles',
                    [raises_failure(lambda m=m, role=role: refuse_model(m, role))
                     for m, role in ((CLAUDE_SONNET, REVIEW_ROLE), (CLAUDE_SONNET, AGENT),

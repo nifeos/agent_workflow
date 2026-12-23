@@ -30,8 +30,8 @@ THE SECURITY TEST. A lane is `security` when any of these holds:
       `skills/queue/SKILL.md` only, and `script/dependency_verdict`; a change elsewhere in that
       file does not count;
     - the permission and trust guard files: `script/role_permissions.py`,
-      `script/role_permissions.toml`, `script/permission_probe` and
-      `agents/repo-owner/scripts/trust.py`, unconditionally;
+      `script/role_permissions.toml`, `script/permission_probe`,
+      `agents/repo-owner/scripts/trust.py` and `script/sonnet_fallback.py`, unconditionally;
   - in nifeos/nife:
     - system calls and capability checks: `kernel/src/system_call.rs`, `kernel/src/system_call/`,
       `kernel/src/capability_object.rs`, `kernel/src/sched/capabilities.rs`,
@@ -104,6 +104,7 @@ SECURITY_PATHS = {
         'script/role_permissions.toml',
         'script/permission_probe',
         'agents/repo-owner/scripts/trust.py',
+        'script/sonnet_fallback.py',
     ),
     'nifeos/nife': (
         'kernel/src/system_call.rs',
@@ -233,9 +234,11 @@ def selftest():
           + [None, None])
     check('security 3 a listed path',
           [refused(paths=['README.md', 'script/hooks/refuse-rule-breaks']),
-           refused('nifeos/nife', paths=['kernel/src/user/disk_grant.rs'])],
+           refused('nifeos/nife', paths=['kernel/src/user/disk_grant.rs']),
+           refused(paths=['script/sonnet_fallback.py'])],
           [f'it changes {path}, which the security test lists' for path in
-           ('script/hooks/refuse-rule-breaks', 'kernel/src/user/disk_grant.rs')])
+           ('script/hooks/refuse-rule-breaks', 'kernel/src/user/disk_grant.rs',
+            'script/sonnet_fallback.py')])
     check('security 4 the body says yes',
           refused(body='Security: no\nSecurity: yes (a token)'), 'its body says Security: yes')
     unstated = ('its body has no Security: no line; apply the test in script/senior_model, then '
