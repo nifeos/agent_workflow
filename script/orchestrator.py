@@ -7,10 +7,10 @@ THE POLICY. `POLICY_ENV` (`AGENT_WORKFLOW_ORCHESTRATOR`) names an explicit TOML 
 variable is unset, the policy is `$XDG_CONFIG_HOME/agent_workflow/orchestrator.toml`, with
 `~/.config` when `XDG_CONFIG_HOME` is unset or empty. A policy that is absent falls back to
 `DEFAULTS` and says so once on stderr. A found file overlays `DEFAULTS` key by key; an unknown
-section or key, or a value of the wrong type or range, is refused. The thirteen keys are `slots`,
+section or key, or a value of the wrong type or range, is refused. The fourteen keys are `slots`,
 `per_owner`, `disk_floor_gb`, `reserve_usd`, `unfinished_limit`, `unfinished_exempt`,
-`prune_command`, `order`, `minutes_per_rank`, `starts_per_day`, `seat_first`, `seat_skip` and
-`seats_max`; `load_policy` adds `source`, the path it read or `built-in-defaults`.
+`claude_seniors`, `prune_command`, `order`, `minutes_per_rank`, `starts_per_day`, `seat_first`,
+`seat_skip` and `seats_max`; `load_policy` adds `source`, the path it read or `built-in-defaults`.
 
 `[host]` `unfinished_limit` and `unfinished_exempt` are read by the launcher's cap on unfinished
 pull requests (`script/unfinished_cap.py`). `unfinished_limit` is an integer at least 0 and is 24
@@ -20,6 +20,15 @@ the issues it blocks. Both come from `CAP_DEFAULTS`. A launcher from a checkout 
 that added them refuses a whole policy file that holds either (`unknown key`), so a person adds
 them only after the checkout that the fleet runs from has this code. Both names are provisional,
 minted by lane/unfinished-cap.
+
+`[host]` `claude_seniors` is the number of Claude Code seniors, Opus and Sonnet together, that the
+host runs at once. It is an integer at least 0 and is 0 when absent, from `CAP_DEFAULTS`: 0 starts
+no Opus senior. Over 0 the launcher also refuses an opencode senior on a lane shown to be security
+work, and reads the pull request for that. The bound refuses no Sonnet start. A checkout older than
+the key refuses a whole policy file that holds it (`unknown key`), so a person adds it only once
+every checkout on the host that starts runs has this code, and takes it out before one goes back
+behind it. The name `claude_seniors` is provisional, minted 2026-12-23 (UTC) in
+nifeos/agent_workflow#495.
 
 `[pass]` `starts_per_day` is read by `script/orchestrator pass` alone, is an integer at least 0
 (0 means that a pass starts nothing) and is 200 when absent, from `PASS_DEFAULTS`. It counts the
@@ -183,12 +192,12 @@ DEFAULTS = {
 # The keys only `script/orchestrator pass` reads, apart from DEFAULTS, which the launcher's
 # self-test compares.
 PASS_DEFAULTS = {'starts_per_day': 200, 'seat_first': [], 'seat_skip': [], 'seats_max': None}
-# The launcher's cap on unfinished pull requests, apart from DEFAULTS for the same reason.
-CAP_DEFAULTS = {'unfinished_limit': 24, 'unfinished_exempt': []}
+# The launcher's bounds, apart from DEFAULTS for the same reason.
+CAP_DEFAULTS = {'unfinished_limit': 24, 'unfinished_exempt': [], 'claude_seniors': 0}
 UNFINISHED_ENTRY = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(#[1-9][0-9]*)?')
 SECTIONS = {
     'host': ('slots', 'per_owner', 'disk_floor_gb', 'reserve_usd', 'unfinished_limit',
-             'unfinished_exempt'),
+             'unfinished_exempt', 'claude_seniors'),
     'remediate': ('prune_command',),
     'queue': ('order', 'minutes_per_rank'),
     'pass': ('starts_per_day', 'seat_first', 'seat_skip', 'seats_max'),
@@ -284,6 +293,9 @@ def _check_value(path, key, value):
     elif key == 'seats_max':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: seats_max must be an integer at least 0')
+    elif key == 'claude_seniors':
+        if not _is_int(value) or value < 0:
+            raise Error(f'{path}: claude_seniors must be an integer at least 0')
     elif key == 'unfinished_limit':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: unfinished_limit must be an integer at least 0')
@@ -308,7 +320,7 @@ def _overlay(path, document, values):
 
 
 def load_policy(env=None, announce=True):
-    """The flat policy: the thirteen keys and `source`. A missing default file falls back to
+    """The flat policy: the fourteen keys and `source`. A missing default file falls back to
     DEFAULTS, PASS_DEFAULTS and CAP_DEFAULTS and says so on stderr; an explicit file that is missing
     or bad is an Error."""
     env = os.environ if env is None else env
