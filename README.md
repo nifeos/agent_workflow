@@ -115,8 +115,9 @@ calef's word.
 - `script/canary stop` stops what a canary that was killed left running.
 
 Its files are in `$XDG_STATE_HOME/agent_workflow/canary/` (by default under `~/.local/state`): one
-folder for each run, with `run.json`, `report.txt` and that run's own state and cache. Its
-docstring gives the counts, the stop and what it cannot do.
+folder for each run, with `run.json`, `report.txt`, that run's own policy and repository owner
+settings, and its own state and cache. Its docstring gives the counts, the stop and what it cannot
+do.
 
 ## Model routing
 
@@ -547,8 +548,9 @@ Some work stays on Claude:
   roles as opencode subagents and runs `script/opencode_junior wait` and `script/pr_wait` in the
   foreground of a turn, since opencode has no background command that wakes it. On a sweep, each
   pull request that needs a watch run gets the local state annotation `parked: sweep (no watch
-  run)` and a `WAITING watch <owner>/<repo>#<N>` line in its report; whoever launched the shepherd
-  starts one `watch` run for each line, which holds a launcher slot until it ends
+  run)` and a `WAITING watch <owner>/<repo>#<N>` line in its report; whoever launched the shepherd,
+  or a pass on that host, starts one `watch` run for each line, which holds a launcher slot until it
+  ends
   (`skills/queue/SKILL.md`, "The watch run"). Either way its mechanical actions go to DeepSeek
   V4.1 Flash 1017 juniors through `script/opencode_junior`.
 - The Claude Sonnet senior of a lane whose plan was sent back twice. It runs under Claude Code,
@@ -623,8 +625,9 @@ on the host. `script/orchestrator pass` does one round and exits. Work that alre
 host starts before new work, in this order: the plan and final reviews that found no slot or that a
 sweep queued (`script/review_wait next`), the juniors whose hand-offs wait (oldest first), the
 starts that the launcher queued (`script/opencode_junior drain`, once for each), a senior for each
-junior that ended and that nobody took in ten minutes, the hourly sweep when it is due, and then a
-repository owner in each repository that passes the seating tests of `skills/queue/SKILL.md`, while
+junior that ended and that nobody took in ten minutes, the hourly sweep when it is due, the watch
+runs that an ended sweep, shepherd or senior asks for, and then a repository owner in each
+repository that passes the seating tests of `skills/queue/SKILL.md`, while
 two slots are free for each. A sweep is due when the previous one began an hour ago or longer and
 none runs or is queued, and it needs one slot. The two free slots are for the owner and its first
 lane. A running owner that has no lane keeps the second one, in later passes too, and only new
@@ -662,6 +665,10 @@ there, "Unattended passes hold this repository: two owner seats in a row failed"
 to the open one. Close the issue to end the hold. A provider refusal or a stopped run does not
 count. A hold costs one REST request in each pass that would otherwise have seated the repository.
 
+At the cap on unfinished pull requests a pass seats an owner for a ready issue only when the
+launcher would start its lane, which costs one search and the two member lists in each pass that has
+such an issue to decide.
+
 The policy may hold `[pass]` with `starts_per_day`, 200 when absent; 0 means that a pass starts
 nothing. It counts only the starts that passes make, not what a started run starts in turn and not a
 start a person makes, so it stops a loop that runs away and is not a budget. 200 is above the
@@ -669,6 +676,14 @@ roughly 165 starts that the 24 hours before it was chosen would have made, with 
 65 owner seats on one host. A launcher from a checkout older than the one that added `[pass]`
 refuses a policy file that holds it ("unknown section"), so add the section only after the checkout
 that the fleet runs from has it. The names `pass` and `starts_per_day` are provisional.
+
+`[pass]` may also hold `seat_first` and `seat_skip`, lists of `<owner>/<repo>` that are empty when
+absent, and `seats_max`, which is no limit when absent: passes seat the first list before the other
+repositories and the second never, and start no owner while `seats_max` of them run or are queued on
+the host, whoever started them (0 seats nobody). A checkout from before these keys refuses the whole
+file ("unknown key"), so add them only once every checkout on the host that starts runs has them,
+and take them out before one goes back behind them. `script/orchestrator pass --dry-run` shows what
+they do. The three names are provisional.
 
 ### The timer
 
@@ -692,10 +707,10 @@ is a run that outlived its pass, as it should.
 
 A pass starts, within the limits above: the plan and final reviews that wait for a slot; the juniors
 whose hand-offs wait; the senior that follows a junior; the starts that the launcher queued; the
-hourly sweep; and a repository owner in each repository that has work. It does not start: the watch
-runs that a sweep asks for (nifeos/agent_workflow#474); the senior that answers a review, which the
-next sweep starts; a run that a reboot or a signal cut short (nifeos/agent_workflow#387); a senior
-on Claude for a security lane; a Claude Sonnet senior after a second send-back, which
+hourly sweep; the watch runs that an ended sweep, shepherd or senior asks for; and a repository
+owner in each repository that has work. It does not start: the senior that answers a review, which
+the next sweep starts; a run that a reboot or a signal cut short (nifeos/agent_workflow#387); a
+senior on Claude for a security lane; a Claude Sonnet senior after a second send-back, which
 `script/opencode_junior` starts from `STOP sonnet-fallback` when the session that runs the
 orchestrator asks it (`skills/queue/SKILL.md`, "The Sonnet senior"); and anything that waits on a
 person's ruling. It merges nothing itself: the runs it starts arm pull requests by their own rules.
