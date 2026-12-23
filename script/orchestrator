@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Pause and start the fleet on this host, print its state, run one unattended pass, and turn the
-timer of the passes on or off.
+"""Pause, stop and start the fleet on this host, print its state, run one unattended pass, and turn
+the timer of the passes on or off.
 
     script/orchestrator pause
+    script/orchestrator stop [--now | --grace <minutes>]
     script/orchestrator start
     script/orchestrator status
     script/orchestrator pass [--dry-run]
@@ -19,11 +20,26 @@ covers the gate too.
 going`, where a run is going when its row's pid is alive, or when a launcher holds the session lock
 of a `<session>.lock` in the launcher's sessions folder and no live row names that session.
 `continue` takes no slot and writes no row, so the rows alone would report an empty host while one
-runs. `start` writes the gate as started and prints `started since <since>`, or `started` when the
+runs. On a stopped fleet `pause` writes nothing and prints `stopped since <time>` in place of
+`paused since <since>`.
+
+`stop` is what a person runs before the host loses power. It marks the gate stopped, so no new run
+starts, waits a grace period of 10 minutes for the runs that go, then sends SIGTERM to the launcher
+of each one left, never SIGKILL, and waits for them to end. `--grace <minutes>`, a whole number,
+sets the period, and `--now` is `--grace 0`. It prints `stopped since <time>`, a line while it
+waits, an `interrupted` line for each run it cut short, and last either `nothing that the launcher
+started is running; the host can be powered off` (exit 0), or a `still running <session>
+pid=<pid>` line for each process it still sees and `do not power off the host: <n> still running`
+(exit 1). A keyboard interrupt in the grace period ends nothing and exits 130.
+`script/orchestrator_stop.py` says each step.
+
+`start` writes the gate as started and prints `started since <since>`, or `started` when the
 state held no gate, which is already started, and nothing was written; with a queue that is not
 empty it then prints `queued <n>; script/opencode_junior drain starts the next one`, since a pause
-keeps the queue and starts nothing from it. `status` prints the gate as `started`, `started since
-<since>` or `paused since <since>`; then what `script/opencode_junior status --line` prints, its
+keeps the queue and starts nothing from it, and last, when a run was cut short,
+`interrupted <n>; script/orchestrator status lists them`; it resumes none of them. `status` prints
+the gate as `started`, `started since <since>`, `paused since <since>` or `stopped since <time>`;
+then what `script/opencode_junior status --line` prints, its
 stderr with it, through `run_status`; then when the next sweep of a pass is due, as `next sweep due
 <time>` or `next sweep due now`, or why that cannot be said, as `next sweep: <word>` with the word
 `sweep-runs`, `sweep-queued` or `sweep-unread`, or `next sweep: unread` for an agent ledger that
@@ -32,7 +48,10 @@ each run going, the minutes whole and never below zero, `-` in place of them whe
 read. A run with no row takes its owner and its start time from its session's state file, and its
 lane from that state's `pull_request`, else its `issue`, with `-` for a value it does not have; its
 age is read only while that state says `running`, since a foreground `continue` leaves the last
-run's start time there.
+run's start time there. After those, `status` prints `interrupted <session> <why> owner=<owner>
+lane=<lane> started=<started>` for each run that was cut short in the last 7 days: `stopped` for one
+that `stop` ended, and `lost` for one whose state says `running` and that no launcher runs, as after
+a power loss.
 
 After the gate line, `status` also prints `last pass <the last line of pass.log>`, or `last pass
 none`, and then `timer <word>`: `off`, `on`, `unread`, or `<UnitFileState> and <ActiveState>` as
@@ -83,8 +102,9 @@ and each file. `timer on` reads the gate first, so a damaged one refuses it, and
 paused it prints `<state line>; a pass starts nothing until script/orchestrator start`. `timer off`
 does not read the gate. A refusal of either prints `orchestrator: <message>` and exits 1.
 
-Only a person changes the fleet's state. `pause`, `start`, `pass`, `timer on` and `timer off` are
-refused inside a session the launcher started, before anything is read or written, with
+Only a person changes the fleet's state. `pause`, `stop`, `start`, `pass`, `timer on` and
+`timer off` are refused inside a session the launcher started, before anything is read or written,
+with
 `orchestrator: only a person changes the fleet's state; this is a session the launcher started` on
 stderr and exit 2. The test is the launcher's `inside_lane_session`, run with `OPENCODE_BIN` left
 out of the environment, because there the self-test's stand-in would open the gate; no option and no
@@ -97,7 +117,8 @@ argument list prints the usage on stderr and exits 2, and an `Error` or a `Failu
 `orchestrator: <message>` on stderr and exits 1. `--selftest` runs the command in process over a
 scratch `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME` and `AGENT_WORKFLOW_ORCHESTRATOR`,
 with no network, and prints `orchestrator selftest: <n> cases pass`, the cases of
-`script/orchestrator_pass.py` and `script/orchestrator_timer.py` among them.
+`script/orchestrator_pass.py`, `script/orchestrator_timer.py` and `script/orchestrator_stop.py`
+among them.
 
 BUGS. A launcher from a checkout older than this change does not read the gate, so it starts while
 the fleet is paused. A person who works inside a launched session is refused too, since the launcher
@@ -106,16 +127,33 @@ session that unsets the launcher's variables and is no descendant of a launcher 
 A top-level agent session, such as the orchestrator's own, is not refused, so there "only a person"
 is a rule and not a check. A session that can write the state file can change the gate without the
 command. A run that passed the admission test just before a pause can start after the count, so
-read `status` again before the host is powered off. A changed unit file reaches a host only when a
+before the host is powered off run `stop`, and power it off only when its last line says that it
+can. A changed unit file reaches a host only when a
 person runs `timer on` again. A run that the timer starts gets no variable of the person's shell but
 `PATH`. The timer is systemd only, so a macOS host runs `pass` by hand or from a job of its own. An
 agent outside a launched session is not refused `timer on` or `timer off`, as with `pause` and
 `start`. `timer off` and `status` judge by the file in this shell's configuration folder, while
-`systemctl --user list-timers` shows what the manager runs.
+`systemctl --user list-timers` shows what the manager runs. A foreground run that a power loss cut
+short is not listed: it has no state file, and its caller ended with it. A foreground `continue`
+that `stop` ended is listed, though nothing but its caller can say what it was for. A run that a
+launcher from an older checkout started is ended like any other. `stop` does not end the
+maintainer's own sessions, in opencode or in Claude Code, and its last line does not speak of them;
+a run they started through the launcher is ended. A review that `stop` ends is dropped from the
+review queue: `script/review_wait` reads its end as `review-missing`, and the closed gate refuses
+the wake of the shepherd. After `start`, the `review` route of the next sweep queues the review
+again from the pull request's waiting line. A session that was continued in the foreground after it
+was cut short stays listed until `INTERRUPTED_DAYS` pass, since a foreground `continue` writes no
+state file. A review that `stop` ended stays listed until `INTERRUPTED_DAYS` pass, also after it was
+queued again and posted: it runs in the foreground, has no state file and cannot be continued. A
+launcher of `script/canary` is in no row of the fleet, so `stop` names it as still running and does
+not end it; `script/canary stop` does. On macOS a job that left its run's process tree is not found.
 
 Name: provisional, minted 2026-12-22 (UTC) by lane/387-fleet-gate, with its subcommands and the
 state key gate; `pass` is provisional, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass,
 `timer` by lane/388-timer, and `take` 2026-12-23 (UTC) by lane/388-return-during-sweep.
+Provisional, minted 2026-12-23 (UTC) by lane/387-stop: `stop`, `--now`, `--grace`, the state keys
+`stopped` and `interrupted`, `set_stopped`, `stopped_since` and `script/orchestrator_stop.py` with
+its names.
 """
 
 import contextlib
@@ -126,6 +164,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -143,9 +182,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 JUNIOR_PATH = os.path.join(ROOT, 'script', 'opencode_junior')
 PASS_PATH = os.path.join(ROOT, 'script', 'orchestrator_pass.py')
 TIMER_PATH = os.path.join(ROOT, 'script', 'orchestrator_timer.py')
+STOP_PATH = os.path.join(ROOT, 'script', 'orchestrator_stop.py')
 GUARD = ("orchestrator: only a person changes the fleet's state; this is a session the launcher "
          "started")
-COMMANDS = ('pause', 'start', 'status', 'pass')
+COMMANDS = ('pause', 'start', 'status', 'pass', 'stop')
 TIMER_COMMANDS = ('timer on', 'timer off')
 TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
 LOCK_SUFFIX = '.lock'
@@ -184,6 +224,13 @@ def load_timer():
     if 'timer' not in _MODULES:
         _MODULES['timer'] = load_file('orchestrator_timer', TIMER_PATH)
     return _MODULES['timer']
+
+
+def load_stop():
+    """`script/orchestrator_stop.py` as a module, read once."""
+    if 'stop' not in _MODULES:
+        _MODULES['stop'] = load_file('orchestrator_stop', STOP_PATH)
+    return _MODULES['stop']
 
 
 def modules():
@@ -260,27 +307,37 @@ def run_line(session, row, now=None):
 
 
 def state_line(module, state):
-    """The gate as `started`, `started since <since>` or `paused since <since>`."""
+    """The gate as `started`, `started since <since>`, `paused since <since>` or `stopped since
+    <time>`."""
     word, since = module.gate(state)
+    stopped = module.stopped_since(state)
+    if stopped is not None:
+        return f'stopped since {stopped}'
     return 'started' if since is None else f'{word} since {since}'
 
 
 def command_pause(module):
     """Write the paused gate, and count the runs still going."""
-    _word, since, _changed = module.set_gate(module.PAUSED)
-    print(f'paused since {since}')
+    module.set_gate(module.PAUSED)
+    print(state_line(module, module.snapshot()))
     print(f'{len(going(module))} runs still going')
     return 0
 
 
 def command_start(module):
-    """Write the started gate, say when it started, and name the queue it leaves alone."""
+    """Write the started gate, say when it started, and name the queue it leaves alone and the runs
+    that were cut short."""
     _word, old_since = module.gate(module.snapshot())
     _word, since, _changed = module.set_gate(module.STARTED)
     print('started' if old_since is None else f'started since {since}')
     state = module.snapshot()
     if state['queue']:
         print(f"queued {len(state['queue'])}; script/opencode_junior drain starts the next one")
+    junior, _module = modules()
+    cut = load_stop().interrupted(junior, module, state,
+                                  datetime.datetime.now(datetime.timezone.utc))
+    if cut:
+        print(f'interrupted {len(cut)}; script/orchestrator status lists them')
     return 0
 
 
@@ -307,7 +364,7 @@ def command_timer(command, module, timer=None):
 
 def command_status(junior, module, count=None, timer=None):
     """Print the gate, the last pass, the timer, the launcher's status line, when the next sweep is
-    due, and each run going."""
+    due, each run going and each run that was cut short."""
     state = module.snapshot()
     print(state_line(module, state))
     print(f'last pass {load_pass().last_pass(junior, module) or "none"}')
@@ -340,16 +397,22 @@ def command_status(junior, module, count=None, timer=None):
         print('next sweep: unread')
     for session, row in going(module, state):
         print(run_line(session, row))
+    stopping = load_stop()
+    for entry in stopping.interrupted(junior, module, state, now):
+        print(stopping.interrupted_line(entry))
     return 0
 
 
 def run(command, env=None, table=None, pid=None, count=None, dry=False, timer=None,
-        session=None):
-    """Carry out `command`, with the paths read from the environment; its exit code."""
+        session=None, grace=None, stop=None):
+    """Carry out `command`, with the paths read from the environment; its exit code.
+
+    `grace` is that of `stop`, in minutes, and `stop` holds a case's `table`, `kill`, `clock` and
+    `sleep`."""
     junior, module = modules()
     env = os.environ if env is None else env
     try:
-        if (command in ('pause', 'start', *TIMER_COMMANDS)
+        if (command in ('pause', 'start', 'stop', *TIMER_COMMANDS)
                 or command == 'pass' and not dry) and inside(env, table, pid):
             print(GUARD, file=sys.stderr)
             return 2
@@ -357,6 +420,11 @@ def run(command, env=None, table=None, pid=None, count=None, dry=False, timer=No
             return command_pause(module)
         if command == 'start':
             return command_start(module)
+        if command == 'stop':
+            stopping = load_stop()
+            return stopping.stop(junior, module, going, run_line,
+                                 stopping.GRACE_MINUTES if grace is None else grace,
+                                 **(stop or {}))
         if command == 'status':
             return command_status(junior, module, count, timer)
         if command in TIMER_COMMANDS:
@@ -384,6 +452,10 @@ def main(argv):
         return selftest()
     if len(argv) == 2 and argv[1] in COMMANDS:
         return run(argv[1])
+    if argv[1:] == ['stop', '--now']:
+        return run('stop', grace=0)
+    if len(argv) == 4 and argv[1:3] == ['stop', '--grace'] and re.fullmatch('[0-9]+', argv[3]):
+        return run('stop', grace=int(argv[3]))
     if argv[1:] == ['pass', '--dry-run']:
         return run('pass', dry=True)
     if len(argv) == 3 and argv[1] == 'take':
@@ -397,18 +469,26 @@ def main(argv):
 # ---- the self-test -----------------------------------------------------------------------------
 
 def selftest():
-    """Every case, with the real `systemctl` and `loginctl` out of reach for all of them."""
+    """Every case, with the real `systemctl`, `loginctl` and `kill` out of reach for all of them:
+    the one case that ends launchers of its own passes `os.kill`."""
     times = load_timer()
     real = times.run_command
+    stopping = load_stop()
+    real_kill = stopping.kill_process
+
+    def unkillable(pid, signum):
+        raise RuntimeError(f'the self-test reached the real kill: {pid}')
 
     def out_of_reach(argv):
         raise RuntimeError(f'the self-test reached the real command: {argv}')
 
     times.run_command = out_of_reach
+    stopping.kill_process = unkillable
     try:
         return selftest_cases()
     finally:
         times.run_command = real
+        stopping.kill_process = real_kill
 
 
 def selftest_cases():
@@ -475,6 +555,8 @@ def selftest_cases():
     launched = {50: (1, ['sh', 'orchestrator-selftest']),
                 1: (0, ['python3', 'script/opencode_junior', 'start', '/w', '/b'])}
     person = {'env': {}, 'table': alone, 'pid': 50}
+    # what `stop` gets where a case has no run: an empty table and a `kill` that does nothing
+    no_process = {'table': dict, 'kill': lambda pid, signum: None}
     separator = '\u00b7'
 
     try:
@@ -571,6 +653,62 @@ def selftest_cases():
                    (f'the fleet is paused since {since}; a person runs script/orchestrator start',
                     'paused'))
 
+        with scratch():
+            path = module.default_state_path()
+
+            def held():
+                with open(path, 'rb') as f:
+                    return f.read()
+
+            since = module.set_stopped()
+            lost = 'ses_' + '4' * 26
+            _junior.write_state(_junior.session_path(lost, '.json'),
+                                {'session': lost, 'status': 'running', 'started': minutes_ago(5)})
+            before_bytes = held()
+            paused = say('pause', **person)
+            unchanged = held() == before_bytes
+            told = say('status', count=lambda: 0, **person)
+            started = say('start', **person)
+            expect('a stopped fleet through pause, status and start',
+                   (paused[:2], unchanged, told[1].split('\n')[0],
+                    started[1].split('\n')[1], 'stopped' in module.snapshot()['gate']),
+                   ((0, f'stopped since {since}\n0 runs still going\n'), True,
+                    f'stopped since {since}',
+                    'interrupted 1; script/orchestrator status lists them', False))
+
+        for label, inside_session in (('a launched environment',
+                                       dict(person, env={'OPENCODE_JUNIOR_LAUNCHED': '1'})),
+                                      ('a launcher', {'env': {}, 'table': launched, 'pid': 50})):
+            with scratch():
+                told = say('stop', stop=no_process, **inside_session)
+                expect(f'stop inside a session: {label}',
+                       (told[0], told[2].split('\n')[0],
+                        os.path.exists(os.path.dirname(module.default_state_path()))),
+                       (2, GUARD, False))
+
+        with scratch():
+            real_run, asked = globals()['run'], []
+            globals()['run'] = lambda command, **options: asked.append((command, options)) or 0
+            try:
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    codes = [main(['orchestrator', 'stop', *words]) for words in (
+                        [], ['--now'], ['--grace', '3'], ['--grace', '0'], ['--grace'],
+                        ['--grace', '-1'], ['--grace', 'x'], ['now'])]
+            finally:
+                globals()['run'] = real_run
+            stopping = load_stop()
+            real_stop, graces = stopping.stop, []
+            stopping.stop = lambda *args, **options: graces.append(args[4]) or 0
+            try:
+                for options in ({}, {'grace': 0}, {'grace': 3}):
+                    say('stop', stop=no_process, **options, **person)
+            finally:
+                stopping.stop = real_stop
+            expect('stop usage', (codes, asked, err.getvalue().count(USAGE), graces),
+                   ([0, 0, 0, 0, 2, 2, 2, 2],
+                    [('stop', {}), ('stop', {'grace': 0}), ('stop', {'grace': 3}),
+                     ('stop', {'grace': 0})], 4, [stopping.GRACE_MINUTES, 0, 3]))
+
         for label, value in (('an unknown word', {'state': 'holding', 'since': 'x'}),
                              ('a missing since', {'state': 'paused'}),
                              ('a list', ['paused'])):
@@ -579,7 +717,7 @@ def selftest_cases():
                 write(path, empty(gate=value))
                 codes = []
                 for command in COMMANDS:
-                    codes.append(say(command, count=lambda: 0, **person)[0])
+                    codes.append(say(command, count=lambda: 0, stop=no_process, **person)[0])
                 try:
                     module.require_open()
                     raised = 'none'
@@ -589,7 +727,7 @@ def selftest_cases():
                     raised = ('Error', str(err))
                 expect(f'a gate with {label} refuses every command',
                        (codes, raised),
-                       ([1, 1, 1, 1],
+                       ([1] * len(COMMANDS),
                         ('Error', 'the state names no known gate: '
                                    + json.dumps(value, sort_keys=True))))
 
@@ -966,6 +1104,8 @@ def selftest_cases():
             expect('timer defaults',
                    (before, code, seen, reached),
                    ([], 0, [ROOT, (ROOT, True, True, 'on-branch', True)], [True, True]))
+
+        load_stop().selftest(expect, _junior, module, going, run_line, say, scratch, person)
     finally:
         for name, value in saved.items():
             if value is None:
