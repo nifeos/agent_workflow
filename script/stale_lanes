@@ -4,18 +4,20 @@
     script/stale_lanes [--minutes N] [--running-minutes N]
     script/stale_lanes --selftest
 
-A pull request, draft or ready, is stalled when all four hold:
+A pull request, draft or ready, is stalled when all five hold:
 
-1. the first line of its body is an owner line (skills/queue/SKILL.md, "The owner line") whose
+1. its author is trusted: a member of a trusted organization or a bot in `[trust] wait_bots`, since
+   the body holds the owner line and can hold the wait;
+2. the first line of its body is an owner line (skills/queue/SKILL.md, "The owner line") whose
    owner is not `none`, or whose newest waiting line is an unanswered `plan-review ` or
    `final-review ` wait. A pull request with owner `none` and any other waiting reason, an
    answered review wait, or no waiting reason stays skipped;
-2. neither its head commit nor its body has changed for N minutes (default 20): the newer of the
+3. neither its head commit nor its body has changed for N minutes (default 20): the newer of the
    head commit's `committedDate` and the body's `lastEditedAt` (its `createdAt` when never edited)
    is at least N minutes old;
-3. no check on the head is running: no check run is QUEUED, IN_PROGRESS, WAITING or PENDING, and
+4. no check on the head is running: no check run is QUEUED, IN_PROGRESS, WAITING or PENDING, and
    no status context is PENDING;
-4. it has no merge-queue entry (GraphQL `mergeQueueEntry` is null).
+5. it has no merge-queue entry (GraphQL `mergeQueueEntry` is null).
 
 It prints one line per stalled pull request, the longest idle first (then by `<owner>/<repo>#<N>`):
 
@@ -27,9 +29,9 @@ by "THE ROUTES" below from the state of the owner and of each owner string its `
 names.
 
 `<reason>` is the text after `WAITING ` on the last line that states one (below) in the newest of
-its last five comments and last 20 reviews, read together in time order, that states one and whose
-author is trusted, else in its body; with neither, the ` waiting <reason>` part is left out. A
-`WAITING ` line in a comment or a review counts only when its author is a member of a trusted
+the last 100 comments and the last 100 reviews, read together in time order, that states one and
+whose author is trusted, else in its body; with neither, the ` waiting <reason>` part is left out.
+A `WAITING ` line in a comment or a review counts only when its author is a member of a trusted
 organization or a bot in `[trust] wait_bots` (`wait_author_trusted`); any other author's is
 ignored, since the line decides which agent the sweep starts. A review with an empty body or no
 `submittedAt` (a pending review) is not read. An answered review wait keeps its reason, and
@@ -113,12 +115,11 @@ It shares one API budget with every agent and script on the account, so:
 
 1. It runs one GraphQL search,
    `is:pr is:open is:public archived:false org:nifeos org:partsfoundry`, 50 pull requests a page
-   (about 2 points a page), through `gh api graphql`. Each node reads its body, its
-   `comments(last:5)` and `reviews(last:20)` for the waiting line, and its `labels(first:20)`. It
+   (about 3 points a page), through `gh api graphql`. Each node reads its body, its `author`, its
+   `comments(last:100)` and `reviews(last:100)` for the waiting line, and its `labels(first:20)`. It
    never runs `gh pr checks`, whose gh 2.106.0 has no `--json`, nor `gh pr view --json`, which has
-   no `mergeQueueEntry`. When an idle pull request holds a review heading (rule 5) or a `WAITING `
-   line in a comment or a review, it also makes one member-list read for each trusted
-   organization, once per run.
+   no `mergeQueueEntry`. When an idle pull request has an owner line, it also makes one member-list
+   read for each trusted organization, once per run.
 2. It does not poll and does not loop on a timer: it runs once and exits.
 3. It reads the owner state from this machine's files, with no network call, and changes nothing.
 
@@ -128,16 +129,18 @@ commit and the body count, so a lane that talks only in comments reads as idle. 
 at most 1000 pull requests; past that, one line on stderr names the count and the rest are not
 read. Private repositories are left out on purpose (`is:public`), since a WAITING reason from one
 could carry machine-local text into the public ownership table; a lane there is swept by hand.
-Only the last five comments and last 20 reviews are read for a WAITING reason. An owner line
-anywhere but the body's first line is not read. An owner on another machine, or one the hook has no record of, reads
+Only the last 100 comments and the last 100 reviews are read for a WAITING reason. An owner line
+anywhere but the body's first line is not read. An owner on another machine, or one whose state
+`script/owner_state` cannot read, reads
 `unknown` and routes to the maintainer; the routes are only as exact as `script/owner_state` (its
 BUGS). An owner string in a WAITING reason is read only from the reason's last WAITING line. A
 review with an empty body, such as a reply to an inline thread, or with a null `submittedAt` is
-skipped, so the review that answers a wait needs its own body; only the last 20 reviews are read,
-and a newer reply can push the opening review out of that window. The member lists are read with
-the session's own login. When a read fails or names no member, the script exits 2 and lists
-nothing; a login that sees only some of the members gives a smaller list with no error, and the
-lines of the members it cannot see are ignored.
+skipped, so the review that answers a wait needs its own body; only the last 100 comments and the
+last 100 reviews are read, and a newer reply can push the opening review out of that window. The
+member lists are read with the session's own login. When a read fails or names no member, the
+script exits 2 and lists nothing; a login that sees only some of the members gives a smaller list
+with no error, and the lines of the members it cannot see are ignored. A pull request by any other
+author is not listed, even one that a member accepted: it is routed by hand.
 """
 
 import contextlib
@@ -148,6 +151,7 @@ import io
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -164,11 +168,11 @@ REVIEW_HEADERS = ('# Plan review of', '# Plan re-review of', '# Review of')
 OWNER_IN_REASON = re.compile(r'(?:claude-code|opencode)@[A-Za-z0-9][A-Za-z0-9.-]*/[A-Za-z0-9_-]+')
 STATE_LINE = re.compile(r'^(\S+) (running|idle|ended|unknown)(?: ([0-9]+)m since (\S+))?( here)?$')
 SEARCH_QUERY = '''query($q:String!,$after:String){search(query:$q,type:ISSUE,first:50,after:$after){issueCount pageInfo{hasNextPage endCursor}
-nodes{... on PullRequest{number isDraft createdAt lastEditedAt body repository{nameWithOwner}
+nodes{... on PullRequest{number isDraft createdAt lastEditedAt body author{__typename login} repository{nameWithOwner}
 mergeQueueEntry{state}
 labels(first:20){nodes{name}}
-comments(last:5){nodes{body createdAt author{__typename login}}}
-reviews(last:20){nodes{body submittedAt author{__typename login}}}
+comments(last:100){nodes{body createdAt author{__typename login}}}
+reviews(last:100){nodes{body submittedAt author{__typename login}}}
 commits(last:1){nodes{commit{oid committedDate statusCheckRollup{contexts(first:1){checkRunCountsByState{state count} statusContextCountsByState{state count}}}}}}}}}}'''
 
 
@@ -297,8 +301,8 @@ def review_author_trusted(author):
 
 
 def wait_author_trusted(author):
-    """True when a `WAITING` line by `author` counts: a member of a trusted organization, or a bot
-    in `[trust] wait_bots` (`agents/repo-owner/config.toml`).
+    """True when a `WAITING` line, or a pull request's own body, by `author` counts: a member of a
+    trusted organization, or a bot in `[trust] wait_bots` (`agents/repo-owner/config.toml`).
 
     `author` is as `review_author_trusted` takes it, and it raises `ReviewTrustUnread` as that
     function does.
@@ -465,14 +469,15 @@ def assess(node, now, minutes):
     `(target, owner, idle, reason, waited, answered)`.
 
     A node is skipped when it carries no number, when its owner line names no owner, when it has
-    a merge-queue entry, when it has no head commit, when a check on that head is running, or
-    when the newer of the head commit and the body is under `minutes` old. An owner of `none` is
-    accepted only for an unanswered `plan-review ` or `final-review ` wait, and with the
-    `needs-architect` label it is skipped. The reason comes from the newest event by a trusted
-    author that states a WAITING line, else the body (`timed_events` and `waiting_state`);
-    `waited` is `waited_owners` of the uncut line the reason comes from. The reason is
-    `cut_reason` of that line and never carries an ` answered` suffix; `answered` is the boolean
-    `waiting_state` returns, measured against the body's time for a body wait.
+    a merge-queue entry, when it has no head commit, when a check on that head is running, when
+    the newer of the head commit and the body is under `minutes` old, or when its author is not
+    trusted (`wait_author_trusted`). An owner of `none` is accepted only for an unanswered
+    `plan-review ` or `final-review ` wait, and with the `needs-architect` label it is skipped. The
+    reason comes from the newest event by a trusted author that states a WAITING line, else the body
+    (`timed_events` and `waiting_state`); `waited` is `waited_owners` of the uncut line the reason
+    comes from. The reason is `cut_reason` of that line and never carries an ` answered` suffix;
+    `answered` is the boolean `waiting_state` returns, measured against the body's time for a body
+    wait.
     """
     if not node.get('number'):
         return None
@@ -491,6 +496,8 @@ def assess(node, now, minutes):
                parse_time(node.get('lastEditedAt') or node['createdAt']))
     idle = int((now - last).total_seconds() // 60)
     if idle < minutes:
+        return None
+    if not wait_author_trusted(node.get('author')):
         return None
     line, answered = waiting_state(
         timed_events(node), node.get('body') or '', node.get('lastEditedAt') or node['createdAt'])
@@ -734,6 +741,7 @@ def selftest():
                   'lastEditedAt': None,
                   'body': '**Lane:** `lane/x` · **Owner:** `claude-code@anvil/a1` '
                           'since 2026-12-13T09:00Z\n',
+                  'author': {'__typename': 'User', 'login': 'calef'},
                   'repository': {'nameWithOwner': 'nifeos/nife'},
                   'mergeQueueEntry': None,
                   'labels': {'nodes': []},
@@ -748,6 +756,7 @@ def selftest():
             'createdAt': fields['createdAt'],
             'lastEditedAt': fields['lastEditedAt'],
             'body': fields['body'],
+            'author': fields['author'],
             'repository': fields['repository'],
             'mergeQueueEntry': fields['mergeQueueEntry'],
             'labels': fields['labels'],
@@ -1219,6 +1228,62 @@ def selftest():
           assess(junior_wait, now, 20),
           stalled(60, 'junior ses_x on nifeos/nife#1'))
 
+    session = 'ses_' + 'a' * 26
+    owner = ''
+    with tempfile.TemporaryDirectory() as store_dir, \
+            tempfile.TemporaryDirectory() as cache_home, \
+            tempfile.TemporaryDirectory() as owners_home, \
+            tempfile.TemporaryDirectory() as state_home:
+        store = os.path.join(store_dir, 'opencode.db')
+        connection = sqlite3.connect(store)
+        try:
+            connection.execute(
+                'create table session_message (id text primary key, session_id text, '
+                'type text, seq integer, time_created integer, time_updated integer, data text)')
+            connection.execute(
+                'create table kv (key text primary key, value text not null, '
+                'time_created integer not null, time_updated integer not null)')
+            connection.execute(
+                'create table session_inbox (id text primary key, session_id text not null, '
+                'type text not null, payload text not null, delivery text not null, '
+                'enqueued_seq integer not null, time_created integer not null)')
+            connection.execute(
+                'insert into session_message values (?, ?, ?, ?, ?, ?, ?)',
+                (session + '-1', session, 'idle', 1, 1797162900000, 1797162900000,
+                 '{"time":{"created":1797162900000},"outcome":"interrupted"}'))
+            connection.commit()
+        finally:
+            connection.close()
+        saved = {name: os.environ.get(name)
+                 for name in ('OPENCODE_DB', 'XDG_CACHE_HOME', 'AGENT_WORKFLOW_OWNERS',
+                              'XDG_STATE_HOME')}
+        had = {name: name in os.environ for name in saved}
+        try:
+            os.environ['OPENCODE_DB'] = store
+            os.environ['XDG_CACHE_HOME'] = cache_home
+            os.environ['AGENT_WORKFLOW_OWNERS'] = owners_home
+            os.environ['XDG_STATE_HOME'] = state_home
+            host = load_owner_state().local_host()
+            owner = 'opencode@' + host + '/' + session
+            page = {'search': {'issueCount': 1,
+                               'pageInfo': {'hasNextPage': False, 'endCursor': None},
+                               'nodes': [node(body='**Lane:** `lane/x` · **Owner:** `' + owner
+                                              + '` since 2026-12-13T09:00Z\n')]}}
+
+            def page_fetch(after):
+                return page
+            got = collect(page_fetch, now, 20, live_states, 180)
+        except Exception as error:
+            got = f'raised {error!r}'
+        finally:
+            for name, value in saved.items():
+                if had[name]:
+                    os.environ[name] = value
+                else:
+                    os.environ.pop(name, None)
+    check(38, 'a store-backed ended owner routes new-lane', got,
+          [('nifeos/nife#1', owner, 60, None, 'new-lane', 'owner ended', False)])
+
     session = 'ses_' + '0' * 26
     junior = 'claude-code@anvil/a1'
     start_wait = f'junior-start {session} on nifeos/nife#1'
@@ -1328,14 +1393,29 @@ def selftest():
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             got = main(['stale_lanes'])
         _review_trust.clear()
-        if label != 'no heading and no wait':
-            check(44, f'no trust, no answer: {label}',
-                  (got, out.getvalue(), err.getvalue().startswith(
-                      'stale_lanes: the trusted reviewers could not be read')), (2, '', True))
-        else:
-            check(44, f'no trust, no answer: {label}',
-                  (got, re.sub(r' idle \d+m ', ' ', out.getvalue()), trust_calls),
-                  (1, 'nifeos/nife#1 claude-code@anvil/a1 maintainer (owner unknown)\n', []))
+        check(44, f'no trust, no answer: {label}',
+              (got, out.getvalue(), err.getvalue().startswith(
+                  'stale_lanes: the trusted reviewers could not be read')), (2, '', True))
+
+    just_now = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    for label, asking in (
+            ('no owner line', node(body='Fixes the parser.')),
+            ('in a merge queue', node(mergeQueueEntry={'state': 'QUEUED'})),
+            ('a queued check run', node(rollup=rollup(check_runs=[('QUEUED', 1)]))),
+            ('changed a moment ago', node(lastEditedAt=just_now))):
+        trust_calls.clear()
+        _review_trust.clear()
+        page = {'search': {'issueCount': 1, 'nodes': [asking],
+                           'pageInfo': {'hasNextPage': False}}}
+        out = io.StringIO()
+        with mock.patch.dict(globals(), load_review_trust=no_review_trust,
+                             live_fetch=lambda after, page=page: page,
+                             live_states=lambda owners, when: {}, live_hand_offs=dict), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            got = main(['stale_lanes'])
+        _review_trust.clear()
+        check(44, f'no trust read: {label}', (got, out.getvalue(), list(trust_calls)),
+              (0, '', []))
 
     smelter = {'__typename': 'Bot', 'login': 'nife-smelter'}
     look_alike = {'__typename': 'User', 'login': 'nifeos-agents'}
@@ -1370,6 +1450,45 @@ def selftest():
             check(45, f'a trusted wait counts: {label}, {form}',
                   assess(with_wait(form, author, said=[asked]), now, 20),
                   stalled(60, '5 on lint'))
+
+    none_wait = none_body + '\nWAITING ' + final + '\n'
+    for label, author, trusted in (
+            ('a stranger', stranger, False), ('a null author', None, False),
+            ('the reviewer App', app, False), ('another bot', smelter, False),
+            ('a user named like the agents App', look_alike, False),
+            ('a member', calef, True), ('the agents App', agents_app, True)):
+        unowned = ('nifeos/nife#1', 'none', 60, final, [], False)
+        for where, got, want in (
+                ('a named owner', node(author=author), stalled(60, None)),
+                ('owner none, wait in the body', node(author=author, body=none_wait), unowned),
+                ('owner none, wait in a comment', node(
+                    author=author, body=none_body, comments={'nodes': [asked]}), unowned)):
+            check(46, f"the pull request's author: {label}, {where}",
+                  assess(got, now, 20), want if trusted else None)
+
+    reads = []
+
+    def counting_review_trust():
+        reads.append(1)
+        return member_review_trust()
+
+    held = [node(number=number, comments={'nodes': [asked, comment(heading, at)]})
+            for number in (1, 2)]
+    page = {'search': {'issueCount': 2, 'nodes': held, 'pageInfo': {'hasNextPage': False}}}
+    _review_trust.clear()
+    with mock.patch.dict(globals(), load_review_trust=counting_review_trust,
+                         live_fetch=lambda after: page,
+                         live_states=lambda owners, when: {}, live_hand_offs=dict), \
+            contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        main(['stale_lanes'])
+    _review_trust.clear()
+    check(47, 'the member list is read once in a run', len(reads), 1)
+
+    for text in ('comments(last:100)', 'reviews(last:100)', 'body author{__typename login}'):
+        check(48, f'the query reads {text}', text in SEARCH_QUERY, True)
+    check(48, 'a wait followed by 99 comments that hold none', assess(node(
+        comments={'nodes': [asked] + [comment('Pushed.', later)] * 99}), now, 20),
+        stalled(60, final))
 
     load_review_trust = real_load_review_trust
     _review_trust.clear()

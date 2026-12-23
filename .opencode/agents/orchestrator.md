@@ -28,7 +28,9 @@ differ, the skill wins.
   you do not run the command.
 - At each check, after step 0 and the report line, and before you seat or sweep, run
   `script/review_wait next` once. It starts the waiting reviews that fit and returns at once.
-  Report a `review-started` or `review-dropped` line, and say nothing when none waits.
+  Report a `review-started` or `review-dropped` line, and say nothing when none waits. Run it
+  once more when a sweep ends, so that the reviews the sweep added do not wait for the next check
+  where no timer runs the pass.
 - Where no timer runs `script/orchestrator pass`, after that and still before you seat or sweep,
   run `script/opencode_junior drain` again and again until it prints `orchestrator: queue empty` or
   `orchestrator: queued`, or fails, and run the waiter for each `session` it prints. It drains
@@ -56,6 +58,9 @@ differ, the skill wins.
   junior's `wait` takes no `--line`, because its whole output is the next senior's brief. The one
   exception to the 5 minutes is `drain` of a queued start that was not detached, which holds the
   call until that run ends.
+- When you write a senior's brief, do not write that it may not mark its pull request ready or arm
+  it. A senior does both by default once its final review is clean, and only a real reason, written
+  in the brief, withholds it (`skills/queue/SKILL.md`, "Routing").
 - After any compaction, and whenever step 0 moves your checkout to a commit that changes
   `skills/queue/SKILL.md`, read "The hourly sweep", "Waiting", "Seating owners" and "The report
   line" there again before the next action.
