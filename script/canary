@@ -87,6 +87,8 @@ BUGS.
 - That a session writes only in the canary repository is an instruction in its brief and is not
   enforced: the sessions hold the login of the person who runs the canary, and can write wherever
   it can.
+- That the sessions use only the checkout under test is an instruction in their briefs and is not
+  enforced.
 - The canary follows one lane. With more than one launchable issue, only the hand-offs of the
   others are started, one after another, and only the last session is followed.
 - A review that ended without posting is not run again; the run then ends as
@@ -161,6 +163,9 @@ SEAT_BRIEF = (
     'Update the ledger and release the seat as the last action.\n')
 RULES = """\
 Rules of this run. Put them, whole, in every brief you write.
+- The code under test is the checkout of nifeos/agent_workflow at {root}. Run every script of
+  nifeos/agent_workflow from there, and read its agent definitions and skills there. Use no other
+  checkout of it on this machine, and change nothing in it. Never write that path on GitHub.
 - Write to GitHub in {repository} only. A finding about any other repository goes in your last
   message, never in an issue or a comment there.
 - {repository} has no AGENTS.md and no claim command. A lane is claimed with a branch
@@ -767,12 +772,15 @@ class Canary:
                                  WAITED_BRIEF.format(pull_request=pull_request, kind=kind),
                                  row.get('agent') or 'none', pull_request)
 
+    def rules(self):
+        """The rules that end every brief of this run."""
+        return RULES.format(root=ROOT, repository=self.repository)
+
     def start_senior(self, worktree, text, parent, pull_request):
         """Start a returning senior whose brief is `text`, the arming line and the rules."""
         self.briefs += 1
         brief = os.path.join(self.folder, f'return-{self.briefs}.md')
-        write_file(brief, '\n'.join((text, passes().RETURN_MAY_ARM + '\n',
-                                     RULES.format(repository=self.repository))))
+        write_file(brief, '\n'.join((text, passes().RETURN_MAY_ARM + '\n', self.rules())))
         return self.start(['start', worktree, brief, '--agent', 'senior-engineer', '--parent',
                            parent, '--detach', '--pull-request', pull_request])
 
@@ -984,7 +992,7 @@ class Canary:
         try:
             brief = os.path.join(self.folder, 'brief.md')
             write_file(brief, SEAT_BRIEF.format(repository=self.repository) + '\n'
-                       + RULES.format(repository=self.repository))
+                       + self.rules())
             seat = self.start(['start', ROOT, brief, '--agent', 'repo-owner',
                                '--repository', self.repository, '--parent', 'none', '--detach',
                                '--timeout', str(self.limits['seconds'] + SEAT_GRACE)])
@@ -1001,6 +1009,14 @@ class Canary:
             reason = 'cannot read flash tokens'
         if reason is None and reading['opus_blocked']:
             reason = 'cannot read opus tokens'
+        if reason is None:
+            junior, _module = modules()
+            # a pass of the fleet can move a clean, detached checkout, and it does not see the
+            # canary's sessions
+            now = (junior.git_out(self.checkout, 'rev-parse', 'HEAD'),
+                   checkout_changes(self.checkout))
+            if now != (self.record.get('commit'), self.record.get('changes')):
+                reason = 'the checkout changed during the run'
         if reason is None:
             reason = self.merged()
         text = self.report(reason, reading, elapsed, still, error)
@@ -2028,6 +2044,19 @@ def check_commit(rig, expect):
           f'commit {head} with uncommitted changes')
     check('no repository', plain, 'unknown', 'commit unknown, changes unknown')
 
+    canary = rig.ending_seat()
+    canary.checkout = checkout
+
+    def then(seat):
+        rig.row(seat)
+        git('commit', '-q', '--allow-empty', '-m', 'two')
+        rig.done()
+
+    rig.after_start(canary, then)
+    code, lines, _sessions = run_of(canary)
+    expect(23, 'a commit made during the run', (code, lines[0]),
+           (1, 'canary failed: the checkout changed during the run'))
+
 
 def check_settings(rig, expect):
     """Case 24."""
@@ -2136,7 +2165,12 @@ def check_chain(rig, expect):
     expect(25, 'the returning brief',
            (brief.startswith(f"junior {canary.launched[1]['session']} done o/r#1\n"),
             '\n\n' + passes().RETURN_MAY_ARM + '\n\n' in brief,
-            brief.endswith(RULES.format(repository=REPOSITORY))), (True, True, True))
+            brief.endswith(canary.rules())), (True, True, True))
+    # the comparisons with `rules` would pass without the item that names the checkout
+    named = f'at {ROOT}. Run every script'
+    expect(25, 'the briefs name the checkout',
+           [named in text for text in (brief, rig.read(os.path.join(canary.folder, 'brief.md')))],
+           [True, True])
 
 
 def check_waited(rig, expect):
@@ -2149,9 +2183,11 @@ def check_waited(rig, expect):
     code, lines, sessions = run_of(canary)
     expect(26, 'a waited review gets a senior',
            (code, lines[0], len(sessions), len(canary.launched)), (0, 'canary ended', 3, 2))
-    expect(26, 'its brief', rig.read(os.path.join(canary.folder, 'return-1.md')), '\n'.join((
+    brief = rig.read(os.path.join(canary.folder, 'return-1.md'))
+    expect(26, 'its brief', brief, '\n'.join((
         WAITED_BRIEF.format(pull_request='o/r#1', kind='final'),
-        passes().RETURN_MAY_ARM + '\n', RULES.format(repository=REPOSITORY))))
+        passes().RETURN_MAY_ARM + '\n', canary.rules())))
+    expect(26, 'it names the checkout', f'at {ROOT}. Run every script' in brief, True)
 
     chain_case(rig, expect, 26, 'another repository', 'chain', None, 1, lane=lane('o/s#1'))
     chain_case(rig, expect, 26, 'the session limit', 'chain', 'sessions 3 over 2', 1,
