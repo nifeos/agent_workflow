@@ -972,6 +972,18 @@ def selftest():
     """
     global live_fetch, live_states, load_owner_state, load_review_trust
 
+    def bytecode():
+        """Each file in `script/__pycache__` with its modification time, empty when it is absent."""
+        try:
+            with os.scandir(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                         '__pycache__')) as entries:
+                return {entry.name: entry.stat().st_mtime_ns for entry in entries}
+        except FileNotFoundError:
+            return {}
+
+    # Read before the first `load_beside`, since a load that leaves bytecode does so once.
+    bytecode_before = bytecode()
+
     def node(**kw):
         fields = {'number': 1,
                   'isDraft': True,
@@ -1287,12 +1299,11 @@ def selftest():
                     os.environ[name] = value
                 else:
                     os.environ.pop(name, None)
-    pycache = os.path.join(os.path.dirname(os.path.abspath(__file__)), '__pycache__')
     check(20, 'a real read of no records',
           (got if not isinstance(got, dict) else {owner: value[0] for owner, value in got.items()},
-           os.path.exists(pycache)),
+           bytecode()),
           ({'claude-code@' + host + '/session-x': 'unknown',
-            'opencode@elsewhere/ses_x': 'unknown'}, False))
+            'opencode@elsewhere/ses_x': 'unknown'}, bytecode_before))
 
     for argv in (['stale_lanes', '--running-minutes', '0'],
                  ['stale_lanes', '--running-minutes'],
