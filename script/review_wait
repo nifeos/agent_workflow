@@ -18,6 +18,9 @@ session to `wait` on; this script is the one place the exit and the pull request
 Name: provisional, `add`, `review_entry` and `refuse_other_caller`, minted 2026-12-22 (UTC) by
 lane/451-finish-first (nifeos/agent_workflow#451).
 
+Name: provisional, `author_counts`, minted 2026-12-22 (UTC) by lane/author-checks
+(nifeos/agent_workflow#483).
+
 # THE CONTRACT
 
 1. It takes the time `T` before it starts the launcher, runs the launcher with the arguments after

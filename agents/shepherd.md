@@ -182,7 +182,7 @@ session, since `here` means that session. Act on each line by its route:
     run `script/ownership_table set parked <owner>/<repo>#<N> sweep "review landed"`, since nobody
     reads this run's report. Each sweep reports such a row as `MAINTAINER <pull request URL> start
     a senior-engineer for the landed review`, and leaves it until the owner line names an owner or
-    the pull request has a newer `WAITING` line. Then it clears the row.
+    the pull request has a newer `WAITING` line by a trusted author. Then it clears the row.
 
   Each result arrives as a brief whose first line is `review-ended <owner>/<repo>#<N> landed <url>`
   or `... missing`: route that one pull request by it, and read nothing else of the board.
