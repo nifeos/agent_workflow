@@ -27,7 +27,8 @@ probe would create an environment and a release tag and edit a comment in whatev
 named; the refusal keeps it to the canary's own Actions.
 
 `app-setup` and `app-run` do the same on your machine with the Apps' own tokens, on the canary
-only. Each mints one token through `installation_tokens.mint`: `lane`'s row for `app-setup`, and the
+only. Each mints one token through `installation_tokens.mint` with `cache=False`, so it neither
+takes nor leaves a token in the cache that sessions share: `lane`'s row for `app-setup`, and the
 job's row for `app-run`. The token goes through a `Client` (CLIENT, below), so it never reads
 `GH_TOKEN`. Each revokes the token through `installation_tokens.revoke` before it exits, the error
 paths included. The jobs are the rows that mint a token, in table order, and each row with
@@ -44,10 +45,10 @@ sibling, each expected refused. Last, it mints the row on `partsfoundry/crate-wo
 (`partsfoundry-installed`, expected allowed, the control) and on `partsfoundry/org-policy`
 (`org-policy-mint`, expected refused: both partsfoundry installations leave org-policy out). It
 revokes every token it minted, last minted first, the error paths included, and one failed
-revocation does not stop the next. It prints one revoke line for each token:
-`probe <job> org-policy revoke`, `probe <job> partsfoundry revoke`, `probe <job> sibling revoke`,
-then `probe <job> revoke`. It refuses inside GitHub Actions, refuses a bad run tag, and refuses any
-other job.
+revocation does not stop the next. It mints with `cache=False` too. It prints one revoke line for
+each token: `probe <job> org-policy revoke`, `probe <job> partsfoundry revoke`, `probe <job>
+sibling revoke`, then `probe <job> revoke`. It refuses inside GitHub Actions, refuses a bad run
+tag, and refuses any other job.
 
 CLIENT. `run_job` takes an optional `Client`, whose token and base replace `GH_TOKEN` and
 `GITHUB_API_URL`. Its opener (`_app_opener`) ignores proxies from the environment and follows no
@@ -59,8 +60,8 @@ EXITS. `workflow`: 0, or 2 when a row has a permission a workflow cannot carry. 
 a usage or setup error. `run`: 0 when every attempt with an `allowed` or `refused` expectation
 held, 1 when any did not, 2 on a usage or setup error (a missing fixture included), 3 when any
 attempt observed `error`. `app-setup` exits 0, 2 or 3; `app-run` and `app-reach` exit as `run` does.
-All three also exit 3 when the revocation does not answer 204, or the cache file stays, unless an
-error has already set exit 2. `--selftest`: 0 when every check passes.
+All three also exit 3 when the revocation does not answer 204, unless an error has already set
+exit 2. `--selftest`: 0 when every check passes.
 
 OUTPUT. `run` prints nothing else on stdout:
 
@@ -72,8 +73,7 @@ OUTPUT. `run` prints nothing else on stdout:
 mint failure). The control has `observed=error cause=skipped` when there is no sibling token.
 
 `app-run` prints `probe <job> grant <permission>=<level>,...` first and `probe <job> revoke
-status=<code>` last; `app-setup` prints `probe setup revoke status=<code>`. For both, ` cache=kept`
-is appended when GitHub answered but the cache file could not be removed.
+status=<code>` last; `app-setup` prints `probe setup revoke status=<code>`.
 
 OBSERVATION. A 2xx is `allowed`. A refusal carries a cause: `ruleset` (405, 409 or 422 whose
 message contains "rule", or a 422 "Reference update failed" on `release-tag-create`, GitHub's
@@ -82,7 +82,8 @@ answer to a ref creation a tag ruleset blocks; a 409 without "rule" is an error)
 type `FORBIDDEN` or a message containing "not accessible" or "permission"), or `error` with cause
 `rate-limit` (403 or 429 containing "rate limit"), `invalid` (400, a 409 without "rule", a 422
 without "rule", or other GraphQL errors), `server` (5xx) or `network` (a raised `URLError` or
-timeout). The `errors` rule applies to a GraphQL request only; a REST response that carries an
+timeout, or a malformed or cut-off HTTP answer, whose message is the exception's name). The
+`errors` rule applies to a GraphQL request only; a REST response that carries an
 `errors` list falls through to the status rules. An `error` never satisfies an expectation and
 never counts as measured.
 
@@ -129,13 +130,10 @@ README is there, so the 404 on the README is the narrowing, and the issue and fi
 existing path. For `pull-request-reviewer`, which holds neither `contents` nor `issues` write, the
 two write refusals show nothing about the narrowing: a token that was not narrowed would be
 refused too, with 403 rather than 404, and `classify` reports both as `permission`. Its README read
-is the measurement. A process killed by a signal revokes nothing, and its token stays valid, and
-cached, for up to an hour. `app-run`, `app-setup` and `app-reach` revoke the row's cached token on
-the canary, so another session holding that same token loses it. Before each mint beyond the
-canary, `app-reach` removes the row's cache file for that repository, so it never revokes a token
-another session cached there before the run. `mint` caches the run's own token, though, so a
-session that asks for the same row and repository during the run can get that token and lose it
-when the run ends (#230). A client's TLS trust store (`SSL_CERT_FILE`, `SSL_CERT_DIR`) still
+is the measurement. A network fault or a malformed answer while `run` or `app-run` reads its
+fixtures exits 2, not 3. `app-setup` takes one on its lookup of a label or a branch to mean that
+it is absent, and tries to create it. A process killed by a signal revokes nothing, and its token
+stays valid for up to an hour. A client's TLS trust store (`SSL_CERT_FILE`, `SSL_CERT_DIR`) still
 follows the environment. The canary is public, so read permissions are not
 measured: anyone can read it. Not measured: opening a pull
 request (a canary setting governs it for Actions), merge-queue arming (a personal repository has no
@@ -148,6 +146,7 @@ Name: provisional, minted 2026-12-19 (UTC) by lane/158-role-permissions (#158).
 import base64
 import contextlib
 import dataclasses
+import http.client
 import io
 import json
 import os
@@ -289,14 +288,18 @@ def call(method, path, body=None, graphql=None, variables=None, client=None):
     if data is not None:
         request.add_header("Content-Type", "application/json")
     try:
-        if client is not None:
-            response = client.opener.open(request, timeout=TIMEOUT)
-        else:
-            response = urllib.request.urlopen(request, timeout=TIMEOUT)
-        with response:
-            status, raw = response.status, response.read()
-    except urllib.error.HTTPError as error:
-        status, raw = error.code, error.read()
+        try:
+            if client is not None:
+                response = client.opener.open(request, timeout=TIMEOUT)
+            else:
+                response = urllib.request.urlopen(request, timeout=TIMEOUT)
+            with response:
+                status, raw = response.status, response.read()
+        except urllib.error.HTTPError as error:
+            status, raw = error.code, error.read()
+    except http.client.HTTPException as error:
+        # The exception's text can be the line the server sent, so only its name is reported.
+        status, raw = 0, type(error).__name__.encode()
     except OSError as error:
         status, raw = 0, str(error).encode()
     parsed = None
@@ -611,26 +614,23 @@ def run(repository, tag, job_name):
 def _mint(minter, role_name, workflows):
     """Mint one token, turning the token module's faults into a `ProbeError`."""
     try:
-        return minter(role_name, CANARY, workflows)
+        return minter(role_name, CANARY, workflows, cache=False)
     except (installation_tokens.ConfigError, installation_tokens.MintError) as error:
         raise ProbeError(f"mint: {error}") from None
 
 
 def _revoke(revoker, token, err):
-    """Revoke `token`: (status, whether the cache file stays). A fault is printed, not raised."""
+    """Revoke `token` and return GitHub's status, or 0. A fault is printed, not raised."""
     try:
-        return revoker(token), False
-    except installation_tokens.CacheError as error:
-        print(f"permission_probe: {error}", file=err)
-        return error.status or 0, True
+        return revoker(token)
     except (installation_tokens.MintError, installation_tokens.ConfigError) as error:
         print(f"permission_probe: revoke: {error}", file=err)
-        return 0, False
+        return 0
 
 
-def _revoke_line(prefix, status, kept):
+def _revoke_line(prefix, status):
     """The line an App-token command prints once it has revoked its token."""
-    return f"probe {prefix} revoke status={status}" + (" cache=kept" if kept else "")
+    return f"probe {prefix} revoke status={status}"
 
 
 def app_setup(tag, minter, revoker, api, out, err):
@@ -642,9 +642,9 @@ def app_setup(tag, minter, revoker, api, out, err):
         _setup_jobs(CANARY, tag, [job for job, _role, _workflows in app_job_list(roles)],
                     client=Client(token.value, api, _app_opener()))
     finally:
-        status, kept = _revoke(revoker, token, err)
-        print(_revoke_line("setup", status, kept), file=out)
-    return 3 if status != 204 or kept else 0
+        status = _revoke(revoker, token, err)
+        print(_revoke_line("setup", status), file=out)
+    return 3 if status != 204 else 0
 
 
 def app_run(job_name, tag, minter, revoker, api, out, err):
@@ -665,19 +665,17 @@ def app_run(job_name, tag, minter, revoker, api, out, err):
         code = run_job(job_name, permissions, k, CANARY, tag, out=out,
                        client=Client(token.value, api, _app_opener()), app=True)
     finally:
-        status, kept = _revoke(revoker, token, err)
-        print(_revoke_line(job_name, status, kept), file=out)
-    return 3 if status != 204 or kept else code
+        status = _revoke(revoker, token, err)
+        print(_revoke_line(job_name, status), file=out)
+    return 3 if status != 204 else code
 
 
-def _mint_attempt(minter, forgetter, role_name, repository):
+def _mint_attempt(minter, role_name, repository):
     """Mint `role_name` on `repository` as a measured attempt.
 
-    It first removes the row's cache file for `repository`, so it never revokes a token another
-    session cached there before the run. It returns (token or None, observed, cause, message)."""
+    It returns (token or None, observed, cause, message)."""
     try:
-        forgetter(role_name, repository)
-        return minter(role_name, repository, False), "allowed", "-", ""
+        return minter(role_name, repository, False, cache=False), "allowed", "-", ""
     except installation_tokens.MintError as error:
         if "is not installed on" in str(error):
             return None, "refused", "not-installed", str(error)
@@ -695,7 +693,7 @@ def _reach_line(job, name, expected, observed, cause, status, message):
             f"status={status} {first}")
 
 
-def app_reach(job_name, tag, minter, revoker, forgetter, api, out, err):
+def app_reach(job_name, tag, minter, revoker, api, out, err):
     """Mint the job's canary token, measure what it reaches beyond the canary, then revoke
     every token it minted."""
     app_guard(tag)
@@ -708,7 +706,7 @@ def app_reach(job_name, tag, minter, revoker, forgetter, api, out, err):
     try:
         print(f"probe {job_name} grant " + ",".join(
             f"{key}={token.permissions[key]}" for key in sorted(token.permissions)), file=out)
-        sibling, observed, cause, message = _mint_attempt(minter, forgetter, job_name, SIBLING)
+        sibling, observed, cause, message = _mint_attempt(minter, job_name, SIBLING)
         if sibling is not None:
             held.append((f"{job_name} sibling", sibling))
         print(_reach_line(job_name, "sibling-installed", "allowed", observed, cause, "-",
@@ -738,14 +736,14 @@ def app_reach(job_name, tag, minter, revoker, forgetter, api, out, err):
             print(_reach_line(job_name, name, "refused", observed, cause,
                               response["status"], response["message"]), file=out)
             results.append(("refused", observed))
-        control, observed, cause, message = _mint_attempt(minter, forgetter, job_name,
+        control, observed, cause, message = _mint_attempt(minter, job_name,
                                                           PARTSFOUNDRY_CONTROL)
         if control is not None:
             held.append((f"{job_name} partsfoundry", control))
         print(_reach_line(job_name, "partsfoundry-installed", "allowed", observed, cause, "-",
                           message), file=out)
         results.append(("allowed", observed))
-        other, observed, cause, message = _mint_attempt(minter, forgetter, job_name, ORG_POLICY)
+        other, observed, cause, message = _mint_attempt(minter, job_name, ORG_POLICY)
         if other is not None:
             held.append((f"{job_name} org-policy", other))
         print(_reach_line(job_name, "org-policy-mint", "refused", observed, cause, "-", message),
@@ -767,13 +765,13 @@ def app_reach(job_name, tag, minter, revoker, forgetter, api, out, err):
         bad = False
         for prefix, held_token in reversed(held):
             try:
-                status, kept = _revoke(revoker, held_token, err)
+                status = _revoke(revoker, held_token, err)
             # one fault must not leave a later token unrevoked
             except Exception as error:  # noqa: BLE001
                 print(f"permission_probe: revoke: {type(error).__name__}", file=err)
-                status, kept = 0, False
-            print(_revoke_line(prefix, status, kept), file=out)
-            if status != 204 or kept:
+                status = 0
+            print(_revoke_line(prefix, status), file=out)
+            if status != 204:
                 bad = True
         if bad:
             code = 3
@@ -863,14 +861,11 @@ def parse(args, names):
     return values
 
 
-def main(argv, *, minter=None, revoker=None, forgetter=None, api=None):
+def main(argv, *, minter=None, revoker=None, api=None):
     if minter is None:
-        minter = lambda role, repository, workflows: installation_tokens.mint(
-            role, repository, workflows=workflows)
+        minter = installation_tokens.mint
     if revoker is None:
         revoker = installation_tokens.revoke
-    if forgetter is None:
-        forgetter = installation_tokens.forget
     if api is None:
         api = APP_API
     try:
@@ -896,7 +891,7 @@ def main(argv, *, minter=None, revoker=None, forgetter=None, api=None):
                            sys.stdout, sys.stderr)
         if argv[1:2] == ["app-reach"]:
             flags = parse(argv[2:], ("job", "run-tag"))
-            return app_reach(flags["job"], flags["run-tag"], minter, revoker, forgetter, api,
+            return app_reach(flags["job"], flags["run-tag"], minter, revoker, api,
                              sys.stdout, sys.stderr)
         raise ProbeError("usage: permission_probe workflow | setup | run | app-setup | "
                          "app-run | app-reach | --selftest")
@@ -958,14 +953,13 @@ def selftest():
     check("app setup revoke refused", check_app_setup_revoke_refused)
     check("app revoke on failure", check_app_revoke_on_failure)
     check("app revoke refused", check_app_revoke_refused)
-    check("app revoke cache fault", check_app_revoke_cache_fault)
     check("app revoke network fault", check_app_revoke_network_fault)
+    check("app malformed answer", check_app_malformed_answer)
     check("app reach", check_app_reach)
-    check("app reach cached control", check_app_reach_cached_control)
+    check("app shared cache", check_app_shared_cache)
     check("app reach not installed", check_app_reach_not_installed)
     check("app reach org-policy minted", check_app_reach_org_policy_minted)
     check("app reach config fault", check_app_reach_config_fault)
-    check("app reach forget fault", check_app_reach_forget_fault)
     check("app reach revoke refused", check_app_reach_revoke_refused)
     check("app reach revoke raises", check_app_reach_revoke_raises)
     check("app refusals", check_app_refusals)
@@ -1197,6 +1191,18 @@ class _Stub:
                 self.end_headers()
                 self.close_connection = True
 
+            def _fault(self, fault):
+                """Answer with a malformed status line, or with a body that is cut off."""
+                self.close_connection = True
+                if fault == "status line":
+                    self.wfile.write(b"app-token-value-echo nonsense\r\n\r\n")
+                    return
+                self.send_response(500 if fault == "cut error body" else 200)
+                self.send_header("Content-Length", "100")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
             def _route(self, method):
                 self._read()
                 stub.requests.append((method, self.path))
@@ -1225,6 +1231,9 @@ class _Stub:
                     return
                 if method != "GET":
                     self._send(403, {"message": "Resource not accessible by integration"})
+                    return
+                if stub.readme_fault is not None and path.endswith("/contents/README.md"):
+                    self._fault(stub.readme_fault)
                     return
                 if stub.redirect_readme and path.endswith("/contents/README.md"):
                     self._redirect(stub.url + "/moved")
@@ -1275,6 +1284,7 @@ class _Stub:
         self.requests = []
         self.authorizations = []
         self.redirect_readme = False
+        self.readme_fault = None
         self.missing_fixtures = False
         self.setup_absent = False
         self.setup_refused = False
@@ -1305,11 +1315,9 @@ class _FakeApps:
         self.revoke_raises = None
         self.not_installed = set()
         self.config_fault = set()
-        self.forgotten = []
         self.cached = {}
-        self.forget_fault = set()
 
-    def mint(self, role_name, repository, workflows):
+    def mint(self, role_name, repository, workflows, cache=True):
         roles = role_permissions.load()
         if repository in self.config_fault:
             raise installation_tokens.ConfigError("the configuration cannot be read")
@@ -1317,7 +1325,7 @@ class _FakeApps:
             raise installation_tokens.MintError(
                 f"the {roles[role_name].app} App is not installed on {repository}")
         permissions = installation_tokens.requested(roles[role_name], workflows)
-        if (role_name, repository) in self.cached:
+        if cache and (role_name, repository) in self.cached:
             return installation_tokens.Token(
                 value=self.cached[(role_name, repository)],
                 expires_at=int(time.time()) + 3600,
@@ -1327,15 +1335,11 @@ class _FakeApps:
             value=f"app-token-value-{len(self.minted) + 1}",
             expires_at=int(time.time()) + 3600,
             permissions={**permissions, "metadata": "read"},
-            repository=repository, app=roles[role_name].app, role=role_name)
+            repository=repository, app=roles[role_name].app, role=role_name, cached=cache)
         self.minted.append(token.value)
+        if cache:
+            self.cached[(role_name, repository)] = token.value
         return token
-
-    def forget(self, role_name, repository):
-        self.forgotten.append((role_name, repository))
-        if repository in self.forget_fault:
-            raise installation_tokens.CacheError("the cache file cannot be removed")
-        self.cached.pop((role_name, repository), None)
 
     def revoke(self, token):
         self.revoked.append(token.value)
@@ -1364,8 +1368,7 @@ def _app_main(argv, fake, stub, actions=False):
             urllib.request.ProxyHandler({"http": "http://127.0.0.1:9",
                                          "https": "http://127.0.0.1:9"})))
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
-            code = main(argv, minter=fake.mint, revoker=fake.revoke, forgetter=fake.forget,
-                        api=stub.url)
+            code = main(argv, minter=fake.mint, revoker=fake.revoke, api=stub.url)
         _STUB_RUN_OUTPUT.setdefault("app", []).extend([out.getvalue(), err.getvalue()])
         return code, out.getvalue(), err.getvalue()
     finally:
@@ -1729,27 +1732,6 @@ def check_app_revoke_refused():
         stub.close()
 
 
-def check_app_revoke_cache_fault():
-    fake = _FakeApps()
-    stub = _Stub()
-    try:
-        fake.revoke_raises = installation_tokens.CacheError(
-            "x: the cache file cannot be removed", 204)
-        code, out, _err = _app_main(
-            ["probe", "app-run", "--job", "intake", "--run-tag", "test-app"], fake, stub)
-        if fake.revoked != fake.minted:
-            return f"revoked {fake.revoked!r}, minted {fake.minted!r}"
-        lines = out.splitlines()
-        last = lines[-1] if lines else None
-        if last != "probe intake revoke status=204 cache=kept":
-            return f"the last line is {last!r}"
-        if code != 3:
-            return f"app-run exits {code}, want 3"
-        return None
-    finally:
-        stub.close()
-
-
 def check_app_revoke_network_fault():
     fake = _FakeApps()
     stub = _Stub()
@@ -1772,6 +1754,32 @@ def check_app_revoke_network_fault():
         stub.close()
 
 
+def check_app_malformed_answer():
+    for fault, name in (("status line", "BadStatusLine"),
+                        ("cut body", "IncompleteRead"),
+                        ("cut error body", "IncompleteRead")):
+        fake = _FakeApps()
+        stub = _Stub()
+        try:
+            stub.readme_fault = fault
+            code, out, _err = _app_main(
+                ["probe", "app-run", "--job", "lane", "--run-tag", "test-app"], fake, stub)
+            if code != 3:
+                return f"{fault}: app-run exits {code}, want 3"
+            if fake.minted != ["app-token-value-1"] or fake.revoked != fake.minted:
+                return f"{fault}: revoked {fake.revoked!r}, minted {fake.minted!r}"
+            lines = out.splitlines()
+            line = ("probe lane contents-read expected=allowed observed=error cause=network "
+                    f"status=0 {name}")
+            if line not in lines:
+                return f"{fault}: no line {line!r}"
+            if lines[-1] != "probe lane revoke status=204":
+                return f"{fault}: the last line is {lines[-1]!r}"
+        finally:
+            stub.close()
+    return None
+
+
 def check_app_reach():
     fake = _FakeApps()
     stub = _Stub()
@@ -1787,10 +1795,6 @@ def check_app_reach():
             return f"minted {fake.minted!r}, want {want_minted!r}"
         if fake.revoked != list(reversed(want_minted)):
             return f"revoked {fake.revoked!r}"
-        want_forgotten = [("lane", SIBLING), ("lane", PARTSFOUNDRY_CONTROL),
-                          ("lane", ORG_POLICY)]
-        if fake.forgotten != want_forgotten:
-            return f"forgot {fake.forgotten!r}"
         want_auth = ["Bearer app-token-value-2"] + ["Bearer app-token-value-1"] * 3
         if stub.authorizations != want_auth:
             return f"authorizations are {stub.authorizations!r}"
@@ -1826,24 +1830,33 @@ def check_app_reach():
         stub.close()
 
 
-def check_app_reach_cached_control():
-    fake = _FakeApps()
-    stub = _Stub()
-    try:
-        fake.not_installed = {ORG_POLICY}
-        fake.cached = {("lane", PARTSFOUNDRY_CONTROL): "app-token-value-other"}
-        stub.reach_token = "Bearer app-token-value-2"
-        code, _out, _err = _app_main(
-            ["probe", "app-reach", "--job", "lane", "--run-tag", "test-app"], fake, stub)
-        if code != 0:
-            return f"app-reach exits {code}, want 0"
-        if "app-token-value-other" in fake.revoked:
-            return "revoked another session's cached token"
-        if fake.minted != ["app-token-value-1", "app-token-value-2", "app-token-value-3"]:
-            return f"minted {fake.minted!r}"
-        return None
-    finally:
-        stub.close()
+def check_app_shared_cache():
+    import inspect
+    inspect.signature(installation_tokens.mint).bind("lane", CANARY, False, cache=False)
+    for argv, mints in (
+            (["app-setup", "--run-tag", "test-app"], 1),
+            (["app-run", "--job", "lane", "--run-tag", "test-app"], 1),
+            (["app-reach", "--job", "lane", "--run-tag", "test-app"], 3)):
+        command = argv[0]
+        fake = _FakeApps()
+        stub = _Stub()
+        try:
+            fake.not_installed = {ORG_POLICY}
+            fake.cached = {("lane", repository): "app-token-value-other"
+                           for repository in (CANARY, SIBLING, PARTSFOUNDRY_CONTROL)}
+            held = dict(fake.cached)
+            if command == "app-reach":
+                stub.reach_token = "Bearer app-token-value-2"
+            _app_main(["probe", *argv], fake, stub)
+            if len(fake.minted) != mints:
+                return f"{command}: minted {len(fake.minted)} tokens, want {mints}"
+            if fake.revoked != list(reversed(fake.minted)):
+                return f"{command}: did not revoke exactly the tokens it minted"
+            if fake.cached != held:
+                return f"{command}: changed the shared cache"
+        finally:
+            stub.close()
+    return None
 
 
 def check_app_reach_not_installed():
@@ -1936,31 +1949,6 @@ def check_app_reach_config_fault():
                 "probe lane revoke status=204"]
         if lines[-3:] != last:
             return f"the last lines are {lines[-3:]!r}"
-        if any(" result " in line for line in lines):
-            return f"a result line printed: {lines!r}"
-        return None
-    finally:
-        stub.close()
-
-
-def check_app_reach_forget_fault():
-    fake = _FakeApps()
-    stub = _Stub()
-    try:
-        fake.forget_fault = {PARTSFOUNDRY_CONTROL}
-        stub.reach_token = "Bearer app-token-value-2"
-        code, out, err = _app_main(
-            ["probe", "app-reach", "--job", "lane", "--run-tag", "test-app"], fake, stub)
-        if code != 2:
-            return f"app-reach exits {code}, want 2"
-        if fake.revoked != ["app-token-value-2", "app-token-value-1"]:
-            return f"revoked {fake.revoked!r}"
-        if "mint: the cache file cannot be removed" not in err:
-            return f"stderr is {err!r}"
-        lines = out.splitlines()
-        last = ["probe lane sibling revoke status=204", "probe lane revoke status=204"]
-        if lines[-2:] != last:
-            return f"the last lines are {lines[-2:]!r}"
         if any(" result " in line for line in lines):
             return f"a result line printed: {lines!r}"
         return None

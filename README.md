@@ -376,10 +376,8 @@ one under test. It mints the canary token, then the same row's token on
 `calef/agent-workflow-permission-canary-sibling`, which reads the sibling's README as the control.
 With the canary token it then reads that README, opens an issue and writes a file on the sibling,
 each expected refused. Last it mints the row on `partsfoundry/crate-workflows-test`, which shows
-the App is installed in partsfoundry, and on `partsfoundry/org-policy`, expected refused. Before
-each mint beyond the canary it removes that row's cached token, so it never revokes a token another
-session cached there before the run; a cached canary token is still revoked, as BUGS in
-`script/permission_probe` says.
+the App is installed in partsfoundry, and on `partsfoundry/org-policy`, expected refused. It mints
+every token outside the shared cache, so it never revokes a token that another session holds.
 
 Measured on 2026-12-19 (UTC) from nifeos/agent_workflow@`2c1a37b8003d` with run tag
 `reach-202612192337`.
@@ -663,8 +661,10 @@ more for each blocker, ready issue, held issue and open pull request it reads. A
 minutes after a pass tried to seat it or its seat ended, and 120 minutes after a seat that failed or
 started no lane, because the seating tests do not see the whole launchable test. A pass first runs
 `script/stable_worktree move`, and one that moved the checkout ends there, so the next runs the new
-code. Where following `stable` is off, no new owner starts while a session holds a checkout that is
-behind; waiting reviews, hand-offs and queued starts still do.
+code. Where following `stable` is off, a pass starts its reviews, sweeps, watch runs and owners from
+a worktree of current main, which `script/stable_worktree make` makes, so a checkout that a session
+keeps behind holds none of them back; the pass itself, its hand-offs, its queued starts and the
+seniors it returns still use the checkout's code.
 
 When two owner seats in a row fail in one repository, passes seat it no more and open one issue
 there, "Unattended passes hold this repository: two owner seats in a row failed", or add a comment
@@ -714,12 +714,13 @@ is a run that outlived its pass, as it should.
 A pass starts, within the limits above: the plan and final reviews that wait for a slot; the juniors
 whose hand-offs wait; the senior that follows a junior; the starts that the launcher queued; the
 hourly sweep; the watch runs that an ended sweep, shepherd or senior asks for; and a repository
-owner in each repository that has work. It does not start: the senior that answers a review, which
-the next sweep starts; a run that a reboot or a signal cut short (nifeos/agent_workflow#387); a
-senior on Claude for a security lane; a Claude Sonnet senior after a second send-back, which
-`script/opencode_junior` starts from `STOP sonnet-fallback` when the session that runs the
-orchestrator asks it (`skills/queue/SKILL.md`, "The Sonnet senior"); and anything that waits on a
-person's ruling. It merges nothing itself: the runs it starts arm pull requests by their own rules.
+owner in each repository that has work. It does not start: the senior that answers a review, which a
+repository owner's turn or the next sweep starts; a run that a reboot or a signal cut short
+(nifeos/agent_workflow#387); a senior on Claude for a security lane; a Claude Sonnet senior after a
+second send-back, which `script/opencode_junior` starts from `STOP sonnet-fallback` when the session
+that runs the orchestrator asks it (`skills/queue/SKILL.md`, "The Sonnet senior"); and anything that
+waits on a person's ruling. It merges nothing itself: the runs it starts arm pull requests by their
+own rules.
 
 ## The promoted commit
 
@@ -733,7 +734,8 @@ A host follows `stable` only after a person turns it on there with `script/stabl
 and each worktree. While it is on, every start follows `stable` wherever the launcher is run from,
 a lane's own worktree of this repository included: the run uses the launcher, the roles, the
 configuration and the rule hook of the promoted commit, from that commit's own worktree. A run that
-is going keeps its own commit.
+is going keeps its own commit. While following is off, a pass uses the same folder of worktrees for
+the runs it starts, at the newest commit of main.
 
 A rollback stops automatic promotion, because the next merge to `main` would otherwise bring back
 what was just rolled back. Promoting a commit by name lifts the hold. To roll back, to promote and
@@ -817,26 +819,31 @@ The rule and its assumptions are at the top of `script/trial_cost`.
 ## Stalled lanes
 
 `script/stale_lanes` lists the open pull requests in nifeos and partsfoundry whose lane looks
-stalled: the owner line names an owner or its newest waiting line is an unanswered `plan-review `
-or `final-review ` wait, neither the head commit nor the body has changed for 20 minutes
-(`--minutes N`), no check is running on the head, and there is no merge-queue entry. It prints
-one line each, with the owner, the minutes idle, a route and its cause, and the last `WAITING`
-reason, and exits 1 when it lists any. It also lists a pull request whose owner is on another host
-and has shown no activity for two hours, and one that is ready, CLEAN, not held and not armed. Only a
-pull request by a trusted author is listed, and only a trusted author's `WAITING` line counts. The
-shepherd's hourly sweep runs it (`skills/queue/SKILL.md`), and acts on each line's route
-(`agents/shepherd.md`, "Stalled lanes"); only a `new-lane` or `release` route releases an owner line.
-Private repositories are left out.
+stalled: the owner line names an owner or its newest waiting line is an unanswered `plan-review ` or
+`final-review ` wait, neither the head commit nor the body has changed for 20 minutes
+(`--minutes N`), no check is running on the head, and there is no merge-queue entry. It prints one
+line each, with the owner, the minutes idle, a route and its cause, and the last `WAITING` reason,
+and exits 1 when it lists any. It also lists a pull request whose owner is on another host and has
+shown no activity for two hours, and one that is ready, CLEAN, not held and not armed. It also lists
+a pull request with owner `none` that waits for its next senior: one whose review wait is answered
+by a review that nobody has taken up, and one that `STOP sonnet-fallback` hands to a Claude Sonnet
+senior. Only a pull request by a trusted author is listed, and only a trusted author's `WAITING`
+line counts. The shepherd's hourly sweep runs it (`skills/queue/SKILL.md`), and acts on each line's
+route (`agents/shepherd.md`, "Stalled lanes"); only a `new-lane` or `release` route releases an
+owner line. Private repositories are left out. `--repository <owner>/<repo>` reads that repository
+only.
 
 The route comes from the state of the owner, and of each owner string its `WAITING` reason names,
 as `script/owner_state show` gives it on this machine ("Owner state"): `leave` while one of them
 is running, `resume` for an owner idle in the caller's own session, `new-lane` for an owner that
-has ended with nothing it waits on still running, `review` for an owner `none` whose newest wait
-is an unanswered `plan-review` or `final-review` wait, `junior-start` for an owner that is the
-junior of a hand-off waiting on this machine, `arm` for a ready pull request nobody armed, `release`
-for an owner on another host that has gone stale (a live one there reads `leave`), and `maintainer`
-for everything else, including an owner running for longer than `--running-minutes` (default 180),
-since an end event can be lost. An answered review wait prints `answered` before `waiting` and routes
+has ended with nothing it waits on still running, or for an owner `none` whose review wait is
+answered, `sonnet` for an owner `none` whose pull request proves a Sonnet senior due, `review` for
+an owner `none` whose newest wait is an unanswered `plan-review` or `final-review` wait,
+`junior-start` for an owner that is the junior of a hand-off waiting on this machine, `arm` for a
+ready pull request nobody armed, `release` for an owner on another host that has gone stale (a live
+one there reads `leave`), and `maintainer` for everything else, including an owner running for
+longer than `--running-minutes` (default 180), since an end event can be lost. An answered review
+wait prints `answered` before `waiting` and routes
 `new-lane`. The rules are at the top of the script.
 
 It runs one GraphQL search, about 3 points per 50 pull requests, and at most one member-list read
