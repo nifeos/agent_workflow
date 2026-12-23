@@ -534,6 +534,43 @@ def selftest_cases():
                    (started[0], started[1], after_bytes == before_bytes),
                    (0, 'started\n', True))
 
+        with scratch():
+            path = module.default_state_path()
+
+            def held():
+                with open(path, 'rb') as f:
+                    return f.read()
+
+            first = module.set_stopped()
+            from_none = module.load_state(path)['gate']
+            write(path, empty(gate={'state': 'paused', 'since': '2026-01-01T00:00:00Z'}))
+            at = module.set_stopped()
+            from_pause = module.load_state(path)['gate']
+            write(path, empty(gate={'state': 'paused', 'since': '2026-01-01T00:00:00Z',
+                                    'stopped': '2026-02-01T00:00:00Z'}))
+            before_bytes = held()
+            again = module.set_stopped()
+            expect('set_stopped from no gate, from a pause and twice',
+                   (from_none, from_pause, again, held() == before_bytes),
+                   ({'state': 'paused', 'since': first, 'stopped': first},
+                    {'state': 'paused', 'since': '2026-01-01T00:00:00Z', 'stopped': at},
+                    '2026-02-01T00:00:00Z', True))
+
+        with scratch():
+            module.set_stopped()
+            try:
+                since = module.gate(module.snapshot())[1]
+                module.require_open()
+                got = 'none'
+            except module.GateClosed as err:
+                got = (str(err), load_pass().classify(
+                    str(err), {'session': 'ses_' + '1' * 26, 'pull_request': 'o/r#1'}))
+            except module.Error as err:
+                got, since = ('Error', str(err)), None
+            expect('a stopped fleet refuses as a paused one does', got,
+                   (f'the fleet is paused since {since}; a person runs script/orchestrator start',
+                    'paused'))
+
         for label, value in (('an unknown word', {'state': 'holding', 'since': 'x'}),
                              ('a missing since', {'state': 'paused'}),
                              ('a list', ['paused'])):
