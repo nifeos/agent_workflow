@@ -154,7 +154,8 @@ Rules:
   ancestors in the ledger, or under any owner named by a handle. In a bracketed lane the line
   names the junior itself, so the hook's ledger allows it; the senior takes the line back for its
   own string when it returns.
-- The ownership table's owner column copies the line.
+- The ownership table's owner column copies the line, except on a pull request that is not accepted
+  ("The ownership table").
 
 ## The watcher
 
@@ -592,20 +593,24 @@ The table lives in host-local state, never committed, at
 `$XDG_STATE_HOME/agent_workflow/ownership-table.json` (default
 `~/.local/state/agent_workflow/ownership-table.json`), and `script/ownership_table` in
 nifeos/agent_workflow renders it. The owner column copies the pull request's owner line (above,
-"The owner line"), `none` included. The mover is exactly one of: `lane <agent id>`; `queue`
-(armed: the merge queue or auto-merge moves it, whether or not a watcher runs); `watcher on
-<owner>/<repo>#<M> by <owner string>` (a watcher on `<M>`, the row's own pull request or a
-blocker, whose exit reaches the agent the owner string names; "The watcher" says when it holds);
-`parked: sweep` (nothing runs on it: the next sweep reads it and routes it; the reason may
-follow in parentheses as `parked: sweep (<reason>)`, for example `parked: sweep (no watch
+"The owner line"), `none` included. On a pull request that is not accepted it reads
+`untrusted intake` instead, with `-` as the time, and nothing from the body is printed. A pull
+request is accepted when its author is a member of either organization or a bot that `[trust]` in
+`agents/repo-owner/config.toml` names in `bots` or `wait_bots`, or when a member's review accepts
+its head commit (`agents/repo-owner/scripts/trust.py`). The mover is exactly one of:
+`lane <agent id>`; `queue` (armed: the merge queue or auto-merge moves it, whether or not a watcher
+runs); `watcher on <owner>/<repo>#<M> by <owner string>` (a watcher on `<M>`, the row's own pull
+request or a blocker, whose exit reaches the agent the owner string names; "The watcher" says when
+it holds); `parked: sweep` (nothing runs on it: the next sweep reads it and routes it; the reason
+may follow in parentheses as `parked: sweep (<reason>)`, for example `parked: sweep (no watch
 run)`, `parked: sweep (no launcher slot)`, `parked: sweep (per_owner cap)`, `parked: sweep (watch
 queued)`, `parked: sweep (start refused)`, `parked: sweep (watcher timeout)`, `parked: sweep
 (dependabot command)` or `parked: sweep (behind)`); `parked: architect <link>` (a decision waiting
 on its ruling); `parked: bench <issue>` (a `needs-bench` item); `none (unclaimed)` (no owner line,
-or one that names `none`). A `parked: sweep` row keeps its owner line; only a pull request parked
-for the architect or the bench has its owner released ("The owner line"). A running junior waiter
-is not recorded in local state; its pull request renders `lane <session>` from the owner line the
-senior wrote.
+one that names `none`, or a pull request that is not accepted). A `parked: sweep` row keeps its
+owner line; only a pull request parked for the architect or the bench has its owner released
+("The owner line"). A running junior waiter is not recorded in local state; its pull request
+renders `lane <session>` from the owner line the senior wrote.
 
 The renderer derives `queue` and `lane <agent id>`, and the owner column, from GitHub on every
 render. The shepherd and its launcher record the two movers GitHub does not record in the local
