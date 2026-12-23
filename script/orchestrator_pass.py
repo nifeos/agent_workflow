@@ -215,7 +215,7 @@ may take the slot kept for a seat's lane. A pass ends this step with `seat-slots
 `SEAT_SLOTS` slots are free, with `daily-limit` or `credit-<word>` at those limits, with
 `seat-daily-limit` once `SEAT_SHARE_PERCENT` (80) percent of `starts_per_day` are used, rounded up,
 so that the rest of the day's starts finish work that is already open (reviews, juniors, queued
-starts, returns, Sonnet seniors, sweeps and watch runs; a seat that is already queued still starts),
+starts, returns, Claude seniors, sweeps and watch runs; a seat that is already queued still starts),
 and with `github-failed <message>` when a read fails; what already started stays started. It reads
 the repositories that have a ledger (kept `REPOSITORIES_MINUTES`), the lease issue, and one probe
 query for each `PROBE_SIZE` repositories that counts the ready and held issues, the open issues and

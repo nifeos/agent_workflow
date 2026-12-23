@@ -757,7 +757,7 @@ nothing. It counts only the starts that passes make, not what a started run star
 start a person makes, so it stops a loop that runs away and is not a budget. 200 is above the
 roughly 165 starts that the 24 hours before it was chosen would have made, with 99 senior runs and
 65 owner seats on one host. Passes stop seating owners at 80 percent of it, so that the rest of the
-day's starts finish work that is already open: reviews, juniors, queued starts, returns, Sonnet
+day's starts finish work that is already open: reviews, juniors, queued starts, returns, Claude
 seniors, sweeps and watch runs. The line of the pass, which `script/orchestrator status` prints,
 then says when seats or starts come back. That share is 160 of the default 200, so a host whose
 passes make more starts than that in a day seats no owner for part of it. For seats all day, set the
