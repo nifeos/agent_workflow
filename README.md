@@ -405,9 +405,12 @@ is excluded and not covered; on the canary account it matches when it is a liste
 repository and covered, and otherwise when it is unlisted and not covered. Anything else is
 missing or excess, and the check names each one.
 
-It reads coverage with the Apps' JWTs and mints no token. It exits 0 on a match, 1 on a mismatch,
-2 on a table or usage fault and 3 on a failed read, which is never a match. It never changes an
-installation, and it depends on the maintainer's login for the listing (#232).
+It reads coverage with the Apps' JWTs. The organization steward's read-only App,
+`partsfoundry-steward`, lists the repositories with a token that holds only `metadata: read`. For
+an owner in the table's `login_fallback`, the maintainer's login lists them while the steward
+cannot, and the output names the source of each listing (#232). It exits 0 on a match, 1 on a
+mismatch, 2 on a table or usage fault and 3 on a failed read, which is never a match. It never
+changes an installation.
 
 `script/app_installations report` runs the same check and keeps one issue labeled
 `needs-architect` in the table's `report_repository`: a mismatch opens it, or updates it when the
