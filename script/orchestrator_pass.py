@@ -292,7 +292,10 @@ hours, which then fails the start. While the checkout is held, the pass runs a l
 `review_wait` newer than itself, so a change to their arguments or their output can fail those
 starts until the checkout moves. The shepherd of a sweep runs `script/orchestrator take` from its
 worktree, which may be newer than the pass, so the older pass must be able to read the `pass.json`
-that it writes. A hold issue that is deleted or moved
+that it writes; one that it cannot read fails each pass before `move`, so the checkout stays behind
+until someone runs `script/stable_worktree move`. While following is off, `script/opencode_junior
+status` names a sweep or a watch run that a pass started after the commit of its worktree
+(`lane=<commit>`); `agent=` and `target=` tell them apart. A hold issue that is deleted or moved
 holds the repository until its entry leaves `pass.json`. The query sees the newest 100 open issues,
 so an older hold issue is not found again after `pass.json` is lost. Sweeps that fail are not
 counted: the next one starts an hour later. An entry of `seat_skip` that names no repository with a
@@ -7565,6 +7568,7 @@ def selftest(junior, module):
             make_fails(lambda: said_by('moved\n'), 'unexpected answer')
             make_fails(lambda: said_by(f"worktree {os.path.join(os.sep, 'absent', 'a' * 40)}\n"),
                        'unexpected answer')
+            make_fails(lambda: said_by(code=2), 'exit 2')
 
             with scratch(swept=None):
                 r = once(Commands({('move',): said_by('not moved: ses_x runs in it\n', code=1),
