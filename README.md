@@ -376,10 +376,8 @@ one under test. It mints the canary token, then the same row's token on
 `calef/agent-workflow-permission-canary-sibling`, which reads the sibling's README as the control.
 With the canary token it then reads that README, opens an issue and writes a file on the sibling,
 each expected refused. Last it mints the row on `partsfoundry/crate-workflows-test`, which shows
-the App is installed in partsfoundry, and on `partsfoundry/org-policy`, expected refused. Before
-each mint beyond the canary it removes that row's cached token, so it never revokes a token another
-session cached there before the run; a cached canary token is still revoked, as BUGS in
-`script/permission_probe` says.
+the App is installed in partsfoundry, and on `partsfoundry/org-policy`, expected refused. It mints
+every token outside the shared cache, so it never revokes a token that another session holds.
 
 Measured on 2026-12-19 (UTC) from nifeos/agent_workflow@`2c1a37b8003d` with run tag
 `reach-202612192337`.
