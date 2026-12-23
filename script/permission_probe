@@ -82,7 +82,8 @@ answer to a ref creation a tag ruleset blocks; a 409 without "rule" is an error)
 type `FORBIDDEN` or a message containing "not accessible" or "permission"), or `error` with cause
 `rate-limit` (403 or 429 containing "rate limit"), `invalid` (400, a 409 without "rule", a 422
 without "rule", or other GraphQL errors), `server` (5xx) or `network` (a raised `URLError` or
-timeout). The `errors` rule applies to a GraphQL request only; a REST response that carries an
+timeout, or a malformed or cut-off HTTP answer, whose message is the exception's name). The
+`errors` rule applies to a GraphQL request only; a REST response that carries an
 `errors` list falls through to the status rules. An `error` never satisfies an expectation and
 never counts as measured.
 
@@ -129,7 +130,9 @@ README is there, so the 404 on the README is the narrowing, and the issue and fi
 existing path. For `pull-request-reviewer`, which holds neither `contents` nor `issues` write, the
 two write refusals show nothing about the narrowing: a token that was not narrowed would be
 refused too, with 403 rather than 404, and `classify` reports both as `permission`. Its README read
-is the measurement. A process killed by a signal revokes nothing, and its token stays valid, and
+is the measurement. A network fault or a malformed answer while `run` or `app-run` reads its
+fixtures exits 2, not 3. `app-setup` takes one on its lookup of a label or a branch to mean that
+it is absent, and tries to create it. A process killed by a signal revokes nothing, and its token stays valid, and
 cached, for up to an hour. `app-run`, `app-setup` and `app-reach` revoke the row's cached token on
 the canary, so another session holding that same token loses it. Before each mint beyond the
 canary, `app-reach` removes the row's cache file for that repository, so it never revokes a token
@@ -148,6 +151,7 @@ Name: provisional, minted 2026-12-19 (UTC) by lane/158-role-permissions (#158).
 import base64
 import contextlib
 import dataclasses
+import http.client
 import io
 import json
 import os
@@ -289,14 +293,18 @@ def call(method, path, body=None, graphql=None, variables=None, client=None):
     if data is not None:
         request.add_header("Content-Type", "application/json")
     try:
-        if client is not None:
-            response = client.opener.open(request, timeout=TIMEOUT)
-        else:
-            response = urllib.request.urlopen(request, timeout=TIMEOUT)
-        with response:
-            status, raw = response.status, response.read()
-    except urllib.error.HTTPError as error:
-        status, raw = error.code, error.read()
+        try:
+            if client is not None:
+                response = client.opener.open(request, timeout=TIMEOUT)
+            else:
+                response = urllib.request.urlopen(request, timeout=TIMEOUT)
+            with response:
+                status, raw = response.status, response.read()
+        except urllib.error.HTTPError as error:
+            status, raw = error.code, error.read()
+    except http.client.HTTPException as error:
+        # The exception's text can be the line the server sent, so only its name is reported.
+        status, raw = 0, type(error).__name__.encode()
     except OSError as error:
         status, raw = 0, str(error).encode()
     parsed = None
@@ -960,6 +968,7 @@ def selftest():
     check("app revoke refused", check_app_revoke_refused)
     check("app revoke cache fault", check_app_revoke_cache_fault)
     check("app revoke network fault", check_app_revoke_network_fault)
+    check("app malformed answer", check_app_malformed_answer)
     check("app reach", check_app_reach)
     check("app reach cached control", check_app_reach_cached_control)
     check("app reach not installed", check_app_reach_not_installed)
@@ -1197,6 +1206,18 @@ class _Stub:
                 self.end_headers()
                 self.close_connection = True
 
+            def _fault(self, fault):
+                """Answer with a malformed status line, or with a body that is cut off."""
+                self.close_connection = True
+                if fault == "status line":
+                    self.wfile.write(b"app-token-value-echo nonsense\r\n\r\n")
+                    return
+                self.send_response(500 if fault == "cut error body" else 200)
+                self.send_header("Content-Length", "100")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
             def _route(self, method):
                 self._read()
                 stub.requests.append((method, self.path))
@@ -1225,6 +1246,9 @@ class _Stub:
                     return
                 if method != "GET":
                     self._send(403, {"message": "Resource not accessible by integration"})
+                    return
+                if stub.readme_fault is not None and path.endswith("/contents/README.md"):
+                    self._fault(stub.readme_fault)
                     return
                 if stub.redirect_readme and path.endswith("/contents/README.md"):
                     self._redirect(stub.url + "/moved")
@@ -1275,6 +1299,7 @@ class _Stub:
         self.requests = []
         self.authorizations = []
         self.redirect_readme = False
+        self.readme_fault = None
         self.missing_fixtures = False
         self.setup_absent = False
         self.setup_refused = False
@@ -1770,6 +1795,32 @@ def check_app_revoke_network_fault():
         return None
     finally:
         stub.close()
+
+
+def check_app_malformed_answer():
+    for fault, name in (("status line", "BadStatusLine"),
+                        ("cut body", "IncompleteRead"),
+                        ("cut error body", "IncompleteRead")):
+        fake = _FakeApps()
+        stub = _Stub()
+        try:
+            stub.readme_fault = fault
+            code, out, _err = _app_main(
+                ["probe", "app-run", "--job", "lane", "--run-tag", "test-app"], fake, stub)
+            if code != 3:
+                return f"{fault}: app-run exits {code}, want 3"
+            if fake.minted != ["app-token-value-1"] or fake.revoked != fake.minted:
+                return f"{fault}: revoked {fake.revoked!r}, minted {fake.minted!r}"
+            lines = out.splitlines()
+            line = ("probe lane contents-read expected=allowed observed=error cause=network "
+                    f"status=0 {name}")
+            if line not in lines:
+                return f"{fault}: no line {line!r}"
+            if lines[-1] != "probe lane revoke status=204":
+                return f"{fault}: the last line is {lines[-1]!r}"
+        finally:
+            stub.close()
+    return None
 
 
 def check_app_reach():
