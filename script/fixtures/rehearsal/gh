@@ -9,9 +9,7 @@ the state's `refused` list and exits 1 with `rehearsal gh: no answer for: <argum
 followed by ` (<reason>)` when it knows one. It never answers an unknown call with an empty result.
 
 A GraphQL query is matched on the SHA-256 of its text with every run of white space made one
-space. The digests below stand beside the file and constant they came from. The query of test 4 in
-`agents/repo-owner.md` holds its values in its text, so it is matched by one full regular
-expression instead.
+space. The digests below stand beside the file and constant they came from.
 
 State: `$REHEARSAL_GITHUB`, one JSON object with `repositories`, `members` and `refused`. A label
 made through the REST API is in its repository's `made_labels`, name to node ID, and
@@ -25,7 +23,7 @@ after the start of the reviewer. Every call holds an exclusive `flock` on
 BUGS. The state is the scenario's, not GitHub's: only what `script/rehearsal` writes exists, and a
 change in GitHub's own answers is not seen. `--jq` filters run through the host's `jq`, so a filter
 the host's version cannot read fails here as it would there. No cross-reference is ever reported, so
-the `Part of` matcher of test 4 is run but not tested.
+the lane rules of test 4 are run here but tested only in `deps.py --selftest`.
 """
 
 import datetime
@@ -63,15 +61,8 @@ BOARD_SEARCH = ('is:pr is:open is:public draft:true archived:false org:nifeos '
                 'org:partsfoundry')
 # DELETE_LABEL in agents/repo-owner/scripts/lease.py
 DELETE_LABEL_QUERY = 'a9d29a6652cdce610fe40dbf150b794e953b00054c1ec3a78a6620a0828f0735'
-# the query of test 4 in agents/repo-owner.md, matched by its one full regular expression
-TEST_FOUR_LITERAL = re.compile(
-    r'^\{repository\(owner:"([^"]+)",name:"([^"]+)"\)\{issue\(number:([0-9]+)\)'
-    r'\{blockedBy\(first:20\)\{nodes\{state\}\} '
-    r'closedByPullRequestsReferences\(first:20,includeClosedPrs:true\)'
-    r'\{nodes\{state\}\} '
-    r'timelineItems\(last:100,itemTypes:\[CROSS_REFERENCED_EVENT\]\)'
-    r'\{nodes\{\.\.\. on CrossReferencedEvent\{source\{\.\.\. on PullRequest'
-    r'\{number state body repository\{nameWithOwner\}\}\}\}\}\}\}\}\}$')
+# REFUSALS_QUERY in agents/repo-owner/scripts/deps.py
+REFUSALS_QUERY = '45b52603aa7a3d0ecafc5ba5c75cccdeb91ede5b8a2d334a6bf5621e4c4a1d9a'
 
 # What each query's caller sends beside `query`: its `--paginate` and `--slurp`, and each input
 # with the flag it is passed by.
@@ -82,7 +73,6 @@ DELETE_LABEL_CALL = ([], {'id': '-f'})  # drop_lock
 # unfinished_cap.read; no page follows here
 UNFINISHED_CALL = ([], {'q': '-f', 'owner': '-f', 'name': '-f', 'number': '-F'})
 BOARD_CALL = ([], {'q': '-f'})  # read_board; no page follows here
-LITERAL_CALL = ([], {})
 
 # What `take_lock` sends after the name of the label it creates.
 LOCK_LABEL_FIELDS = ['-f', 'color=ededed', '-f',
@@ -344,22 +334,19 @@ def graphql(state, words, jq):
     if query_flag != '-f':
         raise Unmatched('graphql without -f query')
     known = digest(query)
-    literal = TEST_FOUR_LITERAL.fullmatch(normalize(query))
     calls = {ISSUES_QUERY: ISSUES_CALL, TEST_FOUR_QUERY: TEST_FOUR_CALL,
              PR_WAIT_QUERY: PR_WAIT_CALL, DELETE_LABEL_QUERY: DELETE_LABEL_CALL,
-             UNFINISHED_QUERY: UNFINISHED_CALL, BOARD_QUERY: BOARD_CALL}
-    wanted = LITERAL_CALL if literal else calls.get(known)
+             UNFINISHED_QUERY: UNFINISHED_CALL, BOARD_QUERY: BOARD_CALL,
+             REFUSALS_QUERY: TEST_FOUR_CALL}
+    wanted = calls.get(known)
     if wanted is None:
         raise Unmatched()
     sent = {key: flag for key, (flag, _value) in inputs.items()}
     if (sorted(flags), sent) != wanted:
         raise Unmatched('graphql flags or inputs')
-    if (jq is not None) != bool(literal):
+    if jq is not None:
         raise Unmatched('graphql --jq')
     values = {key: value for key, (_flag, value) in inputs.items()}
-    if literal:
-        owner, name, number = literal.groups()
-        return test_four(state, f'{owner}/{name}', int(number))
     if known == DELETE_LABEL_QUERY:
         return delete_label(state, values['id'])
     if known == BOARD_QUERY:
@@ -373,7 +360,7 @@ def graphql(state, words, jq):
         return unfinished(state, name, int(values['number']))
     if known == ISSUES_QUERY:
         return [issues_page(state, name)]
-    if known == TEST_FOUR_QUERY:
+    if known in (TEST_FOUR_QUERY, REFUSALS_QUERY):
         return test_four(state, name, int(values['number']))
     return pull_request(state, name, int(values['n']))
 
