@@ -22,12 +22,12 @@ changed is put back, and the change is kept as `<commit>.<time>.patch` in the fo
 
 `enter(root, nested, env=None)` returns the worktree the caller must run from, or None to go on
 where it is; only a start that is not nested reads GitHub. A caller that runs from one of the
-worktrees holds it and goes on there, whether following is on or off. `keep(root, directory, env=None)` is
-for a session that goes on in `directory`: when that is one of the worktrees, it is held, and made
-again at its commit when it is gone and the commit is on `main`'s first-parent line; a worktree
-that is there is not changed, and the state file is not read, so it works after `off`.
-`line(root)` is the first line of `status` and reads nothing from the network. All three raise
-`Error` alone.
+worktrees holds it and goes on there, whether following is on or off.
+`keep(root, directory, env=None)` is for a session that goes on in `directory`: when that is one of
+the worktrees, it is held, and made again at its commit when it is gone and the commit is on
+`main`'s first-parent line; a worktree that is there is not changed, and the state file is not read,
+so it works after `off`. `line(root)` is the first line of `status` and reads nothing from the
+network. All three raise `Error` alone.
 
 `on` turns it on after one good refresh, and only once the commit's own launcher knows this script.
 `off` removes the state; worktrees stay until `move` cleans them. `move` is the orchestrator's: it
@@ -37,7 +37,8 @@ checkout out at the recorded commit, or at `origin/main` while off. It prints
 `not moved: <why>` and exits 1 when that checkout is one of the worktrees, is on a branch, has
 changes or has a live run in it. `status` prints the commit and each worktree. `on`, `off`,
 `move` and `make` are refused inside a session the launcher started. Exit 0 done, 1 an error or
-not moved, 2 bad usage or a refusal. `--selftest` runs over a scratch repository with a stand-in for `gh`.
+not moved, 2 bad usage or a refusal. `--selftest` runs over a scratch repository with a stand-in
+for `gh`.
 
 `make` is the orchestrator's too, for a host that does not follow `stable`: it makes the worktree
 of the commit that `origin/main` of this clone names, or puts a changed one back, sets the time of

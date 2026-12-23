@@ -660,8 +660,10 @@ more for each blocker, ready issue, held issue and open pull request it reads. A
 minutes after a pass tried to seat it or its seat ended, and 120 minutes after a seat that failed or
 started no lane, because the seating tests do not see the whole launchable test. A pass first runs
 `script/stable_worktree move`, and one that moved the checkout ends there, so the next runs the new
-code. Where following `stable` is off, no new owner starts while a session holds a checkout that is
-behind; waiting reviews, hand-offs and queued starts still do.
+code. Where following `stable` is off, a pass starts its reviews, sweeps, watch runs and owners from
+a worktree of current main, which `script/stable_worktree make` makes, so a checkout that a session
+keeps behind holds none of them back; the pass itself, its hand-offs, its queued starts and the
+seniors it returns still use the checkout's code.
 
 When two owner seats in a row fail in one repository, passes seat it no more and open one issue
 there, "Unattended passes hold this repository: two owner seats in a row failed", or add a comment
@@ -730,7 +732,8 @@ A host follows `stable` only after a person turns it on there with `script/stabl
 and each worktree. While it is on, every start follows `stable` wherever the launcher is run from,
 a lane's own worktree of this repository included: the run uses the launcher, the roles, the
 configuration and the rule hook of the promoted commit, from that commit's own worktree. A run that
-is going keeps its own commit.
+is going keeps its own commit. While following is off, a pass uses the same folder of worktrees for
+the runs it starts, at the newest commit of main.
 
 A rollback stops automatic promotion, because the next merge to `main` would otherwise bring back
 what was just rolled back. Promoting a commit by name lifts the hold. To roll back, to promote and
