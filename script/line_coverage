@@ -1,0 +1,468 @@
+#!/usr/bin/env python3
+"""Measure which lines of each script its self-tests run, and compare two measures.
+
+    script/line_coverage measure <checkout> <result.json>
+    script/line_coverage compare <base.json> <head.json>
+    script/line_coverage --selftest
+
+`measure` runs the self-tests of <checkout> and writes, for each Python script, the lines that can
+run and the lines that did. The scripts are the regular files directly under `script/`,
+`script/hooks/` and `agents/<role>/scripts/` that end in `.py` or whose first line names python. A
+script has a self-test when it is executable and `--selftest` is in its text, or in the text of the
+file of the same name with `.py` added beside it. The self-tests run one after another, each with
+the checkout as working directory, a limit of 900 seconds and an environment of `PATH`, a scratch
+`HOME` and `LANG` alone. Each is run by the `python3` of a virtual environment made for the measure,
+which holds the recorder: a module, imported by a `.pth` file, that writes each line of the checkout
+the first time a process runs it (`sys.monitoring`, Python 3.12 or later). The lines that can run
+are those of the compiled code. A function or class at the top of a module whose name contains
+`selftest`, in upper or lower case, is left out of both counts.
+
+It prints one line for each self-test with its exit status and seconds, and the last 40 lines of
+standard error for one that did not exit 0. It exits 0 when the result is written, even when a
+self-test failed, since `compare` decides, and 2 on a wrong call or a Python without
+`sys.monitoring`.
+
+`compare` prints a Markdown table of the scripts whose numbers differ, the totals, and every
+script's share on the head, and appends the same text to the file `GITHUB_STEP_SUMMARY` names when
+it is set. It exits 1 when the share of a script on both sides falls while its count of lines that
+did not run rises by more than 3 (the measured noise of 2 and one more), when a self-test fails on
+the head and not on the base, or when the two results come from two Python versions; 2 on a wrong
+call; otherwise 0. A new or removed script never fails, and there is no target share.
+
+`--selftest` runs `measure` on a small checkout of its own and `compare` on results written by
+hand. It exits 0 when every case passes and 1 otherwise.
+
+BUGS. A line is not a branch, so a line that ran is not a line whose result is checked. A script
+that a test copies to another folder is not counted there. A process with a `PATH` of its own is
+not recorded. The shell scripts and the TypeScript plugin are not measured, and neither are
+`script/session_path/gh` and the programs under `script/fixtures/`. A stand-in at the top of a
+module is counted as code unless `selftest` is in its name. A program with no `--selftest`, such as
+`script/rehearsal` and `script/rule_hook_plugin_test`, is listed with only the lines that other
+self-tests run. A fall of up to 3 lines is not seen.
+
+Name: provisional, minted 2026-12-23 (UTC) by lane/446-line-coverage (#446).
+"""
+
+import ast
+import json
+import os
+import platform
+import subprocess
+import sys
+import tempfile
+import time
+
+LIMIT = 900
+NOISE = 3
+OUT_OF_TIME = "out of time"
+
+# The module the virtual environment imports. The two paths are written into it, so a child with an
+# environment built from nothing still records. The functions it needs are bound at import, so a
+# self-test that replaces one in `os` does not change what the recorder does.
+RECORDER = '''import os
+import sys
+
+_ROOT = {root!r} + os.sep
+_DATA = {data!r}
+_open, _write, _close, _realpath = os.open, os.write, os.close, os.path.realpath
+_encode = os.fsencode
+_FLAGS = os.O_WRONLY | os.O_APPEND | os.O_CREAT
+_DISABLE = sys.monitoring.DISABLE
+
+
+def _line(code, number):
+    try:
+        path = _realpath(code.co_filename)
+        if path.startswith(_ROOT):
+            descriptor = _open(_DATA, _FLAGS, 0o600)
+            try:
+                _write(descriptor, _encode("%s:%d\\n" % (path[len(_ROOT):], number)))
+            finally:
+                _close(descriptor)
+    except OSError:
+        return None
+    return _DISABLE
+
+
+sys.monitoring.use_tool_id(sys.monitoring.COVERAGE_ID, "line_coverage")
+sys.monitoring.register_callback(sys.monitoring.COVERAGE_ID, sys.monitoring.events.LINE, _line)
+sys.monitoring.set_events(sys.monitoring.COVERAGE_ID, sys.monitoring.events.LINE)
+'''
+
+
+def read_bytes(path):
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
+def scripts_of(root):
+    """The Python scripts of a checkout, as paths from its top, sorted."""
+    directories = ["script", os.path.join("script", "hooks")]
+    agents = os.path.join(root, "agents")
+    if os.path.isdir(agents):
+        directories += [os.path.join("agents", role, "scripts") for role in os.listdir(agents)]
+    found = []
+    for directory in directories:
+        full = os.path.join(root, directory)
+        if not os.path.isdir(full):
+            continue
+        for name in os.listdir(full):
+            path = os.path.join(full, name)
+            if not os.path.isfile(path) or os.path.islink(path):
+                continue
+            first = read_bytes(path).split(b"\n", 1)[0]
+            if name.endswith(".py") or (first.startswith(b"#!") and b"python" in first):
+                found.append(os.path.join(directory, name))
+    return sorted(found)
+
+
+def has_self_test(root, script):
+    path = os.path.join(root, script)
+    if not os.access(path, os.X_OK):
+        return False
+    return any(os.path.isfile(text) and b"--selftest" in read_bytes(text)
+               for text in (path, path + ".py"))
+
+
+def lines_left_out(source):
+    """The lines of the functions and classes at the top of a module that are its self-test."""
+    out = set()
+    kinds = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+    for node in ast.parse(source).body:
+        if isinstance(node, kinds) and "selftest" in node.name.lower():
+            first = min([node.lineno] + [item.lineno for item in node.decorator_list])
+            out.update(range(first, node.end_lineno + 1))
+    return out
+
+
+def lines_that_can_run(path):
+    source = read_bytes(path)
+    codes = [compile(source, path, "exec", dont_inherit=True)]
+    found = set()
+    while codes:
+        code = codes.pop()
+        found.update(line for _, _, line in code.co_lines() if line is not None and line > 0)
+        codes += [item for item in code.co_consts if isinstance(item, type(code))]
+    return found - lines_left_out(source)
+
+
+def make_recorder(scratch, root, data):
+    """A virtual environment that records, and the folder of its programs."""
+    environment = os.path.join(scratch, "environment")
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", environment], check=True)
+    version = f"python{sys.version_info.major}.{sys.version_info.minor}"
+    packages = os.path.join(environment, "lib", version, "site-packages")
+    with open(os.path.join(packages, "line_coverage_recorder.py"), "w") as handle:
+        handle.write(RECORDER.format(root=root, data=data))
+    with open(os.path.join(packages, "line_coverage_recorder.pth"), "w") as handle:
+        handle.write("import line_coverage_recorder\n")
+    return os.path.join(environment, "bin")
+
+
+def run_self_test(root, script, programs, home, errors):
+    """The exit status of one self-test, or OUT_OF_TIME. Standard error goes to `errors`."""
+    environment = {
+        "PATH": programs + os.pathsep + os.environ.get("PATH", os.defpath),
+        "HOME": home,
+        "LANG": "C.UTF-8",
+    }
+    command = [os.path.join(programs, "python3"), os.path.join(root, script), "--selftest"]
+    with open(errors, "wb") as handle:
+        try:
+            return subprocess.run(command, cwd=root, env=environment, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=handle,
+                                  timeout=LIMIT).returncode
+        except subprocess.TimeoutExpired:
+            return OUT_OF_TIME
+
+
+def measure(checkout, result):
+    if not hasattr(sys, "monitoring"):
+        print("line_coverage: Python 3.12 or later is needed")
+        return 2
+    root = os.path.realpath(checkout)
+    scripts = scripts_of(root)
+    failed = {}
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
+        scratch = os.path.realpath(temporary)
+        data = os.path.join(scratch, "lines")
+        home = os.path.join(scratch, "home")
+        errors = os.path.join(scratch, "errors")
+        os.mkdir(home)
+        programs = make_recorder(scratch, root, data)
+        # What can run is read before any self-test can change a file.
+        can_run = {script: lines_that_can_run(os.path.join(root, script)) for script in scripts}
+        for script in scripts:
+            if not has_self_test(root, script):
+                continue
+            start = time.monotonic()
+            status = run_self_test(root, script, programs, home, errors)
+            text = status if status == OUT_OF_TIME else f"exit {status}"
+            print(f"{script}: {text}, {time.monotonic() - start:.1f} s", flush=True)
+            if status != 0:
+                failed[script] = status
+                last = read_bytes(errors).decode(errors="replace").splitlines()[-40:]
+                print("\n".join(f"  {line}" for line in last), flush=True)
+        ran = {}
+        if os.path.exists(data):
+            for entry in read_bytes(data).splitlines():
+                path, _, number = os.fsdecode(entry).rpartition(":")
+                ran.setdefault(path, set()).add(int(number))
+    out = {
+        "python": platform.python_version(),
+        "failed": failed,
+        "scripts": {script: {"lines": sorted(lines),
+                             "run": sorted(lines & ran.get(script, set()))}
+                    for script, lines in can_run.items()},
+    }
+    with open(result, "w") as handle:
+        json.dump(out, handle, indent=1)
+        handle.write("\n")
+    return 0
+
+
+def counts(result):
+    """For each script, how many of its lines ran and how many can run."""
+    return {script: (len(entry["run"]), len(entry["lines"]))
+            for script, entry in result["scripts"].items()}
+
+
+def share(pair):
+    if pair is None:
+        return "-"
+    run, lines = pair
+    return f"{100 * run / lines if lines else 100:.1f}%"
+
+
+def not_run(pair):
+    return "-" if pair is None else str(pair[1] - pair[0])
+
+
+def fell(base, head):
+    """Whether the share falls and the lines that did not run rise by more than the noise."""
+    lower = head[0] * base[1] < base[0] * head[1]
+    return lower and (head[1] - head[0]) - (base[1] - base[0]) > NOISE
+
+
+def comparison(base, head):
+    """The Markdown text of two results, and the reasons to fail."""
+    before, after = counts(base), counts(head)
+    reasons = []
+    if base["python"] != head["python"]:
+        reasons.append(f"the two results come from Python {base['python']} and {head['python']}")
+    for script in sorted(set(before) & set(after)):
+        if fell(before[script], after[script]):
+            reasons.append(f"{script}: coverage fell from {share(before[script])} to "
+                           f"{share(after[script])}, and the lines not run rose from "
+                           f"{not_run(before[script])} to {not_run(after[script])}")
+    for script, status in sorted(head["failed"].items()):
+        if script not in base["failed"]:
+            reasons.append(f"{script}: the self-test fails on the head and not on the base "
+                           f"({status})")
+    text = ["## Line coverage", "",
+            "| Script | Base | Head | Not run, base | Not run, head |",
+            "| --- | --- | --- | --- | --- |"]
+    for script in sorted(set(before) | set(after)):
+        old, new = before.get(script), after.get(script)
+        if old != new:
+            text.append(f"| `{script}` | {share(old)} | {share(new)} | {not_run(old)} | "
+                        f"{not_run(new)} |")
+    totals = []
+    for name, side in (("base", before), ("head", after)):
+        total = (sum(run for run, _ in side.values()), sum(lines for _, lines in side.values()))
+        totals.append(f"{name} {share(total)} ({total[0]} of {total[1]} lines, "
+                      f"{not_run(total)} not run)")
+    text += ["", "Total: " + ", ".join(totals) + "."]
+    for script, status in sorted(base["failed"].items()):
+        where = "on both" if script in head["failed"] else "on the base alone"
+        text += ["", f"The self-test of `{script}` failed {where} ({status} on the base)."]
+    if reasons:
+        text += ["", "Failed:", ""] + [f"- {reason}" for reason in reasons]
+    text += ["", "| Script | Head |", "| --- | --- |"]
+    text += [f"| `{script}` | {share(pair)} |" for script, pair in sorted(after.items())]
+    return "\n".join(text) + "\n", reasons
+
+
+def compare(base, head):
+    with open(base) as first, open(head) as second:
+        text, reasons = comparison(json.load(first), json.load(second))
+    print(text, end="")
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a") as handle:
+            handle.write(text)
+    return 1 if reasons else 0
+
+
+# The small checkout of the self-test. A comment that opens with `@` names its line.
+SELFTEST_MAIN = '''#!/usr/bin/env python3
+import os
+import subprocess
+import sys
+
+top = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def called():
+    return 1  # @called
+
+
+def not_called():
+    return 2  # @not_called
+
+
+def selftest():  # @selftest
+    called()  # @in_selftest
+    subprocess.run([os.path.join(top, "script", "second")], check=True)
+    subprocess.run([os.path.join(top, "script", "hooks", "killed")])
+    subprocess.run([os.path.join(top, "agents", "role", "scripts", "bare")], check=True,
+                   env={"PATH": os.environ["PATH"]})
+
+
+class _Selftest:  # @class
+    value = 3  # @in_class
+
+
+if sys.argv[1:] == ["--selftest"]:
+    selftest()
+'''
+
+SELFTEST_SCRIPTS = {
+    "script/main": SELFTEST_MAIN,
+    "script/second": "#!/usr/bin/env -S python3 -I\nvalue = 1  # @ran\n",
+    "script/hooks/killed": "#!/usr/bin/env python3\nimport os\nimport signal\n"
+                           "value = 1  # @ran\nos.kill(os.getpid(), signal.SIGKILL)\n",
+    "agents/role/scripts/bare": "#!/usr/bin/env python3\nvalue = 1  # @ran\n",
+    "script/fails": "#!/usr/bin/env python3\nimport sys\n"
+                    "if sys.argv[1:] == ['--selftest']:\n    sys.exit(1)\n",
+    "script/system": "#!/usr/bin/python3 -I\nimport sys\n"
+                     "if sys.argv[1:] == ['--selftest']:\n    value = 1  # @ran\n",
+    "script/short": "#!/usr/bin/env python3\nimport short\nshort.main()  # @ran\n",
+    "script/short.py": "import sys\n\n\ndef main():\n"
+                       "    if sys.argv[1:] == ['--selftest']:\n        return 0\n",
+}
+
+
+def selftest_marked(script, mark):
+    """The number of the line of a self-test script that carries `# @<mark>`."""
+    for number, line in enumerate(SELFTEST_SCRIPTS[script].split("\n"), 1):
+        if line.endswith("# @" + mark):
+            return number
+    raise AssertionError(f"no line marked {mark} in {script}")
+
+
+def selftest_call(*arguments, summary=None):
+    environment = dict(os.environ)
+    environment.pop("GITHUB_STEP_SUMMARY", None)
+    if summary:
+        environment["GITHUB_STEP_SUMMARY"] = summary
+    return subprocess.run([sys.executable, os.path.abspath(__file__), *arguments],
+                          capture_output=True, text=True, env=environment)
+
+
+def selftest_measure(top, cases):
+    checkout = os.path.join(top, "checkout")
+    for script, text in SELFTEST_SCRIPTS.items():
+        path = os.path.join(checkout, script)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as handle:
+            handle.write(text)
+        if not script.endswith(".py"):
+            os.chmod(path, 0o755)
+    path = os.path.join(top, "measured.json")
+    done = selftest_call("measure", checkout, path)
+    if not os.path.exists(path):
+        cases.append(("measure writes a result", False, done.stdout + done.stderr))
+        return
+    with open(path) as handle:
+        result = json.load(handle)
+
+    def ran(script, mark):
+        return selftest_marked(script, mark) in result["scripts"].get(script, {}).get("run", [])
+
+    main = result["scripts"].get("script/main", {"lines": [], "run": []})
+    left_out = [selftest_marked("script/main", mark)
+                for mark in ("selftest", "in_selftest", "class", "in_class")]
+    cases += [
+        ("a called function has run", ran("script/main", "called"), main),
+        ("a function not called has not run",
+         selftest_marked("script/main", "not_called") in main["lines"]
+         and not ran("script/main", "not_called"), main),
+        ("selftest functions and classes are in neither list",
+         not set(left_out) & set(main["lines"] + main["run"]), main),
+        ("an isolated child is recorded", ran("script/second", "ran"), result),
+        ("a child killed by SIGKILL is recorded", ran("script/hooks/killed", "ran"), result),
+        ("a child with PATH alone is recorded", ran("agents/role/scripts/bare", "ran"), result),
+        ("a failed self-test is in failed, and measure exits 0",
+         result["failed"].get("script/fails") == 1 and done.returncode == 0,
+         (result["failed"], done.returncode)),
+        ("a script that names /usr/bin/python3 is recorded", ran("script/system", "ran"), result),
+        ("a script whose self-test is in its .py file is run", ran("script/short", "ran"),
+         result),
+    ]
+
+
+def selftest_result(run, lines=100, failed=None, python="3.12.0"):
+    entry = {"lines": list(range(1, lines + 1)), "run": list(range(1, run + 1))}
+    return {"python": python, "failed": failed or {}, "scripts": {"script/a": entry}}
+
+
+def selftest_compare(top, cases):
+    base = selftest_result(90)
+    failing = selftest_result(90, failed={"script/a": 1})
+    new = selftest_result(90)
+    new["scripts"]["script/new"] = {"lines": [1, 2], "run": []}
+    table = [
+        ("no change exits 0", base, base, 0, ""),
+        ("4 more lines not run exits 1 and names the script", base, selftest_result(86), 1,
+         "script/a: coverage fell"),
+        ("3 more lines not run exits 0", base, selftest_result(87), 0, ""),
+        ("tested lines removed exits 0", base, selftest_result(40, lines=50), 0, ""),
+        ("a new script at 0% exits 0", base, new, 0, "| `script/new` | - | 0.0% |"),
+        ("a self-test that newly fails exits 1", base, failing, 1,
+         "script/a: the self-test fails"),
+        ("a self-test that fails on both exits 0", failing, failing, 0, "failed on both"),
+        ("two Python versions exit 1", base, selftest_result(90, python="3.13.0"), 1,
+         "3.12.0 and 3.13.0"),
+    ]
+    paths = [os.path.join(top, name) for name in ("base.json", "head.json", "summary")]
+    for label, first, second, status, wanted in table:
+        for path, result in zip(paths, (first, second)):
+            with open(path, "w") as handle:
+                json.dump(result, handle)
+        done = selftest_call("compare", paths[0], paths[1])
+        cases.append((label, done.returncode == status and wanted in done.stdout,
+                      (done.returncode, done.stdout, done.stderr)))
+    done = selftest_call("compare", paths[0], paths[1], summary=paths[2])
+    summary = read_bytes(paths[2]).decode() if os.path.exists(paths[2]) else ""
+    cases.append(("GITHUB_STEP_SUMMARY gets the text", summary == done.stdout != "", summary))
+
+
+def selftest():
+    cases = []
+    with tempfile.TemporaryDirectory() as top:
+        selftest_measure(top, cases)
+        selftest_compare(top, cases)
+    bad = [(label, seen) for label, passed, seen in cases if not passed]
+    for label, seen in bad:
+        print(f"line_coverage selftest: {label}: {str(seen)[:600]}", file=sys.stderr)
+    if bad:
+        print(f"line_coverage selftest: {len(bad)} of {len(cases)} cases fail", file=sys.stderr)
+        return 1
+    print(f"line_coverage selftest: {len(cases)} cases pass")
+    return 0
+
+
+def main(argv):
+    if argv[1:] == ["--selftest"]:
+        return selftest()
+    if len(argv) == 4 and argv[1] == "measure":
+        return measure(argv[2], argv[3])
+    if len(argv) == 4 and argv[1] == "compare":
+        return compare(argv[2], argv[3])
+    print(__doc__.split("\n\n")[1], file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
