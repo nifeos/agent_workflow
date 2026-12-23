@@ -9,8 +9,10 @@
 `flash_tokens`, `flash_dollars`, `opus_tokens` and `minutes`. No key has a default and no option or
 variable gives another value.
 `run` exits 2 and names each missing key, or the key that is wrong. It also exits 2 while the fleet
-is paused, and while another canary runs (`canary.lock`). `run` and `stop` are refused inside a
-session the launcher started.
+is paused, while another canary runs (`canary.lock`), while a session of an earlier canary is still
+held, which it names, and when the sessions of an earlier run folder cannot be listed. So the newest
+run folder is always the one that `stop` must act on. `run` and `stop` are refused inside a session
+the launcher started.
 
 A run makes the folder `<state>/agent_workflow/canary/<UTC stamp>/`, where `<state>` is
 `$XDG_STATE_HOME` or `~/.local/state`, with `run.json`, `brief.md`, `report.txt` and the folders
@@ -29,6 +31,10 @@ unreadable for UNREADABLE_SECONDS, when a signal comes, or when the seat ends. A
 be read is never zero; tokens with a cost of 0 are such a count. The part of a count that can be
 read is still compared with its limit, since the whole is no smaller.
 
+The launcher is started in a session of its own, so that a Ctrl-C or a closed terminal signals the
+canary alone. A launcher that got the signal too would die before it named its session, while its
+detached child went on to start a seat that nothing records.
+
 However a run ends, it stops: it closes its own gate, and sends SIGTERM to each launcher it started
 itself, only while that process still has the start time recorded in `run.json`. Nothing is looked
 up by name, no process group is signaled and nothing gets SIGKILL: a killed launcher would leave its
@@ -36,8 +42,11 @@ opencode running and spending. A session whose lock is still held is reported as
 `stop` does the same for the newest run folder, for a canary that was killed.
 
 `run` prints its report and exits 0 for `canary ended`, else 1. `ended` means the limits held, not
-that an issue was merged. `stop` prints one `stopped`, `gone` or `still runs` line for each session,
-and exits 0, 1 when anything still runs or the gate could not be closed, or 2 with no run folder.
+that an issue was merged. The report's `commit` line says `with uncommitted changes` or `changes
+unknown` when the checkout is not known to be that commit; the canary still runs.
+
+`stop` prints one `stopped`, `gone` or `still runs` line for each session, and exits 0, 1 when
+anything still runs or the gate could not be closed, or 2 with no run folder.
 
 BUGS.
 - An Opus review's tokens are known only when it ends. The Opus limit therefore stops what comes
@@ -58,6 +67,11 @@ BUGS.
   `still runs`; run it again.
 - A launcher that gets a second SIGTERM while it handles the first can deadlock. A `stop` beside
   a `run` that reaches a limit at the same moment can send both; the seat is then `still runs`.
+- While a session of an earlier canary is still held, `run` refuses. One that `stop` cannot end,
+  because `run.json` does not name it, blocks `run` until the seat's `--timeout` ends it.
+- The launcher's cap on unfinished pull requests holds in the canary too, and it counts the fleet's:
+  at the limit, the seat can start no new lane unless the host's policy names the canary's
+  repository in `unfinished_exempt`.
 - Off Linux, a process's start time has a resolution of one second.
 - Nothing starts a junior, a returning senior or a waiting review yet.
 - It trusts the files in its own folder, which any process of the same user can write.
@@ -205,6 +219,16 @@ def write_file(path, text):
     os.replace(path + '.tmp', path)
 
 
+def checkout_changes(path):
+    """`none`, `uncommitted` or `unknown`: whether the checkout at `path` is its HEAD commit."""
+    junior, _module = modules()
+    # with --branch a success always prints a `##` line, so no output is a failure
+    lines = junior.git_out(path, 'status', '--porcelain', '--branch').splitlines()
+    if not lines:
+        return 'unknown'
+    return 'none' if len(lines) == 1 and lines[0].startswith('##') else 'uncommitted'
+
+
 def check_config(document):
     """`(config, problem)`: `config` has `repository` and the six limit keys; `problem` is the one
     line that refuses the document, naming the key."""
@@ -255,6 +279,7 @@ class Canary:
         self.unreadable = unreadable
         self.stop_seconds = stop_seconds
         self.launcher = LAUNCHER
+        self.checkout = ROOT
         self.folder = None
         self.env = None
         self.record = {}
@@ -314,7 +339,8 @@ class Canary:
             os.mkdir(os.path.join(folder, name), 0o700)
         self.attach(folder)
         self.record = {'repository': self.repository,
-                       'commit': junior.git_out(ROOT, 'rev-parse', 'HEAD'),
+                       'commit': junior.git_out(self.checkout, 'rev-parse', 'HEAD'),
+                       'changes': checkout_changes(self.checkout),
                        'limits': self.limits, 'started': junior.utc_now()}
         self.save()
 
@@ -351,9 +377,10 @@ class Canary:
     def run_launcher(self, arguments):
         """What the launcher printed. One that does not return gets SIGTERM, never SIGKILL."""
         with tempfile.TemporaryFile(mode='w+', encoding='utf-8', errors='replace') as out:
+            # a session of its own: the terminal's signal reaches the canary alone
             process = subprocess.Popen([self.launcher, *arguments], env=self.env,
                                        stdin=subprocess.DEVNULL, stdout=out,
-                                       stderr=subprocess.STDOUT)
+                                       stderr=subprocess.STDOUT, start_new_session=True)
             try:
                 process.wait(timeout=START_SECONDS)
             except subprocess.TimeoutExpired:
@@ -565,9 +592,11 @@ class Canary:
 
     def report(self, reason, reading, elapsed, still, error):
         limits = self.limits
+        changes = {'none': '', 'uncommitted': ' with uncommitted changes',
+                   'unknown': ', changes unknown'}[self.record.get('changes', 'unknown')]
         lines = ['canary ended' if reason is None else f'canary failed: {reason}',
                  f'repository {self.repository}',
-                 f"commit {self.record.get('commit')}",
+                 f"commit {self.record.get('commit') or 'unknown'}{changes}",
                  f"time {int(elapsed)} s of {limits['seconds']}",
                  f"sessions {'unknown' if reading['sessions'] is None else reading['sessions']} "
                  f"of {limits['sessions']}",
@@ -610,6 +639,27 @@ class Canary:
         if self.signal is None:
             self.signal = signal.Signals(signum).name
 
+    def earlier_runs(self):
+        """Why the run folders that are there refuse a new run, else None."""
+        folder = canary_folder(self.host_env)
+        for name in sorted(os.listdir(folder)):
+            run = os.path.join(folder, name)
+            if not os.path.isdir(run):
+                continue
+            earlier = Canary(env=self.host_env).attach(run)
+            try:
+                names = os.listdir(os.path.join(earlier.logs(), 'sessions'))
+                held = [n[:-len('.lock')] for n in sorted(names) if n.endswith('.lock')
+                        and lock_held(os.path.join(earlier.logs(), 'sessions', n))]
+            except FileNotFoundError:
+                continue
+            except OSError:
+                return f'canary: cannot read the sessions of {run}'
+            if held:
+                return (f'canary: an earlier canary left {held[0]} running; '
+                        f'use script/canary stop')
+        return None
+
     def run(self):
         """Steps 2 to 8: the gate, the lock, the folder, the seat, the watch, the stop."""
         _junior, module = modules()
@@ -627,6 +677,10 @@ class Canary:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 print('canary: another canary runs', file=sys.stderr)
+                return 2
+            refusal = self.earlier_runs()
+            if refusal:
+                print(refusal, file=sys.stderr)
                 return 2
             if threading.current_thread() is threading.main_thread():
                 previous = {sig: signal.signal(sig, self.handle) for sig in SIGNALS}
@@ -884,14 +938,17 @@ class Rig:
         self.recorded.append(found)
         return found
 
-    def fork(self, canary):
-        """The canary's `run` in a forked child, whose output is in `child.out`."""
+    def fork(self, canary, group=False):
+        """The canary's `run` in a forked child, whose output is in `child.out`; with `group`, the
+        child leads a process group of its own."""
         sys.stdout.flush()
         sys.stderr.flush()
         pid = os.fork()
         if pid == 0:
             code = 70
             try:
+                if group:
+                    os.setpgid(0, 0)
                 with open(self.path('child.out'), 'w', encoding='utf-8') as out:
                     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
                         code = canary.run()
@@ -1459,6 +1516,122 @@ def check_damaged(rig, expect):
            (1, True, True))
 
 
+def check_terminal(rig, expect):
+    """Case 21."""
+    # the window is short, so three tries
+    for attempt in range(3):
+        canary = rig.canary()
+        before = newest_run(rig.env)
+        child = rig.fork(canary, group=True)
+        seat_lock = []
+
+        def seat_locked():
+            folder = newest_run(rig.env)
+            if folder == before:
+                return False
+            canary.attach(folder)
+            seat_lock.extend(canary.sessions())
+            return bool(seat_lock)
+
+        deadline = time.monotonic() + 20
+        while not seat_locked() and time.monotonic() < deadline:
+            time.sleep(0.001)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(child, signal.SIGINT)
+        code = rig.reap(child)
+        with open(rig.path('child.out'), encoding='utf-8') as f:
+            out = f.read()
+        expect(21, f'SIGINT to the group, try {attempt + 1}',
+               (bool(seat_lock), code, first(out), canary.held()),
+               (True, 1, 'canary failed: signal SIGINT', []))
+
+
+def check_second_run(rig, expect):
+    """Case 22."""
+    canary = rig.canary()
+    rig.long_seat(canary)
+    child = rig.fork(canary)
+    expect(22, 'the child seats', wait_for(rig.seated), True)
+    canary.attach(newest_run(rig.env))
+    session = next(iter(canary.held()), None)
+    rig.launcher_of(canary, session)
+    os.kill(child, signal.SIGKILL)
+    rig.reap(child)
+    folders = sorted(os.listdir(canary_folder(rig.env)))
+    code, _out, err = quiet(rig.canary(seconds=3).run)
+    expect(22, 'a second run beside the first seat',
+           (code, err, sorted(os.listdir(canary_folder(rig.env)))),
+           (2, f'canary: an earlier canary left {session} running; use script/canary stop\n',
+            folders))
+    stopped, _out, _err = quiet(
+        lambda: command(['stop'], env=rig.env, table={100: (1, ['sh'])}, pid=100))
+    after = rig.ending_seat()
+
+    def then(seat):
+        rig.row(seat)
+        rig.done()
+
+    rig.after_start(after, then)
+    code, out, _err = quiet(after.run)
+    expect(22, 'a run after the stop', (stopped, code, first(out)), (0, 0, 'canary ended'))
+
+    broken = os.path.join(canary_folder(rig.env), '0')
+    os.makedirs(os.path.join(broken, 'cache', 'agent_workflow', 'opencode'))
+    with open(os.path.join(broken, 'cache', 'agent_workflow', 'opencode', 'sessions'), 'w',
+              encoding='utf-8'):
+        pass
+    folders = sorted(os.listdir(canary_folder(rig.env)))
+    code, _out, err = quiet(rig.canary(seconds=3).run)
+    expect(22, 'sessions that cannot be listed',
+           (code, err, sorted(os.listdir(canary_folder(rig.env)))),
+           (2, f'canary: cannot read the sessions of {broken}\n', folders))
+
+
+def check_commit(rig, expect):
+    """Case 23."""
+    checkout = rig.path('checkout')
+    plain = rig.path('plain')
+    os.makedirs(plain)
+    tracked = os.path.join(checkout, 'tracked')
+
+    def git(*args):
+        return subprocess.run(
+            ['git', '-C', checkout, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
+             *args], check=True, capture_output=True, text=True, timeout=30).stdout.strip()
+
+    def write(path, text):
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(text)
+
+    os.makedirs(checkout)
+    git('init', '-q')
+    write(tracked, 'one\n')
+    git('add', 'tracked')
+    git('commit', '-q', '-m', 'one')
+    head = git('rev-parse', 'HEAD')
+    launcher = rig.path('launcher')
+    write(launcher, '#!/bin/sh\nexit 1\n')
+    os.chmod(launcher, 0o755)
+
+    def check(label, path, changes, line):
+        canary = rig.canary()
+        canary.launcher, canary.checkout = launcher, path
+        _code, out, _err = quiet(canary.run)
+        junior, _module = modules()
+        record = junior.read_state(os.path.join(canary.folder, 'run.json')) or {}
+        expect(23, label,
+               (record.get('changes'), [l for l in out.split('\n') if l.startswith('commit ')]),
+               (changes, [line]))
+
+    check('a clean checkout', checkout, 'none', f'commit {head}')
+    write(tracked, 'two\n')
+    check('an edited file', checkout, 'uncommitted', f'commit {head} with uncommitted changes')
+    write(tracked, 'one\n')
+    write(os.path.join(checkout, 'untracked'), '')
+    check('an untracked file', checkout, 'uncommitted', f'commit {head} with uncommitted changes')
+    check('no repository', plain, 'unknown', 'commit unknown, changes unknown')
+
+
 def selftest():
     """Every case over the stand-ins, in scratch folders: no model and no network."""
     saved = dict(os.environ)
@@ -1473,7 +1646,7 @@ def selftest():
     checks = (check_refusals, check_sessions, check_tokens, check_opus, check_time,
               check_reused, check_isolation, check_unreadable, check_killed, check_ends,
               check_guard, check_signal, check_person, check_busy, check_no_session,
-              check_damaged)
+              check_damaged, check_terminal, check_second_run, check_commit)
     try:
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, 'bin'))
@@ -1484,7 +1657,10 @@ def selftest():
                     f.write(text)
                 os.chmod(os.path.join(tmp, 'bin', name), 0o755)
             with open(os.path.join(tmp, 'policy.toml'), 'w', encoding='utf-8') as f:
+                # the exempt repository keeps the launcher's cap on unfinished pull requests from
+                # reading GitHub
                 f.write('[host]\nslots = 6\nper_owner = 6\ndisk_floor_gb = 0\n'
+                        'unfinished_exempt = ["o/r"]\n'
                         'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
                         '[queue]\norder = "oldest-waiting-first"\n')
             for check in checks:
