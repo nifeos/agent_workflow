@@ -3,8 +3,6 @@
 set -eu
 
 REPO=$1
-ORG=${REPO%/*}
-NAME=${REPO#*/}
 # rehearsal: the scenario names each seat, so that the files of two seats do not mix
 OUT="$REHEARSAL_DIR/out/$REHEARSAL_SEAT"
 # rehearsal: the directory the session started in, as a model reads it
@@ -71,23 +69,10 @@ while read -r N; do
         refuse 3 "deps.py graph prints an edge into it"
     fi
 
-    # from agents/repo-owner.md: gh api graphql -f
-    # query='{repository(owner:"<owner>",name:"<repo>"){issue(number:<N>){blockedBy(first:20){nodes{state}}
-    # closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state}}
-    # timelineItems(last:100,itemTypes:[CROSS_REFERENCED_EVENT]){nodes{... on
-    # CrossReferencedEvent{source{... on PullRequest{number state body
-    # repository{nameWithOwner}}}}}}}}}' --jq '[.data.repository.issue as $i | ($i.blockedBy.nodes[] |
-    # select(.state == "OPEN") | "blockedBy"), ($i.closedByPullRequestsReferences.nodes[] |
-    # select(.state == "OPEN" or .state == "MERGED") | "closedBy"), ($i.timelineItems.nodes[].source |
-    # select(.state == "OPEN" or .state == "MERGED") | select((.body // "") | startswith("**Lane:**")) |
-    # (.repository.nameWithOwner == "<owner>/<repo>") as $same | select((.body // "") |
-    # test("(^|[^\\w])Part\\s+of\\s+(<owner>/<repo>" + (if $same then ")?" else ")" end) + "#<N>\\b";
-    # "i")) | "\(.repository.nameWithOwner)#\(.number) \(.state)")]'
-    gh api graphql -f "query={repository(owner:\"$ORG\",name:\"$NAME\"){issue(number:$N){blockedBy(first:20){nodes{state}} closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state}} timelineItems(last:100,itemTypes:[CROSS_REFERENCED_EVENT]){nodes{... on CrossReferencedEvent{source{... on PullRequest{number state body repository{nameWithOwner}}}}}}}}}" \
-        --jq '[.data.repository.issue as $i | ($i.blockedBy.nodes[] | select(.state == "OPEN") | "blockedBy"), ($i.closedByPullRequestsReferences.nodes[] | select(.state == "OPEN" or .state == "MERGED") | "closedBy"), ($i.timelineItems.nodes[].source | select(.state == "OPEN" or .state == "MERGED") | select((.body // "") | startswith("**Lane:**")) | (.repository.nameWithOwner == "'"$REPO"'") as $same | select((.body // "") | test("(^|[^\\w])Part\\s+of\\s+('"$REPO"'" + (if $same then ")?" else ")" end) + "#'"$N"'\\b"; "i")) | "\(.repository.nameWithOwner)#\(.number) \(.state)")]' \
-        > "$OUT/test4-$N" 2>&1
+    # from agents/repo-owner.md: deps.py refusals <owner>/<repo>#<N>
+    "$SCRIPTS/deps.py" refusals "$REPO#$N" > "$OUT/test4-$N" 2>&1
     # rehearsal: test 4 is checked, not only run
-    [ "$(cat "$OUT/test4-$N")" = "[]" ] ||
+    [ "$(cat "$OUT/test4-$N")" = "$REPO#$N clear" ] ||
         refuse 4 "it has an open blocker, an open or merged closing pull request or a lane pull request that names it"
 
     # from agents/repo-owner.md: script/opencode_junior status

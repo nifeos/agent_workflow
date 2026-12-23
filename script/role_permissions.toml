@@ -71,6 +71,11 @@ token = false
 permissions = {}
 token = false
 
+# no token from this table: the architect chooses the harness, model and permissions at launch.
+[roles.executive]
+permissions = {}
+token = false
+
 # no permission beyond #158's table; no token.
 [roles.stranger]
 permissions = {}

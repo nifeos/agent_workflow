@@ -394,6 +394,26 @@ a session, a shell or a shepherd makes:
 | any other `sonnet senior refused`, such as a security lane, a ready pull request, a list longer than one read shows, 10 starts in 24 hours, or a wait on a junior for which `script/opencode_junior wait <session> --timeout 0` prints `no detached session` | report it to the maintainer with the reason, clear any `parked: sweep (sonnet start)` row, and record none. The `sonnet` route lists the lane again at each sweep while its STOP stands, unless the body was edited after a review that followed the STOP: then record `parked: sweep (sonnet start)` instead of clearing it. Do not start it again for a cause that still holds: name it in the report with that cause |
 | ended with `Claude Code did not start the senior-engineer` | record `parked: sweep (sonnet start)`; the next sweep runs the command again |
 
+## The Opus senior
+
+Over a `claude_seniors` of 0 in the host policy's `[host]` (0 when absent), `script/orchestrator
+pass` starts the Claude Opus senior of a security lane, one labelled `security` or whose body states
+`Security: yes`, after an answered plan or final review and after its junior's end, and releases the
+owner line of an ended junior first (`script/orchestrator_sonnets.py`, "THE OPUS SENIORS"). At 0 the
+maintainer starts it as before. In `pass.log`, `claude-rests` says that a Claude senior did not
+start within the last 60 minutes, so the pass starts none; `opus-bound` that as many Claude seniors
+run as the host allows; `opus-held` why the pass holds the lane. The launcher refuses a second
+senior on the pull request.
+
+A sweep still reports such a lane to the maintainer. On a host whose policy sets `claude_seniors`,
+the maintainer leaves it to the pass, save a lane that the pass will not start, whose senior the
+maintainer still starts by hand, after taking the owner line. Such a lane is, for example, security
+work only by a file or by the issue it closes, which the pass does not find; or its owner line names
+an ended senior; or the pass holds it (`opus-held`); or the pass counts it as `opus-elsewhere`,
+since this host has no session or worktree of it, and no pass on its own host starts it.
+`script/orchestrator pass --dry-run` prints `skip opus` with the reason for a lane that is not due
+or whose owner line names an agent.
+
 ## The junior waiter
 
 A senior that ends with `WAITING junior <session> on <owner>/<repo>#<N>` has left a junior running
@@ -414,7 +434,8 @@ It holds, with the owner line as it is, or with the junior's owner written back 
 released it, a lane whose junior a Claude agent or an unknown one launched, a pull request labelled
 `security`, one with a `STOP sonnet-fallback` line, a junior whose worktree is gone, and a pull
 request on which six seniors started in 24 hours. The pass's next step releases and starts a lane
-with that line ("The Sonnet senior"), and the next sweep routes any other held lane. A lane whose
+with that line ("The Sonnet senior"), and a security lane on a host whose policy sets
+`claude_seniors` ("The Opus senior"), and the next sweep routes any other held lane. A lane whose
 returned senior ended without taking it gets the junior's owner back too, and the pass starts no
 other senior for that end.
 
@@ -508,7 +529,8 @@ When the Claude subscription's limit is reached, no reviewer runs and no Sonnet 
 wait stays on the line and the sweep leaves it standing until the limit resets, and a Sonnet senior
 waits and is tried again as a review is. The launcher is the test: `script/opencode_junior start`
 exits, or the Sonnet senior's run ends, with `Claude Code did not start the <who>` and the reason.
-A pass tries a Sonnet senior again after 60 minutes.
+A pass tries a Sonnet senior again after 60 minutes. On a host whose policy sets
+`claude_seniors`, a pass that has seen a refusal starts no Claude senior for 60 minutes.
 Do not assume the state; see the refusal. A review answers the wait as
 `script/stale_lanes` ("RULE 5") says. Only a review by a member of a trusted organization or by the
 reviewer's App counts; any other leaves the wait standing. The shepherd puts the reviewer on the
@@ -734,9 +756,9 @@ The session that runs the orchestrator starts the sweeps, from its own session, 
 runs. `script/orchestrator pass` starts a due sweep too, as the orchestrator's session does and by
 the same two records below. A person turns on the timer that runs passes with `script/orchestrator
 timer on`; no agent does. While `script/orchestrator status` says `timer on`, the orchestrator's
-session starts no sweep, no seat, no queued start, no watch run and no Sonnet senior of its own,
-since the passes do. It still writes the report line, and it runs the waiter for each sweep that
-`script/orchestrator status` lists, to read its maintainer items. Each sweep is one shepherd
+session starts no sweep, no seat, no queued start, no watch run and no Claude senior that a pass
+starts, since the passes do. It still writes the report line, and it runs the waiter for each sweep
+that `script/orchestrator status` lists, to read its maintainer items. Each sweep is one shepherd
 session, started from a checkout of nifeos/agent_workflow with `script/opencode_junior start
 <checkout> <brief> --agent shepherd --parent <uuid|none> --detach`, whose brief says `sweep the
 board`. A `watch` run is the other kind of shepherd session ("The watch run"). Both start detached;
@@ -918,7 +940,10 @@ The seat's run lasts until its lanes end, bounded by the seat's own `--timeout` 
 default); the launcher stops any lane still running when the seat's run ends, so a seat's `wait`
 prints `succeeded` or `failed` only after its lanes have ended. A seat runs at most `per_owner`
 lanes at once, the same value that bounds seats per repository; a host whose `per_owner` is below
-the free slots fills a seat's lanes only that far.
+the free slots fills a seat's lanes only that far. A seat's lane can also be refused while
+`status` shows free slots, when a pass keeps those slots for the work that waits
+(`slots kept <n> for waiting work, <m> free`). The seat then launches nothing more, as at
+`slots full`.
 
 A seating pass reads the repositories that have a ledger issue, in name order:
 
@@ -959,12 +984,18 @@ once that issue is closed. The orchestrator's session leaves such a repository a
 
 `script/orchestrator pass` also keeps to `seat_first`, `seat_skip` and `seats_max` in the `[pass]`
 section of the host's policy, and at the cap on unfinished pull requests it seats an owner for a
-ready issue only when the launcher would start its lane (`script/orchestrator_pass.py`, "THE
-SEATS"). The orchestrator's session keeps to the same values when it seats.
+ready or an untriaged issue only when the launcher would start its lane
+(`script/orchestrator_pass.py`, "THE SEATS"). The orchestrator's session keeps to the same values
+when it seats.
 
 A repository also gets its owner when tests 1 and 2 hold and `agents/repo-owner/scripts/ruling.py
 asks <owner>/<repo>` prints a line whose second word is `owner` or `review`, whatever test 4
 says: an ask waits on the owner.
+
+When tests 1 and 2 hold and a repository has neither an issue that passes test 4 nor such an ask,
+`script/orchestrator pass` also seats an owner there when an untriaged issue does not wait on its
+author (`agents/repo-owner/scripts/triage.py`, `for_owner`), after every repository that has one of
+the two.
 
 It seats one owner at a time, and only while `script/opencode_junior status` prints
 `slots <used>/<total>` with `<used>` below `<total>`; when the slots are full, the pass ends. It

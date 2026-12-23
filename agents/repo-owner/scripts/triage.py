@@ -129,6 +129,9 @@ a person or the orchestrator running `triage.py stale <owner>/<repo>...` and lau
 for each listed repository; no unattended timer or polling agent is added, and a scheduled trigger
 needs the configured decision-maker's approval.
 
+`script/orchestrator pass` reads `for_owner`, not `stale`, and starts a full owner run, never a
+triage-only run.
+
 Exit 0 on success, 1 when GitHub fails, 2 on bad usage.
 
 BUGS.
@@ -568,7 +571,9 @@ def created_at(issue):
         raise Failure(f"issue #{issue.get('number')}: bad createdAt {value!r}")
 
 
-def oldest_untriaged(repo, items, labels, trusted, settings):
+def for_owner(repo, items, labels, trusted, settings):
+    """The untriaged issues of `items` that an owner can act on, in the order of `items`: without
+    those not accepted, those held and incomplete, and those that wait on their author."""
     kept = []
     for issue in untriaged(items, labels):
         if not issue_accepted(repo, issue, trusted):
@@ -580,6 +585,11 @@ def oldest_untriaged(repo, items, labels, trusted, settings):
                 and not is_fleet_agent(issue, trusted, settings)):
             continue
         kept.append(issue)
+    return kept
+
+
+def oldest_untriaged(repo, items, labels, trusted, settings):
+    kept = for_owner(repo, items, labels, trusted, settings)
     if not kept:
         return None
     return min(kept, key=lambda issue: (created_at(issue), issue['number']))
@@ -1990,6 +2000,20 @@ def selftest():
                 cases.append(
                     ('stale reports an accepted outside issue', (rc, out),
                      (0, 'o/outside#50 48h\n')))
+                # not by age, so that the order of `items` shows
+                mine = [by_repo['o/old'][2], by_repo['o/old'][0], by_repo['o/old'][1],
+                        by_repo['o/heldcomplete'][0], held_fixture, by_repo['o/fleet'][0],
+                        by_repo['o/outside'][1]]
+                accepted_numbers.add(50)
+                got = for_owner('o/r', mine, labels, fleet_trust, settings)
+                accepted_numbers.clear()
+                cases.append(
+                    ('for_owner gives every issue an owner can act on',
+                     [i['number'] for i in got], [40, 105, 103, 50]))
+                got = for_owner('o/r', mine, labels, fleet_trust, settings)
+                cases.append(
+                    ('for_owner leaves out an issue that is not accepted',
+                     [i['number'] for i in got], [40, 105, 103]))
             finally:
                 globals()['now'] = saved_now
         finally:

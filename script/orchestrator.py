@@ -7,10 +7,10 @@ THE POLICY. `POLICY_ENV` (`AGENT_WORKFLOW_ORCHESTRATOR`) names an explicit TOML 
 variable is unset, the policy is `$XDG_CONFIG_HOME/agent_workflow/orchestrator.toml`, with
 `~/.config` when `XDG_CONFIG_HOME` is unset or empty. A policy that is absent falls back to
 `DEFAULTS` and says so once on stderr. A found file overlays `DEFAULTS` key by key; an unknown
-section or key, or a value of the wrong type or range, is refused. The thirteen keys are `slots`,
+section or key, or a value of the wrong type or range, is refused. The fourteen keys are `slots`,
 `per_owner`, `disk_floor_gb`, `reserve_usd`, `unfinished_limit`, `unfinished_exempt`,
-`prune_command`, `order`, `minutes_per_rank`, `starts_per_day`, `seat_first`, `seat_skip` and
-`seats_max`; `load_policy` adds `source`, the path it read or `built-in-defaults`.
+`claude_seniors`, `prune_command`, `order`, `minutes_per_rank`, `starts_per_day`, `seat_first`,
+`seat_skip` and `seats_max`; `load_policy` adds `source`, the path it read or `built-in-defaults`.
 
 `[host]` `unfinished_limit` and `unfinished_exempt` are read by the launcher's cap on unfinished
 pull requests (`script/unfinished_cap.py`). `unfinished_limit` is an integer at least 0 and is 24
@@ -20,6 +20,15 @@ the issues it blocks. Both come from `CAP_DEFAULTS`. A launcher from a checkout 
 that added them refuses a whole policy file that holds either (`unknown key`), so a person adds
 them only after the checkout that the fleet runs from has this code. Both names are provisional,
 minted by lane/unfinished-cap.
+
+`[host]` `claude_seniors` is the number of Claude Code seniors, Opus and Sonnet together, that the
+host runs at once. It is an integer at least 0 and is 0 when absent, from `CAP_DEFAULTS`: 0 starts
+no Opus senior. Over 0 the launcher also refuses an opencode senior on a lane shown to be security
+work, and reads the pull request for that. The bound refuses no Sonnet start. A checkout older than
+the key refuses a whole policy file that holds it (`unknown key`), so a person adds it only once
+every checkout on the host that starts runs has this code, and takes it out before one goes back
+behind it. The name `claude_seniors` is provisional, minted 2026-12-23 (UTC) in
+nifeos/agent_workflow#495.
 
 `[pass]` `starts_per_day` is read by `script/orchestrator pass` alone, is an integer at least 0
 (0 means that a pass starts nothing) and is 200 when absent, from `PASS_DEFAULTS`. It counts the
@@ -51,7 +60,8 @@ THE STATE. `default_state_path()` is `$XDG_STATE_HOME/agent_workflow/orchestrato
 `{"rows": [...], "queue": [...], "last_prune": null-or-object}`. `gate` is absent until it is
 first set, and an object after that; a null one refuses, as THE GATE says. `reviews` is absent
 until it is first written, and a list after that, as THE REVIEWS says; an entry of it has
-`failed_at` once a run of it has failed. A row is
+`failed_at` once a run of it has failed. `kept` is `{"slots": <integer over 0>, "at": <time>}`,
+the slots kept for the work that waits, and is absent when nothing is kept. A row is
 `{"session", "owner", "lane", "started", "heartbeat", "pid"}`; a queue entry is `{"requested",
 "owner", "lane", "args"}`, where `args` holds what a `start` needs to run again.
 
@@ -78,10 +88,11 @@ ADMISSION AND THE QUEUE. `admit` reclaims rows whose launch pid is gone, then ad
 slot and the requester's `per_owner` cap allow and, under `order = "earliest-deadline-first"`,
 no queued request whose owner is under `per_owner` has a deadline at or before the new
 request's. Otherwise it appends the request to the queue and names its position, with the
-reason (`slots full`, `per_owner cap` or `queued behind deadline <time>`); the launcher prints
-that line and exits 0. With `queue` false, a refusal records nothing and returns the same reason
-with no position; the launcher uses it for a seat lane, which is never queued. `drain` starts the request `next_index` names when a slot frees, or
-reports the same refusal with the queue unchanged. Under `order = "oldest-waiting-first"` (the
+reason (`slots full`, `per_owner cap`, `slots kept` or `queued behind deadline <time>`); the
+launcher prints that line and exits 0. With `queue` false, a refusal records nothing and returns
+the same reason with no position; the launcher uses it for a seat lane, which is never queued.
+`drain` starts the request `next_index` names when a slot frees, or reports the same refusal with
+the queue unchanged. Under `order = "oldest-waiting-first"` (the
 default) that is the oldest request. Under `"earliest-deadline-first"` a request's deadline is
 the time it was queued plus its rank (a queue entry's `args.rank`, 0 when it names none) times
 `minutes_per_rank`, and `drain` starts the earliest deadline, then the oldest request on a tie,
@@ -90,6 +101,18 @@ rank (`script/opencode_junior`). A `requested` time that does not parse counts a
 deadline never moves, so no request starves, and ranks keep their order however deep the queue
 grows. `register_pid` and `release` set and remove a row; `continue` resumes a session and
 takes no slot.
+
+A pass that leaves work waiting for want of a slot writes `kept` with `keep_slots`, and `admit`
+then refuses new work those slots: after the tests of `slots` and `per_owner` and before that of
+the deadline, a new start is refused as `slots kept <kept> for waiting work, <free> free` when the
+free slots are no more than `kept_slots` gives. New work is a request with `queue` true or one
+that names an `issue`, so a reviewer and a handed-off junior still take a kept slot. A start so
+refused goes where one for full slots goes. The note lasts `KEPT_MINUTES`, so it goes away by
+itself where no pass runs. It is an order of work and not a safety limit, so a damaged or old note
+refuses nothing. `drain` does not read it: a queued start waits already.
+
+Name: provisional, `kept`, `keep_slots`, `kept_slots` and `KEPT_MINUTES`, minted 2026-12-23 (UTC)
+by lane/451-kept-slots.
 
 THE REVIEWS. `reviews` holds the plan and final reviews that wait, apart from `queue`: those that
 found no slot and those that `script/review_wait add` queued. `drain` and `next_index` never read
@@ -169,12 +192,12 @@ DEFAULTS = {
 # The keys only `script/orchestrator pass` reads, apart from DEFAULTS, which the launcher's
 # self-test compares.
 PASS_DEFAULTS = {'starts_per_day': 200, 'seat_first': [], 'seat_skip': [], 'seats_max': None}
-# The launcher's cap on unfinished pull requests, apart from DEFAULTS for the same reason.
-CAP_DEFAULTS = {'unfinished_limit': 24, 'unfinished_exempt': []}
+# The launcher's bounds, apart from DEFAULTS for the same reason.
+CAP_DEFAULTS = {'unfinished_limit': 24, 'unfinished_exempt': [], 'claude_seniors': 0}
 UNFINISHED_ENTRY = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(#[1-9][0-9]*)?')
 SECTIONS = {
     'host': ('slots', 'per_owner', 'disk_floor_gb', 'reserve_usd', 'unfinished_limit',
-             'unfinished_exempt'),
+             'unfinished_exempt', 'claude_seniors'),
     'remediate': ('prune_command',),
     'queue': ('order', 'minutes_per_rank'),
     'pass': ('starts_per_day', 'seat_first', 'seat_skip', 'seats_max'),
@@ -196,6 +219,8 @@ REVIEW_TRIES = 3
 # How long a failed review rests: three tries then take five hours, the length of the
 # subscription's shorter limit.
 REVIEW_REST_MINUTES = 150
+# how long the slots that a pass keeps for the work that waits stay kept: two passes of the timer
+KEPT_MINUTES = 10
 
 
 class Error(Exception):
@@ -268,6 +293,9 @@ def _check_value(path, key, value):
     elif key == 'seats_max':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: seats_max must be an integer at least 0')
+    elif key == 'claude_seniors':
+        if not _is_int(value) or value < 0:
+            raise Error(f'{path}: claude_seniors must be an integer at least 0')
     elif key == 'unfinished_limit':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: unfinished_limit must be an integer at least 0')
@@ -292,7 +320,7 @@ def _overlay(path, document, values):
 
 
 def load_policy(env=None, announce=True):
-    """The flat policy: the thirteen keys and `source`. A missing default file falls back to
+    """The flat policy: the fourteen keys and `source`. A missing default file falls back to
     DEFAULTS, PASS_DEFAULTS and CAP_DEFAULTS and says so on stderr; an explicit file that is missing
     or bad is an Error."""
     env = os.environ if env is None else env
@@ -612,13 +640,48 @@ def _refuse(state, path, queue, owner, lane, request, reason):
     return {'admitted': False, 'position': len(state['queue']), 'reason': reason}
 
 
+def keep_slots(count, path=None):
+    """Keep `count` slots from new work from now; 0 keeps none. With 0 and nothing kept, it
+    writes nothing."""
+    path = default_state_path() if path is None else path
+    with locked(path):
+        state = load_state(path)
+        if count:
+            state['kept'] = {'slots': count, 'at': utc_now()}
+        elif 'kept' in state:
+            del state['kept']
+        else:
+            return
+        save_state(path, state)
+
+
+def kept_slots(state, now=None):
+    """The slots that `state` keeps from new work at `now`, an aware time that is the present one
+    when None. A note that is absent, damaged, in the future or `KEPT_MINUTES` old keeps none."""
+    note = state.get('kept')
+    if not isinstance(note, dict):
+        return 0
+    count = note.get('slots')
+    try:
+        at = datetime.datetime.strptime(note.get('at'), '%Y-%m-%dT%H:%M:%SZ').replace(
+            tzinfo=datetime.timezone.utc)
+    except (TypeError, ValueError):
+        return 0
+    if now is None:
+        now = datetime.datetime.now(datetime.timezone.utc)
+    if (not _is_int(count) or count <= 0
+            or not datetime.timedelta() <= now - at < datetime.timedelta(minutes=KEPT_MINUTES)):
+        return 0
+    return count
+
+
 def admit(policy, path, request, session, owner, lane, pid, measure=disk_free_gb,
           run_shell=run_shell, out=sys.stderr, queue=True):
     """Admit a start, or queue it and name its position.
 
-    Admit a start when a slot and the owner cap allow and, under earliest-deadline-first, no queued
-    request with a deadline at or before the new request's could take the slot; else queue it and
-    name its position.
+    Admit a start when a slot and the owner cap allow, the slot is not one kept from new work and,
+    under earliest-deadline-first, no queued request with a deadline at or before the new
+    request's could take the slot; else queue it and name its position.
     """
     with locked(path):
         state = load_state(path)
@@ -633,6 +696,11 @@ def admit(policy, path, request, session, owner, lane, pid, measure=disk_free_gb
         per_owner = policy['per_owner']
         if count >= per_owner:
             reason = f'per_owner cap {count}/{per_owner} for {owner}'
+            return _refuse(state, path, queue, owner, lane, request, reason)
+        new_work = queue or request.get('issue') is not None
+        kept = kept_slots(state)
+        if new_work and slots - len(rows) <= kept:
+            reason = f'slots kept {kept} for waiting work, {slots - len(rows)} free'
             return _refuse(state, path, queue, owner, lane, request, reason)
         if policy['order'] == DEADLINE_ORDER:
             entry = _requested(owner, lane, request)

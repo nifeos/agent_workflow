@@ -514,10 +514,18 @@ is empty, in which case the brief says the repository has no claim command. It n
 like, the stop conditions and the driver. The brief is the breakdown; do not write a separate plan.
 
 A senior marks its pull request ready and arms it once the final review is clean on the current head
-(`agents/senior-engineer.md`, "Ready and arm"), so a senior's brief says nothing about it. When you
-withhold it, the brief says so and gives the reason: `Do not mark this pull request ready and do not
-arm it: <why>.` The senior copies that line into the pull request body. A junior does either only
-when its brief says so.
+(`agents/senior-engineer.md`, "Ready and arm"). A brief gives no permission for it, since none is
+needed. Every senior's brief says how the lane ends, in these words:
+
+    Take this lane until its pull request is armed. If something stops you first, end as your
+    definition says for it, with a `WAITING` or `STOP` line or an `Ask:` comment on the pull request.
+    Never end with an open draft that has none of these, unless this brief withholds the arming or
+    your definition says to report the pull request instead.
+
+When you withhold the arming, the brief also says so and gives the reason: `Do not mark this pull
+request ready and do not arm it: <why>.` The senior copies that line into the pull request body, and
+the lane then ends when only the arming is left. A junior marks ready or arms only when its brief
+says so.
 
 Choose the role:
 
@@ -582,7 +590,7 @@ on to new issues.
   closes. The brief's first line is `plan-review <review URL> <owner>/<repo>#<N>` or `final-review
   <review URL> <owner>/<repo>#<N>`, where `<review URL>` is the newest comment or review by a
   trusted author that opens a review. The brief also says to take the owner line first and to stop
-  at another live owner. It says nothing about marking ready or arming ("Delegation"). Start none
+  at another live owner. It says how the lane ends, in the words of "Delegation". Start none
   while `script/opencode_junior status` prints a `row` with `agent=senior-engineer` whose `target=`
   is this pull request or the issue it closes, or a `queued` line whose `worktree=` is this pull
   request's worktree: an earlier start runs or waits there.
@@ -623,23 +631,21 @@ An issue is launchable when all six tests hold. The action scripts are in
    merging, still prints its edge; the ledger's Blocked names the issue and the still-blocking
    target. An `<owner>/<repo>#<N> untrusted intake` line refuses the issue too: its edges were
    not read.
-4. GitHub records no open blocker, no open or merged pull request that closes it, and no open or
-   merged lane pull request whose body names it as part of its work. A lane pull request is one
-   whose body's first line is the owner line (`skills/queue/SKILL.md`, "The owner line"). Naming
-   the issue as part of its work is `Part of #<N>` or `Part of <owner>/<repo>#<N>`, matched
-   case-insensitively as a whole reference with whitespace allowed between `Part`, `of` and the
-   reference. A list names only its first issue (`Part of #6 and #7` names #6, not #7); a
-   numbered part (`part 2 of #7`) and a URL (`Part of https://github.com/o/r/issues/7`) name
-   none. The bare form counts only from the issue's own repository. A reference in a code span
-   counts, because lanes declare their part that way. The command reads the issue's blockers,
-   closing pull requests and 100 most recent cross-referenced events, in any repository, and
-   prints `[]` when test 4 holds; a non-empty array names each open blocker (`blockedBy`), open or
-   merged closing pull request (`closedBy`), or open or merged lane pull request with its state
-   (`<owner>/<repo>#<M> OPEN` or `<owner>/<repo>#<M> MERGED`) that refuses the issue:
+4. `deps.py refusals <owner>/<repo>#<N>` prints `<owner>/<repo>#<N> clear`. Otherwise it prints one
+   line for each thing that refuses the issue. An exit 1 is a read that failed, and refuses it too.
 
-   ```
-   gh api graphql -f query='{repository(owner:"<owner>",name:"<repo>"){issue(number:<N>){blockedBy(first:20){nodes{state}} closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state}} timelineItems(last:100,itemTypes:[CROSS_REFERENCED_EVENT]){nodes{... on CrossReferencedEvent{source{... on PullRequest{number state body repository{nameWithOwner}}}}}}}}}' --jq '[.data.repository.issue as $i | ($i.blockedBy.nodes[] | select(.state == "OPEN") | "blockedBy"), ($i.closedByPullRequestsReferences.nodes[] | select(.state == "OPEN" or .state == "MERGED") | "closedBy"), ($i.timelineItems.nodes[].source | select(.state == "OPEN" or .state == "MERGED") | select((.body // "") | startswith("**Lane:**")) | (.repository.nameWithOwner == "<owner>/<repo>") as $same | select((.body // "") | test("(^|[^\\w])Part\\s+of\\s+(<owner>/<repo>" + (if $same then ")?" else ")" end) + "#<N>\\b"; "i")) | "\(.repository.nameWithOwner)#\(.number) \(.state)")]'
-   ```
+   - `blockedBy`: an open blocker that GitHub records.
+   - `closedBy`: an open or merged pull request that closes it.
+   - `<owner>/<repo>#<M> OPEN` or `<owner>/<repo>#<M> MERGED`: a lane pull request, in any
+     repository, whose body says `Part of #<N>` or `Part of <owner>/<repo>#<N>`. The bare form counts
+     only from the issue's own repository.
+   - `<owner>/<repo>#<M> OPEN (branch)`: an open lane pull request of the issue's own repository, on
+     a branch `lane/<N>-...`, that refers to the issue in any form, such as `Refs #<N>`. Name it in
+     the report: its body should say `Part of` or `Closes`.
+
+   A lane pull request is one whose body's first line is the owner line (`skills/queue/SKILL.md`,
+   "The owner line"). One that only mentions the issue does not refuse it. The docstring of `deps.py`
+   has the whole rule, with the forms of `Part of` that count.
 
    When only merged lane pull requests refuse an issue, and it still has work that no open issue
    carries, file that work as its own issue (`skills/writing/SKILL.md`, "Filing an issue") and name
@@ -657,7 +663,7 @@ An issue is launchable when all six tests hold. The action scripts are in
 `script/opencode_junior status --line` counts the issues that pass tests 1 to 4 across every
 repository with a ledger, by calling these scripts. The count may be up to 5 minutes old, so launch
 a lane on the tests and never on the count. A change to those tests changes that count too,
-and its selftest. Until nifeos/agent_workflow#414 lands, its test 4 does not read `Part of` lanes,
+and its selftest. Until nifeos/agent_workflow#414 lands, its test 4 reads no lane pull request,
 so it counts some issues that test 4 refuses.
 
 Take the issues in the ledger's Next order, which is authoritative; a launchable issue that Next
