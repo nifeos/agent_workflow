@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Test the opencode plugin that runs the rule hook, opencode/plugins/rule_hook/index.ts.
+
+    script/rule_hook_plugin_test
+
+The plugin stands between every shell call of an opencode agent and the rule hook. These cases check
+that it refuses what the hook refuses, and refuses every call when the hook cannot run. It runs the
+plugin through script/fixtures/rule_hook/driver.mjs, on this checkout's plugin and hook, and on a
+copy of the plugin beside a stand-in hook. The commands a case names are only text: nothing runs
+them.
+
+The plugin is TypeScript and the test adds no dependency. It takes the first of these that runs a
+small TypeScript file it writes itself: `node` on PATH (22.18 or later strips the types by itself),
+else `opencode` on PATH with `BUN_BE_BUN=1`, which makes opencode's binary run a file as Bun does and
+starts no session. Every run gets an environment built from nothing, with a scratch home and agent
+ledger.
+
+It prints one line for each failed case, and exits 1 when a case fails or no runtime is found; else
+it prints the number of cases that pass and exits 0.
+
+BUGS. The context is a stand-in, so a change in opencode's own plugin interface is not seen, and
+neither is whether opencode loads the plugin. `execute.after` is not tested. The hook's 15 second
+limit is not tested, since that would take 15 seconds.
+
+Provisional name, minted 2026-12-23 (UTC) under nifeos/agent_workflow#446.
+"""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PLUGIN = Path('opencode', 'plugins', 'rule_hook', 'index.ts')
+HOOK = Path('script', 'hooks', 'refuse-rule-breaks')
+DRIVER = ROOT / 'script' / 'fixtures' / 'rule_hook' / 'driver.mjs'
+TIMEOUT = 120
+UUID = r'[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}'
+NOT_RUN = 'rule_hook: the rule hook did not run'
+
+PROMPT = 'Do the thing.'
+STATUS = ['shell', {'command': 'git status'}]
+SUBAGENT = ['subagent', {'agent': 'junior-engineer', 'description': 'a task', 'prompt': PROMPT}]
+
+
+def scratch_env(folder, extra):
+    """The environment of one run, built from nothing, with its state under `folder`."""
+    env = {'PATH': os.environ.get('PATH', os.defpath),
+           'HOME': str(folder / 'home'),
+           'XDG_STATE_HOME': str(folder / 'state'),
+           'XDG_CACHE_HOME': str(folder / 'cache'),
+           'XDG_CONFIG_HOME': str(folder / 'config'),
+           'AGENT_WORKFLOW_LEDGER': str(folder / 'agents.jsonl')}
+    (folder / 'home').mkdir(parents=True, exist_ok=True)
+    env.update(extra)
+    return env
+
+
+def find_runtime(tmp):
+    """(path, extra environment) of the first runtime that runs the probe, or None."""
+    probe = tmp / 'probe.ts'
+    probe.write_text('const probe: string = "probe ran";\nconsole.log(probe);\n', encoding='utf-8')
+    for name, extra in (('node', {}), ('opencode', {'BUN_BE_BUN': '1'})):
+        path = shutil.which(name)
+        if path is None:
+            continue
+        try:
+            run = subprocess.run([path, str(probe)], capture_output=True, text=True,
+                                 env=scratch_env(tmp / f'probe-{name}', extra), timeout=TIMEOUT)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if run.returncode == 0 and run.stdout.strip() == 'probe ran':
+            return path, extra
+    return None
+
+
+def drive(runtime, folder, plugin, pairs):
+    """(results, None) from one driver run, or (None, why the run failed)."""
+    path, extra = runtime
+    env = scratch_env(folder, extra)
+    try:
+        run = subprocess.run([path, str(DRIVER), str(plugin), str(folder), json.dumps(pairs)],
+                             capture_output=True, env=env, cwd=folder, timeout=TIMEOUT)
+        status, out, err = run.returncode, run.stdout, run.stderr
+    except subprocess.TimeoutExpired as expired:
+        status, out, err = f'none, out of time after {TIMEOUT}s', expired.stdout, expired.stderr
+    results = []
+    for line in (out or b'').decode('utf-8', 'replace').splitlines():
+        try:
+            results.append(json.loads(line))
+        except ValueError:
+            pass
+    if status != 0 or len(results) < len(pairs):
+        tail = (err or b'').decode('utf-8', 'replace')[-600:]
+        return None, f'the driver failed: exit status {status}, standard error ends {tail!r}'
+    return results, None
+
+
+def refused(result, start):
+    return result['ok'] is False and result.get('message', '').startswith(start)
+
+
+def stand_in(folder, script, mode=0o755):
+    """A scratch tree of the checkout's shape: the plugin, and `script` as the hook, or none."""
+    plugin = folder / 'tree' / PLUGIN
+    plugin.parent.mkdir(parents=True)
+    shutil.copyfile(ROOT / PLUGIN, plugin)
+    if script is not None:
+        hook = folder / 'tree' / HOOK
+        hook.parent.mkdir(parents=True)
+        # Read the event before exiting, so that the plugin's write never meets a closed pipe.
+        hook.write_text('#!/bin/sh\ncat >/dev/null\n' + script + '\n', encoding='utf-8')
+        hook.chmod(mode)
+    return plugin
+
+
+def ledger_parent_line(result, folder):
+    """Whether the prompt got the child's line, whose parent is the ledger's row for ses_test."""
+    ledger = folder / 'agents.jsonl'
+    rows = []
+    if ledger.exists():
+        rows = [json.loads(line) for line in ledger.read_text(encoding='utf-8').splitlines()]
+    parents = {row['agent'] for row in rows if row.get('handle') == 'ses_test'}
+    found = re.fullmatch(f'Agent: {UUID} · Parent: ({UUID})\n\n{re.escape(PROMPT)}',
+                         result['input'].get('prompt', ''))
+    return result['ok'] and found is not None and parents == {found[1]}
+
+
+def runs(tmp):
+    """Each driver run: its folder, the plugin, the pairs, and its cases. A case is a label, what
+    it wants, and a check of the run's results."""
+    real = ROOT / PLUGIN
+    yield (tmp / 'status', real, [STATUS], [
+        ('git status goes through', 'it allowed, its input unchanged',
+         lambda r, _: r[0]['ok'] and r[0]['input'] == STATUS[1])])
+    yield (tmp / 'refusals', real,
+           [['shell', {'command': 'git stash'}], ['bash', {'command': 'git push --force'}]], [
+               ('git stash is refused', 'a refusal by the rule stash',
+                lambda r, _: refused(r[0], 'refuse-rule-breaks [stash]:')),
+               ('git push --force is refused', 'a refusal by the rule force-push',
+                lambda r, _: refused(r[1], 'refuse-rule-breaks [force-push]:'))])
+    yield (tmp / 'read', real, [['read', {'path': 'README.md'}]], [
+        ('a tool it does not judge goes through', 'it allowed', lambda r, _: r[0]['ok'])])
+    yield (tmp / 'line', real, [STATUS, SUBAGENT], [
+        ('a subagent prompt gets the child line',
+         'the line, a blank line and the prompt, under the ledger row of ses_test',
+         lambda r, folder: r[0]['ok'] and ledger_parent_line(r[1], folder))])
+    for folder, label, script, mode in (
+            ('absent', 'no hook file', None, 0o755),
+            ('not-executable', 'a hook that is not executable', 'exit 0', 0o644),
+            ('exit-1', 'a hook that exits 1', 'exit 1', 0o755),
+            ('signal', 'a hook ended by a signal', 'kill -TERM $$', 0o755)):
+        yield (tmp / folder, stand_in(tmp / folder, script, mode), [STATUS, SUBAGENT], [
+            (label, f'both refused with a message that begins {NOT_RUN!r}',
+             lambda r, _: all(refused(x, NOT_RUN) for x in r))])
+    folder = tmp / 'exit-2'
+    yield (folder, stand_in(folder, 'echo why >&2\nexit 2'), [STATUS, SUBAGENT], [
+        ('a hook that exits 2', "both refused with exactly 'why'",
+         lambda r, _: all(x['ok'] is False and x.get('message') == 'why' for x in r))])
+
+
+def main():
+    failed, total = [], 0
+    with tempfile.TemporaryDirectory() as name:
+        tmp = Path(name)
+        runtime = find_runtime(tmp)
+        if runtime is None:
+            print('rule_hook_plugin_test: needs node 22.18 or later, or opencode, on PATH')
+            return 1
+        for folder, plugin, pairs, cases in runs(tmp):
+            results, why = drive(runtime, folder, plugin, pairs)
+            for label, want, check in cases:
+                total += 1
+                if results is None:
+                    failed.append(f'{label}: {why}')
+                elif not check(results, folder):
+                    failed.append(f'{label}: got {results!r}, want {want}')
+    for line in failed:
+        print(f'rule_hook_plugin_test: {line}')
+    if failed:
+        return 1
+    print(f'rule_hook_plugin_test: {total} cases pass')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
