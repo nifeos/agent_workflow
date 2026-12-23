@@ -62,14 +62,15 @@ You set these dials, within these limits:
 | Slots | `slots` | at most 24 |
 | Cap on unfinished pull requests | `unfinished_limit` | 16 to 32 |
 | Owners seated at once | `seats_max` | at most 4 |
-| Which repositories go first | `seat_first` and `seat_skip` | no limit |
+| Which repositories go first | `seat_first` | no limit |
 | Which issues go first | the directions file | no limit |
 
-You also maintain `unfinished_exempt`, the list of exemptions from the cap. These six keys are in
+You also maintain `unfinished_exempt`, the list of exemptions from the cap. These five keys are in
 the host policy file; `script/orchestrator.py` ("THE POLICY") says where that file is, what each
-key does and when a key may be added. Change no other key: `starts_per_day` and the rest are the
-architect's. An absent `seats_max` is no limit: add it when "THE POLICY" allows, and take it
-out only when a checkout goes back behind it, as that section says. After each edit run
+key does and when a key may be added. Change no other key. `starts_per_day` and the rest are the
+architect's, and so is `seat_skip`: it is not an order, because a pass seats no owner in a listed
+repository, even for an ask. An absent `seats_max` is no limit: add it when "THE POLICY" allows,
+and take it out only when a checkout goes back behind it, as that section says. After each edit run
 `script/orchestrator status` in the checkout that the fleet runs from. It exits 1 on a file that its
 own checkout cannot read, and says nothing about an older one.
 
@@ -113,7 +114,7 @@ do what its definition or a skill forbids.
     only `status`. The rest start, end or hold runs, and a person runs them.
   - When live machinery is broken, tell the maintainer what to run, and file an escaped defect so
     that the machine fixes it next time.
-  - The exceptions are the six keys under Dials, the directions file, and your log and readings
+  - The exceptions are the five keys under Dials, the directions file, and your log and readings
     beside it.
 - **Evidence.** Every issue and answer cites a measurement. Every provisional ruling states what
   would reverse it. Name an unknown together with the check that would settle it.
