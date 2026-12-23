@@ -19,10 +19,11 @@ are those of the compiled code. A function or class at the top of a module whose
 
 A self-test that exits with a failure is run once more, and counts as failed only when the second
 run fails too; one that runs out of time is not repeated. The lines of both runs count. It prints
-one line for each run of a self-test with its exit status and seconds, and the last 40 lines of
-standard error for one that did not exit 0. It exits 0 when the result is written, even when a
-self-test failed, since `compare` decides, and 2 on a wrong call or a Python without
-`sys.monitoring`.
+one line for each run of a self-test with its exit status and seconds, and the whole standard error
+of a run that did not exit 0. A self-test whose second run passes is printed as such, and `compare`
+names it. Only the job `coverage` runs `measure` on this repository, so `lint` and `rehearsal` run
+nothing twice. It exits 0 when the result is written, even when a self-test failed, since `compare`
+decides, and 2 on a wrong call or a Python without `sys.monitoring`.
 
 `compare` prints a Markdown table of the scripts whose numbers differ, the totals, and every
 script's share on the head, and appends the same text to the file `GITHUB_STEP_SUMMARY` names when
@@ -40,8 +41,9 @@ not recorded. The shell scripts and the TypeScript plugin are not measured, and 
 `script/session_path/gh` and the programs under `script/fixtures/`. A stand-in at the top of a
 module is counted as code unless `selftest` is in its name. A program with no `--selftest`, such as
 `script/rehearsal` and `script/rule_hook_plugin_test`, is listed with only the lines that other
-self-tests run. A fall of up to 3 lines is not seen. A self-test that fails now and then on the
-head is not reported when its second run passes; both runs are in the log.
+self-tests run. A fall of up to 3 lines is not seen. A self-test that fails now and then does not
+fail the comparison when its second run passes; it is named there, and the first run's standard
+error is in the log. The second run can go once nifeos/agent_workflow#403 is fixed.
 
 Name: provisional, minted 2026-12-23 (UTC) by lane/446-line-coverage (#446).
 """
@@ -186,6 +188,7 @@ def measure(checkout, result):
     root = os.path.realpath(checkout)
     scripts = scripts_of(root)
     failed = {}
+    retried = {}
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
         scratch = os.path.realpath(temporary)
         data = os.path.join(scratch, "lines")
@@ -199,18 +202,22 @@ def measure(checkout, result):
             if not has_self_test(root, script):
                 continue
             # A failure is run once more, so that one failure of a self-test that depends on timing
-            # does not count. One out of time is not: two limits exceed the job's own.
+            # does not count. One out of time is not: two limits exceed the job's own. It can go
+            # once nifeos/agent_workflow#403 is fixed.
             for _ in range(2):
                 start = time.monotonic()
                 status = run_self_test(root, script, programs, home, errors)
                 text = status if status == OUT_OF_TIME else f"exit {status}"
                 print(f"{script}: {text}, {time.monotonic() - start:.1f} s", flush=True)
                 if status == 0:
-                    failed.pop(script, None)
+                    if script in failed:
+                        retried[script] = failed.pop(script)
+                        print(f"{script}: failed once, and a second run passed", flush=True)
                     break
                 failed[script] = status
-                last = read_bytes(errors).decode(errors="replace").splitlines()[-40:]
-                print("\n".join(f"  {line}" for line in last), flush=True)
+                lines = read_bytes(errors).decode(errors="replace").splitlines()
+                if lines:
+                    print("\n".join(f"  {line}" for line in lines), flush=True)
                 if status == OUT_OF_TIME:
                     break
         ran = {}
@@ -221,6 +228,7 @@ def measure(checkout, result):
     out = {
         "python": platform.python_version(),
         "failed": failed,
+        "retried": retried,
         "scripts": {script: {"lines": sorted(lines),
                              "run": sorted(lines & ran.get(script, set()))}
                     for script, lines in can_run.items()},
@@ -286,6 +294,10 @@ def comparison(base, head):
     for script, status in sorted(base["failed"].items()):
         where = "on both" if script in head["failed"] else "on the base alone"
         text += ["", f"The self-test of `{script}` failed {where} ({status} on the base)."]
+    for side, result in (("base", base), ("head", head)):
+        for script, status in sorted(result["retried"].items()):
+            text += ["", f"The self-test of `{script}` failed once on the {side} ({status}) and "
+                         "passed on a second run."]
     if reasons:
         text += ["", "Failed:", ""] + [f"- {reason}" for reason in reasons]
     text += ["", "| Script | Head |", "| --- | --- |"]
@@ -350,6 +362,7 @@ SELFTEST_SCRIPTS = {
                    "    path = os.path.join(os.environ['HOME'], 'once')\n"
                    "    if not os.path.exists(path):\n"
                    "        open(path, 'w').close()\n"
+                   "        print('once failed', file=sys.stderr)\n"
                    "        sys.exit(1)\n",
     "script/system": "#!/usr/bin/python3 -I\nimport sys\n"
                      "if sys.argv[1:] == ['--selftest']:\n    value = 1  # @ran\n",
@@ -416,7 +429,10 @@ def selftest_measure(top, cases):
         ("a self-test that fails the first time only is not in failed, and both runs are printed",
          "script/once" not in result["failed"]
          and done.stdout.count("script/once: exit 1,") == 1
-         and done.stdout.count("script/once: exit 0,") == 1,
+         and done.stdout.count("script/once: exit 0,") == 1
+         and result["retried"] == {"script/once": 1}
+         and "  once failed" in done.stdout
+         and "script/once: failed once, and a second run passed" in done.stdout,
          (result["failed"], done.stdout)),
         ("a script that names /usr/bin/python3 is recorded", ran("script/system", "ran"), result),
         ("a script whose self-test is in its .py file is run", ran("script/short", "ran"),
@@ -424,9 +440,10 @@ def selftest_measure(top, cases):
     ]
 
 
-def selftest_result(run, lines=100, failed=None, python="3.12.0"):
+def selftest_result(run, lines=100, failed=None, python="3.12.0", retried=None):
     entry = {"lines": list(range(1, lines + 1)), "run": list(range(1, run + 1))}
-    return {"python": python, "failed": failed or {}, "scripts": {"script/a": entry}}
+    return {"python": python, "failed": failed or {}, "retried": retried or {},
+            "scripts": {"script/a": entry}}
 
 
 def selftest_compare(top, cases):
@@ -444,6 +461,9 @@ def selftest_compare(top, cases):
         ("a self-test that newly fails exits 1", base, failing, 1,
          "script/a: the self-test fails"),
         ("a self-test that fails on both exits 0", failing, failing, 0, "failed on both"),
+        ("a self-test that passed on its second run exits 0 and is named", base,
+         selftest_result(90, retried={"script/a": 1}), 0,
+         "failed once on the head (1) and passed on a second run"),
         ("two Python versions exit 1", base, selftest_result(90, python="3.13.0"), 1,
          "3.12.0 and 3.13.0"),
     ]
