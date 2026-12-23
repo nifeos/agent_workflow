@@ -50,6 +50,8 @@ CI also runs `script/opencode_junior --selftest`, `script/trial_log --selftest`,
 junior's double fork, `setsid` and lock must behave as on Linux, `fcntl.flock` must behave as it
 does there (across an `exec` too), and so must the `ps` output `script/owner_state` reads.
 `script/stranger_run --selftest` checks the stranger runner's verdicts without starting a container.
+`script/rule_hook_plugin_test` checks that the opencode plugin refuses what the rule hook refuses, and
+refuses every call when the hook cannot run.
 A separate job, `rehearsal`, runs `script/rehearsal` on every pull request, every merge-group check
 and every push to `main`; "The rehearsal" below says what it covers. A pull request merges with a
 merge commit whose message is the pull request's title and body, so the specification at the top of
@@ -238,14 +240,15 @@ you then delete.
 
 Under opencode the same script runs through `opencode/plugins/rule_hook`, before every shell and
 `subagent` tool call, with `"harness": "opencode"` in the event: a shell call carries the session
-id, its parent session and its first message, and a `subagent` call is an Agent call. The hook
-binds the session's row to the line its brief names, or mints it under its parent session, and at
-a `subagent` call it mints the child and puts the child's line at the top of its prompt. An
-opencode junior's owner string is `opencode@<host>/<its uuid>`, from the row `script/opencode_junior`
-mints for it ("Agent IDs"). The plugin loads only when opencode runs with `OPENCODE_CONFIG_DIR` at
-this repository's `opencode/`, which `script/opencode_junior` sets; the machine's global opencode
-configuration does not change. Unlike Claude Code, the plugin refuses the command when the hook
-cannot run.
+id, its parent session and its first message, and a `subagent` call is an Agent call.
+`script/rule_hook_plugin_test` covers the plugin's refusals and the child's line, with a stand-in
+for opencode's context. The hook binds the session's row to the line its brief names, or mints it
+under its parent session, and at a `subagent` call it mints the child and puts the child's line at
+the top of its prompt. An opencode junior's owner string is `opencode@<host>/<its uuid>`, from the
+row `script/opencode_junior` mints for it ("Agent IDs"). The plugin loads only when opencode runs
+with `OPENCODE_CONFIG_DIR` at this repository's `opencode/`, which `script/opencode_junior` sets;
+the machine's global opencode configuration does not change. Unlike Claude Code, the plugin refuses
+the command when the hook cannot run.
 
 The prose in `agents/*.md` stays the rule, because the hook covers only machines where it is wired;
 force-push and branch deletion are also refused on the server by a ruleset.
