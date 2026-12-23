@@ -58,27 +58,29 @@ stops after the configured budget. An issue is acted on when its author is trust
 or `trust.py` accepts it (`trust.acceptance`); an issue that is not accepted is printed as
 `#<number> untrusted intake`, with no title, body or comment, is neither labelled nor commented on,
 and does not count against the budget. An acceptance check that raises `config.Failure` withholds
-the issue. An issue with the six labelled fields, Customer, Driver, Scope or What,
-Acceptance, Dependencies or Needs or a non-empty `Blocked-by:` or `Blocked by:` line, and Priority,
-bold or plain and case-insensitive, each with non-empty text after the colon or written as an issue
-form renders it (a `### <name>` heading whose section, up to the next heading, holds text other than
+the issue. An issue with the six labelled fields, Customer, Driver, Scope or What, Acceptance,
+Dependencies or Needs or a non-empty `Blocked-by:` or `Blocked by:` line, and Priority, bold or
+plain and case-insensitive, each with non-empty text after the colon or written as an issue form
+renders it (a `### <name>` heading whose section, up to the next heading, holds text other than
 `_No response_`), gets the configured primary ready label (`labels.primary_ready`). An issue without
 them gets one comment, `Triage: missing <names>.`, with the missing names in field order joined by a
 comma and a space, and no ready label. An issue with the six labelled fields gets the configured
 primary ready label even when it carries a hold label. An incomplete issue already carrying a
 `Triage: missing` comment from a trusted author is skipped; once its fields are added, by its author
-or its owner, a later run labels it, comment or not. A fleet-agent issue with a trusted `Triage:
-missing` comment is left for the owner, as a human-filed one is. An issue labelled `escaped-defect` with no Priority takes it
-from its `Severity:` line (`high`, `medium` or `low`), and a stated Priority may be higher but not
-lower. `inbox` raises a lower stated Priority to the Severity and comments that it raised it; it
-edits the Priority field in the body for a trusted author, and for an author outside `[trust]` it
-comments `PRIORITY_NEEDS_MEMBER_COMMENT` instead and adds the ready label without a body edit.
-An accepted issue whose author is outside `[trust]` is never body-edited: `inbox` comments
-`Triage: missing <names>.` for its missing fields, posts `PRIORITY_NEEDS_MEMBER_COMMENT` instead of
-raising its Priority, and labels it ready. `inbox --dry-run` prints the same lines and changes
-nothing.
-`inbox` prints one line for each acted or untrusted issue and a final line `inbox: triaged <n>,
-missing <n>, untriaged remaining <n>`.
+or its owner, a later run labels it, comment or not. A fleet-agent issue with a trusted
+`Triage: missing` comment is left for the owner, as a human-filed one is. An issue labelled
+`escaped-defect` is also missing Severity when the body lacks a Severity field and Origin when it
+lacks an Origin field, read in the same two shapes; `Triage: missing` names them first, in the order
+Severity, Origin, Customer, Driver, Scope, Acceptance, Dependencies, Priority. An issue labelled
+`escaped-defect` with no Priority takes it from its Severity field (`high`, `medium` or `low`), and
+a stated Priority may be higher but not lower. `inbox` raises a lower stated Priority to the
+Severity and comments that it raised it; it edits the Priority field in the body for a trusted
+author, and for an author outside `[trust]` it comments `PRIORITY_NEEDS_MEMBER_COMMENT` instead and
+adds the ready label without a body edit. An accepted issue whose author is outside `[trust]` is
+never body-edited: `inbox` comments `Triage: missing <names>.` for its missing fields, posts
+`PRIORITY_NEEDS_MEMBER_COMMENT` instead of raising its Priority, and labels it ready.
+`inbox --dry-run` prints the same lines and changes nothing. `inbox` prints one line for each acted
+or untrusted issue and a final line `inbox: triaged <n>, missing <n>, untriaged remaining <n>`.
 
 `missing` reads as `inbox` does and changes nothing. It prints `#<number> missing: <names>` for each
 untriaged issue from a trusted author that lacks a field, does not carry a configured hold label,
@@ -95,7 +97,9 @@ runs (`agents/repo-owner.md`, "Triage").
 author is trusted or `trust.py` accepts it. An acceptance check that raises `config.Failure`
 withholds the issue, and an unaccepted issue is never labelled, commented on or printed with its
 title. The `intake-untrusted` label never decides withholding. A `Triage: missing` comment counts
-only when its author is trusted, and comment authors are checked as given, never rewritten as a bot.
+only when its author is trusted; a GraphQL `Bot` comment
+author is mapped to `<login>[bot]`, as the issue author is, while a user comment author is
+checked as given.
 Never edit the body of an accepted issue whose author is outside `[trust]`: any body edit to an
 accepted issue, by its author or its owner, voids its acceptance until a member reapplies the
 accepted label. `inbox` comments instead of editing such an issue's Priority, and `missing` does
@@ -181,6 +185,13 @@ PRIORITY_FIELD = re.compile(r'(\s*(?:\*\*)?priority(?:\*\*)?:\s*(?:\*\*)?\s*)([A
 WORK_FORM = os.path.normpath(os.path.join(
     os.path.dirname(os.path.abspath(__file__)), '..', '..', '..',
     '.github', 'ISSUE_TEMPLATE', 'work.yml'))
+ESCAPED_FORM = os.path.normpath(os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), '..', '..', '..',
+    '.github', 'ISSUE_TEMPLATE', 'escaped-defect.yml'))
+ESCAPED_FIELDS = (
+    ('Severity', ('severity',)),
+    ('Origin', ('origin',)),
+)
 ISSUES_QUERY = '''query($owner: String!, $name: String!, $endCursor: String) {
   repository(owner: $owner, name: $name) {
     issues(first: 100, after: $endCursor, states: OPEN,
@@ -194,7 +205,7 @@ ISSUES_QUERY = '''query($owner: String!, $name: String!, $endCursor: String) {
         author { __typename login }
         labels(first: 100) { nodes { name } }
         assignees(first: 100) { nodes { login } }
-        comments(first: 100) { nodes { author { login } body } }
+        comments(first: 100) { nodes { author { __typename login } body } }
       }
     }
   }
@@ -252,7 +263,7 @@ def _issue_from_node(node):
         'createdAt': node.get('createdAt'),
         'body': node.get('body'),
         'comments': [
-            {'author': ({'login': comment['author']['login']}
+            {'author': ({'login': author_login(comment['author'])}
                         if comment.get('author') else None),
              'body': comment.get('body')}
             for comment in comments.get('nodes', [])
@@ -335,8 +346,13 @@ def priority_word(text):
 
 
 def severity_word(body):
-    """The severity vocabulary word an escaped defect's `Severity:` line leads with, or None."""
+    """The severity vocabulary word an escaped defect's Severity field leads with, or None."""
     return priority_word(field_text(body, ('severity',)))
+
+
+def origin_text(body):
+    """The text of an escaped defect's Origin field, or None."""
+    return field_text(body, ('origin',))
 
 
 def priority_for(issue):
@@ -398,17 +414,23 @@ def replace_priority(body, severity):
 
 
 def missing_fields(body, labels=()):
-    """The canonical field names, in FIELDS order, that the body does not carry.
+    """The canonical field names, in form order, that the body does not carry.
 
-    An escaped defect's Priority is not missing when its `Severity:` line supplies one."""
+    An escaped defect's Severity and Origin are missing when the body lacks them; its Priority
+    is not missing when its Severity field supplies one."""
+    escaped = ESCAPED_DEFECT_LABEL in labels
     absent = []
+    if escaped:
+        for name, names_ in ESCAPED_FIELDS:
+            if field_text(body, names_):
+                continue
+            absent.append(name)
     for name, names_ in FIELDS:
         if field_text(body, names_):
             continue
         if name == 'Dependencies' and field_text(body, BLOCKED_NAMES):
             continue
-        if (name == 'Priority' and ESCAPED_DEFECT_LABEL in labels
-                and severity_word(body) is not None):
+        if name == 'Priority' and escaped and severity_word(body) is not None:
             continue
         absent.append(name)
     return absent
@@ -437,6 +459,19 @@ def form_fields(path):
             elif elements and option:
                 elements[-1]['options'].append(option.group(1).strip('"'))
     return [element for element in elements if element['type'] != 'markdown']
+
+
+def form_labels(path):
+    """The top-level `labels` of an issue form, as a list, empty when the form has none."""
+    labels = []
+    with open(path, encoding='utf-8') as f:
+        for line in f.read().splitlines():
+            found = re.fullmatch(r'labels:\s*\[(.*)\]\s*', line)
+            if found:
+                labels = [item.strip().strip('"')
+                          for item in found.group(1).split(',') if item.strip()]
+                break
+    return labels
 
 
 def form_body(elements, values):
@@ -489,7 +524,7 @@ def issue_accepted(repo, issue, trusted, run=gh):
 
 def has_triage_comment(issue, trusted):
     for comment in issue.get('comments', []):
-        login = (comment.get('author') or {}).get('login')
+        login = author_login(comment.get('author'))
         if not trust.author_trusted(login, trusted):
             continue
         body = comment.get('body')
@@ -513,7 +548,7 @@ def is_fleet_agent(issue, trusted, settings):
         return False
     texts = [issue.get('body') or '']
     for comment in issue.get('comments', []):
-        login = (comment.get('author') or {}).get('login')
+        login = author_login(comment.get('author'))
         if trust.author_trusted(login, trusted):
             texts.append(comment.get('body') or '')
     return any(AGENT_ID_LINE.search(text) for text in texts)
@@ -845,6 +880,37 @@ def selftest():
          missing_fields('**Customer:** a user\nDriver: the scheduler\n**What:** triage\n'
                         'Acceptance: the label\nNeeds: none\n**Priority:** high\n'), []),
     ]
+    escaped_elements = form_fields(ESCAPED_FORM)
+    escaped_values = {
+        'Severity': escaped_elements[0]['options'][0],
+        'Origin': 'nifeos/agent_workflow#1 (merge abc1234); senior: Claude Opus 5.5',
+        'Customer': 'a user', 'Driver': 'the scheduler', 'Scope': 'triage',
+        'Acceptance': 'the label', 'Dependencies': 'none', 'Priority': 'high'}
+    escaped_body = form_body(escaped_elements, escaped_values)
+    cases += [
+        ('escaped form labels', [e['label'] for e in escaped_elements],
+         ['Severity', 'Origin', 'Customer', 'Driver', 'Scope', 'Acceptance', 'Dependencies',
+          'Priority', 'Details']),
+        ('escaped form required', [e['required'] for e in escaped_elements],
+         [True] * 7 + [False, False]),
+        ('escaped form severity options',
+         [priority_word(option) for option in escaped_elements[0]['options']],
+         ['high', 'medium', 'low']),
+        ('escaped form label', form_labels(ESCAPED_FORM), ['escaped-defect']),
+        ('escaped form body reads severity', severity_word(escaped_body), 'high'),
+        ('escaped form body reads origin', origin_text(escaped_body), escaped_values['Origin']),
+        ('escaped form body triages',
+         missing_fields(escaped_body, (ESCAPED_DEFECT_LABEL,)), []),
+        ('escaped form body without origin names it',
+         missing_fields(form_body(escaped_elements, dict(escaped_values, Origin=None)),
+                        (ESCAPED_DEFECT_LABEL,)), ['Origin']),
+        ('escaped form body without severity names it',
+         missing_fields(form_body(escaped_elements, dict(escaped_values, Severity=None)),
+                        (ESCAPED_DEFECT_LABEL,)), ['Severity']),
+        ('escaped defect names Severity and Origin first',
+         missing_fields('### Customer\n\na user\n', (ESCAPED_DEFECT_LABEL,)),
+         ['Severity', 'Origin', 'Driver', 'Scope', 'Acceptance', 'Dependencies', 'Priority']),
+    ]
     calls = []
 
     def fake_hold_gh(*args, input_text=None):
@@ -968,8 +1034,8 @@ def selftest():
                     'createdAt': created, 'body': body, 'comments': list(comments),
                     'author': author or {'login': 'member'}}
 
-        def comment(body, login='member'):
-            return {'author': {'login': login}, 'body': body}
+        def comment(body, login='member', bot=False):
+            return {'author': {'login': login, 'is_bot': bot}, 'body': body}
 
         def issue_node(item):
             author = item.get('author')
@@ -983,10 +1049,13 @@ def selftest():
                     node_author = {'__typename': 'User', 'login': login}
             comment_nodes = []
             for entry in item.get('comments', []):
-                login = (entry.get('author') or {}).get('login')
-                comment_nodes.append({'author': ({'login': login}
-                                                 if login is not None else None),
-                                      'body': entry.get('body')})
+                author = entry.get('author')
+                login = (author or {}).get('login')
+                comment_nodes.append({
+                    'author': ({'__typename': 'Bot' if author.get('is_bot') else 'User',
+                                'login': login}
+                               if login is not None else None),
+                    'body': entry.get('body')})
             return {
                 'number': item['number'],
                 'title': item.get('title'),
@@ -1122,9 +1191,55 @@ def selftest():
                  fleet_trust,
                  {**settings, 'governance': {**settings['governance'],
                                              'decision_maker': 'nifeos/team'}}), False),
+            ('fleet agent: host account with agent ID in trusted App comment',
+             is_fleet_agent(agent_issue(
+                 author={'login': 'calef'},
+                 comments=[comment(f'Agent ID: {fleet_id}', login='nife-smelter',
+                                   bot=True)]),
+                 fleet_trust, settings), True),
+            ('fleet agent: GraphQL Bot comment author with agent ID',
+             is_fleet_agent(agent_issue(
+                 author={'login': 'calef'},
+                 comments=[{'author': {'__typename': 'Bot', 'login': 'nife-smelter'},
+                            'body': f'Agent ID: {fleet_id}'}]),
+                 fleet_trust, settings), True),
+            ('fleet agent: untrusted App comment author agent ID ignored',
+             is_fleet_agent(agent_issue(
+                 author={'login': 'calef'},
+                 comments=[comment(f'Agent ID: {fleet_id}', login='member', bot=True)]),
+                 fleet_trust, settings), False),
         ]
 
         triage_comment = comment('Triage: missing Acceptance, Priority.')
+        cases += [
+            ('triage comment: trusted App comment author counts',
+             has_triage_comment(agent_issue(
+                 comments=[comment('Triage: missing Priority.', login='nife-smelter',
+                                   bot=True)]),
+                 fleet_trust), True),
+            ('triage comment: GraphQL Bot comment author counts',
+             has_triage_comment(agent_issue(
+                 comments=[{'author': {'__typename': 'Bot', 'login': 'nife-smelter'},
+                            'body': 'Triage: missing Priority.'}]),
+                 fleet_trust), True),
+            ('triage comment: user comment author is checked as given',
+             has_triage_comment(agent_issue(
+                 comments=[comment('Triage: missing Priority.',
+                                   login='nife-smelter')]),
+                 fleet_trust), False),
+        ]
+
+        fake, recorded = fake_inbox([
+            issue(106, '2026-12-18T00:00:00Z', half_fields, author={'login': 'calef'},
+                  comments=[comment(f'Agent ID: {fleet_id}', login='nife-smelter',
+                                    bot=True),
+                            triage_comment])])
+        missing_rc, missing_out, _ = run_main(['missing', 'o/r'], fake)
+        cases.append(
+            ('missing lists host-account issue with App agent ID comment',
+             (missing_rc, missing_out.splitlines()),
+             (0, ['#106 missing: Acceptance, Priority'])))
+
         fleet_body = half_fields + f'Agent ID: {fleet_id}\n'
 
         fake, recorded = fake_inbox([
@@ -1246,6 +1361,9 @@ def selftest():
                       'body', 'labels', 'assignees', 'comments', 'author'))),
                  True))
             cases += [
+                ('issues query requests __typename for comment authors',
+                 'comments(first: 100) { nodes { author { __typename login } body } }'
+                 in ISSUES_QUERY, True),
                 ('inbox complete issue is labelled',
                  (rc, called(recorded, 'issue', 'edit', '30', '-R', 'o/r',
                              '--add-label', 'triaged'),
@@ -1340,6 +1458,26 @@ def selftest():
                   'comments': [{'author': {'login': 'member'},
                                 'body': 'Triage: missing Priority.'}],
                   'author': {'login': 'app/github-actions', 'is_bot': True}}]))
+
+            mapped_bot_fixture = [issue(
+                93, '2026-12-19T00:00:00Z', 'body text',
+                comments=[comment('Triage: missing Priority.',
+                                  login='nife-smelter', bot=True),
+                          comment('a user comment', login='member')])]
+
+            def fake_mapped_bot(*args, input_text=None):
+                return json.dumps(issue_pages(mapped_bot_fixture))
+
+            direct_gh = globals()['gh']
+            globals()['gh'] = fake_mapped_bot
+            try:
+                mapped_bot_issues = issues('o/r')
+            finally:
+                globals()['gh'] = direct_gh
+            cases.append((
+                'issues maps a Bot comment author to <login>[bot]',
+                [entry['author'] for entry in mapped_bot_issues[0]['comments']],
+                [{'login': 'nife-smelter[bot]'}, {'login': 'member'}]))
 
             def fake_not_json(*args, input_text=None):
                 return 'not json'
@@ -1523,8 +1661,10 @@ def selftest():
                  (True, [], ['#52 triaged: triaged',
                              'inbox: triaged 1, missing 0, untriaged remaining 0'])))
 
-            escaped_prefix = ('Severity: {severity}\n**Customer:** a user\n'
-                              '**Driver:** the scheduler\n**Scope:** triage\n'
+            escaped_prefix = ('Severity: {severity}\n'
+                              'Origin: nifeos/agent_workflow#1 (merge abc1234); '
+                              'senior: Claude Opus 5.5\n'
+                              '**Customer:** a user\n**Driver:** the scheduler\n**Scope:** triage\n'
                               '**Acceptance:** the label\n**Dependencies:** none\n')
             for severity in ('high', 'medium', 'low'):
                 body = escaped_prefix.format(severity=severity)
@@ -1724,6 +1864,10 @@ def selftest():
                       all_fields.replace('**Priority:** high\n', ''),
                       comments=[comment('Triage: missing Priority.',
                                         login='github-actions')]),
+                issue(55, '2026-12-19T02:00:00Z',
+                      all_fields.replace('**Priority:** high\n', ''),
+                      comments=[comment('Triage: missing Priority.',
+                                        login='nife-smelter', bot=True)]),
             ]
             fake, recorded = fake_inbox(fixture_f)
             rc, out, _ = run_main(['inbox', 'o/r'], fake)
@@ -1734,6 +1878,9 @@ def selftest():
                 ('inbox bare comment author is not a bot',
                  called(recorded, 'issue', 'comment', '54', '-R', 'o/r', '--body',
                         'Triage: missing Priority.'), True),
+                ('inbox trusted App comment author skips commenting',
+                 [call for call in recorded if call[:3] == ('issue', 'comment', '55')],
+                 []),
             ]
 
             saved_now = globals()['now']
