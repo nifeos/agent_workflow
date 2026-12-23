@@ -844,12 +844,12 @@ CLAUDE_OPUS_FALLBACK = 'claude-code/claude-opus-5.5'
 CLAUDE_FALLBACKS = {CLAUDE_OPUS: CLAUDE_OPUS_FALLBACK}
 # The Claude models that only a reviewer runs on here.
 CLAUDE_OPUS_MODELS = (CLAUDE_OPUS, CLAUDE_OPUS_FALLBACK)
-# The tools of a role's definition that a Sonnet senior does not get: an agent started through them
-# takes no slot, shows in no `status` and runs on a model no routing chose. Provisional, minted
-# 2026-12-22 (UTC).
-WITHHELD_FROM_SONNET = ('Agent', 'SendMessage')
-# Provisional, minted 2026-12-22 (UTC).
-SONNET_NOTE = ('Launcher note (script/opencode_junior): you are a Claude Sonnet senior in a '
+# The tools of a role's definition that a Claude senior does not get: an agent started through them
+# takes no slot, shows in no `status` and runs on a model no routing chose. Name: provisional, minted
+# 2026-12-23 (UTC).
+WITHHELD_FROM_SENIOR = ('Agent', 'SendMessage')
+# Name: provisional, minted 2026-12-23 (UTC).
+SENIOR_NOTE = ('Launcher note (script/opencode_junior): you are a Claude Sonnet senior in a '
                'session that ends with your last message, and a background command ends with it. '
                'You hold no Agent and no SendMessage. Do not start a reviewer: post the WAITING '
                'plan-review or WAITING final-review line, release the owner line and end. Start a '
@@ -1032,9 +1032,9 @@ class Capped(Refusal):
     """A new lane refused at the limit on unfinished pull requests, or with the count unreadable."""
 
 
-class SonnetRefused(Refusal):
-    """A Claude Sonnet senior that the pull request does not prove due, or that already runs or has
-    started too often. Name: provisional, minted 2026-12-22 (UTC)."""
+class SeniorRefused(Refusal):
+    """A senior that the pull request does not prove due, or that already runs or has started too
+    often. Name: provisional, minted 2026-12-23 (UTC)."""
 
 
 class Busy(Refusal):
@@ -1526,12 +1526,12 @@ def ledger_record(ids, session, records=None):
 
 def claude_tools(role, source):
     """The tools a Claude Code run of `role` gets, from the role's definition `source`: the whole
-    `tools:` line for a reviewer, and the line without WITHHELD_FROM_SONNET for a lane's role.
+    `tools:` line for a reviewer, and the line without WITHHELD_FROM_SENIOR for a lane's role.
     Name: provisional, minted 2026-12-22 (UTC)."""
     tools = role_tools(source)
     if role == REVIEW_ROLE:
         return tools
-    return [tool for tool in tools if tool not in WITHHELD_FROM_SONNET]
+    return [tool for tool in tools if tool not in WITHHELD_FROM_SENIOR]
 
 
 def claude_env(worktree):
@@ -2298,11 +2298,11 @@ def launcher_notes(role, host, agent, line, model=None):
     """The notes above a brief: the owner and trailer notes for a role that writes, and one saying
     it is read-only for a role that does not, since that role commits nothing. A Claude Code
     reviewer gets the trailer note alone, since it takes no lane and so has no owner to be told
-    of. A Claude Sonnet senior gets its owner note, the trailer note and SONNET_NOTE."""
+    of. A Claude Sonnet senior gets its owner note, the trailer note and SENIOR_NOTE."""
     if read_only(role):
         return [read_only_note(role)]
     if model == CLAUDE_SONNET:
-        return [owner_note(host, agent, 'claude-code'), trailer_note(line), SONNET_NOTE]
+        return [owner_note(host, agent, 'claude-code'), trailer_note(line), SENIOR_NOTE]
     if model in CLAUDE_CODE_MODELS:
         return [trailer_note(line)]
     return [owner_note(host, agent), trailer_note(line)]
@@ -2647,7 +2647,7 @@ def refuse_new_lane(orchestrator, issue):
 
 def sonnet_lock(pull_request):
     """The descriptor of an exclusive `flock` on the Sonnet senior of `pull_request`, beside the
-    session states. SonnetRefused when another holds it. The descriptor is not inherited across an
+    session states. SeniorRefused when another holds it. The descriptor is not inherited across an
     `exec`, and a forked launcher shares it, so the lock lasts as long as that launcher. Its name
     does not end in `.lock`, since `script/canary` counts each such name there as a session. Name:
     provisional, minted 2026-12-22 (UTC)."""
@@ -2659,7 +2659,7 @@ def sonnet_lock(pull_request):
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         os.close(fd)
-        raise SonnetRefused(f'sonnet senior refused: a Sonnet senior already runs on '
+        raise SeniorRefused(f'sonnet senior refused: a Sonnet senior already runs on '
                             f'{pull_request}')
     return fd
 
@@ -2730,7 +2730,7 @@ def senior_present(pull_request, session):
 
 def refuse_sonnet_start(pull_request, session):
     """The lock of the Claude Sonnet senior `session` on `pull_request`, once no other senior runs
-    or waits there and the pull request proves it due; SonnetRefused otherwise.
+    or waits there and the pull request proves it due; SeniorRefused otherwise.
     `script/sonnet_fallback.py` holds the rules. Name: provisional, minted 2026-12-22 (UTC)."""
     fallback = load_sonnet_fallback()
     fd = sonnet_lock(pull_request)
@@ -2738,12 +2738,12 @@ def refuse_sonnet_start(pull_request, session):
         try:
             present = senior_present(pull_request, session)
         except Exception as err:
-            raise SonnetRefused('sonnet senior refused: ' + ' '.join(str(err).split())[:200])
+            raise SeniorRefused('sonnet senior refused: ' + ' '.join(str(err).split())[:200])
         if present:
-            raise SonnetRefused(f'sonnet senior refused: a senior already runs or waits on '
+            raise SeniorRefused(f'sonnet senior refused: a senior already runs or waits on '
                                 f'{pull_request}')
         if sonnet_starts(pull_request, fallback.START_HOURS) >= fallback.START_LIMIT:
-            raise SonnetRefused(f'sonnet senior refused: {fallback.START_LIMIT} Sonnet seniors '
+            raise SeniorRefused(f'sonnet senior refused: {fallback.START_LIMIT} Sonnet seniors '
                                 f'started on {pull_request} in {fallback.START_HOURS} hours')
         try:
             triage = load_repo_script('triage')
@@ -2757,7 +2757,7 @@ def refuse_sonnet_start(pull_request, session):
         except Exception as err:
             reason = ' '.join(str(err).split())[:200]
         if reason is not None:
-            raise SonnetRefused(f'sonnet senior refused: {reason}')
+            raise SeniorRefused(f'sonnet senior refused: {reason}')
     except BaseException:
         os.close(fd)
         raise
@@ -2997,7 +2997,7 @@ def run_drain(args):
                 raise Failure(str(failed))
             # A capped, busy or refused Sonnet entry is dropped, so that it does not hold the
             # ones behind it.
-            if not isinstance(err, (Capped, SonnetRefused, Busy)):
+            if not isinstance(err, (Capped, SeniorRefused, Busy)):
                 raise
             print(f"opencode_junior: dropped the queued start of {result['request'].get('lane')}: "
                   f"{err}", file=sys.stderr)
@@ -8903,14 +8903,14 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                 put(pull_request.split('#')[1], node)
                 try:
                     os.close(refuse_sonnet_start(pull_request, mint_session()))
-                except SonnetRefused as err:
+                except SeniorRefused as err:
                     return str(err).replace('sonnet senior refused: ', '', 1)
                 return None
 
             def lock_free(pull_request):
                 try:
                     os.close(sonnet_lock(pull_request))
-                except SonnetRefused:
+                except SeniorRefused:
                     return False
                 return True
 
@@ -8945,7 +8945,7 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
             expect('sonnet 12 the notes above the brief', read('stdin').split('\n')[1:4],
                    [owner_note(local_host(), agent, 'claude-code'),
                     trailer_note('Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>'),
-                    SONNET_NOTE])
+                    SENIOR_NOTE])
             sample = 'ses_0123456789abcdef0123456789'
             records = ids.agents(ids.read_rows(ids.default_ledger()))
             expect('sonnet 13 one identity for the session',
@@ -9272,7 +9272,7 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
             try:
                 os.close(refuse_sonnet_start('o/r#18', own))
                 mine = None
-            except SonnetRefused as err:
+            except SeniorRefused as err:
                 mine = str(err)
             finally:
                 os.close(held)
