@@ -52,6 +52,10 @@ does there (across an `exec` too), and so must the `ps` output `script/owner_sta
 `script/stranger_run --selftest` checks the stranger runner's verdicts without starting a container.
 `script/rule_hook_plugin_test` checks that the opencode plugin refuses what the rule hook refuses, and
 refuses every call when the hook cannot run.
+A separate job, `coverage`, reports on each pull request the share of each Python script's lines that
+its self-tests run, on the base and on the head, and fails when a script's share falls while more
+than 3 further lines do not run, or when a self-test fails under the measure on the head and not on
+the base. It sets no target percentage. The job `lint` runs `script/line_coverage --selftest`.
 A separate job, `rehearsal`, runs `script/rehearsal` on every pull request, every merge-group check
 and every push to `main`; "The rehearsal" below says what it covers. A pull request merges with a
 merge commit whose message is the pull request's title and body, so the specification at the top of
