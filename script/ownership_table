@@ -40,8 +40,8 @@ THE TABLE. Four columns, exactly as the skill gives them:
     | pull request | owner | mover | since (UTC) |
 
 The owner column copies the pull request's owner line: the `**Owner:** `<owner>`` on the first line
-of its body, `none` included. A body with no owner line reads `(no owner line)`. The `since` column
-is the owner line's time, written `2026-12-14T05:50Z`, or `-` when the line gives none. A draft is
+of its body, `none` included. The backticks may be missing around `none` or an owner string. A body
+with no owner line reads `(no owner line)`. The `since` column is the owner line's time, written `2026-12-14T05:50Z`, or `-` when the line gives none. A draft is
 marked ` (draft)` after `<owner>/<repo>#<N>`.
 
 THE MOVER. GitHub records movement in two forms, and the local state adds two:
@@ -149,7 +149,9 @@ PAGE = 100
 CHUNK = 10
 HEADER = '| pull request | owner | mover | since (UTC) |'
 RULE = '|---|---|---|---|'
-OWNER = re.compile(r'\*\*Owner:\*\*\s*`([^`]*)`')
+# The owner between backticks, or bare in one of the two forms the owner line takes.
+OWNER = re.compile(r'\*\*Owner:\*\*\s*(?:`([^`]*)`|'
+                   r'(none|[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?!\S))')
 SINCE = re.compile(r'\bsince\s+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z)\b')
 OWNER_FORM = re.compile(r'[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+/\S+')
 REF = re.compile(r'[a-z0-9_.-]+/[a-z0-9_.-]+#[1-9][0-9]*')
@@ -360,13 +362,14 @@ def parse_owner(body):
     """`(owner, since)` from the first line of `body`, either None when it gives none.
 
     The owner line is `skills/queue/SKILL.md`, "The owner line": `**Owner:** `<owner>`` on the
-    body's first line, with `since <2026-12-14T05:50Z>` after it. An empty owner is None.
+    body's first line, with `since <2026-12-14T05:50Z>` after it. The backticks may be missing
+    around `none` or an owner string. An empty owner is None.
     """
     line = body.split('\n', 1)[0].rstrip('\r')
     matched = OWNER.search(line)
     if not matched:
         return (None, None)
-    owner = matched.group(1).strip() or None
+    owner = (matched.group(1) or matched.group(2) or '').strip() or None
     since = SINCE.search(line[matched.end():])
     return (owner, since.group(1) if since else None)
 
@@ -1233,6 +1236,15 @@ def selftest():
               ('opencode@anvil/ses_1', None))
         check(12, 'an empty owner', parse_owner('**Owner:** `` since 2026-12-14T01:00Z\n'),
               (None, '2026-12-14T01:00Z'))
+        check(12, 'a bare owner string', parse_owner(
+            '**Owner:** claude-code@anvil/a1 since 2026-12-14T05:50Z\n'),
+            ('claude-code@anvil/a1', '2026-12-14T05:50Z'))
+        check(12, 'a bare none', parse_owner('**Owner:** none since 2026-12-14T01:00Z\n'),
+              ('none', '2026-12-14T01:00Z'))
+        for bad in ('the maintainer', '`opencode@your-host/ses_1', 'opencode@your-host/ses_1,',
+                    'nonesuch', 'opencode@your-host/'):
+            check(12, 'malformed: ' + bad,
+                  parse_owner(f'**Owner:** {bad} since 2026-12-14T01:00Z\n'), (None, None))
 
         # 13. The GitHub-derived mover, with no annotation.
         check(13, 'a merge-queue entry moves it', mover(pr(1, queue=True), 'none'), 'queue')
@@ -1261,6 +1273,15 @@ def selftest():
         check(14, 'the summary counts those three rows in the new format',
               summarize(base_rows, 2),
               'open 3, lane 1, queue 0, watcher 0, parked 0, unclaimed 2, unread 2')
+        for owner, cells in (
+                ('opencode@your-host/0197c2a0-0000-7000-8000-000000000000',
+                 'lane 0197c2a0-0000-7000-8000-000000000000'),
+                ('none', 'none (unclaimed)')):
+            bare = pr(4)
+            bare['body'] = f'**Lane:** `lane/x` \u00b7 **Owner:** {owner} since 2026-12-22T10:19Z\n'
+            check(14, 'a bare line renders: ' + owner,
+                  render([row('nifeos/a', bare)]).splitlines()[-1],
+                  f'| nifeos/a#4 | {owner} | {cells} | 2026-12-22T10:19Z |')
 
         # 15. gather honesty.
         def fake_fetch(wanted):
