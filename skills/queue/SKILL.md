@@ -372,7 +372,8 @@ the newest review by a trusted author (a member of nifeos or partsfoundry, or th
 starts the senior only when the pull request proves it due, and never for a security lane
 (`script/sonnet_fallback.py`). A pass holds such a lane, and the launcher refuses a start while
 another senior runs or waits on the pull request. A session which the launcher started cannot start
-it: it ends its report with `STOP sonnet-fallback on <owner>/<repo>#<N>` instead.
+it: it ends its report with `STOP sonnet-fallback on <owner>/<repo>#<N>` instead. When the first
+event was lost, the `sonnet` route of `script/stale_lanes` finds such a lane at each sweep.
 
 | outcome | next |
 |---|---|
@@ -381,7 +382,7 @@ it: it ends its report with `STOP sonnet-fallback on <owner>/<repo>#<N>` instead
 | `sonnet senior refused` for a missing `Security: no` line | apply the test in `script/senior_model`; add the line and start again, or report a security lane to the maintainer |
 | `sonnet senior refused` for a cause that ends without this start: another senior runs or waits there; the owner line names an agent; it waits on `needs-architect` or `needs-bench`; an `Ask:` waits for its ruling; it waits on a review that nobody has answered, or on a junior that still runs on this host; or GitHub could not be read | leave the lane as it is, and record `parked: sweep (sonnet start)` |
 | `sonnet senior refused: it is not an open draft`, and the pull request is closed or merged | clear its row |
-| any other `sonnet senior refused`, such as a security lane, a ready pull request, a list longer than one read shows, 10 starts in 24 hours, or a wait on a junior for which `script/opencode_junior wait <session> --timeout 0` prints `no detached session` | report it to the maintainer with the reason, clear any `parked: sweep (sonnet start)` row, and record none: the next sweep would be refused again |
+| any other `sonnet senior refused`, such as a security lane, a ready pull request, a list longer than one read shows, 10 starts in 24 hours, or a wait on a junior for which `script/opencode_junior wait <session> --timeout 0` prints `no detached session` | report it to the maintainer with the reason, clear any `parked: sweep (sonnet start)` row, and record none. The `sonnet` route lists the lane again at each sweep while its STOP stands. Do not start it again for a cause that still holds: name it in the report with that cause |
 | ended with `Claude Code did not start the senior-engineer` | record `parked: sweep (sonnet start)`; the next sweep runs the command again |
 
 ## The junior waiter
@@ -444,7 +445,7 @@ threads-open row instead of arming it. List the threads with the first query in
 | `script/review_wait` prints `review-refused <message>` (exit 3) | the launcher started no reviewer, or Opus 5.6 declined and the run on Opus 5.5 was refused (stderr names the decline); leave the wait standing for the sweep, which starts on Opus 5.6 again. A message that begins `parked:` comes from `add`: a reviewer ended without posting a review under 24 hours ago and nothing was queued, so leave the row as it is, with its time, and report the line |
 | `script/review_wait` prints `review-queued <position> (<reason>)` or `review-queued running` (exit 4) | the review waits on this host, or runs already, and starts without you. A shepherd wakes when a queued one ends; one that already runs in someone's own foreground run is acted on by its starter. Start no other reviewer, and leave the wait standing |
 | a `junior-start` route, or a `hand-off` line in `script/opencode_junior status` | "The junior hand-off" |
-| a `review` route, or `new-lane` on an answered review wait | as `agents/shepherd.md` ("Stalled lanes") says |
+| a `review` or `sonnet` route, or `new-lane` on an answered review wait | as `agents/shepherd.md` ("Stalled lanes") says |
 | `closed` | drop the row |
 | `merged` | drop the row, then run `script/merge_records list <owner>/<repo>#<N>` and give each record it names to its consumer ("The records a merge leaves"); a record it refuses has no consumer and is reported to the maintainer |
 | `timeout` | not an event; start the watcher again, except under opencode, where the row becomes `parked: sweep (watcher timeout)` ("The watch run") |
@@ -466,7 +467,8 @@ exits, or the Sonnet senior's run ends, with `Claude Code did not start the <who
 Do not assume the state; see the refusal. A review answers the wait as
 `script/stale_lanes` ("RULE 5") says. Only a review by a member of a trusted organization or by the
 reviewer's App counts; any other leaves the wait standing. The shepherd puts the reviewer on the
-review queue at each sweep, and `next` starts it. A start refused for a slot waits in the review
+review queue at each sweep, as a repository owner's seat does for its own repository, and `next`
+starts it. A start refused for a slot waits in the review
 queue, and one refused for another reason waits for the sweep, which tries it again.
 `script/orchestrator pass` runs `script/review_wait next` first. The session that runs the
 orchestrator runs it at each check, before it seats or sweeps, and once more when a sweep ends.
@@ -781,8 +783,7 @@ Each sweep runs these steps:
    annotation is replaced or cleared with `script/ownership_table set ...` or `clear ...`. A
    `parked: sweep` row, with or without a reason after it in parentheses, is routed the same way
    and its local annotation updated. A row `parked: sweep (review missing)` under 24 hours old
-   keeps its time, and a row `parked: sweep (review landed)` is handled as `agents/shepherd.md`
-   ("Stalled lanes") says. Check too that its owner is live (`script/owner_state show
+   keeps its time. Check too that its owner is live (`script/owner_state show
    <owner>`); release an owner only on a `new-lane` or `release` route (step 2). For an owner
    `opencode@<host>/<session>` on this host, run `script/opencode_junior wait <session> --timeout
    0`: `running` keeps the owner live, and an ended run routes by its role's row in the table. An owner
