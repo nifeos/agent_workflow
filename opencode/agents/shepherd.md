@@ -186,8 +186,9 @@ session, since `here` means that session. Act on each line by its route:
   "Routing"). When the line ends in `answered waiting ...`, read that review before you arm. Arm only
   when the final review is clean on the current head (`agents/senior-engineer.md`, "Ready and arm"). A
   plan review never is one. Otherwise arm nothing, and start a fresh senior on that review as the
-  `new-lane` route below says. When the owner line names an agent that still runs, leave it to that
-  agent instead.
+  `new-lane` route below says, or, when the owner line names an agent that still runs, leave the
+  review to that agent. When a body line or a comment by a trusted author keeps the arming for
+  someone, arm nothing and report it to the maintainer.
 - `resume`: the owner's turn ended in your session. When its `WAITING` names runs that are
   still running, leave it; otherwise resume it with SendMessage and the event, at the handle
   `script/agent_id show <its UUID>` prints. When SendMessage cannot reach it (an agent that

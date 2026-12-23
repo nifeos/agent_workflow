@@ -138,8 +138,8 @@ by lane/178-junior-start (#178). load_review_trust, review_author_trusted and Re
 provisional, minted 2026-12-22 (UTC) by lane/468-review-author (#468). trusted_authors and
 wait_author_trusted: provisional, minted 2026-12-22 (UTC) by lane/waiting-author. The `release` and
 `arm` route words, REMOTE_MINUTES, HOLD_LABELS, OWNER_SINCE, OWNER_HOST, HOLD_LINE,
-parse_owner_since, last_activity, remote_owner_state, is_held, armable and live_host: provisional,
-minted 2026-12-22 (UTC) by lane/328-remote-owner-arm (#439).
+parse_owner_since, last_activity, remote_owner_state, is_held, is_armable and live_host:
+provisional, minted 2026-12-22 (UTC) by lane/328-remote-owner-arm (#439).
 
 # THE API CONTRACT
 
@@ -157,12 +157,12 @@ It shares one API budget with every agent and script on the account, so:
 2. It does not poll and does not loop on a timer: it runs once and exits.
 3. It reads the owner state from this machine's files, with no network call, and changes nothing.
 
-BUGS. A commit's `committedDate` is when it was made, not when it was pushed, so a commit made
-long before its push reads as old. A comment on the pull request is not activity: only the head
-commit and the body count, so a lane that talks only in comments reads as idle. A search returns
-at most 1000 pull requests; past that, one line on stderr names the count and the rest are not
-read. Private repositories are left out on purpose (`is:public`), since a WAITING reason from one
-could carry machine-local text into the public ownership table; a lane there is swept by hand.
+BUGS. A commit's `committedDate` is when it was made, not when it was pushed, so a commit made long
+before its push reads as old. For the idle time, a comment on the pull request is not activity: only
+the head commit and the body count, so a lane that talks only in comments reads as idle. A search
+returns at most 1000 pull requests; past that, one line on stderr names the count and the rest are
+not read. Private repositories are left out on purpose (`is:public`), since a WAITING reason from
+one could carry machine-local text into the public ownership table; a lane there is swept by hand.
 Only the last 100 comments and the last 100 reviews are read, for a WAITING reason and for activity.
 An owner line anywhere but the body's first line is not read. An owner on another machine is judged
 by its pull request alone, never by asking that machine, so a remote owner that works for more than
@@ -174,14 +174,14 @@ with `Held on` holds too, inside a fenced code block as well. Review threads are
 `arm` line can name a pull request with one unresolved; the shepherd checks. `mergeStateStatus` can
 read UNKNOWN while GitHub computes it, and that pull request waits for the next run. The routes are
 only as exact as `script/owner_state` (its BUGS). An owner string in a WAITING reason is read only
-from the reason's last WAITING line. A
-review with an empty body, such as a reply to an inline thread, or with a null `submittedAt` is
-skipped, so the review that answers a wait needs its own body; only the last 100 comments and the
-last 100 reviews are read, and a newer reply can push the opening review out of that window. The
-member lists are read with the session's own login. When a read fails or names no member, the
-script exits 2 and lists nothing; a login that sees only some of the members gives a smaller list
-with no error, and the lines of the members it cannot see are ignored. A pull request by any other
-author is not listed, even one that a member accepted: it is routed by hand.
+from the reason's last WAITING line. A review with an empty body, such as a reply to an inline
+thread, or with a null `submittedAt` is skipped, so the review that answers a wait needs its own
+body; only the last 100 comments and the last 100 reviews are read, and a newer reply can push the
+opening review out of that window. The member lists are read with the session's own login. When a
+read fails or names no member, the script exits 2 and lists nothing; a login that sees only some of
+the members gives a smaller list with no error, and the lines of the members it cannot see are
+ignored. A pull request by any other author is not listed, even one that a member accepted: it is
+routed by hand.
 """
 
 import contextlib
@@ -567,7 +567,7 @@ def is_held(node):
     return any(HOLD_LINE.match(line) for line in (node.get('body') or '').split('\n'))
 
 
-def armable(node):
+def is_armable(node):
     """True when `node` is ready, not from a fork, CLEAN, unarmed and not held."""
     return (node.get('isDraft') is False
             and node.get('isCrossRepository') is False
@@ -584,7 +584,7 @@ def assess(node, now, minutes, local_host=None):
     A node is skipped when it carries no number, when its owner line names no owner, when it has
     no head commit, when it is armed, can still move and has a remote owner, and when its author
     is not trusted (`wait_author_trusted`), whatever else is true of it. One with a stale remote
-    owner, or ready to arm (`armable`, and no unanswered review wait), is not skipped by what
+    owner, or ready to arm (`is_armable`, and no unanswered review wait), is not skipped by what
     follows. Any other
     is skipped when it has a merge-queue entry, when a check on that head is running, or when the
     newer of the head commit and the body is under `minutes` old. An owner of `none` is accepted
@@ -613,7 +613,7 @@ def assess(node, now, minutes, local_host=None):
                parse_time(node.get('lastEditedAt') or node['createdAt']))
     idle = int((now - last).total_seconds() // 60)
     quiet = not queued and not checks_running(commit) and idle >= minutes
-    arm = armable(node)
+    arm = is_armable(node)
     if not (stale_remote or arm or quiet):
         return None
     if not wait_author_trusted(node.get('author')):
