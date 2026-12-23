@@ -793,12 +793,12 @@ A pass starts, within the limits above: the plan and final reviews that wait for
 whose hand-offs wait; the senior that follows a junior; the starts that the launcher queued; the
 hourly sweep; the Claude Sonnet senior of a lane after a second send-back, which
 `script/opencode_junior` starts when the pull request proves it due; over a `claude_seniors` of 0,
-the Claude Opus senior of a security lane that is due; the watch runs that an ended
-sweep, shepherd or senior asks for; and a repository owner in each repository that has work. It does
-not start: the senior that answers a review, which a repository owner's turn or the next sweep
-starts; a run that a reboot or a signal cut short (nifeos/agent_workflow#387); where
-`claude_seniors` is 0, a senior on Claude for a security lane; and anything that waits on a person's
-ruling. It merges nothing itself: the runs it starts arm pull requests by their own rules.
+the Claude Opus senior of a security lane that is due; the watch runs that an ended sweep, shepherd
+or senior asks for; and a repository owner in each repository that has work. It does not start: the
+senior that answers a review, other than the Claude seniors above, which a repository owner's turn
+or the next sweep starts; a run that a reboot or a signal cut short (nifeos/agent_workflow#387);
+where `claude_seniors` is 0, a senior on Claude for a security lane; and anything that waits on a
+person's ruling. It merges nothing itself: the runs it starts arm pull requests by their own rules.
 
 ## The promoted commit
 

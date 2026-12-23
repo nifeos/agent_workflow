@@ -406,8 +406,11 @@ run as the host allows; `opus-held` why the pass holds the lane. The launcher re
 senior on the pull request.
 
 A sweep still reports such a lane to the maintainer. On a host whose policy sets `claude_seniors`,
-the maintainer leaves it to the pass, and starts a senior by hand only when the pass's line says
-that it holds the lane, after taking the owner line.
+the maintainer leaves it to the pass, save three kinds of lane, whose senior the maintainer still
+starts by hand, after taking the owner line: one that is security work only by a file or by the
+issue it closes, which the pass does not find; one whose owner line names an ended senior; and one
+that the pass holds (`opus-held`). `script/orchestrator pass --dry-run` prints `skip opus` with the
+reason for a lane that is not due or whose owner line names an agent.
 
 ## The junior waiter
 
