@@ -705,16 +705,17 @@ foreground entry 30 seconds: when the check (2.8 seconds when measured), or the 
 behind a dropped entry, takes longer, the pass reports `queue-foreground` and ends its queue part
 for that round, while the drain itself goes on.
 For a Claude Sonnet senior: on another host, only the owner line and the STOP line guard against a
-second start. A host without the rule hook reads the senior's owner as `unknown`. A queued Sonnet
-start waits behind the OpenRouter credit reserve in `drain`, though it spends none. The section-only
-entries of the security test rest on the `Security:` line, as do the `security` label of an issue
-that only a `Part of` names and a file renamed out of a listed folder, since GraphQL gives its new
-path only. A run that Claude Code ends in the middle with a nonzero exit and no result object reads
-as one that never started, so the start limit does not count it. An `Ask:` older than the last 100
-comments is not seen, and anyone who may comment can push one out of that window; the
-`needs-architect` label still refuses. The test for another senior reads session states, so it does
-not see a senior started without `--detach`, which writes none, nor a detached one between its
-admission and its state file; the owner line is the guard there.
+second start, and a `release` by `script/stale_lanes` clears that owner line after two idle hours. A
+host without the rule hook reads the senior's owner as `unknown`. A queued Sonnet start waits behind
+the OpenRouter credit reserve in `drain`, though it spends none. The section-only entries of the
+security test rest on the `Security:` line, as do the `security` label of an issue that only a `Part
+of` names and a file renamed out of a listed folder, since GraphQL gives its new path only. A run
+that Claude Code ends in the middle with a nonzero exit and no result object reads as one that never
+started, so the start limit does not count it. An `Ask:` older than the last 100 comments is not
+seen, and anyone who may comment can push one out of that window; the `needs-architect` label still
+refuses. The test for another senior reads session states, so it does not see a senior started
+without `--detach`, which writes none, nor a detached one between its admission and its state file;
+the owner line is the guard there.
 """
 
 import concurrent.futures

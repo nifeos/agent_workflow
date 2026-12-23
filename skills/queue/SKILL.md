@@ -373,6 +373,8 @@ it: it ends its report with `STOP sonnet-fallback on <owner>/<repo>#<N>` instead
 | started | run `script/opencode_junior wait <session>`, never with `--line`, which does not print why Claude Code did not start; its exit is the senior-waiter row |
 | `orchestrator: queued` | record `parked: sweep (sonnet start)`. `drain` starts it, and tests the pull request again. The next sweep clears the row when the owner line names the senior, leaves it while `script/opencode_junior status` prints the queued line, and otherwise runs the command again |
 | `sonnet senior refused` for a missing `Security: no` line | apply the test in `script/senior_model`; add the line and start again, or report a security lane to the maintainer |
+| `sonnet senior refused: it is not an open draft`, and the pull request is open | report it to the maintainer, and record no row: a later sweep would be refused again |
+| `sonnet senior refused` with a wait on `junior <session>` or `junior-start <session>`, and `script/opencode_junior wait <session> --timeout 0` prints `no detached session` | report it to the maintainer, and record no row: this host never learns how that junior ended |
 | any other `sonnet senior refused` | leave the lane as it is, and record `parked: sweep (sonnet start)` |
 | ended with `Claude Code did not start the senior-engineer` | record `parked: sweep (sonnet start)`; the next sweep runs the command again |
 
