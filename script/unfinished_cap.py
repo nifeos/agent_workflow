@@ -4,9 +4,9 @@
 It loads nothing and runs nothing by itself: the caller passes `run` (its `gh_read`) and the
 functions of the repo-owner modules. The launcher calls it before it starts a new lane, and
 `script/orchestrator pass` calls it, through that launcher, before it seats a repository owner for
-a ready issue (`script/orchestrator_pass.py`, "THE SEATS"). `trusted_by` gives both the caller's
-`trusted`. The name `trusted_by` is provisional, minted 2026-12-23 (UTC) by
-lane/388-pass-seat-policy.
+a ready issue (`script/orchestrator_pass.py`, "THE SEATS"). `trusted_by` gives the pass its
+`trusted`; `refuse_new_lane` in the launcher still builds the same function itself. The name
+`trusted_by` is provisional, minted 2026-12-23 (UTC) by lane/388-pass-seat-policy.
 
 THE COUNT. An open pull request in nifeos or partsfoundry, draft or ready, counts when its body
 starts with `**Lane:**`, the test `agents/repo-owner.md` uses for a lane pull request; its author is

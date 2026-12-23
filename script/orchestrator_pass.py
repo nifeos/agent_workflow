@@ -227,9 +227,11 @@ holds the repository until its entry leaves `pass.json`. The query sees the newe
 so an older hold issue is not found again after `pass.json` is lost. Sweeps that fail are not
 counted: the next one starts an hour later. An entry of `seat_skip` that names no repository with a
 ledger is not reported, so a misspelled one skips nothing. Several seats of one pass can start under
-the cap by less than their lanes need, and the launcher then refuses those lanes. A `move` that is
-stopped or fails during its checkout can leave changed files and `.git/index.lock`; each later pass
-ends with `checkout-changed` or `move-failed` until a person puts the checkout right.
+the cap by less than their lanes need, and the launcher then refuses those lanes. At the cap, a new
+entry of `unfinished_exempt` or a new `Blocked-by:` line elsewhere can take up to `RECHECK_MINUTES`
+to seat an owner. A `move` that is stopped or fails during its checkout can leave changed files and
+`.git/index.lock`; each later pass ends with `checkout-changed` or `move-failed` until a person puts
+the checkout right.
 
 Name: provisional, `orchestrator_pass`, its constants and `pass.lock`, `pass.json` and `pass.log`,
 minted 2026-12-22 (UTC) by lane/388-orchestrator-pass; `SEAT_SLOTS`, `REST_MINUTES`,
