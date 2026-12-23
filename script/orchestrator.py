@@ -7,10 +7,10 @@ THE POLICY. `POLICY_ENV` (`AGENT_WORKFLOW_ORCHESTRATOR`) names an explicit TOML 
 variable is unset, the policy is `$XDG_CONFIG_HOME/agent_workflow/orchestrator.toml`, with
 `~/.config` when `XDG_CONFIG_HOME` is unset or empty. A policy that is absent falls back to
 `DEFAULTS` and says so once on stderr. A found file overlays `DEFAULTS` key by key; an unknown
-section or key, or a value of the wrong type or range, is refused. The ten keys are `slots`,
+section or key, or a value of the wrong type or range, is refused. The thirteen keys are `slots`,
 `per_owner`, `disk_floor_gb`, `reserve_usd`, `unfinished_limit`, `unfinished_exempt`,
-`prune_command`, `order`, `minutes_per_rank` and `starts_per_day`; `load_policy` adds `source`,
-the path it read or `built-in-defaults`.
+`prune_command`, `order`, `minutes_per_rank`, `starts_per_day`, `seat_first`, `seat_skip` and
+`seats_max`; `load_policy` adds `source`, the path it read or `built-in-defaults`.
 
 `[host]` `unfinished_limit` and `unfinished_exempt` are read by the launcher's cap on unfinished
 pull requests (`script/unfinished_cap.py`). `unfinished_limit` is an integer at least 0 and is 24
@@ -31,7 +31,18 @@ because the 24 hours before it was chosen had 99 senior runs and 65 owner seats 
 after the checkout that the fleet runs from has this key. The names `starts_per_day` and `[pass]`
 are provisional.
 
-Name: provisional, `starts_per_day`, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass.
+`[pass]` `seat_first`, `seat_skip` and `seats_max` are read by `script/orchestrator pass` alone,
+for the repository owners it seats, from `PASS_DEFAULTS`. `seat_first` and `seat_skip` are lists of
+`<owner>/<repo>` strings, compared without case, and are `[]` when absent: a pass seats the
+repositories of `seat_first` before the others, in that order, and seats none of `seat_skip`, which
+wins over `seat_first`. `seats_max` is an integer at least 0 (0 seats nobody) and is no limit when
+absent: a pass starts no seat while that many run or are queued on the host, whoever started them.
+A launcher and a pass from a checkout older than the one that added these keys refuse a policy file
+that holds one (`unknown key`), so a person adds them only once every checkout on the host that
+starts runs has this code, and takes them out again before one goes back behind it.
+
+Name: provisional, `starts_per_day`, minted 2026-12-22 (UTC) by lane/388-orchestrator-pass;
+`seat_first`, `seat_skip` and `seats_max`, minted 2026-12-23 (UTC) by lane/388-pass-seat-policy.
 
 THE STATE. `default_state_path()` is `$XDG_STATE_HOME/agent_workflow/orchestrator.json`, else
 `~/.local/state/agent_workflow/orchestrator.json`. Every read-modify-write holds an exclusive
@@ -148,7 +159,7 @@ DEFAULTS = {
 }
 # The keys only `script/orchestrator pass` reads, apart from DEFAULTS, which the launcher's
 # self-test compares.
-PASS_DEFAULTS = {'starts_per_day': 200}
+PASS_DEFAULTS = {'starts_per_day': 200, 'seat_first': [], 'seat_skip': [], 'seats_max': None}
 # The launcher's cap on unfinished pull requests, apart from DEFAULTS for the same reason.
 CAP_DEFAULTS = {'unfinished_limit': 24, 'unfinished_exempt': []}
 UNFINISHED_ENTRY = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(#[1-9][0-9]*)?')
@@ -157,7 +168,7 @@ SECTIONS = {
              'unfinished_exempt'),
     'remediate': ('prune_command',),
     'queue': ('order', 'minutes_per_rank'),
-    'pass': ('starts_per_day',),
+    'pass': ('starts_per_day', 'seat_first', 'seat_skip', 'seats_max'),
 }
 ORDER = 'oldest-waiting-first'
 DEADLINE_ORDER = 'earliest-deadline-first'
@@ -240,6 +251,14 @@ def _check_value(path, key, value):
     elif key == 'starts_per_day':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: starts_per_day must be an integer at least 0')
+    elif key in ('seat_first', 'seat_skip'):
+        if not isinstance(value, list) or not all(
+                isinstance(entry, str) and '#' not in entry and UNFINISHED_ENTRY.fullmatch(entry)
+                for entry in value):
+            raise Error(f"{path}: {key} must be a list of '<owner>/<repo>' strings")
+    elif key == 'seats_max':
+        if not _is_int(value) or value < 0:
+            raise Error(f'{path}: seats_max must be an integer at least 0')
     elif key == 'unfinished_limit':
         if not _is_int(value) or value < 0:
             raise Error(f'{path}: unfinished_limit must be an integer at least 0')
@@ -264,7 +283,7 @@ def _overlay(path, document, values):
 
 
 def load_policy(env=None, announce=True):
-    """The flat policy: the ten keys and `source`. A missing default file falls back to
+    """The flat policy: the thirteen keys and `source`. A missing default file falls back to
     DEFAULTS, PASS_DEFAULTS and CAP_DEFAULTS and says so on stderr; an explicit file that is missing
     or bad is an Error."""
     env = os.environ if env is None else env

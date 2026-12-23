@@ -2,7 +2,11 @@
 
 `script/opencode_junior` imports this module through `load_unfinished_cap()`; it is not a command.
 It loads nothing and runs nothing by itself: the caller passes `run` (its `gh_read`) and the
-functions of the repo-owner modules.
+functions of the repo-owner modules. The launcher calls it before it starts a new lane, and
+`script/orchestrator pass` calls it, through that launcher, before it seats a repository owner for
+a ready issue (`script/orchestrator_pass.py`, "THE SEATS"). `trusted_by` gives both the caller's
+`trusted`. The name `trusted_by` is provisional, minted 2026-12-23 (UTC) by
+lane/388-pass-seat-policy.
 
 THE COUNT. An open pull request in nifeos or partsfoundry, draft or ready, counts when its body
 starts with `**Lane:**`, the test `agents/repo-owner.md` uses for a lane pull request; its author is
@@ -36,6 +40,7 @@ widen a list that only the host's owner should widen.
 """
 
 import json
+import types
 
 SEARCH = 'org:nifeos org:partsfoundry is:pr is:open'
 SEARCH_LIMIT = 1000
@@ -64,6 +69,19 @@ def exempt(issue, entries):
     name = issue.lower()
     listed = {entry.lower() for entry in entries}
     return name in listed or name.partition('#')[0] in listed
+
+
+def trusted_by(lists, trust, author_login):
+    """The function of a GraphQL author that is true when `trust.author_trusted` accepts its
+    login in `lists` or in `trust.wait_trust(lists)`. `trust` is the repo-owner module and
+    `author_login` is `triage.author_login`."""
+    both = (lists, trust.wait_trust(lists))
+
+    def trusted(author):
+        login = author_login(author)
+        return any(trust.author_trusted(login, one) for one in both)
+
+    return trusted
 
 
 def _labels(node):
@@ -224,6 +242,13 @@ def selftest(expect):
     pulls = [pull(1), pull(2, 'needs-architect'), pull(3, 'needs-bench'), pull(4, 'blocked'),
              pull(5, body='no owner line'), pull(6, author='outsider')]
     expect('cap 8 the count', [p['number'] for p in counted(pulls, trusted)], [1, 4])
+
+    stand_in = types.SimpleNamespace(wait_trust=lambda _lists: {'wait[bot]'},
+                                     author_trusted=lambda login, one: login in one)
+    accepted = trusted_by({'m'}, stand_in, lambda author: author and author['login'])
+    expect('trusted_by', [accepted(author) for author in
+                          ({'login': 'm'}, {'login': 'wait[bot]'}, {'login': 'outsider'}, None)],
+           [True, True, False, False])
 
     def severity(body):
         return body.rpartition('Severity: ')[2] if 'Severity: ' in body else None
