@@ -6454,6 +6454,7 @@ def selftest_orchestrator(expect):
             def __init__(self, command, **kwargs):
                 recorded.append(command)
                 self.pid = 0
+                self.returncode = 0
 
             def wait(self, timeout=None):
                 return 0
@@ -7866,6 +7867,7 @@ def selftest_orchestrator(expect):
                     def __init__(self, command, **kwargs):
                         started.append(command)
                         self.pid = 0
+                        self.returncode = 0
 
                     def wait(self, timeout=None):
                         return 0
@@ -11259,6 +11261,7 @@ def selftest_cases():
             def __init__(self, command, **kwargs):
                 recorded.append(command)
                 self.pid = 0
+                self.returncode = 0
 
             def wait(self, timeout=None):
                 return 0
