@@ -118,7 +118,8 @@
 #     LINE, else mints a row under the agent its parent session names (root when the event names
 #     none), with the agent type and model the event gives;
 #   - a `subagent` call mints the child under the calling session's UUID and puts its line at the
-#     top of the child's prompt, as the Agent tool's call does under Claude Code;
+#     top of the child's prompt, as the Agent tool's call does under Claude Code; its `agent_type`
+#     is the call's `agent`, the key by which opencode's tool names the type;
 #   - a PostToolUse on a `subagent` call binds the child session id to that row when the plugin
 #     can read it from the result.
 # The ledger is `script/agent_id`'s default (`$AGENT_WORKFLOW_LEDGER`, else the user's state
@@ -1239,8 +1240,10 @@ def launch_answer(ids, ledger, event):
         named = ids.agents(ids.read_rows(ledger)).get(line[0])
         if named is not None and named["handle"] is None:
             return None
-    agent = ids.mint(ledger, parent, identity(event)[0],
-                     agent_type=_text(tool_input.get("subagent_type")),
+    harness = identity(event)[0]
+    # opencode's `subagent` tool and Claude Code's Agent tool name the type by different keys
+    key = "agent" if harness == "opencode" else "subagent_type"
+    agent = ids.mint(ledger, parent, harness, agent_type=_text(tool_input.get(key)),
                      tool_use_id=_text(event.get("tool_use_id")))
     changed = dict(tool_input, prompt=ids.brief_line(agent, parent) + "\n\n" + prompt)
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": changed}}
@@ -1984,14 +1987,14 @@ def agent_id_cases(ids, tmp, check):
           and orphan["model"] == "openrouter/deepseek/deepseek-v4.1-flash-1017")
     op_launch = {"hook_event_name": "PreToolUse", "tool_name": "Agent", "harness": "opencode",
                  "session_id": "ses_parent", "tool_use_id": "o1",
-                 "tool_input": {"description": "d", "prompt": "Review.", "subagent_type":
+                 "tool_input": {"description": "d", "prompt": "Review.", "agent":
                                 "pull-request-reviewer"}}
     got = answer(op_launch)
     op_kid = ids.by_tool_use(records(), "o1")
     op_changed = (got or {}).get("hookSpecificOutput", {}).get("updatedInput", {})
     check("13d an opencode subagent call mints its child and names the line",
           op_kid is not None and op_kid["parent"] == op_parent
-          and op_kid["harness"] == "opencode"
+          and op_kid["harness"] == "opencode" and op_kid["agent_type"] == "pull-request-reviewer"
           and op_changed.get("prompt") == ids.brief_line(op_kid["agent"], op_parent)
           + "\n\nReview.")
     answer({"hook_event_name": "PreToolUse", "tool_name": "Bash", "harness": "opencode",
@@ -2002,7 +2005,7 @@ def agent_id_cases(ids, tmp, check):
     before = rows()
     answer({"hook_event_name": "PreToolUse", "tool_name": "Agent", "harness": "opencode",
             "session_id": "ses_parent", "tool_use_id": "o2",
-            "tool_input": {"prompt": "Second.", "subagent_type": "technical-writer"}})
+            "tool_input": {"prompt": "Second.", "agent": "technical-writer"}})
     second = ids.by_tool_use(records(), "o2")
     answer({"hook_event_name": "PostToolUse", "tool_name": "Agent", "harness": "opencode",
             "session_id": "ses_parent", "tool_use_id": "o2",
@@ -2010,7 +2013,7 @@ def agent_id_cases(ids, tmp, check):
             "tool_response": {"agentId": "ses_second"}})
     check("13f an opencode subagent call binds the child session from the result",
           second is not None and records()[second["agent"]]["handle"] == "ses_second"
-          and rows() == before + 2)
+          and second["agent_type"] == "technical-writer" and rows() == before + 2)
     before = rows()
     resumed = dict(op_launch, tool_use_id="o3",
                    tool_input=dict(op_launch["tool_input"], sessionID="ses_review"))
@@ -2023,6 +2026,11 @@ def agent_id_cases(ids, tmp, check):
             "tool_input": {"command": "ls"}})
     check("13h a line after synthetic text still binds",
           records()[prefixed]["handle"] == "ses_prefixed")
+    answer(dict(op_launch, tool_use_id="o4",
+                tool_input={"prompt": "Third.", "subagent_type": "technical-writer"}))
+    third = ids.by_tool_use(records(), "o4")
+    check("13i an opencode subagent call with only subagent_type has no type",
+          third is not None and third["agent_type"] is None)
 
     err = io.StringIO()
     with contextlib.redirect_stderr(err):
