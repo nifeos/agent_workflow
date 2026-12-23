@@ -15,13 +15,13 @@ An outside issue is accepted only when a human member of a trusted organization 
 configured accepting label, and only after the configured `acceptance_not_before` time. A label
 event counts only when the timeline's `labeled` event names a human (type `User`) with no
 `performed_via_github_app`, falls strictly after `acceptance_not_before`, has no later `unlabeled`
-event for the same label, and is not followed by a rename or an edit. An outside pull request is
-accepted only when a human member's review, in any state but dismissed or pending, names the
-current head commit, falls strictly after `acceptance_not_before`, and is not followed by a
-rename, a force push, a deleted or restored head branch, a reopening or an edit. A push after the
-review moves the head and voids it. Until `acceptance_not_before` is set, no acceptance counts,
-because until #158's cut-over an agent acts under a human login and its label event cannot be told
-apart from a person's.
+event for the same label, and is not followed by a rename or an edit. An issue whose timeline fills
+`TIMELINE_PAGES` pages is refused, whatever its labels. An outside pull request is accepted only
+when a human member's review, in any state but dismissed or pending, names the current head commit,
+falls strictly after `acceptance_not_before`, and is not followed by a rename, a force push, a
+deleted or restored head branch, a reopening or an edit. A push after the review moves the head and
+voids it. Until `acceptance_not_before` is set, no acceptance counts, because until #158's cut-over
+an agent acts under a human login and its label event cannot be told apart from a person's.
 
 `check` prints one line, `<owner>/<repo>#<N> <reason>`, and exits 0 whatever the verdict. It reads
 membership, the item and, when needed, the timeline and edit time, or a pull request's one read,
@@ -45,6 +45,9 @@ repository of one run.
 `[trust] review_bots` and `load_review_trust`: provisional, minted 2026-12-22 (UTC) by
 lane/468-review-author (#468). `[trust] wait_bots` and `wait_trust`: provisional, minted 2026-12-22
 (UTC) by lane/waiting-author.
+
+`PAGE_SIZE`, `TIMELINE_PAGES` and `TOO_LONG`: provisional, minted 2026-12-23 (UTC) by
+lane/213-trust-history-bound (#213).
 
 BUGS.
 
@@ -106,10 +109,14 @@ BUGS.
     repository. A flood of more than that pushes the rest past the budget each run; they are routed
     unaccepted, which fails closed, so a reviewed pull request waits until the flood is closed. The
     dispatcher (#164) makes one `ReadBudget` per run and orders the items.
-21. Issue reads are not capped: only a member can apply the accepting label. Each read pages the
-    issue's whole REST timeline, which an outsider can lengthen with comments and
-    cross-references, so one accepted issue can cost many REST calls a run. Bounding it, for
-    example with a filtered GraphQL timeline in place of the REST read, is #213.
+21. Issue reads are not capped per run: only a member can apply the accepting label. One read
+    costs one GraphQL call and at most `TIMELINE_PAGES` REST calls. An outsider can fill those
+    pages with comments and cross-references, and the issue is then refused, even one that a
+    member accepted. A member who still wants the work opens an issue for it, which needs no
+    acceptance.
+22. A page with fewer than `PAGE_SIZE` entries ends the read of a timeline. If GitHub ever answers
+    a short page before the last one, a label or rename event after it is not read; the counts of
+    `BUGS` 8 then differ, and the item is refused.
 """
 
 import contextlib
@@ -135,6 +142,9 @@ LOGIN = re.compile(r'[A-Za-z0-9-]+(\[bot\])?')
 ROLE = re.compile(r'[a-z][a-z0-9-]*')
 OBJECT_ID = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 KINDS = ('issue', 'pull_request', 'comment')
+PAGE_SIZE = 100
+# An issue whose timeline fills this many pages is refused (BUGS 21).
+TIMELINE_PAGES = 5
 
 
 def gh(*args):
@@ -215,6 +225,7 @@ FORCE_PUSHED = 'force-pushed after acceptance'
 DELETED = 'head branch deleted after acceptance'
 RESTORED = 'head branch restored after acceptance'
 REOPENED = 'reopened after acceptance'
+TOO_LONG = 'acceptance refused: the history is too long to read'
 COUNTED_REVIEWS = frozenset({'COMMENTED', 'APPROVED', 'CHANGES_REQUESTED'})
 
 
@@ -225,9 +236,9 @@ class Verdict:
 
 
 PROJECTION = (
-    '.[] | select(.event == "labeled" or .event == "unlabeled" or .event == "renamed") '
+    'length, (.[] | select(.event == "labeled" or .event == "unlabeled" or .event == "renamed") '
     '| {event, created_at, label: (.label.name // null), actor: {login: (.actor.login // null), '
-    'type: (.actor.type // null)}, app: (.performed_via_github_app != null)}')
+    'type: (.actor.type // null)}, app: (.performed_via_github_app != null)})')
 
 ISSUE_QUERY = (
     'query($owner: String!, $name: String!, $number: Int!) { '
@@ -278,21 +289,34 @@ def _check_event(repository, number, event):
         raise Failure(f'{repository}#{number}: a timeline event is malformed')
 
 
-def timeline(repository, number, run=gh):
-    """The projected timeline events, sorted stably by their parsed `created_at`."""
-    out = run('api', '--paginate',
-              f'repos/{repository}/issues/{number}/timeline?per_page=100', '--jq', PROJECTION)
-    events = []
-    for line in out.splitlines():
-        if not line.strip():
-            continue
-        try:
-            event = json.loads(line)
-        except ValueError:
-            raise Failure(f'{repository}#{number}: the timeline is not JSON')
+def _timeline_page(repository, number, page, run):
+    """One page's count of entries before the filter, and its projected events."""
+    out = run('api', f'repos/{repository}/issues/{number}/timeline'
+              f'?per_page={PAGE_SIZE}&page={page}', '--jq', PROJECTION)
+    try:
+        lines = [json.loads(line) for line in out.splitlines() if line.strip()]
+    except ValueError:
+        raise Failure(f'{repository}#{number}: the timeline is not JSON')
+    size = lines[0] if lines else None
+    events = lines[1:]
+    if (not isinstance(size, int) or isinstance(size, bool)
+            or not len(events) <= size <= PAGE_SIZE):
+        raise Failure(f'{repository}#{number}: a timeline page is malformed')
+    for event in events:
         _check_event(repository, number, event)
-        events.append(event)
-    return sorted(events, key=lambda event: _when(event['created_at']))
+    return size, events
+
+
+def timeline(repository, number, run=gh):
+    """The projected timeline events, sorted stably by their parsed `created_at`, or None when
+    the history fills `TIMELINE_PAGES` pages."""
+    events = []
+    for page in range(1, TIMELINE_PAGES + 1):
+        size, found = _timeline_page(repository, number, page, run)
+        events.extend(found)
+        if size < PAGE_SIZE:
+            return sorted(events, key=lambda event: _when(event['created_at']))
+    return None
 
 
 def issue_edits(repository, number, run=gh):
@@ -513,6 +537,8 @@ def acceptance(repository, item, trust, run=gh):
         return Verdict(False, NO_ACCEPTANCE)
     edited_at, event_count = issue_edits(repository, item['number'], run=run)
     events = timeline(repository, item['number'], run=run)
+    if events is None:
+        return Verdict(False, TOO_LONG)
     if len(events) != event_count:
         raise Failure(f'{repository}#{item["number"]}: read {len(events)} label and rename '
                       f'events, GitHub counts {event_count}')
@@ -924,6 +950,12 @@ def _event(event='labeled', at=LABEL_TIME, label='intake-accepted', login='calef
             'actor': {'login': login, 'type': actor_type}, 'app': app}
 
 
+def _page(*events, size=None):
+    """One timeline page's text: its size, or the number of events, and then each event."""
+    lines = [len(events) if size is None else size, *events]
+    return ''.join(json.dumps(line) + '\n' for line in lines)
+
+
 def _unlabeled(at, label='intake-accepted', login='calef'):
     return _event(event='unlabeled', at=at, label=label, login=login)
 
@@ -949,7 +981,7 @@ def _names_ratified():
             sorted(config.DEFAULTS['trust']), config.DEFAULTS['trust'].get('untrusted_label'))
 
 
-def selftest():
+def selftest(load=config.load):
     ratified = _names_ratified()
     wanted_names = (
         ['repository', 'item', 'trust', 'run'], ['item', 'trust', 'events', 'edited_at'], False,
@@ -963,9 +995,15 @@ def selftest():
         print(f'trust.py selftest: ratified trust names: {ratified!r}, want {wanted_names!r}',
               file=sys.stderr)
         return 1
-    settings = config.load(env={})
+    try:
+        settings = load(env={})
+    except Failure as err:
+        # Every case below needs these settings, or `_trust`, which reads the same file.
+        print(f'trust.py selftest: shipped config loads: {str(err)!r}, want None',
+              file=sys.stderr)
+        return 1
     trust = _trust()
-    cases = [('ratified trust names', ratified, wanted_names)]
+    cases = [('ratified trust names', ratified, wanted_names), ('shipped config loads', None, None)]
 
     def add(name, got, want):
         cases.append((name, got, want))
@@ -979,6 +1017,17 @@ def selftest():
 
     def verdict(one, events, edited_at=None, trust=trust):
         return label_acceptance(one, trust, events, edited_at)
+
+    def broken(env):
+        raise Failure('o.toml: broken')
+
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+        broken_rc = selftest(load=broken)
+    add('shipped config that does not load named',
+        (broken_rc, stdout.getvalue(), stderr.getvalue()),
+        (1, '', "trust.py selftest: shipped config loads: 'o.toml: broken', want None\n"))
 
     add('shipped trust equals defaults', settings['trust'], config.DEFAULTS['trust'])
     add('shipped acceptance is off', settings['trust']['acceptance_not_before'], '')
@@ -1337,31 +1386,117 @@ def selftest():
         if 'graphql' in args:
             return json.dumps({'__typename': 'Issue', 'lastEditedAt': None,
                                'timelineItems': {'totalCount': 0}})
-        return ''
+        return _page()
 
     add('labeled item reads timeline and edit time',
         (acceptance('o/r', _outside(), trust, run=fake_network), calls),
         (Verdict(False, NO_ACCEPTANCE),
          [('api', 'graphql', '-f', 'owner=o', '-f', 'name=r', '-F', 'number=7',
            '-f', 'query=' + ISSUE_QUERY, '--jq', '.data.repository.issueOrPullRequest'),
-          ('api', '--paginate', 'repos/o/r/issues/7/timeline?per_page=100', '--jq',
-           PROJECTION)]))
+          ('api', 'repos/o/r/issues/7/timeline?per_page=100&page=1', '--jq', PROJECTION)]))
 
     def fake_out_of_order(*args):
-        return (json.dumps(_event(at='2027-01-02T00:00:02Z')) + '\n'
-                + json.dumps(_unlabeled('2027-01-02T00:00:01Z')) + '\n')
+        return _page(_event(at='2027-01-02T00:00:02Z'), _unlabeled('2027-01-02T00:00:01Z'))
 
     sorted_events = timeline('o/r', 7, run=fake_out_of_order)
 
     def fake_same_second(*args):
-        return (json.dumps(_event()) + '\n'
-                + json.dumps(_unlabeled(LABEL_TIME)) + '\n')
+        return _page(_event(), _unlabeled(LABEL_TIME))
 
     same_second = timeline('o/r', 7, run=fake_same_second)
     add('timeline sorted by time',
         (label_acceptance(_outside(), trust, sorted_events, None),
          [event['event'] for event in same_second]),
         (Verdict(True, ACCEPTED), ['labeled', 'unlabeled']))
+
+    asked_pages = []
+
+    def history(pages, count):
+        """A stand-in for an issue with `count` events whose timeline page N is `pages(N)`."""
+        asked_pages.clear()
+
+        def fake(*args):
+            text = ' '.join(args)
+            if 'members?per_page=100' in text:
+                return 'calef\n'
+            if 'graphql' in args:
+                return json.dumps({'__typename': 'Issue', 'lastEditedAt': None,
+                                   'timelineItems': {'totalCount': count}})
+            if '/timeline?' in text:
+                page = int(args[1].rpartition('&page=')[2])
+                asked_pages.append(page)
+                return pages(page)
+            return json.dumps(_outside())
+        return fake
+
+    def accept_history(pages, count):
+        try:
+            return acceptance('o/r', _outside(), trust, run=history(pages, count))
+        except Failure as err:
+            return str(err)
+
+    def labeled_first(page):
+        return _page(_event(), size=100) if page == 1 else _page()
+
+    def renamed_second(page):
+        if page == 1:
+            return _page(_event(), size=100)
+        return _page(_renamed('2027-01-02T00:00:01Z'))
+
+    def longest(page):
+        found = (_event(),) if page == 1 else ()
+        return _page(*found, size=100 if page < 5 else 99)
+
+    def endless(page):
+        found = (_event(),) if page == 1 else ()
+        return _page(*found, size=100)
+
+    def failing_second(page):
+        if page == 1:
+            return _page(_event(), size=100)
+        raise Failure('read failed')
+
+    add('history read page by page',
+        (accept_history(labeled_first, 1), list(asked_pages)),
+        (Verdict(True, ACCEPTED), [1, 2]))
+    add('rename on a later page refused',
+        accept_history(renamed_second, 2), Verdict(False, RENAMED))
+    add('longest history read whole',
+        (accept_history(longest, 1), list(asked_pages)),
+        (Verdict(True, ACCEPTED), [1, 2, 3, 4, 5]))
+    add('history longer than the cap held',
+        (accept_history(endless, 1), list(asked_pages)),
+        (Verdict(False, TOO_LONG), list(range(1, TIMELINE_PAGES + 1))))
+
+    held = partition('o/r', [_outside()], (), trust,
+                     lambda found: acceptance('o/r', found, trust, run=history(endless, 1)),
+                     ReadBudget(trust))
+    add('history longer than the cap wakes nobody',
+        (held.wake, held.unread, held.routed),
+        ((), (), ({'repository': 'o/r', 'number': 7, 'kind': 'issue'},)))
+
+    stdout = io.StringIO()
+    with contextlib.redirect_stdout(stdout):
+        long_rc = main(['check', 'o/r#7'], run=history(endless, 1),
+                       settings=dict(settings, trust=trust.settings))
+    add('check names a history too long',
+        (long_rc, stdout.getvalue()),
+        (0, 'o/r#7 acceptance refused: the history is too long to read\n'))
+
+    add('failed later page refused', accept_history(failing_second, 1), 'read failed')
+
+    hidden = accept_history(lambda page: _page(_event(), size=60), 2)
+    add('short page that hides an event refused',
+        ('read 1 label and rename events' in str(hidden),
+         'GitHub counts 2' in str(hidden)), (True, True))
+
+    bad_pages = ['', 'null\n', 'true\n', '-1\n', '101\n', '"7"\n', '1.0\n',
+                 json.dumps(_event()) + '\n', _page(_event(), size=0)]
+    add('malformed timeline page refused',
+        ['a timeline page is malformed' in (
+            error_of(lambda out=out: timeline('o/r', 7, run=lambda *args: out)) or '')
+         for out in bad_pages],
+        [True] * len(bad_pages))
 
     add('projection drops rename text',
         ('rename:' in PROJECTION, '.rename' in PROJECTION,
@@ -1372,8 +1507,7 @@ def selftest():
         if 'graphql' in args:
             return json.dumps({'__typename': 'Issue', 'lastEditedAt': None,
                                'timelineItems': {'totalCount': 3}})
-        return (json.dumps(_event()) + '\n'
-                + json.dumps(_unlabeled('2027-01-02T00:00:01Z')) + '\n')
+        return _page(_event(), _unlabeled('2027-01-02T00:00:01Z'))
 
     dropped = error_of(lambda: acceptance('o/r', _outside(), trust, run=fake_dropped)) or ''
     add('dropped page refused',
@@ -1403,9 +1537,9 @@ def selftest():
         for out in bad_items]
     timeline_errors = [
         error_of(lambda: timeline('o/r', 7, run=lambda *args: 'not json\n')),
-        error_of(lambda: timeline('o/r', 7, run=lambda *args: json.dumps(
+        error_of(lambda: timeline('o/r', 7, run=lambda *args: _page(
             {'event': 'labeled', 'created_at': LABEL_TIME, 'label': 'intake-accepted',
-             'actor': {'login': 'calef', 'type': 'User'}}) + '\n')),
+             'actor': {'login': 'calef', 'type': 'User'}}))),
     ]
     stdout = io.StringIO()
     stderr = io.StringIO()
@@ -1431,7 +1565,7 @@ def selftest():
             if 'graphql' in args:
                 return json.dumps({'__typename': 'Issue', 'lastEditedAt': last_edited,
                                    'timelineItems': {'totalCount': 1}})
-            return json.dumps(_event()) + '\n'
+            return _page(_event())
         return fake
 
     def fake_no_edit(*args):
@@ -1452,7 +1586,8 @@ def selftest():
             'type: (.actor.type // null)',
             'label: (.label.name // null)',
             'login: (.actor.login // null)',
-            'select(.event == "labeled" or .event == "unlabeled" or .event == "renamed")')),
+            'select(.event == "labeled" or .event == "unlabeled" or .event == "renamed")'))
+        and PROJECTION.startswith('length, (.[] | select('),
         True)
 
     add('item projection text pinned',
