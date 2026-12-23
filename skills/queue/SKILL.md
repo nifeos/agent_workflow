@@ -686,13 +686,12 @@ the same two records below. A person turns on the timer that runs passes with
 the orchestrator's session starts no sweep, no seat, no queued start and no watch run of its own,
 since the passes do. It still writes the report line, and it runs the waiter for each sweep that
 `script/orchestrator status` lists, to read its maintainer items. Each sweep is one shepherd
-session, started
-from a checkout of nifeos/agent_workflow with `script/opencode_junior start <checkout> <brief>
---agent shepherd --parent <uuid|none> --detach`, whose brief says `sweep the board`. A `watch` run
-is the other kind of shepherd session ("The watch run"). Both start detached; a watch run names its
-pull request with `--pull-request <owner>/<repo>#<N>` and its brief says `watch
-<owner>/<repo>#<N>`, and a sweep names none. Anything else the orchestrator has for a sweep (an arm,
-a route) goes into that brief, so every shepherd session the orchestrator starts without
+session, started from a checkout of nifeos/agent_workflow with `script/opencode_junior start
+<checkout> <brief> --agent shepherd --parent <uuid|none> --detach`, whose brief says `sweep the
+board`. A `watch` run is the other kind of shepherd session ("The watch run"). Both start detached;
+a watch run names its pull request with `--pull-request <owner>/<repo>#<N>` and its brief says
+`watch <owner>/<repo>#<N>`, and a sweep names none. Anything else the orchestrator has for a sweep
+(an arm, a route) goes into that brief, so every shepherd session the orchestrator starts without
 `--pull-request` is a sweep.
 
 A sweep is due one hour after the previous sweep began. The orchestrator checks at that time, or,

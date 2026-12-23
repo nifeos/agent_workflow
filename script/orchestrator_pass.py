@@ -160,7 +160,10 @@ of this is counted `watch-refused`, with none of its text. Of the different pull
 source the first `WATCH_LIMIT` count and each further one is counted `watch-over-limit`. A pull
 request is dropped when another session state names it that still runs or started since the source
 ended, when the launcher of the source runs, or when a queue entry or a hand-off names it. One that
-`WATCH_RUNS` shepherd runs have had in 24 hours is counted `watch-held`, which ends a loop.
+`WATCH_RUNS` shepherd runs have had in 24 hours is counted `watch-held`, which ends a loop. GitHub
+ignores letter case in these names, so every comparison of a pull request or a repository in this
+step, the keys of `watches` included, is of lower-case forms; the start, the brief and the printed
+line keep the spelling of the line that came first.
 
 A failed start is recorded in `watches` of `pass.json` and that pull request rests
 `HAND_OFF_MINUTES` (`watch-rests`); normally the next sweep names it first. The step stops with
@@ -954,16 +957,19 @@ def watch_targets(junior, state, now):
             continue
         sources.append((ended, session, each))
 
-    queued = {(entry.get('args') or {}).get('pull_request') for entry in state['queue']}
-    handed = {record.get('pull_request') for record in
+    queued = {str((entry.get('args') or {}).get('pull_request')).lower()
+              for entry in state['queue']}
+    handed = {str(record.get('pull_request')).lower() for record in
               junior.hand_offs() + junior.hand_offs(junior.HAND_OFF_STARTING)}
 
     def moved(pull_request, session, ended):
-        """Whether something else on this host moves it, or has moved it since `ended`."""
+        """Whether something else on this host moves it, or has moved it since `ended`;
+        `pull_request` is in lower case."""
         if pull_request in queued or pull_request in handed or junior.launcher_running(session):
             return True
         for other in states:
-            if other.get('session') == session or other.get('pull_request') != pull_request:
+            if (other.get('session') == session
+                    or str(other.get('pull_request')).lower() != pull_request):
                 continue
             started = parse_time(other.get('started'))
             if ((started is not None and started >= ended)
@@ -973,9 +979,12 @@ def watch_targets(junior, state, now):
 
     form = f'WAITING watch (({REPOSITORY_NAME.pattern})#[1-9][0-9]{{0,8}})'
     targets, held, refused, over = [], [], 0, 0
+    # the targets and the held ones, in lower case
+    seen = set()
     for ended, session, source in sorted(sources, key=lambda entry: entry[:2]):
         own, issue = source.get('pull_request'), source.get('issue')
-        named = []
+        # by the lower-case form, the spelling of the line that came first
+        named = {}
         for line in junior.last_message(source).splitlines():
             line = line.strip(' \t*`-')
             if not line.startswith('WAITING watch '):
@@ -986,24 +995,25 @@ def watch_targets(junior, state, now):
                 continue
             pull_request, repository = found[1], found[2]
             if own is not None:
-                may = pull_request == own
+                may = pull_request.lower() == str(own).lower()
             elif issue is not None:
-                may = repository == str(issue).split('#')[0]
+                may = repository.lower() == str(issue).split('#')[0].lower()
             else:
                 may = source.get('agent') == junior.SWEEP_ROLE
-            if not may:
+            if may:
+                named.setdefault(pull_request.lower(), pull_request)
+            else:
                 refused += 1
-            elif pull_request not in named:
-                named.append(pull_request)
-        over += len(named[WATCH_LIMIT:])
-        for pull_request in named[:WATCH_LIMIT]:
-            if (pull_request not in targets and pull_request not in held
-                    and not moved(pull_request, session, ended)):
+        over += len(list(named)[WATCH_LIMIT:])
+        for key, pull_request in list(named.items())[:WATCH_LIMIT]:
+            if key not in seen and not moved(key, session, ended):
+                seen.add(key)
                 runs = 0
                 for other in states:
                     started = parse_time(other.get('started'))
                     if (other.get('agent') == junior.SWEEP_ROLE
-                            and other.get('pull_request') == pull_request and started is not None
+                            and str(other.get('pull_request')).lower() == key
+                            and started is not None
                             and now - started < datetime.timedelta(hours=24)):
                         runs += 1
                 (held if runs >= WATCH_RUNS else targets).append(pull_request)
@@ -2052,7 +2062,7 @@ class Round:
             if self.policy['per_owner'] - unowned - number < 2:
                 self.count('watch-owner-cap')
                 break
-            if pull_request in self.memory['watches']:
+            if pull_request.lower() in self.memory['watches']:
                 self.count('watch-rests', pull_request)
                 continue
             number += 1
@@ -2070,7 +2080,7 @@ class Round:
                                    '--pull-request', pull_request], at, 'watch', pull_request)
                 if said != 'started':
                     if said != 'queued':
-                        self.memory['watches'][pull_request] = {'at': stamp(self.clock())}
+                        self.memory['watches'][pull_request.lower()] = {'at': stamp(self.clock())}
                     return free, allowed, True
             free -= 1
             if allowed is not None:
@@ -5162,7 +5172,7 @@ def selftest(junior, module):
                 source('a', asks(*range(1, 12)))
                 r = watching()
                 first = (watched(r), 'watch-over-limit 1' in r.parts)
-                for number, name in enumerate('ABCDEFGHIJ', 1):
+                for number, name in enumerate('mnopqrstuv', 1):
                     runner(name, number, ago(minutes=20))
                 expect('watch limits', (first, watched(watching())),
                        (([pr(number) for number in range(1, 11)], True), []))
@@ -5208,12 +5218,39 @@ def selftest(junior, module):
                 with scratch(swept=55):
                     watch_policy()
                     source('a', asks(1))
-                    for name in 'ABCDEFGH'[:runs]:
+                    for name in 'mnopqrst'[:runs]:
                         runner(name, 1, ago(hours=2))
-                    runner('I', 1, ago(hours=25))
+                    runner('u', 1, ago(hours=25))
                     r = watching()
                     got.append((watched(r), f'watch-held 1 ({pr(1)})' in r.parts))
             expect('watch held', got, [([], True), ([pr(1)], False)])
+
+            other_case = pr(1, 'nifeos/R')
+            got = []
+            with scratch(swept=55):
+                watch_policy()
+                source('a', [f'WAITING watch {pr(1)}', f'WAITING watch {other_case}'])
+                got.append(watched(watching()))
+            with scratch(swept=55):
+                watch_policy()
+                source('a', [f'WAITING watch {other_case}'])
+                ran('b', status='running', ended=None, exit=None, agent='senior-engineer',
+                    pull_request=pr(1))
+                with held(junior.session_path(sid('b'), '.lock')):
+                    got.append(watched(watching()))
+            with scratch(swept=55):
+                watch_policy()
+                source('a', [f'WAITING watch {other_case}'])
+                for name in 'mnopqrst':
+                    runner(name, 1, ago(hours=2))
+                got.append(watched(watching()))
+            with scratch(swept=55):
+                watch_policy()
+                source('a', asks(1))
+                watching(refuse('nope'))
+                source('a', [f'WAITING watch {other_case}'])
+                got.append(watched(watching()))
+            expect('watch letter case', got, [[pr(1)], [], [], []])
 
             with scratch(swept=None):
                 watch_policy()
