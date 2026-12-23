@@ -1,17 +1,24 @@
 #!/usr/bin/env python3
-"""Print what is new for a repository's owner, behind the trust gate.
+"""Print what is new for a repository's owner, or one item, behind the trust gate.
 
     inbox.py read <owner>/<repo>
+    inbox.py item <owner>/<repo>#<N>
     inbox.py --selftest
 
 `read` prints what is new since the text it printed before, and remembers what it printed. Exit 0
-is a printed inbox, 1 is a GitHub, configuration, state or output failure, and 2 is bad usage.
+is a printed inbox or item, 1 is a GitHub, configuration, state or output failure, and 2 is bad
+usage.
+
+`item` prints one item, open or closed and whatever its labels, and then every comment on it by a
+trusted author, the ones that a first `read` only counts included. It neither reads nor changes
+what `read` remembers. When the item's trust cannot be decided it prints nothing and exits 1.
 
 Trust. `trust.py` decides on each item before its text is fetched and again after it (its `BUGS`
 4). An item that is not accepted prints `#<number> untrusted intake` and nothing else. An accepted
 item prints through `visible_text.item`, and each of its comments by a trusted author through
 `visible_text.body`; text with no rendering prints `not rendered`, never its source. An untrusted
-comment's text is never asked for.
+comment's text is never asked for. A comment read whose `updated_at` is before the one its item's
+timeline listed is an old copy, and is refused: printed, it would be recorded as the edit.
 
 Each line of an item's or a comment's text starts with `| `, and no line of this reader's own does,
 so text cannot pass for a header, a note or the last line.
@@ -36,7 +43,8 @@ or 410 for an item in `again`.
 
 The state is `agent_workflow/inbox.json` under `$XDG_STATE_HOME`, or `~/.local/state`, and one lock
 is held for the whole read. Items with the ledger label or an ignored label are skipped. Labels and
-routing are the dispatcher's (#164). Names: provisional, minted by lane/163-owner-inbox (#163).
+routing are the dispatcher's (#164). Names: provisional, minted by lane/163-owner-inbox (#163),
+and `item` by lane/488-inbox-item (#488).
 
 BUGS.
 
@@ -47,10 +55,11 @@ BUGS.
 2. A deleted comment and a push print nothing: a commit event has no time.
 3. A pull request's review text and inline comments are not printed. A trusted review makes the
    pull request need the owner, and its text is read on the pull request.
-4. One item, comment or timeline that cannot be read fails the whole read, and nothing is recorded.
+4. One item, comment or timeline that cannot be read, or one old copy of an edited comment, fails
+   the whole command, and nothing is recorded.
 5. An item larger than `PRINT_LIMIT` is printed whole, and markers are never held back, so about
    1,000 untrusted items in one read also pass the limit. Text that a harness then cuts off is
-   recorded as printed.
+   recorded as printed. `item` has no limit.
 6. Text that is not rendered is recorded, so its line is printed once.
 7. The state grows by one key for each trusted comment and event, and is never pruned by age.
 8. An untrusted item, or one whose trust cannot be decided, prints its marker at each read that
@@ -93,7 +102,7 @@ import visible_text  # noqa: E402
 
 Failure = config.Failure
 
-USAGE = 'usage: inbox.py read <owner>/<repo> | inbox.py --selftest'
+USAGE = 'usage: inbox.py read <owner>/<repo> | item <owner>/<repo>#<N> | --selftest'
 HASH = re.compile(r'[0-9a-f]{64}')
 OVERLAP_SECONDS = 300
 PRINT_LIMIT = 24000
@@ -310,6 +319,8 @@ def _comment_block(repository, number, comment, run):
         and _is_id(document.get('id')) and document['id'] == identifier
         and isinstance(document.get('user'), dict)
         and document['user'].get('login') == author
+        and _is_time(document.get('updated_at'))
+        and trust._when(document['updated_at']) >= trust._when(comment['at'])
         and 'body' in document
         and (document['body'] is None or isinstance(document['body'], str))
         and (document.get('body_html') is None or isinstance(document['body_html'], str)))
@@ -409,30 +420,61 @@ def read(repository, entry, settings, run):
                          'again': sorted(again)}
 
 
+def item(repository, number, settings, run):
+    """The text to print for one item: it and all its trusted comments, or only its marker."""
+    loaded = trust.load_trust(settings, run=run)
+
+    def verdict():
+        return trust.acceptance(repository, trust.item(repository, number, run=run), loaded,
+                                run=run)
+
+    marker = f'#{number} untrusted intake\n'
+    if not verdict().accepted:
+        return marker
+    document = _document(repository, number, run)
+    decided = verdict()
+    if not decided.accepted:
+        return marker
+    blocks = [_block(f'#{number} {decided.reason}', visible_text.item, document)]
+    blocks.extend(_comment_block(repository, number, one, run)
+                  for one in _activity(repository, number, loaded, run)
+                  if one['event'] == 'commented')
+    return '\n\n'.join(blocks) + '\n'
+
+
+def _print(text):
+    """Write the whole text out, or fail."""
+    try:
+        sys.stdout.write(text)
+        sys.stdout.flush()
+    except (OSError, UnicodeEncodeError):
+        # The interpreter flushes again at exit, and a failure there changes the status.
+        with contextlib.suppress(OSError):
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        raise Failure('the inbox text could not be printed; nothing is recorded')
+
+
 def main(argv, run=None, settings=None, env=None):
     if argv == ['--selftest']:
         return selftest()
-    if len(argv) != 2 or argv[0] != 'read' or not reader.REPOSITORY.fullmatch(argv[1]):
+    shapes = {'read': reader.REPOSITORY, 'item': reader.ITEM}
+    if len(argv) != 2 or argv[0] not in shapes or not shapes[argv[0]].fullmatch(argv[1]):
         print(USAGE, file=sys.stderr)
         return 2
-    repository = argv[1]
+    repository, _, number = argv[1].partition('#')
     run = reader.gh if run is None else run
     env = os.environ if env is None else env
     try:
         if settings is None:
             settings = config.load()
+        if argv[0] == 'item':
+            _print(item(repository, int(number), settings, run))
+            return 0
         path = state_path(env)
         with _locked(path):
             state = load_state(path)
             text, entry = read(repository, state['repositories'].get(repository), settings, run)
-            try:
-                sys.stdout.write(text)
-                sys.stdout.flush()
-            except (OSError, UnicodeEncodeError):
-                # The interpreter flushes again at exit, and a failure there changes the status.
-                with contextlib.suppress(OSError):
-                    os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
-                raise Failure('the inbox text could not be printed; nothing is recorded')
+            _print(text)
             state['repositories'][repository] = entry
             save_state(path, state)
     except Failure as err:
@@ -536,6 +578,7 @@ class _Fake:
         self.errors = {}
         self.comment_errors = {}
         self.comment_authors = {}
+        self.comment_changes = {}
         self.edits = {}
         self.reviews = {}
         self.heads = {}
@@ -682,8 +725,10 @@ class _Fake:
             raise Failure(self.comment_errors[identifier])
         comment = next(e for events in self.timelines.values() for e in events
                        if e['event'] == 'commented' and e['id'] == identifier)
-        document = {key: comment[key] for key in ('id', 'user', 'body', 'body_html')
+        document = {key: comment[key]
+                    for key in ('id', 'user', 'body', 'body_html', 'updated_at')
                     if comment[key] is not None}
+        document.update(self.comment_changes.get(identifier, {}))
         if identifier in self.comment_authors:
             document['user'] = {'login': self.comment_authors[identifier]}
         return json.dumps(document)
@@ -1045,6 +1090,72 @@ def case_other_author(home):
     return (home.run(fake), home.state()), ((1, '', error), None)
 
 
+def case_old_copy(home):
+    fake = _Fake([_issue(7)], {7: [_comment(71, body='edited', at=RECENT)]})
+    found = []
+    for updated_at in (NEW, None):
+        fake.comment_changes = {71: {'body_html': '<p>before</p>', 'updated_at': updated_at}}
+        found += [home.run(fake), home.run(fake, ('item', 'o/r#7')), home.state()]
+    fake.comment_changes = {71: {'updated_at': LATER}}
+    found.append(home.run(fake))
+    refused = (1, '', 'inbox.py: o/r#7 comment 71: the comment read is malformed\n')
+    out = _printed('#7 trusted author', 'T7', 'B7') + _said(7, 71, 'edited') + _end(1)
+    return found, [refused, refused, None] * 2 + [(0, out, '')]
+
+
+def case_item(home):
+    fake = _Fake([_issue(7)], {7: [
+        _comment(100, body='old', at=OLD), _comment(101, 'stranger', 'SECRET', RECENT),
+        _labeled(1), _comment(102, body='new', at=RECENT)]})
+    home.write(_state_of(_entry({'7': _record('T7', 'B7', [f'commented 102 {RECENT}'])})))
+    before = home.raw()
+    result = home.run(fake, ('item', 'o/r#7'))
+    asked = [path.rsplit('/', 1)[1] for path in fake.fetched()]
+    out = (_printed('#7 trusted author', 'T7', 'B7') + _said(7, 100, 'old')
+           + _said(7, 102, 'new'))
+    return ((result, asked, home.raw() == before, os.listdir(os.path.dirname(home.path))),
+            ((0, out[:-1], ''), ['7', '100', '102'], True, ['inbox.json']))
+
+
+def case_item_untrusted(home):
+    fake = _Fake([_issue(8, 'stranger', title='SECRET', body='SECRET')], {8: [_comment(81)]})
+    return ((home.run(fake, ('item', 'o/r#8')), fake.fetched()),
+            ((0, '#8 untrusted intake\n', ''), []))
+
+
+def _outside_item(home, *edits):
+    """`item` on an outside issue with one trusted comment, and the texts it asked for."""
+    fake = _Fake([_issue(9, 'stranger', labels=['intake-accepted'])],
+                 {9: [_labeled(1, LABEL_TIME), _comment(91)]})
+    fake.edits = {9: list(edits)}
+    return home.run(fake, ('item', 'o/r#9'), accepting=True), fake.fetched()
+
+
+def case_item_edited(home):
+    out = _printed('#9 accepted', 'T9', 'B9') + _said(9, 91)
+    issue, comment = 'repos/o/r/issues/9', 'repos/o/r/issues/comments/91'
+    return ([_outside_item(home, None), _outside_item(home, None, EDITED_TIME)],
+            [((0, out[:-1], ''), [issue, comment]),
+             ((0, '#9 untrusted intake\n', ''), [issue])])
+
+
+def case_item_undecided(home):
+    failure = Failure('gh: (HTTP 502)')
+    refused = (1, '', 'inbox.py: gh: (HTTP 502)\n')
+    return ([_outside_item(home, failure), _outside_item(home, None, failure)],
+            [(refused, []), (refused, ['repos/o/r/issues/9'])])
+
+
+def case_item_named(home):
+    labels = home.settings['labels']
+    issue = _issue(7, body='b' * (PRINT_LIMIT + 1), labels=[labels['ledger'], *labels['ignore']])
+    issue['state'] = 'closed'
+    home.write('not JSON')
+    out = _printed('#7 trusted author', 'T7', issue['body'])
+    return ((home.run(_Fake([issue]), ('item', 'o/r#7')), home.raw()),
+            ((0, out[:-1], ''), b'not JSON'))
+
+
 def case_malformed_state(home):
     def state(**changes):
         return json.dumps(_state_of(dict(_entry(), **changes)))
@@ -1076,9 +1187,11 @@ def case_other_repository(home):
 
 
 def case_usage(home):
-    argvs = ([], ['read', 'o/r/x'], ['other', 'o/r'], ['read', 'o/r', 'x'])
+    argvs = ([], ['read', 'o/r/x'], ['other', 'o/r'], ['read', 'o/r', 'x'], ['read', 'o/r#7'],
+             ['item'], ['item', 'o/r'], ['item', 'o/r#0'], ['item', 'o/r#7 x'],
+             ['item', 'o/r#7', 'x'])
     found = [home.run(_Fake(), argv) for argv in argvs]
-    return (found, home.state()), ([(2, '', USAGE + '\n')] * 4, None)
+    return (found, home.state()), ([(2, '', USAGE + '\n')] * len(argvs), None)
 
 
 def case_state_path(home):
@@ -1145,6 +1258,14 @@ CASES = [
     ('an item accepted again prints its text and no comment printed before',
      case_accepted_again),
     ('a fetched comment by another author is refused', case_other_author),
+    ('a comment read older than its listed edit is refused, and the next read prints the edit',
+     case_old_copy),
+    ('item prints the item and its trusted comments and leaves state unchanged', case_item),
+    ('item prints untrusted intake for an item that is not accepted', case_item_untrusted),
+    ('item withholds an issue edited during the body read', case_item_edited),
+    ('item prints nothing when acceptance cannot be decided', case_item_undecided),
+    ('item prints a closed, labelled or long item whole and never reads the state',
+     case_item_named),
     ('a malformed state file is refused and left alone', case_malformed_state),
     ('another repository is kept, and the file is private', case_other_repository),
     ('bad usage is refused', case_usage),
