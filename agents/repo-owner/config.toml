@@ -7,7 +7,11 @@ ttl_minutes = 240
 [outbox]
 repository = ""
 # The smelter App of the organization that holds the outbox (partsfoundry/outbound). Its approval is a
-# workflow dispatch in that repository, so a session logged in as a person cannot write it.
+# workflow dispatch in that repository. The approval guards against a mistake. It is a boundary only
+# against a session that holds no token that can start or change a workflow in the outbox's
+# repository, administer it, or write to the target by itself. `post` refuses an approval comment
+# whose edit time differs from its creation time. GitHub gives both to the second, so this does not
+# exclude an edit within the same second.
 approver = "partsfoundry-smelter[bot]"
 pending_label = "outbound-pending"
 sent_label = "outbound-sent"

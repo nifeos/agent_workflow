@@ -8,17 +8,26 @@
     outbound.py --selftest
 
 The repo owner never opens, comments on or replies to a third-party issue directly. It drafts one
-entry in a private outbox repository. The configured approver reviews the exact text and comments
-`Approved: <hash>`. `post` refuses without that comment from the approver, and refuses when the
-text no longer hashes to the approved value.
+entry in a private outbox repository. The configured approver reads the raw body of the entry and
+comments `Approved: <hash>`. The hash and the approval cover the target, the action, the title and
+the exact text: a change to any of them, or to the approval comment, invalidates the approval.
+`post` refuses without that comment from the approver, when the four no longer hash to the value in
+the entry, when the entry does not have the layout that `draft` writes, and when the entry was
+posted before. An entry drafted before the hash covered all four is refused too: draft it again.
 
 The outbox repository is named by `--outbox`, `REPO_OWNER_OUTBOX`, or the configured `[outbox]`
 `repository` when that value is not empty. The configured approver must be a different GitHub login
 from the owner's for approval to be independent; when they share one login, the approver runs
 `post` under their own login and the approval is a pilot-only check. `draft` warns on stderr when
 the acting login equals the configured approver. The shipped configuration names the smelter App of the
-organization that holds the outbox, so the approval is a dispatch in that repository and no session can
-write it under a person's login.
+organization that holds the outbox, so the approval is a dispatch in that repository.
+
+The approval guards against a mistake. It is a boundary only against a session that holds no token
+that can start or change a workflow in the outbox's repository, administer it, or write to the
+target by itself. `post` refuses an approval comment whose edit time differs from its creation
+time. GitHub gives both to the second, so this does not exclude an edit within the same second. An
+approval serves for one post. A session that can edit the entry and delete comments in the outbox
+can undo that.
 
 Exit 0 on success, 1 when the approval is missing or the call fails, 2 on bad usage.
 """
@@ -44,6 +53,13 @@ FULL = re.compile(r'(?:https?://github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+
                   r'(?:/(?:issues|pull)/|#)([0-9]+)')
 REPO = re.compile(r'^(?:https?://github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/?$')
 APPROVED = re.compile(r'^\s*Approved:\s*([0-9a-f]{64})\s*$', re.I)
+HASH_PLACEHOLDER = '<sha256 of the target, action, title and exact text>'
+LAYOUT = re.compile(
+    r'# Outbound: (?P<heading>[^\r\n]+)\n\n\*\*Target:\*\* (?P<target>[^\r\n]+)\n\n'
+    r'\*\*Action:\*\* (?P<action>open-issue|comment|reply)\n\n'
+    r'\*\*Title:\*\* (?P<title>\S(?:[^\r\n]*\S)?)\n\n\*\*Why:\*\* (?P<why>[^\r\n]+)\n\n'
+    r'\*\*Hash:\*\* (?P<hash>[^\r\n]+)\n\n\*\*Approval:\*\* (?P<approval>[^\r\n]+)\n\n'
+    r'\*\*Posted:\*\* (?P<posted>[^\r\n]+)\n\n## Exact text\n\n(?P<text>.*)', re.S)
 
 Failure = config.Failure
 
@@ -63,6 +79,13 @@ def sha(text):
     return hashlib.sha256(text.encode('utf-8')).hexdigest()
 
 
+def digest_of(fields):
+    """The hash an approval names: the target, the action, the title and the exact text."""
+    # JSON keeps each value apart, so no part of one can pass for a part of the next.
+    return sha(json.dumps(['outbound', fields['target'], fields['action'], fields['title'],
+                           fields['text']], ensure_ascii=False))
+
+
 def parse_target(target):
     """(owner, repo, number or None) from a URL, `owner/repo#N` or `owner/repo`."""
     m = FULL.search(target)
@@ -74,23 +97,53 @@ def parse_target(target):
     raise Failure(f'cannot read the target {target!r}; use owner/repo or an issue URL')
 
 
+def canonical(target):
+    """`owner/repo#N` or `owner/repo`."""
+    owner, name, number = parse_target(target)
+    return f'{owner}/{name}' if number is None else f'{owner}/{name}#{number}'
+
+
 def parse_entry(body):
-    out = {}
-    for key in ('target', 'action', 'title', 'hash', 'approval', 'posted'):
-        m = re.search(rf'^\*\*{key.capitalize()}:\*\*\s*(.*?)\s*$', body, re.I | re.M)
-        out[key] = m.group(1) if m else ''
-    if '## Exact text' not in body:
-        raise Failure('the outbox entry has no "## Exact text" section')
-    out['text'] = body.split('## Exact text', 1)[1].lstrip('\n')
+    """The fields of an entry that has exactly the layout `draft` writes."""
+    m = LAYOUT.fullmatch(body)
+    if m is None or m['heading'] != m['target']:
+        raise Failure('the outbox entry does not have the layout that draft writes; draft again')
+    out = m.groupdict()
     if out['text'].endswith('\n'):
         out['text'] = out['text'][:-1]
     return out
 
 
+def set_field(body, name, old, new):
+    """Replace the one whole line `**<name>:** <old>`."""
+    return re.sub(rf'^\*\*{name}:\*\* {re.escape(old)}$', lambda m: f'**{name}:** {new}', body,
+                  count=1, flags=re.M)
+
+
+def check(entry, fields):
+    """Refuse an entry whose hash or target is not the one `draft` writes."""
+    if digest_of(fields) != fields['hash']:
+        raise Failure(f'entry {entry}: the target, action, title and text do not hash to '
+                      f'{fields["hash"]}; draft again (an entry from before the hash covered all '
+                      'four is refused too)')
+    if fields['target'] != canonical(fields['target']):
+        raise Failure(f'entry {entry}: the target is not in the form owner/repo or '
+                      'owner/repo#N; draft again')
+
+
+def comments_of(repo, entry):
+    """Every comment on the entry, in the REST shape."""
+    out = gh('api', '--paginate', '--slurp', f'repos/{repo}/issues/{entry}/comments?per_page=100')
+    return [comment for page in json.loads(out) for comment in page]
+
+
 def approval(comments, digest, approver):
     for comment in comments:
-        author = (comment.get('author') or {}).get('login')
+        author = (comment.get('user') or {}).get('login')
         if author != approver:
+            continue
+        created = comment.get('created_at')
+        if not created or created != comment.get('updated_at'):
             continue
         m = APPROVED.match(comment.get('body') or '')
         if m and m.group(1).lower() == digest.lower():
@@ -121,33 +174,38 @@ def ensure_labels(repo, settings):
 
 def draft(args, settings):
     repo = outbox(args, settings)
+    if any(end in (value or '') for value in (args.title, args.why) for end in '\r\n'):
+        raise Failure('the title and the reason are one line each')
+    target = canonical(args.target)
+    text = Path(args.text_file).read_text(encoding='utf-8').rstrip('\n')
+    title = args.title or text.strip().split('\n')[0].lstrip('# ').strip() or 'Outbound message'
+    values = {
+        '<target>': target,
+        '<URL or owner/repo>': target,
+        '<open-issue or comment or reply>': args.action,
+        '<the title for an open issue, or none>': title if args.action == 'open-issue' else 'none',
+        '<the reason for this message>': args.why,
+        '<the exact text the configured approver reviews and approves>': text,
+    }
+    # One pass, so that a placeholder inside a value stays as it was written.
+    body = re.sub('|'.join(map(re.escape, values)), lambda m: values[m.group()],
+                  TEMPLATE.read_text(encoding='utf-8'))
+    # The hash comes from the same reading of the body that `post` makes.
+    digest = digest_of(parse_entry(body))
+    body = set_field(body, 'Hash', HASH_PLACEHOLDER, digest)
     login = gh('api', 'user', '--jq', '.login').strip()
     if login == settings['approver']:
         print(f'outbound.py: warning: acting login {login} is also the configured approver',
               file=sys.stderr)
-    text = Path(args.text_file).read_text(encoding='utf-8').rstrip('\n')
-    digest = sha(text)
-    title = args.title or text.strip().split('\n')[0].lstrip('# ').strip() or 'Outbound message'
-    body = TEMPLATE.read_text(encoding='utf-8')
-    for old, new in (
-            ('<target>', args.target),
-            ('<URL or owner/repo>', args.target),
-            ('<open-issue or comment or reply>', args.action),
-            ('<the title for an open issue, or none>', title if args.action == 'open-issue'
-             else 'none'),
-            ('<the reason for this message>', args.why),
-            ('<sha256 of the exact text>', digest),
-            ('<the exact text the configured approver reviews and approves>', text)):
-        body = body.replace(old, new)
     ensure_labels(repo, settings)
-    url = gh('issue', 'create', '-R', repo, '--title', f'Outbound: {args.target}',
+    url = gh('issue', 'create', '-R', repo, '--title', f'Outbound: {target}',
              '--label', settings['pending_label'], '--body-file', '-', input_text=body).strip()
     print(f'{url}\nhash {digest}')
     return 0
 
 
 def fetch(repo, entry):
-    out = gh('issue', 'view', str(entry), '-R', repo, '--json', 'number,body,comments,labels')
+    out = gh('issue', 'view', str(entry), '-R', repo, '--json', 'number,body,labels')
     return json.loads(out)
 
 
@@ -155,15 +213,18 @@ def post(args, settings):
     repo = outbox(args, settings)
     issue = fetch(repo, args.entry)
     fields = parse_entry(issue['body'])
+    check(args.entry, fields)
     digest = fields['hash']
-    if sha(fields['text']) != digest:
-        raise Failure(f'entry {args.entry}: the text no longer hashes to {digest}; draft again')
-    found = approval(issue.get('comments', []), digest, args.approver)
+    comments = comments_of(repo, args.entry)
+    found = approval(comments, digest, args.approver)
     if found is None:
         raise Failure(f'entry {args.entry}: no "Approved: {digest}" comment by '
                       f'{args.approver}; nothing was posted')
-    if fields['posted'] not in ('', '-'):
+    if fields['posted'] != '-':
         raise Failure(f'entry {args.entry}: already posted at {fields["posted"]}')
+    if any((comment.get('body') or '').startswith('Posted: ') for comment in comments):
+        raise Failure(f'entry {args.entry}: a comment says that it was already posted; draft '
+                      'again to send it once more')
     owner, name, number = parse_target(fields['target'])
     if fields['action'] == 'open-issue':
         if number is not None:
@@ -179,9 +240,9 @@ def post(args, settings):
             url = json.loads(url).get('html_url', url)
         except ValueError:
             pass
-    body = (issue['body']
-            .replace('**Approval:** pending', f'**Approval:** approved by {args.approver} at {now()}')
-            .replace('**Posted:** -', f'**Posted:** {url}'))
+    body = set_field(issue['body'], 'Approval', 'pending',
+                     f'approved by {args.approver} at {now()}')
+    body = set_field(body, 'Posted', '-', url)
     gh('issue', 'edit', str(args.entry), '-R', repo, '--body-file', '-', input_text=body)
     gh('issue', 'edit', str(args.entry), '-R', repo, '--add-label', settings['sent_label'],
        '--remove-label', settings['pending_label'])
@@ -193,7 +254,7 @@ def post(args, settings):
 def audit(args, settings):
     repo = outbox(args, settings)
     out = gh('issue', 'list', '-R', repo, '--state', 'open', '--json',
-             'number,title,body,labels,comments,createdAt', '--limit', '200')
+             'number,title,body,labels,createdAt', '--limit', '200')
     entries = json.loads(out or '[]')
     bad = 0
     for issue in entries:
@@ -201,8 +262,15 @@ def audit(args, settings):
         if settings['pending_label'] in labels:
             print(f'pending #{issue["number"]} {issue["title"]} opened {issue["createdAt"]}')
         if settings['sent_label'] in labels:
-            fields = parse_entry(issue['body'])
-            if approval(issue.get('comments', []), fields['hash'], args.approver) is None:
+            try:
+                fields = parse_entry(issue['body'])
+                check(issue['number'], fields)
+            except Failure as err:
+                print(f'sent but changed #{issue["number"]} {issue["title"]}: {err}')
+                bad += 1
+                continue
+            comments = comments_of(repo, issue['number'])
+            if approval(comments, fields['hash'], args.approver) is None:
                 print(f'sent without approval #{issue["number"]} {issue["title"]}')
                 bad += 1
     if bad:
@@ -256,11 +324,14 @@ def selftest():
             f'**Title:** none\n\n**Why:** because\n\n**Hash:** {digest}\n\n'
             f'**Approval:** pending\n\n**Posted:** -\n\n## Exact text\n\n{text}')
     fields = parse_entry(body)
-    comments = [
-        {'author': {'login': 'someone'}, 'body': f'Approved: {digest}'},
-        {'author': {'login': 'calef'}, 'body': f'Approved: {digest}'},
-    ]
-    wrong = [{'author': {'login': 'calef'}, 'body': 'Approved: ' + '0' * 64}]
+    created = '2026-01-01T00:00:00Z'
+
+    def said(body, login='calef', **times):
+        return {'user': {'login': login}, 'body': body, 'created_at': created,
+                'updated_at': created, **times}
+
+    comments = [said(f'Approved: {digest}', 'someone'), said(f'Approved: {digest}')]
+    wrong = [said('Approved: ' + '0' * 64)]
     cases = [
         ('target url', parse_target('https://github.com/o/r/issues/5'), ('o', 'r', 5)),
         ('target hash', parse_target('o/r#7'), ('o', 'r', 7)),
@@ -358,29 +429,42 @@ def selftest():
         post_text = '# A title\n\nBody line.'
         new_text = '# A title\n\nAnother line.'
 
-        def entry_of(target, action):
+        def run_draft_of(target, action, why='because', title=None, text=post_text):
             text_path = os.path.join(tmp, 'post.txt')
             with open(text_path, 'w', encoding='utf-8') as f:
-                f.write(post_text + '\n')
-            bodies = []
+                f.write(text + '\n')
+            calls = []
 
             def fake_gh(*args, input_text=None):
-                if args[:2] == ('issue', 'create'):
-                    bodies.append(input_text)
+                calls.append((args, input_text))
                 return 'someone\n' if args[:2] == ('api', 'user') else ''
 
-            values = {'target': target, 'action': action, 'why': 'because', 'title': None,
+            values = {'target': target, 'action': action, 'why': why, 'title': title,
                       'outbox': 'o/out', 'text_file': text_path}
             saved = gh
             globals()['gh'] = fake_gh
             try:
                 with contextlib.redirect_stdout(io.StringIO()):
-                    draft(type('DraftArgs', (), values)(), settings)
+                    rc = draft(type('DraftArgs', (), values)(), settings)
+            except Failure as err:
+                rc = str(err)
             finally:
                 globals()['gh'] = saved
-            return bodies[0]
+            return rc, calls
 
-        def run_post(entry, comments, fail=None):
+        def created_of(calls):
+            for args, body in calls:
+                if args[:2] == ('issue', 'create'):
+                    return args, body
+            return (), ''
+
+        def entry_of(target, action, **more):
+            return created_of(run_draft_of(target, action, **more)[1])[1]
+
+        def is_read(args):
+            return args[:2] == ('issue', 'view') or args[:3] == ('api', '--paginate', '--slurp')
+
+        def run_post(entry, comments, fail=None, approver='calef'):
             calls = []
 
             def fake_gh(*args, input_text=None):
@@ -388,7 +472,9 @@ def selftest():
                 if fail is not None and fail(args):
                     raise Failure('the write failed')
                 if args[:2] == ('issue', 'view'):
-                    return json.dumps({'body': entry, 'comments': comments})
+                    return json.dumps({'body': entry})
+                if args[:3] == ('api', '--paginate', '--slurp'):
+                    return json.dumps([comments])
                 if args[:2] == ('issue', 'create'):
                     return 'https://github.com/o/r/issues/6\n'
                 if args[:3] == ('api', '-X', 'POST'):
@@ -396,7 +482,7 @@ def selftest():
                         {'html_url': 'https://github.com/o/r/issues/5#issuecomment-1'})
                 return ''
 
-            values = {'entry': 9, 'outbox': 'o/out', 'approver': 'calef'}
+            values = {'entry': 9, 'outbox': 'o/out', 'approver': approver}
             saved = gh
             globals()['gh'] = fake_gh
             out = io.StringIO()
@@ -407,17 +493,71 @@ def selftest():
                 rc = str(err)
             finally:
                 globals()['gh'] = saved
-            return rc, out.getvalue(), [c for c in calls if c[0][:2] != ('issue', 'view')]
+            return rc, out.getvalue(), [c for c in calls if not is_read(c[0])]
 
-        def approved(value, login='calef'):
-            return [{'author': {'login': login}, 'body': f'Approved: {value}'}]
+        def edited_of(calls):
+            for args, body in calls:
+                if args[:2] == ('issue', 'edit') and '--body-file' in args:
+                    return body
+            return ''
 
-        old, new = sha(post_text), sha(new_text)
+        def run_audit(entry, comments):
+            calls = []
+            issue = {'number': 9, 'title': 'Outbound: o/r#5', 'body': entry,
+                     'labels': [{'name': 'outbound-sent'}], 'createdAt': created}
+
+            def fake_gh(*args, input_text=None):
+                calls.append(args)
+                if args[:2] == ('issue', 'list'):
+                    return json.dumps([issue])
+                return json.dumps([comments])
+
+            values = {'outbox': 'o/out', 'approver': 'calef'}
+            saved = gh
+            globals()['gh'] = fake_gh
+            out = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(out):
+                    rc = audit(type('AuditArgs', (), values)(), settings)
+            finally:
+                globals()['gh'] = saved
+            return rc, out.getvalue(), sum(1 for c in calls if c[0] == 'api')
+
+        def held(entry):
+            try:
+                return parse_entry(entry)['hash']
+            except Failure as err:
+                return str(err)
+
+        def rehashed(entry):
+            return entry.replace(held(entry), digest_of(parse_entry(entry)))
+
+        def approved(value, login='calef', **times):
+            return [said(f'Approved: {value}', login, **times)]
+
+        def retarget(entry, target):
+            return (entry.replace('# Outbound: o/r#5\n', f'# Outbound: {target}\n')
+                    .replace('**Target:** o/r#5\n', f'**Target:** {target}\n'))
+
+        def unapproved(value, approver='calef'):
+            return f'entry 9: no "Approved: {value}" comment by {approver}; nothing was posted'
+
+        def stale(value):
+            return (f'entry 9: the target, action, title and text do not hash to {value}; draft '
+                    'again (an entry from before the hash covered all four is refused too)')
+
+        def refused(message):
+            return message, '', []
+
+        layout = 'the outbox entry does not have the layout that draft writes; draft again'
         comment = entry_of('o/r#5', 'comment')
+        issue_entry = entry_of('o/r', 'open-issue')
+        old = held(comment)
         url = 'https://github.com/o/r/issues/5#issuecomment-1'
         write = (('api', '-X', 'POST', 'repos/o/r/issues/5/comments', '-f',
                   f'body={post_text}'), None)
         rc, out, calls = run_post(comment, approved(old))
+        sent = edited_of(calls)
         edited = str(calls[1][1]) if len(calls) > 1 else ''
         cases += [
             ('post comment: exit and output', (rc, out), (0, url + '\n')),
@@ -432,38 +572,131 @@ def selftest():
                 '--remove-label', 'outbound-pending'), None),
               (('issue', 'comment', '9', '-R', 'o/out', '--body', f'Posted: {url}'), None)]),
         ]
-        rc, _, calls = run_post(entry_of('o/r', 'open-issue'), approved(old))
+        rc, _, calls = run_post(issue_entry, approved(held(issue_entry)))
         cases.append(('post open-issue: the title and the exact text', (rc, calls[:1]),
                       (0, [(('issue', 'create', '-R', 'o/r', '--title', 'A title',
                              '--body-file', '-'), post_text)])))
 
-        def unapproved(value):
-            return f'entry 9: no "Approved: {value}" comment by calef; nothing was posted'
-
-        stale = f'entry 9: the text no longer hashes to {old}; draft again'
         posted = comment.replace('**Posted:** -', f'**Posted:** {url}')
+        changed_text = comment.replace(post_text, new_text)
+        new_hash = rehashed(changed_text)
+        url_entry = entry_of('https://github.com/o/r/issues/5', 'open-issue')
+        repo_entry = entry_of('o/r', 'comment')
         for label, entry, comments, message in (
                 ('post refuses with no approval', comment, [], unapproved(old)),
                 ('post refuses an approval by another login', comment,
                  approved(old, 'someone'), unapproved(old)),
                 ('post refuses an approval of another hash', comment, approved('0' * 64),
                  unapproved(old)),
-                ('post refuses text edited after the approval',
-                 comment.replace(post_text, new_text), approved(old), stale),
-                ('post refuses a new hash under the old approval',
-                 comment.replace(post_text, new_text).replace(old, new), approved(old),
-                 unapproved(new)),
+                ('post refuses text edited after the approval', changed_text, approved(old),
+                 stale(old)),
+                ('post refuses a new hash under the old approval', new_hash, approved(old),
+                 unapproved(held(new_hash))),
                 ('post refuses an entry already posted', posted, approved(old),
                  f'entry 9: already posted at {url}'),
-                ('post refuses open-issue on an issue URL',
-                 entry_of('https://github.com/o/r/issues/5', 'open-issue'), approved(old),
+                ('post refuses open-issue on an issue URL', url_entry, approved(held(url_entry)),
                  'open-issue needs a repository target, not an issue URL'),
-                ('post refuses a comment on a repository', entry_of('o/r', 'comment'),
-                 approved(old), 'comment needs an issue or pull request number')):
-            cases.append((label, run_post(entry, comments), (message, '', [])))
+                ('post refuses a comment on a repository', repo_entry, approved(held(repo_entry)),
+                 'comment needs an issue or pull request number')):
+            cases.append((label, run_post(entry, comments), refused(message)))
         cases.append(('post leaves the entry alone when the write fails',
-                      run_post(comment, approved(old), fail=lambda args: args[0] == 'api'),
+                      run_post(comment, approved(old),
+                               fail=lambda args: args[:3] == ('api', '-X', 'POST')),
                       ('the write failed', '', [write])))
+
+        text_only = comment.replace(old, sha(post_text))
+        long_target = retarget(comment, 'https://github.com/o/r/issues/5')
+        long_target = rehashed(long_target)
+        hidden = comment.replace('**Target:** o/r#5',
+                                 '<!--\n**Target:** x/y#1\n-->\n\n**Target:** o/r#5')
+        no_created = approved(old)
+        del no_created[0]['created_at']
+        for label, entry, comments, message in (
+                ('post refuses another repository after the approval',
+                 retarget(comment, 'x/y#5'), approved(old), stale(old)),
+                ('post refuses another number after the approval',
+                 retarget(comment, 'o/r#6'), approved(old), stale(old)),
+                ('post refuses an action changed after the approval',
+                 comment.replace('**Action:** comment', '**Action:** reply'), approved(old),
+                 stale(old)),
+                ('post refuses a title changed after the approval',
+                 issue_entry.replace('**Title:** A title', '**Title:** Another title'),
+                 approved(held(issue_entry)), stale(held(issue_entry))),
+                ('post refuses the hash of the text alone', text_only,
+                 approved(sha(post_text)), stale(sha(post_text))),
+                ('post refuses a target that is not canonical', long_target,
+                 approved(held(long_target)),
+                 'entry 9: the target is not in the form owner/repo or owner/repo#N; draft again'),
+                ('post refuses a target hidden in an HTML comment', hidden, approved(old),
+                 layout),
+                ('post refuses an edited approval', comment,
+                 approved(old, updated_at='2026-01-01T00:00:01Z'), unapproved(old)),
+                ('post refuses an approval with no creation time', comment, no_created,
+                 unapproved(old)),
+                ('post refuses an entry that a comment says was posted', comment,
+                 approved(old) + [said(f'Posted: {url}')],
+                 'entry 9: a comment says that it was already posted; draft again to send it '
+                 'once more'),
+                ('post refuses a heading that differs from the target',
+                 comment.replace('# Outbound: o/r#5\n', '# Outbound: x/y#1\n'), approved(old),
+                 layout)):
+            cases.append((label, run_post(entry, comments), refused(message)))
+
+        bot = 'partsfoundry-smelter[bot]'
+        cases.append(('post refuses the approver login without [bot]',
+                      run_post(comment, approved(old, 'partsfoundry-smelter'), approver=bot),
+                      refused(unapproved(old, bot))))
+        rc, _, calls = run_post(comment, approved(old, bot), approver=bot)
+        cases.append(('post finds an approval by an App', (rc, calls[:1]), (0, [write])))
+
+        args, long_body = created_of(run_draft_of('https://github.com/o/r/issues/5',
+                                                  'comment')[1])
+        cases.append(('draft writes the canonical target',
+                      (long_body.split('\n')[0], '\n**Target:** o/r#5\n' in long_body,
+                       args[4:6]),
+                      ('# Outbound: o/r#5', True, ('--title', 'Outbound: o/r#5'))))
+        cases += [
+            ('draft refuses a title with a line break',
+             run_draft_of('o/r', 'open-issue', title='One\nTwo'),
+             ('the title and the reason are one line each', [])),
+            ('draft refuses a title of one space',
+             run_draft_of('o/r', 'open-issue', title=' '), (layout, [])),
+            ('draft takes the first line for an empty title',
+             '\n**Title:** A title\n' in entry_of('o/r', 'open-issue', title=''), True),
+        ]
+
+        why = f'**Posted:** - **Approval:** pending {HASH_PLACEHOLDER}'
+        entry = entry_of('o/r#5', 'comment', why=why)
+        rc, _, calls = run_post(entry, approved(held(entry)))
+        cases.append(('post serves an approval once when the reason looks like fields',
+                      (rc, run_post(edited_of(calls), approved(held(entry)))),
+                      (0, refused(f'entry 9: already posted at {url}'))))
+
+        odd_text = f'# A title\n\n**Posted:** -\n{HASH_PLACEHOLDER}'
+        odd_title = 'About ## Exact text'
+        entry = entry_of('o/r', 'open-issue', title=odd_title, text=odd_text)
+        rc, _, calls = run_post(entry, approved(held(entry)))
+        cases.append(('post leaves a text that holds "**Posted:** -" as it is',
+                      (rc, calls[:1], error_of(lambda: check(9, parse_entry(edited_of(calls))))),
+                      (0, [(('issue', 'create', '-R', 'o/r', '--title', odd_title,
+                             '--body-file', '-'), odd_text)], None)))
+
+        saved = gh
+        globals()['gh'] = lambda *args, input_text=None: json.dumps([[{'id': 1}], [{'id': 2}]])
+        try:
+            joined = comments_of('o/out', 9)
+        finally:
+            globals()['gh'] = saved
+        cases.append(('comments_of joins two pages', joined, [{'id': 1}, {'id': 2}]))
+
+        cases.append(('audit accepts a sent entry as posted', run_audit(sent, approved(old)),
+                      (0, 'audit: every sent entry has an approval\n', 1)))
+        cases.append(('audit names a sent entry with another target',
+                      run_audit(retarget(sent, 'x/y#5'), approved(old)),
+                      (1, 'sent but changed #9 Outbound: o/r#5: ' + stale(old) + '\n', 0)))
+        cases.append(('audit refuses an edited approval',
+                      run_audit(sent, approved(old, updated_at='2026-01-01T00:00:01Z')),
+                      (1, 'sent without approval #9 Outbound: o/r#5\n', 1)))
         missing = os.path.join(tmp, 'missing.toml')
         cases.append(('missing config refused',
                       missing in (error_of(lambda: config.load(
