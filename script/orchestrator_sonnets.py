@@ -24,9 +24,11 @@ the pull request. A dry run runs these `git` commands too, since they only read.
 state nor a worktree the lane is `sonnet-elsewhere`; a lane that something else on this host moves
 is left.
 
-An event is the STOP, the answering review or the junior's end. The entry of a lane holds `event`,
-`since`, the time it was first seen, and `at`, the time of the last outcome. A new event starts at
-once; the same one rests `HAND_OFF_MINUTES` after each try (`sonnet-rests`).
+An event is the STOP, the answering review or the junior's end, with ` ruled <time>` added when a
+trusted author's comment or review later than the STOP rules on an ask, by the test of
+`stop_refusal`; `<time>` is that of the newest. So a ruling is a new event. The entry of a lane
+holds `event`, `since`, the time it was first seen, and `at`, the time of the last outcome. A new
+event starts at once; the same one rests `HAND_OFF_MINUTES` after each try (`sonnet-rests`).
 
 The owner line must be `none`, or name a junior of a known state that ended, whose end the returns
 marked `done`, that nobody took and that nothing moves. The pass then releases the lane: it first
@@ -185,25 +187,30 @@ class Step:
         return None
 
     def event(self, node):
-        """`(event, what)` of a lane that is due: what its brief is made of."""
+        """`(event, what)` of a lane that is due: `what` is what its brief is made of."""
         stale = self.stale
         stop = self.fallback.newest_stop(node, stale.wait_author_trusted)
         later = [event for event in stale.timed_events(node) if (event[0] or '') > stop]
+        ruled = [time for time, text, author in later
+                 if stale.wait_author_trusted(author)
+                 and any(line.startswith('Ruling:') or self.fallback.RULING_HEADING.match(line)
+                         for line in self.fallback.lines(text))]
+        ruled = f' ruled {max(ruled)}' if ruled else ''
         line, _answered = stale.waiting_state(later, '')
         if line is None:
-            return f'stop {stop}', ('stop', None)
+            return f'stop {stop}{ruled}', ('stop', None)
         word = stale.review_wait(line)
         if word is None:
             session = self.fallback.JUNIOR_WAIT.fullmatch(line)[1]
             state = self.junior.read_state(self.junior.session_path(session, '.json')) or {}
-            return f"junior {session} {state.get('ended')}", ('junior', session)
+            return f"junior {session} {state.get('ended')}{ruled}", ('junior', session)
         reviews = [(one.get(time) or '', one.get('url'))
                    for field, time in (('comments', 'createdAt'), ('reviews', 'submittedAt'))
                    for one in node[field]['nodes']
                    if stale.opens_review(one.get('body') or '')
                    and stale.review_author_trusted(one.get('author'))]
         url = max(reviews, key=lambda review: review[0])[1]
-        return f'{word} {url}', ('review', f'{word} {url}')
+        return f'{word} {url}{ruled}', ('review', f'{word} {url}')
 
     def brief(self, node, what):
         """The brief of the senior, or None when the junior's waiter gives none."""
