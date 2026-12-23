@@ -978,7 +978,10 @@ def selftest_cases():
                     os.makedirs(folder)
                     with open(os.path.join(folder, times.TIMER), 'w', encoding='utf-8') as f:
                         f.write('x')
-                yield folder
+                try:
+                    yield folder
+                finally:
+                    os.environ['PATH'] = saved['PATH']
 
         with timed():
             try:
