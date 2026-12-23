@@ -96,15 +96,16 @@ the pass's own, the hold writes the junior's owner back in the same pass, as giv
 and then counts `return-held`; when that edit fails, the record stays `releasing` for the next pass.
 
 For each other one, while a slot, the daily limit and the credit allow, the pass takes the brief
-from `script/opencode_junior wait <session> --timeout 0` and adds a last line that lets the senior
-mark ready and arm once the final review is clean, or, for a pull request labelled `needs-architect`
+from `script/opencode_junior wait <session> --timeout 0` and adds a last line that repeats the rule
+of "Ready and arm" in agents/senior-engineer.md, or, for a pull request labelled `needs-architect`
 or `needs-bench`, refuses both (`return-failed` and a rest when the waiter fails); writes the record
 as `releasing`; reads the body again and sets the owner on the lane line to `none` (only that line
-changes, and an empty body is never written); and runs `start --agent senior-engineer --parent <the
-junior's parent> --detach --pull-request`, printing `return <session> <pull request>`. A start that
-was queued adds no failure. Any other result adds one failure. Except after a start, the step ends
-and no sweep and no seat starts. A failed end is tried again after `HAND_OFF_MINUTES`. A ledger that
-cannot be read at this step counts `return-ledger-unread` and ends the pass's starts.
+changes, and an empty body is never written); and runs
+`start --agent senior-engineer --parent <the junior's parent> --detach --pull-request`, printing
+`return <session> <pull request>`. A start that was queued adds no failure. Any other result adds
+one failure. Except after a start, the step ends and no sweep and no seat starts. A failed end is
+tried again after `HAND_OFF_MINUTES`. A ledger that cannot be read at this step counts
+`return-ledger-unread` and ends the pass's starts.
 
 A released lane is followed until somebody writes its line: a senior can end before it takes the
 lane, for example when the provider refuses its first request. After a start the record is
@@ -273,12 +274,11 @@ RETURN_HOURS = 24
 RETURN_LIMIT = 6
 # failures of a release or a start after which a pass gives the owner back
 RETURN_TRIES = 3
-# the last line of a returning senior's brief (nifeos/agent_workflow#489): the permission, or, for a
-# pull request that carries one of `RETURN_HOLD_LABELS`, the refusal that names them
-RETURN_MAY_ARM = ('You may mark this pull request ready and arm it, by skills/queue, once the '
-                  'final review is clean on the current head. You may not while it carries '
-                  'needs-architect or needs-bench, or while its body names an unmet wait: read '
-                  'both again just before you do.')
+# the last line of a returning senior's brief (nifeos/agent_workflow#489): the rule, or, for a pull
+# request that carries one of `RETURN_HOLD_LABELS`, the refusal that names them
+RETURN_MAY_ARM = ('Mark this pull request ready and arm it once its final review is clean on the '
+                  'current head, as "Ready and arm" of agents/senior-engineer.md says. Do neither '
+                  'while one of the reasons it lists holds: read them again just before.')
 RETURN_MAY_NOT_ARM = ('You may not mark this pull request ready and you may not arm it: it '
                       'carries {}.')
 RETURN_HOLD_LABELS = ('needs-architect', 'needs-bench')
@@ -1906,7 +1906,7 @@ class Round:
         states = session_states(self.junior)
         self.hold_repositories(names, states)
         trusted = []
-        for repository in self.candidates(names, probed, leased, states):
+        for repository in self.candidates(names, probed, leased):
             word = self.limited(free, limit, allowed)
             if word is not None:
                 return word
@@ -2067,9 +2067,11 @@ class Round:
         self.count('held', repository if number is None else f'{repository}#{number}')
         return True
 
-    def candidates(self, names, probed, leased, states):
+    def candidates(self, names, probed, leased):
         """The names that may have work, one never tried first and the longest ago next."""
         state = self.module.snapshot()
+        # read again, after the snapshot: a seat can end while a hold is written
+        states = session_states(self.junior)
         with_lane = seats_with_a_lane(states)
         newest = {}
         for found in states:
@@ -4422,7 +4424,7 @@ def selftest(junior, module):
                     super().__init__(world=World(*(names or one)), **fields)
                     self.issues, self.number = {}, 7
                     self.query_fails = self.post_fails = self.view_fails = None
-                    self.view_answer = None
+                    self.view_answer = self.on_post = self.on_view = None
 
                 def add(self, number, name='o/r', **fields):
                     issue = {'number': number, 'title': title, 'viewerDidAuthor': True,
@@ -4453,6 +4455,8 @@ def selftest(junior, module):
                         return json.dumps({'data': {'repository': {'issues': {'nodes': nodes}}}})
                     if args[:3] == ('api', '-X', 'POST'):
                         self.calls.append(args)
+                        if self.on_post:
+                            self.on_post()
                         if self.post_fails:
                             raise junior.Failure(self.post_fails)
                         if args[3].endswith('/comments'):
@@ -4462,6 +4466,8 @@ def selftest(junior, module):
                         return f'{number}\n'
                     if args[0] == 'api' and args[1].startswith('repos/'):
                         self.calls.append(args)
+                        if self.on_view:
+                            self.on_view()
                         if self.view_fails:
                             raise junior.Failure(self.view_fails)
                         if self.view_answer is not None:
@@ -4705,6 +4711,41 @@ def selftest(junior, module):
                                 'cannot parse: not the record of a pass' in r.err))
             expect('hold memory', got, [(1, [], True)] * len(damaged))
 
+            def running_seat_ends():
+                failed_seat('c', 0, repository='o/b')
+                state_with()
+
+            with scratch():
+                two_failed('o/a')
+                remember(holds=held_since())
+                ran('c', status='running', ended=None, summary=None, exit=None,
+                    agent='repo-owner', repository='o/b')
+                state_with()
+                add_row(sid('c'), seat_owner('o/b'))
+                gh = Tracker('o/a', 'o/b')
+                gh.on_post = running_seat_ends
+                r = once(gh=gh)
+                expect('hold written while a seat ends',
+                       (len(gh.writes()), seats_of(r), 'resting 1' in r.parts), (1, [], True))
+
+            with scratch():
+                set_policy(slots=2)
+                remember(holds=held_since({'o/b': hold_of(4)}))
+                gh = Tracker('o/a', 'o/b')
+                gh.add(4, 'o/b')
+                r = once(gh=gh)
+                expect('hold after the limits', (seats_of(r), gh.of_holds(), r.parts[-1]),
+                       (['o/a'], [], 'seat-slots'))
+
+            with scratch():
+                two_failed()
+                remember(holds=held_since())
+                gh = Tracker()
+                seen = []
+                gh.on_view = lambda: seen.append(memory()['holds']['repositories'])
+                once(gh=gh)
+                expect('hold saved at once', seen, [{'o/r': hold_of(7)}])
+
             with scratch():
                 private = {'model': f'vercel/{marker}', 'worktree': f'/{marker}',
                            'title': marker, 'owner': f'opencode@{marker}/x'}
@@ -4735,10 +4776,10 @@ def selftest(junior, module):
                 except Exception as raised:
                     return Result(f'raised {raised!r}', '', '', commands, gh)
 
-            may_arm = ('You may mark this pull request ready and arm it, by skills/queue, once the '
-                       'final review is clean on the current head. You may not while it carries '
-                       'needs-architect or needs-bench, or while its body names an unmet wait: '
-                       'read both again just before you do.')
+            may_arm = ('Mark this pull request ready and arm it once its final review is clean on '
+                       'the current head, as "Ready and arm" of agents/senior-engineer.md says. Do '
+                       'neither while one of the reasons it lists holds: read them again just '
+                       'before.')
 
             def may_not_arm(labels):
                 return ('You may not mark this pull request ready and you may not arm it: it '
