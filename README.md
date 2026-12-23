@@ -79,15 +79,24 @@ is left behind. `script/rehearsal --list` prints its scenarios:
   merges, and the next seat takes the lease over once it is stale and finishes the work. It fails
   when a dead owner's live lease can be taken, when its stale one cannot, when the lane that it
   left does not merge, or when its slot is not given back.
+- `provider-refuses`: a seat whose provider refuses its first call ends as failed, a pass then
+  starts nothing on that provider for 30 minutes, and then one start. It fails when a refusal is not
+  read as one, or when a pass starts work on a provider that refused in the last 30 minutes.
+- `host-restarts`: a seat and its lane are killed, as a restart of the host ends them, while the
+  start of a second seat is queued. Both runs stay listed as dead, and the next `drain` takes their
+  slots back and starts the queued seat; nothing resumes an interrupted run
+  (nifeos/agent_workflow#387). It fails when an interrupted run is counted as going, is not listed
+  or keeps its slot, or when a queued start is lost.
 
 A run prints `rehearsal <scenario>: pass (<seconds> s)` or `FAIL` with each failed expectation, and
 its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.
 
 What runs for real: `script/opencode_junior` with its orchestrator state and queue,
 `script/agent_id`, the repo-owner scripts `lease.py`, `triage.py`, `ledger.py`, `trust.py` and
-`deps.py`, `script/pr_wait` and `script/review_wait`. Each runs as a process under a scratch home,
-state folder and cache, so no token or configuration of the host reaches it. The scenarios are in
-`script/rehearsal` and the role scripts are in `script/fixtures/rehearsal/`.
+`deps.py`, `script/pr_wait`, `script/review_wait`, `script/orchestrator status` and
+`script/orchestrator pass --dry-run`. Each runs as a process under a scratch home, state folder and
+cache, so no token or configuration of the host reaches it. The scenarios are in `script/rehearsal`
+and the role scripts are in `script/fixtures/rehearsal/`.
 
 What is stood in for: opencode is `script/fixtures/opencode_junior/fake_opencode`; Claude Code is
 `script/fixtures/rehearsal/claude`; the model's decisions are the shell scripts `owner.sh`,
@@ -100,12 +109,12 @@ with `# from <file>: <text>`, and a scenario fails before it runs when that text
 file.
 
 What it cannot show: whether a model follows its definition. No junior runs, so the hand-off is not
-rehearsed. `script/orchestrator pass` is not run, since it refuses to run inside a session the
-launcher started and a scenario must pass there; `reviewer-refused` runs `script/review_wait next`
-and `script/opencode_junior drain` in its place. Its returning senior is a child process of the
-shepherd's script, since the stand-in for opencode has no `subagent` tool. `read.py`, `ruling.py`
-and `deps.py migrate` are not run; and the stand-in knows only what is written in it, so a change in
-GitHub's own answers is not seen.
+rehearsed. Of `script/orchestrator pass` only the dry run is run, in `provider-refuses`, since a
+real pass refuses to run inside a session the launcher started and a scenario must pass there;
+`reviewer-refused` runs `script/review_wait next` and `script/opencode_junior drain` in place of a
+pass. Its returning senior is a child process of the shepherd's script, since the stand-in for
+opencode has no `subagent` tool. `read.py`, `ruling.py` and `deps.py migrate` are not run; and the
+stand-in knows only what is written in it, so a change in GitHub's own answers is not seen.
 
 ## The canary
 
