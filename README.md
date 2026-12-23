@@ -548,8 +548,9 @@ Some work stays on Claude:
   roles as opencode subagents and runs `script/opencode_junior wait` and `script/pr_wait` in the
   foreground of a turn, since opencode has no background command that wakes it. On a sweep, each
   pull request that needs a watch run gets the local state annotation `parked: sweep (no watch
-  run)` and a `WAITING watch <owner>/<repo>#<N>` line in its report; whoever launched the shepherd
-  starts one `watch` run for each line, which holds a launcher slot until it ends
+  run)` and a `WAITING watch <owner>/<repo>#<N>` line in its report; whoever launched the shepherd,
+  or a pass on that host, starts one `watch` run for each line, which holds a launcher slot until it
+  ends
   (`skills/queue/SKILL.md`, "The watch run"). Either way its mechanical actions go to DeepSeek
   V4.1 Flash 1017 juniors through `script/opencode_junior`.
 - The Claude Sonnet senior of a lane whose plan was sent back twice. It runs under Claude Code,
@@ -624,8 +625,9 @@ on the host. `script/orchestrator pass` does one round and exits. Work that alre
 host starts before new work, in this order: the plan and final reviews that found no slot or that a
 sweep queued (`script/review_wait next`), the juniors whose hand-offs wait (oldest first), the
 starts that the launcher queued (`script/opencode_junior drain`, once for each), a senior for each
-junior that ended and that nobody took in ten minutes, the hourly sweep when it is due, and then a
-repository owner in each repository that passes the seating tests of `skills/queue/SKILL.md`, while
+junior that ended and that nobody took in ten minutes, the hourly sweep when it is due, the watch
+runs that an ended sweep, shepherd or senior asks for, and then a repository owner in each
+repository that passes the seating tests of `skills/queue/SKILL.md`, while
 two slots are free for each. A sweep is due when the previous one began an hour ago or longer and
 none runs or is queued, and it needs one slot. The two free slots are for the owner and its first
 lane. A running owner that has no lane keeps the second one, in later passes too, and only new
@@ -705,10 +707,10 @@ is a run that outlived its pass, as it should.
 
 A pass starts, within the limits above: the plan and final reviews that wait for a slot; the juniors
 whose hand-offs wait; the senior that follows a junior; the starts that the launcher queued; the
-hourly sweep; and a repository owner in each repository that has work. It does not start: the watch
-runs that a sweep asks for (nifeos/agent_workflow#474); the senior that answers a review, which the
-next sweep starts; a run that a reboot or a signal cut short (nifeos/agent_workflow#387); a senior
-on Claude for a security lane; a Claude Sonnet senior after a second send-back, which
+hourly sweep; the watch runs that an ended sweep, shepherd or senior asks for; and a repository
+owner in each repository that has work. It does not start: the senior that answers a review, which
+the next sweep starts; a run that a reboot or a signal cut short (nifeos/agent_workflow#387); a
+senior on Claude for a security lane; a Claude Sonnet senior after a second send-back, which
 `script/opencode_junior` starts from `STOP sonnet-fallback` when the session that runs the
 orchestrator asks it (`skills/queue/SKILL.md`, "The Sonnet senior"); and anything that waits on a
 person's ruling. It merges nothing itself: the runs it starts arm pull requests by their own rules.
