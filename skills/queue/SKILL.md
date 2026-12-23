@@ -252,6 +252,12 @@ runs `script/opencode_junior wait <session>` in the background for each watch ru
 last message as a shepherd report: it starts the `WAITING watch` lines it names, and reports every
 maintainer item.
 
+`script/orchestrator pass` starts them too, from the last messages of the shepherds and seniors that
+ended on its host in the last two hours (`script/orchestrator_pass.py`, "THE WATCH RUNS"). It
+records no row for one that it does not start: its line in `pass.log` says why, and the row stays as
+the sweep left it. While `script/orchestrator status` says `timer on`, the orchestrator's session
+starts none of them, whatever the waiter rows of "Routing" say.
+
 A watch run holds one launcher slot and one of its requester's `per_owner` admissions until it
 ends; the launcher starts one only with `per_owner` at least 2 and two of its owner's admissions
 free, so one stays for the next sweep or a Flash senior it starts. On a route that gives the
@@ -319,9 +325,10 @@ it can run for hours without a network. It exits 0 when the junior ends, and its
 exits 2, printing `running`, at its timeout; start it again. Its output is the next senior's brief:
 never trim it, and never add the junior's log to it. `script/orchestrator pass` takes an end that
 nobody has taken after ten minutes, and releases and starts as the junior-waiter row of "Routing"
-says, with a brief that lets the senior mark ready and arm once the final review is clean on the
-current head, and that refuses both for a pull request labelled `needs-architect` or `needs-bench`
-(nifeos/agent_workflow#489). It starts only a Flash senior, on a lane that a Flash senior specified.
+says, with a brief that repeats the rule of "Ready and arm" in `agents/senior-engineer.md`, and that
+refuses to let the senior mark ready or arm a pull request labelled `needs-architect` or
+`needs-bench` (nifeos/agent_workflow#489). It starts only a Flash senior, on a lane that a Flash
+senior specified.
 It holds, with the owner line as it is, or with the junior's owner written back where a pass had
 released it, a lane whose junior a Claude agent or an unknown one launched, a pull request labelled
 `security`, one with a `STOP sonnet-fallback` line, a junior whose worktree is gone, and a pull
@@ -569,10 +576,10 @@ The session that runs the orchestrator starts the sweeps, from its own session, 
 runs. `script/orchestrator pass` starts a due sweep too, as the orchestrator's session does and by
 the same two records below. A person turns on the timer that runs passes with
 `script/orchestrator timer on`; no agent does. While `script/orchestrator status` says `timer on`,
-the orchestrator's session starts no sweep, no seat and no queued start of its own, since the passes
-do. It still writes the report line, and it runs the waiter for each sweep that
-`script/orchestrator status` lists and starts the watch runs that the report names, until a pass
-does that (nifeos/agent_workflow#474). Each sweep is one shepherd session, started
+the orchestrator's session starts no sweep, no seat, no queued start and no watch run of its own,
+since the passes do. It still writes the report line, and it runs the waiter for each sweep that
+`script/orchestrator status` lists, to read its maintainer items. Each sweep is one shepherd
+session, started
 from a checkout of nifeos/agent_workflow with `script/opencode_junior start <checkout> <brief>
 --agent shepherd --parent <uuid|none> --detach`, whose brief says `sweep the board`. A `watch` run
 is the other kind of shepherd session ("The watch run"). Both start detached; a watch run names its

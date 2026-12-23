@@ -48,12 +48,14 @@ seating tests of `skills/queue/SKILL.md`. It calls no model and waits for no run
 `review <pull request>` for each review it starts, one line for each record,
 `junior <session> <pull request>` or `skip <session> <reason>`, `queued <session> <lane>` or
 `queued foreground <lane>` for each queued start, `return <session> <pull request>` for each senior
-it returns to a lane, `sweep <session>` for the sweep that was due, `hold <repository>#<number>` for
-each repository it puts on hold, one line `seat <session> <repository>` for each owner it starts,
+it returns to a lane, `sweep <session>` for the sweep that was due, `watch <session> <pull request>`
+for each watch run it starts, `hold <repository>#<number>` for each repository it puts on hold, one
+line `seat <session> <repository>` for each owner it starts,
 and then the line it adds to `pass.log`. `pass --dry-run` prints what a pass would do, as
 `would start review <pull request>`, `would start junior <session> <pull request>`,
 `would start queued <owner> <lane>`, `would return <pull request>` or
-`skip return <pull request> <why>`, `would sweep` or `skip sweep <word>`,
+`skip return <pull request> <why>`, `would sweep` or `skip sweep <word>`, `would watch <pull
+request>`,
 `would hold <repository> (<session> <session>)`, `would seat <repository> (<reference>)`,
 `skip <repository> <reason>` and a last line that begins `dry-run`; it starts nothing and writes no
 file of the pass. The policy's `[pass]` `starts_per_day` (200 when absent) limits the starts that

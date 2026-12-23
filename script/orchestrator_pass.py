@@ -5,15 +5,17 @@ sweep when it is due, then seat repository owners.
 `script/orchestrator` imports this module for `pass` and `status`; it is not a command. A pass calls
 no model and waits for no run. It starts, in this order, the plan and final reviews that wait, the
 junior hand-offs that wait (oldest first), the starts that the launcher queued, the seniors for the
-juniors that ended and that nobody took, the sweep that is due, and then a repository owner in each
-repository that passes the seating tests of `skills/queue/SKILL.md` ("Seating owners"), within the
-limits below. A person runs it, or the timer that `script/orchestrator timer on` installs; nothing
+juniors that ended and that nobody took, the sweep that is due, the watch runs that ended runs ask
+for, and then a repository owner in each repository that passes the seating tests of
+`skills/queue/SKILL.md` ("Seating owners"), within the limits below. A person runs it, or the timer
+that `script/orchestrator timer on` installs; nothing
 here starts, enables or installs a unit.
 
 THE FILES, in the folder of the orchestrator's state file, created 0600. `pass.lock` is held by the
 one pass that runs. `pass.json` holds `hand_offs`, per session `at`, the time of its last failure
 (an entry with no record left is dropped); `starts`, the times of the last 24 hours' starts;
-`sweep`, `at`, the time a pass last tried to start a sweep, or empty; `returns`, per ended junior
+`sweep`, `at`, the time a pass last tried to start a sweep, or empty; `watches`, per pull request
+`at`, the time a start of a watch run last failed; `returns`, per ended junior
 session `ended`, the end it is about, `at`, `step` (`releasing`, `started`, `resting` or `done`),
 `failures` and, for `releasing` and `started`, `written`, the time the pass writes on the lane line
 with `none`; `repositories`, the list of repositories with a ledger, as `at` and `names`, or empty;
@@ -26,8 +28,9 @@ is written through a temporary file and `os.replace`. `pass.log` has one line fo
 `pass.json` that cannot be parsed refuses the pass, because the count of starts is unknown. A pass
 that holds the lock and fails writes `<time> pass: failed <error>` there and exits 1. The folder
 `pass-briefs/` (0700) holds one brief for each repository a pass seated, `<owner>--<repository>.md`
-(0600), `sweep.md` (0600) for the sweeps and `return--<session>.md` (0600) for each junior a pass
-returned a senior to; each stays, because a queued start keeps its path and reads it later.
+(0600), `sweep.md` (0600) for the sweeps, `watch--<owner>--<repository>--<N>.md` (0600) for each
+watch run and `return--<session>.md` (0600) for each junior a pass returned a senior to; each stays,
+because a queued start keeps its path and reads it later.
 `drain-<pid>-<n>.log` (0600) holds the output of the `n`th `drain` of the pass whose process is
 `<pid>`. The pass removes it when the command has ended, and leaves it otherwise.
 
@@ -38,8 +41,9 @@ start with that branch's launcher, roles and hook; a dry run reports either and 
 `script/stable_worktree move`. End when it moved the checkout (`checkout-moved`, since this process
 has the old code), did not end in time (`move-timeout`), found changes (`checkout-changed`) or a
 branch (`on-branch`), or failed (`move-failed`); `already at` and any other `not moved` go on. When
-a session runs in the checkout and `status` says `from=checkout` and behind, no sweep and no new
-seat starts and the pass ends with `checkout-behind`. After a move that goes on, the state is read
+a session runs in the checkout and `status` says `from=checkout` and behind, no sweep, no watch run
+and no new seat starts and the pass ends with `checkout-behind`. After a move that goes on, the
+state is read
 again, and a fleet paused meanwhile ends the pass (`paused`). End when no slot is free
 (`slots-full`). When no review, hand-off or queued start waits and the free slots less those spoken
 for are under `SEAT_SLOTS`, end without a read of GitHub (`seat-slots`), unless a sweep is due or an
@@ -135,6 +139,37 @@ either. A start that does not answer with a
 session ends the pass. A ledger that cannot be read at this step counts `sweep-ledger-unread` and
 ends the pass too, with what it had started.
 
+THE WATCH RUNS. A pull request that is ready, with checks that still run, needs a shepherd that
+waits on it and arms it ("The watch run" in `skills/queue/SKILL.md`), which a run asks for with a
+line `WAITING watch <owner>/<repo>#<N>` in its last message. A pass starts that run after the sweep
+and before the seats, with the slots that are not spoken for, and hands the rest to the seats. A
+pass that started a sweep, or in a dry run would, starts none, since that sweep's report comes
+next. The step reads nothing unless two slots are free beyond those spoken for, the day has a start
+left and the credit word allows one.
+
+It reads the last message in the session states on this host and no comment on GitHub. The sources
+are the states of a `shepherd`, a `senior-engineer` or a `lane` that ended with exit 0 at most
+`WATCH_MINUTES` ago, oldest first. A source that ended before the previous sweep began is left out,
+since that sweep read the whole board later; when the start of that sweep does not parse, there is
+no target. A line is read after `strip(' \\t*`-')`, and one that begins `WAITING watch ` must match
+`WAITING watch <owner>/<repo>#<N>` whole, with an owner of the ledger and at most 9 digits with no
+leading zero. A source whose state has a pull request may name only that one, else one with an issue
+only pull requests of its repository, else a shepherd any and a senior none. A line that fails any
+of this is counted `watch-refused`, with none of its text. Of the different pull requests of one
+source the first `WATCH_LIMIT` count and each further one is counted `watch-over-limit`. A pull
+request is dropped when another session state names it that still runs or started since the source
+ended, when the launcher of the source runs, or when a queue entry or a hand-off names it. One that
+`WATCH_RUNS` shepherd runs have had in 24 hours is counted `watch-held`, which ends a loop.
+
+A failed start is recorded in `watches` of `pass.json` and that pull request rests
+`HAND_OFF_MINUTES` (`watch-rests`); normally the next sweep names it first. The step stops with
+`watch-owner-cap` when `per_owner`, less the live runs whose owner is `none` before the first start
+of the step, less the watch runs it has started, is under 2. Each start writes the brief
+`watch <owner>/<repo>#<N>`, runs `start --agent shepherd --detach --pull-request` and prints
+`watch <session> <pull request>`. A start that is queued ends the pass's starts, as one that fails
+or times out does. A ledger that cannot be read counts `watch-ledger-unread` and ends them too.
+The pass reads nothing of the pull request and writes no row of the ownership table.
+
 THE SEATS. The slots spoken for come off the slots that seats may use: one for each queued start,
 for each review that waits and does not rest, and for each running seat that has no lane, because
 work that already waits and the first lane of a seat keep their slots. What waits starts first and
@@ -175,7 +210,8 @@ that each start succeeds and writes no file of the pass; reading the state may c
 own `orchestrator.json.lock`. It prints `would start review <pull request>`, `would start junior
 <session> <pull request>`, `would start queued <owner> <lane>`, `would return <pull request>` or
 `skip return <pull request> <why>` (after the one read; it runs no `wait` and edits nothing), `would
-sweep` or `skip sweep <word>`, `would hold <repository> (<session> <session>)`, `would seat
+sweep` or `skip sweep <word>`, `would watch <pull request>`, `would hold <repository> (<session>
+<session>)`, `would seat
 <repository> (<reference>)` and, for each repository it drops, `skip <repository> <reason>`.
 
 BUGS. A record that is `hand-off-starting` is counted and never touched; a person looks at it. An
@@ -193,7 +229,9 @@ senior that takes the lane and releases it within the minute of the pass's own e
 that never took it, and the junior's owner is written back; the next sweep then routes the lane. The
 log of a `drain` that outlived its pass stays until someone removes it. A sweep that a pass starts,
 or that was queued, is detached, so `script/opencode_junior wait <session>` reads its report, but
-nobody starts the watch runs it names until the next sweep, unless someone reads it. Under
+nobody reads the `MAINTAINER` lines of its report unless someone runs `wait`. A sweep that fails
+drops the lines of the runs that ended before it began, and the next sweep finds their pull
+requests. A line that a run writes in a comment only is not seen. Under
 `earliest-deadline-first` the deadline decides between hand-offs and queued starts, so a hand-off
 behind an earlier deadline waits for a later pass. A repository whose reads keep failing ends one
 pass in each `REST_MINUTES`. `github_clear` does not read `Part of` lanes until
@@ -230,7 +268,11 @@ minted 2026-12-22 (UTC) by lane/462-pass-moves; `SWEEP_MINUTES`, `previous_sweep
 `Round.hold_repositories`, `Round.write_hold`, `Round.on_hold`, `Round.holding`,
 `Round.read_returns`, `UNKNOWN_ANSWER`, the key `holds` of `pass.json` and the words `hold`, `held`,
 `hold-failed`, `hold-unread` and `hold-cleared`, provisional, minted 2026-12-23 (UTC) by
-lane/388-seat-holds.
+lane/388-seat-holds; `WATCH_MINUTES`, `WATCH_LIMIT`, `WATCH_RUNS`, `watch_targets`,
+`Round.watches`, `Round.swept`, the key `watches` of `pass.json` and the words `watch`,
+`watch-refused`, `watch-over-limit`, `watch-held`, `watch-owner-cap`, `watch-rests`,
+`watch-queued`, `watch-failed`, `watch-timeout` and `watch-ledger-unread`, provisional, minted
+2026-12-23 (UTC) by lane/474-pass-watches.
 """
 
 import contextlib
@@ -297,6 +339,12 @@ SEAT_SLOTS = 2
 REST_MINUTES = 30
 # how long after the previous sweep began the next one is due (skills/queue, "The hourly sweep")
 SWEEP_MINUTES = 60
+# how long after a shepherd or a senior ended a pass still starts the watch runs it asked for
+WATCH_MINUTES = 120
+# how many pull requests of one such run get a watch run
+WATCH_LIMIT = 10
+# how many shepherd runs one pull request may have had in 24 hours before a pass starts it no more
+WATCH_RUNS = 8
 # how long it rests after a seat that started no lane, or that failed: the next one would most
 # likely do the same
 IDLE_REST_MINUTES = 120
@@ -628,8 +676,8 @@ def session_states(junior):
 
 
 def well_formed(memory):
-    """Whether the seats' three keys of `pass.json`, the sweep's, the returns' and the holds' have
-    their shapes."""
+    """Whether the seats' three keys of `pass.json`, the sweep's, the watch runs', the returns' and
+    the holds' have their shapes."""
     if 'holds' in memory:
         holds = memory['holds']
         if not (isinstance(holds, dict) and parse_time(holds.get('since'))
@@ -646,6 +694,11 @@ def well_formed(memory):
     if not all(isinstance(value, dict) for value in (repositories, seats, checked, sweep)):
         return False
     if sweep and not parse_time(sweep.get('at')):
+        return False
+    watches = memory['watches']
+    if not (isinstance(watches, dict) and all(
+            isinstance(entry, dict) and parse_time(entry.get('at'))
+            for entry in watches.values())):
         return False
     returns = memory['returns']
     if not (isinstance(returns, dict) and all(
@@ -843,6 +896,91 @@ def sweep_word(junior, module, state, memory, now):
     return None
 
 
+# ---- the watch runs ----------------------------------------------------------------------------
+
+def watch_targets(junior, state, now):
+    """`(targets, refused, over, held)`: the pull requests that need a watch run, in order and
+    each once, the number of refused lines, the number of lines over `WATCH_LIMIT`, and the pull
+    requests that `WATCH_RUNS` holds. It reads only local files; `state` is the orchestrator's
+    state. An unreadable ledger raises `junior.Failure`, as in `previous_sweep`."""
+    previous = previous_sweep(junior)
+    began = None
+    if previous is not None:
+        began = parse_time(previous[0].get('start'))
+        if began is None:
+            return [], 0, 0, []
+    states = session_states(junior)
+    roles = (junior.SWEEP_ROLE, *junior.LANE_ROLES)
+    sources = []
+    for each in states:
+        session, code = each.get('session'), each.get('exit')
+        if not (each.get('agent') in roles and each.get('status') == 'ended'
+                and type(code) is int and code == 0
+                and isinstance(session, str)
+                and re.fullmatch(junior.ANY_SESSION_FORM, session)):
+            continue
+        ended = parse_time(each.get('ended'))
+        if (ended is None or now - ended > datetime.timedelta(minutes=WATCH_MINUTES)
+                or (began is not None and ended < began)):
+            continue
+        sources.append((ended, session, each))
+
+    queued = {(entry.get('args') or {}).get('pull_request') for entry in state['queue']}
+    handed = {record.get('pull_request') for record in
+              junior.hand_offs() + junior.hand_offs(junior.HAND_OFF_STARTING)}
+
+    def moved(pull_request, session, ended):
+        """Whether something else on this host moves it, or has moved it since `ended`."""
+        if pull_request in queued or pull_request in handed or junior.launcher_running(session):
+            return True
+        for other in states:
+            if other.get('session') == session or other.get('pull_request') != pull_request:
+                continue
+            started = parse_time(other.get('started'))
+            if ((started is not None and started >= ended)
+                    or junior.launcher_running(str(other.get('session')))):
+                return True
+        return False
+
+    form = f'WAITING watch (({REPOSITORY_NAME.pattern})#[1-9][0-9]{{0,8}})'
+    targets, held, refused, over = [], [], 0, 0
+    for ended, session, source in sorted(sources, key=lambda entry: entry[:2]):
+        own, issue = source.get('pull_request'), source.get('issue')
+        named = []
+        for line in junior.last_message(source).splitlines():
+            line = line.strip(' \t*`-')
+            if not line.startswith('WAITING watch '):
+                continue
+            found = re.fullmatch(form, line)
+            if found is None or found[2].split('/')[0] not in junior.LEDGER_OWNERS:
+                refused += 1
+                continue
+            pull_request, repository = found[1], found[2]
+            if own is not None:
+                may = pull_request == own
+            elif issue is not None:
+                may = repository == str(issue).split('#')[0]
+            else:
+                may = source.get('agent') == junior.SWEEP_ROLE
+            if not may:
+                refused += 1
+            elif pull_request not in named:
+                named.append(pull_request)
+        over += len(named[WATCH_LIMIT:])
+        for pull_request in named[:WATCH_LIMIT]:
+            if (pull_request not in targets and pull_request not in held
+                    and not moved(pull_request, session, ended)):
+                runs = 0
+                for other in states:
+                    started = parse_time(other.get('started'))
+                    if (other.get('agent') == junior.SWEEP_ROLE
+                            and other.get('pull_request') == pull_request and started is not None
+                            and now - started < datetime.timedelta(hours=24)):
+                        runs += 1
+                (held if runs >= WATCH_RUNS else targets).append(pull_request)
+    return targets, refused, over, held
+
+
 # ---- the returns -------------------------------------------------------------------------------
 
 def ledger_agents(junior):
@@ -1015,6 +1153,8 @@ class Round:
         self.interruptible = False
         # whether a session keeps the checkout behind, so that no new seat starts
         self.held_back = False
+        # whether this pass started a sweep, or in a dry run would
+        self.swept = False
         # the repositories that this pass holds
         self.holding = set()
 
@@ -1030,7 +1170,7 @@ class Round:
         except (OSError, ValueError) as err:
             raise self.junior.Failure(f'{path}: cannot parse: {err}')
         if isinstance(memory, dict):
-            for key in ('repositories', 'seats', 'checked', 'sweep', 'returns'):
+            for key in ('repositories', 'seats', 'checked', 'sweep', 'watches', 'returns'):
                 memory.setdefault(key, {})
         if not (isinstance(memory, dict) and isinstance(memory.get('hand_offs'), dict)
                 and isinstance(memory.get('starts'), list)
@@ -1182,8 +1322,13 @@ class Round:
         if stopped:
             return self.finish()
         # a dry run leaves in the state what it said it would start, which is off `free` already
-        held = self.held(self.module.snapshot()) - self.foretold
-        return self.finish(self.seats(free - held, limit, allowed))
+        free -= self.held(self.module.snapshot()) - self.foretold
+        # the report of a sweep that this pass started comes next
+        if not self.swept:
+            free, allowed, stopped = self.watches(free, limit, allowed)
+            if stopped:
+                return self.finish()
+        return self.finish(self.seats(free, limit, allowed))
 
     def move(self):
         """Move the checkout with `script/stable_worktree move`: the word that ends the pass, or
@@ -1833,7 +1978,67 @@ class Round:
         elif self.begin(['start', self.checkout, brief, '--agent', self.junior.SWEEP_ROLE,
                          '--parent', 'none', '--detach'], at, 'sweep', '') != 'started':
             return free, allowed, True
+        self.swept = True
         return free - 1, allowed if allowed is None else allowed - 1, False
+
+    # -- the watch runs --
+
+    def watches(self, free, limit, allowed):
+        """Start the watch runs that ended runs ask for: `(free, allowed, stop)`, where `stop`
+        ends the pass's new starts."""
+        if self.limited(free, limit, allowed) is not None:
+            return free, allowed, False
+        try:
+            targets, refused, over, held = watch_targets(self.junior, self.module.snapshot(),
+                                                         self.clock())
+        except self.junior.Failure:
+            self.count('watch-ledger-unread')
+            return free, allowed, True
+        for _ in range(refused):
+            self.count('watch-refused')
+        for _ in range(over):
+            self.count('watch-over-limit')
+        for pull_request in held:
+            self.count('watch-held', pull_request)
+        rest = datetime.timedelta(minutes=HAND_OFF_MINUTES)
+        self.memory['watches'] = {
+            name: entry for name, entry in self.memory['watches'].items()
+            if self.clock() - parse_time(entry['at']) < rest}
+        # from before the first start of this step, since each start adds such a row
+        unowned = sum(1 for row in self.module.snapshot()['rows']
+                      if row.get('owner') == 'none' and self.module.is_alive(row.get('pid')))
+        number = 0
+        for pull_request in targets:
+            if self.limited(free, limit, allowed) is not None:
+                break
+            # one admission of the passes' own owner stays for the next sweep
+            if self.policy['per_owner'] - unowned - number < 2:
+                self.count('watch-owner-cap')
+                break
+            if pull_request in self.memory['watches']:
+                self.count('watch-rests', pull_request)
+                continue
+            number += 1
+            brief = None
+            if not self.dry:
+                name = 'watch--' + pull_request.replace('/', '--').replace('#', '--') + '.md'
+                brief = self.write_brief(name, f'watch {pull_request}\n')
+            at = self.count_start()
+            if self.dry:
+                print(f'would watch {pull_request}')
+                self.started.append(f'would watch {pull_request}')
+            else:
+                said = self.begin(['start', self.checkout, brief, '--agent',
+                                   self.junior.SWEEP_ROLE, '--parent', 'none', '--detach',
+                                   '--pull-request', pull_request], at, 'watch', pull_request)
+                if said != 'started':
+                    if said != 'queued':
+                        self.memory['watches'][pull_request] = {'at': stamp(self.clock())}
+                    return free, allowed, True
+            free -= 1
+            if allowed is not None:
+                allowed -= 1
+        return free, allowed, False
 
     # -- the seats --
 
@@ -2297,8 +2502,9 @@ def selftest(junior, module):
     a, b, c = sid('a'), sid('b'), sid('c')
     senior = sid('5')
 
-    def policy_text(slots=4, limit=None, order='oldest-waiting-first'):
-        text = (f'[host]\nslots = {slots}\nper_owner = 1\ndisk_floor_gb = 0\nreserve_usd = 1.0\n\n'
+    def policy_text(slots=4, limit=None, order='oldest-waiting-first', per_owner=1):
+        text = (f'[host]\nslots = {slots}\nper_owner = {per_owner}\ndisk_floor_gb = 0\n'
+                'reserve_usd = 1.0\n\n'
                 f'[remediate]\nprune_command = ""\n\n[queue]\norder = "{order}"\n')
         return text if limit is None else text + f'\n[pass]\nstarts_per_day = {limit}\n'
 
@@ -3544,7 +3750,7 @@ def selftest(junior, module):
                 expect('pass part 1 memory still reads',
                        (r.code, seats_of(r), sorted(memory()), len(memory()['starts'])),
                        (0, one, ['checked', 'hand_offs', 'holds', 'repositories', 'returns',
-                                 'seats', 'starts', 'sweep'], 2))
+                                 'seats', 'starts', 'sweep', 'watches'], 2))
 
             got = []
             damaged = ({'repositories': []}, {'repositories': {'at': 'x', 'names': []}},
@@ -4320,6 +4526,353 @@ def selftest(junior, module):
                 state_with(queue=[entry])
                 expect('sweep due beside a queued watch run',
                        'would sweep' in once(dry=True).lines, True)
+
+            # -- the watch runs --
+
+            watch_numbers = itertools.count()
+
+            def watch_start(_argv):
+                return 0, f'session ses_{next(watch_numbers):026}\nstate /s\n', '', False
+
+            def start_adding_row(argv):
+                """`watch_start` that also adds the live row that a start adds."""
+                state = module.snapshot()
+                state['rows'].append(row('none'))
+                module.save_state(module.default_state_path(), state)
+                return watch_start(argv)
+
+            def watching(answer=watch_start, world=(), **options):
+                commands = Commands({('start', detached): answer, **options.pop('answers', {})})
+                return once(commands, Allowance(world=World(*world)), **options)
+
+            def watch_policy(**options):
+                set_policy(**{'slots': 16, 'per_owner': 16, **options})
+
+            def pr(number, repository='nifeos/r'):
+                return f'{repository}#{number}'
+
+            def asks(*numbers):
+                return [f'WAITING watch {pr(number)}' for number in numbers]
+
+            def source(name, lines, minutes=30, code=0, agent='shepherd', **fields):
+                """An ended run whose last message has `lines`."""
+                said = ''.join(line + '\n' for line in lines)
+                ran(name, minutes=minutes, code=code, agent=agent,
+                    summary=f'session {sid(name)}\nexit {code}\nlog /l\n\n{said}', **fields)
+
+            def runner(name, number, started, **fields):
+                """An ended run that names a pull request and asks for nothing."""
+                ran(name, minutes=5, agent='shepherd', pull_request=pr(number),
+                    started=started, **fields)
+
+            def watched(result):
+                """The pull requests that `start` was run for, in order."""
+                return [call[-1] for call in result.commands.calls
+                        if call[2] == 'start' and '--pull-request' in call]
+
+            def watch_brief(number):
+                return os.path.join(folder(module), 'pass-briefs',
+                                    f'watch--nifeos--r--{number}.md')
+
+            def watch_argv(number):
+                return [sys.executable, script, 'start', detached, watch_brief(number), '--agent',
+                        'shepherd', '--parent', 'none', '--detach', '--pull-request', pr(number)]
+
+            def refused_part(result):
+                return [part for part in result.parts if part.startswith('watch-refused')]
+
+            with scratch(swept=55):
+                watch_policy()
+                source('w', asks(1, 2, 1), minutes=50)
+                first = watching()
+                said = [f'watch ses_{number:026} {pr(number + 1)}' for number in range(2)]
+                expect('watch started',
+                       (first.commands.calls, contents(watch_brief(1)), contents(watch_brief(2)),
+                        mode(watch_brief(1)), first.lines[:-1], first.parts[-2:],
+                        memory()['starts']),
+                       ([watch_argv(1), watch_argv(2)], f'watch {pr(1)}\n', f'watch {pr(2)}\n',
+                        0o600, said, said, [stamp(now)] * 2))
+                runner('x', 1, ago(minutes=40))
+                runner('y', 2, ago(minutes=40))
+                expect('watch started', watched(watching()), [])
+
+            with scratch(swept=55):
+                watch_policy()
+                source('a', [f'**WAITING watch {pr(1)}**', f'- WAITING watch {pr(2)}',
+                             f'`WAITING watch {pr(3)}`', '**WAITING watch:** none.',
+                             f'it said WAITING watch {pr(4)} before'])
+                r = watching()
+                expect('watch line forms', (watched(r), refused_part(r)),
+                       ([pr(1), pr(2), pr(3)], []))
+
+            with scratch(swept=55):
+                watch_policy()
+                source('a', ['WAITING watch otherorg/r#1', f'WAITING watch {pr(2)} PLANTED',
+                             'WAITING watch nifeos/r#07', 'WAITING watch nifeos/r#1234567890',
+                             'WAITING watch https://github.com/nifeos/r/issues/5'])
+                r = watching()
+                text = r.out + r.err + (read('pass.log') or '')
+                expect('watch lines refused',
+                       (refused_part(r), r.commands.calls,
+                        [word for word in ('otherorg', 'PLANTED', 'nifeos/r', 'github.com')
+                         if word in text],
+                        os.path.exists(os.path.join(folder(module), 'pass-briefs'))),
+                       (['watch-refused 5'], [], [], False))
+
+            with scratch(swept=55):
+                watch_policy()
+                source('a', asks(1), minutes=40, agent='senior-engineer', pull_request=pr(1))
+                source('b', asks(2), minutes=39, agent='lane', pull_request=pr(2))
+                source('c', asks(4), minutes=38, agent='senior-engineer', pull_request=pr(3))
+                source('d', [f'WAITING watch {pr(5, "nifeos/s")}',
+                             f'WAITING watch {pr(6, "nifeos/t")}'],
+                       minutes=37, agent='senior-engineer', issue='nifeos/s#9')
+                source('e', asks(7), minutes=36, agent='lane')
+                source('f', asks(8), minutes=35, agent='repo-owner')
+                source('g', asks(9), minutes=34, agent='junior-engineer')
+                r = watching()
+                expect('watch senior', (watched(r), refused_part(r)),
+                       ([pr(1), pr(2), pr(5, 'nifeos/s')], ['watch-refused 3']))
+
+            with scratch(swept=55):
+                watch_policy()
+                source('a', asks(1, 2), pull_request=pr(1))
+                r = watching()
+                expect('watch shepherd of a pull request', (watched(r), refused_part(r)),
+                       ([pr(1)], ['watch-refused 1']))
+
+            got = []
+            for label, swept, minutes, code, began in (
+                    ('exit 1', 55, 30, 1, None), ('exit null', 55, 30, None, None),
+                    ('121 minutes', 130, 121, 0, None),
+                    ('before the sweep', 20, 30, 0, None),
+                    ('a sweep start that does not parse', None, 30, 0, 'x'),
+                    ('120 minutes', 130, 120, 0, None)):
+                with scratch(swept=swept):
+                    watch_policy()
+                    if began is not None:
+                        launch_row(previous, start=began)
+                    if swept == 130:
+                        remember(sweep={'at': ago(minutes=10)})
+                    source('a', asks(1), minutes=minutes, code=code)
+                    r = watching()
+                    got.append((label, watched(r), 'sweep-rests 1' in r.parts))
+            expect('watch stale', got,
+                   [('exit 1', [], False), ('exit null', [], False), ('121 minutes', [], True),
+                    ('before the sweep', [], False),
+                    ('a sweep start that does not parse', [], False),
+                    ('120 minutes', [pr(1)], True)])
+
+            def stays_queued(_argv):
+                """What `drain` says of an entry that stays queued."""
+                return 0, 'orchestrator: queued 1 (x)\n'
+
+            def a_queued_entry():
+                entry = queued_entry('o')
+                entry['args'].update(agent='lane', pull_request=pr(1))
+                state_with(queue=[entry])
+
+            def a_starting_hand_off():
+                junior.write_state(junior.session_path(a, junior.HAND_OFF_STARTING),
+                                   {'session': a, 'pull_request': pr(1)})
+
+            def dropped(arrange=lambda: None, lock=None):
+                """The pull requests that a pass starts for one line, after `arrange`."""
+                with scratch(swept=55):
+                    watch_policy()
+                    source('a', asks(1))
+                    arrange()
+                    with held(lock()) if lock else contextlib.nullcontext():
+                        return watched(watching(answers={('drain',): stays_queued}))
+
+            def a_running_run():
+                ran('b', status='running', ended=None, exit=None, agent='junior-engineer',
+                    pull_request=pr(1), started=ago(hours=5))
+
+            def a_later_run(seconds):
+                ran('b', code=1, agent='lane', pull_request=pr(1),
+                    started=stamp(now - datetime.timedelta(minutes=30, seconds=seconds)))
+
+            expect('watch dropped',
+                   [dropped(a_running_run, lambda: junior.session_path(sid('b'), '.lock')),
+                    dropped(lambda: a_later_run(0)), dropped(a_queued_entry),
+                    dropped(lambda: hand_off(a, pull_request=pr(1)),
+                            lambda: junior.session_path(senior, '.lock')),
+                    dropped(a_starting_hand_off),
+                    dropped(lock=lambda: junior.session_path(sid('a'), '.lock')),
+                    dropped(lambda: a_later_run(1))],
+                   [[], [], [], [], [], [], [pr(1)]])
+
+            with scratch(swept=55):
+                watch_policy(slots=32, per_owner=32)
+                source('a', asks(*range(1, 12)))
+                r = watching()
+                first = (watched(r), 'watch-over-limit 1' in r.parts)
+                for number, name in enumerate('ABCDEFGHIJ', 1):
+                    runner(name, number, ago(minutes=20))
+                expect('watch limits', (first, watched(watching())),
+                       (([pr(number) for number in range(1, 11)], True), []))
+
+            got = []
+            for per_owner, rows, lines, answer in (
+                    (1, 0, 2, watch_start), (3, 1, 2, watch_start), (4, 0, 5, start_adding_row)):
+                with scratch(swept=55):
+                    watch_policy(per_owner=per_owner)
+                    if rows:
+                        only_row(row('none'))
+                    source('a', asks(*range(1, lines + 1)))
+                    r = watching(answer)
+                    got.append((len(watched(r)), 'watch-owner-cap 1' in r.parts))
+            expect('watch limits', got, [(0, True), (1, True), (3, True)])
+
+            got = []
+            for slots in (2, 1):
+                with scratch(swept=55):
+                    watch_policy(slots=slots)
+                    source('a', asks(1, 2))
+                    r = watching(world=one)
+                    got.append((watched(r), len(r.commands.calls)))
+            expect('watch limits', got, [([pr(1)], 1), ([], 0)])
+
+            with scratch(swept=55):
+                watch_policy(limit=2)
+                remember(starts=[ago(hours=1)])
+                source('a', asks(1, 2))
+                expect('watch limits', watched(watching()), [pr(1)])
+
+            with scratch(answered=False, swept=55):
+                watch_policy()
+                source('a', asks(1, 2), minutes=50)
+                ran('8', minutes=40, code=1,
+                    summary=f'session {sid("8")}\nexit 1\nerror APIError: x\n')
+                r = watching()
+                expect('watch limits', ('credit unproven' in r.parts, watched(r)),
+                       (True, [pr(1)]))
+
+            got = []
+            for runs in (8, 7):
+                with scratch(swept=55):
+                    watch_policy()
+                    source('a', asks(1))
+                    for name in 'ABCDEFGH'[:runs]:
+                        runner(name, 1, ago(hours=2))
+                    runner('I', 1, ago(hours=25))
+                    r = watching()
+                    got.append((watched(r), f'watch-held 1 ({pr(1)})' in r.parts))
+            expect('watch held', got, [([], True), ([pr(1)], False)])
+
+            with scratch(swept=None):
+                watch_policy()
+                source('a', asks(1), minutes=0)
+                r = once(sweep_commands(), Allowance(world=World(*one)))
+                expect('watch and sweep', (r.commands.calls[0], watched(r)), (sweep_argv(), []))
+
+            with scratch(swept=55):
+                watch_policy()
+                source('a', asks(1))
+                hand_off(a)
+                r = watching(answers={('move',): runs_in_it, ('status',): behind}, world=one)
+                expect('watch and sweep', (r.commands.made(), r.parts[-1]),
+                       ([('junior-start', a)], 'checkout-behind'))
+
+            with scratch(swept=55):
+                watch_policy()
+                source('a', asks(1))
+                r = watching(world=one)
+                expect('watch and sweep',
+                       [next(word for word in ('--pull-request', '--repository') if word in call)
+                        for call in r.commands.calls],
+                       ['--pull-request', '--repository'])
+
+            with scratch(swept=None):
+                watch_policy()
+                source('a', asks(1))
+                r = once(dry=True)
+                expect('watch and sweep',
+                       [line for line in r.lines if line.startswith(('would sweep',
+                                                                     'would watch'))],
+                       ['would sweep'])
+
+            def rest_the_sweep(minutes):
+                """A sweep was tried ten minutes before the pass `minutes` from now."""
+                kept = memory()
+                kept['sweep'] = {'at': stamp(later(minutes - 10))}
+                remember(**kept)
+
+            with scratch(swept=55):
+                watch_policy()
+                source('a', asks(1, 2), minutes=50)
+                r = watching(refuse('nope'), world=one)
+                expect('watch rests',
+                       (len(r.commands.calls), f'watch-failed 1 ({pr(1)} nope)' in r.parts,
+                        memory()['starts'], memory()['watches']),
+                       (1, True, [], {pr(1): {'at': stamp(now)}}))
+                rest_the_sweep(59)
+                r = watching(at=later(59))
+                expect('watch rests',
+                       (watched(r), f'watch-rests 1 ({pr(1)})' in r.parts,
+                        'sweep-rests 1' in r.parts),
+                       ([pr(2)], True, True))
+                rest_the_sweep(60)
+                r = watching(at=later(60))
+                expect('watch rests',
+                       (watched(r), 'sweep-rests 1' in r.parts, memory()['watches']),
+                       ([pr(1), pr(2)], True, {}))
+
+            got = []
+            for answer in (lambda _argv: (0, 'orchestrator: queued 1 (x)\n', '', False),
+                           lambda _argv: (-2, '', '', True)):
+                with scratch(swept=55):
+                    watch_policy()
+                    source('a', asks(1, 2))
+                    r = watching(answer, world=one)
+                    got.append((len(r.commands.calls), memory()['watches'],
+                                len(memory()['starts']),
+                                [part.split(' (')[0] for part in r.parts
+                                 if part.startswith('watch-')]))
+            expect('watch rests', got,
+                   [(1, {}, 1, ['watch-queued 1']),
+                    (1, {pr(1): {'at': stamp(now)}}, 1, ['watch-timeout 1'])])
+
+            got = []
+            for value in ([], {pr(1): {}}):
+                with scratch(swept=55):
+                    remember(watches=value)
+                    r = watching()
+                    got.append((r.code, r.commands.calls,
+                                'cannot parse: not the record of a pass' in r.err))
+            expect('watch damaged memory', got, [(1, [], True)] * 2)
+
+            with scratch(swept=55):
+                watch_policy()
+                source('a', asks(1, 2))
+                state_with()
+                module.snapshot()
+                before = folder_bytes()
+                r = watching(dry=True)
+                expect('watch dry run',
+                       (r.lines[:-1], r.commands.calls, folder_bytes() == before,
+                        os.path.exists(os.path.join(folder(module), 'pass-briefs'))),
+                       ([f'would watch {pr(1)}', f'would watch {pr(2)}'], [], True, False))
+
+            with scratch(swept=55):
+                watch_policy()
+                source('a', asks(1))
+                real_previous = previous_sweep
+
+                def lost_for_the_watches(launcher):
+                    if sys._getframe(1).f_code.co_name == 'watch_targets':
+                        raise junior.Failure('lost')
+                    return real_previous(launcher)
+
+                globals()['previous_sweep'] = lost_for_the_watches
+                try:
+                    r = watching(world=one)
+                finally:
+                    globals()['previous_sweep'] = real_previous
+                expect('watch ledger lost',
+                       (r.code, 'watch-ledger-unread 1' in r.parts, r.commands.calls),
+                       (0, True, []))
 
             # -- the holds --
 
