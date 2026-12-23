@@ -46,7 +46,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -57,7 +56,6 @@ FULL = re.compile(r'(?:https?://github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+
                   r'(?:/(?:issues|pull)/|#)([0-9]+)')
 REPO = re.compile(r'^(?:https?://github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/?$')
 APPROVED = re.compile(r'^\s*Approved:\s*([0-9a-f]{64})\s*$', re.I)
-BIDIRECTIONAL = frozenset(map(chr, (0x200e, 0x200f, *range(0x202a, 0x202f), *range(0x2066, 0x206a))))
 HASH_PLACEHOLDER = '<sha256 of the target, action, title and exact text>'
 LAYOUT = re.compile(
     r'# Outbound: (?P<heading>[^\r\n]+)\n\n\*\*Target:\*\* (?P<target>[^\r\n]+)\n\n'
@@ -215,10 +213,10 @@ def fetch(repo, entry):
 
 
 def visible(text):
-    """`text` with every character that could hide another on a terminal as its escape."""
+    """`text` with every character but printable ASCII, a line feed and a tab as its escape, so
+    that none is invisible and none hides another."""
     return ''.join(
-        c.encode('unicode_escape').decode('ascii')
-        if c in BIDIRECTIONAL or (unicodedata.category(c) == 'Cc' and c not in '\n\t') else c
+        c if ' ' <= c <= '~' or c in '\n\t' else c.encode('unicode_escape').decode('ascii')
         for c in text)
 
 
@@ -265,13 +263,14 @@ def post(args, settings):
     body = set_field(issue['body'], 'Approval', 'pending',
                      f'approved by {args.approver} at {now()}')
     body = set_field(body, 'Posted', '-', url)
+    # The comment comes first: it alone makes a second `post` refuse.
     try:
+        gh('issue', 'comment', str(args.entry), '-R', repo, '--body', f'Posted: {url}')
         gh('issue', 'edit', str(args.entry), '-R', repo, '--body-file', '-', input_text=body)
         gh('issue', 'edit', str(args.entry), '-R', repo, '--add-label', settings['sent_label'],
            '--remove-label', settings['pending_label'])
-        gh('issue', 'comment', str(args.entry), '-R', repo, '--body', f'Posted: {url}')
     except Failure as err:
-        raise Failure(f'entry {args.entry}: posted at {url}, but the entry does not record it: '
+        raise Failure(f'entry {args.entry}: posted at {url}, but recording it on the entry failed: '
                       f'{err}; do not post it again') from err
     print(url)
     return 0
@@ -285,25 +284,26 @@ def audit(args, settings):
     bad = 0
     for issue in entries:
         labels = {label['name'] for label in issue.get('labels', [])}
+        title = visible(issue['title'])
         if settings['pending_label'] in labels and settings['sent_label'] not in labels:
             try:
                 check(issue['number'], parse_entry(issue['body']))
             except Failure as err:
-                print(f'pending but changed #{issue["number"]} {issue["title"]}: {err}')
+                print(f'pending but changed #{issue["number"]} {title}: {visible(str(err))}')
                 bad += 1
                 continue
-            print(f'pending #{issue["number"]} {issue["title"]} opened {issue["createdAt"]}')
+            print(f'pending #{issue["number"]} {title} opened {issue["createdAt"]}')
         if settings['sent_label'] in labels:
             try:
                 fields = parse_entry(issue['body'])
                 check(issue['number'], fields)
             except Failure as err:
-                print(f'sent but changed #{issue["number"]} {issue["title"]}: {err}')
+                print(f'sent but changed #{issue["number"]} {title}: {visible(str(err))}')
                 bad += 1
                 continue
             comments = comments_of(repo, issue['number'])
             if approval(comments, fields['hash'], args.approver) is None:
-                print(f'sent without approval #{issue["number"]} {issue["title"]}')
+                print(f'sent without approval #{issue["number"]} {title}')
                 bad += 1
     if bad:
         return 1
@@ -348,7 +348,7 @@ def main(argv):
         commands = {'draft': draft, 'show': show, 'post': post, 'audit': audit}
         return commands[args.command](args, settings)
     except Failure as err:
-        print(f'outbound.py: {err}', file=sys.stderr)
+        print(f'outbound.py: {visible(str(err))}', file=sys.stderr)
         return 1
 
 
@@ -556,10 +556,24 @@ def selftest():
                 globals()['gh'] = saved
             return rc, out.getvalue(), [c for c in calls if not is_read(c[0])]
 
-        def run_audit(entry, comments, label='outbound-sent'):
+        def run_main(entry):
+            saved = gh
+            globals()['gh'] = lambda *args, input_text=None: json.dumps({'body': entry})
+            out = io.StringIO()
+            err = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    rc = main(['show', '9', '--outbox', 'o/out'])
+            except Exception as raised:  # a case reports it, not a traceback
+                rc = repr(raised)
+            finally:
+                globals()['gh'] = saved
+            return rc, out.getvalue(), err.getvalue()
+
+        def run_audit(entry, comments, labels=('outbound-sent',), title='Outbound: o/r#5'):
             calls = []
-            issue = {'number': 9, 'title': 'Outbound: o/r#5', 'body': entry,
-                     'labels': [{'name': label}], 'createdAt': created}
+            issue = {'number': 9, 'title': title, 'body': entry,
+                     'labels': [{'name': name} for name in labels], 'createdAt': created}
 
             def fake_gh(*args, input_text=None):
                 calls.append(args)
@@ -613,19 +627,20 @@ def selftest():
                   f'body={post_text}'), None)
         rc, out, calls = run_post(comment, approved(old))
         sent = edited_of(calls)
-        edited = str(calls[1][1]) if len(calls) > 1 else ''
+        edited = str(calls[2][1]) if len(calls) > 2 else ''
         cases += [
             ('post comment: exit and output', (rc, out), (0, url + '\n')),
             ('post comment: the first call writes the exact text', calls[:1], [write]),
+            ('post comment: the comment on the entry comes first', calls[1:2],
+             [(('issue', 'comment', '9', '-R', 'o/out', '--body', f'Posted: {url}'), None)]),
             ('post comment: the entry records the approval and the URL',
-             (calls[1][0] if len(calls) > 1 else None,
+             (calls[2][0] if len(calls) > 2 else None,
               '**Approval:** approved by calef at ' in edited,
               f'**Posted:** {url}' in edited),
              (('issue', 'edit', '9', '-R', 'o/out', '--body-file', '-'), True, True)),
-            ('post comment: labels, then the comment on the entry', calls[2:],
+            ('post comment: then the labels', calls[3:],
              [(('issue', 'edit', '9', '-R', 'o/out', '--add-label', 'outbound-sent',
-                '--remove-label', 'outbound-pending'), None),
-              (('issue', 'comment', '9', '-R', 'o/out', '--body', f'Posted: {url}'), None)]),
+                '--remove-label', 'outbound-pending'), None)]),
         ]
         rc, _, calls = run_post(issue_entry, approved(held(issue_entry)))
         cases.append(('post open-issue: the title and the exact text', (rc, calls[:1]),
@@ -757,27 +772,49 @@ def selftest():
         other_hash = comment.replace(old, held(new_hash))
         cases.append(('show refuses an entry that holds the hash of another message',
                       run_show(other_hash), refused(stale(held(new_hash)))))
-        hiding = 'A\t\x1b[2K\rB\u202eC'
+        hiding = 'A\t\x1b[2K\rB\u202eC\nD\u200b\ufe0f\U000e0041\u0435E'
         hiding_entry = rehashed(comment.replace(post_text, hiding))
-        shown = hiding_entry.replace(hiding, 'A\t\\x1b[2K\\rB\\u202eC')
+        shown = hiding_entry.replace(
+            hiding, 'A\t\\x1b[2K\\rB\\u202eC\nD\\u200b\\ufe0f\\U000e0041\\u0435E')
         cases.append(('show prints what could hide text as escapes', run_show(hiding_entry),
                       (0, f'hash {held(hiding_entry)}\n\n{shown}\n', [])))
 
         cases.append(('audit names a pending entry that holds the hash of another message',
-                      run_audit(other_hash, [], label='outbound-pending'),
+                      run_audit(other_hash, [], labels=('outbound-pending',)),
                       (1, 'pending but changed #9 Outbound: o/r#5: ' + stale(held(new_hash)) + '\n',
                        0)))
         cases.append(('audit accepts a pending entry as drafted',
-                      run_audit(comment, [], label='outbound-pending'),
+                      run_audit(comment, [], labels=('outbound-pending',)),
                       (0, f'pending #9 Outbound: o/r#5 opened {created}\n'
                           'audit: every sent entry has an approval\n', 0)))
 
-        rc, out, calls = run_post(comment, approved(old),
-                                  fail=lambda args: args[:2] == ('issue', 'edit'))
-        cases.append(('post says that it posted when the record fails',
-                      (rc, out, calls[:1], len(calls)),
-                      (f'entry 9: posted at {url}, but the entry does not record it: the write '
-                       'failed; do not post it again', '', [write], 2)))
+        note = ('issue', 'comment', '9', '-R', 'o/out', '--body', f'Posted: {url}')
+        unrecorded = (f'entry 9: posted at {url}, but recording it on the entry failed: the write '
+                      'failed; do not post it again')
+        for record, fails, count in (
+                ('comment', lambda args: args[:2] == ('issue', 'comment'), 2),
+                ('body edit', lambda args: args[:2] == ('issue', 'edit') and '--body-file' in args,
+                 3),
+                ('labels', lambda args: '--add-label' in args, 4)):
+            rc, out, calls = run_post(comment, approved(old), fail=fails)
+            cases.append((f'post says that it posted when the {record} fails',
+                          (rc, out, calls[:2], len(calls)),
+                          (unrecorded, '', [write, (note, None)], count)))
+
+        cases.append(('main prints a refusal with no character raw',
+                      run_main(comment.replace(old, '\x1b[2J\u202e')),
+                      (1, '', 'outbound.py: ' + stale('\\x1b[2J\\u202e') + '\n')))
+        cases.append(('main shows an entry as drafted', run_main(comment),
+                      (0, f'hash {old}\n\n{comment}\n', '')))
+        cases.append(('audit prints a title with no character raw',
+                      run_audit(other_hash, [], labels=('outbound-pending',),
+                                title='Outbound: \u202eo/r#5'),
+                      (1, 'pending but changed #9 Outbound: \\u202eo/r#5: '
+                          + stale(held(new_hash)) + '\n', 0)))
+        cases.append(('audit judges an entry with both labels once',
+                      run_audit(other_hash, [], labels=('outbound-pending', 'outbound-sent')),
+                      (1, 'sent but changed #9 Outbound: o/r#5: ' + stale(held(new_hash)) + '\n',
+                       0)))
 
         title = '<the reason for this message>'
         entry = entry_of('o/r', 'open-issue', title=title)
