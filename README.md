@@ -782,20 +782,23 @@ stalled: the owner line names an owner or its newest waiting line is an unanswer
 or `final-review ` wait, neither the head commit nor the body has changed for 20 minutes
 (`--minutes N`), no check is running on the head, and there is no merge-queue entry. It prints
 one line each, with the owner, the minutes idle, a route and its cause, and the last `WAITING`
-reason, and exits 1 when it lists any. Only a pull request by a trusted author is listed, and only a
-trusted author's `WAITING` line counts. The shepherd's hourly sweep runs it
-(`skills/queue/SKILL.md`), and acts on each line's route (`agents/shepherd.md`, "Stalled lanes"); a
-listing alone never releases an owner line. Private repositories are left out.
+reason, and exits 1 when it lists any. It also lists a pull request whose owner is on another host
+and has shown no activity for two hours, and one that is ready, CLEAN, not held and not armed. Only a
+pull request by a trusted author is listed, and only a trusted author's `WAITING` line counts. The
+shepherd's hourly sweep runs it (`skills/queue/SKILL.md`), and acts on each line's route
+(`agents/shepherd.md`, "Stalled lanes"); only a `new-lane` or `release` route releases an owner line.
+Private repositories are left out.
 
 The route comes from the state of the owner, and of each owner string its `WAITING` reason names,
 as `script/owner_state show` gives it on this machine ("Owner state"): `leave` while one of them
 is running, `resume` for an owner idle in the caller's own session, `new-lane` for an owner that
 has ended with nothing it waits on still running, `review` for an owner `none` whose newest wait
 is an unanswered `plan-review` or `final-review` wait, `junior-start` for an owner that is the
-junior of a hand-off waiting on this machine, and `maintainer` for everything else, including an
-owner running for longer than `--running-minutes` (default 180), since an end event can be lost. An
-answered review wait prints `answered` before `waiting` and routes `new-lane`. The rules are at the
-top of the script.
+junior of a hand-off waiting on this machine, `arm` for a ready pull request nobody armed, `release`
+for an owner on another host that has gone stale (a live one there reads `leave`), and `maintainer`
+for everything else, including an owner running for longer than `--running-minutes` (default 180),
+since an end event can be lost. An answered review wait prints `answered` before `waiting` and routes
+`new-lane`. The rules are at the top of the script.
 
 It runs one GraphQL search, about 3 points per 50 pull requests, and at most one member-list read
 for each trusted organization, reads the owner state from this machine's files, and changes nothing.
