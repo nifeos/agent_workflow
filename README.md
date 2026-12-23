@@ -655,11 +655,15 @@ An idle pass costs 1 REST request and 1 GraphQL point, and once an hour 1 search
 every 5 minutes that is 288 of each a day. It also costs one `git fetch`, and, where following
 `stable` is on, one more GraphQL request to read the record. A pass that has a new junior end to
 read costs one GraphQL point more. When GitHub does not know one of those pull requests, it costs
-one more for each. The full check of a repository runs at most once in 15 minutes,
-and once an hour when nothing changes there, and costs a few requests for its issues and asks and
-more for each blocker, ready issue, held issue and open pull request it reads. A repository rests 30
-minutes after a pass tried to seat it or its seat ended, and 120 minutes after a seat that failed or
-started no lane, because the seating tests do not see the whole launchable test. A pass first runs
+one more for each. The full check of a repository runs at most once in 15 minutes, and once an hour
+when nothing changes there, and costs a few requests for its issues and asks and more for each
+blocker, ready issue, held issue and open pull request it reads. A repository rests 30 minutes after
+a pass tried to seat it or its seat ended, and 120 minutes after a seat that failed or started no
+lane, because the seating tests do not see the whole launchable test. A seat that exited 0, started
+no lane and ran while the cap on unfinished pull requests was full is the exception: its repository
+rests 10 minutes after the attempt, and after that only while the count is at the limit. The cap
+does this once for a repository: while a second such seat is still recorded, which ends 2 hours
+after a pass last recorded it, the repository rests as usual. A pass first runs
 `script/stable_worktree move`, and one that moved the checkout ends there, so the next runs the new
 code. Where following `stable` is off, a pass starts its reviews, sweeps, watch runs and owners from
 a worktree of current main, which `script/stable_worktree make` makes, so a checkout that a session
@@ -673,7 +677,7 @@ count. A hold costs one REST request in each pass that would otherwise have seat
 
 At the cap on unfinished pull requests a pass seats an owner for a ready issue only when the
 launcher would start its lane, which costs one search and the two member lists in each pass that has
-such an issue to decide.
+such an issue, or a seat that the cap stopped, to decide.
 
 The policy may hold `[pass]` with `starts_per_day`, 200 when absent; 0 means that a pass starts
 nothing. It counts only the starts that passes make, not what a started run starts in turn and not a
