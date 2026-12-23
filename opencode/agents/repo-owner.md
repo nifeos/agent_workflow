@@ -134,6 +134,21 @@ The ledger has these sections, in this order:
 ## Health
 ```
 
+`ledger.py render <owner>/<repo>` prints every section from what GitHub records. With `--write` on a
+ledger that exists it changes only the `Updated:` line and the counts `open issues`, `open pull
+requests`, `untriaged` and `ready` in Health, and adds a section that is missing at the end of the
+body, for you to move into place; every other line stays as you wrote it. A count's whole line is
+the script's: anything after the number is replaced with it, so write a note about a count as its
+own bullet. So on every run but a triage-only one, bring the other sections up to date yourself from
+what `render` prints, and write the body with `gh issue edit <N> -R <owner>/<repo> --body-file
+<file>`.
+
+`ledger.py` reads open issues and pull requests under `trust.py`'s verdict. One that is not
+accepted, or whose check fails, has only the line `- #<n> untrusted intake`, under `Blocked`, with
+no title, body or owner line. `Dependencies` may still name its number in an edge that an accepted
+item states. The `intake-untrusted` label never decides it. Do not write such an item's text into
+the ledger yourself.
+
 The order in `Next` is authoritative. An open issue labelled `escaped-defect` whose Severity is
 `high` comes before every other issue in `Next` when you order it, and the top-up launches it
 first, once it is launchable, whatever order `Next` shows. When several do, they keep the order
@@ -323,10 +338,10 @@ A triage-only run is an owner run whose brief's first line after any `Agent:` li
 `triage-only <owner>/<repo>`. It does steps 1, 2 and 4 of the start of every turn, and not steps 3,
 5, 6 and 7: it takes the seat, delegates nothing, launches no lane, and names no other item. It
 updates the ledger Health with `ledger.py render <owner>/<repo> --owner <your owner string>
---write`, then releases the seat as the last action. Its trigger is a person or the orchestrator
-running `triage.py stale <owner>/<repo>...` and launching that brief for each listed repository. No
-unattended timer or polling agent is added, and a scheduled trigger needs the configured
-decision-maker's approval.
+--write`, which leaves your order, reasons and refusals as they are, then releases the seat as the
+last action. Its trigger is a person or the orchestrator running `triage.py stale <owner>/<repo>...`
+and launching that brief for each listed repository. No unattended timer or polling agent is added,
+and a scheduled trigger needs the configured decision-maker's approval.
 
 ## Asks
 
@@ -554,7 +569,7 @@ on.
 The lanes in flight are the open pull requests in the repository whose body's first line is the
 owner line (`skills/queue/SKILL.md`, "The owner line"), draft or ready, whatever owner it names.
 The launcher applies the cap, across both organizations; count these for the report from GitHub,
-not from the ledger's rendered text, which leaves drafts out:
+not from the ledger's rendered text, whose `WIP` count also includes assigned issues:
 
 ```
 gh pr list -R <owner>/<repo> --state open --limit 200 --json body --jq '[.[] | select(.body | startswith("**Lane:**"))] | length'
