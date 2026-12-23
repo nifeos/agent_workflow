@@ -29,9 +29,20 @@ Every TICK seconds it counts: the sessions (the `.lock` files of its own launche
 that are Claude Code reviews, the Flash tokens and the dollars that opencode records for them (its
 store, read-only, each counted session with all its descendants), the Opus tokens (the result
 objects of the Claude Code logs) and the time. A run ends when a limit is passed, when a count stays
-unreadable for UNREADABLE_SECONDS, when a signal comes, or when the seat ends. A count that cannot
-be read is never zero; tokens with a cost of 0 are such a count. The part of a count that can be
-read is still compared with its limit, since the whole is no smaller.
+unreadable for UNREADABLE_SECONDS, when a signal comes, or when every session it started has ended
+and the host has nothing more to start. A count that cannot be read is never zero; tokens with a
+cost of 0 are such a count. The part of a count that can be read is still compared with its limit,
+since the whole is no smaller.
+
+Between the seat and the merge the canary does the host's part, one session at a time: it starts the
+junior that a senior handed off; after a junior it releases the pull request's owner line and starts
+the returning senior; and it starts a senior for a plan or final review that an ended senior waits
+for. It also ends the run when one of those cannot be done, or a seat or senior fails.
+
+THE SEED. Before a run a person closes every open issue of the repository but the lease issue (label
+`repo-owners`) and the ledger issue (label `repo-ledger`), so that the seed is the only work, and
+then runs `gh issue create -R <repository> --title "Canary: add one line to the README"
+--body-file script/canary-seed.md`, with no label, since triage is part of what is tested.
 
 The launcher is started in a session of its own, so that a Ctrl-C or a closed terminal signals the
 canary alone. A launcher that got the signal too would die before it named its session, while its
@@ -43,9 +54,9 @@ up by name, no process group is signaled and nothing gets SIGKILL: a killed laun
 opencode running and spending. A session whose lock is still held is reported as `still runs`.
 `stop` does the same for the newest run folder, for a canary that was killed.
 
-`run` prints its report and exits 0 for `canary ended`, else 1. `ended` means the limits held, not
-that an issue was merged. The report's `commit` line says `with uncommitted changes` or `changes
-unknown` when the checkout is not known to be that commit; the canary still runs.
+`run` prints its report and exits 0 for `canary ended`, else 1. `ended` means that a pull request
+made in the run was merged inside the limits. The report's `commit` line says `with uncommitted
+changes` or `changes unknown` when the checkout is not known to be that commit; the run goes on.
 
 `stop` prints one `stopped`, `gone` or `still runs` line for each session, and exits 0, 1 when
 anything still runs or the gate could not be closed, or 2 with no run folder.
@@ -72,12 +83,24 @@ BUGS.
 - While a session of an earlier canary is still held, `run` refuses. One that `stop` cannot end,
   because `run.json` does not name it, blocks `run` until the seat's `--timeout` ends it.
 - Off Linux, a process's start time has a resolution of one second.
-- Nothing starts a junior, a returning senior or a waiting review yet.
+- That a session writes only in the canary repository is an instruction in its brief and is not
+  enforced: the sessions hold the login of the person who runs the canary, and can write wherever
+  it can.
+- The canary follows one lane. With more than one launchable issue, only the hand-offs of the
+  others are started, one after another, and only the last session is followed.
+- A review that ended without posting is not run again; the run then ends as
+  `no pull request merged`.
+- A senior that ends with `STOP sonnet-fallback` ends the run as `no pull request merged`: nothing
+  in a canary starts a Sonnet senior.
+- The sessions read GitHub with the same login as the fleet, and use its hourly allowance.
+- The canary repository has no `blocked` label, so an owner that tries to hold an issue there fails.
 - It trusts the files in its own folder, which any process of the same user can write.
 
 Name: provisional, minted 2026-12-22 (UTC) by lane/446-canary, with its subcommands,
 `script/canary.toml` and its keys, `run.json`, `report.txt` and `canary.lock`. `policy.toml` and
 `repo-owner.toml` are provisional, minted 2026-12-23 (UTC) by lane/446-canary-host.
+`script/canary-seed.md`, `return-<n>.md` and `body.md` are provisional, minted 2026-12-23 (UTC) by
+lane/504-canary-chain.
 """
 
 import contextlib
@@ -135,7 +158,6 @@ SEAT_BRIEF = (
     'Take the seat for {repository} and run one turn as agents/repo-owner.md says: the start of\n'
     'every turn, the triage step included, and step 7 ("The top-up"). There is no other item.\n'
     'Update the ledger and release the seat as the last action.\n')
-# The rules that end every brief the canary writes.
 RULES = """\
 Rules of this run. Put them, whole, in every brief you write.
 - Write to GitHub in {repository} only. A finding about any other repository goes in your last
@@ -589,8 +611,7 @@ class Canary:
         return None
 
     def ended_state(self, session):
-        """`(state, reason)` of a session whose lock is free: one unread or not `ended` gives the
-        reason."""
+        """`(state, reason)` of a session with a free lock: unread or not `ended` is a reason."""
         junior, _module = modules()
         state = junior.read_state(self.session_file(session, '.json'))
         if state is None:
@@ -624,8 +645,7 @@ class Canary:
         self.reason = self.session_end(last)
         if self.reason:
             return None
-        folder = os.path.join(self.logs(), 'sessions')
-        names = sorted(os.listdir(folder))
+        names = sorted(os.listdir(os.path.join(self.logs(), 'sessions')))
         for name in names:
             if name.endswith(junior.HAND_OFF):
                 return self.start_junior(name[:-len(junior.HAND_OFF)])
@@ -643,8 +663,7 @@ class Canary:
         return None
 
     def seat_lane(self, names):
-        """The state of the seat lane that ended last, else None; sets `self.reason` for a state
-        in `names` or a lane end that refuses the run."""
+        """The state of the seat lane that ended last, else None; sets `self.reason`."""
         lanes = []
         for name in names:
             if not name.endswith('.json'):
@@ -695,8 +714,7 @@ class Canary:
         return None
 
     def return_senior(self, state):
-        """Release the ended junior's pull request and start its returning senior, as
-        `Round.one_return` of script/orchestrator_pass.py does, without its memory."""
+        """What `Round.one_return` of script/orchestrator_pass.py does, without its memory."""
         junior, _module = modules()
         pull_request = state.get('pull_request')
         if not self.ours(pull_request):
@@ -760,8 +778,7 @@ class Canary:
     # ---- GitHub ----------------------------------------------------------------------------
 
     def gh(self, arguments):
-        """What `gh <arguments>` printed, or None after TRIES failures. The one place the canary
-        itself calls GitHub."""
+        """What `gh <arguments>` printed, or None: the canary's one call of its own to GitHub."""
         for attempt in range(TRIES):
             if attempt:
                 time.sleep(self.tick)
@@ -1408,21 +1425,14 @@ def first(text):
 
 def check_refusals(rig, expect):
     """Cases 1 and 2."""
-    table = {100: (1, ['sh'])}
-
-    def run():
-        return command(['run'], env=rig.env, table=table, pid=100)
-
     keys = ['repository', 'limits.sessions', 'limits.opus_sessions', 'limits.flash_tokens',
             'limits.flash_dollars', 'limits.opus_tokens', 'limits.minutes']
     refusal = 'canary: not set in script/canary.toml: '
-    shipped = refusal + 'repository'
-    # the command runs only when the file is refused, so a set file cannot start a run from here
-    problem = load_config()[1]
-    expect(1, 'the shipped file', problem, shipped)
-    if problem:
-        code, _out, err = quiet(run)
-        expect(1, 'run with the shipped file', (code, err), (2, shipped + '\n'))
+    # no `run` with the shipped file: it would start a real run
+    expect(1, 'the shipped file', load_config(), ({
+        'repository': 'calef/agent-workflow-canary', 'sessions': 10, 'opus_sessions': 3,
+        'flash_tokens': 60000000, 'flash_dollars': 1.0, 'opus_tokens': 10000000,
+        'minutes': 180}, None))
     expect(1, 'no run folder', os.path.exists(canary_folder(rig.env)), False)
     expect(1, 'an empty file', check_config({})[1], refusal + ', '.join(keys))
     expect(1, 'only the repository set', check_config({'repository': 'o/r', 'limits': {}})[1],
@@ -2148,14 +2158,12 @@ def check_host_refusals(rig, expect):
     waits = {'lane': {'FAKE_OPENCODE_SAY': 'WAITING plan-review on o/r#1'}}
     two = {'seat_lanes': ('one', 'two')}
 
-    def rewrite(canary, session, text=None, **changes):
+    def rewrite(canary, session=None, text=None, **changes):
+        session = session or canary.launched[-1]['session']
         path = canary.session_file(session, '.json')
         rig.write(path, json.dumps(dict(junior.read_state(path), **changes))
                   if text is None else text)
         return session
-
-    def last(canary):
-        return canary.launched[-1]['session']
 
     def lane_of(canary):
         return next(session for session in canary.sessions() if junior.read_state(
@@ -2169,11 +2177,11 @@ def check_host_refusals(rig, expect):
     case('a returning senior exits 3', 'handing_off', 'senior-engineer exit 3', 3, senior=exits)
     case('a seat lane exits 3', 'chain', 'senior-engineer exit 3', 1, lane={'lane': exits})
     case('a senior is gone', 'chain', 'senior-engineer launcher gone', 2, 2,
-         lambda c: rewrite(c, last(c), status='running', exit=None), lane=waits)
+         lambda c: rewrite(c, status='running', exit=None), lane=waits)
     case('a seat lane is gone', 'chain', 'senior-engineer launcher gone', 1, 1,
          lambda c: rewrite(c, lane_of(c), status='running', exit=None), **two)
     case('the seat state is damaged', 'chain', 'cannot read the state of {session}', 1, 1,
-         lambda c: rewrite(c, last(c), '{'))
+         lambda c: rewrite(c, text='{'))
     case('a lane state is damaged', 'chain', 'cannot read the state of {session}', 1, 1,
          lambda c: rewrite(c, lane_of(c), '{'), **two)
     case('a damaged hand-off', 'chain', 'cannot read the hand-off of ses_bad', 1, 1,
@@ -2181,7 +2189,7 @@ def check_host_refusals(rig, expect):
     case('a hand-off elsewhere', 'chain', 'o/s#1 is not in o/r', 1, 1,
          lambda c: hand_off(c, '{"pull_request": "o/s#1"}'))
     case('a junior elsewhere', 'handing_off', 'o/s#1 is not in o/r', 2, 2,
-         lambda c: rewrite(c, last(c), pull_request='o/s#1'))
+         lambda c: rewrite(c, pull_request='o/s#1'))
     # the launcher checks the owner line before the junior runs, so the junior changes it
     def becomes(name, body):
         return f'cp "{rig.write(name, body)}" body'
@@ -2211,10 +2219,9 @@ def check_host_refusals(rig, expect):
 def check_outcome(rig, expect):
     """Case 28."""
     def run(pulls, **limits):
-        if os.path.exists(rig.path('seat.done')):
-            os.remove(rig.path('seat.done'))
-        if os.path.exists(rig.path('calls')):
-            os.remove(rig.path('calls'))
+        for name in ('seat.done', 'calls'):
+            rig.write(name, '')
+            os.remove(rig.path(name))
         canary = rig.ending_seat(pulls)
         canary.limits.update(limits)
 
