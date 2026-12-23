@@ -21,6 +21,7 @@ jobs:
       - run: python3 script/stranger_run --selftest
       - run: python3 script/permission_probe --selftest
       - run: python3 script/rule_hook_plugin_test
+      - run: python3 script/line_coverage --selftest
   opencode-junior-macos:
     runs-on: macos-latest
     timeout-minutes: 10
