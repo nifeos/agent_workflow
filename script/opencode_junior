@@ -388,9 +388,14 @@ THE SONNET SENIOR (nifeos/agent_workflow#418). A lane whose pull request carries
 other role runs on Sonnet, no role is routed to it, and `--issue` is refused with it: the form is
 `a Claude Sonnet senior needs --detach and --pull-request`.
 
+One senior, not two. A pass holds a lane whose comments carry the STOP line, and this start is
+refused with `a senior already runs or waits on <pull request>` while a session state of this host
+with another session id, a lane role and this pull request has a live launcher, or a queued entry
+with another session id, a lane role and this pull request waits.
+
 The proof. Before admission, and again when `drain` starts a queued entry, `refuse_sonnet_start`
 takes a lock on `sonnet-<owner>-<repo>-<N>.lock` beside the session states, which the launcher
-holds as long as it lives; counts the Sonnet seniors this host started on the pull request in the
+holds as long as it lives; applies the test above; counts the Sonnet seniors this host started on the pull request in the
 last 24 hours, leaving out those that ended `launcher error`, and refuses at 10; and reads the pull
 request and applies the rules of `script/sonnet_fallback.py`, with the security refusal of
 `script/senior_model`. Anything that cannot be read is a refusal. A refusal is exit 2 and one line,
@@ -2637,13 +2642,48 @@ def junior_state(session):
     return 'running'
 
 
-def refuse_sonnet_start(pull_request):
-    """The lock of a Claude Sonnet senior on `pull_request`, once the pull request proves it due;
-    SonnetRefused otherwise. `script/sonnet_fallback.py` holds the rules. Name: provisional,
+def senior_present(pull_request, session):
+    """Whether a senior other than `session` runs or waits on `pull_request` on this host: a
+    session state of a lane role whose launcher runs, or a queued start of a lane role. Name:
+    provisional, minted 2026-12-23 (UTC)."""
+    def same(found):
+        return str(found).lower() == pull_request.lower()
+
+    directory = os.path.dirname(session_path('x', '.json'))
+    try:
+        names = os.listdir(directory)
+    except FileNotFoundError:
+        names = []
+    for name in names:
+        state = read_state(os.path.join(directory, name)) if name.endswith('.json') else None
+        other = name[:-len('.json')]
+        if (state is not None and other != session and state.get('agent') in LANE_ROLES
+                and same(state.get('pull_request')) and launcher_running(other)):
+            return True
+    orchestrator = load_orchestrator()
+    queue = orchestrator.snapshot(orchestrator.default_state_path())['queue']
+    for entry in queue:
+        queued = entry.get('args') or {}
+        if (queued.get('session') != session and queued.get('agent') in LANE_ROLES
+                and same(queued.get('pull_request'))):
+            return True
+    return False
+
+
+def refuse_sonnet_start(pull_request, session):
+    """The lock of the Claude Sonnet senior `session` on `pull_request`, once no other senior runs
+    or waits there and the pull request proves it due; SonnetRefused otherwise. `script/sonnet_fallback.py` holds the rules. Name: provisional,
     minted 2026-12-22 (UTC)."""
     fallback = load_sonnet_fallback()
     fd = sonnet_lock(pull_request)
     try:
+        try:
+            present = senior_present(pull_request, session)
+        except Exception as err:
+            raise SonnetRefused('sonnet senior refused: ' + ' '.join(str(err).split())[:200])
+        if present:
+            raise SonnetRefused(f'sonnet senior refused: a senior already runs or waits on '
+                                f'{pull_request}')
         if sonnet_starts(pull_request, fallback.START_HOURS) >= fallback.START_LIMIT:
             raise SonnetRefused(f'sonnet senior refused: {fallback.START_LIMIT} Sonnet seniors '
                                 f'started on {pull_request} in {fallback.START_HOURS} hours')
@@ -2724,7 +2764,7 @@ def start_run(args, admitted, held):
         owner = owner_of(ids, parent)
         session = admitted['session'] if admitted is not None else mint_session()
     if model == CLAUDE_SONNET:
-        held.append(refuse_sonnet_start(args.pull_request))
+        held.append(refuse_sonnet_start(args.pull_request, session))
     orchestrator = load_orchestrator()
     state_path = orchestrator.default_state_path()
     if role in LANE_ROLES and args.pull_request is None:
@@ -8400,7 +8440,7 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                 """The refusal's reason for `node`, or None when the senior would start."""
                 put(pull_request.split('#')[1], node)
                 try:
-                    os.close(refuse_sonnet_start(pull_request))
+                    os.close(refuse_sonnet_start(pull_request, mint_session()))
                 except SonnetRefused as err:
                     return str(err).replace('sonnet senior refused: ', '', 1)
                 return None
@@ -8708,6 +8748,102 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                           'detached launcher dies with this tool call; launch the child from the '
                           'session that started this one')))
             os.unlink(session_path(another, HAND_OFF))
+
+            # 17a: only a comment line that the pass sees too
+            stop_forms = [pull(comments=[], reviews=[reviewed(1, stop)]),
+                          pull(comments=[said(1, f'> {stop}')]),
+                          pull(comments=[said(1, f'- {stop}')]),
+                          pull(comments=[said(1, f'  {stop}  ')])]
+            expect('sonnet 17a only a comment line that is the STOP starts',
+                   [proof(node, 'o/r#17') for node in stop_forms], [none, none, none, None])
+
+            # 17b: a senior that runs or waits on the pull request
+            put(18, pull())
+            forget('runs')
+            own, other = 'ses_' + '1' * 26, 'ses_' + '2' * 26
+            already = 'a senior already runs or waits on o/r#18'
+            waiting = {'session': other, 'agent': 'senior-engineer', 'pull_request': 'o/r#18',
+                       'worktree': tree}
+            state_path = orchestrator.default_state_path()
+
+            def queue_holds(*entries):
+                orchestrator.save_state(state_path, {'rows': [], 'last_prune': None, 'queue': [
+                    {'requested': when(0), 'owner': 'none', 'lane': 'tree', 'args': entry}
+                    for entry in entries]})
+
+            def seen(session, running, **fields):
+                state = dict({'status': 'running', 'agent': 'lane', 'pull_request': 'o/r#18'},
+                             **fields)
+                session_file(session, **state)
+                held = take_lock(session_path(session, '.lock')) if running else None
+                try:
+                    r, started_session = start('o/r#18')
+                    ended(started_session)
+                    return said_by(r), rows()
+                finally:
+                    if held is not None:
+                        os.close(held)
+                    os.unlink(session_path(session, '.json'))
+
+            live = seen(other, True)
+            queue_holds(waiting)
+            r, _session = start('o/r#18')
+            queued_one = (said_by(r), rows(), read('runs'))
+            queue_holds()
+            said_refused = f'opencode_junior: sonnet senior refused: {already}'
+            expect('sonnet 17b a live or a queued senior holds the start',
+                   (live, queued_one),
+                   (((2, said_refused), (0, 0)), ((2, said_refused), (0, 1), '')))
+            quiet = [seen(other, False, status='ended'),
+                     seen(other, True, pull_request='o/r#19'),
+                     seen(other, True, agent=AGENT)]
+            session_file(own, status='running', agent='senior-engineer', pull_request='o/r#18')
+            held = take_lock(session_path(own, '.lock'))
+            queue_holds(dict(waiting, session=own))
+            try:
+                os.close(refuse_sonnet_start('o/r#18', own))
+                mine = None
+            except SonnetRefused as err:
+                mine = str(err)
+            finally:
+                os.close(held)
+                queue_holds()
+                os.unlink(session_path(own, '.json'))
+            expect('sonnet 17b an ended senior, another pull request and the start itself do not',
+                   (quiet, mine), ([((0, ''), (0, 0))] * 3, None))
+
+            # 17c: whatever starts Sonnet also holds the pass
+            passing = load_beside('orchestrator_pass',
+                                  os.path.join(ROOT, 'script', 'orchestrator_pass.py'))
+            stale = load_beside('stale_lanes', STALE_LANES_PATH)
+            fallback = load_sonnet_fallback()
+            triage = load_repo_script('triage')
+            stale.load_review_trust = lambda: (triage, triage.trust.load_review_trust(
+                triage.config.load(), run=gh_read))
+            records = {'own': {'handle': 'ses_junior', 'parent': 'senior'},
+                       'senior': {'handle': 'ses_senior', 'parent': None, 'model': FLASH,
+                                  'harness': 'opencode', 'agent_type': 'senior-engineer'}}
+            stub_ids = type('Ids', (), {'by_handle': staticmethod(
+                lambda found, handle: next((record for record in found.values()
+                                            if record['handle'] == handle), None))})()
+            launcher = type('Launcher', (), {
+                '__getattr__': lambda self, name: globals()[name]})()
+            stub = type('Stub', (), {'junior': launcher, 'clock': staticmethod(utc_clock)})()
+            found = {'session': 'ses_junior', 'worktree': tree, 'pull_request': 'o/r#17'}
+
+            def held_by_pass(text):
+                answer = type('Answer', (), {'labels': [], 'total': 1, 'comments': [text]})()
+                return passing.Round.why_held(stub, found, answer, stub_ids, records)
+
+            table = [stop, f'  {stop}\t', f'{stop}\r\nmore', f'said\n{stop}\nmore', f'> {stop}',
+                     f'- {stop}', f'```\n{stop}\n```', f'{stop} is what the shepherd writes']
+            starts = [fallback.refusal(
+                pull(comments=[said(1, text)]), 'o/r#17', stale, stale.wait_author_trusted,
+                load_beside('senior_model', SENIOR_MODEL_PATH).security_refusal, junior_state)
+                is None for text in table]
+            expect('sonnet 17c what starts Sonnet holds the pass',
+                   (starts, [held_by_pass(text) for text, one in zip(table, starts) if one]),
+                   ([True] * 4 + [False] * 4, ['sonnet fallback'] * 4))
 
             # 15: which role runs on which Claude model
             sonnet_only = 'only a senior-engineer or lane runs on Claude Sonnet through this launcher'

@@ -320,8 +320,9 @@ The brief gives the event and, on a first start, the URLs of the two send-backs.
 the newest review; when it answers the lane's wait, the brief's first line is `plan-review <review
 URL> <owner>/<repo>#<N>` or `final-review <review URL> <owner>/<repo>#<N>`. The launcher starts
 the senior only when the pull request proves it due, and never for a security lane
-(`script/sonnet_fallback.py`). A session which the launcher started cannot start it: it ends its
-report with `STOP sonnet-fallback on <owner>/<repo>#<N>` instead.
+(`script/sonnet_fallback.py`). A pass holds such a lane, and the launcher refuses a start while
+another senior runs or waits on the pull request. A session which the launcher started cannot start
+it: it ends its report with `STOP sonnet-fallback on <owner>/<repo>#<N>` instead.
 
 | outcome | next |
 |---|---|

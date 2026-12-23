@@ -17,8 +17,9 @@ The first rule that holds decides:
 6. it carries `needs-architect` or `needs-bench`: `it waits on <label>`;
 7. the first line of the body names no owner, or one other than `none`:
    `its owner line names <owner or nobody>`;
-8. no comment or review by a trusted author has a line that is exactly `STOP sonnet-fallback`:
-   `no trusted STOP sonnet-fallback line`;
+8. no comment by a trusted author has a line outside fenced code that is, with its surrounding
+   spaces removed, exactly `STOP sonnet-fallback`: `no trusted STOP sonnet-fallback line`; a
+   review, a quoted line and a list item never count;
 9. the newest trusted comment that starts `Ask:` is newer than every trusted line that starts
    `Ruling:` and every trusted heading that starts `Ruling`: `an Ask: waits for its ruling`;
 10. the state after the newest STOP is not one that starts: `it waits on <the line>`.
@@ -27,6 +28,12 @@ WHO MAY WRITE THE STOP LINE. These repositories are public, so anyone can commen
 only when `wait_author_trusted` of `script/stale_lanes` accepts its author: a member of a trusted
 organization, or a bot in `[trust] wait_bots`. The body is never read for the line, a line inside
 fenced code never counts, and a longer line that merely begins with those words never counts.
+
+ONE SENIOR, NOT TWO. `script/orchestrator pass` starts a Flash senior after a junior's end that
+nobody took, and both paths want an owner of `none`, or make it. So rule 8 takes only what that
+pass holds a lane for (`why_held` in `script/orchestrator_pass.py`: a comment line that, stripped,
+is the STOP, whoever wrote it, or over 100 comments), and the launcher refuses a start while
+another senior runs or waits on the pull request (`refuse_sonnet_start`).
 
 A STALE OR ANSWERED STOP. Rule 10 reads the events newer than the newest STOP, with an empty body,
 through `stale_lanes.waiting_state`. With no `WAITING` line the senior starts. It starts too on an
@@ -87,6 +94,19 @@ def lines(text):
             continue
         if not fenced:
             yield re.sub(r'^[\s>*-]*', '', line)
+
+
+def stops(text):
+    """Whether a line of `text` outside fenced code is STOP_LINE once its surrounding spaces are
+    removed. A line behind `>`, `-` or `*` is not. Name: provisional, minted 2026-12-23 (UTC) in
+    nifeos/agent_workflow#418."""
+    fenced = False
+    for line in text.split('\n'):
+        if line.lstrip().startswith('```'):
+            fenced = not fenced
+        elif not fenced and line.strip() == STOP_LINE:
+            return True
+    return False
 
 
 def _connection(node, field, *keys):
@@ -157,8 +177,9 @@ def refusal(node, pull_request, stale, wait_trusted, security, running):
     events = stale.timed_events(node)
     trusted = [(time or '', list(lines(text))) for time, text, author in events
                if wait_trusted(author)]
-    stops = [time for time, found_lines in trusted if STOP_LINE in found_lines]
-    if not stops:
+    stopped = [comment['createdAt'] or '' for comment in node['comments']['nodes']
+               if stops(comment['body'] or '') and wait_trusted(comment['author'])]
+    if not stopped:
         return 'no trusted STOP sonnet-fallback line'
     asks = []
     for comment in node['comments']['nodes']:
@@ -171,7 +192,7 @@ def refusal(node, pull_request, stale, wait_trusted, security, running):
                           for line in found_lines)]
         if all(max(asks) > time for time in rulings):
             return 'an Ask: waits for its ruling'
-    newest = max(stops)
+    newest = max(stopped)
     line, answered = stale.waiting_state(
         [event for event in events if (event[0] or '') > newest], '')
     if line is None or answered:
