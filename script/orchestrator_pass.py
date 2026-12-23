@@ -93,11 +93,12 @@ These names are compared in lower case. It looks once more, just before it relea
 An agent that routes an ended junior itself, such as a sweep's shepherd, runs
 `script/orchestrator take <session>` first. Under `pass.lock` it looks for a record or a run that
 has the lane, and else writes the record of this end as `done` with `taken`, so that no pass takes
-it; a second `take` is refused for `RETURN_MINUTES`. Its answer is `taken`, `left` or `untracked`
-(`take`). So a return does not wait for a sweep. One query reads every candidate's pull
-request. A pull request that GitHub does not know fails that query, so the pass then reads each one
-alone and holds the unknown one (`return-held <pull request> (unknown to GitHub)`); its record stays
-as it is. A pull request that is closed or merged ends the matter; so does a body with no owner line
+it; a second `take` is refused for `RETURN_MINUTES`. A pass keeps that record until its `taken` is
+`RETURN_HOURS` old, however old the end is. Its answer is `taken`, `left` or `untracked` (`take`).
+So a return does not wait for a sweep. One query reads every candidate's pull request. A pull
+request that GitHub does not know fails that query, so the pass then reads each one alone and holds
+the unknown one (`return-held <pull request> (unknown to GitHub)`); its record stays as it is. A
+pull request that is closed or merged ends the matter; so does a body with no owner line
 (`return-held (no owner line)`), or an owner that is no longer the junior's, save a line that is
 still the pass's own: `none`, with exactly the record's `written`. A pass starts only a Flash senior
 on a lane that a Flash senior specified, and holds the others, leaving the line, as `return-held
@@ -1373,11 +1374,13 @@ class Round:
                 if isinstance(record.get('session'), str)}
         self.memory['hand_offs'] = {session: entry for session, entry in
                                     self.memory['hand_offs'].items() if session in left}
-        # a released lane stays until the returns have dealt with it
+        # a released lane stays until the returns have dealt with it, and a claim for as long as
+        # an end would, whatever the age of the end that it is about
         oldest = self.clock() - datetime.timedelta(hours=RETURN_HOURS)
         self.memory['returns'] = {
             session: entry for session, entry in self.memory['returns'].items()
-            if entry['step'] in FOLLOWED or parse_time(entry['ended']) >= oldest}
+            if entry['step'] in FOLLOWED
+            or (parse_time(entry.get('taken')) or parse_time(entry['ended'])) >= oldest}
         reviews = self.module.startable_reviews(state)
         free = self.slots - self.live(state)
         if free <= 0:
@@ -7294,6 +7297,16 @@ def selftest(junior, module):
                 junior.write_state(junior.session_path(sid('j'), '.json'), again)
                 r = passed(returning(), Pulls(state), at=later(61))
                 expect('take, then a new end', len(seniors(r)), 1)
+
+            with scratch():
+                ended(minutes=25 * 60)
+                first = taking()
+                passed(returning(), Pulls())
+                expect('take of an old end',
+                       (first, returns_record().get('step'), taking(clock=lambda: later(9))),
+                       (taken_line, 'done', left(f'taken at {stamp(now)}')))
+                passed(returning(), Pulls(), at=later(25 * 60))
+                expect('take of an old end', returns_record(), {})
 
             # -- the worktree, the second look, the watch runs --
 
