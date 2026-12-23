@@ -110,6 +110,9 @@ on bad usage, when no pull request and no repository could be read, when the con
 trusted authors cannot be read, or when the state file cannot be read or does not hold the schema.
 `--write` and every other argument are retired: they return 2 with the usage on stderr.
 
+Requires Python 3.11 or newer for `tomllib`, which `config.py` imports; `set` and `clear` need it
+too.
+
 THE API CONTRACT. It shares one API budget with every agent and script on the account:
 
 1. It lists the repositories of each organization with `gh repo list <org> --limit 1000 --json
@@ -137,8 +140,9 @@ add a read-write exception for this state file or expose another path for it, si
 none. A repository the token cannot see at all is absent from `gh repo list` and is not named. A
 page beyond the first 100 open pull requests is reported `incomplete` but not paged. One failed
 member list gives no table at all, since no author can be judged without it. A login that cannot
-see an organization's private members trusts fewer authors, and withholds more rows. The
-acceptance reads are spent in the table's repository order, so more outside pull requests than
+see an organization's private members trusts fewer authors, and withholds more rows; when it sees
+no member at all, as in an organization with no public member, there is no table. The acceptance
+reads are spent in the table's repository order, so more outside pull requests than
 `pull_request_reads_per_run` withhold an accepted one that comes after them. A pull request's body
 is read before its verdict: when its author edits it and a member then reviews it between the two
 reads, the row shows the owner line from before the edit.
