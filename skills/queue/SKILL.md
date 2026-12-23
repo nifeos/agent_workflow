@@ -435,6 +435,12 @@ again, with the output of `script/opencode_junior wait <junior session> --timeou
 here an owner line that names `none` is what it expects, and no reason to stop. On any other answer
 it leaves the row and reports the line to the maintainer.
 
+Record the same row when a Flash senior started on an answered review wait prints either line. The
+next sweep clears the row, since the review wait is newer than the junior's line, and in the same
+turn follows the `new-lane` route of `agents/shepherd.md` for that pull request, whose test of
+`script/opencode_junior status` comes first. `script/stale_lanes` does not list a lane whose body
+was edited after the review.
+
 The same command waits on a session of another role that names a pull request, a senior or a watch
 run. Its first line is then `<role> <session> <ended|failed> <owner>/<repo>#<N>`, for example
 `senior-engineer <session> ended ...`. `ended` says only that the session exited 0. `failed` says
