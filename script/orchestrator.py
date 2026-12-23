@@ -79,10 +79,11 @@ ADMISSION AND THE QUEUE. `admit` reclaims rows whose launch pid is gone, then ad
 slot and the requester's `per_owner` cap allow and, under `order = "earliest-deadline-first"`,
 no queued request whose owner is under `per_owner` has a deadline at or before the new
 request's. Otherwise it appends the request to the queue and names its position, with the
-reason (`slots full`, `per_owner cap` or `queued behind deadline <time>`); the launcher prints
-that line and exits 0. With `queue` false, a refusal records nothing and returns the same reason
-with no position; the launcher uses it for a seat lane, which is never queued. `drain` starts the request `next_index` names when a slot frees, or
-reports the same refusal with the queue unchanged. Under `order = "oldest-waiting-first"` (the
+reason (`slots full`, `per_owner cap`, `slots kept` or `queued behind deadline <time>`); the
+launcher prints that line and exits 0. With `queue` false, a refusal records nothing and returns
+the same reason with no position; the launcher uses it for a seat lane, which is never queued.
+`drain` starts the request `next_index` names when a slot frees, or reports the same refusal with
+the queue unchanged. Under `order = "oldest-waiting-first"` (the
 default) that is the oldest request. Under `"earliest-deadline-first"` a request's deadline is
 the time it was queued plus its rank (a queue entry's `args.rank`, 0 when it names none) times
 `minutes_per_rank`, and `drain` starts the earliest deadline, then the oldest request on a tie,

@@ -369,7 +369,8 @@ expired, until a pass or a `drain` starts them. While every slot is taken, a pas
 that something other than a slot holds: an owner at `per_owner`, a return that GitHub would hold,
 or a credit word that allows nothing. A slot that then frees stays empty until the next pass. No
 slot is kept for a sweep, a watch run or a Sonnet senior that is due, so in a busy pool new work
-can go first.
+can go first. A seat whose first lane is refused a kept slot ends without a lane, so its repository
+rests `IDLE_REST_MINUTES` as after an idle seat; one refused for full slots rests the same way.
 
 Name: provisional, `orchestrator_pass`, its constants and `pass.lock`, `pass.json` and `pass.log`,
 minted 2026-12-22 (UTC) by lane/388-orchestrator-pass; `SEAT_SLOTS`, `REST_MINUTES`,
@@ -8682,12 +8683,23 @@ def selftest(junior, module):
                 hand_off(c, by=sid('6'))                        # its senior runs
                 hand_off(sid('d'), pull_request=3)              # a bad record
                 remember(hand_offs={b: {'at': stamp(now)}},
-                         returns={sid('k'): record(ended('k'), 'started')})
+                         returns={sid('k'): record(ended('k'), 'started'),
+                                  sid('m'): record(ended('m', pull_request='nifeos/r#5'),
+                                                   'releasing', failures=RETURN_TRIES)})
                 ended('j')
                 with running('6'):
                     r = once()
                 expect('kept counts only what could start',
                        (r.parts[-1], kept_part(r), kept_in_state()), ('slots-full', ['kept 4'], 4))
+
+            with scratch():
+                state_with(rows=4, reviews=[waiting_review(1)])
+                ended('j')                      # or the pass would not read the ledger
+                lose_ledger()
+                r = passed()
+                expect('kept with an unreadable ledger',
+                       (r.code, r.parts[-1], kept_part(r), kept_in_state()),
+                       (0, 'slots-full', ['kept 1'], 1))
 
             with scratch():
                 state_with(rows=1, queue=[queued_entry('o')], kept=note_of(minutes=1))
