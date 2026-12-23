@@ -7,8 +7,8 @@ no model and waits for no run. It starts, in this order, the plan and final revi
 junior hand-offs that wait (oldest first), the starts that the launcher queued, the seniors for the
 juniors that ended and that nobody took, the sweep that is due, and then a repository owner in each
 repository that passes the seating tests of `skills/queue/SKILL.md` ("Seating owners"), within the
-limits below. It adds no timer: a person runs `script/orchestrator pass`, and nothing here starts,
-enables or installs anything.
+limits below. A person runs it, or the timer that `script/orchestrator timer on` installs; nothing
+here starts, enables or installs a unit.
 
 THE FILES, in the folder of the orchestrator's state file, created 0600. `pass.lock` is held by the
 one pass that runs. `pass.json` holds `hand_offs`, per session `at`, the time of its last failure
@@ -17,17 +17,19 @@ one pass that runs. `pass.json` holds `hand_offs`, per session `at`, the time of
 session `ended`, the end it is about, `at`, `step` (`releasing`, `started`, `resting` or `done`),
 `failures` and, for `releasing` and `started`, `written`, the time the pass writes on the lane line
 with `none`; `repositories`, the list of repositories with a ledger, as `at` and `names`, or empty;
-`seats`, per repository `at`, the time a pass last tried to seat it or failed to read it; and
-`checked`, per repository `at` and `activity`, written when the full check found no work. The last
-two drop every name that is not in a list that has names. It is written through a temporary file and
-`os.replace`. `pass.log` has one line for each pass. A `pass.json` that cannot be parsed refuses the
-pass, because the count of starts is unknown. A pass that holds the lock and fails writes `<time>
-pass: failed <error>` there and exits 1. The folder `pass-briefs/` (0700) holds one brief for each
-repository a pass seated, `<owner>--<repository>.md` (0600), `sweep.md` (0600) for the sweeps and
-`return--<session>.md` (0600) for each junior a pass returned a senior to; each stays, because a
-queued start keeps its path and reads it later. `drain-<pid>-<n>.log` (0600) holds the output of the
-`n`th `drain` of the pass whose process is `<pid>`. The pass removes it when the command has ended,
-and leaves it otherwise.
+`seats`, per repository `at`, the time a pass last tried to seat it or failed to read it; `checked`,
+per repository `at` and `activity`, written when the full check found no work; and `holds`, `since`,
+the time from which failed seats count, and `repositories`, per repository `since`, `issue` (its
+hold issue, or null) and `tried` (the time the issue last could not be written, or null). `seats`
+and `checked` drop every name that is not in a list that has names; the names under `holds` stay. It
+is written through a temporary file and `os.replace`. `pass.log` has one line for each pass. A
+`pass.json` that cannot be parsed refuses the pass, because the count of starts is unknown. A pass
+that holds the lock and fails writes `<time> pass: failed <error>` there and exits 1. The folder
+`pass-briefs/` (0700) holds one brief for each repository a pass seated, `<owner>--<repository>.md`
+(0600), `sweep.md` (0600) for the sweeps and `return--<session>.md` (0600) for each junior a pass
+returned a senior to; each stays, because a queued start keeps its path and reads it later.
+`drain-<pid>-<n>.log` (0600) holds the output of the `n`th `drain` of the pass whose process is
+`<pid>`. The pass removes it when the command has ended, and leaves it otherwise.
 
 THE STEPS, in order. A step that ends the pass writes its line and exits 0. Take the lock, or print
 that a pass is running. End when the fleet is paused (`paused`). End when the checkout that holds
@@ -81,7 +83,9 @@ takes, oldest end first, each session of a `junior-engineer` that ended between 
 and that nothing else on this host moves: no live session, the junior's own included, and no queue
 entry or hand-off names the pull request, and the launcher of the junior's parent does not run.
 While a sweep runs, it waits (`return-waits (sweep)`). One query reads every candidate's pull
-request. A pull request that is closed or merged ends the matter; so does a body with no owner line
+request. A pull request that GitHub does not know fails that query, so the pass then reads each one
+alone and holds the unknown one (`return-held <pull request> (unknown to GitHub)`); its record stays
+as it is. A pull request that is closed or merged ends the matter; so does a body with no owner line
 (`return-held (no owner line)`), or an owner that is no longer the junior's, save a line that is
 still the pass's own: `none`, with exactly the record's `written`. A pass starts only a Flash senior
 on a lane that a Flash senior specified, and holds the others, leaving the line, as `return-held
@@ -147,6 +151,18 @@ at a time, one never tried first and the one tried longest ago next. A repositor
 issue passes tests 1 to 4 of the launchable test, or an ask waits on the owner. Just before a start
 the slots are read again. A start that does not answer with a session ends the step.
 
+THE HOLD. When the last two owner seats of a repository that say something of it both failed on this
+host, passes seat it no more and open one issue there, titled `HOLD_TITLE`, or comment on the open
+one of that title that the login wrote; `seat_failed` says which ends count. Only ends later than
+the hold's `since` count: the first pass that has this code, or one that finds no `pass.json`, holds
+nothing. The pass prints `hold <repository>#<number>`; a write that fails is counted as
+`hold-failed (<repository> <message>)`, tried again after `REST_MINUTES`, and the repository is held
+meanwhile. A pass that would otherwise seat a held repository reads its issue once: while it is open
+the pass counts `held (<repository>#<number>)`, or `held (<repository>)` with no issue yet; once it
+is closed the hold ends (`hold-cleared`) and only later ends count; a read that fails or says
+neither leaves the repository out (`hold-unread`). The issue names each session, its end and its
+exit, and nothing else of a run.
+
 THE CREDIT. No command reads the allowance of the provider the fleet runs on
 (nifeos/agent_workflow#429), so a pass judges by what the provider last did, from the opencode
 session states on this host; `credit_word` gives the rule. A timeout counts as a refusal because
@@ -158,36 +174,38 @@ that each start succeeds and writes no file of the pass; reading the state may c
 own `orchestrator.json.lock`. It prints `would start review <pull request>`, `would start junior
 <session> <pull request>`, `would start queued <owner> <lane>`, `would return <pull request>` or
 `skip return <pull request> <why>` (after the one read; it runs no `wait` and edits nothing), `would
-sweep` or `skip sweep <word>`, `would seat <repository> (<reference>)` and, for each repository it
-drops, `skip <repository> <reason>`.
+sweep` or `skip sweep <word>`, `would hold <repository> (<session> <session>)`, `would seat
+<repository> (<reference>)` and, for each repository it drops, `skip <repository> <reason>`.
 
 BUGS. A record that is `hand-off-starting` is counted and never touched; a person looks at it. An
 edit that somebody else makes to the body of a pull request between the read and the write of a
 return is lost. No repository has the label `security` yet, so a security lane is told apart only by
 its junior's Claude parent; one wrongly launched on Flash gets a Flash senior again. A junior whose
 launcher was killed still reads `running`, and a pass leaves it for the sweep. A pull request that
-GitHub does not know fails the one read, and with it every return, until that end is `RETURN_HOURS`
-old, or, when a pass has released its lane, until a person removes its record from `pass.json`; the
-sweep finds the other lanes until then. A released lane whose junior's state file goes, or whose
-junior runs again without taking the line, keeps the owner `none` until a person sees it. A
-`releasing` record rests `HAND_OFF_MINUTES` before a pass looks at it again, so a senior whose start
-was queued or timed out, and that ended without taking the lane, is noticed up to an hour late.
-`written` has the precision of a minute, as the lane line has: a senior that takes the lane and
-releases it within the minute of the pass's own edit reads as one that never took it, and the
-junior's owner is written back; the next sweep then routes the lane. The log of a `drain` that
-outlived its pass stays until someone removes it. A sweep that a pass starts, or that was queued, is
-detached, so `script/opencode_junior wait <session>` reads its report, but nobody starts the watch
-runs it names until the next sweep, unless someone reads it. Under `earliest-deadline-first` the
-deadline decides between hand-offs and queued starts, so a hand-off behind an earlier deadline waits
-for a later pass. A repository whose reads keep failing ends one pass in each `REST_MINUTES`.
-`github_clear` does not read `Part of` lanes until nifeos/agent_workflow#414 lands, so a repository
-whose ready issues are all held that way gets a seat that starts nothing, and then rests
-`IDLE_REST_MINUTES`. A dry run names each waiting review that fits the slots, and does not apply
-`per_owner` to them, so a pass can start fewer. While following `stable` is off, a sweep, a watch
-run or a queued seat that always overlaps the next holds back every new seat, and each pass says
-`checkout-behind`. A `move` that is stopped or fails during its checkout can leave changed files and
-`.git/index.lock`; each later pass ends with `checkout-changed` or `move-failed` until a person puts
-the checkout right.
+GitHub does not know is asked for again in every pass until its end is `RETURN_HOURS` old, or, when
+a pass has released its lane, until a person removes its record from `pass.json`. A released lane
+whose junior's state file goes, or whose junior runs again without taking the line, keeps the owner
+`none` until a person sees it. A `releasing` record rests `HAND_OFF_MINUTES` before a pass looks at
+it again, so a senior whose start was queued or timed out, and that ended without taking the lane,
+is noticed up to an hour late. `written` has the precision of a minute, as the lane line has: a
+senior that takes the lane and releases it within the minute of the pass's own edit reads as one
+that never took it, and the junior's owner is written back; the next sweep then routes the lane. The
+log of a `drain` that outlived its pass stays until someone removes it. A sweep that a pass starts,
+or that was queued, is detached, so `script/opencode_junior wait <session>` reads its report, but
+nobody starts the watch runs it names until the next sweep, unless someone reads it. Under
+`earliest-deadline-first` the deadline decides between hand-offs and queued starts, so a hand-off
+behind an earlier deadline waits for a later pass. A repository whose reads keep failing ends one
+pass in each `REST_MINUTES`. `github_clear` does not read `Part of` lanes until
+nifeos/agent_workflow#414 lands, so a repository whose ready issues are all held that way gets a
+seat that starts nothing, and then rests `IDLE_REST_MINUTES`. A dry run names each waiting review
+that fits the slots, and does not apply `per_owner` to them, so a pass can start fewer. While
+following `stable` is off, a sweep, a watch run or a queued seat that always overlaps the next holds
+back every new seat, and each pass says `checkout-behind`. A hold issue that is deleted or moved
+holds the repository until its entry leaves `pass.json`. The query sees the newest 100 open issues,
+so an older hold issue is not found again after `pass.json` is lost. Sweeps that fail are not
+counted: the next one starts an hour later. A `move` that is stopped or fails during its checkout
+can leave changed files and `.git/index.lock`; each later pass ends with `checkout-changed` or
+`move-failed` until a person puts the checkout right.
 
 Name: provisional, `orchestrator_pass`, its constants and `pass.lock`, `pass.json` and `pass.log`,
 minted 2026-12-22 (UTC) by lane/388-orchestrator-pass; `SEAT_SLOTS`, `REST_MINUTES`,
@@ -206,7 +224,12 @@ minted 2026-12-22 (UTC) by lane/462-pass-moves; `SWEEP_MINUTES`, `previous_sweep
 `sweep_runs`, `ended_juniors`, `Round.returns`, `pass-briefs/return--<session>.md`, the key
 `returns` of `pass.json` and the words `return`, `return-waits`, `return-held`, `return-failed`,
 `return-queued`, `return-timeout`, `return-given-up` and `return-ledger-unread`, provisional, minted
-2026-12-22 (UTC) by lane/388-pass-returns.
+2026-12-22 (UTC) by lane/388-pass-returns; `HOLD_TITLE`, `HOLD_EVIDENCE_MINUTES`, `seat_failed`,
+`failed_seats`, `seats_with_a_lane`, `hold_query`, `hold_issue`, `hold_text`,
+`Round.hold_repositories`, `Round.write_hold`, `Round.on_hold`, `Round.holding`,
+`Round.read_returns`, `UNKNOWN_ANSWER`, the key `holds` of `pass.json` and the words `hold`, `held`,
+`hold-failed`, `hold-unread` and `hold-cleared`, provisional, minted 2026-12-23 (UTC) by
+lane/388-seat-holds.
 """
 
 import contextlib
@@ -290,6 +313,13 @@ CHANGED_MINUTES = 15
 READ_SECONDS = 120
 # repositories in one probe query: small enough for GitHub to answer in one query
 PROBE_SIZE = 50
+# the title of the issue that says a repository is held, by which a pass finds it again
+HOLD_TITLE = 'Unattended passes hold this repository: two owner seats in a row failed'
+# how long before a seat's end another run must have been answered for its timeout, or its refused
+# request, to count against the repository rather than the provider
+HOLD_EVIDENCE_MINUTES = 60
+# how `gh` begins to say that GitHub does not know something a query names
+UNKNOWN_ANSWER = 'gh: Could not resolve to a '
 # the brief of "Seating owners" in `skills/queue/SKILL.md`, which the self-test compares it with
 SEAT_BRIEF = (
     'Take the seat for {repository} and run one turn as agents/repo-owner.md says: the start of\n'
@@ -598,8 +628,19 @@ def session_states(junior):
 
 
 def well_formed(memory):
-    """Whether the seats' three keys of `pass.json`, the sweep's and the returns' have their
-    shapes."""
+    """Whether the seats' three keys of `pass.json`, the sweep's, the returns' and the holds' have
+    their shapes."""
+    if 'holds' in memory:
+        holds = memory['holds']
+        if not (isinstance(holds, dict) and parse_time(holds.get('since'))
+                and isinstance(holds.get('repositories'), dict) and all(
+                    isinstance(entry, dict) and parse_time(entry.get('since'))
+                    and 'issue' in entry
+                    and (entry['issue'] is None or type(entry['issue']) is int)
+                    and 'tried' in entry
+                    and (entry['tried'] is None or parse_time(entry['tried']))
+                    for entry in holds['repositories'].values())):
+            return False
     repositories, seats, checked = (memory[key] for key in ('repositories', 'seats', 'checked'))
     sweep = memory['sweep']
     if not all(isinstance(value, dict) for value in (repositories, seats, checked, sweep)):
@@ -622,6 +663,124 @@ def well_formed(memory):
                for entry in (*seats.values(), *checked.values())):
         return False
     return all(isinstance(entry.get('activity'), str) for entry in checked.values())
+
+
+# ---- the hold ----------------------------------------------------------------------------------
+
+def seats_with_a_lane(states):
+    """The sessions of the seats that started a lane."""
+    return {found.get('seat_session') for found in states
+            if isinstance(found.get('seat_session'), str)}
+
+
+def answered_before(states, seat, end):
+    """Whether an opencode run other than `seat` was answered in the `HOLD_EVIDENCE_MINUTES` before
+    `end`."""
+    first = end - datetime.timedelta(minutes=HOLD_EVIDENCE_MINUTES)
+    for state in states:
+        model = state.get('model')
+        if (state.get('session') == seat or state.get('status') != 'ended'
+                or (isinstance(model, str) and model.startswith('claude-code/'))
+                or judge(state) != 'answered'):
+            continue
+        at = parse_time(state.get('ended'))
+        if at is not None and first <= at <= end:
+            return True
+    return False
+
+
+def seat_failed(junior, state, states, with_lane):
+    """What the ended seat `state` says of its repository: True that it failed there, False that it
+    did not, None nothing. `states` are those of the host and `with_lane` the seats that started a
+    lane."""
+    session, end = state.get('session'), parse_time(state.get('ended'))
+    if (not isinstance(session, str) or not re.fullmatch(junior.ANY_SESSION_FORM, session)
+            or end is None):
+        return None
+    code = state.get('exit')
+    if type(code) is int and code == 0:
+        return False
+    # the host or a person ended it
+    if ((isinstance(code, str) and (code == 'launcher error' or code.startswith('signal ')))
+            or (type(code) is int and (code < 0 or code in (130, 137, 143)))):
+        return None
+    # it worked until its time was up
+    if code == 'timeout' and session in with_lane:
+        return False
+    summary = state.get('summary')
+    part = (summary if isinstance(summary, str) else '').split('\n\n', 1)[0].split('\n')
+    refused_request = any(line.startswith('error provider.invalid-request:') for line in part)
+    if code == 'timeout' or (type(code) is int and refused_request):
+        # without another answered run the provider may be what hung
+        return True if answered_before(states, session, end) else None
+    if judge(state) == 'refused':
+        return None
+    return True if type(code) is int else None
+
+
+def failed_seats(junior, repository, states, with_lane, since):
+    """The newest two seats of `repository` that ended after `since` and say something of it, the
+    older one first, when both failed; else []."""
+    said = []
+    for state in states:
+        end = parse_time(state.get('ended'))
+        if (state.get('agent') != junior.SEAT_ROLE or state.get('status') != 'ended'
+                or state.get('repository') != repository or end is None or end <= since):
+            continue
+        failed = seat_failed(junior, state, states, with_lane)
+        if failed is not None:
+            said.append((end, state['session'], failed, state))
+    newest = sorted(said, key=lambda entry: entry[:2])[-2:]
+    if len(newest) < 2 or not all(entry[2] for entry in newest):
+        return []
+    return [entry[3] for entry in newest]
+
+
+def hold_query(repository):
+    """The GraphQL query for the newest open issues of `repository`."""
+    owner, name = repository.split('/', 1)
+    return (f'query{{repository(owner:{json.dumps(owner)},name:{json.dumps(name)}){{'
+            'issues(states:OPEN,first:100,orderBy:{field:CREATED_AT,direction:DESC}){'
+            'nodes{number title viewerDidAuthor}}}}')
+
+
+def hold_issue(out):
+    """The number of the lowest-numbered issue of `HOLD_TITLE` that the viewer wrote, or None."""
+    nodes = json.loads(out)['data']['repository']['issues']['nodes']
+    numbers = [node['number'] for node in nodes
+               if node['title'] == HOLD_TITLE and node['viewerDidAuthor'] is True]
+    if not all(type(number) is int for number in numbers):
+        raise ValueError('the answer about the issues is malformed')
+    return min(numbers, default=None)
+
+
+def hold_text(failed, comment):
+    """The body of the hold issue, or with `comment` that of a comment on it, about the seats
+    `failed`. It takes nothing of a run but its session, its end and its exit, which
+    `seat_failed` has checked."""
+    rows = ''.join(f"| `{state['session']}` | {stamp(parse_time(state['ended']))} "
+                   f"| {state['exit']} |\n" for state in failed)
+    table = ('| session | ended (UTC) | exit |\n'
+             '|---|---|---|\n'
+             f'{rows}\n'
+             '`script/opencode_junior wait <session>` on that host prints what each one said '
+             'last.')
+    if comment:
+        return table
+    return ('**Customer:** the maintainer of this repository\n'
+            '**Driver:** passes start no repository owner here until this issue is closed\n'
+            '**Scope:** find why the seats below failed, and remove the cause\n'
+            '**Acceptance:** the cause is gone and this issue is closed\n'
+            '**Dependencies:** none\n'
+            '**Priority:** high\n'
+            '\n'
+            'The last two repository owner seats for this repository on one host failed, so '
+            '`script/orchestrator pass` there (nifeos/agent_workflow) starts no more of them.\n'
+            '\n'
+            f'{table}\n'
+            '\n'
+            'Close this issue once the cause is gone; passes then seat this repository again. If '
+            'two more seats fail after that, a pass opens a new one.')
 
 
 # ---- the sweep ---------------------------------------------------------------------------------
@@ -856,6 +1015,8 @@ class Round:
         self.interruptible = False
         # whether a session keeps the checkout behind, so that no new seat starts
         self.held_back = False
+        # the repositories that this pass holds
+        self.holding = set()
 
     # -- pass.json and pass.log --
 
@@ -879,6 +1040,8 @@ class Round:
                 and well_formed(memory)):
             raise self.junior.Failure(f'{path}: cannot parse: not the record of a pass')
         self.stored = json.dumps(memory, sort_keys=True)
+        # added after `stored`, so that `finish` saves the first `since` in a pass with no change
+        memory.setdefault('holds', {'since': stamp(self.clock()), 'repositories': {}})
         day_ago = self.clock() - datetime.timedelta(hours=24)
         memory['starts'] = [at for at in memory['starts'] if parse_time(at) > day_ago]
         self.memory = memory
@@ -1358,10 +1521,8 @@ class Round:
         except self.junior.Failure:
             self.count('return-ledger-unread')
             return free, allowed, True
-        query = returns_query([found['pull_request'] for found in ends])
         try:
-            answers = self.read(lambda: parse_returns(
-                self.gh_read('api', 'graphql', '-f', 'query=' + query), len(ends)))
+            answers = self.read_returns(ends)
         except ReadFailed as err:
             self.notes.append(f'github-failed {err}')
             return free, allowed, False
@@ -1376,14 +1537,46 @@ class Round:
                 return free, allowed, True
         return free, allowed, False
 
+    def read_returns(self, ends):
+        """What GitHub says of the pull request of each of `ends`, in their order: one query for
+        all, and one each when GitHub does not know one of them, which then gives None."""
+        def ask(pull_requests):
+            query = returns_query(pull_requests)
+            return self.read(lambda: parse_returns(
+                self.gh_read('api', 'graphql', '-f', 'query=' + query), len(pull_requests)))
+
+        pull_requests = [found['pull_request'] for found in ends]
+        try:
+            return ask(pull_requests)
+        except ReadFailed as err:
+            if not str(err).startswith(UNKNOWN_ANSWER):
+                raise
+        if len(pull_requests) == 1:
+            return [None]
+        answers = []
+        for pull_request in pull_requests:
+            try:
+                answers += ask([pull_request])
+            except ReadFailed as err:
+                if not str(err).startswith(UNKNOWN_ANSWER):
+                    raise
+                answers.append(None)
+        return answers
+
     def one_return(self, found, answer, ids, records, room):
         """Deal with one ended junior: 'started', 'rest' when nothing else may start in this
         pass, or None. Without `room` it starts nothing."""
         session, pull_request = found['session'], found['pull_request']
+        if answer is None:
+            # not done: GitHub says the same of a pull request that the login cannot see for a
+            # while, and a released lane would then be lost to the sweep
+            self.skip_return(pull_request, 'unknown to GitHub')
+            self.notes.append(f'return-held {pull_request} (unknown to GitHub)')
+            return None
         entry = return_entry(self.memory, found)
         releasing = entry is not None and entry['step'] == 'releasing'
         started = entry is not None and entry['step'] == 'started'
-        if answer is None or answer.state != 'OPEN':
+        if answer.state != 'OPEN':
             self.done(found)
             self.skip_return(pull_request, 'closed')
             return None
@@ -1710,11 +1903,15 @@ class Round:
                                 if name in names}
         leased = self.leased(scripts, names)
         probed = self.probe(scripts, names)
+        states = session_states(self.junior)
+        self.hold_repositories(names, states)
         trusted = []
-        for repository in self.candidates(names, probed, leased):
+        for repository in self.candidates(names, probed, leased, states):
             word = self.limited(free, limit, allowed)
             if word is not None:
                 return word
+            if self.on_hold(repository):
+                continue
             counts, activity = probed[repository]
             try:
                 reference = self.work(scripts, repository, counts, trusted)
@@ -1786,12 +1983,94 @@ class Round:
             raise
         return found
 
-    def candidates(self, names, probed, leased):
+    def hold_repositories(self, names, states):
+        """Put each repository of `names` whose last two seats failed on hold, and write the issue
+        of each hold that has none."""
+        holds = self.memory['holds']
+        with_lane = seats_with_a_lane(states)
+        for repository in names:
+            entry = holds['repositories'].get(repository)
+            if entry is not None and entry['issue'] is not None:
+                self.holding.add(repository)
+                continue
+            since = max(parse_time(holds['since']), parse_time((entry or holds)['since']))
+            failed = failed_seats(self.junior, repository, states, with_lane, since)
+            if not failed:
+                continue
+            self.holding.add(repository)
+            if entry is None:
+                entry = holds['repositories'][repository] = {
+                    'since': stamp(since), 'issue': None, 'tried': None}
+            tried = parse_time(entry['tried'])
+            if tried is not None and self.clock() - tried < datetime.timedelta(
+                    minutes=REST_MINUTES):
+                continue
+            self.write_hold(repository, entry, failed)
+
+    def write_hold(self, repository, entry, failed):
+        """Comment on the open hold issue of `repository`, or open one, and keep its number. A
+        dry run reads and says so."""
+        try:
+            number = self.read(lambda: hold_issue(self.gh_read(
+                'api', 'graphql', '-f', 'query=' + hold_query(repository))))
+            if self.dry:
+                sessions = ' '.join(state['session'] for state in failed)
+                print(f'would hold {repository} ({sessions})')
+                return
+            if number is None:
+                number = self.read(lambda: int(self.gh_read(
+                    'api', '-X', 'POST', f'repos/{repository}/issues', '-f',
+                    f'title={HOLD_TITLE}', '-f', 'body=' + hold_text(failed, False), '--jq',
+                    '.number')))
+            else:
+                self.read(self.gh_read, 'api', '-X', 'POST',
+                          f'repos/{repository}/issues/{number}/comments', '-f',
+                          'body=' + hold_text(failed, True))
+        except ReadFailed as err:
+            # one repository's settings must not keep the others from their seats
+            entry['tried'] = stamp(self.clock())
+            self.count('hold-failed', f'{repository} {err}')
+            return
+        entry['issue'] = number
+        self.save()
+        print(f'hold {repository}#{number}')
+        self.count('hold', f'{repository}#{number}')
+
+    def on_hold(self, repository):
+        """Whether `repository` is left out for its hold, which this counts. A closed issue ends
+        the hold."""
+        if repository not in self.holding:
+            return False
+        entries = self.memory['holds']['repositories']
+        number = entries[repository]['issue']
+        if number is not None:
+            def closed_at():
+                """None while the issue is open, else when it was closed."""
+                answer = json.loads(self.gh_read('api', f'repos/{repository}/issues/{number}'))
+                if answer['state'] == 'open':
+                    return None
+                if answer['state'] != 'closed' or not parse_time(answer['closed_at']):
+                    raise ValueError('no state of the issue')
+                return answer['closed_at']
+
+            try:
+                closed = self.read(closed_at)
+            except ReadFailed:
+                self.drop(repository, 'hold-unread')
+                return True
+            if closed is not None:
+                entries[repository] = {'since': closed, 'issue': None, 'tried': None}
+                self.count('hold-cleared', repository)
+                return False
+        if self.dry:
+            print(f'skip {repository} held')
+        self.count('held', repository if number is None else f'{repository}#{number}')
+        return True
+
+    def candidates(self, names, probed, leased, states):
         """The names that may have work, one never tried first and the longest ago next."""
         state = self.module.snapshot()
-        states = session_states(self.junior)
-        with_lane = {found.get('seat_session') for found in states
-                     if isinstance(found.get('seat_session'), str)}
+        with_lane = seats_with_a_lane(states)
         newest = {}
         for found in states:
             repository, ended = found.get('repository'), parse_time(found.get('ended'))
@@ -3262,8 +3541,8 @@ def selftest(junior, module):
                 r = once(gh=Allowance(world=World(*one)))
                 expect('pass part 1 memory still reads',
                        (r.code, seats_of(r), sorted(memory()), len(memory()['starts'])),
-                       (0, one, ['checked', 'hand_offs', 'repositories', 'returns', 'seats',
-                                 'starts', 'sweep'], 2))
+                       (0, one, ['checked', 'hand_offs', 'holds', 'repositories', 'returns',
+                                 'seats', 'starts', 'sweep'], 2))
 
             got = []
             damaged = ({'repositories': []}, {'repositories': {'at': 'x', 'names': []}},
@@ -4040,6 +4319,401 @@ def selftest(junior, module):
                 expect('sweep due beside a queued watch run',
                        'would sweep' in once(dry=True).lines, True)
 
+            # -- the holds --
+
+            marker = 'PRIVATE-MARKER'
+            title = 'Unattended passes hold this repository: two owner seats in a row failed'
+
+            def seat_state(letter, minutes, code=1, head='', **fields):
+                """The state of an ended seat of `o/r`, as a dict; `head` is a further line of
+                the launcher's part of its summary."""
+                state = {'session': sid(letter), 'status': 'ended', 'agent': 'repo-owner',
+                         'repository': 'o/r', 'exit': code, 'ended': ago(minutes=minutes),
+                         'summary': f'session {sid(letter)}\nexit {code}\n{head}\n\nlast\n'}
+                state.update(fields)
+                return state
+
+            def answered(gap, **fields):
+                """A run that was answered `gap` minutes before a seat that ended 100 ago."""
+                state = seat_state('e', 100 + gap, 0, agent='lane', model='vercel/x')
+                state.update(fields)
+                return state
+
+            def verdict(code, head='', lane=False, others=(), **fields):
+                state = seat_state('a', 100, code, head, **fields)
+                with_lane = {sid('a')} if lane else set()
+                return seat_failed(junior, state, [state, *others], with_lane)
+
+            expect('hold ends',
+                   [verdict(1, session='nope'), verdict(1, session=None),
+                    verdict(1, ended='x'), verdict(0),
+                    *(verdict(code) for code in ('launcher error', 'signal SIGTERM', -9, 130,
+                                                 137, 143))],
+                   [None, None, None, False] + [None] * 6)
+            expect('hold ends',
+                   [verdict(1), verdict(2), verdict('odd'), verdict(None), verdict(True),
+                    verdict(1, 'error provider.quota: spent'),
+                    verdict(1, 'error provider.transport: reset'),
+                    verdict(1, summary=f'session {sid("a")}\nexit 1\n\n'
+                                       'error provider.invalid-request: quoted\n')],
+                   [True, True, None, None, None, None, None, True])
+            bad_request = 'error provider.invalid-request: too long'
+            evidence = [answered(30)]
+            expect('hold ends',
+                   [verdict('timeout', lane=True, others=evidence),
+                    verdict('timeout', others=evidence), verdict('timeout'),
+                    verdict(1, bad_request, others=evidence), verdict(1, bad_request)],
+                   [False, True, None, True, None])
+            expect('hold ends',
+                   [verdict('timeout', others=[other]) for other in (
+                       answered(0), answered(60), answered(61), answered(-1),
+                       answered(30, model='claude-code/claude-opus-5.6'),
+                       answered(30, exit=1), answered(30, status='running'),
+                       answered(30, session=sid('a')))],
+                   [True, True, None, None, None, None, None, None])
+
+            def in_a_row(*states, since=1000):
+                found = failed_seats(junior, 'o/r', list(states), set(),
+                                     now - datetime.timedelta(minutes=since))
+                return ''.join(state['session'][4] for state in found)
+
+            expect('hold two in a row',
+                   [in_a_row(seat_state('b', 20), seat_state('a', 30)),
+                    in_a_row(seat_state('a', 30), seat_state('b', 20, 0), seat_state('c', 10)),
+                    in_a_row(seat_state('a', 30), seat_state('b', 20, 'signal SIGTERM'),
+                             seat_state('c', 10)),
+                    in_a_row(seat_state('a', 30)),
+                    in_a_row(seat_state('a', 30), seat_state('b', 20, 'signal SIGTERM')),
+                    in_a_row(seat_state('d', 40), seat_state('a', 30), seat_state('b', 20))],
+                   ['ab', '', 'ac', '', '', 'ab'])
+            expect('hold two in a row',
+                   [in_a_row(seat_state('a', 30), seat_state('b', 20), since=30),
+                    in_a_row(seat_state('a', 30), seat_state('b', 20, repository='o/s')),
+                    in_a_row(seat_state('a', 30), seat_state('b', 20, agent='lane')),
+                    in_a_row(seat_state('a', 30), seat_state('b', 20, status='running'))],
+                   [''] * 4)
+
+            def failed_seat(name, minutes, code=1, repository='o/r', **fields):
+                ran(name, minutes=minutes, code=code, agent='repo-owner', repository=repository,
+                    **fields)
+
+            def two_failed(repository='o/r'):
+                """Two failed seats, past the rest of a failed one."""
+                failed_seat('a', 200, repository=repository)
+                failed_seat('b', 150, repository=repository)
+
+            def held_since(repositories=None, since=None):
+                return {'since': since or ago(days=3), 'repositories': repositories or {}}
+
+            def hold_of(issue=None, since=None, tried=None):
+                return {'since': since or ago(days=3), 'issue': issue, 'tried': tried}
+
+            class Tracker(Allowance):
+                """`gh` with issues: the query of a hold, the two writes and the read of one."""
+
+                def __init__(self, *names, **fields):
+                    super().__init__(world=World(*(names or one)), **fields)
+                    self.issues, self.number = {}, 7
+                    self.query_fails = self.post_fails = self.view_fails = None
+                    self.view_answer = None
+
+                def add(self, number, name='o/r', **fields):
+                    issue = {'number': number, 'title': title, 'viewerDidAuthor': True,
+                             'state': 'open', 'closed_at': None}
+                    issue.update(fields)
+                    self.issues.setdefault(name, []).append(issue)
+
+                def of_holds(self):
+                    return [call for call in self.calls
+                            if call[:2] == ('api', '-X')
+                            or (call[0] == 'api' and call[1].startswith('repos/'))
+                            or 'viewerDidAuthor' in call[-1]]
+
+                def writes(self):
+                    return [call for call in self.calls if call[:2] == ('api', '-X')]
+
+                def __call__(self, *args):
+                    if args[:2] == ('api', 'graphql') and 'viewerDidAuthor' in args[-1]:
+                        self.calls.append(args)
+                        if self.query_fails:
+                            raise junior.Failure(self.query_fails)
+                        owner, name = re.search(r'owner:"([^"]*)",name:"([^"]*)"',
+                                                args[-1]).groups()
+                        nodes = [{key: issue[key]
+                                  for key in ('number', 'title', 'viewerDidAuthor')}
+                                 for issue in self.issues.get(f'{owner}/{name}', ())
+                                 if issue['state'] == 'open']
+                        return json.dumps({'data': {'repository': {'issues': {'nodes': nodes}}}})
+                    if args[:3] == ('api', '-X', 'POST'):
+                        self.calls.append(args)
+                        if self.post_fails:
+                            raise junior.Failure(self.post_fails)
+                        if args[3].endswith('/comments'):
+                            return '{}'
+                        number, self.number = self.number, self.number + 1
+                        self.add(number, args[3].split('/', 1)[1].rsplit('/', 1)[0])
+                        return f'{number}\n'
+                    if args[0] == 'api' and args[1].startswith('repos/'):
+                        self.calls.append(args)
+                        if self.view_fails:
+                            raise junior.Failure(self.view_fails)
+                        if self.view_answer is not None:
+                            return self.view_answer
+                        _repos, owner, name, _issues, number = args[1].split('/')
+                        return json.dumps(next(
+                            issue for issue in self.issues[f'{owner}/{name}']
+                            if issue['number'] == int(number)))
+                    return super().__call__(*args)
+
+            def table(*rows):
+                return ('| session | ended (UTC) | exit |\n'
+                        '|---|---|---|\n'
+                        + ''.join(f'| `{sid(name)}` | {ago(minutes=minutes)} | {code} |\n'
+                                  for name, minutes, code in rows)
+                        + '\n`script/opencode_junior wait <session>` on that host prints what '
+                          'each one said last.')
+
+            def issue_body(*rows):
+                return ('**Customer:** the maintainer of this repository\n'
+                        '**Driver:** passes start no repository owner here until this issue is '
+                        'closed\n'
+                        '**Scope:** find why the seats below failed, and remove the cause\n'
+                        '**Acceptance:** the cause is gone and this issue is closed\n'
+                        '**Dependencies:** none\n'
+                        '**Priority:** high\n'
+                        '\n'
+                        'The last two repository owner seats for this repository on one host '
+                        'failed, so `script/orchestrator pass` there (nifeos/agent_workflow) '
+                        'starts no more of them.\n'
+                        '\n' + table(*rows) + '\n'
+                        '\n'
+                        'Close this issue once the cause is gone; passes then seat this '
+                        'repository again. If two more seats fail after that, a pass opens a new '
+                        'one.')
+
+            query = ('query=query{repository(owner:"o",name:"r"){issues(states:OPEN,first:100,'
+                     'orderBy:{field:CREATED_AT,direction:DESC}){nodes{number title '
+                     'viewerDidAuthor}}}}')
+            asked = ('api', 'graphql', '-f', query)
+            viewed = ('api', 'repos/o/r/issues/7')
+            both_rows = (('a', 200, 1), ('b', 150, 1))
+
+            with scratch():
+                two_failed()
+                remember(holds=held_since({'o/gone': hold_of(3)}))
+                gh = Tracker()
+                r = once(gh=gh)
+                expect('hold files one issue',
+                       (gh.of_holds(), mode(os.path.join(folder(module), 'pass.json')),
+                        memory()['holds'], seats_of(r), 'hold o/r#7' in r.lines,
+                        [part for part in r.parts if part.startswith('hold')
+                         or part.startswith('held')]),
+                       ([asked,
+                         ('api', '-X', 'POST', 'repos/o/r/issues', '-f', f'title={title}', '-f',
+                          'body=' + issue_body(*both_rows), '--jq', '.number'),
+                         viewed],
+                        0o600, held_since({'o/gone': hold_of(3), 'o/r': hold_of(7)}), [], True,
+                        ['hold 1 (o/r#7)', 'held 1 (o/r#7)']))
+                gh.calls = []
+                r = once(gh=gh, at=later(5))
+                expect('hold files one issue', (gh.of_holds(), seats_of(r)), ([viewed], []))
+
+            with scratch():
+                ran('e', minutes=210)
+                failed_seat('a', 200, 'timeout')
+                failed_seat('b', 150)
+                remember(holds=held_since())
+                gh = Tracker()
+                gh.add(9)
+                gh.add(5)
+                gh.add(3, viewerDidAuthor=False)
+                gh.add(2, title='another')
+                r = once(gh=gh)
+                expect('hold updates the open one',
+                       (gh.writes(), memory()['holds']['repositories']['o/r']['issue']),
+                       ([('api', '-X', 'POST', 'repos/o/r/issues/5/comments', '-f',
+                          'body=' + table(('a', 200, 'timeout'), ('b', 150, 1)))], 5))
+
+            with scratch():
+                two_failed()
+                remember(holds=held_since())
+                gh = Tracker()
+                gh.add(3, viewerDidAuthor=False)
+                once(gh=gh)
+                expect('hold updates the open one',
+                       ([call[3] for call in gh.writes()],
+                        memory()['holds']['repositories']['o/r']['issue']),
+                       (['repos/o/r/issues'], 7))
+
+            # the previous sweep is in the future, so that none is due at the later passes
+            with scratch(swept=-600):
+                two_failed()
+                remember(holds=held_since())
+                gh = Tracker()
+                first = once(gh=gh)
+                second = once(gh=gh, at=later(5))
+                expect('hold open',
+                       (seats_of(first), seats_of(second), 'held 1 (o/r#7)' in second.parts),
+                       ([], [], True))
+                gh.issues['o/r'][0].update(state='closed', closed_at=stamp(later(6)))
+                gh.calls = []
+                r = once(gh=gh, at=later(10))
+                expect('hold closed',
+                       (seats_of(r), gh.of_holds(), memory()['holds']['repositories']['o/r'],
+                        'hold-cleared 1 (o/r)' in r.parts),
+                       (['o/r'], [viewed], hold_of(since=stamp(later(6))), True))
+                gh.calls = []
+                r = once(gh=gh, at=later(200))
+                expect('hold closed', (seats_of(r), gh.of_holds()), (['o/r'], []))
+                failed_seat('c', -300)
+                failed_seat('d', -310)
+                r = once(gh=gh, at=later(500))
+                expect('hold closed',
+                       (seats_of(r), [call[3] for call in gh.writes()],
+                        memory()['holds']['repositories']['o/r']),
+                       ([], ['repos/o/r/issues'], hold_of(8, since=stamp(later(6)))))
+
+            got = []
+            for view_fails, view_answer in (
+                    ('HTTP 410: gone', None), (None, '{}'),
+                    (None, '{"state": "locked", "closed_at": "2026-12-01T11:00:00Z"}'),
+                    (None, '{"state": "closed", "closed_at": null}'),
+                    (None, '{"state": "closed", "closed_at": "x"}')):
+                with scratch():
+                    remember(holds=held_since({'o/a': hold_of(4)}))
+                    gh = Tracker('o/a', 'o/b')
+                    gh.view_fails, gh.view_answer = view_fails, view_answer
+                    r = once(gh=gh)
+                    got.append((seats_of(r), 'hold-unread 1' in r.parts,
+                                memory()['holds']['repositories']['o/a'] == hold_of(4)))
+            expect('hold unread', got, [(['o/b'], True, True)] * 5)
+
+            with scratch():
+                two_failed('o/a')
+                remember(holds=held_since())
+                gh = Tracker('o/a', 'o/b')
+                gh.post_fails = 'Issues are disabled for this repo'
+                r = once(gh=gh)
+                expect('hold cannot be written',
+                       (seats_of(r), memory()['holds']['repositories']['o/a'],
+                        [part for part in r.parts if part.startswith('hold')
+                         or part.startswith('held')]),
+                       (['o/b'], hold_of(tried=stamp(now)),
+                        ['hold-failed 1 (o/a Issues are disabled for this repo)',
+                         'held 1 (o/a)']))
+                gh.calls = []
+                r = once(gh=gh, at=later(REST_MINUTES - 1))
+                expect('hold cannot be written',
+                       (gh.of_holds(), seats_of(r), 'held 1 (o/a)' in r.parts), ([], [], True))
+                gh.post_fails = None
+                once(gh=gh, at=later(REST_MINUTES))
+                expect('hold cannot be written',
+                       (len(gh.writes()), memory()['holds']['repositories']['o/a']['issue']),
+                       (1, 7))
+
+            got = []
+            for failure in ('query_fails', 'number'):
+                with scratch():
+                    two_failed()
+                    remember(holds=held_since())
+                    gh = Tracker()
+                    if failure == 'number':
+                        gh.add('5')
+                    else:
+                        gh.query_fails = 'refused'
+                    r = once(gh=gh)
+                    got.append((gh.writes(), seats_of(r),
+                                memory()['holds']['repositories']['o/r']['tried']))
+            expect('hold cannot be written', got, [([], [], stamp(now))] * 2)
+
+            with scratch():
+                two_failed()
+                remember(holds=held_since({'o/r': hold_of()}))
+                gh = Tracker()
+                gh.add(7)
+                once(gh=gh)
+                expect('hold after a cut',
+                       ([call[3] for call in gh.writes()],
+                        memory()['holds']['repositories']['o/r']['issue']),
+                       (['repos/o/r/issues/7/comments'], 7))
+
+            with scratch():
+                two_failed()
+                gh = Tracker()
+                r = once(gh=gh)
+                expect('hold starts now', (gh.of_holds(), seats_of(r), memory()['holds']),
+                       ([], ['o/r'], held_since(since=stamp(now))))
+
+            with scratch():
+                state_with(gate={'state': 'paused', 'since': ago(hours=1)})
+                once()
+                expect('hold starts now', memory()['holds'], held_since(since=stamp(now)))
+
+            got = []
+            for kept in (held_since({'o/r': hold_of()}, since=ago(minutes=100)),
+                         held_since({'o/r': hold_of(since=ago(minutes=100))})):
+                with scratch():
+                    two_failed()
+                    remember(holds=kept)
+                    gh = Tracker()
+                    r = once(gh=gh)
+                    got.append((gh.of_holds(), seats_of(r)))
+            expect('hold starts now', got, [([], ['o/r'])] * 2)
+
+            with scratch():
+                two_failed()
+                remember(holds=held_since())
+                state_with()
+                module.snapshot()
+                before = read('pass.json')
+                gh = Tracker()
+                r = once(gh=gh, dry=True)
+                expect('hold dry run',
+                       ([line for line in r.lines[:-1] if 'o/r' in line], gh.of_holds(), r.code,
+                        read('pass.json') == before),
+                       ([f'would hold o/r ({sid("a")} {sid("b")})', 'skip o/r held'], [asked], 0,
+                        True))
+
+            with scratch():
+                two_failed()
+                gh = Tracker()
+                r = once(gh=gh, dry=True)
+                expect('hold dry run', (gh.of_holds(), read('pass.json')), ([], None))
+
+            got = []
+            fine = hold_of()
+            damaged = (None, [], {'repositories': {}}, held_since(since='x'),
+                       {'since': ago(days=3), 'repositories': []},
+                       held_since({'o/r': []}), held_since({'o/r': dict(fine, since='x')}),
+                       held_since({'o/r': {'since': ago(days=3), 'tried': None}}),
+                       held_since({'o/r': dict(fine, issue='7')}),
+                       held_since({'o/r': dict(fine, issue=True)}),
+                       held_since({'o/r': {'since': ago(days=3), 'issue': None}}),
+                       held_since({'o/r': dict(fine, tried='x')}))
+            for value in damaged:
+                with scratch():
+                    remember(holds=value)
+                    r = once(gh=Tracker())
+                    got.append((r.code, r.commands.calls,
+                                'cannot parse: not the record of a pass' in r.err))
+            expect('hold memory', got, [(1, [], True)] * len(damaged))
+
+            with scratch():
+                private = {'model': f'vercel/{marker}', 'worktree': f'/{marker}',
+                           'title': marker, 'owner': f'opencode@{marker}/x'}
+                ran('e', minutes=210)
+                failed_seat('a', 200, 'timeout', summary=(
+                    f'session {sid("a")}\nexit timeout\nlog /{marker}\n\n{marker}\n'),
+                    **private)
+                failed_seat('b', 150, summary=(
+                    f'session {sid("b")}\nexit 1\nlog /{marker}\n'
+                    f'error provider.invalid-request: {marker}\n\n{marker}\n'), **private)
+                remember(holds=held_since())
+                gh = Tracker()
+                once(gh=gh)
+                expect('hold says nothing private',
+                       (len(gh.writes()), marker in repr(gh.calls)), (1, False))
+
             # -- the returns --
 
             pr, other_pr = 'nifeos/r#3', 'nifeos/r#4'
@@ -4115,6 +4789,9 @@ def selftest(junior, module):
                     super().__init__(**fields)
                     self.pulls, self.edits, self.hooks = {}, [], {}
                     self.queries_fail = self.answer = None
+                    # per pull request the message of a query that names one GitHub does not
+                    # know, and of a query for it alone that fails
+                    self.unknown, self.broken = {}, {}
                     for state in states:
                         self.open(state)
 
@@ -4160,7 +4837,14 @@ def selftest(junior, module):
                     data = {}
                     form = (r'(r[0-9]+):repository\(owner:"([^"]*)",name:"([^"]*)"\)'
                             r'\{pullRequest\(number:([0-9]+)\)')
-                    for alias, owner, name, number in re.findall(form, args[-1]):
+                    asked_for = re.findall(form, args[-1])
+                    for _alias, owner, name, number in asked_for:
+                        full = f'{owner}/{name}#{number}'
+                        if full in self.unknown:
+                            raise junior.Failure(self.unknown[full] + '\nmore')
+                        if full in self.broken and len(asked_for) == 1:
+                            raise junior.Failure(self.broken[full])
+                    for alias, owner, name, number in asked_for:
                         pull = self.pulls[f'{owner}/{name}#{number}']
                         total = pull['total']
                         data[alias] = {'pullRequest': None if pull['null'] else {
@@ -4484,13 +5168,13 @@ def selftest(junior, module):
                        (0, [('junior-start', a)], ['return-ledger-unread 1'], []))
 
             got = []
-            for fields in ({'state': 'MERGED'}, {'state': 'CLOSED'}, {'null': True}):
+            for fields in ({'state': 'MERGED'}, {'state': 'CLOSED'}):
                 with scratch():
                     state = ended()
                     gh = Pulls().open(state, **fields)
                     r = passed(returning(), gh)
                     got.append((r.commands.calls, gh.edits, recorded()))
-            expect('return closed', got, [([], [], ('done', 0))] * 3)
+            expect('return closed', got, [([], [], ('done', 0))] * 2)
 
             def released(minutes=61, failures=0, age=30, senior_since=None, owner='none',
                          answer=None):
@@ -4913,13 +5597,74 @@ def selftest(junior, module):
             expect('return read fails: a malformed answer', got,
                    [(0, [], None, ['github-failed'])] * 5)
 
+            unknown = 'gh: Could not resolve to a PullRequest with the number of 7.'
+            no_repository = "gh: Could not resolve to a Repository with the name 'nifeos/r'."
+            held_unknown = f'return-held {pr} (unknown to GitHub)'
+            third_pr = 'nifeos/r#5'
+
+            with scratch():
+                first = ended('j', 40)
+                second, third = ended('k', 30, other_pr), ended('l', 20, third_pr)
+                gh = Pulls(first, second, third)
+                gh.unknown[pr] = unknown
+                r = passed(returning(), gh)
+                expect('return unknown to GitHub',
+                       ([call[-1] for call in seniors(r)], held_unknown in r.parts, recorded(),
+                        len(gh.queries())),
+                       ([other_pr, third_pr], True, None, 4))
+
+            got = []
+            for step in ('releasing', 'started'):
+                with scratch():
+                    state = ended()
+                    entry = record(state, step)
+                    remember(returns={sid('j'): entry})
+                    gh = Pulls(state)
+                    gh.unknown[pr] = unknown
+                    r = passed(returning(), gh)
+                    got.append((json.dumps(memory()['returns'][sid('j')], sort_keys=True)
+                                == json.dumps(entry, sort_keys=True),
+                                seniors(r), gh.edits, gh.views()))
+            expect('return unknown to GitHub', got, [(True, [], [], [])] * 2)
+
+            got = []
+            for message in (unknown, no_repository):
+                with scratch():
+                    state = ended()
+                    gh = Pulls(state)
+                    gh.unknown[pr] = message
+                    r = passed(returning(), gh)
+                    got.append((len(gh.queries()), seniors(r), recorded(), parts_of(r)))
+            expect('return unknown to GitHub', got, [(1, [], None, [held_unknown])] * 2)
+
+            got = []
+            for answer in ('{"data": {"r0": null}}', '{"data": {"r0": {"pullRequest": null}}}'):
+                with scratch():
+                    state = ended()
+                    gh = Pulls(state)
+                    gh.answer = answer
+                    r = passed(returning(), gh)
+                    got.append((r.code, seniors(r), recorded(), parts_of(r)))
+            expect('return unknown to GitHub', got, [(0, [], None, [held_unknown])] * 2)
+
+            with scratch():
+                first, second = ended('j', 40), ended('k', 30, other_pr)
+                gh = Pulls(first, second)
+                gh.unknown[pr] = unknown
+                gh.broken[other_pr] = 'boom'
+                r = passed(returning(), gh)
+                expect('return unknown to GitHub',
+                       (seniors(r), recorded(), recorded('k'), parts_of(r)),
+                       ([], None, None, ['github-failed boom']))
+
             with scratch():
                 state = ended()
                 gh = Pulls(state)
-                gh.answer = '{"data": {"r0": null}}'
-                r = passed(returning(), gh)
-                expect('return closed: no repository', (r.code, seniors(r), recorded()),
-                       (0, [], ('done', 0)))
+                gh.unknown[pr] = unknown
+                r = passed(returning(), gh, dry=True)
+                expect('return unknown to GitHub',
+                       (f'skip return {pr} unknown to GitHub' in r.lines, r.commands.calls),
+                       (True, []))
 
             with scratch(swept=None):
                 state = ended()

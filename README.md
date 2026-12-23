@@ -623,7 +623,8 @@ does to a pass, and every pass adds one line to `pass.log`, beside the orchestra
 An idle pass costs 1 REST request and 1 GraphQL point, and once an hour 1 search request; at a pass
 every 5 minutes that is 288 of each a day. It also costs one `git fetch`, and, where following
 `stable` is on, one more GraphQL request to read the record. A pass that has a new junior end to
-read costs one GraphQL point more. The full check of a repository runs at most once in 15 minutes,
+read costs one GraphQL point more. When GitHub does not know one of those pull requests, it costs
+one more for each. The full check of a repository runs at most once in 15 minutes,
 and once an hour when nothing changes there, and costs a few requests for its issues and asks and
 more for each blocker, ready issue, held issue and open pull request it reads. A repository rests 30
 minutes after a pass tried to seat it or its seat ended, and 120 minutes after a seat that failed or
@@ -631,6 +632,11 @@ started no lane, because the seating tests do not see the whole launchable test.
 `script/stable_worktree move`, and one that moved the checkout ends there, so the next runs the new
 code. Where following `stable` is off, no new owner starts while a session holds a checkout that is
 behind; waiting reviews, hand-offs and queued starts still do.
+
+When two owner seats in a row fail in one repository, passes seat it no more and open one issue
+there, "Unattended passes hold this repository: two owner seats in a row failed", or add a comment
+to the open one. Close the issue to end the hold. A provider refusal or a stopped run does not
+count. A hold costs one REST request in each pass that would otherwise have seated the repository.
 
 The policy may hold `[pass]` with `starts_per_day`, 200 when absent; 0 means that a pass starts
 nothing. It counts only the starts that passes make, not what a started run starts in turn and not a
