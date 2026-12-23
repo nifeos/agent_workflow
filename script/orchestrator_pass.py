@@ -225,7 +225,7 @@ minted 2026-12-22 (UTC) by lane/462-pass-moves; `SWEEP_MINUTES`, `previous_sweep
 `returns` of `pass.json` and the words `return`, `return-waits`, `return-held`, `return-failed`,
 `return-queued`, `return-timeout`, `return-given-up` and `return-ledger-unread`, provisional, minted
 2026-12-22 (UTC) by lane/388-pass-returns; `HOLD_TITLE`, `HOLD_EVIDENCE_MINUTES`, `seat_failed`,
-`failed_seats`, `seats_with_a_lane`, `hold_query`, `hold_issue`, `hold_text`,
+`failed_seats`, `seats_with_a_lane`, `answered_before`, `hold_query`, `hold_issue`, `hold_text`,
 `Round.hold_repositories`, `Round.write_hold`, `Round.on_hold`, `Round.holding`,
 `Round.read_returns`, `UNKNOWN_ANSWER`, the key `holds` of `pass.json` and the words `hold`, `held`,
 `hold-failed`, `hold-unread` and `hold-cleared`, provisional, minted 2026-12-23 (UTC) by
