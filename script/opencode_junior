@@ -3410,10 +3410,17 @@ def claim_directory(state_path, session, directory, writes, checked, handed_off=
         return None if found == 'unknown' else os.path.realpath(found)
 
     def scan():
-        """The sessions of the writing runs that hold their lock in the directory."""
+        """The sessions of the writing runs that hold their lock in the directory, save those
+        that a live row with a `writes` key names: the row answers for such a run."""
+        try:
+            rows = orchestrator.snapshot(state_path)['rows']
+        except orchestrator.Error as err:
+            raise Failure(str(err))
+        named = {row.get('session') for row in rows
+                 if 'writes' in row and orchestrator.is_alive(row.get('pid'))}
         found = []
         for other in running_sessions():
-            if other == session:
+            if other == session or other in named:
                 continue
             state = read_state(session_path(other, '.json'))
             if (role_of(other, state) in WRITING_ROLES and not (state or {}).get('issue')
@@ -6108,6 +6115,22 @@ def selftest_busy(expect):
                    [((None, '', [mine, other], 0, 0), True, work),
                     ((2, f'opencode_junior: the junior-engineer {other} still runs in {work}; '
                          'nothing started', [mine, other], 0, 0), None, None)])
+
+            first_row, second_row = mint_session(), mint_session()
+            state_of([row(mine)] + [row(each, writes=True, dir=elsewhere)
+                                    for each in (first_row, second_row)])
+            hold(first_row)
+            hold(second_row)
+            exported = []
+            real_export = globals()['export_session']
+            globals()['export_session'] = lambda binary, session, cwd: exported.append(session)
+            try:
+                got = outcome_of(lambda: claim_directory(path, mine, work, True, True))
+            finally:
+                globals()['export_session'] = real_export
+            let_go()
+            expect('busy known rows', (got, exported),
+                   ((None, '', [mine, first_row, second_row], 0, 0), []))
 
             listed, rowed, probed = sorted(mint_session() for _ in range(3))
             admitted = mint_session()
