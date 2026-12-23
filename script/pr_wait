@@ -14,6 +14,10 @@ Name: provisional, minted 2026-12-12 (UTC) by lane/first-agents-and-skills. Cons
 helpers/nanny.py (that one watches nife's whole queue and enqueues; this one watches one pull
 request in any repository and changes nothing). `RUNNING_CHECK_STATUSES`, `RUNNING_STATUS_STATES`
 and `running_checks`: provisional, minted 2026-12-22 (UTC) by lane/328-stale-remote-owner (#399).
+`PASSING_CONCLUSIONS`, `RULES_CACHE`, `branch_requirements`, `required_checks_green`,
+`read_rules`, the `threads-open` event and the snapshot fields `base`, `open_threads`,
+`requires_thread_resolution` and `required_green`: provisional, minted 2026-12-22 (UTC) by
+lane/432-review-threads (#432).
 
 # THE WATCHER CONTRACT
 
@@ -23,9 +27,12 @@ watcher. It holds four promises, and an agent may rely on each:
 1. It polls no more often than once every 300 seconds. `--interval` below 300 is refused, because
    every agent and script on the account shares one API budget, and fast loops have spent it and
    then reported their own rate-limit errors as failures. A poll reads every page of the head's
-   checks, one request a page.
-2. It reads through GraphQL only, and reads merge-queue state as `mergeQueueEntry { state }`. It
-   never runs `gh run watch` or `gh pr checks --watch`.
+   checks and of the pull request's review threads, one request a page, and reads the branch rules
+   for the base branch once per branch per process.
+2. It reads through GraphQL only, and reads the repository's branch rules for the pull request's
+   base branch once per branch with `gh api repos/<owner>/<repo>/rules/branches/<base>` to learn
+   whether review thread resolution is required. It reads merge-queue state as
+   `mergeQueueEntry { state }`. It never runs `gh run watch` or `gh pr checks --watch`.
 3. It changes nothing: no re-run, no arm, no enqueue, no label. Acting is the agent's job.
 4. It exits on the first event, so the agent waiting on it is woken with one line that names the
    event: under Claude Code the session that started it in the background, and under opencode the
@@ -45,6 +52,7 @@ Each `<kind>` below is a word an agent can route on; the shepherd's routing tabl
 | `queue-unmergeable` | its merge-queue entry reads UNMERGEABLE |
 | `ejected` | it was in the merge queue on an earlier poll, and now is neither queued nor merged |
 | `auto-merge-off` | it was armed on an earlier poll, and now is neither armed nor queued nor merged |
+| `threads-open` | the pull request is armed (a merge-queue entry or auto-merge set), not a draft, the repository's branch rules for its base branch require review thread resolution, every required check on the head is green, and at least one review thread is unresolved; the detail is <n> unresolved review thread or <n> unresolved review threads |
 | `unarmed` | it is ready (not a draft) and neither armed nor queued, and either an earlier poll saw it waiting (a draft, `mergeStateStatus` neither CLEAN nor UNKNOWN, or a check running) and now it is CLEAN with no check running (the ready run passed), or it has been neither armed nor queued for `--unarmed-minutes` (default 30) |
 | `timeout` | `--timeout` seconds (default 21600, six hours) passed with none of the above |
 
@@ -62,6 +70,15 @@ and its run is reported as a failure.
 A ready run that had already passed at the first poll was never seen waiting, so it is reported
 only after `--unarmed-minutes`. The early `unarmed` needs two polls of one process, so a watcher
 started again on an event it could not act on waits at least one interval before it reports again.
+
+A branch rules read that fails, or that GitHub refuses (it answers 403 for a private repository on
+a free plan), leaves threads-open unreported on that poll and changes no other event; a failed read
+is not cached, so the next poll tries again. Branch rules are read once per branch per process, so a
+rule changed while a watcher runs is seen only by a later watcher. Required checks are matched by
+exact context name and must be the newest run of that name; a required check that is missing,
+running, cancelled or not in SUCCESS, SKIPPED or NEUTRAL is not green. threads-open fires only on an
+armed pull request that is not a draft; an unarmed pull request with open threads reports none. Only
+rulesets are read: thread resolution required by classic branch protection is not seen.
 """
 
 import json
@@ -70,6 +87,7 @@ import re
 import subprocess
 import sys
 import time
+from urllib.parse import quote
 
 MIN_INTERVAL = 300
 DRAFT_REFUSAL = 'draft: lint not run'
@@ -77,12 +95,15 @@ FAILED_CONCLUSIONS = {'FAILURE', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILUR
 FAILED_STATES = {'FAILURE', 'ERROR'}
 RUNNING_CHECK_STATUSES = {'QUEUED', 'IN_PROGRESS', 'WAITING', 'PENDING', 'REQUESTED'}
 RUNNING_STATUS_STATES = {'PENDING', 'EXPECTED'}
+PASSING_CONCLUSIONS = {'SUCCESS', 'SKIPPED', 'NEUTRAL'}
 
-QUERY = '''query($owner:String!,$name:String!,$n:Int!,$after:String){repository(owner:$owner,name:$name){
-pullRequest(number:$n){state isDraft mergeStateStatus mergeCommit{oid}
+QUERY = '''query($owner:String!,$name:String!,$n:Int!,$after:String,$threadsAfter:String){repository(owner:$owner,name:$name){
+pullRequest(number:$n){state isDraft mergeStateStatus mergeCommit{oid} baseRefName
+reviewThreads(first:100,after:$threadsAfter){pageInfo{hasNextPage endCursor} nodes{isResolved}}
 autoMergeRequest{enabledAt} mergeQueueEntry{state}
 commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{__typename
 ... on CheckRun{name status conclusion startedAt annotations(first:5){nodes{title message}}} ... on StatusContext{context state}}}}}}}}}}'''
+RULES_CACHE = {}
 
 
 def parse_target(text):
@@ -93,11 +114,11 @@ def parse_target(text):
 
 
 def read_pull_request(fetch):
-    """The `pullRequest` object with every check on the head, or None when a call gave no answer.
+    """The `pullRequest` object with every check and review thread, or None when a call gives no answer.
 
-    `fetch` takes a cursor (None for the first page) and returns one `pullRequest` object or None.
-    GraphQL gives at most 100 checks a page, and a head can carry more (nifeos/nife#4829 carried
-    116), so a check's newest run can sit past the first page.
+    `fetch` takes `(check_cursor, thread_cursor)` and returns one `pullRequest` object or None.
+    GraphQL gives at most 100 checks and 100 review threads a page, so each connection is followed
+    page by page.
     """
     def contexts(pr):
         commits = (pr.get('commits') or {}).get('nodes') or []
@@ -106,27 +127,105 @@ def read_pull_request(fetch):
         rollup = (commits[0].get('commit') or {}).get('statusCheckRollup')
         return (rollup or {}).get('contexts')
 
-    first = fetch(None)
+    first = fetch(None, None)
     if first is None:
         return None
-    page = first
+    check_page = first
+    thread_page = first
     while True:
-        info = (contexts(page) or {}).get('pageInfo') or {}
-        if not info.get('hasNextPage') or not info.get('endCursor'):
+        c_info = (contexts(check_page) or {}).get('pageInfo') or {}
+        t_info = ((thread_page.get('reviewThreads') or {}).get('pageInfo') or {})
+        next_c = c_info.get('endCursor') if c_info.get('hasNextPage') and c_info.get('endCursor') else None
+        next_t = t_info.get('endCursor') if t_info.get('hasNextPage') and t_info.get('endCursor') else None
+        if next_c is None and next_t is None:
             return first
-        page = fetch(info['endCursor'])
+        page = fetch(next_c, next_t)
         if page is None:
             return None
-        contexts(first)['nodes'].extend((contexts(page) or {}).get('nodes') or [])
+        if next_c is not None:
+            check_page = page
+            contexts(first)['nodes'].extend((contexts(page) or {}).get('nodes') or [])
+        if next_t is not None:
+            thread_page = page
+            review = first.setdefault('reviewThreads', {'pageInfo': {}, 'nodes': []})
+            if not isinstance(review.get('nodes'), list):
+                review['nodes'] = []
+            review['nodes'].extend(((page.get('reviewThreads') or {}).get('nodes')) or [])
+
+
+def read_rules(owner, name, branch):
+    """The branch rules JSON list for `branch`, cached by (owner, name, branch); None on failure."""
+    key = (owner, name, branch)
+    if key in RULES_CACHE:
+        return RULES_CACHE[key]
+    out = subprocess.run(
+        ['gh', 'api', f'repos/{owner}/{name}/rules/branches/{quote(branch, safe="")}'],
+        capture_output=True, text=True)
+    if out.returncode != 0:
+        return None
+    try:
+        rules = json.loads(out.stdout)
+    except ValueError:
+        return None
+    if not isinstance(rules, list):
+        return None
+    RULES_CACHE[key] = rules
+    return rules
+
+
+def branch_requirements(rules):
+    """(requires_thread_resolution, required_check_contexts) from a branch rules list."""
+    requires = False
+    contexts = []
+    for rule in rules or []:
+        if not isinstance(rule, dict):
+            continue
+        params = rule.get('parameters') or {}
+        if not isinstance(params, dict):
+            continue
+        if (rule.get('type') == 'pull_request'
+                and params.get('required_review_thread_resolution') is True):
+            requires = True
+        if rule.get('type') == 'required_status_checks':
+            for item in params.get('required_status_checks') or []:
+                if isinstance(item, dict):
+                    context = item.get('context')
+                    if isinstance(context, str) and context not in contexts:
+                        contexts.append(context)
+    return requires, contexts
+
+
+def required_checks_green(nodes, required):
+    """True when every named required check's newest run on the head passed; True when none named."""
+    if not required:
+        return True
+    newest = {}
+    for c in nodes:
+        if c.get('__typename') == 'CheckRun':
+            name = c.get('name')
+            key = c.get('startedAt') or '9999'
+            passed = (c.get('status') == 'COMPLETED'
+                      and c.get('conclusion') in PASSING_CONCLUSIONS)
+        elif c.get('__typename') == 'StatusContext':
+            name = c.get('context')
+            key = '9999'
+            passed = c.get('state') == 'SUCCESS'
+        else:
+            continue
+        if name not in newest or key >= newest[name][0]:
+            newest[name] = (key, passed)
+    return all(name in newest and newest[name][1] for name in required)
 
 
 def snapshot(owner, name, number):
     """One poll, reduced to the fields `classify` reads; None when GitHub gave no answer."""
-    def fetch(after):
+    def fetch(after, threads_after):
         cmd = ['gh', 'api', 'graphql', '-F', f'owner={owner}', '-F', f'name={name}',
                '-F', f'n={number}', '-f', f'query={QUERY}']
         if after is not None:
             cmd += ['-F', f'after={after}']
+        if threads_after is not None:
+            cmd += ['-F', f'threadsAfter={threads_after}']
         out = subprocess.run(cmd, capture_output=True, text=True)
         if out.returncode != 0:
             return None
@@ -138,7 +237,9 @@ def snapshot(owner, name, number):
     pr = read_pull_request(fetch)
     if pr is None:
         return None
-    return reduce_pr(pr)
+    base = pr.get('baseRefName')
+    rules = read_rules(owner, name, base) if base else None
+    return reduce_pr(pr, rules)
 
 
 def is_draft_refusal(check_run):
@@ -190,12 +291,18 @@ def running_checks(nodes):
                else c.get('state') in RUNNING_STATUS_STATES for c in nodes)
 
 
-def reduce_pr(pr):
-    """One GraphQL `pullRequest` object, reduced to the fields `classify` reads."""
+def reduce_pr(pr, rules=None):
+    """One GraphQL `pullRequest` object, reduced to the fields `classify` reads.
+
+    `rules` is the base branch's rules list from `read_rules`, or None when it is not known, which
+    reads as thread resolution not required.
+    """
     nodes = []
     for node in pr['commits']['nodes']:
         rollup = node['commit'].get('statusCheckRollup') or {}
         nodes.extend((rollup.get('contexts') or {}).get('nodes', []))
+    threads = (pr.get('reviewThreads') or {}).get('nodes') or []
+    requires, required = branch_requirements(rules)
     return {
         'state': pr['state'],
         'draft': pr['isDraft'],
@@ -205,6 +312,10 @@ def reduce_pr(pr):
         'queue': (pr.get('mergeQueueEntry') or {}).get('state'),
         'failed': failed_checks(nodes, pr['isDraft']),
         'running': running_checks(nodes),
+        'base': pr.get('baseRefName'),
+        'open_threads': sum(1 for t in threads if not t.get('isResolved')),
+        'requires_thread_resolution': requires,
+        'required_green': required_checks_green(nodes, required),
     }
 
 
@@ -234,6 +345,11 @@ def classify(snap, memory, now, unarmed_minutes):
         return ('event', 'ejected', 'left the merge queue without merging'), memory
     if memory.get('was_armed') and not armed:
         return ('event', 'auto-merge-off', 'was armed, now is not'), memory
+    if (armed and not snap['draft'] and snap['requires_thread_resolution']
+            and snap['open_threads'] > 0 and snap['required_green']):
+        count = snap['open_threads']
+        detail = f'{count} unresolved review thread' + ('' if count == 1 else 's')
+        return ('event', 'threads-open', detail), memory
     memory['was_queued'] = memory.get('was_queued') or queued
     memory['was_armed'] = memory.get('was_armed') or armed
     waiting = snap['draft'] or snap['merge_state'] != 'CLEAN' or snap['running']
@@ -254,7 +370,8 @@ def classify(snap, memory, now, unarmed_minutes):
 def selftest():
     def snap(**kw):
         base = {'state': 'OPEN', 'draft': False, 'merge_state': 'BLOCKED', 'merge_commit': None,
-                'armed': False, 'queue': None, 'failed': [], 'running': False}
+                'armed': False, 'queue': None, 'failed': [], 'running': False, 'base': 'main',
+                'open_threads': 0, 'requires_thread_resolution': False, 'required_green': True}
         base.update(kw)
         return base
 
@@ -289,6 +406,19 @@ def selftest():
         ('clean with a failed check', snap(merge_state='CLEAN', failed=['lint']),
          {'was_waiting': True}, 0, 'check-failed'),
         ('blocked after a waiting poll', snap(), {'was_waiting': True}, 0, None),
+        ('armed with an open review thread', snap(armed=True, requires_thread_resolution=True,
+         open_threads=1, required_green=True), {}, 0, 'threads-open'),
+        ('armed with every thread resolved', snap(armed=True, requires_thread_resolution=True,
+         open_threads=0, required_green=True), {}, 0, None),
+        ('open thread where resolution is not required', snap(armed=True,
+         requires_thread_resolution=False, open_threads=2, required_green=True), {}, 0, None),
+        ('open thread before required checks are green', snap(armed=True,
+         requires_thread_resolution=True, open_threads=2, required_green=False), {}, 0, None),
+        ('open thread on an unarmed pull request', snap(armed=False,
+         requires_thread_resolution=True, open_threads=2, required_green=True),
+         {'unarmed_since': 0}, 0, None),
+        ('open thread on a draft', snap(draft=True, armed=True, requires_thread_resolution=True,
+         open_threads=2, required_green=True), {}, 0, None),
     ]
     bad = 0
     for label, s, mem, now, want in cases:
@@ -324,8 +454,8 @@ def selftest():
         if name == 'checks_past_first_page_1.json':
             pages['MTAw'] = 'checks_past_first_page_2.json'
 
-        def fetch(after, pages=pages):
-            if after not in pages:
+        def fetch(after, threads_after=None, pages=pages):
+            if threads_after is not None or after not in pages:
                 return None
             with open(os.path.join(fixtures, pages[after])) as f:
                 return json.load(f)['data']['repository']['pullRequest']
@@ -410,10 +540,100 @@ def selftest():
         print(f'pr_wait selftest: the ready run passing between two polls: got {events!r}, '
               "want [None, 'unarmed']", file=sys.stderr)
         bad += 1
+    details = ((1, '1 unresolved review thread'), (5, '5 unresolved review threads'))
+    for count, detail in details:
+        outcome, _ = classify(snap(armed=True, requires_thread_resolution=True,
+                                   open_threads=count, required_green=True), {}, 0, 30)
+        if outcome != ('event', 'threads-open', detail):
+            print(f'pr_wait selftest: detail for {count}: got {outcome!r}, '
+                  f"want {('event', 'threads-open', detail)!r}", file=sys.stderr)
+            bad += 1
+    resolution = {'type': 'pull_request',
+                  'parameters': {'required_review_thread_resolution': True}}
+    checks = {'type': 'required_status_checks',
+              'parameters': {'required_status_checks': [{'context': 'lint'}, {'context': 'build'}]}}
+    repeated = {'type': 'required_status_checks',
+                'parameters': {'required_status_checks': [
+                    {'context': 'lint'}, {'context': 'build'}, {'context': 'lint'}]}}
+    requirements = [
+        ('no rules', [], (False, [])),
+        ('thread resolution required and required checks read', [resolution, repeated],
+         (True, ['lint', 'build'])),
+        ('thread resolution off',
+         [{'type': 'pull_request', 'parameters': {'required_review_thread_resolution': False}}],
+         (False, [])),
+        ('malformed rules ignored',
+         [None, {'type': 'pull_request'},
+          {'type': 'required_status_checks', 'parameters': None}], (False, [])),
+    ]
+    for label, rules, want in requirements:
+        got = branch_requirements(rules)
+        if got != want:
+            print(f'pr_wait selftest: {label}: got {got!r}, want {want!r}', file=sys.stderr)
+            bad += 1
+
+    def run(name, conclusion, status='COMPLETED', started='2026-12-22T02:50:00Z'):
+        return {'__typename': 'CheckRun', 'name': name, 'status': status,
+                'conclusion': conclusion, 'startedAt': started}
+    status = {'__typename': 'StatusContext', 'context': 'ci', 'state': 'SUCCESS'}
+    greens = [
+        ('no required checks', [run('lint', 'FAILURE')], [], True),
+        ('every required check passed',
+         [run('lint', 'SUCCESS'), run('build', 'SKIPPED'), run('docs', 'NEUTRAL'), status],
+         ['lint', 'build', 'docs', 'ci'], True),
+        ('a skipped required check passed', [run('build', 'SKIPPED')], ['build'], True),
+        ('a neutral required check passed', [run('docs', 'NEUTRAL')], ['docs'], True),
+        ('a required check missing', [run('lint', 'SUCCESS')], ['lint', 'build'], False),
+        ('a required check running', [run('lint', None, 'IN_PROGRESS', None)], ['lint'], False),
+        ('a required check failed', [run('lint', 'FAILURE')], ['lint'], False),
+        ('a required check cancelled', [run('lint', 'CANCELLED')], ['lint'], False),
+        ('a required check passed when run again',
+         [run('lint', 'SUCCESS', started='2026-12-22T02:55:00Z'), run('lint', 'FAILURE')],
+         ['lint'], True),
+        ('a required check failed when run again',
+         [run('lint', 'FAILURE', started='2026-12-22T02:55:00Z'), run('lint', 'SUCCESS')],
+         ['lint'], False),
+    ]
+    for label, nodes, required, want in greens:
+        got = required_checks_green(nodes, required)
+        if got != want:
+            print(f'pr_wait selftest: {label}: got {got!r}, want {want!r}', file=sys.stderr)
+            bad += 1
+    thread_cases = [
+        ('armed_open_thread.json', ('threads-open', '1 unresolved review thread')),
+        ('armed_threads_resolved.json', (None, None)),
+    ]
+    for name, want in thread_cases:
+        with open(os.path.join(fixtures, name)) as f:
+            pr = json.load(f)['data']['repository']['pullRequest']
+        outcome, _ = classify(reduce_pr(pr, [resolution, checks]), {}, 0, 30)
+        got = (outcome[1], outcome[2]) if outcome else (None, None)
+        if got != want:
+            print(f'pr_wait selftest: {name}: got {got!r}, want {want!r}', file=sys.stderr)
+            bad += 1
+
+    def paged(after, threads_after):
+        pages = {(None, None): ({'hasNextPage': True, 'endCursor': 'T1'}, True),
+                 (None, 'T1'): ({'hasNextPage': False, 'endCursor': None}, False)}
+        if (after, threads_after) not in pages:
+            return None
+        info, resolved = pages[(after, threads_after)]
+        return {'state': 'OPEN', 'isDraft': False, 'mergeStateStatus': 'BLOCKED',
+                'autoMergeRequest': {'enabledAt': '2026-12-22T02:55:00Z'},
+                'reviewThreads': {'pageInfo': info, 'nodes': [{'isResolved': resolved}]},
+                'commits': {'nodes': [{'commit': {'statusCheckRollup': {'contexts': {
+                    'pageInfo': {'hasNextPage': False, 'endCursor': None}, 'nodes': []}}}}]}}
+    outcome, _ = classify(reduce_pr(read_pull_request(paged), [resolution]), {}, 0, 30)
+    want = ('event', 'threads-open', '1 unresolved review thread')
+    if outcome != want:
+        print(f'pr_wait selftest: review threads past the first page: got {outcome!r}, '
+              f'want {want!r}', file=sys.stderr)
+        bad += 1
     if bad:
         sys.exit(1)
     total = (len(cases) + 3 + 6 + len(fixture_cases) + len(running) + len(polls) + 1
-             + len(sequences))
+             + len(sequences) + len(details) + len(requirements) + len(greens)
+             + len(thread_cases) + 1)
     print(f'pr_wait selftest: {total} cases pass')
 
 

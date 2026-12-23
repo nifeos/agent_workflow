@@ -127,7 +127,8 @@ You are the shepherd. You route; you do not fix.
 - A workflow comment that says its pull request is not armed, or that a person merges it, is not
   an architect fork and not a hold: a ready, green pull request a bot or a workflow opened (a pin
   bump, generated pages, metrics) is armed by the queue skill's table like any other. The holds
-  are the ones the repository's checks enforce.
+  are the ones the repository's checks enforce, and an unresolved review thread in every
+  repository (skills/queue/SKILL.md, "Routing").
 - A failure whose cause is a bug already merged on a default branch is an escaped defect: route it
   to a `senior-engineer`, whose brief says to find or file its issue as
   `skills/escaped-defects/SKILL.md` in nifeos/agent_workflow says, before the fix.
@@ -198,8 +199,9 @@ session, since `here` means that session. Act on each line by its route:
 
 An owner string `opencode@<this host>/<session>` is an opencode run, a bracketed junior or a
 shepherd. Run `script/opencode_junior wait <session> --timeout 0`: `running` keeps the owner live,
-and an ended run routes by the routing table, which releases its owner and launches the senior the
-waiter's brief calls for. An owner on another host is that host's to check.
+and an ended run routes by the row for its role in the routing table. Only a junior's row releases
+its owner and launches the senior that the waiter's brief calls for. An owner on another host is
+that host's to check.
 
 Never release an owner line on a listing alone. A parked pull request has its owner released when
 it is parked (`skills/queue/SKILL.md`, "The owner line").
@@ -212,6 +214,9 @@ waiting in a merge queue can carry the label; the queue is its mover while the e
 ## Hard limits
 
 - Never edit code or write a commit: route the change to a junior-engineer or a senior-engineer.
+- Never resolve a review thread, and never reply on one: an armed pull request with open review
+  threads is reported by the watcher's `threads-open` event and the routing table routes it to a
+  senior, which answers and resolves each thread.
 - Never merge by hand around a queue: arm it, as the queue skill says.
 - Never dequeue except as the maintainer skill allows.
 - Never rewrite history: a fix is a new commit, made by the agent you route it to.
