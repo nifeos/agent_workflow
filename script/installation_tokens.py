@@ -46,6 +46,9 @@ reported. A cached token is used only when all eight match the request, `expires
 request's plus `metadata: read`; a file failing any check is ignored and replaced, and `os.replace`
 replaces a symbolic link at the name and never its target. `forget` removes one file and needs no
 configuration, key or request. `revoke` asks GitHub to revoke a token and then removes its file.
+`mint(..., cache=False)` does none of this: it does not open the cache, and `revoke` leaves the
+cache alone for the token it returns. It is for a caller that revokes what it mints, because every
+session of the same user shares a cached token.
 
 ERRORS. `ConfigError` is a usage or configuration fault: `script/installation_token` exits 2.
 `CacheError`, a `ConfigError`, is a cache file that cannot be removed; it carries `status`,
@@ -59,9 +62,9 @@ the key out of every repository and away from other users. Two callers that find
 at the same moment both mint: tokens are independent, so this costs a request, not correctness. A
 cache write that fails leaves the token uncached, and a temporary file a crash leaves behind
 (`.tmp-*`) is never read and never removed. A token the cache holds stays valid at GitHub until it
-expires; `forget` drops the file and does not revoke the token; `revoke` does both. When GitHub's
-answer to a mint is lost, malformed or cut off, GitHub may have made a token that nothing here
-knows: it is not revoked, and stays valid until it expires. The cache
+expires; `forget` drops the file and does not revoke the token; `revoke` does both for a token that
+`mint` cached. When GitHub's answer to a mint is lost, malformed or cut off, GitHub may have made a
+token that nothing here knows: it is not revoked, and stays valid until it expires. The cache
 directory follows `XDG_CACHE_HOME` and `HOME`, so a caller who controls the environment chooses
 which cached token is served; part 3's broker sets its own. The API address is fixed at
 `https://api.github.com`, so GitHub Enterprise Server is not supported. The caller chooses the
@@ -150,7 +153,8 @@ class Config:
 
 @dataclass(frozen=True)
 class Token:
-    """One minted token and the grant GitHub reported for it."""
+    """One minted token and the grant GitHub reported for it. `cached` is false for one minted
+    with `cache=False`, whose cache file, if there is one, belongs to another token."""
 
     value: str
     expires_at: int
@@ -158,11 +162,12 @@ class Token:
     repository: str
     app: str
     role: str
+    cached: bool = True
 
     def __repr__(self):
         return (f"Token(value=<hidden>, expires_at={self.expires_at!r}, "
                 f"permissions={self.permissions!r}, repository={self.repository!r}, "
-                f"app={self.app!r}, role={self.role!r})")
+                f"app={self.app!r}, role={self.role!r}, cached={self.cached!r})")
 
 
 def config_path():
@@ -619,9 +624,9 @@ def revoke(token, config=None, roles=None):
     """Ask GitHub to revoke `token`, then remove its cache file; return GitHub's status.
 
     204 means revoked. A value that is not header-safe is never sent and raises `MintError`, as
-    does a network fault, a malformed answer or a redirect. The cache file is removed in every case.
-    When the request failed, its `MintError` is raised even if the removal failed too. When only
-    the removal failed,
+    does a network fault, a malformed answer or a redirect. The cache file is removed in every case,
+    unless the token was minted with `cache=False`; then the cache is left alone. When the request
+    failed, its `MintError` is raised even if the removal failed too. When only the removal failed,
     `CacheError` carries GitHub's status. `roles` replaces the role table for the selftest in
     process only.
     """
@@ -637,7 +642,8 @@ def revoke(token, config=None, roles=None):
         except MintError as error:
             failure = error
     try:
-        forget(token.role, token.repository, "workflows" in token.permissions, roles)
+        if token.cached:
+            forget(token.role, token.repository, "workflows" in token.permissions, roles)
     except ConfigError as error:
         if failure is not None:
             raise failure from None
@@ -648,11 +654,14 @@ def revoke(token, config=None, roles=None):
     return status
 
 
-def mint(role_name, repository, workflows=False, config=None, now=None, roles=None):
+def mint(role_name, repository, workflows=False, config=None, now=None, roles=None, *,
+         cache=True):
     """Mint one token for `role_name` on `repository`, or raise `ConfigError`/`MintError`.
 
     `roles` replaces the role table for the selftest in process only; no flag or environment
-    variable reaches it.
+    variable reaches it. `cache=False` neither reads nor writes the shared cache. A caller that
+    revokes what it mints uses it, since revoking a cached token ends it for every session that
+    holds it.
     """
     if now is None:
         now = int(time.time())
@@ -663,12 +672,13 @@ def mint(role_name, repository, workflows=False, config=None, now=None, roles=No
     dir_fd = None
     try:
         try:
-            dir_fd = _open_cache_directory(create=True)
-            cache_name = cache_file_name(role.app, role_name, repository, workflows)
-            cached = _read_cached(dir_fd, cache_name, role.app, app.app_id, role_name,
-                                  repository, workflows, permissions, now)
-            if cached is not None:
-                return cached
+            if cache:
+                dir_fd = _open_cache_directory(create=True)
+                cache_name = cache_file_name(role.app, role_name, repository, workflows)
+                cached = _read_cached(dir_fd, cache_name, role.app, app.app_id, role_name,
+                                      repository, workflows, permissions, now)
+                if cached is not None:
+                    return cached
             jwt = app_jwt(app.app_id, key_fd, now)
         finally:
             os.close(key_fd)
@@ -708,8 +718,9 @@ def mint(role_name, repository, workflows=False, config=None, now=None, roles=No
         expires = int(datetime.datetime.fromisoformat(body["expires_at"]).timestamp())
         token = Token(value=body["token"], expires_at=expires,
                       permissions=dict(body["permissions"]), repository=repository,
-                      app=role.app, role=role_name)
-        _write_cached(dir_fd, cache_name, token, app.app_id, workflows)
+                      app=role.app, role=role_name, cached=cache)
+        if cache:
+            _write_cached(dir_fd, cache_name, token, app.app_id, workflows)
         return token
     finally:
         if dir_fd is not None:

@@ -589,6 +589,7 @@ class _Selftest:
                     ("cache", self.check_cache),
                     ("revoke", self.check_revoke),
                     ("malformed answer", self.check_malformed_answer),
+                    ("uncached mint", self.check_uncached_mint),
                     ("credential helper", self.check_credential_helper),
                     ("no secret", self.check_no_secret)):
                 self.check(name, function)
@@ -1476,6 +1477,43 @@ class _Selftest:
                     return f"{fault}: token exits {code}, stdout {out!r}, stderr {err!r}"
             finally:
                 self.stub.fault = None
+        return None
+
+    def check_uncached_mint(self):
+        config = dataclasses.replace(installation_tokens.load_config(), api=self.stub.url)
+        directory = installation_tokens.cache_directory()
+        shutil.rmtree(directory, ignore_errors=True)
+        token = installation_tokens.mint("lane", "nifeos/example", config=config, cache=False)
+        if token.cached:
+            return "an uncached mint returned a token marked cached"
+        if os.path.lexists(directory):
+            return "an uncached mint made the cache directory"
+        shared = installation_tokens.mint("lane", "nifeos/example", config=config)
+        files = self.cache_files()
+        if len(files) != 1:
+            return f"the default mint left {len(files)} cache files, want 1"
+        path = os.path.join(directory, files[0])
+
+        def held():
+            with open(path, "rb") as handle:
+                return handle.read()
+
+        before = held()
+        second = installation_tokens.mint("lane", "nifeos/example", config=config, cache=False)
+        if second.value == shared.value:
+            return "an uncached mint returned the cached token"
+        if held() != before:
+            return "an uncached mint changed the cache file"
+        self.stub.deleted.clear()
+        status = installation_tokens.revoke(second, config=config)
+        if status != 204:
+            return f"revoke returned {status}, want 204"
+        if self.stub.deleted != [second.value]:
+            return "revoke did not send the uncached token and no other"
+        if not os.path.exists(path) or held() != before:
+            return "revoke of an uncached token touched the cache file"
+        if installation_tokens.mint("lane", "nifeos/example", config=config).value != shared.value:
+            return "the default mint no longer returns the shared token"
         return None
 
     def answer_lines(self):
