@@ -215,13 +215,15 @@ record at a time. `junior-start <session>`, run outside every launched session, 
 as they do. A first start passes the
 admission, credit and disk limits of `start`, except that it is never queued; a fix passes none, as
 `continue` does today. It refuses, and the record waits as before, while the session that wrote it
-still runs, when no slot is free, when the pull request cannot be read, is not open or no longer
+still runs, when no slot is free, when another writing run works in the worktree (exit 2, under "A
+start refuses a worktree" below), when the pull request cannot be read, is not open or no longer
 names the junior as its owner, and when the record is not one `hand-off` would have written for that
 session. A detached start that fails once its state file is written leaves its report to `wait`.
 `withdraw <session>` removes a record nobody wants started, a cut-short one included, and prints
 `withdrawn <session>`; a launched session withdraws only its own. It does not stop a `junior-start`
 that already runs, so withdraw a `hand-off-starting` record only when none runs for that session.
-Every refusal is exit 1, or 2 when `continue` does not find the session or the fleet is paused, and
+Every refusal is exit 1, or 2 when `continue` does not find the session, the worktree is busy or the
+fleet is paused, and
 the first line on stderr says why. The names `hand-off`, `junior-start`
 and `withdraw` are provisional, minted 2026-12-22 (UTC) by lane/178-junior-start. `status` prints
 `hand-offs waiting <n>`, the count of the waiting records (always, 0 included), and lists each
@@ -259,17 +261,40 @@ when it cannot tell, with the exit code unchanged, then every row with
 its session's start directory as `dir=<path>` (the last field), its role as `agent=<role>`
 (`unknown` when neither its state file nor the ledger names one of `ROLES`), what it works on as
 `target=<target>` (`pull_request`, else `issue`, else `repository`, else `-`), and whether its
-process lives as `alive=<yes|no>`, by the check the next admission's `reclaim_stale` applies, the
-queue, then `reviews waiting <n>` (always, 0 included), the number of reviews that wait in the
+process lives as `alive=<yes|no>`, by the check the next admission's `reclaim_stale` applies, then
+`continues <n>` (always, 0 included) and one line for each session whose launcher holds its lock and
+that no live row names, in the order of their names, as `continue <session> agent=<role>
+target=<target> dir=<path>` (both line names provisional, minted 2026-12-23 (UTC)), the queue, then
+`reviews waiting <n>` (always, 0 included), the number of reviews that wait in the
 host's review list (`script/review_wait`), and one line for each entry of it, the waiting ones
 first, `review <owner>/<repo>#<N> state=<waiting|running> owner=<owner> requested=<time>
 failures=<n>`, without the brief; then the hand-offs, the policy source, the unfinished count and
 the budget, reading the state under the lock without reclaiming or writing it. An admitted row
 records that directory in `dir`; a row without one reads its session's state file, else opencode's
-export, else `unknown`. `continue` takes no slot. The disk floor runs the policy's `prune_command`
+export, else `unknown`. `continue` takes no slot, and `status` lists it under `continues` while it
+runs. The disk floor runs the policy's `prune_command`
 once before refusing and prints the dry run's held list (every whitespace-bounded `--remove`
 deleted, never an added `--force`) when that does not free enough; the credit fallback sums the
 launcher's own session state `cost` lines. The example policy is `orchestrator.example.toml`.
+
+A start refuses a worktree where another run works (nifeos/agent_workflow#388). A run writes when
+its role is `senior-engineer`, `lane`, `junior-engineer` or `technical-writer` and it is not a seat
+lane (it names no `--issue`). A `start`, a `drain` and a `junior-start` of a first start are checked
+when the run writes and names a `--pull-request`; `continue` is never checked. A checked start is
+refused when another writing run is alive whose start directory has the same real path: a row of the
+state with `writes` true, that `dir` and a live pid, or a session whose launcher holds its lock and
+that no live row with a `writes` key names (its role, issue and directory come from its state file,
+else its role from the ledger and its directory from opencode's export). A run that is ending is not
+another run, so the check repeats for 2 s (`BUSY_SECONDS`), at least twice, and refuses only when
+the last try still finds the run. The test of the rows and the write of `dir` and `writes` on the
+new row are in one hold of the state's lock, so of two starts on one directory at one moment one is
+refused. The refusal is exit 2 and one line, `opencode_junior: the <role> <session> still runs in
+<directory>; nothing started`, or, for a handed-off start, `opencode_junior: the <role> <session> in
+<directory> still runs; start its junior once it ends`. It releases the row and leaves no session,
+state file, queue entry or lease. A start that finds no free slot is queued without the check, and
+`drain` checks it when it lets it go: a refused one is dropped with the `dropped the queued start
+of` line, and `drain` goes on to the next entry. The names `writes`, `BUSY_SECONDS` and
+`WRITING_ROLES` are provisional, minted 2026-12-23 (UTC).
 
 `start` refuses a new lane while the unfinished pull requests are at the policy's `unfinished_limit`
 (default 24). A new lane is a start whose role is `senior-engineer` or `lane` and that names no
@@ -611,7 +636,10 @@ plan, its five-hour window are shared by the whole fleet; once either is used up
 is refused until it resets. At the five-hour limit the gateway answers 429 with the time to wait,
 and opencode waits it out, so a session goes silent until its timeout instead of ending with an
 error. No command here reads the allowance: only the Token Pass tab of Vercel's dashboard shows it.
-`continue` does not check that the session belongs to that worktree beyond the export's directory.
+The check for a busy worktree does not find a seat lane that moved into its own worktree, a run
+started outside this launcher, or a run whose directory cannot be read; and a `continue` is never
+refused, also when it begins between the scan and the claim of a start. `continue` does not check
+that the session belongs to that worktree beyond the export's directory.
 The last message is the last text event, so a junior that ends on a tool error reports its previous
 text. The brief or message is one command-line argument,
 so the operating system's limit on one argument bounds its size. opencode 2.2.0 takes the
@@ -925,6 +953,10 @@ SWEEP_ROLE = 'shepherd'
 SEAT_OWNER = 'repo-owner:{repository}'
 LANE_ROLES = ('senior-engineer', 'lane')
 REVIEW_ROLE = 'pull-request-reviewer'
+# The roles whose run writes in the directory it starts in, unless it is a seat lane, and how long a
+# start waits for another such run there to end. Names: provisional, minted 2026-12-23 (UTC).
+WRITING_ROLES = (*LANE_ROLES, AGENT, 'technical-writer')
+BUSY_SECONDS = 2.0
 # The launched roles that may start a reviewer in the foreground: a senior for its own plan and
 # final reviews, and the shepherd for the `review` route (nifeos/agent_workflow#294).
 REVIEW_PARENTS = LANE_ROLES + ('shepherd',)
@@ -1002,6 +1034,11 @@ class Capped(Refusal):
 class SonnetRefused(Refusal):
     """A Claude Sonnet senior that the pull request does not prove due, or that already runs or has
     started too often. Name: provisional, minted 2026-12-22 (UTC)."""
+
+
+class Busy(Refusal):
+    """A start in a directory where another writing run is alive. Name: provisional, minted
+    2026-12-23 (UTC)."""
 
 
 def role_model(role, routes=None):
@@ -1631,14 +1668,28 @@ def launcher_running(session):
     except FileNotFoundError:
         return False
     try:
+        # A shared probe: a holder blocks it, and two scans at one moment do not read each
+        # other's as a live run.
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except BlockingIOError:
             return True
         fcntl.flock(fd, fcntl.LOCK_UN)
         return False
     finally:
         os.close(fd)
+
+
+def running_sessions():
+    """The sorted sessions whose lock a launcher holds, from the `.lock` files beside the session
+    states. Name: provisional, minted 2026-12-23 (UTC)."""
+    directory = os.path.dirname(session_path('x', '.lock'))
+    try:
+        names = os.listdir(directory)
+    except FileNotFoundError:
+        return []
+    found = (name[:-len('.lock')] for name in names if name.endswith('.lock'))
+    return sorted(session for session in found if launcher_running(session))
 
 
 def alive(pid):
@@ -2820,7 +2871,16 @@ def start_run(args, admitted, held):
         if not decision['admitted']:
             print(f"orchestrator: queued {decision['position']} ({decision['reason']})")
             return 0
-    record_row_directory(state_path, session, os.path.realpath(args.worktree))
+    writes = role in WRITING_ROLES and issue is None
+    try:
+        claim_directory(state_path, session, args.worktree, writes,
+                        writes and args.pull_request is not None, handed_off=handed_off)
+    except BaseException:
+        try:
+            orchestrator.release(session, state_path)
+        except orchestrator.Error as err:
+            raise Failure(str(err))
+        raise
     if not args.session:
         agent = mint_junior(ids, session, parent, model, role)
     host = local_host()
@@ -2934,9 +2994,9 @@ def run_drain(args):
                 orchestrator.release(session, orchestrator.default_state_path())
             except orchestrator.Error as failed:
                 raise Failure(str(failed))
-            # A capped or refused Sonnet entry is dropped, so that it does not hold the ones
-            # behind it.
-            if not isinstance(err, (Capped, SonnetRefused)):
+            # A capped, busy or refused Sonnet entry is dropped, so that it does not hold the
+            # ones behind it.
+            if not isinstance(err, (Capped, SonnetRefused, Busy)):
                 raise
             print(f"opencode_junior: dropped the queued start of {result['request'].get('lane')}: "
                   f"{err}", file=sys.stderr)
@@ -3249,6 +3309,20 @@ def run_status(args, count=None, now=None):
               f"started={row['started']} heartbeat={row['heartbeat']} pid={row['pid']} "
               f"agent={row_agent(row)} target={row_target(row)} alive={row_alive(row)} "
               f"dir={status_row_directory(row)}")
+    held = running_sessions()
+    try:
+        later = orchestrator.snapshot(orchestrator.default_state_path())
+    except orchestrator.Error as err:
+        raise Failure(str(err))
+    # A start admitted since the first snapshot is a row, not a `continue`.
+    named = {row['session'] for snapshot in (state, later) for row in snapshot['rows']
+             if orchestrator.is_alive(row['pid'])}
+    continues = [session for session in held if session not in named]
+    print(f'continues {len(continues)}')
+    for session in continues:
+        row = {'session': session}
+        print(f"continue {session} agent={row_agent(row)} target={row_target(row)} "
+              f"dir={status_row_directory(row)}")
     print(f"queue {len(state['queue'])}")
     for position, entry in enumerate(state['queue'], 1):
         stored = entry.get('args') or {}
@@ -3307,21 +3381,82 @@ def launcher_session_row(session):
     return False, None
 
 
-def record_row_directory(state_path, session, directory):
-    """Record the session's start directory on its orchestrator row, when it has one."""
+def claim_directory(state_path, session, directory, writes, checked, handed_off=False,
+                    sleep=time.sleep):
+    """Record on the session's row the directory it starts in and whether it writes. A `checked`
+    start raises Busy while another writing run is alive in that directory, and tries again for
+    `BUSY_SECONDS` first, since a run that is ending is not another run. The test of the rows and
+    the write are in one hold of the state's lock, so of two starts on one directory at one moment
+    one is refused. Name: provisional, minted 2026-12-23 (UTC)."""
     orchestrator = load_orchestrator()
-    try:
-        with orchestrator.locked(state_path):
-            state = orchestrator.load_state(state_path)
-            changed = False
-            for row in state['rows']:
-                if row.get('session') == session and row.get('dir') != directory:
-                    row['dir'] = directory
-                    changed = True
-            if changed:
-                orchestrator.save_state(state_path, state)
-    except orchestrator.Error as err:
-        raise Failure(str(err))
+    ids = load_agent_id()
+    real = os.path.realpath(directory)
+    # what the ledger or an export gave, so that each is read once for a session
+    roles, exported = {}, {}
+
+    def role_of(other, state):
+        if state is not None:
+            return state_role(state)
+        if other not in roles:
+            roles[other] = session_role(ids, other)
+        return roles[other]
+
+    def directory_of(other, state):
+        found = state.get('worktree') if state is not None else None
+        if not (isinstance(found, str) and found):
+            if other not in exported:
+                exported[other] = status_row_directory({'session': other})
+            found = exported[other]
+        return None if found == 'unknown' else os.path.realpath(found)
+
+    def scan():
+        """The sessions of the writing runs that hold their lock in the directory."""
+        found = []
+        for other in running_sessions():
+            if other == session:
+                continue
+            state = read_state(session_path(other, '.json'))
+            if (role_of(other, state) in WRITING_ROLES and not (state or {}).get('issue')
+                    and directory_of(other, state) == real):
+                found.append(other)
+        return found
+
+    began = time.monotonic()
+    tries = 0
+    while True:
+        held = scan() if checked else []
+        busy = None
+        try:
+            with orchestrator.locked(state_path):
+                state = orchestrator.load_state(state_path)
+                if checked:
+                    live = [row for row in state['rows']
+                            if row.get('session') != session
+                            and orchestrator.is_alive(row.get('pid'))]
+                    known = {row.get('session') for row in live if 'writes' in row}
+                    busy = next((row.get('session') for row in live
+                                 if row.get('writes') and row.get('dir')
+                                 and os.path.realpath(row['dir']) == real), None)
+                    busy = busy or next((other for other in held if other not in known), None)
+                if busy is None:
+                    changed = False
+                    for row in state['rows']:
+                        if row.get('session') == session:
+                            row.update(dir=real, writes=writes)
+                            changed = True
+                    if changed:
+                        orchestrator.save_state(state_path, state)
+                    return
+        except orchestrator.Error as err:
+            raise Failure(str(err))
+        tries += 1
+        if tries >= 2 and time.monotonic() - began >= BUSY_SECONDS:
+            break
+        sleep(0.05)
+    role = role_of(busy, read_state(session_path(busy, '.json')))
+    if handed_off:
+        raise Busy(f'the {role} {busy} in {real} still runs; start its junior once it ends')
+    raise Busy(f'the {role} {busy} still runs in {real}; nothing started')
 
 
 def status_row_directory(row):
@@ -5675,6 +5810,29 @@ def selftest_hand_off(expect):
                    [(1, f'opencode_junior: the hand-off of {name} is not one that hand-off writes')
                     for name in (forged, forged, mine, mine, mine, junior, junior)])
             write_hand_off(mine, good, 'x')
+            other = mint_session()
+            write_state(session_path(other, '.json'),
+                        {'session': other, 'agent': AGENT, 'worktree': os.path.realpath(tree)})
+            orchestrator_pass = load_beside(
+                'orchestrator_pass', os.path.join(ROOT, 'script', 'orchestrator_pass.py'))
+            before = len(ids.read_rows(ids.default_ledger()))
+            held = take_lock(session_path(other, '.lock'))
+            try:
+                r = run('junior-start', mine, **said)
+            finally:
+                os.close(held)
+                os.unlink(session_path(other, '.lock'))
+                os.unlink(session_path(other, '.json'))
+            state = orchestrator.snapshot(orchestrator.default_state_path())
+            line = r.stderr.split('\n')[0]
+            expect('busy hand-off a junior-start on a busy directory waits',
+                   (r.returncode, line, [record['session'] for record in hand_offs()],
+                    [row for row in state['rows'] if row['session'] == mine], state['queue'],
+                    len(ids.read_rows(ids.default_ledger())) - before,
+                    orchestrator_pass.classify(line.removeprefix('opencode_junior: '), good)),
+                   (2, f'opencode_junior: the junior-engineer {other} in '
+                       f'{os.path.realpath(tree)} still runs; start its junior once it ends',
+                    [mine], [], [], 0, 'senior-runs'))
             watched.append(mine)
             r = run('junior-start', mine, **said)
             run('wait', mine, '--timeout', '60')
@@ -5733,6 +5891,265 @@ def selftest_hand_off(expect):
                 with contextlib.suppress(ProcessLookupError, PermissionError):
                     os.kill(pid, signal.SIGKILL)
         for name, value in previous.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
+def selftest_busy(expect):
+    """A start refuses a worktree where another writing run works (#388), and `status` lists each
+    live `continue`. The locks are the test's own; no model, no network."""
+    names = ('XDG_CACHE_HOME', 'XDG_STATE_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
+             'AGENT_WORKFLOW_LEDGER', 'FAKE_OPENCODE_EXPORT', 'FAKE_OPENCODE_EXPORT_DIRECTORY')
+    saved = {name: os.environ.get(name) for name in names}
+    real_run_junior = globals()['run_junior']
+    real_loader = globals()['load_orchestrator']
+    held = {}
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = os.path.realpath(tmp)
+            os.environ['XDG_CACHE_HOME'] = os.path.join(tmp, 'cache')
+            os.environ['XDG_STATE_HOME'] = os.path.join(tmp, 'state')
+            os.environ['AGENT_WORKFLOW_LEDGER'] = os.path.join(tmp, 'agents.jsonl')
+            os.environ.pop('FAKE_OPENCODE_EXPORT', None)
+            os.environ.pop('FAKE_OPENCODE_EXPORT_DIRECTORY', None)
+            policy = os.path.join(tmp, 'policy.toml')
+            with open(policy, 'w', encoding='utf-8') as f:
+                f.write('[host]\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\nreserve_usd = 1.0\n'
+                        'unfinished_exempt = ["o/r#9"]\n\n[remediate]\nprune_command = ""\n\n'
+                        '[queue]\norder = "oldest-waiting-first"\n')
+            os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
+            work, elsewhere, link = (os.path.join(tmp, name) for name in ('work', 'else', 'link'))
+            os.mkdir(work)
+            os.mkdir(elsewhere)
+            os.symlink(work, link)
+            brief = os.path.join(tmp, 'brief.md')
+            with open(brief, 'w', encoding='utf-8') as f:
+                f.write('carry it out')
+            orchestrator = load_orchestrator()
+            path = orchestrator.default_state_path()
+            ids = load_agent_id()
+            globals()['run_junior'] = lambda *a: ('', 0, 0)
+
+            def state_of(rows=(), queue=()):
+                orchestrator.save_state(path, {'rows': list(rows), 'queue': list(queue),
+                                               'last_prune': None})
+
+            def row(session, pid=None, **fields):
+                return {'session': session, 'owner': 'none', 'lane': 'lane',
+                        'started': '2026-01-01T00:00:00Z', 'heartbeat': '2026-01-01T00:00:00Z',
+                        'pid': os.getpid() if pid is None else pid, **fields}
+
+            def ledger_rows():
+                return len(ids.read_rows(ids.default_ledger()))
+
+            def hold(session, state=None):
+                if state is not None:
+                    write_state(session_path(session, '.json'), {'session': session, **state})
+                held[session] = take_lock(session_path(session, '.lock'))
+
+            def let_go():
+                for session, fd in list(held.items()):
+                    os.close(fd)
+                    for ending in ('.lock', '.json'):
+                        with contextlib.suppress(FileNotFoundError):
+                            os.unlink(session_path(session, ending))
+                    del held[session]
+
+            def arguments(**fields):
+                values = {'worktree': work, 'brief': brief, 'parent': 'none', 'timeout': 30,
+                          'agent': 'senior-engineer', 'pull_request': 'o/r#3'}
+                values.update(fields)
+                return queued_start({'args': values})
+
+            def outcome_of(thunk):
+                """Exit, first line on stderr, the rows' sessions, the queue's length and the rows
+                the ledger gained, with the refusals handled as `main` does."""
+                out, err = io.StringIO(), io.StringIO()
+                before = ledger_rows()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    try:
+                        code = thunk()
+                    except Refusal as exc:
+                        print(f'opencode_junior: {exc}', file=sys.stderr)
+                        code = 2
+                    except Failure as exc:
+                        print(f'opencode_junior: {exc}', file=sys.stderr)
+                        code = 1
+                state = orchestrator.load_state(path)
+                return (code, err.getvalue().split('\n')[0],
+                        [each['session'] for each in state['rows']], len(state['queue']),
+                        ledger_rows() - before)
+
+            def start(**fields):
+                return outcome_of(lambda: run_start(arguments(**fields)))
+
+            def refused(session, rows=()):
+                return (2, f'opencode_junior: the junior-engineer {session} still runs in {work}; '
+                           'nothing started', list(rows), 0, 0)
+
+            def started(rows=()):
+                return (0, '', list(rows), 0, 1)
+
+            junior = {'agent': AGENT, 'worktree': work, 'status': 'ended'}
+            other = mint_session()
+            got = []
+            for fields in ({}, {'worktree': link}, {'worktree': elsewhere}):
+                state_of([row(other, writes=True, dir=work)])
+                got.append(start(**fields))
+            with subprocess.Popen(['true']) as ended:
+                pass
+            state_of([row(other, ended.pid, writes=True, dir=work)])
+            got.append(start())
+            # the dead row is gone at admission, which says so
+            stale = f'orchestrator: reclaimed stale row {other} (pid {ended.pid} gone)'
+            expect('busy row', got, [refused(other, [other]), refused(other, [other]),
+                                     started([other]), (0, stale, [], 0, 1)])
+
+            state_of()
+            hold(other, junior)
+            got = [start()]
+            let_go()
+            os.environ['FAKE_OPENCODE_EXPORT'] = '1'
+            os.environ['FAKE_OPENCODE_EXPORT_DIRECTORY'] = work
+            hold(other)
+            got.append(start())
+            del os.environ['FAKE_OPENCODE_EXPORT']
+            got.append(start())
+            let_go()
+            expect('busy continue', got, [refused(other), refused(other), started()])
+
+            hold(other, junior)
+            got = [start(agent=REVIEW_ROLE), start(agent='research-gatherer'),
+                   start(agent=SWEEP_ROLE), start(pull_request=None, issue='o/r#9'),
+                   start(agent=AGENT, pull_request=None)]
+            let_go()
+            expect('busy exempt', got, [started()] * 5)
+
+            got = []
+            for fields in ({'agent': REVIEW_ROLE}, {'agent': SEAT_ROLE},
+                           {'agent': 'senior-engineer', 'issue': 'o/r#9'}):
+                hold(other, {'worktree': work, **fields})
+                got.append(start())
+                let_go()
+            expect('busy other', got, [started()] * 3)
+
+            mine = mint_session()
+            state_of([row(mine)])
+            hold(other, junior)
+            slept = []
+
+            def release_it(seconds):
+                slept.append(seconds)
+                if other in held:
+                    let_go()
+
+            got = outcome_of(lambda: claim_directory(path, mine, work, True, True,
+                                                     sleep=release_it))
+            let_go()
+            expect('busy ending', (got, bool(slept)), ((None, '', [mine], 0, 0), True))
+
+            second = mint_session()
+            state_of(queue=[
+                {'requested': f'2026-01-01T00:00:0{number}Z', 'owner': 'none', 'lane': lane,
+                 'args': {'worktree': tree, 'brief': brief, 'parent': 'none', 'timeout': 30,
+                          'agent': 'senior-engineer', 'pull_request': 'o/r#3',
+                          'session': session}}
+                for number, lane, tree, session in ((1, 'first', work, mine),
+                                                    (2, 'second', elsewhere, second))])
+            hold(other, junior)
+            got = outcome_of(lambda: run_drain(None))
+            let_go()
+            expect('busy queue', got,
+                   (0, f'opencode_junior: dropped the queued start of first: the junior-engineer '
+                       f'{other} still runs in {work}; nothing started', [], 0, 1))
+
+            state_of([row(mine), row(second)])
+
+            def race():
+                reader, writer = os.pipe()
+                sys.stdout.flush()
+                sys.stderr.flush()
+                children = []
+                for session in (mine, second):
+                    pid = os.fork()
+                    if pid == 0:
+                        code = 1
+                        try:
+                            os.read(reader, 1)
+                            claim_directory(path, session, work, True, True)
+                            code = 0
+                        except Busy:
+                            code = 2
+                        finally:
+                            os._exit(code)
+                    children.append(pid)
+                os.write(writer, b'gg')
+                codes = [os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) for pid in children]
+                os.close(reader)
+                os.close(writer)
+                return sorted(codes)
+
+            got = outcome_of(race)
+            expect('busy race',
+                   (got, sum('writes' in each for each in orchestrator.load_state(path)['rows'])),
+                   (([0, 2], '', [mine, second], 0, 0), 1))
+
+            listed, rowed, probed = sorted(mint_session() for _ in range(3))
+            admitted = mint_session()
+
+            def shown():
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = run_status(None)
+                lines = out.getvalue().split('\n')
+                return (code, [line for line in lines
+                               if line.startswith(('slots ', 'continues ', 'continue '))])
+
+            def seen():
+                result = []
+                got = outcome_of(lambda: result.append(shown()) or result[0][0])
+                return got, result[0][1]
+
+            state_of([row(rowed, writes=True, dir=work)])
+            hold(listed, {**junior, 'pull_request': 'o/r#3'})
+            hold(rowed)
+            os.makedirs(os.path.dirname(session_path(probed, '.lock')), exist_ok=True)
+            probe = os.open(session_path(probed, '.lock'), os.O_RDWR | os.O_CREAT, 0o600)
+            fcntl.flock(probe, fcntl.LOCK_SH)
+            try:
+                got = [seen()]
+            finally:
+                os.close(probe)
+                os.unlink(session_path(probed, '.lock'))
+            let_go()
+            state_of()
+            got.append(seen())
+            module = load_orchestrator()
+
+            def credit_state():
+                state_of([row(admitted, writes=True, dir=work)])
+                hold(admitted)
+                return None, 0.0
+
+            module.credit_state = credit_state
+            globals()['load_orchestrator'] = lambda: module
+            got.append(seen())
+            globals()['load_orchestrator'] = real_loader
+            let_go()
+            line = f'continue {listed} agent={AGENT} target=o/r#3 dir={work}'
+            # the last view's `slots` line is the first snapshot's, taken before the admission
+            expect('status continues', got,
+                   [((0, '', [rowed], 0, 0), ['slots 1/9', 'continues 1', line]),
+                    ((0, '', [], 0, 0), ['slots 0/9', 'continues 0']),
+                    ((0, '', [admitted], 0, 0), ['slots 0/9', 'continues 0'])])
+    finally:
+        globals()['run_junior'] = real_run_junior
+        globals()['load_orchestrator'] = real_loader
+        for fd in held.values():
+            os.close(fd)
+        for name, value in saved.items():
             if value is None:
                 os.environ.pop(name, None)
             else:
@@ -7443,11 +7860,13 @@ def selftest_orchestrator(expect):
                 unfinished(0, fail='api')
                 globals()['detach'] = lambda *a: 0
                 globals()['git_out'] = lambda *a: 'x'
+                lane_tree = os.path.join(work, 'lane-tree')
+                os.mkdir(lane_tree)
                 said = [called(lambda: run_start(gate_args(**fields)))[1] for fields in (
                     {'agent': REVIEW_ROLE},
                     {'handed_off': True, 'pull_request': 'o/r#3'},
                     {'agent': 'senior-engineer', 'pull_request': 'o/r#3', 'detach': True},
-                    {'agent': 'lane', 'pull_request': 'o/r#3'},
+                    {'agent': 'lane', 'pull_request': 'o/r#3', 'worktree': lane_tree},
                     {'agent': SEAT_ROLE, 'repository': 'o/r'},
                     {'agent': SWEEP_ROLE, 'detach': True})]
                 globals()['detach'], globals()['git_out'] = real_detach, real_git_out
@@ -10020,6 +10439,7 @@ def selftest_cases():
     selftest_seat_lanes(expect)
     selftest_nested_reviewers(expect)
     selftest_hand_off(expect)
+    selftest_busy(expect)
     selftest_claude(expect)
     selftest_sonnet_senior(expect)
     selftest_reap(expect)
