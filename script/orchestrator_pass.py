@@ -5,8 +5,8 @@ sweep when it is due, then seat repository owners.
 `script/orchestrator` imports this module for `pass`, `take` and `status`; it is not a command. A
 pass calls no model and waits for no run. It starts, in this order, the plan and final reviews that
 wait, the junior hand-offs that wait (oldest first), the starts that the launcher queued, the
-seniors for the juniors that ended and that nobody took, the sweep that is due, the watch runs that
-ended runs ask for, and then a repository owner in each repository that passes the seating tests of
+seniors for the juniors that ended and that nobody took, the Claude Sonnet seniors that are due,
+the sweep that is due, the watch runs that ended runs ask for, and then a repository owner in each repository that passes the seating tests of
 `skills/queue/SKILL.md` ("Seating owners"), within the limits below. A person runs it, or the timer
 that `script/orchestrator timer on` installs; nothing here starts, enables or installs a unit.
 
@@ -18,6 +18,8 @@ last 24 hours' starts; `sweep`, `at`, the time a pass last tried to start a swee
 junior session `ended`, the end it is about, `at`, `step` (`releasing`, `started`, `resting` or
 `done`), `failures`, for `releasing` and `started`, `written`, the time the pass writes on the lane
 line with `none`, and, for an end that `take` claimed, `taken`, the time of the claim;
+`sonnets`, per pull request with a trusted `STOP sonnet-fallback`, `event`, `since` and `at`
+(`script/orchestrator_sonnets.py`);
 `repositories`, the list of repositories with a ledger, as `at` and `names`, or empty; `seats`, per
 repository `at`, the time a pass last tried to seat it or failed to read it; `checked`, per
 repository `at` and `activity`, written when the full check found no work, with `cap`, true, when
@@ -30,7 +32,8 @@ pass, because the count of starts is unknown. A pass that holds the lock and fai
 `<time> pass: failed <error>` there and exits 1. The folder `pass-briefs/` (0700) holds one brief
 for each repository a pass seated, `<owner>--<repository>.md` (0600), `sweep.md` (0600) for the
 sweeps, `watch--<owner>--<repository>--<N>.md` (0600) for each watch run and `return--<session>.md`
-(0600) for each junior a pass returned a senior to; each stays, because a queued start keeps its
+(0600) for each junior a pass returned a senior to, and
+`sonnet--<owner>--<repo>--<N>.md` (0600) for each Sonnet senior; each stays, because a queued start keeps its
 path and reads it later.
 `drain-<pid>-<n>.log` (0600) holds the output of the `n`th `drain` of the pass whose process is
 `<pid>`. The pass removes it when the command has ended, and leaves it otherwise.
@@ -52,8 +55,8 @@ hexadecimal digits and is a directory. Anything else gives none: the pass notes 
 itself, its hand-offs, its queued starts (a queued seat or sweep included) and the seniors it
 returns use the code of this checkout. After a move that goes on, the state is read again, and a
 fleet paused meanwhile ends the pass (`paused`). End when no slot is free
-(`slots-full`). When no review, hand-off or queued start waits and the free slots less those spoken
-for are under `SEAT_SLOTS`, end without a read of GitHub (`seat-slots`), unless a sweep is due or an
+(`slots-full`). When no review, hand-off or queued start waits and every free slot is spoken for,
+end without a read of GitHub (`seat-slots`), unless a sweep is due or an
 ended junior waits to be returned to. A ledger that cannot be read fails the pass before anything
 starts. End on the daily limit (`daily-limit`, `[pass] starts_per_day`). End on
 `credit-<word>` when the word allows nothing and no review waits: reviews run on the Claude
@@ -110,7 +113,8 @@ still the pass's own: `none`, with exactly the record's `written`. A pass starts
 on a lane that a Flash senior specified, and holds the others, leaving the line, as `return-held
 <pull request> (<why>)`: `claude lane`, `unknown parent`, `security` (the label, or 100 labels),
 `sonnet fallback` (a comment line `STOP sonnet-fallback`, or over 100 comments), `no worktree` and
-`over the limit` (`RETURN_LIMIT` senior starts on the pull request in 24 hours). Where the line is
+`over the limit` (`RETURN_LIMIT` senior starts on the pull request in 24 hours). A lane held as
+`sonnet fallback` is the next step's. Where the line is
 the pass's own, the hold writes the junior's owner back in the same pass, as giving up does below,
 and then counts `return-held`; when that edit fails, the record stays `releasing` for the next pass.
 
@@ -138,6 +142,10 @@ failure that finds such a senior makes the record `started`. Each time it counts
 <pull request>`; a failed edit keeps the record for the next pass. Writing an owner back needs no
 slot and no start once the pass gets this far; one that ends before this step (`slots-full`,
 `daily-limit` or `credit-<word>`) leaves it for a later pass.
+
+THE SONNET SENIORS. After the returns and before the sweep, a pass starts the Claude Sonnet senior
+of each lane that is due, or releases the lane for the next pass
+(`script/orchestrator_sonnets.py`, "THE SONNET SENIORS").
 
 THE SWEEP. The hourly sweep of `skills/queue/SKILL.md` ("The hourly sweep") starts after the queued
 starts and before the seats, when a slot is free, the day has a start left, the credit word allows
@@ -247,12 +255,14 @@ session states on this host; `credit_word` gives the rule. A timeout counts as a
 opencode waits without an error at the provider's five-hour limit.
 
 A DRY RUN does not fetch or move its checkout. It takes no lock, runs no `stable_worktree make`,
-`review_wait`, `junior-start`, `drain`, `wait` or `start`, assumes that each start succeeds and
+`review_wait`, `junior-start`, `drain`, `wait` or `start`, runs no command for the Sonnet seniors
+but `git remote get-url origin` and `git worktree list --porcelain`, assumes that each start succeeds and
 writes no file of the pass; reading the state may create the launcher's own
 `orchestrator.json.lock`. It prints `would start review <pull request>`, `would start junior
 <session> <pull request>`, `would start queued <owner> <lane>`, `would return <pull request>` or
 `skip return <pull request> <why>` (after the one read; it runs no `wait` and edits nothing), `would
-sweep` or `skip sweep <word>`, `would watch <pull request>`, `would hold <repository> (<session>
+sweep` or `skip sweep <word>`, `would watch <pull request>`, `would start sonnet <pull request>`, `would release <pull request>` or `skip sonnet
+<pull request> <reason>`, `would hold <repository> (<session>
 <session>)`, `would seat
 <repository> (<reference>)` and, for each repository it drops, `skip <repository> <reason>`.
 
@@ -336,7 +346,9 @@ provisional, minted 2026-12-23 (UTC) by lane/474-pass-watches; `Round.owner_seat
 and the words `cap`, `seat-skip`, `seats-max` and `unfinished`, provisional, minted 2026-12-23 (UTC)
 by lane/388-pass-seat-policy; `take`, `TAKE_SECONDS`, `lane_runs`, the key `taken` and the word
 `untracked`, provisional, minted 2026-12-23 (UTC) by lane/388-return-during-sweep; `Round.run_root`
-and the word `worktree-failed`, provisional, minted 2026-12-23 (UTC) by lane/388-pass-worktree.
+and the word `worktree-failed`, provisional, minted 2026-12-23 (UTC) by lane/388-pass-worktree;
+`Round.sonnets`, provisional, minted 2026-12-23 (UTC) by lane/388-pass-sonnet-senior, whose other
+names `script/orchestrator_sonnets.py` lists.
 """
 
 import contextlib
@@ -743,8 +755,8 @@ def session_states(junior):
 
 
 def well_formed(memory):
-    """Whether the seats' three keys of `pass.json`, the sweep's, the watch runs', the returns' and
-    the holds' have their shapes."""
+    """Whether the seats' three keys of `pass.json`, the sweep's, the watch runs', the returns',
+    the Sonnet seniors' and the holds' have their shapes."""
     if 'holds' in memory:
         holds = memory['holds']
         if not (isinstance(holds, dict) and parse_time(holds.get('since'))
@@ -766,6 +778,12 @@ def well_formed(memory):
     if not (isinstance(watches, dict) and all(
             isinstance(entry, dict) and parse_time(entry.get('at'))
             for entry in watches.values())):
+        return False
+    sonnets = memory['sonnets']
+    if not (isinstance(sonnets, dict) and all(
+            isinstance(entry, dict) and isinstance(entry.get('event'), str)
+            and parse_time(entry.get('since')) and parse_time(entry.get('at'))
+            for entry in sonnets.values())):
         return False
     returns = memory['returns']
     if not (isinstance(returns, dict) and all(
@@ -1287,7 +1305,8 @@ class Round:
         except (OSError, ValueError) as err:
             raise self.junior.Failure(f'{path}: cannot parse: {err}')
         if isinstance(memory, dict):
-            for key in ('repositories', 'seats', 'checked', 'sweep', 'watches', 'returns'):
+            for key in ('repositories', 'seats', 'checked', 'sweep', 'watches', 'returns',
+                        'sonnets'):
                 memory.setdefault(key, {})
         if not (isinstance(memory, dict) and isinstance(memory.get('hand_offs'), dict)
                 and isinstance(memory.get('starts'), list)
@@ -1405,7 +1424,7 @@ class Round:
         due = sweep_word(self.junior, self.module, state, self.memory, self.clock()) is None
         ends = ended_juniors(self.junior, self.module, state, self.memory, self.clock())
         if (not reviews and not records and not state['queue'] and not ends
-                and free - self.held(state) < SEAT_SLOTS and not due):
+                and free - self.held(state) < 1 and not due):
             return self.end(records, 'seat-slots')
         limit = policy['starts_per_day']
         if len(self.memory['starts']) >= limit:
@@ -1435,6 +1454,9 @@ class Round:
         if stop is not None and stop[0] in STOPS:
             return self.finish()
         free, allowed, stopped = self.returns(free, limit, allowed)
+        if stopped:
+            return self.finish()
+        free, allowed, stopped = self.sonnets(free, limit, allowed)
         if stopped:
             return self.finish()
         free, allowed, stopped = self.sweep(free, limit, allowed)
@@ -2089,6 +2111,21 @@ class Round:
         self.done(found)
         if said != 'other':
             self.notes.append(f'return-given-up {pull_request}')
+
+    # -- the Sonnet seniors --
+
+    def sonnets(self, free, limit, allowed):
+        """Start the Claude Sonnet seniors that are due (`script/orchestrator_sonnets.py`):
+        `(free, allowed, stop)`, where `stop` ends the pass's new starts."""
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'orchestrator_sonnets.py')
+        step = self.junior.load_beside('orchestrator_sonnets', path)
+        passing = types.SimpleNamespace(
+            HAND_OFF_MINUTES=HAND_OFF_MINUTES, RETURN_MAY_ARM=RETURN_MAY_ARM,
+            START_SECONDS=START_SECONDS, STOP_SECONDS=STOP_SECONDS, ReadFailed=ReadFailed,
+            parse_time=parse_time, stamp=stamp, session_states=session_states,
+            ledger_agents=ledger_agents, lane_runs=lane_runs, return_entry=return_entry,
+            reowned=reowned)
+        return step.sonnets(self, passing, free, limit, allowed)
 
     # -- the sweep --
 
@@ -2980,11 +3017,19 @@ def selftest(junior, module):
             self.answers = answers or {}
             self.calls = []
             self.spawned = []
-            # the calls of `stable_worktree`, apart, so that `calls` holds those of the launcher
+            # the calls of `git` and `stable_worktree`, apart, so that `calls` holds those of the
+            # launcher
+            self.gits = []
             self.moves = []
             self.makes = []
 
         def __call__(self, argv, seconds, stop_seconds):
+            if argv[0] == 'git':
+                self.gits.append(argv)
+                env = {name: value for name, value in os.environ.items()
+                       if not name.startswith('GIT_')}
+                done = subprocess.run(argv, env=env, capture_output=True, text=True)
+                return done.returncode, done.stdout, done.stderr, False
             if os.path.basename(argv[1]) == 'stable_worktree':
                 if argv[2] == 'make':
                     self.makes.append(argv)
@@ -3017,8 +3062,36 @@ def selftest(junior, module):
         def __init__(self, remaining=5000, fails=None, core=5000, world=None):
             self.remaining, self.core, self.fails, self.calls = remaining, core, fails, []
             self.world = world or World()
+            # the reads for the Sonnet seniors, apart, so that `calls` holds the others
+            self.reads = []
+
+        def sonnet_read(self, args):
+            """The answer to a read for the Sonnet seniors, or None for any other."""
+            if args[:2] == ('api', '--paginate'):
+                self.reads.append(args)
+                if self.world.members_fail:
+                    raise junior.Failure('gh: no members')
+                return 'm\n'
+            nodes = [dict(node, body=getattr(self, 'pulls', {}).get(
+                f"nifeos/r#{node['number']}", node)['body']) for node in self.world.lanes]
+            if 'query=' + stale_query in args:
+                self.reads.append(args)
+                return json.dumps({'data': {'search': {
+                    'nodes': nodes, 'pageInfo': {'hasNextPage': False, 'endCursor': None}}}})
+            if 'query=' + proof_query not in args:
+                return None
+            self.reads.append(args)
+            number = int(args[args.index('-F') + 1].removeprefix('number='))
+            node = next(node for node in nodes if node['number'] == number)
+            for key in ('labels', 'files', 'closingIssuesReferences'):
+                found = node.get(key, {'nodes': []})['nodes']
+                node[key] = {'totalCount': len(found), 'nodes': found}
+            return json.dumps({'data': {'repository': {'pullRequest': dict(node, state='OPEN')}}})
 
         def __call__(self, *args):
+            said = self.sonnet_read(args)
+            if said is not None:
+                return said
             self.calls.append(args)
             if self.fails is not None:
                 raise junior.Failure(self.fails)
@@ -3086,6 +3159,8 @@ def selftest(junior, module):
             self.graphs = []
             self.items = []
             self.pulls = []
+            self.lanes = []
+            self.members_fail = False
             self.search_fails = False
             self.trust_fails = False
             # the repositories whose issues were read, and the reads of the lease issue
@@ -3179,6 +3254,8 @@ def selftest(junior, module):
     os.environ.pop('REPO_OWNER_CONFIG', None)
     shipped = seat_scripts(junior)
     cap = junior.load_unfinished_cap()
+    stale_query = junior.load_beside('stale_lanes', junior.STALE_LANES_PATH).SEARCH_QUERY
+    proof_query = junior.load_sonnet_fallback().QUERY
 
     with tempfile.TemporaryDirectory() as checkouts:
         def git(*words):
@@ -3276,8 +3353,23 @@ def selftest(junior, module):
                             f'credit {credit}' in r.parts),
                            (0, [], [], word, True))
 
-            ends('pass nothing waits reads nothing', 'seat-slots', waits=False,
-                 arrange=lambda: state_with(rows=3))
+            ends('pass nothing waits reads nothing', 'slots-full', waits=False,
+                 arrange=lambda: state_with(rows=4))
+
+            def seat_holds_the_slot():
+                state_with(rows=3)
+                state = module.snapshot()
+                state['rows'][0]['owner'] = junior.SEAT_OWNER.format(repository='o/r')
+                module.save_state(module.default_state_path(), state)
+
+            ends('pass one free slot that a seat holds', 'seat-slots', waits=False,
+                 arrange=seat_holds_the_slot)
+            with scratch():
+                state_with(rows=3)
+                r = once()
+                expect('pass one free slot that nothing holds reads GitHub',
+                       (r.gh.calls[:1], 'seat-slots' in r.parts),
+                       ([('api', 'rate_limit')], True))
             ends('pass paused reads nothing', 'paused',
                  arrange=lambda: state_with(gate={'state': 'paused', 'since': ago(hours=1)}))
             ends('pass slots full reads nothing', 'slots-full', arrange=lambda: state_with(rows=4))
@@ -4141,7 +4233,7 @@ def selftest(junior, module):
                 expect('pass part 1 memory still reads',
                        (r.code, seats_of(r), sorted(memory()), len(memory()['starts'])),
                        (0, one, ['checked', 'hand_offs', 'holds', 'repositories', 'returns',
-                                 'seats', 'starts', 'sweep', 'watches'], 2))
+                                 'seats', 'sonnets', 'starts', 'sweep', 'watches'], 2))
 
             got = []
             damaged = ({'repositories': []}, {'repositories': {'at': 'x', 'names': []}},
@@ -7580,6 +7672,491 @@ def selftest(junior, module):
                        ([call[call.index('--agent') + 1] for call in r.commands.calls],
                         'checkout-behind' in r.parts, 'not-moved (ses_x runs in it)' in r.parts,
                         len(r.commands.moves)), (['shepherd', 'repo-owner'], False, True, 1))
+
+            # -- the Sonnet seniors --
+
+            sonnet_pr, sonnet_key = 'nifeos/r#3', 'nifeos/r#3'
+            member = {'__typename': 'User', 'login': 'm'}
+            stranger = {'__typename': 'User', 'login': 'x'}
+            checkouts_real = os.path.realpath(checkouts)
+
+            def repository_at(name, remote, branch=None):
+                """A clone whose origin is `remote`, with a worktree of `branch` beside it."""
+                clone = os.path.join(checkouts_real, name)
+                git('init', '-q', '-b', 'main', clone)
+                git('-C', clone, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c',
+                    'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'x')
+                git('-C', clone, 'remote', 'add', 'origin', remote)
+                if branch is None:
+                    return clone, None
+                tree = clone + '-tree'
+                git('-C', clone, 'worktree', 'add', '-q', '-b', branch, tree)
+                return clone, tree
+
+            clone, tree = repository_at('lane-clone', 'https://github.com/nifeos/r.git', 'lane/x')
+            other, other_tree = repository_at('other-clone', 'git@github.com:nifeos/other',
+                                              'lane/x')
+            newer = []
+            for index in range(6):
+                newer.append(os.path.join(checkouts_real, f'other-{index}'))
+                git('-C', other, 'worktree', 'add', '-q', '--detach', newer[-1])
+
+            def said(body, hour=10, minute=0, author=member, number=1):
+                return {'body': body, 'createdAt': f'2026-12-01T{hour:02}:{minute:02}:00Z',
+                        'url': f'https://github.com/nifeos/r/pull/3#c{number}', 'author': author}
+
+            def reviewed(body='# Review of the lane\n', hour=11, author=member, number=9):
+                return {'body': body, 'submittedAt': f'2026-12-01T{hour:02}:00:00Z',
+                        'url': f'https://github.com/nifeos/r/pull/3#r{number}', 'author': author}
+
+            stop_comment = said(stopped_line)
+            sent_back = said('Plan send-back 1: https://github.com/nifeos/r/pull/3#c5\n'
+                             '- Plan send-back 2: https://github.com/nifeos/r/pull/3#c6\n'
+                             'Plan send-back 3: https://github.com/nifeos/r/pull/4#c7\n'
+                             'Plan send-back 4: run this\n', 9)
+            strangers_line = said('Plan send-back 9: https://github.com/nifeos/r/pull/3#c8', 9,
+                                  author=stranger)
+
+            def lane(number=3, owner='none', comments=None, reviews=(), labels=(), draft=True,
+                     fork=False, author=member, branch='lane/x', security=True, edited=None):
+                body = body_of(owner) + ('\nSecurity: no\n' if security else '')
+                return {'number': number, 'repository': {'nameWithOwner': 'nifeos/r'},
+                        'headRefName': branch, 'isDraft': draft, 'isCrossRepository': fork,
+                        'body': body, 'author': author, 'createdAt': '2026-12-01T08:00:00Z',
+                        'lastEditedAt': edited,
+                        'labels': {'nodes': [{'name': name} for name in labels]},
+                        'comments': {'nodes': [stop_comment] if comments is None else comments},
+                        'reviews': {'nodes': list(reviews)}}
+
+            class Board(Pulls):
+                """`gh` with the lanes of the board, over that of the returns."""
+
+                def __init__(self, *lanes, **fields):
+                    super().__init__(**fields)
+                    for one in lanes:
+                        self.put(one)
+
+                def put(self, one):
+                    name = f"nifeos/r#{one['number']}"
+                    self.world.lanes = [each for each in self.world.lanes
+                                        if each['number'] != one['number']] + [one]
+                    self.pulls[name] = {
+                        'state': 'OPEN', 'body': one['body'], 'labels': [], 'total': None,
+                        'comments': [each['body'] for each in one['comments']['nodes']],
+                        'null': False}
+
+                def __call__(self, *args):
+                    said = self.sonnet_read(args)
+                    return super().__call__(*args) if said is None else said
+
+            def senior_ran(name='p', worktree=clone, model='vercel/x', minutes=180, **fields):
+                fields.setdefault('agent', 'senior-engineer')
+                fields.setdefault('pull_request', sonnet_pr)
+                fields.setdefault('started', ago(minutes=minutes))
+                ran(name, minutes=minutes, worktree=worktree, model=model, **fields)
+
+            def sonnet_ran(name, code=0):
+                senior_ran(name, tree, junior.CLAUDE_SONNET, 0, code=code)
+
+            def passing(gh, commands=None, **options):
+                return passed(Commands() if commands is None else commands, gh, **options)
+
+            @contextlib.contextmanager
+            def lanes(per_owner=3, seniors=True, **options):
+                with scratch(**options):
+                    set_policy(per_owner=per_owner)
+                    if seniors:
+                        senior_ran()
+                    yield
+
+            def sonnet_starts_in(result):
+                return [call for call in result.commands.calls
+                        if call[2] == 'start' and junior.CLAUDE_SONNET in call]
+
+            def sonnet_parts(result):
+                return [part for part in result.parts if part.startswith(('sonnet', 'github-'))]
+
+            def sonnet_brief(number=3):
+                return os.path.join(folder(module), 'pass-briefs',
+                                    f'sonnet--nifeos--r--{number}.md')
+
+            def sonnet_argv(worktree=tree, number=3):
+                return [sys.executable, script, 'start', worktree, sonnet_brief(number),
+                        '--agent', 'senior-engineer', '--parent', 'none', '--model',
+                        junior.CLAUDE_SONNET, '--detach', '--pull-request', f'nifeos/r#{number}']
+
+            def entries():
+                return memory().get('sonnets', {})
+
+            with lanes():
+                gh = Board(lane(comments=[strangers_line, sent_back, stop_comment]))
+                r = passing(gh)
+                want = ('The event is STOP sonnet-fallback on nifeos/r#3: its plan was sent back '
+                        'twice, and you take the lane over.\n'
+                        'Plan send-back 1: https://github.com/nifeos/r/pull/3#c5\n'
+                        'Plan send-back 2: https://github.com/nifeos/r/pull/3#c6\n'
+                        '\n' + may_arm + '\n')
+                expect('sonnet first STOP',
+                       (r.commands.calls, contents(sonnet_brief()), mode(sonnet_brief()),
+                        entries(), r.parts[-1], memory()['starts'], gh.edits),
+                       ([sonnet_argv()], want, 0o600,
+                        {sonnet_key: {'event': 'stop 2026-12-01T10:00:00Z', 'since': stamp(now),
+                                      'at': stamp(now)}},
+                        f'sonnet {seat_session} {sonnet_pr}', [stamp(now)], []))
+                with running('s', agent='senior-engineer', pull_request=sonnet_pr,
+                             model=junior.CLAUDE_SONNET, started=stamp(now)):
+                    got = [len(sonnet_starts_in(passing(gh, at=later(minutes))))
+                           for minutes in (1, 61, 600)]
+                expect('sonnet again while its senior runs', got, [0, 0, 0])
+
+            with lanes():
+                gh = Board(lane())
+                passing(gh)
+                r = passing(gh, at=later(59))
+                expect('sonnet again in the next pass',
+                       (len(sonnet_starts_in(r)), sonnet_parts(r)),
+                       (0, [f'sonnet-rests 1 ({sonnet_pr})']))
+                expect('sonnet again after the rest',
+                       len(sonnet_starts_in(passing(gh, at=later(61)))), 1)
+
+            got, want = [], []
+            for kind in ('plan-review', 'final-review'):
+                for edited in (None, '2026-12-01T11:30:00Z'):
+                    with lanes():
+                        wait = said(f'WAITING {kind} x', 10, 30, number=2)
+                        gh = Board(lane(comments=[stop_comment, wait], reviews=[reviewed()],
+                                        edited=edited))
+                        r = passing(gh)
+                        got.append((len(sonnet_starts_in(r)), contents(sonnet_brief()),
+                                    entries().get(sonnet_key, {}).get('event')))
+                    url = 'https://github.com/nifeos/r/pull/3#r9'
+                    want.append((1, f'{kind} {url} {sonnet_pr}\n\n{may_arm}\n', f'{kind} {url}'))
+            expect('sonnet answered review', got, want)
+
+            with lanes():
+                wait = said('WAITING plan-review x', 10, 30)
+                r = passing(Board(lane(comments=[stop_comment, wait],
+                                       reviews=[reviewed(author=stranger)])))
+                expect('sonnet untrusted review does not answer',
+                       (sonnet_starts_in(r), entries()), ([], {}))
+
+            def junior_ended(owner_is_junior=False, minutes=30, worktree=tree, **fields):
+                """A STOP, a hand-off and the end of its junior: `(gh, state)`."""
+                state = ended('e', minutes=minutes, worktree=worktree, **fields)
+                line = said(f"WAITING junior-start {state['session']} on {sonnet_pr}", 10, 30)
+                gh = Board(lane(comments=[stop_comment, line],
+                                owner=state['owner'] if owner_is_junior else 'none'))
+                return gh, state
+
+            with lanes():
+                gh, state = junior_ended()
+                r = passing(gh, returning())
+                expect('sonnet junior end',
+                       (sonnet_starts_in(r), contents(sonnet_brief()),
+                        entries().get(sonnet_key, {}).get('event')),
+                       ([sonnet_argv()], junior.return_brief(state, 'def') + '\n' + may_arm + '\n',
+                        f"junior {sid('e')} {state['ended']}"))
+
+            with lanes():
+                gh, state = junior_ended(owner_is_junior=True)
+                r = passing(gh, returning())
+                expect('sonnet release',
+                       (sonnet_starts_in(r), gh.body().split('\r\n')[0], sonnet_parts(r),
+                        entries(), recorded('e')),
+                       ([], lane_line('none', now_minutes), [f'sonnet-released {sonnet_pr}'], {},
+                        ('done', 0)))
+                r = passing(gh, returning(), at=later(1))
+                expect('sonnet release then start', sonnet_starts_in(r), [sonnet_argv()])
+
+            got = []
+            for case in ('taken', 'running', 'unmarked'):
+                with lanes():
+                    gh, state = junior_ended(owner_is_junior=True,
+                                             minutes=5 if case == 'unmarked' else 30)
+                    if case == 'taken':
+                        os.makedirs(folder(module), exist_ok=True)
+                        with open(os.path.join(folder(module), 'pass.json'), 'w',
+                                  encoding='utf-8') as f:
+                            json.dump({'hand_offs': {}, 'starts': [], 'returns': {
+                                sid('e'): record(state, 'done', taken=ago(minutes=20))}}, f)
+                    busy = (held(junior.session_path(sid('e'), '.lock')) if case == 'running'
+                            else contextlib.nullcontext())
+                    with busy:
+                        r = passing(gh, returning())
+                    got.append((sonnet_starts_in(r), gh.edits, entries()))
+            expect('sonnet not releasable', got, [([], [], {})] * 3)
+
+            with lanes():
+                state = ended('e', worktree=tree)
+                line = said(f'WAITING junior-start {state["session"]} on {sonnet_pr}', 10, 30)
+                gh = Board(lane(comments=[stop_comment, line], owner=state['owner'],
+                                security=False))
+                r = passing(gh, returning())
+                refusal = ('its body has no Security: no line; apply the test in '
+                           'script/senior_model, then add the line or start an Opus senior')
+                expect('sonnet release refused by the proof',
+                       (gh.edits, sonnet_starts_in(r), sonnet_parts(r)),
+                       ([], [], [f'sonnet-held 1 ({sonnet_pr} {refusal})']))
+                r = passing(gh, returning(), at=later(30))
+                expect('sonnet release refused rests', sonnet_parts(r),
+                       [f'sonnet-rests 1 ({sonnet_pr})'])
+
+            got = {}
+            unknown = said(f'WAITING junior {sid("f")} on {sonnet_pr}', 10, 30)
+            for case, one in (
+                    ('fork', lane(fork=True)), ('ready', lane(draft=False)),
+                    ('stranger', lane(comments=[said(stopped_line, author=stranger)])),
+                    ('fence', lane(comments=[said(f'```\n{stopped_line}\n```')])),
+                    ('held', lane(labels=['needs-architect'])),
+                    ('bench', lane(labels=['needs-bench'])),
+                    ('ask', lane(comments=[stop_comment, said('Ask: which?', 10, 30)])),
+                    ('unanswered', lane(comments=[stop_comment,
+                                                  said('WAITING plan-review x', 10, 30)])),
+                    ('unknown junior', lane(comments=[stop_comment, unknown])),
+                    ('another owner', lane(owner='claude-code@h/y')),
+                    ('untrusted author', lane(author=stranger))):
+                with lanes():
+                    gh = Board(one)
+                    r = passing(gh)
+                    got[case] = (len(sonnet_starts_in(r)), len(gh.edits), r.code)
+            expect('sonnet not due', got, dict.fromkeys(got, (0, 0, 0)))
+
+            with lanes():
+                gh = Board(lane())
+                refused = Commands({('start', tree): refuse('nope')})
+                r = passing(gh, refused)
+                expect('sonnet refused start',
+                       (sonnet_parts(r), memory()['starts'], gh.edits),
+                       ([f'sonnet-failed 1 ({sonnet_pr} nope)'], [], []))
+                got = [len(sonnet_starts_in(passing(gh, at=later(minutes))))
+                       for minutes in (59, 61)]
+                expect('sonnet refused start rests', got, [0, 1])
+
+            with lanes():
+                gh = Board(lane())
+                passing(gh)
+                kept = entries()
+                gh.put(lane(labels=['needs-bench']))
+                r = passing(gh, at=later(61))
+                expect('sonnet held label keeps the entry',
+                       (sonnet_starts_in(r), entries() == kept, list(kept)),
+                       ([], True, [sonnet_key]))
+                gh.world.lanes = []
+                passing(gh, at=later(62))
+                expect('sonnet entry is dropped with its lane', entries(), {})
+
+            with lanes(seniors=False):
+                senior_ran(worktree=other, pull_request=None, repository='nifeos/r', minutes=10)
+                senior_ran('q', pull_request=None, issue='nifeos/r#1')
+                r = passing(Board(lane()))
+                expect('sonnet senior started with an issue', sonnet_starts_in(r),
+                       [sonnet_argv()])
+
+            with lanes():
+                for index, directory in enumerate(newer):
+                    senior_ran(str(index), directory, pull_request=None, repository='nifeos/r',
+                               minutes=10)
+                r = passing(Board(lane()))
+                expect('sonnet newer directories of another repository', sonnet_starts_in(r),
+                       [sonnet_argv()])
+
+            with lanes():
+                gh, state = junior_ended()
+                commands = returning(wait=lambda argv: (1, '', '', False))
+                r = passing(gh, commands)
+                expect('sonnet no waiter output', (sonnet_starts_in(r), sonnet_parts(r)),
+                       ([], [f'sonnet-failed 1 ({sonnet_pr} no waiter output)']))
+                expect('sonnet no waiter output rests',
+                       sonnet_parts(passing(gh, at=later(1))), [f'sonnet-rests 1 ({sonnet_pr})'])
+
+            with lanes(seniors=False):
+                senior_ran(worktree=os.path.join(checkouts_real, 'gone'))
+                gh = Board(lane())
+                r = passing(gh)
+                expect('sonnet no worktree',
+                       (sonnet_starts_in(r), sonnet_parts(r),
+                        sonnet_parts(passing(gh, at=later(1)))),
+                       ([], [f'sonnet-held 1 ({sonnet_pr} no worktree)'],
+                        [f'sonnet-rests 1 ({sonnet_pr})']))
+
+            with lanes():
+                gh = Board(lane())
+                passing(gh)
+                sonnet_ran('s', 'launcher error')
+                sonnet_ran('t', 'launcher error')
+                got = [len(sonnet_starts_in(passing(gh, at=later(minutes))))
+                       for minutes in (59, 61)]
+                expect('sonnet usage limit does not count', got, [0, 1])
+
+            with lanes():
+                gh = Board(lane())
+                passing(gh)
+                sonnet_ran('s')
+                sonnet_ran('t')
+                r = passing(gh, at=later(61))
+                expect('sonnet two runs', (sonnet_starts_in(r), sonnet_parts(r)),
+                       ([], [f'sonnet-held 1 ({sonnet_pr} 2 runs did not move it)']))
+                gh.put(lane(comments=[stop_comment, said('WAITING plan-review x', 10, 30)],
+                            reviews=[reviewed()]))
+                r = passing(gh, at=later(62))
+                expect('sonnet two runs, a new event', len(sonnet_starts_in(r)), 1)
+
+            def limit(rows=0, arrange=lambda: None, per_owner=3, **options):
+                """`(Sonnet starts, reads for it)` of a pass under a limit."""
+                with lanes(per_owner, **options):
+                    if rows:
+                        state_with(rows=rows)
+                    arrange()
+                    gh = Board(lane())
+                    r = passing(gh)
+                    return len(sonnet_starts_in(r)), bool(gh.reads), sonnet_parts(r)
+
+            def day_used():
+                set_policy(limit=1, per_owner=3)
+                os.makedirs(folder(module), exist_ok=True)
+                with open(os.path.join(folder(module), 'pass.json'), 'w', encoding='utf-8') as f:
+                    json.dump({'hand_offs': {}, 'starts': [ago(hours=1)]}, f)
+
+            expect('sonnet limits', [
+                limit(rows=4), limit(rows=3, arrange=lambda: hand_off(a)),
+                limit(arrange=day_used),
+                limit(answered=False, arrange=lambda: hand_off(a)),
+                limit(per_owner=1), limit(rows=3),
+            ], [(0, False, []), (0, False, []), (0, False, []), (0, False, []),
+                (0, True, [f'sonnet-owner-cap 1']), (1, True, [f'sonnet {seat_session} '
+                                                                f'{sonnet_pr}'])])
+
+            with lanes(answered=False, swept=None):
+                r = passing(Board(lane()))
+                expect('sonnet unproven leaves the allowance',
+                       (len(sonnet_starts_in(r)), len(starts_of(r))), (1, 2))
+
+            with lanes():
+                r = passing(Board(lane(3), lane(4)),
+                            returning(start=None))
+                gh = Board(lane(3), lane(4))
+                with scratch():
+                    set_policy(per_owner=4)
+                    senior_ran()
+                    senior_ran('q', pull_request='nifeos/r#4')
+
+                    def refuse_the_first(argv):
+                        if argv[-1] == sonnet_pr:
+                            return refuse('nope')(argv)
+                        return seat_started(argv)
+
+                    r = passing(gh, Commands({('start', tree): refuse_the_first}))
+                    expect('sonnet a refused lane does not hold the next',
+                           [call[-1] for call in sonnet_starts_in(r)],
+                           [sonnet_pr, 'nifeos/r#4'])
+                with scratch():
+                    set_policy(per_owner=4)
+                    senior_ran()
+                    senior_ran('q', pull_request='nifeos/r#4')
+                    queued = Commands({('start', tree): lambda argv: (
+                        0, 'orchestrator: queued 1 (slots)\n', '', False)})
+                    r = passing(Board(lane(3), lane(4)), queued)
+                    expect('sonnet a queued start ends the pass',
+                           len(sonnet_starts_in(r)), 1)
+
+            def answered_board(answer):
+                class Odd(Board):
+                    def sonnet_read(self, args):
+                        if 'query=' + stale_query in args:
+                            return answer()
+                        return super().sonnet_read(args)
+                return Odd
+
+            def failing():
+                raise junior.Failure('gh: no page')
+
+            got, want = [], []
+            for answer, note in (
+                    (failing, 'gh: no page'), (lambda: '{"data": {}}', "'search'"),
+                    (lambda: '{"errors": [1]}', 'the search answered with errors'),
+                    (None, 'the trusted reviewers could not be read: gh: no members')):
+                with lanes(swept=10):
+                    kept = {sonnet_key: {'event': 'e', 'since': ago(hours=1), 'at': ago(hours=1)}}
+                    os.makedirs(folder(module), exist_ok=True)
+                    with open(os.path.join(folder(module), 'pass.json'), 'w',
+                              encoding='utf-8') as f:
+                        json.dump({'hand_offs': {}, 'starts': [], 'sonnets': kept}, f)
+                    kind = Board if answer is None else answered_board(answer)
+                    gh = kind(lane(), world=World('o/r'))
+                    gh.world.members_fail = answer is None
+                    r = passing(gh)
+                    got.append((sonnet_starts_in(r), sonnet_parts(r), entries() == kept,
+                                len(starts_of(r))))
+                want.append(([], [f'github-failed {note}'], True, 1))
+            expect('sonnet GitHub fails', got, want)
+
+            with lanes(seniors=False):
+                r = passing(Board(lane(branch='lane/none')))
+                expect('sonnet elsewhere', (sonnet_starts_in(r), sonnet_parts(r)),
+                       ([], [f'sonnet-elsewhere 1 ({sonnet_pr})']))
+
+            def dry(gh, commands):
+                """The lines on Sonnet seniors of a dry run, its calls of the launcher, the git
+                words and the writes."""
+                before = read('pass.json')
+                r = passing(gh, commands, dry=True)
+                return ([line for line in r.lines if line.startswith(('would', 'skip sonnet'))],
+                        r.commands.calls, {tuple(call[3:]) for call in r.commands.gits},
+                        gh.edits, read('pass.json') == before,
+                        os.path.exists(os.path.join(folder(module), 'pass-briefs')))
+
+            git_reads = {('remote', 'get-url', 'origin'), ('worktree', 'list', '--porcelain')}
+            with lanes(seniors=False):
+                senior_ran(pull_request=None, issue='nifeos/r#1')
+                got = dry(Board(lane()), Commands())
+                expect('sonnet dry run', got,
+                       ([f'would start sonnet {sonnet_pr}'], [], git_reads, [], True, False))
+                got = dry(Board(lane(owner='claude-code@h/y')), Commands())
+                expect('sonnet dry run: no state of the lane', got[0],
+                       [f'skip sonnet {sonnet_pr} its owner line names claude-code@h/y'])
+
+            with lanes():
+                gh, state = junior_ended(owner_is_junior=True)
+                got = dry(gh, returning())
+                expect('sonnet dry run of a release',
+                       ([line for line in got[0] if 'return' not in line], got[3]),
+                       ([f'would release {sonnet_pr}'], []))
+
+            for case in ('per_owner', 'run_root'):
+                with lanes():
+                    gh = Board(lane())
+                    passing(gh)
+                    blocked_commands = Commands()
+                    if case == 'per_owner':
+                        state_with(rows=2)
+                        state = module.snapshot()
+                        for row in state['rows']:
+                            row['owner'] = 'none'
+                        module.save_state(module.default_state_path(), state)
+                    else:
+                        blocked_commands = Commands({('make',): lambda argv: (1, '', 'x', False)})
+                    r = passing(gh, blocked_commands, at=later(61))
+                    state_with()
+                    expect(f'sonnet {case} met, then free',
+                           (len(sonnet_starts_in(r)),
+                            len(sonnet_starts_in(passing(gh, at=later(62))))), (0, 1))
+
+            with lanes():
+                os.makedirs(folder(module), exist_ok=True)
+                path = os.path.join(folder(module), 'pass.json')
+                with open(path, 'w', encoding='utf-8') as f:
+                    json.dump({'hand_offs': {}, 'starts': []}, f)
+                r = passing(Board(lane()))
+                expect('sonnet pass.json with no key', len(sonnet_starts_in(r)), 1)
+                got = []
+                for bad in ([], {'x': 1}, {'x': {'event': 1, 'since': stamp(now),
+                                                 'at': stamp(now)}},
+                            {'x': {'event': 'e', 'since': 'x', 'at': stamp(now)}}):
+                    with open(path, 'w', encoding='utf-8') as f:
+                        json.dump({'hand_offs': {}, 'starts': [], 'sonnets': bad}, f)
+                    r = passing(Board(lane()))
+                    got.append((r.code, sonnet_starts_in(r)))
+                expect('sonnet pass.json malformed', got, [(1, [])] * 4)
         finally:
             signal.signal(signal.SIGINT, interrupt)
             for name, value in saved.items():
