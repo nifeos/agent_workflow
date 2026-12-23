@@ -6,10 +6,18 @@
 
 The ledger is the repo owner's standing report and the roadmap every stakeholder reads. It is one
 pinned issue carrying the configured ledger label (`labels.ledger`) in the repository. `render`
-prints it; `--write` replaces the body of that issue, creating and pinning it when it does not
-exist. When no open issue carries the label but exactly one carries the configured ledger title, that
-issue is labeled and used instead: a ledger opened before the label existed is adopted, never
-duplicated. Two open issues with that title are refused, and the message names both.
+prints it. On a ledger that exists, `--write` replaces the `Updated:` line and the four Health
+counts (`open issues`, `open pull requests`, `untriaged` and `ready`), adds a section that is
+missing at the end of the body, and leaves every other line as it is. A count's whole line is the
+script's, so a note after the number goes. It brings no other section up to date, so `Updated:`
+dates the counts and not the other sections. When there is no ledger, `--write` creates and pins one
+with the whole text.
+
+The ledger's author must be trusted (`trust.py`), by label or by title: a labeled ledger by another
+author is refused. When no open issue carries the label but exactly one by a trusted author carries
+the configured ledger title, that issue is labeled and used instead: a ledger opened before the
+label existed is adopted, never duplicated. Two such issues with that title are refused, and the
+message names both.
 
 The `Now` header prints the number of work in progress items as `## Now (WIP <n>)`, with no
 per-repository limit: the throttle is the organization's launcher slot pool (`agents/repo-owner.md`,
@@ -19,8 +27,7 @@ Sections, in order: Now, Next, Blocked, Requests from, Dependencies, Not doing, 
 fills what GitHub records. Blocked and Dependencies render the active graph from `deps.py` (native
 and text edges, cleared edges omitted); a still-blocking closed target is named in Blocked. The
 owner edits the prose that GitHub does not record, such as a refusal
-reason or the settings state, in the issue itself. On `--write`, the Health lines whose keys the
-script does not write are kept, in order, under the rendered Health lines. Issues carrying the
+reason or the settings state, in the issue itself. Issues carrying the
 configured ledger label are not counted or listed, and neither are issues carrying a label in the
 configured ignore list (`labels.ignore`); the configured `[lease] label` and `[outbox]` pending
 and sent labels are added to that list. Health's `untriaged` count uses `triage.py`'s `untriaged`
@@ -34,7 +41,9 @@ owner it names. Open issues are read through
 Exit 0 on success, 1 when GitHub fails, 2 on bad usage.
 
 BUGS. `read` lists the newest 200 open pull requests; past 200, the oldest pull requests are
-missing from every section, and Health undercounts them.
+missing from every section, and Health undercounts them. A line already in the ledger stays until
+the owner edits it. `--write` replaces the body it read, so an edit made between the read and the
+write is lost.
 """
 
 import argparse
@@ -54,8 +63,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402
 import deps  # noqa: E402
 import triage  # noqa: E402
-
-SCRIPT_HEALTH_KEYS = ('open issues', 'open pull requests', 'untriaged', 'ready')
+import trust  # noqa: E402
 
 Failure = config.Failure
 
@@ -201,7 +209,7 @@ def title_key(text):
     return ' '.join(re.findall(r'[a-z0-9]+', (text or '').casefold()))
 
 
-def find_by_title(repo, labels):
+def find_by_title(repo, labels, trusted):
     """Use an open issue that carries the ledger title but not its label, or name the ambiguity.
 
     A ledger opened by hand, or by a script that predates the label, carries the title and no
@@ -210,7 +218,8 @@ def find_by_title(repo, labels):
     case, spaces and punctuation: the hand-opened ledgers measured on 2026-12-18 (UTC) write the
     shipped title as `Repo ledger` or as `repo-ledger`.
     """
-    issues = triage.issues(repo)
+    issues = [issue for issue in triage.issues(repo)
+              if triage.issue_author_trusted(issue, trusted)]
     title = title_key(labels['ledger_title'])
     found = [issue for issue in issues if title_key(issue.get('title')) == title]
     if not found:
@@ -228,46 +237,77 @@ def find_by_title(repo, labels):
     return found[0]
 
 
-def health_entries(body):
-    """The bullet entries of an existing body's Health section, each as its lines."""
-    lines = (body or '').split('\n')
-    start = next((i + 1 for i, line in enumerate(lines) if line.strip() == '## Health'), None)
-    if start is None:
-        return []
-    entries = []
-    for line in lines[start:]:
-        if line.startswith('## '):
-            break
-        if line.startswith('- '):
-            entries.append([line])
-        elif entries and line.strip():
-            entries[-1].append(line)
-    return entries
-
-
 def health_key(line):
     head = line[2:]
     return head.split(':', 1)[0].strip() if ':' in head else None
 
 
-def merge_health(text, body):
-    """Append the existing Health entries whose keys the script does not write."""
-    keep = []
-    for entry in health_entries(body):
-        if health_key(entry[0]) not in SCRIPT_HEALTH_KEYS:
-            keep.extend(entry)
-    if not keep:
+def split_sections(body):
+    """The lines before the first `## ` heading, then each section's lines, heading included."""
+    parts = [[]]
+    for line in body.split('\n'):
+        if line.startswith('## '):
+            parts.append([])
+        parts[-1].append(line)
+    return parts[0], parts[1:]
+
+
+def section_name(lines):
+    """A section's name without its count or note: `now` for `## Now (WIP 3)`."""
+    return lines[0][3:].split('(')[0].strip().casefold()
+
+
+def set_counts(section, counts):
+    """A Health section with the script's counts in place, and every other line as it was."""
+    left = dict(counts)
+    out = []
+    for line in section:
+        key = health_key(line) if line.startswith('- ') else None
+        if key not in counts:
+            out.append(line)
+        elif key in left:
+            out.append(left.pop(key))
+    at = max(i for i, line in enumerate(out) if line.strip()) + 1
+    return out[:at] + list(left.values()) + out[at:]
+
+
+def merge(text, body):
+    """The existing ledger `body` with what the script owns taken from the rendered `text`."""
+    if not (body or '').strip():
         return text
-    return text.rstrip('\n') + '\n' + '\n'.join(keep) + '\n'
+    new_head, new_sections = split_sections(text.rstrip('\n'))
+    head, kept = split_sections(body)
+    updated = next(line for line in new_head if line.startswith('Updated: '))
+    at = next((i for i, line in enumerate(head) if line.startswith('Updated:')), None)
+    if at is None:
+        head = '\n'.join(head).rstrip().split('\n') + ['', updated, '']
+    else:
+        head[at] = updated
+    counts = {health_key(line): line for line in new_sections[-1][1:]}
+    found = [section_name(section) for section in kept]
+    if 'health' in found:
+        at = found.index('health')
+        kept[at] = set_counts(kept[at], counts)
+    out = '\n'.join('\n'.join(part) for part in [head, *kept])
+    absent = [section for section in new_sections if section_name(section) not in found]
+    if absent:
+        out = '\n\n'.join([out.rstrip()] + ['\n'.join(part).rstrip() for part in absent]) + '\n'
+    return out
 
 
-def write(repo, text, labels):
-    found = find(repo, labels['ledger']) or find_by_title(repo, labels)
+def write(repo, text, labels, trusted):
+    label = labels['ledger']
+    found = find(repo, label)
+    if found and not trust.author_trusted(triage.author_login(found.get('user')), trusted):
+        raise Failure(f'{repo}#{found["number"]} is labeled {label}, but its author is not '
+                      f'trusted; the ledger is an issue that a trusted author opened')
+    if not found:
+        found = find_by_title(repo, labels, trusted)
     if found:
-        text = merge_health(text, found.get('body'))
         gh('issue', 'edit', str(found['number']), '-R', repo, '--body-file', '-',
-           input_text=text)
-        print(f'ledger: updated {repo}#{found["number"]}')
+           input_text=merge(text, found.get('body')))
+        print(f'ledger: updated {repo}#{found["number"]} (Updated line and Health counts; '
+              f"the other sections are the owner's)")
         return
     ensure_label(repo, labels)
     url = gh('issue', 'create', '-R', repo, '--title', labels['ledger_title'],
@@ -297,11 +337,12 @@ def main(argv):
     try:
         settings = config.load()
         labels = settings['labels']
+        trusted = trust.load_trust(settings, run=gh)
         issues, pulls = read(args.repo, labels)
-        edges = deps.graph(args.repo)
+        edges = deps.graph(args.repo, settings, trusted)
         text = render(args.repo, issues, pulls, args.owner, labels, edges)
         if args.write:
-            write(args.repo, text, labels)
+            write(args.repo, text, labels, trusted)
         else:
             print(text, end='')
         return 0
@@ -353,6 +394,13 @@ def selftest():
          'body': '**Lane:** `y` · **Owner:** `opencode@h/ses_b` since 2026-12-17T00:00Z'},
     ]
 
+    def error_of(thunk):
+        try:
+            thunk()
+        except Failure as err:
+            return str(err)
+        return None
+
     def limit_of(args):
         """The value after `--limit` in a recorded call, or None when the call has none."""
         at = args.index('--limit') if '--limit' in args else None
@@ -382,8 +430,15 @@ def selftest():
             raise AssertionError(args)
         return fake
 
+    member = {'__typename': 'User', 'login': 'calef'}
+    stranger = {'__typename': 'User', 'login': 'stranger'}
+    rest_member = {'login': 'calef', 'type': 'User'}
+    trusted = trust.Trust(members=frozenset({'calef'}), bots=frozenset(),
+                          settings=settings['trust'])
+
     def as_node(issue):
         return {
+            'author': member,
             'number': issue['number'],
             'title': issue.get('title'),
             'body': issue.get('body'),
@@ -423,22 +478,30 @@ def selftest():
         '- weekly: all green',
         '- ready: 99',
     ])
-    edits = []
 
-    def fake_write_gh(*args, input_text=None):
-        if args[:1] == ('api',):
-            return json.dumps([{'number': 42, 'body': existing}])
-        if args[:2] == ('issue', 'edit'):
-            edits.append(input_text)
-            return ''
-        raise AssertionError(args)
+    def written(rendered_text, body, author=rest_member):
+        """The bodies `write` sends for a labeled ledger holding `body`, and its refusal."""
+        edits = []
 
-    globals()['gh'] = fake_write_gh
-    try:
-        with contextlib.redirect_stdout(io.StringIO()):
-            write('o/r', text, labels)
-    finally:
-        globals()['gh'] = saved_gh
+        def fake(*args, input_text=None):
+            if args[:1] == ('api',):
+                return json.dumps([{'number': 42, 'body': body, 'user': author}])
+            if args[:2] == ('issue', 'edit'):
+                edits.append(input_text)
+                return ''
+            raise AssertionError(args)
+
+        saved = globals()['gh']
+        globals()['gh'] = fake
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                refusal = error_of(lambda: write('o/r', rendered_text, labels, trusted))
+        finally:
+            globals()['gh'] = saved
+        return edits, refusal
+
+    whole = render('o/r', read_issues, read_pulls, 'me', labels, edges)
+    edits, _ = written(whole, existing)
     merged = edits[0] if edits else ''
     cases = [
         ('now header counts work in progress without a limit',
@@ -514,6 +577,35 @@ def selftest():
         ('default ready', labels['ready'], ('triaged', 'agent-ready')),
     ]
 
+    def stand_in(calls, all_issues, all_pulls, verdict_issues=None):
+        """One recording stand-in for `gh` in this module, `triage` and `deps`.
+
+        `deps` lists `verdict_issues` where given, and the issues `read` lists where not."""
+        listed = all_issues if verdict_issues is None else verdict_issues
+
+        def with_author(item):
+            return {'number': item['number'], 'body': item.get('body'),
+                    'labels': item.get('labels', []),
+                    'author': item.get('author') or {'login': 'calef', 'is_bot': False}}
+
+        def fake(*args, input_text=None):
+            calls.append(args)
+            if args[:2] == ('api', '--paginate') and args[2].startswith('orgs/'):
+                return 'calef\n'
+            if args[:2] == ('api', 'graphql'):
+                return json.dumps(issue_pages([as_node(issue) for issue in all_issues]))
+            if args[:2] == ('pr', 'list') and limit_of(args) == '200':
+                return json.dumps(all_pulls)
+            if args[:2] == ('pr', 'list'):
+                return json.dumps([with_author(pull) for pull in all_pulls])
+            if args[:2] == ('issue', 'list'):
+                return json.dumps([with_author(issue) for issue in listed])
+            if args[0] == 'api' and args[1].startswith('repos/') and '--jq' in args:
+                return json.dumps({'state': 'open'})
+            raise AssertionError(args)
+
+        return fake
+
     # 201 untriaged issues over three pages: the oldest must still be read.
     fresh = [{'number': number, 'title': f'fresh-{number}'} for number in range(101, 302)]
     fresh_calls = []
@@ -540,13 +632,6 @@ def selftest():
          'body': 'A fix.\n**Owner:** `opencode@h/ses_c`'}], labels)
     cases.append(('now leaves out a pull request that is no lane',
                   ('#31' in other, '## Now (WIP 0)' in other), (False, True)))
-
-    def error_of(thunk):
-        try:
-            thunk()
-        except Failure as err:
-            return str(err)
-        return None
 
     with tempfile.TemporaryDirectory() as tmp:
         override_path = os.path.join(tmp, 'override.toml')
@@ -625,9 +710,7 @@ def selftest():
         saved_env = os.environ.get(config.ENV)
         saved_gh = globals()['gh']
         saved_deps_gh = deps.gh
-        triage.gh = fake_triage_gh([as_node(issue) for issue in issues])
-        globals()['gh'] = fake_ledger_gh(pulls, [])
-        deps.gh = lambda *args: '[]'
+        triage.gh = globals()['gh'] = deps.gh = stand_in([], issues, pulls)
         out = io.StringIO()
         err = io.StringIO()
         try:
@@ -658,8 +741,9 @@ def selftest():
     def fake_find_gh(*args, input_text=None):
         find_calls.append(args)
         return json.dumps([
-            {'number': 3, 'body': 'x', 'pull_request': {'url': 'https://example/pr/3'}},
-            {'number': 4, 'body': 'the ledger'},
+            {'number': 3, 'body': 'x', 'user': rest_member,
+             'pull_request': {'url': 'https://example/pr/3'}},
+            {'number': 4, 'body': 'the ledger', 'user': rest_member},
         ])
 
     saved_gh = gh
@@ -690,12 +774,12 @@ def selftest():
             return ''
         raise AssertionError(args)
 
-    triage.gh = fake_triage_gh([{'number': 21, 'title': labels['ledger_title']},
-                                {'number': 22, 'title': 'unrelated'}])
+    triage.gh = fake_triage_gh([{'number': 21, 'title': labels['ledger_title'], 'author': member},
+                                {'number': 22, 'title': 'unrelated', 'author': member}])
     globals()['gh'] = fake_adopt_gh
     try:
         with contextlib.redirect_stdout(io.StringIO()):
-            adopted = find_by_title('o/r', labels)
+            adopted = find_by_title('o/r', labels, trusted)
     finally:
         globals()['gh'] = saved_gh
         triage.gh = saved_triage_gh
@@ -716,11 +800,11 @@ def selftest():
             return ''
         raise AssertionError(args)
 
-    triage.gh = fake_triage_gh([{'number': 31, 'title': 'repo-ledger'}])
+    triage.gh = fake_triage_gh([{'number': 31, 'title': 'repo-ledger', 'author': member}])
     globals()['gh'] = fake_hyphen_gh
     try:
         with contextlib.redirect_stdout(io.StringIO()):
-            hyphenated = find_by_title('o/r', labels)
+            hyphenated = find_by_title('o/r', labels, trusted)
     finally:
         globals()['gh'] = saved_gh
         triage.gh = saved_triage_gh
@@ -734,12 +818,12 @@ def selftest():
     def fake_dup_gh(*args, input_text=None):
         raise AssertionError(args)
 
-    triage.gh = fake_triage_gh([{'number': 21, 'title': labels['ledger_title']},
-                                {'number': 23, 'title': labels['ledger_title']}])
+    triage.gh = fake_triage_gh([{'number': 21, 'title': labels['ledger_title'], 'author': member},
+                                {'number': 23, 'title': labels['ledger_title'], 'author': member}])
     globals()['gh'] = fake_dup_gh
     try:
         with contextlib.redirect_stdout(io.StringIO()):
-            dup = error_of(lambda: find_by_title('o/r', labels))
+            dup = error_of(lambda: find_by_title('o/r', labels, trusted))
     finally:
         globals()['gh'] = saved_gh
         triage.gh = saved_triage_gh
@@ -751,9 +835,9 @@ def selftest():
 
     # A ledger title on a later page is still found and adopted.
     adopt_late_calls = []
-    late_nodes = ([{'number': number, 'title': f'unrelated-{number}'}
+    late_nodes = ([{'number': number, 'title': f'unrelated-{number}', 'author': member}
                    for number in range(101, 301)]
-                  + [{'number': 301, 'title': labels['ledger_title']}])
+                  + [{'number': 301, 'title': labels['ledger_title'], 'author': member}])
 
     def fake_adopt_late_gh(*args, input_text=None):
         adopt_late_calls.append(args)
@@ -765,7 +849,7 @@ def selftest():
     globals()['gh'] = fake_adopt_late_gh
     try:
         with contextlib.redirect_stdout(io.StringIO()):
-            adopted_late = find_by_title('o/r', labels)
+            adopted_late = find_by_title('o/r', labels, trusted)
     finally:
         globals()['gh'] = saved_gh
         triage.gh = saved_triage_gh
@@ -777,6 +861,103 @@ def selftest():
              and '--add-label' in args and labels['ledger'] in args
              for args in adopt_late_calls), True),
     ]
+
+    hand_kept = '''# Repo ledger: o/r
+
+Updated: 2026-01-01T00:00Z by `someone`
+
+## Now (WIP 9) by hand
+- #3 active: still in review
+
+## Next (ordered)
+1. #12: first, it unblocks the most
+2. #2: second, and small
+
+## Blocked
+- #4: waits for the bench
+
+## Requests from
+- none
+
+## Dependencies
+- none
+
+## Not doing
+- ports: no user
+- a rewrite: not this year
+
+## Health
+- open issues: 99 (two are stale)
+- open pull requests: 99
+- settings drift: clean
+  checked by hand
+- ready: 99
+- ready: 98
+
+The weekly checks are all green.
+'''
+    updated = next(line for line in whole.split('\n') if line.startswith('Updated: '))
+    expected = hand_kept.replace('Updated: 2026-01-01T00:00Z by `someone`', updated)
+    expected = expected.replace('- open issues: 99 (two are stale)', '- open issues: 11')
+    expected = expected.replace('- open pull requests: 99', '- open pull requests: 2')
+    expected = expected.replace('- ready: 99\n- ready: 98\n', '- ready: 1\n')
+    expected = expected.replace('green.\n', 'green.\n- untriaged: 2\n')
+    edits, _ = written(whole, hand_kept)
+    cases += [
+        ('write keeps a hand-kept ledger', edits, [expected]),
+        ('write twice changes nothing more',
+         merge(whole, merge(whole, hand_kept)) == merge(whole, hand_kept), True),
+    ]
+
+    order = ['now', 'next', 'blocked', 'requests from', 'dependencies', 'not doing', 'health']
+
+    def names_of(body):
+        return [section_name(section) for section in split_sections(body)[1]]
+
+    partial = '# Repo ledger: o/r\n\n## Next (ordered)\n1. #2\n\n## Health\n- ready: 1\n'
+    cases += [
+        ('write adds the missing sections',
+         names_of(merge(whole, '# Repo ledger: o/r\n')), order),
+        ('write keeps the sections there are and adds the others after them',
+         (names_of(merge(whole, partial)), '## Next (ordered)\n1. #2\n' in merge(whole, partial)),
+         (['next', 'health', 'now', 'blocked', 'requests from', 'dependencies', 'not doing'],
+          True)),
+        ('write fills an empty ledger',
+         (written(whole, '')[0], written(whole, None)[0]), ([whole], [whole])),
+        ('write brings no title into a kept ledger',
+         ('spaced' in whole, 'spaced' in merge(whole, hand_kept)), (True, False)),
+    ]
+
+    edits, refusal = written(whole, hand_kept, {'login': 'stranger', 'type': 'User'})
+    cases.append(('write refuses a labeled ledger by an outside author',
+                  ('o/r#42' in (refusal or ''), edits), (True, [])))
+
+    def adopted_from(nodes):
+        calls = []
+
+        def fake(*args, input_text=None):
+            calls.append(args)
+            if args[:1] == ('label',) or args[:2] == ('issue', 'edit'):
+                return ''
+            raise AssertionError(args)
+
+        saved = globals()['gh']
+        triage.gh = fake_triage_gh(nodes)
+        globals()['gh'] = fake
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                found = find_by_title('o/r', labels, trusted)
+        finally:
+            globals()['gh'] = saved
+            triage.gh = saved_triage_gh
+        return found and found['number'], [args[2] for args in calls
+                                            if args[:2] == ('issue', 'edit')]
+
+    outside = {'number': 51, 'title': labels['ledger_title'], 'author': stranger}
+    inside = {'number': 52, 'title': labels['ledger_title'], 'author': member}
+    cases.append(('an outside issue with the ledger title is not adopted',
+                  (adopted_from([outside]), adopted_from([outside, inside])),
+                  ((None, []), (52, ['52']))))
 
     bad = 0
     for label, got, want in cases:
