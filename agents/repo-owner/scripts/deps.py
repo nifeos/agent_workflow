@@ -68,6 +68,12 @@ begins `lane/N-` and refers to the issue in any form; it prints as
 `<owner>/<repo>#<M> OPEN (branch)`. With nothing to print it prints `<owner>/<repo>#<N> clear`.
 Exit 0 either way, 1 when the read fails, which refuses the issue too.
 
+`Part of` is matched without letter case and as a whole reference, with any white space, a line
+break included, between `Part`, `of` and the reference. A reference in a code span counts, because
+lanes declare their part that way. A list names only its first issue (`Part of #6 and #7` names #6,
+not #7). A numbered part (`part 2 of #7`) and a URL (`Part of https://github.com/o/r/issues/7`) name
+none.
+
 Every command but `refusals` reads at most 1000 open issues and 1000 open pull requests of the
 repository.
 
@@ -1448,6 +1454,7 @@ def selftest_body():
     ]))
     cases.append(('migrate dry run re-reads the same items', dry_rereads,
                   [1, 3, 4, 6, 7, 9, 16, 18, 19, 21, 25, 26, 27, 28, 29, 32, 33, 36, 38]))
+
     def cross(body, branch='lane/37-x', state='OPEN', repo='o/r', number=38, owned=True):
         opening = f'**Lane:** `{branch}`\n\n' if owned else ''
         return {'source': {'number': number, 'state': state, 'body': opening + body,
@@ -1512,6 +1519,19 @@ def selftest_body():
     cases.append(('refusals: blockers and closers',
                   printed(blockers=('OPEN', 'CLOSED'), closers=('CLOSED', 'OPEN', 'MERGED')),
                   (0, ['blockedBy', 'closedBy', 'closedBy'])))
+    cases.append(('refusals: a closed Part of',
+                  printed(cross('Part of #37', branch='lane/40-y', state='CLOSED')), clear))
+    cases.append(('refusals: other words and forms name none',
+                  [printed(cross(body, branch='lane/40-y')) for body in (
+                      'Counterpart of #37', 'part 2 of #37',
+                      'Part of https://github.com/o/r/issues/37')], [clear] * 3))
+    cases.append(('refusals: Part of in a code span',
+                  printed(cross('`Part of #37`', branch='lane/40-y')), (0, ['o/r#38 OPEN'])))
+    cases.append(('refusals: the repository in another letter case',
+                  printed(cross('Refs #37', repo='O/R')), (0, ['O/R#38 OPEN (branch)'])))
+    cases.append(('refusals: a dot in the repository is literal',
+                  run_refusals(answer([cross('Part of o/rxs#37', repo='x/y')]),
+                               argv=('refusals', 'o/r.s#37')), (0, ['o/r.s#37 clear'])))
     missing = answer()
     del missing['timelineItems']
     cases.append(('refusals: a failed read',

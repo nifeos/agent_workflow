@@ -519,7 +519,8 @@ needed. Every senior's brief says how the lane ends, in these words:
 
     Take this lane until its pull request is armed. If something stops you first, end as your
     definition says for it, with a `WAITING` or `STOP` line or an `Ask:` comment on the pull request.
-    Never end with an open draft that has none of these.
+    Never end with an open draft that has none of these, unless this brief withholds the arming or
+    your definition says to report the pull request instead.
 
 When you withhold the arming, the brief also says so and gives the reason: `Do not mark this pull
 request ready and do not arm it: <why>.` The senior copies that line into the pull request body, and
@@ -644,7 +645,7 @@ An issue is launchable when all six tests hold. The action scripts are in
 
    A lane pull request is one whose body's first line is the owner line (`skills/queue/SKILL.md`,
    "The owner line"). One that only mentions the issue does not refuse it. The docstring of `deps.py`
-   has the whole rule.
+   has the whole rule, with the forms of `Part of` that count.
 
    When only merged lane pull requests refuse an issue, and it still has work that no open issue
    carries, file that work as its own issue (`skills/writing/SKILL.md`, "Filing an issue") and name
