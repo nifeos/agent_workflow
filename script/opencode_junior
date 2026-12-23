@@ -8596,9 +8596,11 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
 
             with_state = shown()
             state_file = session_path(held_session, '.json')
-            os.rename(state_file, state_file + '.away')
-            without_state = shown()
-            os.rename(state_file + '.away', state_file)
+            without_state = None
+            if os.path.exists(state_file):
+                os.rename(state_file, state_file + '.away')
+                without_state = shown()
+                os.rename(state_file + '.away', state_file)
             open(release, 'w').close()
             ended(held_session)
             ended(other)
