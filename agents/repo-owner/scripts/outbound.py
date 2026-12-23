@@ -418,7 +418,7 @@ def selftest():
         write = (('api', '-X', 'POST', 'repos/o/r/issues/5/comments', '-f',
                   f'body={post_text}'), None)
         rc, out, calls = run_post(comment, approved(old))
-        edited = calls[1][1] if len(calls) > 1 else ''
+        edited = str(calls[1][1]) if len(calls) > 1 else ''
         cases += [
             ('post comment: exit and output', (rc, out), (0, url + '\n')),
             ('post comment: the first call writes the exact text', calls[:1], [write]),
