@@ -355,6 +355,115 @@ def selftest():
             ('draft checks the acting login',
              ('api', 'user', '--jq', '.login') in calls_same, True),
         ]
+        post_text = '# A title\n\nBody line.'
+        new_text = '# A title\n\nAnother line.'
+
+        def entry_of(target, action):
+            text_path = os.path.join(tmp, 'post.txt')
+            with open(text_path, 'w', encoding='utf-8') as f:
+                f.write(post_text + '\n')
+            bodies = []
+
+            def fake_gh(*args, input_text=None):
+                if args[:2] == ('issue', 'create'):
+                    bodies.append(input_text)
+                return 'someone\n' if args[:2] == ('api', 'user') else ''
+
+            values = {'target': target, 'action': action, 'why': 'because', 'title': None,
+                      'outbox': 'o/out', 'text_file': text_path}
+            saved = gh
+            globals()['gh'] = fake_gh
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    draft(type('DraftArgs', (), values)(), settings)
+            finally:
+                globals()['gh'] = saved
+            return bodies[0]
+
+        def run_post(entry, comments, fail=None):
+            calls = []
+
+            def fake_gh(*args, input_text=None):
+                calls.append((args, input_text))
+                if fail is not None and fail(args):
+                    raise Failure('the write failed')
+                if args[:2] == ('issue', 'view'):
+                    return json.dumps({'body': entry, 'comments': comments})
+                if args[:2] == ('issue', 'create'):
+                    return 'https://github.com/o/r/issues/6\n'
+                if args[:3] == ('api', '-X', 'POST'):
+                    return json.dumps(
+                        {'html_url': 'https://github.com/o/r/issues/5#issuecomment-1'})
+                return ''
+
+            values = {'entry': 9, 'outbox': 'o/out', 'approver': 'calef'}
+            saved = gh
+            globals()['gh'] = fake_gh
+            out = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(out):
+                    rc = post(type('PostArgs', (), values)(), settings)
+            except Failure as err:
+                rc = str(err)
+            finally:
+                globals()['gh'] = saved
+            return rc, out.getvalue(), [c for c in calls if c[0][:2] != ('issue', 'view')]
+
+        def approved(value, login='calef'):
+            return [{'author': {'login': login}, 'body': f'Approved: {value}'}]
+
+        old, new = sha(post_text), sha(new_text)
+        comment = entry_of('o/r#5', 'comment')
+        url = 'https://github.com/o/r/issues/5#issuecomment-1'
+        write = (('api', '-X', 'POST', 'repos/o/r/issues/5/comments', '-f',
+                  f'body={post_text}'), None)
+        rc, out, calls = run_post(comment, approved(old))
+        edited = str(calls[1][1]) if len(calls) > 1 else ''
+        cases += [
+            ('post comment: exit and output', (rc, out), (0, url + '\n')),
+            ('post comment: the first call writes the exact text', calls[:1], [write]),
+            ('post comment: the entry records the approval and the URL',
+             (calls[1][0] if len(calls) > 1 else None,
+              '**Approval:** approved by calef at ' in edited,
+              f'**Posted:** {url}' in edited),
+             (('issue', 'edit', '9', '-R', 'o/out', '--body-file', '-'), True, True)),
+            ('post comment: labels, then the comment on the entry', calls[2:],
+             [(('issue', 'edit', '9', '-R', 'o/out', '--add-label', 'outbound-sent',
+                '--remove-label', 'outbound-pending'), None),
+              (('issue', 'comment', '9', '-R', 'o/out', '--body', f'Posted: {url}'), None)]),
+        ]
+        rc, _, calls = run_post(entry_of('o/r', 'open-issue'), approved(old))
+        cases.append(('post open-issue: the title and the exact text', (rc, calls[:1]),
+                      (0, [(('issue', 'create', '-R', 'o/r', '--title', 'A title',
+                             '--body-file', '-'), post_text)])))
+
+        def unapproved(value):
+            return f'entry 9: no "Approved: {value}" comment by calef; nothing was posted'
+
+        stale = f'entry 9: the text no longer hashes to {old}; draft again'
+        posted = comment.replace('**Posted:** -', f'**Posted:** {url}')
+        for label, entry, comments, message in (
+                ('post refuses with no approval', comment, [], unapproved(old)),
+                ('post refuses an approval by another login', comment,
+                 approved(old, 'someone'), unapproved(old)),
+                ('post refuses an approval of another hash', comment, approved('0' * 64),
+                 unapproved(old)),
+                ('post refuses text edited after the approval',
+                 comment.replace(post_text, new_text), approved(old), stale),
+                ('post refuses a new hash under the old approval',
+                 comment.replace(post_text, new_text).replace(old, new), approved(old),
+                 unapproved(new)),
+                ('post refuses an entry already posted', posted, approved(old),
+                 f'entry 9: already posted at {url}'),
+                ('post refuses open-issue on an issue URL',
+                 entry_of('https://github.com/o/r/issues/5', 'open-issue'), approved(old),
+                 'open-issue needs a repository target, not an issue URL'),
+                ('post refuses a comment on a repository', entry_of('o/r', 'comment'),
+                 approved(old), 'comment needs an issue or pull request number')):
+            cases.append((label, run_post(entry, comments), (message, '', [])))
+        cases.append(('post leaves the entry alone when the write fails',
+                      run_post(comment, approved(old), fail=lambda args: args[0] == 'api'),
+                      ('the write failed', '', [write])))
         missing = os.path.join(tmp, 'missing.toml')
         cases.append(('missing config refused',
                       missing in (error_of(lambda: config.load(
