@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Seat one repository owner in one repository, count all it causes, and stop it at a limit.
 
-    script/canary run
+    script/canary run         a live run; each one needs a ruling by calef first
     script/canary stop
     script/canary --selftest
 
-`script/canary.toml` names the repository and the six limits: `sessions`, `opus_sessions`,
-`flash_tokens`, `flash_dollars`, `opus_tokens` and `minutes`. No key has a default and no option or
-variable gives another value.
+`run` starts real models and writes to a public repository. Each live run needs its own ruling by
+calef on nifeos/agent_workflow#446, and nothing here checks for one. `script/canary.toml` names the
+repository and the six limits: `sessions`, `opus_sessions`, `flash_tokens`, `flash_dollars`,
+`opus_tokens` and `minutes`. No key has a default and no option or variable gives another value.
 `run` exits 2 and names each missing key, or the key that is wrong. It also exits 2 while the fleet
 is paused, while another canary runs (`canary.lock`), while a session of an earlier canary is still
 held, which it names, and when the sessions of an earlier run folder cannot be listed. So the newest

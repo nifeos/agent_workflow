@@ -109,8 +109,10 @@ state and cache, so it counts only its own runs and closing its gate stops no ru
 run carries one seeded issue to a merge: `canary ended` means that a pull request made in the run
 was merged inside the limits.
 
-The repository is set in `script/canary.toml`. Each live run needs calef's word. Before it, seed the
-repository as "THE SEED" in the docstring of `script/canary` says.
+The repository is set in `script/canary.toml`. `script/canary run` is a live run: it starts real
+models and writes to that public repository. Each one needs its own ruling by calef on
+nifeos/agent_workflow#446, and nothing in the script checks for one. Before it, seed the repository
+as "THE SEED" in the docstring of `script/canary` says.
 
 - `script/canary run` runs one canary and prints its report.
 - `script/canary stop` stops what a canary that was killed left running.
