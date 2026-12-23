@@ -393,8 +393,11 @@ class Fleet:
         self.on_kill[pid] = lambda: self.end(session)
 
     def release(self, session, pid):
+        """Let the lock of `session` go, when it is held: a second signal must fail its case and
+        not the self-test."""
         self.table.pop(pid, None)
-        os.close(self.locks.pop(session))
+        if session in self.locks:
+            os.close(self.locks.pop(session))
 
     def end(self, session, how='signal SIGTERM'):
         record = session_record(self.junior, session)
@@ -642,8 +645,9 @@ def selftest(expect, junior, module, going, run_line, say, scratch, person):
         made.on_sleep = interrupt
         code, lines = made.stop(grace=10)
         expect('interrupted in the grace period',
-               (code, made.sent, lines[-1], module.stopped_since(module.snapshot()) is not None),
-               (130, [], 'stopped waiting; 1 runs still going and no new one starts', True))
+               (code, made.sent, lines[-1], sorted(module.snapshot()['gate'])),
+               (130, [], 'stopped waiting; 1 runs still going and no new one starts',
+                ['since', 'state', 'stopped']))
 
     with fleet() as made:
         session = name('a')

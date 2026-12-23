@@ -671,10 +671,10 @@ def selftest_cases():
             started = say('start', **person)
             expect('a stopped fleet through pause, status and start',
                    (paused[:2], unchanged, told[1].split('\n')[0],
-                    started[1].split('\n')[1], 'stopped' in module.snapshot()['gate']),
+                    started[1].split('\n')[1:2], 'stopped' in module.snapshot()['gate']),
                    ((0, f'stopped since {since}\n0 runs still going\n'), True,
                     f'stopped since {since}',
-                    'interrupted 1; script/orchestrator status lists them', False))
+                    ['interrupted 1; script/orchestrator status lists them'], False))
 
         for label, inside_session in (('a launched environment',
                                        dict(person, env={'OPENCODE_JUNIOR_LAUNCHED': '1'})),
