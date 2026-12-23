@@ -21,7 +21,7 @@ The first rule that holds decides:
    spaces removed, exactly `STOP sonnet-fallback`: `no trusted STOP sonnet-fallback line`; a
    review, a quoted line and a list item never count;
 9. the newest trusted comment that starts `Ask:` is newer than every trusted line that starts
-   `Ruling:` and every trusted heading that starts `Ruling`: `an Ask: waits for its ruling`;
+   `Ruling:` and every trusted heading whose first word is `Ruling`: `an Ask: waits for its ruling`;
 10. the state after the newest STOP is not one that starts: `it waits on <the line>`.
 
 WHO MAY WRITE THE STOP LINE. These repositories are public, so anyone can comment. A line counts
@@ -69,7 +69,7 @@ QUERY = (
 UNREADABLE = 'the pull request cannot be read'
 WAITS_ON_A_PERSON = ('needs-architect', 'needs-bench')
 JUNIOR_WAIT = re.compile(r'junior(?:-start)? (ses_[0-9a-f]{26})(?: on \S+)?')
-RULING_HEADING = re.compile(r'#{1,6}\s+Ruling')
+RULING_HEADING = re.compile(r'#{1,6}\s+Ruling\b')
 
 
 def read(pull_request, run):

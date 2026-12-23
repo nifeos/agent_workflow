@@ -319,9 +319,10 @@ script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent
 ```
 
 The brief gives the event and, on a first start, the URLs of the two send-backs. The starter reads
-the newest review; when it answers the lane's wait, the brief's first line is `plan-review <review
-URL> <owner>/<repo>#<N>` or `final-review <review URL> <owner>/<repo>#<N>`. The launcher starts
-the senior only when the pull request proves it due, and never for a security lane
+the newest review by a trusted author (a member of nifeos or partsfoundry, or the reviewer's App,
+`nifeos-reviewer[bot]`); when it answers the lane's wait, the brief's first line is `plan-review
+<review URL> <owner>/<repo>#<N>` or `final-review <review URL> <owner>/<repo>#<N>`. The launcher
+starts the senior only when the pull request proves it due, and never for a security lane
 (`script/sonnet_fallback.py`). A pass holds such a lane, and the launcher refuses a start while
 another senior runs or waits on the pull request. A session which the launcher started cannot start
 it: it ends its report with `STOP sonnet-fallback on <owner>/<repo>#<N>` instead.

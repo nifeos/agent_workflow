@@ -31,7 +31,8 @@ THE SECURITY TEST. A lane is `security` when any of these holds:
       file does not count;
     - the permission and trust guard files: `script/role_permissions.py`,
       `script/role_permissions.toml`, `script/permission_probe`,
-      `agents/repo-owner/scripts/trust.py` and `script/sonnet_fallback.py`, unconditionally;
+      `agents/repo-owner/scripts/trust.py` and `script/sonnet_fallback.py`, unconditionally, and
+      the `[trust]` table of `agents/repo-owner/config.toml`, since it names who is trusted;
   - in nifeos/nife:
     - system calls and capability checks: `kernel/src/system_call.rs`, `kernel/src/system_call/`,
       `kernel/src/capability_object.rs`, `kernel/src/sched/capabilities.rs`,
