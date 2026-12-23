@@ -8,8 +8,9 @@
 Flash 1214 under opencode, the default for every senior lane that is not security work, whatever
 its kind (kernel, crates or tooling), including wire formats, on-disk layouts, upstream
 submissions, publish preparation and `needs-architect`. `security` prints `opus` and a newline,
-exit 0: Claude Opus under Claude Code, started by the maintainer. The launcher starts a Claude
-Sonnet senior from a `STOP sonnet-fallback` line (`script/opencode_junior`) and no Opus senior.
+exit 0: Claude Opus under Claude Code, started by the maintainer, or by the launcher on a host
+whose policy allows it (`script/security_senior.py`); the launcher starts a Claude Sonnet senior
+from a `STOP sonnet-fallback` line (`script/opencode_junior`).
 
 THE SECURITY TEST. A lane is `security` when any of these holds:
 
@@ -31,8 +32,9 @@ THE SECURITY TEST. A lane is `security` when any of these holds:
       file does not count;
     - the permission and trust guard files: `script/role_permissions.py`,
       `script/role_permissions.toml`, `script/permission_probe`,
-      `agents/repo-owner/scripts/trust.py` and `script/sonnet_fallback.py`, unconditionally, and
-      the `[trust]` table of `agents/repo-owner/config.toml`, since it names who is trusted;
+      `agents/repo-owner/scripts/trust.py`, `script/sonnet_fallback.py` and
+      `script/security_senior.py`, unconditionally, and the `[trust]` table of
+      `agents/repo-owner/config.toml`, since it names who is trusted;
   - in nifeos/nife:
     - system calls and capability checks: `kernel/src/system_call.rs`, `kernel/src/system_call/`,
       `kernel/src/capability_object.rs`, `kernel/src/sched/capabilities.rs`,
@@ -56,9 +58,12 @@ grows as security files merge.
 THE SECURITY LINE. A specification carries a line of its own, `Security: yes (<why>)` or
 `Security: no`, the class by the test above. `no` may be followed by a reason in parentheses.
 `security_refusal` refuses a pull request whose body does not carry `Security: no`, so an unstated
-class is read as `security`, the stricter option. `SECURITY_PATHS` holds the files, folders and
-name patterns of condition (c); the entries that name only a section or a table are not in it, so
-the line decides for them.
+class is read as `security`, the stricter option. `security_reason` gives only a positive reason for
+the class, so an unstated class gives none: it is what `script/security_senior.py` reads before it
+grants a costlier model. A line that begins `Security: yes` followed by nothing, a full stop or a
+reason in parentheses states the class for an Opus senior. `SECURITY_PATHS` holds the files, folders
+and name patterns of condition (c); the entries that name only a section or a table are not in it,
+so the line decides for them.
 
 THE SONNET FALLBACK. A send-back is a plan review whose verdict is `hand off after the blocking
 items` (a `needs the architect` verdict is not a send-back). When a Flash senior's plan is sent
@@ -106,6 +111,7 @@ SECURITY_PATHS = {
         'script/permission_probe',
         'agents/repo-owner/scripts/trust.py',
         'script/sonnet_fallback.py',
+        'script/security_senior.py',
     ),
     'nifeos/nife': (
         'kernel/src/system_call.rs',
@@ -141,15 +147,17 @@ ISSUE_REPOSITORY = 'nifeos/agent_workflow'
 NAMED_ISSUE = re.compile(r'\b(?:part of|closes|fixes|resolves)\s+nifeos/agent_workflow#([0-9]+)',
                          re.IGNORECASE)
 CLASS_NO = re.compile(r'Security: no(?: \(.*\))?\s*')
+# A reason in parentheses may wrap to the next line. Names: provisional, minted 2026-12-23 (UTC).
+CLASS_YES = re.compile(r'Security: yes(?: \(.*|\.)?\s*')
+SAYS_YES = 'its body says Security: yes'
 
 
-def security_refusal(repository, body, body_lines, labels, issues, issue_labels, paths):
-    """The first line that says a pull request is a security lane, or None. `repository` is its
-    `<owner>/<repo>`, `body` its body and `body_lines` what `lines(body)` of
-    `script/sonnet_fallback.py` gives, `labels` and `issue_labels` the label names of the pull
-    request and of the issues it closes, `issues` those issues as `(repository, number)` and
-    `paths` the files it changes. Name: provisional, minted 2026-12-22 (UTC) in
-    nifeos/agent_workflow#418, with `SECURITY_PATHS` and `SECURITY_ISSUES`."""
+def security_reason(repository, body, labels, issues, issue_labels, paths):
+    """The first line that shows a pull request to be a security lane, or None when nothing shows
+    it, an unstated class included. `repository` is its `<owner>/<repo>`, `body` its body,
+    `labels` and `issue_labels` the label names of the pull request and of the issues it closes,
+    `issues` those issues as `(repository, number)` and `paths` the files it changes. Name:
+    provisional, minted 2026-12-23 (UTC) in nifeos/agent_workflow#495."""
     if 'security' in labels or 'security' in issue_labels:
         return 'it carries the security label'
     named = [number for name, number in issues if name.lower() == ISSUE_REPOSITORY]
@@ -162,11 +170,34 @@ def security_refusal(repository, body, body_lines, labels, issues, issue_labels,
         if any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns):
             return f'it changes {path}, which the security test lists'
     if 'Security: yes' in body:
-        return 'its body says Security: yes'
+        return SAYS_YES
+    return None
+
+
+def security_refusal(repository, body, body_lines, labels, issues, issue_labels, paths):
+    """The first line that says a pull request is a security lane, or None: `security_reason`, and
+    then an unstated class. `body_lines` is what `lines(body)` of `script/sonnet_fallback.py`
+    gives; the other arguments are as `security_reason` takes them. Name: provisional, minted
+    2026-12-22 (UTC) in nifeos/agent_workflow#418, with `SECURITY_PATHS` and `SECURITY_ISSUES`."""
+    reason = security_reason(repository, body, labels, issues, issue_labels, paths)
+    if reason is not None:
+        return reason
     if not any(CLASS_NO.fullmatch(line) for line in body_lines):
         return ('its body has no Security: no line; apply the test in script/senior_model, then '
                 'add the line or start an Opus senior')
     return None
+
+
+def class_line(body_lines):
+    """The class that the lines of a body state: `yes`, `no`, `both`, or None when no line states
+    one. `body_lines` is as `security_refusal` takes it. Name: provisional, minted 2026-12-23
+    (UTC) in nifeos/agent_workflow#495."""
+    body_lines = list(body_lines)
+    yes = any(CLASS_YES.fullmatch(line) for line in body_lines)
+    no = any(CLASS_NO.fullmatch(line) for line in body_lines)
+    if yes and no:
+        return 'both'
+    return 'yes' if yes else 'no' if no else None
 
 
 def problem(args):
@@ -254,6 +285,23 @@ def selftest():
           refused('nifeos/nife', paths=['kernel/src/user/disk.rs', 'script/senior_model']), None)
     check('security none for another repository',
           refused('partsfoundry/nvme', paths=['script/senior_model']), None)
+
+    def reason(body='Security: no', labels=(), issues=(), issue_labels=(), paths=()):
+        return security_reason('nifeos/agent_workflow', body, list(labels), list(issues),
+                               list(issue_labels), list(paths))
+
+    check('security reason none for an unstated class or a no',
+          [reason(body=''), reason(), reason(body='Security: not decided')], [None, None, None])
+    shown = [{'labels': ['security']}, {'issues': [('nifeos/agent_workflow', 156)]},
+             {'paths': ['script/security_senior.py']}, {'body': 'Security: yes (a token)'}]
+    check('security reason the same line as security_refusal',
+          [(reason(**one), reason(**one) is not None) for one in shown],
+          [(refused(**one), True) for one in shown])
+    check('security class line',
+          [class_line(body.split('\n')) for body in (
+              'Security: yes', 'Security: yes.', 'Security: yes (a', 'Security: yes, I think',
+              'Security: no', 'Security: yes\nSecurity: no', '')],
+          ['yes', 'yes', 'yes', None, 'no', 'both', None])
 
     # Condition (c) and SECURITY_PATHS name the same files. A folder whose entry is a name
     # pattern has its file-name forms here, each as condition (c) backquotes it.
