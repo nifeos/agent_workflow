@@ -519,10 +519,10 @@ the session outside runs `script/opencode_junior junior-start <session>` (`skill
 "The junior hand-off"). The junior carries out the whole specification, gates and pushes included,
 and ends with an `Outcome:` line. The agent that launched the senior runs `script/opencode_junior
 wait`. When the junior ends, that agent, or a pass, for an end that nobody took in ten minutes,
-releases the junior's owner and launches a fresh senior with the waiter's output: the returning
-senior on `done`, an answering senior on `stopped` or `failed`. The returning senior judges the diff
-against the specification, runs the code review, and finishes the lane (`agents/senior-engineer.md`,
-"Return").
+claims the end (for an agent, `script/orchestrator take <session>`), releases the junior's owner and
+launches a fresh senior with the waiter's output: the returning senior on `done`, an answering
+senior on `stopped` or `failed`. The returning senior judges the diff against the specification,
+runs the code review, and finishes the lane (`agents/senior-engineer.md`, "Return").
 
 The three phases run on the model in "Model routing" above, and `agents/senior-engineer.md` ("The
 bracket") states the same table. `script/opencode_junior check` reads that table and fails when it
@@ -616,7 +616,8 @@ person runs `pause` and `start`: both are refused inside a session the launcher 
 `status` is allowed there, since it changes nothing. A damaged gate, which refuses every start and
 every command of `script/orchestrator`, is repaired by removing the `gate` key from the
 orchestrator's state file while no launcher runs; no key means started.
-`script/orchestrator timer off` is the one command that a damaged gate does not refuse.
+`script/orchestrator timer off` and `script/orchestrator take` are the two commands that a damaged
+gate does not refuse.
 
 ### One pass
 
@@ -635,10 +636,12 @@ owners are held back by it. Reviews run on the Claude subscription, so they star
 credit word of the fleet's provider is. Under `order = "earliest-deadline-first"` a hand-off behind
 an earlier queued deadline waits for a later pass. A pass returns a senior only where a Flash senior
 specified the lane, and it releases the junior's owner first (`script/orchestrator_pass.py`, "THE
-RETURNS"). A pass calls no model and waits for no run. A person runs it, or the timer below, once a
-person has turned that on. Like `pause` and `start`, it is refused inside a session the launcher
-started. `script/orchestrator pass --dry-run` prints what a pass would do, starts nothing and is
-allowed there. `script/orchestrator status` also prints the last pass.
+RETURNS"). It does so while a sweep runs too, and an agent that routes an ended junior itself runs
+`script/orchestrator take <session>` first. A pass calls no model and waits for no run. A person
+runs it, or the timer below, once a person has turned that on. Like `pause` and `start`, it is
+refused inside a session the launcher started. `script/orchestrator pass --dry-run` prints what a
+pass would do, starts nothing and is allowed there. `script/orchestrator status` also prints the
+last pass.
 
 A pass ends without a start when the fleet is paused, when the checkout that holds the launcher is
 on a branch, when it moved the checkout, when its checkout has changes or could not be moved, when

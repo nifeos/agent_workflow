@@ -57,7 +57,8 @@ You are the shepherd. You route; you do not fix.
   agent, which takes it, or on a `release` route, as "Stalled lanes" below says. Never write another
   agent's id onto the line, except a reviewer's owner string on the `review` route ("Stalled lanes"
   below): in a bracketed lane the specifying senior writes its junior's string, and you release that
-  owner once the waiter reports the junior ended.
+  owner once the waiter reports the junior ended and `script/orchestrator take` has let you go on
+  ("The junior waiter").
 - On a watcher's event, read the pull request, take the one action the routing table gives, update
   its row, and start the watcher again when the pull request is still open, where your harness
   lets its exit reach you (`skills/queue/SKILL.md`, "The watcher"). When the route gives a mover
@@ -230,25 +231,29 @@ session, since `here` means that session. Act on each line by its route:
   section says, whether or not a comment holds that line. The owner line already names the junior:
   leave it.
 - `new-lane`: the owner's session has ended and nothing it waits on is running, or the owner is
-  `none` and its review wait is answered. In one turn, release the owner line when it names an owner
-  (`none`, with the time), and start the next agent by the routing table, with a brief that names
-  the previous owner, when there was one, and says to take the line first. When the owner line
-  already says `none`, do not edit the body, whether a `stale_lanes` line, a `review-landed` line or
-  a `review-ended` brief brought you here: an edit after the review hides the lane from the next
-  sweep. Release the line, here and in the `sonnet` and `opus` arms below, only when it names an
-  owner. The senior that you start takes the line. Start none while `script/opencode_junior status`
-  prints a `row` with `agent=senior-engineer` whose `target=` is this pull request or the issue it
-  closes, or a `queued` line whose `worktree=` is this pull request's worktree: an earlier start
-  runs or waits there. When the line shows an answered review wait
-  (`answered waiting plan-review ...` or `answered waiting final-review ...`), start a fresh senior
-  on the lane's arm (`sonnet` when the pull request carries a `STOP sonnet-fallback` line by a
-  trusted author (`skills/queue/SKILL.md`, "Routing"), `opus` for a security lane, else `flash`)
-  with the URL of the newest comment or review that opens a review and is by a trusted author (a
-  member of nifeos or partsfoundry, or the reviewer's App, `nifeos-reviewer[bot]`), read from
-  `gh api --paginate repos/<owner>/<repo>/issues/<N>/comments` and
-  `gh api --paginate repos/<owner>/<repo>/pulls/<N>/reviews`, whose `.user.login` is the author and
-  `.html_url` the URL; or the URL that a `review-landed` line or a `review-ended` brief gives, and a
-  brief whose first line is `plan-review <review URL> <owner>/<repo>#<N>` or
+  `none` and its review wait is answered. First run `script/opencode_junior status`, and go no
+  further on this route while it prints a `row` with `agent=senior-engineer` whose `target=` is this
+  pull request or the issue it closes, or a `queued` line whose `worktree=` is this pull request's
+  worktree: an earlier start runs or waits there. Then, when the owner is a junior of this host's
+  launcher, run `script/orchestrator take <session>`, with the session that
+  `script/agent_id show <its UUID>` prints, and act on its answer as "The junior waiter"
+  (`skills/queue/SKILL.md`) says: on `taken`, read the body again, and release the owner and start
+  the senior only when its owner line still names the junior. In one turn, release the owner line
+  when it names an owner (`none`, with the time), and start the next agent by the routing table,
+  with a brief that names the previous owner, when there was one, and says to take the line first.
+  When the owner line already says `none`, do not edit the body, whether a `stale_lanes` line, a
+  `review-landed` line or a `review-ended` brief brought you here: an edit after the review hides
+  the lane from the next sweep. Release the line, here and in the `sonnet` and `opus` arms below,
+  only when it names an owner. The senior that you start takes the line. When the line shows an
+  answered review wait (`answered waiting plan-review ...` or `answered waiting final-review ...`),
+  start a fresh senior on the lane's arm (`sonnet` when the pull request carries a
+  `STOP sonnet-fallback` line by a trusted author (`skills/queue/SKILL.md`, "Routing"), `opus` for a
+  security lane, else `flash`) with the URL of the newest comment or review that opens a review and
+  is by a trusted author (a member of nifeos or partsfoundry, or the reviewer's App,
+  `nifeos-reviewer[bot]`), read from `gh api --paginate repos/<owner>/<repo>/issues/<N>/comments`
+  and `gh api --paginate repos/<owner>/<repo>/pulls/<N>/reviews`, whose `.user.login` is the author
+  and `.html_url` the URL; or the URL that a `review-landed` line or a `review-ended` brief gives,
+  and a brief whose first line is `plan-review <review URL> <owner>/<repo>#<N>` or
   `final-review <review URL> <owner>/<repo>#<N>`: a `flash` arm starts a Flash senior as the Work
   section says. A `sonnet` arm starts as "The Sonnet senior" (`skills/queue/SKILL.md`) says: release
   the line when it names an owner, then start it, or, when the launcher started you, report
