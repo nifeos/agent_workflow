@@ -73,8 +73,8 @@ is left behind. `script/rehearsal --list` prints its scenarios:
   seat queued before the review starts only after it. It fails when a refused review is lost, when
   nobody is woken by a review that landed, or when a queued seat takes the slot of a waiting review.
 - `provider-refuses`: a seat whose provider refuses its first call ends as failed, a pass then
-  starts nothing for 30 minutes, and then one start. It fails when a refusal is not read as one, or
-  when a pass starts work on a provider that refused in the last 30 minutes.
+  starts nothing on that provider for 30 minutes, and then one start. It fails when a refusal is not
+  read as one, or when a pass starts work on a provider that refused in the last 30 minutes.
 
 A run prints `rehearsal <scenario>: pass (<seconds> s)` or `FAIL` with each failed expectation, and
 its exit status is 0 only when every scenario passes. `jq` must be on `PATH`.

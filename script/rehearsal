@@ -24,8 +24,8 @@ the worktree of the commit that was promoted when it started, with the real `exe
 runs the launcher of a clone of it; `reviewer-refused`, in which a lane whose final reviewer is
 refused because every slot is taken is carried to merge, and a repo-owner seat queued before the
 review starts only after it; and `provider-refuses`, in which a seat whose provider refuses its
-first call ends as failed, a pass then starts nothing for 30 minutes, and then one start.
-nifeos/agent_workflow#429 extends that one with one report and a probe.
+first call ends as failed, a pass then starts nothing on that provider for 30 minutes, and then one
+start. nifeos/agent_workflow#429 extends that one with one report and a probe.
 
 Each scenario prints `rehearsal <name>: pass (<seconds> s)` or `rehearsal <name>: FAIL`, then one
 line for each failed expectation with what it got and wanted, then the output files of the role
