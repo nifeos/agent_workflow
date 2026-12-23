@@ -378,6 +378,8 @@ not only because no earlier brief said that it may. To withhold it, write `Do no
 request ready and do not arm it: <why>.` with a real reason. The senior copies that line into the
 body, where a returning senior reads it. The labels, asks and waits that forbid it need no line, since
 the senior reads them, and a copied line would outlive them.
+The brief that `script/orchestrator pass` writes is the one exception: its last line repeats this
+rule, or names the hold label that forbids both ("The junior waiter").
 
 When the Claude subscription's limit is reached, no reviewer runs: a review wait stays on the line
 and the sweep leaves it standing until the limit resets. The launcher is the test: `script/opencode_junior

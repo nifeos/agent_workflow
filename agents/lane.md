@@ -266,7 +266,7 @@ open. Never resolve a thread before replying on it, and never resolve a thread w
 not answered. When a brief's event is `threads-open`, take the lane, then answer each open thread
 and resolve each one whose finding is answered. The pull request is armed, so resolving its last
 open thread can merge it at once. When a finding needs a change to a file, first disarm it and make
-it a draft, as "Ready and arm" says ("A fix to an armed pull request"), send the change to a junior,
+it a draft, as "Ready and arm" says ("A fix to a ready pull request"), send the change to a junior,
 and cite its pushed commit in the reply; arm it again by step 9.
 
 ## Ready and arm
@@ -310,14 +310,15 @@ every commit after the one it read is one of these two:
 After any other commit, a merge with a resolved conflict included, the final review runs again
 first.
 
-**A fix to an armed pull request.** Disarm it before any such commit is pushed, since GitHub
-otherwise merges the commit unread as soon as the required checks pass. `gh pr merge <N> -R
+**A fix to a ready pull request.** Make it a draft before any such commit is pushed, whether or not
+it is armed. GitHub merges an armed one unread as soon as the required checks pass, and a watcher or
+a sweep arms a ready, green one without reading its reviews ("Routing"), such as one that a merge
+queue ejected or whose ready run failed. When it is armed, disarm it first: `gh pr merge <N> -R
 <owner>/<repo> --disable-auto` clears auto-merge. Take it out of a merge queue only as the
-repository's own rules allow, and push nothing while it is still queued. In nifeos/nife push with
-plain `script/push`, because `--requeue` arms it again before the review. Before the push, confirm
-that `autoMergeRequest` and `mergeQueueEntry` are both null, then make it a draft (`gh pr ready <N>
---undo`): a watcher or a sweep arms a ready, green pull request without reading its reviews
-("Routing"). Mark it ready and arm it again once the new final review is clean.
+repository's own rules allow, and push nothing while it is still queued. Confirm that
+`autoMergeRequest` and `mergeQueueEntry` are both null, then run `gh pr ready <N> -R <owner>/<repo>
+--undo`, and only then push. In nifeos/nife push with plain `script/push`, because `--requeue` arms
+it again before the review. Mark it ready and arm it again once the new final review is clean.
 
 **How.** Follow the repository's row in `skills/queue/SKILL.md`, "Arming, per repository": `gh pr
 ready <N>`, then the row's command, then confirm that the pull request is armed ("Armed") or merged.
