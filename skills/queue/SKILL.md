@@ -527,8 +527,8 @@ rule, or names the hold label that forbids both ("The junior waiter").
 
 When the Claude subscription's limit is reached, no reviewer runs and no Sonnet senior: a review
 wait stays on the line and the sweep leaves it standing until the limit resets, and a Sonnet senior
-waits and is tried again as a review is. The launcher is the test: `script/opencode_junior start`
-exits, or the Sonnet senior's run ends, with `Claude Code did not start the <who>` and the reason.
+waits and is tried again as a review is. The docstring of `script/opencode_junior`
+("THE CLAUDE LIMIT") states the test.
 A pass tries a Sonnet senior again after 60 minutes. On a host whose policy sets
 `claude_seniors`, a pass that has seen a refusal starts no Claude senior for 60 minutes.
 Do not assume the state; see the refusal. A review answers the wait as
