@@ -64,6 +64,9 @@ DEFAULT_PATH = Path(__file__).resolve().parent.parent / 'config.toml'
 # ROLES assignment is read as a literal.
 LAUNCHER_NAME = 'script/opencode_junior'
 LAUNCHER = Path(__file__).resolve().parents[3] / LAUNCHER_NAME
+# The bound in seconds on one `gh` call of triage.py, deps.py and trust.py. A call that writes may
+# have reached GitHub before the bound ended it.
+GH_TIMEOUT = 60
 
 DEFAULTS = {
     'lease': {

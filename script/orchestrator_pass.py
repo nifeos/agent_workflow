@@ -347,9 +347,7 @@ runs `wait`. A sweep that fails drops the lines of the runs that ended before it
 sweep finds their pull requests. A line that a run writes in a comment only is not seen. Under
 `earliest-deadline-first` the deadline decides between hand-offs and queued starts, so a hand-off
 behind an earlier deadline waits for a later pass. A repository whose reads keep failing ends one
-pass in each `REST_MINUTES`. `github_clear` does not read `Part of` lanes until
-nifeos/agent_workflow#414 lands, so a repository whose ready issues are all held that way gets a
-seat that starts nothing, and then rests `IDLE_REST_MINUTES`. A dry run names each waiting review
+pass in each `REST_MINUTES`. A dry run names each waiting review
 that fits the slots, and does not apply `per_owner` to them, so a pass can start fewer. A seat
 that the launcher queued keeps the path of its worktree, and `clean` can remove that after 24
 hours, which then fails the start. While the checkout is held, the pass runs a launcher and a
@@ -3404,14 +3402,15 @@ def selftest(junior, module):
                 return json.dumps({'data': {'search': {
                     'issueCount': len(nodes), 'nodes': nodes,
                     'pageInfo': {'hasNextPage': False, 'endCursor': None}}}})
-            if query == junior.TEST_FOUR_QUERY:
+            if query == junior.load_repo_script('deps').REFUSALS_QUERY:
                 words = dict(word.split('=', 1) for word in args if '=' in word[:8])
                 name = f"{words['owner']}/{words['name']}"
                 closers = self.world.repos[name]['closers'].get(int(words['number']), ())
                 return json.dumps({'data': {'repository': {'issue': {
                     'blockedBy': {'nodes': []},
                     'closedByPullRequestsReferences': {
-                        'nodes': [{'state': state} for state in closers]}}}}})
+                        'nodes': [{'state': state} for state in closers]},
+                    'timelineItems': {'nodes': []}}}}})
             return self.probe(query)
 
         def probe(self, query):
