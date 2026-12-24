@@ -55,7 +55,8 @@ Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#526: this mo
 `ask-cap`. Provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495: `OPUS_ASK`,
 `ASKED_BY`, `NAMES`, `FULL`, `CLOSE`, `CLEAR`, `cause_text`, `plain`, `passes_by`, `opus_text`,
 `text_of` and the cause `list`. Provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495:
-`ISSUE_ASK`, `issue_text`, the kind `issue` and the event `label <time>`.
+`ISSUE_ASK`, `issue_text`, the kind `issue` and the event `label <time>`. Provisional, minted
+2026-12-24 (UTC) in nifeos/agent_workflow#613: `STANDING_LINE`.
 """
 
 import re
@@ -103,6 +104,9 @@ REASONS = (
 EVENT = re.compile(r'stop [0-9TZ:-]+|(?:plan|final)-review https://github\.com/[\w./#-]+'
                    r'|junior ses_[0-9a-f]{26} (?:[0-9TZ:-]+|None)|label [0-9TZ:-]+')
 
+# the `Standing rulings:` line of each ask
+STANDING_LINE = ('Standing rulings: `skills/queue/SKILL.md` and any earlier ruling here; they do '
+                 'not say how this lane goes on after this event.')
 # the last option of each ask, and the recommendation to clear the cause
 CLOSE = '- C. Close the pull request. Cost to reverse: reopening it.'
 CLEAR = 'Recommendation: A, because the work so far stays and only this cause holds it.'
@@ -157,6 +161,7 @@ def sonnet_text(key, event, opus):
     if security and not opus:
         paragraphs.append('Fails the two-way test: security and trust; only a person starts the '
                           'senior of a security lane.')
+    paragraphs.append(STANDING_LINE)
     take_over = ('A person takes the lane over, with a Claude Opus senior for a security lane, and '
                  'puts the new owner on the owner line before the ruling is posted. Cost to '
                  'reverse: nothing outside this pull request.')
@@ -195,6 +200,7 @@ def opus_text(key, event):
                'Cost to reverse: nothing outside this pull request.',
                CLOSE)
     paragraphs = [OPUS_ASK,
+                  STANDING_LINE,
                   *_account('opus', 'the lane is security work, its Claude Opus senior is due', key,
                             event),
                   '\n'.join(options),
@@ -214,6 +220,7 @@ def issue_text(key, event):
                'the issue until its draft is open. Cost to reverse: nothing outside this issue.',
                '- C. Close the issue. Cost to reverse: reopening it.')
     paragraphs = [ISSUE_ASK,
+                  STANDING_LINE,
                   'Background: the issue carries the label `security`, so its lane takes a Claude '
                   'Opus senior, and it has no pull request. The label `blocked` keeps it out of the '
                   'ready list until this is ruled.',

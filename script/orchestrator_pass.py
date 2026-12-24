@@ -9336,6 +9336,8 @@ def selftest(junior, module):
 
             worktree_text = """Ask: how does this lane go on, since an unattended pass cannot start its Claude Sonnet senior?
 
+Standing rulings: `skills/queue/SKILL.md` and any earlier ruling here; they do not say how this lane goes on after this event.
+
 Background: the lane has a `STOP sonnet-fallback` that is due, and nothing else moves it. A pass tries again once a `Ruling:` answers this comment. It does not ask twice about one cause of one event.
 
 Cause: the host that runs the pass has no worktree of the lane.
@@ -9353,6 +9355,8 @@ Recommendation: A, because the work so far stays and only this cause holds it.
 
 Fails the two-way test: security and trust; only a person starts the senior of a security lane.
 
+Standing rulings: `skills/queue/SKILL.md` and any earlier ruling here; they do not say how this lane goes on after this event.
+
 Background: the lane has a `STOP sonnet-fallback` that is due, and nothing else moves it. A pass tries again once a `Ruling:` answers this comment. It does not ask twice about one cause of one event.
 
 Cause: the lane changes a file that the security test lists.
@@ -9367,6 +9371,8 @@ Options:
 Recommendation: B, because the Sonnet senior may not have a security lane.
 """
             file_text_with_opus = """Ask: how does this lane go on, since an unattended pass cannot start its Claude Sonnet senior?
+
+Standing rulings: `skills/queue/SKILL.md` and any earlier ruling here; they do not say how this lane goes on after this event.
 
 Background: the lane has a `STOP sonnet-fallback` that is due, and nothing else moves it. A pass tries again once a `Ruling:` answers this comment. It does not ask twice about one cause of one event.
 
@@ -9409,6 +9415,8 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
             expect('ask each cause', got, want)
             expect('ask whole text', (got['worktree'][0][0][2], got['security-file'][0][0][2]),
                    (worktree_text, file_text))
+            expect('ask with the two-way line is whole for the gate',
+                   shipped.ruling.lacks(got['security-file'][0][0][2], True), [])
 
             got, want, texts = {}, {}, {}
             for key in asks.SECURITY:
@@ -9747,6 +9755,8 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
 
             opus_event = f'plan-review {review_url}'
             opus_worktree_text = """Ask: how does this lane go on, since an unattended pass cannot start its Claude Opus senior?
+
+Standing rulings: `skills/queue/SKILL.md` and any earlier ruling here; they do not say how this lane goes on after this event.
 
 Background: the lane is security work, its Claude Opus senior is due, and nothing else moves it. A pass tries again once a `Ruling:` answers this comment. It does not ask twice about one cause of one event.
 
@@ -10171,6 +10181,8 @@ Recommendation: A, because the work so far stays and only this cause holds it.
             issue_event = f'label {labelled_at}'
             issue_text = """Ask: how does this issue go on, since an unattended pass cannot start its Claude Opus senior?
 
+Standing rulings: `skills/queue/SKILL.md` and any earlier ruling here; they do not say how this lane goes on after this event.
+
 Background: the issue carries the label `security`, so its lane takes a Claude Opus senior, and it has no pull request. The label `blocked` keeps it out of the ready list until this is ruled.
 
 Cause: two Opus seniors ended without moving the lane.
@@ -10240,7 +10252,7 @@ Recommendation: A, because the class of the issue stands and only this cause hol
                 failed_part = 'opus-failed 1 (nifeos/s#1 opus senior refused: nope)'
                 expect('opus issue three refused starts',
                        (seen, [post[0] for post in gh.posts],
-                        gh.posts[0][2].splitlines()[4] if gh.posts else None),
+                        gh.posts[0][2].splitlines()[6] if gh.posts else None),
                        ([[failed_part], [failed_part],
                          [failed_part, 'asked 1 (nifeos/s#1 starts)']], ['comment', 'label'],
                         'Cause: the launcher refused three starts of the Opus senior; the log of '
