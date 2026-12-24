@@ -24,19 +24,19 @@ per-repository limit: the throttle is the organization's launcher slot pool (`ag
 "The top-up").
 
 Sections, in order: Now, Next, Blocked, Requests from, Dependencies, Not doing, Health. Next is in
-priority order, as `triage.by_priority` sorts it. The script fills what GitHub records. Blocked and Dependencies render the active graph from `deps.py` (native
-and text edges, cleared edges omitted); a still-blocking closed target is named in Blocked. The
-owner edits the prose that GitHub does not record, such as a refusal
-reason or the settings state, in the issue itself. Issues carrying the
+priority order, as `triage.by_priority` sorts it. The script fills what GitHub records. Blocked and
+Dependencies render the active graph from `deps.py` (native and text edges, cleared edges omitted);
+a still-blocking closed target is named in Blocked. The owner edits the prose that GitHub does not
+record, such as a refusal reason or the settings state, in the issue itself. Issues carrying the
 configured ledger label are not counted or listed, and neither are issues carrying a label in the
-configured ignore list (`labels.ignore`); the configured `[lease] label` and `[outbox]` pending
-and sent labels are added to that list. Health's `untriaged` count uses `triage.py`'s `untriaged`
+configured ignore list (`labels.ignore`); the configured `[lease] label` and `[outbox]` pending and
+sent labels are added to that list. Health's `untriaged` count uses `triage.py`'s `untriaged`
 definition, so it excludes ready, claimed, closed-label, ledger-label and ignored issues exactly as
 `triage.py` does. An issue carrying a label in `labels.closed` is not listed in Next and is not
 counted in Health's `ready` count, as `triage.ready` excludes it. `Now` lists assigned issues and
 every lane: an open pull request whose body starts with the owner line, draft or ready, whatever
-owner it names. Open issues are read through
-`triage.py`'s paginated `issues()`, so every open issue is read.
+owner it names. Open issues are read through `triage.py`'s paginated `issues()`, so every open issue
+is read.
 
 An open issue or pull request is read under `trust.py`'s verdict, taken from `deps.items`. One that
 is not accepted, or whose check fails, has only the line `- #<number> untrusted intake`, under
