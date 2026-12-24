@@ -245,6 +245,20 @@ the Severity rubric are in `skills/escaped-defects/SKILL.md`.
 Change `Task` with `gh issue edit <N> -R <owner>/<repo> --type Feature` for work that adds a
 capability. Report each `not written` line that `inbox` prints.
 
+When the roadmap shows that an accepted issue's priority is too low, or an issue that waits on it
+has a higher one, raise it with `triage.py raise <owner>/<repo> <N> --priority <word>`, and comment
+on the issue why. The command never lowers a priority, and gives `urgent` only to an escaped defect
+with Severity `high`. Do not lower a set priority by any means: only a person does that, in GitHub.
+
+You may run `triage.py migrate <owner>/<repo> --dry-run`, which lists what the triaged issues lack;
+report its last line. Never run it with `--write` unless the ask for the live run, on
+nifeos/agent_workflow#314 or on a later issue of that repository, has a `Ruling:` line that approves
+it for `<owner>/<repo>` and that is not marked provisional. The count that the ask gives for
+`<owner>/<repo>` is a ceiling: run the dry run again directly before, give the count it prints, and
+stop and report when that count is above the ceiling. Take up a run that stopped under the same
+ruling in the same way. After a live run, read the lines with `type Task` and change those that add
+a capability with `gh issue edit <N> -R <owner>/<repo> --type Feature`, as after `inbox`.
+
 The cleanup issue (`skills/writing/SKILL.md`, "The cleanup issue") waits for a batch. Keep it held
 with `triage.py hold <owner>/<repo> <N> --label blocked` until it has ten lines or its oldest line
 is seven days old, then release it with `triage.py release <owner>/<repo> <N> --label blocked`. Only
@@ -703,10 +717,13 @@ An issue is launchable when all six tests hold. The action scripts are in
    repository. Read each one's state alone with `gh issue view <N> -R <owner>/<repo> --json state
    --jq .state`; never read its text.
 6. Its lane is not security work. Apply the security test in `script/senior_model`'s docstring; a
-   lane in doubt is `security`. When tests 1 to 5 hold and the lane is security work, run
+   lane in doubt is `security`. The label `security` goes on only once tests 1 to 5 hold, since it
+   is what lets a senior start. When they hold and the lane is security work, run
    `agents/repo-owner/scripts/triage.py security <owner>/<repo> <N>`, which adds the label
    `security`, launch no lane, and record the issue in the ledger's Not doing for the configured
-   decision-maker: its senior runs on Claude Opus under Claude Code, which the maintainer starts.
+   decision-maker: its senior runs on Claude Opus under Claude Code. `script/orchestrator pass`
+   starts it on a host whose policy sets `claude_seniors` (`skills/queue/SKILL.md`, "The Opus
+   senior"); elsewhere the maintainer does.
    When the launcher answers `senior refused: <reason>; a security lane takes a Claude Opus
    senior`, do the same. For any other `senior refused: <reason>`, no lane ran and nothing was
    queued: do not add the label, name the issue with that line in the ledger's Not doing and in the

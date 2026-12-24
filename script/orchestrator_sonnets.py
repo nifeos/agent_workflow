@@ -118,7 +118,7 @@ of `pass.json` and the words `sonnet`, `sonnet-rests`, `sonnet-held`, `sonnet-el
 `pass-briefs/opus--<owner>--<repo>--<N>.md` and the words `opus`, `opus-rests`, `opus-held`,
 `opus-elsewhere`, `opus-owner-cap`, `opus-released`, `opus-queued`, `opus-failed`, `opus-timeout`,
 `opus-bound` and `claude-rests`. Provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#526:
-`START_TRIES`, `Step.ask`, `Step.asks`, `Step.posted`, `start_refusal` and the keys `failed` and
+`START_TRIES`, `Step.ask`, `Step.asks`, `start_refusal` and the keys `failed` and
 `asked` of an entry.
 """
 
@@ -232,8 +232,8 @@ class Step:
     """What one call of `sonnets` holds."""
 
     def __init__(self, round_, passing, fallback, stale, classes, security, asks):
-        # `orchestrator_asks`, and the asks that this step has posted
-        self.asks, self.posted = asks, 0
+        # `orchestrator_asks`; `round_.asks_posted` counts the asks of the pass
+        self.asks = asks
         self.round, self.passing = round_, passing
         self.junior, self.fallback, self.stale = round_.junior, fallback, stale
         # `senior_model` and `security_senior`, or None at a bound of 0
@@ -382,7 +382,7 @@ class Step:
         if event is None:
             round_.count('ask-failed', f'{pull_request} no event')
             return
-        if self.posted >= asks.ASKS:
+        if round_.asks_posted >= asks.ASKS:
             round_.count('ask-cap', pull_request)
             return
         owner = stale.parse_owner(node['body'])
@@ -414,9 +414,9 @@ class Step:
             return
         if round_.dry:
             print(f'would ask {pull_request} {key}')
-            self.posted += 1
+            round_.asks_posted += 1
             return
-        self.posted += 1
+        round_.asks_posted += 1
         text = asks.text_of(kind, key, event, self.classes is not None)
         if asks.post(round_, self.passing, pull_request, text):
             entry['asked'] = key

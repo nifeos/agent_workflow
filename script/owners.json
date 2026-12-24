@@ -38,7 +38,7 @@
   "holds": {
     "script": "agents/repo-owner/scripts/holds.py",
     "owner": "repo-owner",
-    "description": "List the held issues whose blockers have all landed, for the owner to decide."
+    "description": "Record what a hold waits for, list the held issues whose blockers have all landed, and release a hold that its record explains."
   },
   "read": {
     "script": "agents/repo-owner/scripts/read.py",
@@ -62,17 +62,17 @@
   },
   "intake_sessions": {
     "script": "agents/intake/scripts/intake_sessions.py",
-    "owner": "repo-owner",
+    "owner": "intake",
     "description": "Record each intake session and refuse to start one over the daily caps."
   },
   "intake_read": {
     "script": "agents/intake/scripts/intake_read.py",
-    "owner": "repo-owner",
-    "description": "Print the current intake session's item and newest comments as a person sees them."
+    "owner": "intake",
+    "description": "Print the current intake session's item and newest comments as a person sees them, or the titles of the open issues that members wrote."
   },
   "intake_write": {
     "script": "agents/intake/scripts/intake_write.py",
-    "owner": "repo-owner",
+    "owner": "intake",
     "description": "Post one intake answer as plain text on the current session's item, with the labels the code derives."
   },
   "agent_id": {
@@ -184,6 +184,11 @@
     "script": "script/sandbox_egress.py",
     "owner": "repo-owner",
     "description": "Carry a sandboxed session's connections to GitHub, and refuse every other."
+  },
+  "sandbox_token": {
+    "script": "script/sandbox_token.py",
+    "owner": "repo-owner",
+    "description": "Serve a sandboxed session its role's GitHub token for one repository."
   },
   "senior_model": {
     "script": "script/senior_model",

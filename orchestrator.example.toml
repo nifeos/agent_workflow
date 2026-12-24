@@ -11,9 +11,11 @@ reserve_usd = 1.0
 unfinished_limit = 24
 unfinished_exempt = ["o/r", "o/r#7"]
 # The Claude Code seniors this host runs at once, Opus and Sonnet together; 0 when absent, which
-# starts no Opus senior. Over 0 an opencode senior is also refused on a lane or an issue shown to be
-# security work. A checkout older than this key refuses the file ("unknown key"), so add it only
-# once every checkout on the host that starts runs has it, and take it out before one goes back.
+# starts no Opus senior. Over 0 a pass also starts the first Opus senior of an issue labelled
+# `security`, and an opencode senior is refused on a lane or an issue shown to be security work.
+# Set it over 0 on one host only: two hosts can each start a senior on one issue before its draft
+# exists. A checkout older than this key refuses the file ("unknown key"), so add it only once every
+# checkout on the host that starts runs has it, and take it out before one goes back.
 # claude_seniors = 1
 # What serves the Flash routes: `token-pass` when absent; the other values spend prepaid credit.
 # A checkout older than this key refuses the file ("unknown key").
@@ -42,7 +44,7 @@ starts_per_day = 200
 # the file ("unknown key"), so add them only once each checkout that starts runs has them.
 # Repositories that a pass seats before the others, in this order; [] when absent.
 seat_first = ["o/r"]
-# Repositories that a pass never seats; [] when absent.
+# Repositories that a pass never seats, and starts no lane from an issue in; [] when absent.
 seat_skip = ["o/s"]
 # No seat starts while this many run or are queued on the host; no limit when absent, 0 none.
 seats_max = 4
