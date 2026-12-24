@@ -14,9 +14,9 @@ directory with no group or other permission. A client connects and reads one lin
 cannot ask for another role, another repository or a new token. A client that sends something has
 its connection reset, because the broker closes it with input unread. One thread serves the clients
 one at a time and owns the tokens and the log. `stop()` revokes and returns whether GitHub confirmed
-every revocation. A `stop()` during `start()` returns `False` and makes `start()` raise. Every
-process of a session may read the token, which is what the session is allowed to do; the boundary is
-the token's grant, which `installation_tokens` checks.
+every revocation. A `stop()` during `start()` makes `start()` raise, and returns `True` only when
+nothing is minted. Every process of a session may read the token, which is what the session is
+allowed to do; the boundary is the token's grant, which `installation_tokens` checks.
 
 THE TOKEN. It is only in the broker's memory: it is minted with `cache=False`, because `revoke`
 ends a cached token for every session that shares it, and it is in no argument, file or log line.
@@ -121,8 +121,7 @@ class TokenBroker:
             bound = True
             os.chmod(self.socket_path, 0o600)
             self._revoked = False  # a `stop()` from here on cannot say that no token lives
-            # After that line, not before: `stop()` sets the flag before it reads `_revoked`, so one
-            # that returned `True` is seen here, and nothing is minted.
+            # `stop()` sets the flag before it reads `_revoked`, so a `True` is seen here.
             if self._stopped:
                 raise OSError("the broker was stopped")
             self._renew()
@@ -572,6 +571,15 @@ def _case_stop_during_mint(directory):
     _expect(result == [True] and rig.revoked == ["made-up-1"], f"{result}, {rig.revoked}")
 
 
+def _expect_stopped(rig, name, error, answers, answer, thread_left):
+    _expect(str(error) == "the broker was stopped", f"{name}: {error}")
+    _expect(answers == [answer], f"{name}: stop() during start() was {answers}")
+    _expect(rig.revoked == ([] if answer else ["made-up-1"]), f"{name}: revoked {rig.revoked}")
+    _expect(not thread_left, f"{name}: a thread was left")
+    _expect(not os.path.lexists(rig.path), f"{name}: a socket was left")
+    _expect(rig.broker.stop() is True, f"{name}: a later stop()")
+
+
 def _stops_during_first_mint(directory):
     for name in ("handler", "another thread"):
         rig = _Rig(directory, f"first-{name}", start=False)
@@ -597,12 +605,7 @@ def _stops_during_first_mint(directory):
         finally:
             helper.join()
             signal.signal(signal.SIGTERM, saved)
-        _expect(str(error) == "the broker was stopped", f"{name}: {error}")
-        _expect(result == [False], f"{name}: stop() during start() was {result}")
-        _expect(rig.revoked == ["made-up-1"], f"{name}: revoked {rig.revoked}")
-        _expect(not rig.broker._thread.is_alive(), f"{name}: a thread was left")
-        _expect(not os.path.lexists(rig.path), f"{name}: a socket was left")
-        _expect(rig.broker.stop() is True, f"{name}: a later stop()")
+        _expect_stopped(rig, name, error, result, False, rig.broker._thread.is_alive())
 
 
 def _stops_around_first_mint(directory):
@@ -618,29 +621,21 @@ def _stops_around_first_mint(directory):
     before = set(os.listdir("/dev/fd"))
     with _patched(TokenBroker, __setattr__=assign):
         error = _raised(rig.broker.start)
-    _expect(str(error) == "the broker was stopped", f"before the mint: {error}")
-    _expect(result == [True], f"before the mint: stop() was {result}")
     _expect(rig.attempts == 0, "before the mint: a token was minted")
-    _expect(rig.broker._thread is None, "before the mint: a thread was made")
     _expect_nothing_left(rig, before)
-    _expect(rig.broker.stop() is True, "before the mint: a later stop()")
+    _expect_stopped(rig, "before the mint", error, result, True, rig.broker._thread is not None)
 
     rig = _Rig(directory, "at-the-start", start=False)
     real, threads, result = threading.Thread.start, [], []
 
     def start(thread):
-        result.append(rig.broker.stop())
         threads.append(thread)
+        result.append(rig.broker.stop())
         real(thread)
 
     with _patched(threading.Thread, start=start):
         error = _raised(rig.broker.start)
-    _expect(str(error) == "the broker was stopped", f"at the thread's start: {error}")
-    _expect(result == [False], f"at the thread's start: stop() was {result}")
-    _expect(rig.revoked == ["made-up-1"], f"at the thread's start: revoked {rig.revoked}")
-    _expect(not threads[0].is_alive(), "at the thread's start: a thread was left")
-    _expect(not os.path.lexists(rig.path), "at the thread's start: a socket was left")
-    _expect(rig.broker.stop() is True, "at the thread's start: a later stop()")
+    _expect_stopped(rig, "at the thread's start", error, result, False, threads[0].is_alive())
 
 
 def _case_refused(directory):
