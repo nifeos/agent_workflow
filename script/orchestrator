@@ -58,10 +58,10 @@ that the fleet will not resume the run by itself (`script/orchestrator_resume.py
 
 After the gate line, `status` also prints `last pass <the last line of pass.log>`, or `last pass
 none`, and then `timer <word>`: `off`, `on`, `unread`, or `<UnitFileState> and <ActiveState>` as
-systemd gives them; on a host with no timer file it runs no command for this. It opens
-`pass.json` only for the reason on an `interrupted` line, so a damaged one does not stop it, and it
-does not see the rest after a start that failed: it can say `next sweep due now` while a pass says
-`sweep-rests`. Right after the last pass
+systemd gives them; on a host with no timer file it runs no command for this. Only for the reasons
+on `interrupted` lines it opens `pass.json`, so a damaged one does not stop it, reads the agent
+ledger, and runs `ps`, which can take up to 30 seconds. It does not see the rest after a start that
+failed: it can say `next sweep due now` while a pass says `sweep-rests`. Right after the last pass
 it prints `checkout not moved since <time> (<why>)` when the newest lines of `pass.log` have said
 `not-moved` for more than `NOT_MOVED_MINUTES` of `script/orchestrator_pass.py`; the line does not
 say that the checkout is behind main, since `script/stable_worktree move` looks for a run in the

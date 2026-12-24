@@ -11,12 +11,15 @@ lane still names the run.
 BUGS. A reason is read once: a run that starts a moment later is not seen. A line with no reason
 does not promise that opencode knows the session, as for a run whose signal came before opencode
 made one. A foreground `continue` writes no state, so a reason for one that `stop` ended is that of
-the run before it.
+the run before it. A foreground `continue` is not seen when it names its worktree by a relative
+path or by one with a space, nor is the program that a killed foreground launcher left once an
+admission has reclaimed its row.
 
 Name: provisional, minted 2026-12-23 (UTC) by lane/387-status-reasons, with its functions.
 """
 
 import contextlib
+import fcntl
 import json
 import os
 import re
@@ -43,10 +46,25 @@ def later_run(junior, record, states):
                for other in states)
 
 
+def continues_in(junior, words, here):
+    """Whether `words` are a launcher's `continue` in the directory `here`. A foreground one has no
+    row and writes no state."""
+    if not junior.is_launcher_run(words):
+        return False
+    at = next(i for i, word in enumerate(words) if os.path.basename(word) == 'opencode_junior')
+    return words[at + 1] == 'continue' and any(
+        os.path.isabs(word) and os.path.realpath(word) == here for word in words[at + 2:])
+
+
 def program_pid(record, junior, stopping, look):
     """The pid of an opencode or Claude Code process of `record`'s session, or of a writing run on
-    its pull request or in its worktree, or None. A killed launcher can leave one."""
-    lane = {record['session']}
+    its pull request or in its worktree, or of a `continue` there, or None. A killed launcher can
+    leave a program."""
+    here = os.path.realpath(record['worktree'])
+    # a foreground run has no state file, and its row outlives a killed launcher
+    lane = {record['session'], *(row.get('session') for row in look['rows'] if row.get('writes')
+                                 and isinstance(row.get('dir'), str)
+                                 and os.path.realpath(row['dir']) == here)}
     for other in look['states']:
         if (other.get('agent') in junior.WRITING_ROLES
                 and (str(other.get('pull_request')).lower() == record['pull_request'].lower()
@@ -55,7 +73,7 @@ def program_pid(record, junior, stopping, look):
     for pid, (_parent, words) in sorted(look['table'].items()):
         claude = stopping.claude_run(junior, words)
         session = stopping.opencode_session(junior, words) or (claude and claude[0])
-        if session is not None and session in lane:
+        if (session is not None and session in lane) or continues_in(junior, words, here):
             return pid
     return None
 
@@ -79,9 +97,12 @@ def local_reason(record, junior, module, passes, stopping, look):
     entry = passes.return_entry(look['memory'], record)
     if entry is not None and (entry['step'] in passes.FOLLOWED or 'taken' in entry):
         return 'a pass or an agent took its lane'
+    # a reviewer writes nothing, and only a junior's parent is a run of its lane
+    writers = [other for other in look['states'] if other.get('agent') != junior.REVIEW_ROLE]
+    records = look['records'] if record['agent'] == junior.AGENT else {}
     # not its own row: `interrupted` found that no launcher runs it
-    if passes.lane_runs(junior, module, look['state'], record, look['states'], look['ids'],
-                        look['records'], caller=record['session']):
+    if passes.lane_runs(junior, module, look['state'], record, writers, look['ids'], records,
+                        caller=record['session']):
         return 'a run or a waiting start has its lane'
     if not os.path.isdir(record['worktree']):
         return 'its worktree is gone'
@@ -89,19 +110,23 @@ def local_reason(record, junior, module, passes, stopping, look):
 
 
 def read_look(junior, module, passes, state, now, table):
-    """What `local_reason` reads: the process `table`, the session `states`, the orchestrator's
-    `state`, the `memory` of the passes, and `ids` and `records` of the agent ledger. A damaged
-    `pass.json` or an unreadable ledger raises `junior.Failure`. Of the state's rows it keeps those
-    whose pid is a launcher run in the table: a row outlives a power loss, and any process may have
-    its pid after the boot."""
+    """What `local_reason` reads: the process `table`, the session `states`, all the `rows` of the
+    orchestrator's state, that `state` with the rows and requests that can have a lane, the
+    `memory` of the passes, and `ids` and `records` of the agent ledger. A damaged `pass.json` or
+    an unreadable ledger raises `junior.Failure`. `state` keeps the rows whose pid is a launcher
+    run in the table: a row outlives a power loss, and any process may have its pid after the boot.
+    It leaves out the row and the request of a review, which writes nothing."""
     round_ = passes.Round(junior, module, None, False, lambda: now, None, None, None, None, None)
     round_.read_memory()
     ids, records = passes.ledger_agents(junior)
     table = table()
     rows = [row for row in state['rows']
-            if row.get('pid') in table and junior.is_launcher_run(table[row['pid']][1])]
-    return {'table': table, 'states': passes.session_states(junior),
-            'state': dict(state, rows=rows), 'memory': round_.memory, 'ids': ids,
+            if row.get('writes') is not False
+            and row.get('pid') in table and junior.is_launcher_run(table[row['pid']][1])]
+    queue = [entry for entry in state['queue']
+             if (entry.get('args') or {}).get('agent') != junior.REVIEW_ROLE]
+    return {'table': table, 'states': passes.session_states(junior), 'rows': state['rows'],
+            'state': dict(state, rows=rows, queue=queue), 'memory': round_.memory, 'ids': ids,
             'records': records}
 
 
@@ -139,7 +164,7 @@ def selftest(expect, junior, module, passes, stopping, say, scratch, person):
         """Interrupted runs and a process table."""
 
         def __init__(self, home):
-            self.home, self.table = home, {1: (0, ['/sbin/init'])}
+            self.home, self.table, self.locks = home, {1: (0, ['/sbin/init'])}, []
             self.at = passes.utc_clock().strftime(passes.TIME_FORMAT)
             module.set_stopped()
 
@@ -162,10 +187,21 @@ def selftest(expect, junior, module, passes, stopping, say, scratch, person):
                      'at': self.at, 'pid': 1})
                 module.save_state(module.default_state_path(), state)
 
+        def hold(self, session):
+            """Hold the lock of the session, as its launcher does."""
+            lock = open(junior.session_path(session, '.lock'), 'w')
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.locks.append(lock)
+
     @contextlib.contextmanager
     def host():
         with scratch() as home:
-            yield Host(home)
+            made = Host(home)
+            try:
+                yield made
+            finally:
+                for lock in made.locks:
+                    lock.close()
 
     def of_pass(step, **more):
         def change(made):
@@ -175,11 +211,13 @@ def selftest(expect, junior, module, passes, stopping, say, scratch, person):
                     'ended': made.at, 'at': made.at, 'step': step, 'failures': 0, **more}}}, f)
         return change
 
-    def queued(made):
-        state = module.snapshot()
-        state['queue'].append({'requested': old, 'owner': 'o', 'lane': 'l',
-                               'args': {'pull_request': 'nifeos/example#1'}})
-        module.save_state(module.default_state_path(), state)
+    def queued(agent):
+        def change(made):
+            state = module.snapshot()
+            state['queue'].append({'requested': old, 'owner': 'o', 'lane': 'l', 'args': {
+                'agent': agent, 'pull_request': 'nifeos/example#1'}})
+            module.save_state(module.default_state_path(), state)
+        return change
 
     def another(started, agent='lane'):
         return lambda made: junior.write_state(
@@ -187,14 +225,16 @@ def selftest(expect, junior, module, passes, stopping, say, scratch, person):
             {'session': name('b'), 'agent': agent, 'started': started, 'status': 'ended',
              'ended': late, 'exit': 0, 'pull_request': 'NifeOS/example#1'})
 
-    def row_of(letter, words):
-        """A row of the session in the run's worktree, whose pid the process `words` has."""
+    def row_of(letter, words, **fields):
+        """A row of the session in the run's worktree, whose pid the process `words` has, or no
+        process."""
         def change(made):
             state = module.snapshot()
             state['rows'].append(dict(module._row(name(letter), 'o', 'l', os.getpid()),
-                                      dir=os.path.join(made.home, 'a')))
+                                      dir=os.path.join(made.home, 'a'), **fields))
             module.save_state(module.default_state_path(), state)
-            made.table[os.getpid()] = (1, words)
+            if words is not None:
+                made.table[os.getpid()] = (1, words)
         return change
 
     launcher = ['python3', 'script/opencode_junior', 'start', '/w']
@@ -224,6 +264,33 @@ def selftest(expect, junior, module, passes, stopping, say, scratch, person):
             standing('b', claude)(made)
         return change
 
+    def continued(folder):
+        """A foreground `continue` of a session with no state file and no row."""
+        def change(made):
+            made.hold(name('b'))
+            made.table[77] = (1, ['python3', 'script/opencode_junior', 'continue',
+                                  os.path.join(made.home, folder), name('b'), '/m'])
+        return change
+
+    def both(*changes):
+        def change(made):
+            for each in changes:
+                each(made)
+        return change
+
+    def reviewed(made):
+        """A review of the pull request that runs in the run's worktree."""
+        another('2099-01-01T00:00:00Z', junior.REVIEW_ROLE)(made)
+        row_of('b', launcher, writes=False)(made)
+        made.hold(name('b'))
+
+    def child(made):
+        """The run is a child of a session that runs."""
+        ids, at = junior.load_agent_id(), junior.load_agent_id().default_ledger()
+        parent = ids.mint(at, None, 'opencode', handle=name('p'))
+        ids.mint(at, parent, 'opencode', handle=name('a'))
+        made.hold(name('p'))
+
     senior = {'agent': 'senior-engineer'}
     lane_only = 'not a detached run of a lane on a pull request'
     taken = 'a pass or an agent took its lane'
@@ -245,6 +312,12 @@ def selftest(expect, junior, module, passes, stopping, say, scratch, person):
             ('an earlier run whose launcher was killed', {}, killed('worktree'), still),
             ('a killed launcher of a Claude senior', {}, killed('pull_request', claude=True),
              still),
+            ('a foreground continue', {}, continued('a'), still),
+            ('a foreground continue in another worktree', {}, continued('b'), None),
+            ('a foreground continue with the row of a killed start', {},
+             both(continued('a'), row_of('b', None, writes=True)), still),
+            ('a killed foreground launcher', {},
+             both(standing('b'), row_of('b', None, writes=True)), still),
             ('a later run', {}, another('2099-01-01T00:00:00Z'), 'a later run has its lane'),
             ('an earlier run', {}, another(old), None),
             ('a later reviewer', {}, another('2099-01-01T00:00:00Z', junior.REVIEW_ROLE), None),
@@ -252,7 +325,11 @@ def selftest(expect, junior, module, passes, stopping, say, scratch, person):
             ('returned by a pass', {}, of_pass('started', written='2026-12-01T00:00Z'), taken),
             ('taken by an agent', {}, of_pass('done', taken=old), taken),
             ('left by a pass', {}, of_pass('done'), None),
-            ('a queued start', {}, queued, 'a run or a waiting start has its lane'),
+            ('a queued start', {}, queued('lane'), 'a run or a waiting start has its lane'),
+            ('a queued review', {}, queued(junior.REVIEW_ROLE), None),
+            ('a review that runs', {}, reviewed, None),
+            ('a junior whose parent runs', {}, child, 'a run or a waiting start has its lane'),
+            ('a senior whose parent runs', senior, child, None),
             ('its own row, whose pid another process has', {}, row_of('a', launcher), None),
             ('a row from before the boot, whose pid another process has', {},
              row_of('z', ['/usr/bin/other']), None),
