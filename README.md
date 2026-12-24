@@ -805,7 +805,10 @@ inside it. The broker serves one role's installation token for one repository on
 `https://github.com`. `run` sets `GH_TOKEN` to the token and becomes the command it is given, such
 as `gh`. The broker reads nothing from a client, so a session cannot ask it for another role or
 repository. `stop()` revokes each token that still lives and returns whether GitHub confirmed every
-one. Nothing calls it yet.
+one. `serve` runs the broker in a process of its own, which writes `ready`, serves until its standard
+input ends and then revokes, so a launcher that is killed leaves no token live and never holds one.
+`serve` ignores the signals that a terminal or a service manager sends, and keeps the token out of a
+core dump and its memory from other processes of the user. Nothing calls it yet.
 
 Everything a sandbox writes is tainted: a process outside a sandbox never runs git, opencode, an
 editor or anything else that reads repository configuration or hooks in a session directory,
