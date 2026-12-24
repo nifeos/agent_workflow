@@ -66,17 +66,16 @@ expires; `forget` drops the file and does not revoke the token; `revoke` does bo
 `mint` cached. When GitHub's answer to a mint is lost, malformed or cut off, GitHub may have made a
 token that nothing here knows: it is not revoked, and stays valid until it expires. The cache
 directory follows `XDG_CACHE_HOME` and `HOME`, so a caller who controls the environment chooses
-which cached token is served; part 3's broker sets its own. The API address is fixed at
+which cached token is served; `script/sandbox_token.py` uses no cache. The API address is fixed at
 `https://api.github.com`, so GitHub Enterprise Server is not supported. The caller chooses the
 configuration file (`INSTALLATION_TOKEN_CONFIG`), and so which App ID and which key file are used.
 The address is
 fixed and proxies are ignored, but
 the TLS trust store (`SSL_CERT_FILE`, `SSL_CERT_DIR`) and the `openssl` found on `PATH` still
 follow the environment, so a caller who controls the environment and the network can intercept the
-JWT. Part 3's broker therefore runs
-with its own environment, not the session's, and keeps sessions from naming a configuration that
-points at a key they cannot otherwise read: the broker that holds the keys reads its own
-configuration, never the session's. GitHub reported `metadata: read` in every narrowed grant
+JWT. `script/sandbox_token.py` therefore runs outside the sandbox and loads the configuration once.
+It takes the environment of the process that makes it, so a launcher that a session starts must give
+it an environment of its own. GitHub reported `metadata: read` in every narrowed grant
 measured on the canary (#190); both shapes are still accepted. The grant check trusts GitHub's
 response: it refuses a token whose reported grant is wider than asked, and cannot see a grant
 GitHub does not report. The work-tree rule judges the resolved path's name, not the open file, so a

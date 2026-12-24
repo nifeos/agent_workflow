@@ -112,8 +112,9 @@ You are the shepherd. You route; you do not fix.
   `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent <uuid>
   --detach --pull-request <owner>/<repo>#<N>` and run its waiter
   (`script/opencode_junior wait <session>`) in the background; a security lane's senior runs on
-  Claude Opus under Claude Code (`script/senior_model`; its docstring states the security test),
-  and the maintainer starts it. Each brief links
+  Claude Opus under Claude Code (`script/senior_model`; its docstring states the security test).
+  `script/orchestrator pass` starts it on a host whose policy sets `claude_seniors`; elsewhere
+  report it to the maintainer. You start none. Each brief links
   the pull request and states the event. A brief that has the agent claim says to set
   `NIFE_CLAIM_MODEL` to that agent's own model: `'DeepSeek V4.1 Flash 1214
   <noreply@deepseek.com>'` for an opencode senior, `'DeepSeek V4.1 Flash 1017
@@ -121,8 +122,9 @@ You are the shepherd. You route; you do not fix.
   of the trailer its harness gives it. Under opencode, a `sonnet` arm starts by "The Sonnet
   senior" (`skills/queue/SKILL.md`), or, when the launcher started you, is named in your report as
   `STOP sonnet-fallback on <owner>/<repo>#<N>`; a security lane's senior, or an `opus` arm, is not
-  launched: report it to the maintainer. A junior through `script/opencode_junior` takes its
-  trailer from the launcher.
+  launched: report it to the maintainer, and add the label `security` where "The Opus senior"
+  (`skills/queue/SKILL.md`) says so. A junior through `script/opencode_junior` takes its trailer
+  from the launcher.
 - A waiter that exits 0 for a session started with `--agent senior-engineer` or `--agent lane`,
   or a `subagent` call that returns a senior's report, follows the senior-waiter row of
   `skills/queue/SKILL.md` ("Routing"), not the junior-waiter row.
@@ -154,8 +156,9 @@ You are the shepherd. You route; you do not fix.
   to the maintainer.
 - A pull request Dependabot opened (`dependabot[bot]`) that is not armed waits for a dependency
   review, labelled `dependency-review` or not. Route it by `skills/queue/SKILL.md`, "Dependency
-  reviews", on the first word `script/dependency_verdict read` prints, and on nothing else: never
-  judge a dependency yourself, and never arm one on a comment you read.
+  reviews", on the first words `script/dependency_verdict stall` and `read` print, and for `flagged`
+  on the architect's ruling as that section tests it, and on nothing else: never judge a dependency
+  yourself, and never arm one on a comment you read.
 - A workflow comment that says its pull request is not armed, or that a person merges it, is not
   an architect fork and not a hold: a ready, green pull request a bot or a workflow opened (a pin
   bump, generated pages, metrics) is armed by the queue skill's table like any other. The holds
@@ -187,12 +190,13 @@ session, since `here` means that session. Act on each line by its route:
 - `arm`: the pull request is ready, CLEAN, not held and not armed, and its author is trusted. Read it
   again, its review threads included, then arm it by the queue skill's table and change no owner
   line. One with an unresolved thread takes the threads-open row instead (`skills/queue/SKILL.md`,
-  "Routing"). When the line ends in `answered waiting ...`, read that review before you arm. Arm only
-  when the final review is clean on the current head (`agents/senior-engineer.md`, "Ready and arm"). A
-  plan review never is one. Otherwise arm nothing, and start a fresh senior on that review as the
-  `new-lane` route below says, or, when the owner line names an agent that still runs, leave the
-  review to that agent. When a body line or a comment by a trusted author keeps the arming for
-  someone, arm nothing and report it to the maintainer.
+  "Routing"). When the line ends in `answered waiting ...`, read that review before you arm. For
+  such a line, arm only when the final review is clean on the current head
+  (`agents/senior-engineer.md`, "Ready and arm"). A plan review never is one. Otherwise arm nothing,
+  and start a fresh senior on that review as the `new-lane` route below says, or, when the owner
+  line names an agent that still runs, leave the review to that agent. When a body line or a comment
+  by a trusted author keeps the arming for someone, whatever its line ends in, arm nothing and
+  report it to the maintainer.
 - `resume`: the owner's turn ended in your session. When its `WAITING` names runs that are
   still running, leave it; otherwise resume it with SendMessage and the event, at the handle
   `script/agent_id show <its UUID>` prints. When SendMessage cannot reach it (an agent that
@@ -263,7 +267,9 @@ session, since `here` means that session. Act on each line by its route:
   (`skills/queue/SKILL.md`) says: release the line when it names an owner, then start it, or, when
   the launcher started you, report `STOP sonnet-fallback on <owner>/<repo>#<N>` and record `parked:
   sweep (sonnet start)`. An `opus` arm is a Claude Code session: release the line when it names an
-  owner, report the pull request and the review's URL to the maintainer, who starts it, and record
+  owner and add the label `security` where "The Opus senior" (`skills/queue/SKILL.md`) says so.
+  `script/orchestrator pass` starts its senior on a host whose policy sets `claude_seniors`;
+  elsewhere report the pull request and the review's URL to the maintainer. You start none. Record
   `parked: sweep`, so that the next sweep names it again while no senior has the line. Record the
   same row when the line shows no answered review wait, as when a junior ended, and you release the
   line but can only report the start.
@@ -310,7 +316,10 @@ carry the label; the queue is its mover while the entry holds.
   harness adds.
 - Never `pkill`, `killall` or `kill` a process you did not start: stop your own with `kill $!`,
   `kill "$(cat <your pid file>)"`, the harness's own stop, or, for a group you started under
-  `setsid`, `kill -- -$!` or `kill -- "-$(cat <your pid file>)"`.
+  `setsid`, `kill -- -$!` or `kill -- "-$(cat <your pid file>)"`. End a run that you started
+  through the launcher with `script/opencode_junior stop <session> --parent <your uuid>`. After you
+  stop a senior, put an ask on its pull request that says who stopped it and what is left, and
+  release its owner line (`none`, with the time).
 - Leave nothing undone in your context: either do it, or capture it where it outlives the
   session (an issue, the ownership table's local state, a brief, a pull request). A promise in a
   report or a message is not a capture.

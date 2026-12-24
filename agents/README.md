@@ -17,6 +17,7 @@ it loads. Procedures shared between roles live in `../skills/`; rules live in
 | `executive` | inherit | chosen at launch | the maintainer's partner session: measures the fleet and its host, files fixes as issues, sets the fleet's dials within limits; hands off, so it never commits, reviews, arms, merges or starts fleet sessions | `writing`, `escaped-defects` |
 | `repo-owner` | opus | Bash, Read, Write, Agent, SendMessage, ToolSearch, WebFetch | the single-threaded owner of one repository: its roadmap, dependencies, configuration and own record; delegates to lanes and never writes code | `queue`, `writing` |
 | `stranger` | sonnet | set by `script/stranger_run` | tests a repository from its public text alone, as an outside developer | nothing; run only by script/stranger_run |
+| `intake` | sonnet, never started there | `intake_read`, `intake_titles`, `intake_write` | gives an outside issue its first answer: reads it as a person sees it and posts one comment that a script builds; a maintainer decides | nothing; no launcher starts it yet (#170) |
 | `bench-operator` | opus | every tool (no `tools` line) | runs one hardware bench session with the architect at the desk: one physical step at a time, consoles logged, the desk put back, raw results kept private | nothing; its brief names the machine-local files |
 
 The `model` column is Claude Code's. The model each role starts on under opencode is the route in
@@ -26,6 +27,10 @@ The `model` column is Claude Code's. The model each role starts on under opencod
 permissions, so `script/opencode_junior` does not start it and it has no route: `model: inherit`
 pins no model, and `opencode/agents/executive.md` is a wrapper written by hand that only points to
 `agents/executive.md`.
+
+`intake` has no route yet, so `script/opencode_junior` refuses to start it (#170).
+`opencode/agents/intake.md` is a copy of its definition, and the self-test of
+`agents/intake/scripts/intake_write.py` fails when the two differ.
 
 A junior runs under opencode through `script/opencode_junior`, which reads `opencode/`; its
 definition there is generated from `junior-engineer.md`. The same launcher runs any role its
