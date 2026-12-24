@@ -434,7 +434,7 @@ the lane one that a pass finds. When a listed file or the closed issue shows the
 (`it changes <path>`, `its issue is <issue>`, or `it carries the security label` where only the
 issue has it), it adds the label with
 `gh api -X POST repos/<owner>/<repo>/issues/<N>/labels -f 'labels[]=security'`, after
-`gh label create security -R <owner>/<repo>` where the repository has no such label. When the reason
+`gh label create security -R <owner>/<repo> --color 00bbee` where the repository has no such label. When the reason
 is `its body says Security: yes` and the body does not state the class on one line of its own
 (`Security: yes`, with nothing more than a full stop or a reason in parentheses), it adds no label:
 it applies the test in `script/senior_model` and puts one such line, `Security: yes` or

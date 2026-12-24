@@ -75,7 +75,7 @@ def title(fields):
 
 def ensure_label(repo, label, description):
     try:
-        gh('label', 'create', label, '-R', repo, '--color', 'fbca04',
+        gh('label', 'create', label, '-R', repo, '--color', 'ff99bb',
            '--description', description)
     except Failure:
         pass
