@@ -2,10 +2,12 @@
 """Serve a sandboxed session its role's GitHub token for one repository.
 
     script/sandbox_token.py --selftest
+    script/sandbox_token.py git-credential --socket PATH OPERATION
+    script/sandbox_token.py run --socket PATH -- COMMAND [ARG]...
 
-This is a module: `TokenBroker` serves one installation token on a Unix socket outside a sandbox,
-`github_broker` makes one for a role and a repository, and `fetch` reads the token inside the
-sandbox. Nothing calls it yet.
+This is a module with two parts: the broker for outside a sandbox, where `TokenBroker` serves one
+installation token on a Unix socket and `github_broker` makes one for a role and a repository, and
+`fetch` and the commands for inside it, which read that token. Nothing calls it yet.
 
 THE BROKER. The role and the repository are fixed for the broker's life. `start()` mints the first
 token and listens on a socket, mode 0600, in a directory that must be the caller's alone: a real
@@ -18,7 +20,7 @@ every revocation. A `stop()` during `start()` makes `start()` raise, and returns
 token is left. Every process of a session may read the token, which is what the session is
 allowed to do; the boundary is the token's grant, which `installation_tokens` checks.
 
-THE TOKEN. It is only in the broker's memory: it is minted with `cache=False`, because `revoke`
+THE TOKEN. The broker holds it in memory alone: it is minted with `cache=False`, because `revoke`
 ends a cached token for every session that shares it, and it is in no argument, file or log line.
 The broker renews on demand, when 600 seconds or less are left, and tries at most once in 30
 seconds. While a renewal fails it serves the token it holds for as long as that lives, and then an
@@ -29,8 +31,19 @@ THE LOG. `<YYYY-MM-DDTHH:MM:SSZ> <text>`, one line for each mint, failed renewal
 printable ASCII and cut to 500 characters of text. A read is not logged and a token never is. A
 log that cannot be written stops nothing.
 
-EXITS. `--selftest`: 0 when every case passes, 1 otherwise. Any other use prints the synopsis and
-exits 2.
+THE COMMANDS. `git-credential` is a git credential helper. For `get` with `protocol=https` and
+`host=github.com`, both exact, it prints the user name `x-access-token`, the token and its expiry,
+and for anything else nothing. With no token it prints `quit=1`, so that git asks no other helper
+and no person. `run` sets `GH_TOKEN` and becomes COMMAND by `exec`, so that signals, the exit code
+and the standard streams are COMMAND's own. It first restores `SIGPIPE` and `SIGXFSZ`, which Python
+ignores. The commands are no part of the boundary, which is the token's grant. The token is on the
+standard output of `git-credential get` and in the environment of COMMAND and its children, and in
+no argument, file or message.
+
+EXITS. `--selftest`: 0 when every case passes, 1 otherwise. `git-credential`: 0, or 3 when there is
+no token; git does not read that code. `run`: 3 when there is no token, 127 when COMMAND is not
+found and 126 when it cannot run; otherwise COMMAND's own code, which may be any of these. Any
+other use prints the synopsis and exits 2.
 
 BUGS. Every process of the session can read the token and send it out by any way the session has. It
 then works until `stop()` or its hour ends. The limits of the token do not hold for a credential of
@@ -51,9 +64,16 @@ it an environment of its own. The broker cannot check what a sandbox mounts. The
 decides expiry, so a clock set back can serve a dead token, and a clock set forward can leave a live
 token that `stop()` does not revoke and does not report. The role's row is read at each mint, so a
 change to `script/role_permissions.toml` in the broker's checkout reaches a running session at its
-next renewal. It has run on Linux alone.
+next renewal. It has run on Linux alone. Python may add `LC_CTYPE` to the environment that COMMAND
+gets, when no locale is set. `run` gives COMMAND the token that lives when it starts, so a command
+that runs longer than that token fails then. The token is in the environment of COMMAND and of every
+process that it starts, and so in a core dump of one. `git-credential` answers for the exact host
+`github.com`, so a URL that names the port or spells the host otherwise gets no token. git tells the
+helper when GitHub refuses a token, and the helper does nothing about it, so the next call gets the
+same token.
 
-Name: provisional, minted 2026-12-24 (UTC) by lane/242-token-broker (#242).
+Name: provisional, minted 2026-12-24 (UTC) by lane/242-token-broker (#242), and `git-credential`
+and `run`, minted 2026-12-24 (UTC) by lane/242-token-commands (#242).
 """
 
 # The standard library alone at the top: this file is to be copied into the sandbox, where no
@@ -62,10 +82,12 @@ import collections
 import contextlib
 import os
 import re
+import shlex
 import shutil
 import signal
 import socket
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -77,6 +99,9 @@ STOP_TIMEOUT = 150  # a mint of two requests and two revocations, at up to 30 s 
 FETCH_TIMEOUT = 90  # a client may wait for one mint
 ANSWER_LIMIT = 4096
 LOG_LIMIT = 500
+USAGE = """usage: script/sandbox_token.py --selftest
+       script/sandbox_token.py git-credential --socket PATH OPERATION
+       script/sandbox_token.py run --socket PATH -- COMMAND [ARG]..."""
 BLOCKED_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT)
 
 
@@ -269,10 +294,46 @@ def fetch(path):
             if not piece:
                 break
             data += piece
-    expires_at, _, value = data.decode("ascii").rstrip("\n").partition(" ")
-    if not data.endswith(b"\n") or not value:
+    if not data:
         raise OSError("the broker has no token")
-    return int(expires_at), value
+    match = re.fullmatch(rb"([0-9]+) ([!-~]+)\n", data)
+    if match is None:  # not shown: it may hold a token
+        raise OSError("the broker's answer is malformed")
+    return int(match[1]), match[2].decode("ascii")
+
+
+def git_credential(path, operation, request):
+    """Answer git's credential helper protocol from the bytes of `request`: the exit code."""
+    fields = dict(line.partition(b"=")[::2] for line in request.split(b"\n"))
+    asked = (operation, fields.get(b"protocol"), fields.get(b"host"))
+    if asked != ("get", b"https", b"github.com"):
+        return 0
+    try:
+        expires_at, value = fetch(path)
+    except OSError as error:
+        print("quit=1")  # else git asks another helper, and then a person
+        print(f"sandbox token: {error.strerror or error}", file=sys.stderr)
+        return 3
+    print(f"username=x-access-token\npassword={value}\npassword_expiry_utc={expires_at}")
+    return 0
+
+
+def run(path, command):
+    """Become `command` with the token as `GH_TOKEN`: an exit code when that fails."""
+    try:
+        _, value = fetch(path)
+    except OSError as error:
+        print(f"sandbox token: {error.strerror or error}", file=sys.stderr)
+        return 3
+    # Python ignores these two, and an ignored signal stays ignored across `exec`.
+    for signum in (signal.SIGPIPE, signal.SIGXFSZ):
+        signal.signal(signum, signal.SIG_DFL)
+    try:
+        os.execvpe(command[0], command, {**os.environ, "GH_TOKEN": value})
+    except OSError as error:
+        print(f"sandbox token: did not run {command[0]} ({error.strerror or error})",
+              file=sys.stderr)
+        return 127 if isinstance(error, FileNotFoundError) else 126
 
 
 # The self-test. A made-up token, a fake mint and a fake clock, on Unix sockets under /tmp.
@@ -810,8 +871,185 @@ def _case_github_broker(directory):
     _expect(revocations == [("made-up", loads[0])], f"revoke got {revocations}")
 
 
+def _environment(directory, **more):
+    # `LC_ALL`, or Python adds `LC_CTYPE` to its own environment, which `run` passes on.
+    return {"PATH": os.environ.get("PATH", os.defpath), "HOME": directory, "LC_ALL": "C", **more}
+
+
+def _called(directory, command, request=b"", env=None):
+    return subprocess.run(command, input=request, capture_output=True, cwd=directory,
+                          env=env or _environment(directory), timeout=WAIT * 6)
+
+
+def _script(*args):
+    return [sys.executable, "-I", "-B", os.path.abspath(__file__), *args]
+
+
+def _request(host="github.com", protocol="https"):
+    return f"protocol={protocol}\nhost={host}\n\n".encode()
+
+
+def _answer_lines(token, expires_at):
+    return f"username=x-access-token\npassword={token}\npassword_expiry_utc={expires_at}\n".encode()
+
+
+def _case_git_credential(directory):
+    rig = _Rig(directory, start=False)
+    rig.now = int(time.time())  # git drops a password whose expiry has passed
+    rig.broker.start()
+    git_env = _environment(directory, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null",
+                           GIT_TERMINAL_PROMPT="0")
+    mark = os.path.join(directory, "mark")
+    second = f"!f() {{ : >{shlex.quote(mark)}; echo username=x; echo password=other; }}; f"
+
+    def fill(path, host="github.com", more=()):
+        ours = "!" + shlex.join(_script("git-credential", "--socket", path))
+        command = ["git", "-c", f"credential.helper={ours}"]
+        for helper in more:
+            command += ["-c", f"credential.helper={helper}"]
+        return _called(directory, [*command, "credential", "fill"], _request(host), git_env)
+
+    def helper(operation, request, path=rig.path):
+        done = _called(directory, _script("git-credential", "--socket", path, operation), request)
+        return done.returncode, done.stdout, done.stderr
+
+    token = _answer_lines("made-up-1", rig.now + 3600)
+    filled = fill(rig.path)
+    _expect(filled.returncode == 0 and set(token.splitlines()) <= set(filled.stdout.splitlines()),
+            f"git got {filled}")
+    silent = [("get", _request(protocol="http"))]
+    silent += [("get", _request(host))
+               for host in ("example.com", "github.com:443", "github.com.example.com")]
+    silent += [(operation, _request()) for operation in ("store", "erase", "unknown")]
+    silent.append(("get", b"username=\xff\xfe\n" + _request("example.com")))
+    for operation, request in silent:
+        found = helper(operation, request)
+        _expect(found == (0, b"", b""), f"{operation} {request}: {found}")
+    found = helper("get", b"username=\xff\xfe\n" + _request())
+    _expect(found == (0, token, b""), f"bytes that are not UTF-8: {found}")
+    fill(rig.path, "example.com", [second])
+    _expect(os.path.exists(mark), "the second helper does not answer")
+    os.unlink(mark)
+
+    rig.now += 3601
+    rig.failure = OSError("no network")
+    absent = os.path.join(directory, "absent.sock")
+    for path, reason in ((rig.path, b"the broker has no token"),
+                         (absent, b"No such file or directory")):
+        filled = fill(path, more=[second])
+        _expect(filled.returncode != 0, f"git went on: {filled}")
+        _expect(not os.path.exists(mark), "git asked the second helper")
+        found = helper("get", _request(), path)
+        _expect(found == (3, b"quit=1\n", b"sandbox token: " + reason + b"\n"), f"{found}")
+
+    for number, answer in enumerate((b"made-up-1 4600\n", b"4600 made-up-1", b"4600 made up\n")):
+        path = os.path.join(directory, f"bad-{number}.sock")
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        OPENED.append(listener.close)
+        listener.settimeout(WAIT)
+        listener.bind(path)
+        listener.listen()
+
+        def serve(listener=listener, answer=answer):
+            with listener.accept()[0] as client:
+                client.sendall(answer)
+
+        _background(serve)
+        code, out, err = helper("get", _request(), path)
+        _expect(b"made-up" not in out + err, f"{answer}: the answer is shown")
+        expected = b"sandbox token: the broker's answer is malformed\n"
+        _expect((code, err) == (3, expected), f"{answer}: {(code, out, err)}")
+
+
+def _case_run(directory):
+    rig = _Rig(directory)
+    env = _environment(directory, GH_TOKEN="older", OTHER="kept")
+
+    def run_it(*command, path=rig.path):
+        return _called(directory, _script("run", "--socket", path, "--", *command), env=env)
+
+    done = run_it("env")
+    found = sorted(done.stdout.decode().splitlines())
+    expected = sorted(f"{name}={value}" for name, value in {**env, "GH_TOKEN": "made-up-1"}.items())
+    _expect(done.returncode == 0 and found == expected, f"the environment: {done}")
+
+    with subprocess.Popen(_script("run", "--socket", rig.path, "--", "sh", "-c", "echo $$"),
+                          env=env, stdout=subprocess.PIPE) as process:
+        out = process.communicate(timeout=WAIT * 6)[0]
+    _expect(out == f"{process.pid}\n".encode(), f"not an exec: {out} from {process.pid}")
+
+    calls = []
+
+    def record(path, args, *more):
+        calls.append((os.fsdecode(path), list(args), dict(*more)))
+        raise _Signalled
+
+    signals = (signal.SIGPIPE, signal.SIGXFSZ)
+    saved = [signal.getsignal(signum) for signum in signals]
+    before = dict(os.environ)
+    try:
+        with _patched(os, execve=record, execv=record):
+            _raised(lambda: run(rig.path, ["true", "x"]), _Signalled)
+    finally:
+        for signum, handler in zip(signals, saved):
+            signal.signal(signum, handler)
+    path, args, given = calls[0]
+    _expect(args == ["true", "x"] and "made-up" not in path, f"exec got {path} {args}")
+    _expect(given.get("GH_TOKEN") == "made-up-1", "the token is not in the environment")
+    _expect(dict(os.environ) == before, "os.environ changed")
+
+    for name in ("PIPE", "XFSZ"):
+        done = run_it("sh", "-c", f"ulimit -c 0; kill -{name} $$")
+        _expect(done.returncode == -getattr(signal, f"SIG{name}"), f"SIG{name} is ignored: {done}")
+
+    _expect(run_it("sh", "-c", "exit 7").returncode == 7, "exit 7")
+    plain = os.path.join(directory, "plain")
+    with open(plain, "w", encoding="ascii"):
+        pass
+    for command, code, reason in (("made-up-absent", 127, "No such file or directory"),
+                                  (plain, 126, "Permission denied")):
+        done = run_it(command)
+        message = f"sandbox token: did not run {command} ({reason})\n".encode()
+        _expect((done.returncode, done.stderr) == (code, message), f"{command}: {done}")
+
+    made = os.path.join(directory, "made")
+    done = run_it("touch", made, path=os.path.join(directory, "absent.sock"))
+    message = b"sandbox token: No such file or directory\n"
+    _expect((done.returncode, done.stderr) == (3, message), f"with no token: {done}")
+    _expect(not os.path.exists(made), "COMMAND ran with no token")
+
+
+def _case_alone(directory):
+    rig = _Rig(directory, start=False)
+    rig.now = int(time.time())
+    rig.broker.start()
+    alone = os.path.join(directory, "alone")
+    os.mkdir(alone)
+    copy = shutil.copy(__file__, os.path.join(alone, "sandbox_token.py"))
+    os.chmod(copy, 0o755)
+    env = _environment(directory)
+
+    def call(args, request=b""):
+        done = _called(alone, [copy, *args], request, env)
+        return done.returncode, done.stdout, done.stderr
+
+    found = call(["git-credential", "--socket", rig.path, "get"], _request())
+    _expect(found == (0, _answer_lines("made-up-1", rig.now + 3600), b""), f"alone: {found}")
+    found = call(["run", "--socket", rig.path, "--", "sh", "-c", "echo $GH_TOKEN"])
+    _expect(found == (0, b"made-up-1\n", b""), f"alone: {found}")
+    for args in ([], ["git-credential", "--socket", rig.path],
+                 ["git-credential", "--socket", rig.path, "get", "get"],
+                 ["run", "--socket", rig.path, "true"], ["run", "--socket", rig.path, "--"],
+                 ["run", "--socket", rig.path, "--", ""], ["git-credential", rig.path, "get"],
+                 ["run", rig.path, "--", "true"]):
+        found = call(args)
+        _expect(found == (2, b"", f"{USAGE}\n".encode()), f"{args}: {found}")
+    _expect(os.listdir(alone) == ["sandbox_token.py"], f"alone: {os.listdir(alone)}")
+
+
 CASES = (_case_answer, _case_renewal, _case_failing, _case_stop, _case_stop_during_mint,
-         _case_refused, _case_log, _case_github_broker)
+         _case_refused, _case_log, _case_github_broker, _case_git_credential, _case_run,
+         _case_alone)
 
 
 def selftest():
@@ -840,7 +1078,11 @@ def selftest():
 def main(args):
     if args == ["--selftest"]:
         return selftest()
-    print("usage: script/sandbox_token.py --selftest", file=sys.stderr)
+    if len(args) == 4 and args[:2] == ["git-credential", "--socket"]:
+        return git_credential(args[2], args[3], sys.stdin.buffer.read())
+    if len(args) > 4 and args[:2] == ["run", "--socket"] and args[3] == "--" and args[4]:
+        return run(args[2], args[4:])
+    print(USAGE, file=sys.stderr)
     return 2
 
 
