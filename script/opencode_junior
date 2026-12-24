@@ -763,7 +763,8 @@ run code of its own before the script), nor against one that edits or copies the
 stand-in or the ledger.
 `status --line` bounds each `gh` call, its own and those of the repo-owner scripts it calls
 in-process, at `GH_TIMEOUT` seconds. The bound is on one call, so many slow calls still add up.
-When no count is kept, every session on the host waits for the one reader. The slots count is the runs the
+When no count is kept, every session on the host waits for the one reader.
+The slots count is the runs the
 launcher admitted, a seat's lanes among them (`skills/queue/SKILL.md`, "Seating owners"); an agent
 that an opencode `subagent` call starts inside a run is not. The `tool_output` and `compaction`
 settings in `opencode/opencode.json` are global to every role run with this configuration directory,
@@ -871,10 +872,6 @@ LAUNCHABLE_WORKERS = 8
 # spent is not probed by every session.
 LAUNCHABLE_SECONDS = 300
 GH_TIMEOUT = 60
-TEST_FOUR_QUERY = (
-    'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name)'
-    '{issue(number:$number){blockedBy(first:20){nodes{state}} '
-    'closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state}}}}}')
 
 
 def ps_path():
@@ -3246,25 +3243,11 @@ def ledger_repositories(label, run=None):
     return sorted({line.strip() for line in out.splitlines() if line.strip()})
 
 
-def github_clear(repository, number, run=None):
-    """True when test 4 of the launchable test holds: no open blocker, no open or merged closer."""
-    run = run or gh_read
-    owner, name = repository.split('/', 1)
-    out = run('api', 'graphql', '-f', f'owner={owner}', '-f', f'name={name}', '-F',
-              f'number={number}', '-f', 'query=' + TEST_FOUR_QUERY)
-    malformed = Failure(f'{repository}#{number}: test 4 read is malformed')
-    try:
-        issue = json.loads(out)['data']['repository']['issue']
-        blockers = issue['blockedBy']['nodes']
-        closers = issue['closedByPullRequestsReferences']['nodes']
-    except (KeyError, TypeError, ValueError):
-        raise malformed
-    if not isinstance(issue, dict) or not isinstance(blockers, list) \
-            or not isinstance(closers, list):
-        raise malformed
-    if any(isinstance(n, dict) and n.get('state') == 'OPEN' for n in blockers):
-        return False
-    return not any(isinstance(n, dict) and n.get('state') in ('OPEN', 'MERGED') for n in closers)
+def github_clear(repository, number, run=None, deps=None):
+    """True when test 4 of the launchable test holds: `deps.refusals` names nothing that refuses
+    the issue. `deps` is that module when the caller has loaded it."""
+    deps = deps or load_repo_script('deps')
+    return not deps.refusals(repository, number, run or gh_read)
 
 
 def launchable_issues(repositories, ready_of, edges_of, trusted, clear, workers=1):
@@ -3326,8 +3309,11 @@ def launchable_count(root=ROOT):
     def edges_of(repo):
         return deps.edges_and_withheld(repo, settings, *shared())
 
+    def clear(repo, number):
+        return github_clear(repo, number, deps=deps)
+
     repositories = ledger_repositories(settings['labels']['ledger'])
-    return len(launchable_issues(repositories, ready_of, edges_of, trusted, github_clear,
+    return len(launchable_issues(repositories, ready_of, edges_of, trusted, clear,
                                  workers=LAUNCHABLE_WORKERS))
 
 
@@ -6515,9 +6501,16 @@ if args[:2] == ['api', 'graphql']:
                  for number, body in REPOSITORIES[repository].items()]
         answer([{'data': {'repository': {'issues': {'nodes': nodes}}}}])
     if 'closedByPullRequestsReferences' in query:
+        events = []
+        if (repository, fields['number']) == ('o/a', '6'):
+            events = [{'source': {
+                'number': 8, 'state': 'OPEN', 'headRefName': 'lane/x',
+                'body': '**Lane:** `lane/x` \\u00b7 **Owner:** `none`\\n\\nPart of #6',
+                'repository': {'nameWithOwner': 'o/a'}}}]
         answer({'data': {'repository': {'issue': {
             'blockedBy': {'nodes': []},
-            'closedByPullRequestsReferences': {'nodes': []}}}}})
+            'closedByPullRequestsReferences': {'nodes': []},
+            'timelineItems': {'nodes': events}}}}})
 if args[:2] == ['issue', 'list']:
     answer([{'number': number, 'body': body, 'author': {'login': 'calef', 'is_bot': False},
              'labels': label, 'blockedBy': {'nodes': []}}
@@ -7279,32 +7272,41 @@ def selftest_orchestrator(expect):
                 read_failure = str(err)
             expect('orchestrator launchable tests raise a read failure', read_failure, 'read')
 
-            graph_calls = []
+            test_four_calls = []
+            refusals_query = load_repo_script('deps').REFUSALS_QUERY
 
-            def fake(*a):
-                graph_calls.append(a)
-                return fake.reply
-
-            def reply(blocker, closer):
-                return json.dumps({'data': {'repository': {'issue': {
+            def test_four(blocker='CLOSED', closer='CLOSED', lanes=()):
+                """`github_clear` of o/r#7, where `lanes` holds `(branch, state, body)` rows."""
+                reply = json.dumps({'data': {'repository': {'issue': {
                     'blockedBy': {'nodes': [{'state': blocker}]},
-                    'closedByPullRequestsReferences': {'nodes': [{'state': closer}]}}}}})
+                    'closedByPullRequestsReferences': {'nodes': [{'state': closer}]},
+                    'timelineItems': {'nodes': [{'source': {
+                        'number': 9, 'state': state, 'headRefName': branch,
+                        'body': f'**Lane:** `{branch}`\n\n{body}',
+                        'repository': {'nameWithOwner': 'o/r'}}}
+                        for branch, state, body in lanes]}}}}})
 
-            fake.reply = reply('CLOSED', 'CLOSED')
-            first = github_clear('o/r', 7, run=fake)
-            first_args = graph_calls[0]
-            fake.reply = reply('OPEN', 'CLOSED')
-            second = github_clear('o/r', 7, run=fake)
-            fake.reply = reply('CLOSED', 'MERGED')
-            third = github_clear('o/r', 7, run=fake)
-            adjacent = any(first_args[k] == '-F' and first_args[k + 1] == 'number=7'
-                           for k in range(len(first_args) - 1))
+                def fake(*a):
+                    test_four_calls.append(a)
+                    return reply
+
+                return github_clear('o/r', 7, run=fake)
+
             expect('orchestrator launchable test 4 reads',
-                   (first, second, third, adjacent,
-                    'query=' + TEST_FOUR_QUERY in first_args), (True, False, False, True, True))
+                   (test_four(), test_four(blocker='OPEN'), test_four(closer='MERGED'),
+                    test_four(lanes=[('lane/8-x', 'MERGED', 'Part of #7')]),
+                    test_four(lanes=[('lane/7-x', 'OPEN', 'Refs #7')]),
+                    test_four(lanes=[('lane/8-x', 'OPEN', 'Part of #8')])),
+                   (True, False, False, False, False, True))
+            first_args = test_four_calls[0]
+            expect('orchestrator launchable test 4 sends the refusals query',
+                   (any(first_args[k] == '-F' and first_args[k + 1] == 'number=7'
+                        for k in range(len(first_args) - 1)),
+                    'query=' + refusals_query in first_args), (True, True))
             expect('orchestrator launchable test 4 refuses a malformed read',
-                   failure_of(lambda: github_clear('o/r', 7, run=lambda *a: '{"data":{}}')),
-                   'o/r#7: test 4 read is malformed')
+                   repo_failure_of(
+                       lambda: github_clear('o/r', 7, run=lambda *a: '{"data":{}}')),
+                   'o/r#7: the read of test 4 is malformed')
 
             ledger_calls = []
 
@@ -7392,8 +7394,8 @@ def selftest_orchestrator(expect):
 
             def counted(folder, repositories, stall, seconds):
                 """The launchable count over a stand-in `gh` that serves `repositories`, a dict of
-                repository to `{number: body}`, and the arguments of every call. With `stall` a member
-                list does not answer."""
+                repository to `{number: body}`, and the arguments of every call. With `stall` a
+                member list does not answer."""
                 with contextlib.suppress(OSError):
                     os.unlink(count_log)
                 world = (f'#!{sys.executable}\n'
@@ -7427,7 +7429,7 @@ def selftest_orchestrator(expect):
 
             value, calls = counted(
                 'count', {'o/a': {1: 'Blocked-by: o/x#11', 2: 'Blocked-by: o/x#12',
-                                  3: 'Blocked-by: o/x#13', 4: 'Blocked-by: o/x#14'},
+                                  3: 'Blocked-by: o/x#13', 4: 'Blocked-by: o/x#14', 6: ''},
                           'o/b': {5: ''}}, False, 60)
             outside_query = 'query=' + load_repo_script('trust').PULL_REQUEST_QUERY
             expect('orchestrator launchable count',

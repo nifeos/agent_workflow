@@ -94,7 +94,6 @@ the second request, the line of an open blocker stays.
 `refusals` reads the first 20 blockers, the first 20 closers and the last 100 cross-references. It
 misses a lane whose branch does not carry the number and that says only `Refs`, and a lane on
 `lane/N-` whose reference makes no cross-reference event, as one in a code span does not.
-`script/opencode_junior` counts with its own query (nifeos/agent_workflow#414).
 """
 
 import argparse
@@ -587,11 +586,11 @@ def refused_by(pull, repo, number):
     return None
 
 
-def refusals(repo, number):
+def refusals(repo, number, run=None):
     """What refuses issue `number` of `repo` a new lane, one string each."""
     owner, _, name = repo.partition('/')
-    out = gh('api', 'graphql', '-f', f'owner={owner}', '-f', f'name={name}',
-             '-F', f'number={number}', '-f', f'query={REFUSALS_QUERY}')
+    out = (run or gh)('api', 'graphql', '-f', f'owner={owner}', '-f', f'name={name}',
+                      '-F', f'number={number}', '-f', f'query={REFUSALS_QUERY}')
     malformed = f'{repo}#{number}: the read of test 4 is malformed'
     try:
         issue = json.loads(out)['data']['repository']['issue']
