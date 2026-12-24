@@ -70,9 +70,9 @@ REFUSALS_QUERY = '45b52603aa7a3d0ecafc5ba5c75cccdeb91ede5b8a2d334a6bf5621e4c4a1d
 # What each query's caller sends beside `query`: its `--paginate` and `--slurp`, and each input
 # with the flag it is passed by.
 ISSUES_CALL = (['--paginate', '--slurp'], {'owner': '-f', 'name': '-f'})  # triage.issues
-NATIVE_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # triage.write_native
-SET_PRIORITY_CALL = ([], {'issue': '-f', 'field': '-f', 'option': '-f'})  # triage.write_native
-SET_TYPE_CALL = ([], {'issue': '-f', 'type': '-f'})  # triage.write_native
+NATIVE_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # triage.read_native
+SET_PRIORITY_CALL = ([], {'issue': '-f', 'field': '-f', 'option': '-f'})  # triage.set_priority
+SET_TYPE_CALL = ([], {'issue': '-f', 'type': '-f'})  # triage.set_type
 REFUSALS_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # deps.refusals
 PR_WAIT_CALL = ([], {'owner': '-F', 'name': '-F', 'n': '-F'})  # snapshot; no page follows here
 DELETE_LABEL_CALL = ([], {'id': '-f'})  # drop_lock

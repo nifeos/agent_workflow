@@ -7,8 +7,8 @@
 A scenario builds one temporary directory, from nothing: a home, a cache, a state folder, a
 configuration folder, a data folder, a scratch orchestrator policy and the stand-in for `gh`. It
 then runs the real `script/opencode_junior`, its orchestrator state and queue, `script/agent_id`,
-`lease.py`, `triage.py`, `ledger.py`, `trust.py`, `deps.py`, `script/pr_wait`, `script/review_wait`
-and `script/orchestrator pass --dry-run`, each as a process, with
+`lease.py`, `triage.py`, `ledger.py`, `trust.py`, `deps.py`, `script/pr_wait`, `script/review_wait`,
+`script/orchestrator status` and `script/orchestrator pass --dry-run`, each as a process, with
 `script/fixtures/opencode_junior/fake_opencode` in place of opencode,
 `script/fixtures/rehearsal/claude` in place of Claude Code and `script/fixtures/rehearsal/gh` in
 place of GitHub. The role scripts in `script/fixtures/rehearsal/` are what a model would run:
@@ -66,7 +66,8 @@ BUGS.
   not rehearsed.
 - The returning senior in `reviewer-refused` is a child process of the shepherd's script, since the
   stand-in for opencode has no `subagent` tool.
-- `read.py`, `ruling.py` and `deps.py migrate`, which an owner also runs each turn, are not run.
+- `inbox.py`, `read.py`, `ruling.py`, `holds.py` and `deps.py migrate`, which an owner also runs,
+  are not run.
 - The stand-in for GitHub knows only what is written in it: a change in GitHub's own answers is not
   seen.
 - Whether a model follows its definition is not tested.

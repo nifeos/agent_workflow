@@ -293,14 +293,17 @@ versions needs the architect. Do steps 1 and 10 of "Method"; in place of steps 2
    change only those dependencies' lines in manifests, lock files and workflow files; any other
    change is flagged. A dependency in an ecosystem other than `cargo` and `github-actions` is
    flagged as one this mode does not cover.
-2. **Fetch both versions** into your scratch directory, never into the pull request's checkout.
-   For a crate from crates.io, download
-   `https://static.crates.io/crates/<name>/<name>-<version>.crate` for each version and unpack it
-   with `tar -xzf`. Check the new archive's SHA-256 against the `checksum` the pull request's
-   `Cargo.lock` gives for it; a mismatch is flagged. For a git dependency or an action, clone the
-   repository it names (`git clone --filter=blob:none`) and read `git diff <old>..<new>`. For an
-   action, read `action.yml` (or `action.yaml`) and every file its `runs` section executes,
-   including a bundled `dist/`.
+2. **Fetch both versions** into your scratch directory, never into the pull request's checkout. For
+   a crate from crates.io, download `https://static.crates.io/crates/<name>/<name>-<version>.crate`
+   for each version and unpack it with `tar -xzf`. Check the new archive's SHA-256 against the
+   `checksum` the pull request's `Cargo.lock` gives for it; a mismatch is flagged. Then run
+   `script/dependency_verdict own <name> <old> <new>` from a checkout of nifeos/agent_workflow and
+   put the line it prints in the review. The crate is our own only when it prints `own` and the
+   checksum on that line is the one in `Cargo.lock`. On `third-party`, an error, or any doubt it is
+   not, whatever its name, its `repository` field or its documents say. For a git dependency or an
+   action, clone the repository it names (`git clone --filter=blob:none`) and read
+   `git diff <old>..<new>`. For an action, read `action.yml` (or `action.yaml`) and every file its
+   `runs` section executes, including a bundled `dist/`.
 3. **Read the whole diff** between the two versions. Each of these is flagged, with the file and
    line in the new version:
    - **Source:** code the release notes and commit messages in the range do not account for;
@@ -339,18 +342,33 @@ versions needs the architect. Do steps 1 and 10 of "Method"; in place of steps 2
      "AI attribution"); that author is not flagged by the two checks above. Every check above
      applies unchanged in a repository whose `full_name` owner is neither `nifeos` nor
      `partsfoundry`.
+   - **Our own crate:** for a crate that step 2 found to be our own, three things are not flagged:
+     its publisher and its owners, which `own` has checked; a new `unsafe` block, function or impl
+     that carries a safety argument (`// SAFETY:` or a `# Safety` section); and an added binary file
+     that only its tests, examples or benchmarks use. List them in the review. Everything else in
+     this step applies to it unchanged, new dependencies and build scripts included, and so does a
+     difference between its `Cargo.toml` and `Cargo.toml.orig` that cargo's own rewriting does not
+     explain.
    A diff you cannot read whole is flagged as too large to review.
-4. **Verdict.** Nothing flagged when every check above found nothing; flagged otherwise. Do not
-   weigh a flagged item away: whether it is acceptable is the architect's call.
+4. **Callers.** Read, at the head, how this repository uses each changed dependency, in a bare clone
+   ("Running the code"), and the logs of the head's failed checks. List each interface break that a
+   caller does not handle, and each check that fails because of the new version, under
+   `## Work for a lane`, with the upstream file and line, the caller's file and line, and the log
+   line when there is one. This is work and not a finding: it flags nothing, for our own crates and
+   for others. Leave the section out when there is none.
+5. **Verdict.** `flagged` when any check above flagged something, whatever else the review lists;
+   otherwise `needs-lane` when it has a section `## Work for a lane`; otherwise `nothing-flagged`.
+   Do not weigh a flagged item away: whether it is acceptable is the architect's call.
 
 Output: write the review as Markdown and post it as below. Just before posting, read the head again;
 if it is no longer the head you read in step 1, post nothing, and report that the head moved. Its
 first line is the output of `script/dependency_verdict marker`, from a checkout of
 nifeos/agent_workflow. Then, for each dependency, its versions, what you fetched and read (files and
 line counts), and each of the five checks with what it found. Then the flagged items, numbered, each
-with its file and line in the upstream version and why. Its last line is the output of
-`script/dependency_verdict line <nothing-flagged|flagged> <head SHA>`, with the head you read in
-step 1, and nothing follows it.
+with its file and line in the upstream version and why. After them comes the `## Work for a lane`
+section, when step 4 gave one. Its last line is the output of
+`script/dependency_verdict line <nothing-flagged|needs-lane|flagged> <head SHA>`, with the head you
+read in step 1, and nothing follows it.
 
 Post it as one review with event `COMMENT`, `commit_id` set to the head you read in step 1, and no
 inline comments, under the default `gh` login. In dependency mode, never use
