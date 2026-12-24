@@ -84,15 +84,27 @@ or its owner, a later run labels it, comment or not. A fleet-agent issue with a 
 `Triage: missing` comment is left for the owner, as a human-filed one is. An issue labelled
 `escaped-defect` is also missing Severity when the body lacks a Severity field and Origin when it
 lacks an Origin field, read in the same two shapes; `Triage: missing` names them first, in the order
-Severity, Origin, Customer, Driver, Scope, Acceptance, Dependencies, Priority. An issue labelled
-`escaped-defect` with no Priority takes it from its Severity field (`high`, `medium` or `low`), and
-a stated Priority may be higher but not lower. `inbox` raises a lower stated Priority to the
-Severity and comments that it raised it; it edits the Priority field in the body for a trusted
-author, and for an author outside `[trust]` it comments `PRIORITY_NEEDS_MEMBER_COMMENT` instead and
-adds the ready label without a body edit. An accepted issue whose author is outside `[trust]` is
-never body-edited: `inbox` comments `Triage: missing <names>.` for its missing fields, posts
-`PRIORITY_NEEDS_MEMBER_COMMENT` instead of raising its Priority, and labels it ready.
-`inbox --dry-run` prints the same lines and changes nothing. `inbox` prints one line for each acted
+Severity, Origin, Customer, Driver, Scope, Acceptance, Dependencies, Priority.
+
+An escaped defect's Priority is at least its Severity (`high`, `medium` or `low`), and a Severity
+of `high` gives `urgent`. With the field unset, it is the higher of that and the Priority the body
+states, and none when the body states a Priority that is no priority word. A set field that is
+below the Severity is raised. GitHub shows the same login for an owner's write and a person's, so
+`inbox` never lowers a set field, whoever set it, and the raise of an escaped defect is its one
+overwrite.
+
+For each complete, accepted issue, directly before the ready label, `inbox` reads the issue again
+and writes the native `Priority` field, when the level in force differs from it, and the issue
+type, when the issue has none: `Bug` for an escaped defect, else `Task`. A set type is never
+changed, and a field holding an option that is not a level is never written over. When it writes
+the field and the current level was below the Severity, it comments that it raised it. It never
+edits a body. An organization without the field, the option or an enabled type of that name is left
+as it is, and so is a repository owned by a user. A read or write that fails prints
+`#<number> native <field|type|comment> not written: <reason>`, and the issue is labelled all the
+same.
+
+`inbox --dry-run` prints the same lines, except a `not written` line, which it never prints, and
+changes nothing. `inbox` prints one line for each acted
 or untrusted issue and a final line `inbox: triaged <n>, missing <n>, untriaged remaining <n>`.
 
 `missing` reads as `inbox` does and changes nothing. It prints `#<number> missing: <names>` for each
@@ -115,8 +127,7 @@ author is mapped to `<login>[bot]`, as the issue author is, while a user comment
 checked as given.
 Never edit the body of an accepted issue whose author is outside `[trust]`: any body edit to an
 accepted issue, by its author or its owner, voids its acceptance until a member reapplies the
-accepted label. `inbox` comments instead of editing such an issue's Priority, and `missing` does
-not list it to fill.
+accepted label. `missing` does not list such an issue to fill.
 
 `stale` is the trigger command. For each listed repository, `triage.py stale <owner>/<repo>
 [<owner>/<repo>...]` prints `<owner>/<repo>#<number> <hours>h`, with no title, when the oldest
@@ -157,11 +168,14 @@ BUGS.
 
 1. `inbox` reads an issue's first 100 comments; a `Triage: missing` comment past them is not seen,
    and the issue is commented again.
-2. `inbox` reads only the body when it raises an escaped defect, so with a field of `High`, a body
-   of `low` and Severity `medium` it still edits the body and comments that it raised the Priority
-   from low to medium.
+2. A field that a person sets between the read and the write of `inbox` is overwritten.
+3. A field, type or comment that was not written is not tried again, because `inbox` does not
+   revisit a labelled issue.
+4. `triage.py label` writes neither field nor type.
 
-Name: the command security is provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495.
+Name: the command security is provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495,
+and so are NATIVE_QUERY, SET_PRIORITY_MUTATION, SET_TYPE_MUTATION and write_native, minted
+2026-12-24 (UTC) in nifeos/agent_workflow#571.
 """
 
 import argparse
@@ -200,18 +214,12 @@ AGENT_ID_LINE = re.compile(
 ROLE_APPS = frozenset({'nife-smelter[bot]', 'partsfoundry-smelter[bot]'})
 NO_RESPONSE = '_No response_'
 PRIORITIES = ('low', 'medium', 'high')
-# The levels in force, lowest first. Only the native field can say `urgent`.
+# The levels in force, lowest first. The body's line cannot say `urgent`; the field can, and a
+# Severity of `high` gives it.
 LEVELS = (*PRIORITIES, 'urgent')
 ESCAPED_DEFECT_LABEL = 'escaped-defect'
-PRIORITY_RAISED_COMMENT = ("Priority raised from {stated} to {severity}: an escaped defect's "
+PRIORITY_RAISED_COMMENT = ("Priority raised from {stated} to {level}: an escaped defect's "
                            'Priority is at least its Severity.')
-PRIORITY_NEEDS_MEMBER_COMMENT = (
-    "Priority {stated} is below its Severity {severity}: an escaped defect's Priority is at "
-    "least its Severity. A member must raise it, because this issue's author is outside [trust] "
-    "and editing its body voids its acceptance. The member must then reapply the accepted "
-    "label.")
-PRIORITY_FIELD = re.compile(r'(\s*(?:\*\*)?priority(?:\*\*)?:\s*(?:\*\*)?\s*)([A-Za-z]+)',
-                            re.IGNORECASE)
 WORK_FORM = os.path.normpath(os.path.join(
     os.path.dirname(os.path.abspath(__file__)), '..', '..', '..',
     '.github', 'ISSUE_TEMPLATE', 'work.yml'))
@@ -251,6 +259,37 @@ ISSUES_QUERY = '''query($owner: String!, $name: String!, $endCursor: String) {
       }
     }
   }
+}'''
+# The value of `viewerCanSetFields` is read: without it the writes are not tried. The word `viewer`
+# also keeps this read on the login's token (`script/gh_reads.py`), as for `ISSUES_QUERY`.
+NATIVE_QUERY = '''query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    owner {
+      ... on Organization {
+        issueTypes(first: 100) { nodes { id name isEnabled } }
+        issueFields(first: 100) {
+          nodes { ... on IssueFieldSingleSelect { id name options { id name } } }
+        }
+      }
+    }
+    issue(number: $number) {
+      id viewerCanSetFields
+      issueType { name }
+      issueFieldValues(first: 100) {
+        nodes {
+          ... on IssueFieldSingleSelectValue {
+            name field { ... on IssueFieldSingleSelect { name } }
+          }
+        }
+      }
+    }
+  }
+}'''
+SET_PRIORITY_MUTATION = '''mutation($issue: ID!, $field: ID!, $option: ID!) {
+  setIssueFieldValue(input: {issueId: $issue, issueFields: [{fieldId: $field, singleSelectOptionId: $option}]}) { issue { id } }
+}'''
+SET_TYPE_MUTATION = '''mutation($issue: ID!, $type: ID!) {
+  updateIssueIssueType(input: {issueId: $issue, issueTypeId: $type}) { issue { id } }
 }'''
 
 
@@ -414,68 +453,38 @@ def origin_text(body):
 def priority_for(issue):
     """The Priority in force for an issue: the native field, else the body's line.
 
-    An escaped defect's is at least its Severity."""
+    An escaped defect's is at least its Severity, and a Severity of `high` gives `urgent`. A set
+    field that is not below the Severity is kept."""
     body = issue.get('body') or ''
     field = issue.get('priority')
-    if field is not None:
-        if ESCAPED_DEFECT_LABEL in names(issue):
-            severity = severity_word(body)
-            if severity is not None and LEVELS.index(field) < LEVELS.index(severity):
-                return severity
-        return field
     text = field_text(body, ('priority',))
     stated = priority_word(text) if text is not None else None
-    if ESCAPED_DEFECT_LABEL in names(issue):
-        severity = severity_word(body)
-        if severity is not None:
-            if text is None:
-                return severity
-            if stated is not None and PRIORITIES.index(stated) < PRIORITIES.index(severity):
-                return severity
-    return stated
+    severity = severity_word(body) if ESCAPED_DEFECT_LABEL in names(issue) else None
+    if severity is None:
+        return field if field is not None else stated
+    floor = 'urgent' if severity == 'high' else severity
+    if field is not None:
+        return floor if LEVELS.index(field) < LEVELS.index(severity) else field
+    if text is None:
+        return floor
+    if stated is None:
+        return None
+    return max(stated, floor, key=LEVELS.index)
 
 
 def priority_raise(issue):
-    """`(stated, severity)` when an escaped defect's stated Priority is lower, else None."""
+    """`(current, level)` when an escaped defect's current level, the field else the body's word,
+    is below its Severity, else None."""
     if ESCAPED_DEFECT_LABEL not in names(issue):
         return None
     body = issue.get('body') or ''
-    text = field_text(body, ('priority',))
-    stated = priority_word(text) if text is not None else None
+    current = issue.get('priority') or priority_word(field_text(body, ('priority',)))
     severity = severity_word(body)
-    if stated is None or severity is None:
+    if current is None or severity is None:
         return None
-    if PRIORITIES.index(severity) > PRIORITIES.index(stated):
-        return (stated, severity)
+    if LEVELS.index(current) < LEVELS.index(severity):
+        return (current, priority_for(issue))
     return None
-
-
-def replace_priority(body, severity):
-    """The body with the leading word of its first Priority field replaced by severity.
-
-    Everything else in the body is kept byte for byte."""
-    lines = (body or '').split('\n')
-    for index, line in enumerate(lines):
-        found = PRIORITY_FIELD.match(line)
-        if found:
-            lines[index] = found.group(1) + severity + line[found.end():]
-            return '\n'.join(lines)
-        heading = FORM_HEADING.match(line)
-        if not heading or heading.group(1).lower() != 'priority':
-            continue
-        for offset in range(index + 1, len(lines)):
-            below = lines[offset]
-            if ANY_HEADING.match(below):
-                break
-            if not below.strip():
-                continue
-            if below.strip() == NO_RESPONSE:
-                break
-            found = re.match(r'(\s*)([A-Za-z]+)', below)
-            if found:
-                lines[offset] = found.group(1) + severity + below[found.end():]
-            return '\n'.join(lines)
-    return '\n'.join(lines)
 
 
 def by_priority(issue):
@@ -701,6 +710,94 @@ def apply_ready_label(repo, number, labels):
     return primary
 
 
+def write_native(repo, issue):
+    """Write the native `Priority` field and the issue type of an issue being triaged.
+
+    A failure is printed, not raised."""
+    number = issue['number']
+
+    def not_written(step, reason):
+        first = next(iter(str(reason).strip().splitlines()), '')
+        print(f'#{number} native {step} not written: {first}')
+
+    def read():
+        """What the writes need of the issue, or a `Failure` when the read fails, the answer is
+        not what the query asks for, or the login cannot set fields."""
+        owner, _, name = repo.partition('/')
+        out = gh('api', 'graphql', '-f', f'owner={owner}', '-f', f'name={name}',
+                 '-F', f'number={number}', '-f', 'query=' + NATIVE_QUERY)
+        try:
+            answer = json.loads(out)
+        except ValueError:
+            raise Failure('the answer is not JSON')
+        try:
+            repository = answer['data']['repository']
+            issue = repository['issue']
+            if not issue['viewerCanSetFields']:
+                raise Failure('viewerCanSetFields is false')
+            fields = {}
+            for field in ((repository['owner'].get('issueFields') or {}).get('nodes') or []):
+                if field == {}:  # not single-select
+                    continue
+                fields[field['name']] = (field['id'], {
+                    option['name'].lower(): option['id'] for option in field['options']})
+            types = {}
+            for kind in ((repository['owner'].get('issueTypes') or {}).get('nodes') or []):
+                if kind['isEnabled']:
+                    types[kind['name']] = kind['id']
+            values = issue['issueFieldValues']['nodes']
+            if not isinstance(values, list) or None in values:
+                raise Failure('the answer is malformed')
+            value = native_priority(issue)
+            kind = issue['issueType']
+            return {
+                'id': issue['id'],
+                'value': None if value is None else value.lower(),
+                'type': None if kind is None else kind['name'],
+                'field': fields.get('Priority'),
+                'types': types,
+            }
+        except (KeyError, TypeError, AttributeError, IndexError, ValueError):
+            raise Failure('the answer is malformed')
+
+    try:
+        found = read()
+    except Failure as err:
+        not_written('field', err)
+        return
+    value = found['value']
+    fresh = dict(issue, priority=value if value in LEVELS else None)
+    level = priority_for(fresh)
+    raised = priority_raise(fresh)
+    wrote = False
+    outside = value is not None and value not in LEVELS
+    if level is not None and level != fresh['priority'] and not outside:
+        if found['field'] is not None:
+            field, options = found['field']
+            if level in options:
+                try:
+                    gh('api', 'graphql', '-f', f"issue={found['id']}", '-f', f'field={field}',
+                       '-f', f'option={options[level]}', '-f', 'query=' + SET_PRIORITY_MUTATION)
+                    wrote = True
+                except Failure as err:
+                    not_written('field', err)
+    wanted = 'Bug' if ESCAPED_DEFECT_LABEL in names(issue) else 'Task'
+    if found['type'] is None:
+        if wanted in found['types']:
+            try:
+                gh('api', 'graphql', '-f', f"issue={found['id']}",
+                   '-f', f"type={found['types'][wanted]}", '-f', 'query=' + SET_TYPE_MUTATION)
+            except Failure as err:
+                not_written('type', err)
+    if wrote and raised is not None:
+        stated, level = raised
+        try:
+            gh('issue', 'comment', str(number), '-R', repo, '--body',
+               PRIORITY_RAISED_COMMENT.format(stated=stated, level=level))
+        except Failure as err:
+            not_written('comment', err)
+
+
 def inbox(repo, settings, dry_run=False):
     labels = settings['labels']
     budget = settings['triage']['budget']
@@ -722,18 +819,7 @@ def inbox(repo, settings, dry_run=False):
             if dry_run:
                 primary = labels['primary_ready']
             else:
-                raised = priority_raise(issue)
-                if raised is not None:
-                    stated, severity = raised
-                    if issue_author_trusted(issue, trusted):
-                        gh('issue', 'edit', str(number), '-R', repo, '--body-file', '-',
-                           input_text=replace_priority(issue.get('body') or '', severity))
-                        gh('issue', 'comment', str(number), '-R', repo, '--body',
-                           PRIORITY_RAISED_COMMENT.format(stated=stated, severity=severity))
-                    else:
-                        gh('issue', 'comment', str(number), '-R', repo, '--body',
-                           PRIORITY_NEEDS_MEMBER_COMMENT.format(stated=stated,
-                                                                severity=severity))
+                write_native(repo, issue)
                 primary = apply_ready_label(repo, number, labels)
             print(f'#{number} triaged: {primary}')
             triaged += 1
@@ -1228,12 +1314,58 @@ def selftest():
                     os.environ[config.ENV] = previous
             return rc, out.getvalue(), err.getvalue()
 
-        def fake_inbox(fixture, page_size=None):
+        def single_field(ident, name, options):
+            return {'id': ident, 'name': name,
+                    'options': [{'id': f'{ident}_{option}', 'name': option}
+                                for option in options]}
+
+        effort_field = single_field('F_effort', 'Effort', ('High', 'Medium', 'Low'))
+        priority_field = single_field('F_priority', 'Priority',
+                                      ('Urgent', 'High', 'Medium', 'Low'))
+        issue_types = [{'id': f'T_{name}', 'name': name, 'isEnabled': True}
+                       for name in ('Task', 'Bug', 'Feature')]
+
+        def organization(fields=None, types=None):
+            fields = [{}, effort_field, priority_field] if fields is None else fields
+            types = issue_types if types is None else types
+            return {'issueTypes': {'nodes': types}, 'issueFields': {'nodes': fields}}
+
+        def native_answer(item, owner=None, values=None, kind=None, can_set=True):
+            if values is None:
+                values = issue_node(item)['issueFieldValues']['nodes']
+            return {'data': {'repository': {
+                'owner': organization() if owner is None else owner,
+                'issue': {'id': f"I_{item['number']}", 'viewerCanSetFields': can_set,
+                          'issueType': None if kind is None else {'name': kind},
+                          'issueFieldValues': {'nodes': values}}}}}
+
+        def fake_inbox(fixture, page_size=None, raw=None, fail=None, **native):
+            """`raw` is the text of the answer to `NATIVE_QUERY`, `fail` maps a step (`read`,
+            `field`, `type` or `comment`) to the message its call is refused with, and `native`
+            goes to `native_answer`."""
             recorded = []
+            fail = fail or {}
+
+            def refuse(step):
+                if step in fail:
+                    raise Failure(fail[step])
 
             def fake(*args, input_text=None):
                 recorded.append(args)
                 if args[:2] == ('api', 'graphql'):
+                    if 'query=' + NATIVE_QUERY in args:
+                        refuse('read')
+                        if raw is not None:
+                            return raw
+                        number = next(a for a in args if a.startswith('number='))[7:]
+                        item = next(i for i in fixture if str(i['number']) == number)
+                        return json.dumps(native_answer(item, **native))
+                    if 'query=' + SET_PRIORITY_MUTATION in args:
+                        refuse('field')
+                        return ''
+                    if 'query=' + SET_TYPE_MUTATION in args:
+                        refuse('type')
+                        return ''
                     return json.dumps(issue_pages(fixture, page_size))
                 if args[:2] == ('api', '--paginate'):
                     return 'calef\nmember\n'
@@ -1241,17 +1373,22 @@ def selftest():
                     found = [i for i in fixture if str(i['number']) == args[2]]
                     return json.dumps(
                         {'labels': found[0].get('labels', []) if found else []})
+                if args[:2] == ('issue', 'comment'):
+                    refuse('comment')
                 return ''
             return fake, recorded
 
-        def fake_piped_inbox(fixture):
-            inner, recorded = fake_inbox(fixture)
-            piped = []
-
-            def fake(*args, input_text=None):
-                piped.append((args, input_text))
-                return inner(*args, input_text=input_text)
-            return fake, recorded, piped
+        def writes(recorded):
+            """The mutations a run sent, as `('field', <field>, <option>)` and
+            `('type', <type>)`."""
+            found = []
+            for call in recorded:
+                given = dict(a.split('=', 1) for a in call if '=' in a)
+                if 'query=' + SET_PRIORITY_MUTATION in call:
+                    found.append(('field', given['field'], given['option']))
+                elif 'query=' + SET_TYPE_MUTATION in call:
+                    found.append(('type', given['type']))
+            return found
 
         all_fields = ('**Customer:** a user\n**Driver:** the scheduler\n**Scope:** triage\n'
                       '**Acceptance:** the label\n**Dependencies:** none\n**Priority:** high\n')
@@ -1823,7 +1960,8 @@ def selftest():
                              label_names=('escaped-defect',))
                 cases.append(
                     (f'escaped defect missing Priority takes {severity} severity',
-                     (priority_for(item), missing_fields(body, names(item))), (severity, [])))
+                     (priority_for(item), missing_fields(body, names(item))),
+                     ('urgent' if severity == 'high' else severity, [])))
             lower = escaped_prefix.format(severity='high') + '**Priority:** low\n'
             lower_issue = issue(71, '2026-12-19T00:00:00Z', lower,
                                 label_names=('escaped-defect',))
@@ -1837,7 +1975,7 @@ def selftest():
             cases += [
                 ('escaped defect lower Priority is raised to Severity',
                  (priority_for(lower_issue), priority_raise(lower_issue)),
-                 ('high', ('low', 'high'))),
+                 ('urgent', ('low', 'urgent'))),
                 ('escaped defect higher Priority is kept',
                  (priority_for(higher_issue), priority_raise(higher_issue)), ('high', None)),
                 ('non-defect issue is left as it is',
@@ -1845,15 +1983,6 @@ def selftest():
                  (None, True)),
                 ('non-defect higher Priority is kept', priority_for(plain_low), 'low'),
             ]
-            cases += [
-                ('replace_priority keeps a heading form',
-                 replace_priority('### Severity\n\nhigh\n\n### Priority\n\nmedium.\n', 'high'),
-                 '### Severity\n\nhigh\n\n### Priority\n\nhigh.\n'),
-                ('replace_priority keeps a trailing reason',
-                 replace_priority('**Priority:** low; why\n', 'high'),
-                 '**Priority:** high; why\n'),
-            ]
-
             def single(field, option):
                 return {'name': option, 'field': {'name': field}}
 
@@ -1919,49 +2048,178 @@ def selftest():
                  (True, [], ['#80 triaged: triaged',
                              'inbox: triaged 1, missing 0, untriaged remaining 0'])))
 
-            fixture_q = [
-                issue(81, '2026-12-19T00:00:00Z', lower,
-                      label_names=('escaped-defect',)),
-            ]
-            fake, recorded, piped = fake_piped_inbox(fixture_q)
-            rc, out, _ = run_main(['inbox', 'o/r'], fake)
-            body_edits = [input_text for args, input_text in piped
-                          if args == ('issue', 'edit', '81', '-R', 'o/r',
-                                      '--body-file', '-')]
-            cases.append(
-                ('inbox raises a lower Priority and comments',
-                 (body_edits == [lower.replace('**Priority:** low', '**Priority:** high')],
-                  called(recorded, 'issue', 'comment', '81', '-R', 'o/r', '--body',
-                         "Priority raised from low to high: an escaped defect's Priority is "
-                         'at least its Severity.'),
-                  called(recorded, 'issue', 'edit', '81', '-R', 'o/r',
-                         '--add-label', 'triaged'),
-                  out.splitlines()),
-                 (True, True, True, ['#81 triaged: triaged',
-                                     'inbox: triaged 1, missing 0, untriaged remaining 0'])))
+            done = ['#{} triaged: triaged',
+                    'inbox: triaged 1, missing 0, untriaged remaining 0']
 
-            fixture_oa = [
-                issue(110, '2026-12-19T00:00:00Z',
-                      escaped_prefix.format(severity='high') + '**Priority:** low\n',
-                      author={'login': 'stranger'},
-                      label_names=('intake-accepted', 'escaped-defect')),
-            ]
+            def done_lines(number, *before):
+                return [*before, done[0].format(number), done[1]]
+
+            def triage(number, body, priority=None, label_names=(), author=None, **native):
+                """One `inbox` run over one issue: its mutations, its comments' texts, its output,
+                whether it was labelled, and its calls."""
+                fake, recorded = fake_inbox(
+                    [issue(number, '2026-12-19T00:00:00Z', body, priority=priority,
+                           label_names=label_names, author=author)], **native)
+                rc, out, _ = run_main(['inbox', 'o/r'], fake)
+                return (writes(recorded),
+                        [call[-1] for call in recorded if call[:2] == ('issue', 'comment')],
+                        out.splitlines(),
+                        called(recorded, 'issue', 'edit', str(number), '-R', 'o/r',
+                               '--add-label', 'triaged'),
+                        recorded)
+
+            def priority_write(level):
+                return ('field', 'F_priority', f'F_priority_{level}')
+
+            def field_writes(found):
+                return [write for write in found if write[0] == 'field']
+
+            def type_writes(found):
+                return [write for write in found if write[0] == 'type']
+
+            def raised_text(stated, level):
+                return (f"Priority raised from {stated} to {level}: an escaped defect's "
+                        'Priority is at least its Severity.')
+
+            low_fields = all_fields.replace('**Priority:** high', '**Priority:** low')
+            defect = ('escaped-defect',)
+
+            def severe(severity, stated=None):
+                body = escaped_prefix.format(severity=severity)
+                return body if stated is None else body + f'**Priority:** {stated}\n'
+
+            cases.append((
+                'a set field is not written over by the body word',
+                field_writes(triage(120, low_fields, priority='urgent')[0]), []))
+            cases.append((
+                'the fresh read wins over the list',
+                field_writes(triage(
+                    121, low_fields,
+                    values=[{'name': 'High', 'field': {'name': 'Priority'}}])[0]), []))
+            cases.append((
+                'an option outside the levels is not written over',
+                field_writes(triage(
+                    122, low_fields,
+                    values=[{'name': 'Someday', 'field': {'name': 'Priority'}}])[0]), []))
+            got = [triage(123, severe('high'), label_names=defect),
+                   triage(123, severe('high', 'high'), label_names=defect),
+                   triage(123, severe('high'), priority='high', label_names=defect),
+                   triage(123, severe('medium'), priority='low', label_names=defect)]
+            cases.append((
+                'a high Severity gives urgent, a high field is kept and a lower one is raised',
+                [(field_writes(found), comments) for found, comments, *_ in got],
+                [([priority_write('Urgent')], []), ([priority_write('Urgent')], []), ([], []),
+                 ([priority_write('Medium')], [raised_text('low', 'medium')])]))
+
             accepted_numbers.add(110)
-            fake, recorded = fake_inbox(fixture_oa)
-            rc, out, _ = run_main(['inbox', 'o/r'], fake)
-            cases.append(
-                ('inbox does not edit the body of an accepted outside issue',
-                 (called(recorded, 'issue', 'edit', '110', '-R', 'o/r',
-                         '--add-label', 'triaged'),
-                  called(recorded, 'issue', 'comment', '110', '-R', 'o/r', '--body',
-                         PRIORITY_NEEDS_MEMBER_COMMENT.format(stated='low',
-                                                              severity='high')),
-                  not any('--body-file' in call for call in recorded),
-                  out.splitlines()),
-                 (True, True, True,
-                  ['#110 triaged: triaged',
-                   'inbox: triaged 1, missing 0, untriaged remaining 0'])))
+            found, comments, out, labelled, recorded = triage(
+                110, severe('high', 'low'), author={'login': 'stranger'},
+                label_names=('intake-accepted', 'escaped-defect'))
+            cases.append((
+                'an accepted outside escaped defect is raised by the field, with no body edit',
+                (field_writes(found), comments, any('--body-file' in c for c in recorded),
+                 out, labelled),
+                ([priority_write('Urgent')], [raised_text('low', 'urgent')], False,
+                 done_lines(110), True)))
             accepted_numbers.clear()
+
+            cases.append((
+                'an escaped defect gets type Bug, another Task, and a set type is kept',
+                [type_writes(triage(124, severe('low'), label_names=defect)[0]),
+                 type_writes(triage(124, all_fields)[0]),
+                 type_writes(triage(124, all_fields, kind='Feature')[0])],
+                [[('type', 'T_Bug')], [('type', 'T_Task')], []]))
+
+            def left_alone(**native):
+                found, comments, out, labelled, _ = triage(125, all_fields, **native)
+                return found, comments, out, labelled
+
+            quiet = ([], done_lines(125), True)
+            cases.append((
+                'an organization without the field, the option or the type is left as it is',
+                [left_alone(owner=organization(fields=[{}, effort_field])),
+                 left_alone(owner=organization(fields=[{}, effort_field, single_field(
+                     'F_priority', 'Priority', ('Low',))])),
+                 left_alone(owner=organization(types=issue_types[2:])),
+                 left_alone(owner={})],
+                [([('type', 'T_Task')], *quiet), ([('type', 'T_Task')], *quiet),
+                 ([priority_write('High')], *quiet), ([], *quiet)]))
+            cases.append((
+                'a type that is not enabled is not written',
+                left_alone(owner=organization(types=[
+                    {'id': 'T_Task', 'name': 'Task', 'isEnabled': False}])),
+                ([priority_write('High')], *quiet)))
+            cases.append((
+                'a field named priority is not the field Priority',
+                field_writes(triage(
+                    126, low_fields,
+                    owner=organization(fields=[{}, effort_field, single_field(
+                        'F_priority', 'priority', ('Urgent', 'High', 'Medium', 'Low'))]),
+                    values=[{'name': 'Urgent', 'field': {'name': 'priority'}}])[0]), []))
+
+            def refused(step, **given):
+                found, comments, out, labelled, _ = triage(
+                    127, severe('medium'), priority='low', label_names=defect,
+                    fail={step: 'gh: refused\nmore'}, **given)
+                return found, comments, out, labelled
+
+            attempted = [priority_write('Medium'), ('type', 'T_Bug')]
+            cases.append((
+                'a refused write or comment prints its line and the issue is labelled',
+                [refused('field'), refused('type'), refused('comment')],
+                [(attempted, [],
+                  done_lines(127, '#127 native field not written: gh: refused'), True),
+                 (attempted, [raised_text('low', 'medium')],
+                  done_lines(127, '#127 native type not written: gh: refused'), True),
+                 (attempted, [raised_text('low', 'medium')],
+                  done_lines(127, '#127 native comment not written: gh: refused'), True)]))
+
+            def unread(**native):
+                found, comments, out, labelled, _ = triage(128, all_fields, **native)
+                return found, comments, out, labelled
+
+            def unwritten(reason):
+                return ([], [], done_lines(128, f'#128 native field not written: {reason}'),
+                        True)
+
+            cases.append((
+                'a login that cannot set fields writes nothing and says so',
+                unread(can_set=False), unwritten('viewerCanSetFields is false')))
+            def with_field_values(*given):
+                """An answer whose issue has `issueFieldValues` as given, or no such key."""
+                answer = native_answer({'number': 128}, values=[])
+                found = answer['data']['repository']['issue']
+                del found['issueFieldValues']
+                if given:
+                    found['issueFieldValues'] = given[0]
+                return json.dumps(answer)
+
+            cases.append((
+                'a failed or malformed read writes nothing and says so',
+                [unread(fail={'read': 'gh: refused\nmore'}), unread(raw='not json'),
+                 unread(raw=json.dumps({'data': {'repository': None}})),
+                 unread(raw=json.dumps({'data': {'repository': {'owner': {}}}})),
+                 unread(owner={'issueFields': {'nodes': 'x'}}),
+                 unread(values=['x']),
+                 unread(raw=with_field_values(None)), unread(raw=with_field_values()),
+                 unread(raw=with_field_values({'nodes': None})),
+                 unread(raw=with_field_values({'nodes': [None]}))],
+                [unwritten('gh: refused'), unwritten('the answer is not JSON')]
+                + [unwritten('the answer is malformed')] * 8))
+
+            recorded = triage(129, severe('medium'), priority='low', label_names=defect)[4]
+            native_calls = [c for c in recorded if 'query=' + NATIVE_QUERY in c]
+            cases.append((
+                'the native query stays on the login token',
+                [gh_reads.moves(list(c)) for c in native_calls], [False]))
+            writing = [c for c in recorded
+                       if c[:2] in (('issue', 'edit'), ('issue', 'comment'), ('label', 'create'))
+                       or 'query=' + SET_PRIORITY_MUTATION in c
+                       or 'query=' + SET_TYPE_MUTATION in c]
+            cases.append((
+                'the label is the last write',
+                (len(writing), writing[-1]),
+                (5, ('issue', 'edit', '129', '-R', 'o/r', '--add-label', 'triaged'))))
 
             fixture_ob = [
                 issue(111, '2026-12-19T00:00:00Z', half_fields,
@@ -2004,6 +2262,10 @@ def selftest():
             ]
             fake, recorded = fake_inbox(fixture_r)
             rc, out, _ = run_main(['inbox', 'o/r', '--dry-run'], fake)
+            cases.append(
+                ('a dry run sends no native query and no mutation',
+                 ([c for c in recorded if 'query=' + NATIVE_QUERY in c], writes(recorded)),
+                 ([], [])))
             cases.append(
                 ('inbox dry run changes nothing',
                  (rc,

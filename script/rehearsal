@@ -577,6 +577,10 @@ def filed_to_merged(scenario, tmp, out, env):
     found = [one for one in example_items(state) if one['number'] == 3]
     labels = found[0]['labels'] if found else None
     scenario.expect('#3 is labelled triaged', labels is not None and 'triaged' in labels, True)
+    # the Priority of its body in FIELDS, and no `escaped-defect` label
+    scenario.expect('#3 has the native Priority of its body and type Task',
+                    (found[0].get('priority'), found[0].get('type')) if found else None,
+                    ('Medium', 'Task'))
 
     closed = {one['number']: (one['state'], one['state_reason'])
               for one in example_items(state) if one['number'] in (2, 3)}
