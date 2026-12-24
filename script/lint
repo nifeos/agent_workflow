@@ -11,7 +11,9 @@ An agent definition is `agents/<name>.md`; a skill is `skills/<name>/SKILL.md`. 
 - `name` equals the file name (`agents/<name>.md`) or the directory name (`skills/<name>/`);
 - an agent sets `model`;
 - `description` is set and not empty;
-- an agent's `tools`, when set, is a `, `-separated list of known tool names, none twice.
+- an agent's `tools`, when set, is a `, `-separated list of known tool names, none twice;
+  `agents/intake.md` may name the three tools of an intake session and no other tool, and no other
+  file may name them.
 
 `agents/lane.md` and `agents/senior-engineer.md` are one definition under two launch names, so
 they must agree apart from the frontmatter `name:` line and the paragraph opening `Name:`, which
@@ -116,6 +118,8 @@ def check_interpreter(relative, head):
 
 TOOL_NAMES = ("Agent", "Bash", "Edit", "Glob", "Grep", "Monitor", "NotebookEdit", "Read",
               "SendMessage", "Skill", "TaskStop", "ToolSearch", "WebFetch", "WebSearch", "Write")
+# The tools that only an intake session has.
+INTAKE_TOOLS = ('intake_read', 'intake_titles', 'intake_write')
 
 
 def check_definition(path, text, kind, expected):
@@ -132,10 +136,12 @@ def check_definition(path, text, kind, expected):
     tools = fm.get("tools")
     if kind == "agent" and tools:
         names = tools.split(", ") if isinstance(tools, str) else []
+        intake = path == "agents/intake.md" and expected == "intake"
+        allowed = INTAKE_TOOLS if intake else TOOL_NAMES
         for name in names:
-            if name not in TOOL_NAMES:
+            if name not in allowed:
                 problems.append(f"{path}: unknown tool {name!r} in tools; known tool names are "
-                                f"{', '.join(TOOL_NAMES)}")
+                                f"{', '.join(allowed)}")
         for name in sorted({n for n in names if names.count(n) > 1}):
             problems.append(f"{path}: tool {name!r} is listed twice in tools")
     return problems
@@ -284,6 +290,20 @@ def selftest():
         ("a skill's tools are not checked", check_definition(
             "skills/q/SKILL.md", good.replace("name: shepherd", "name: q").replace(
                 "model: sonnet\n", "tools: Bash, Bogus\n"), "skill", "q"), 0),
+        ("the intake tools pass in agents/intake.md", check_definition(
+            "agents/intake.md", good.replace("name: shepherd", "name: intake").replace(
+                "model: sonnet\n",
+                "model: sonnet\ntools: intake_read, intake_titles, intake_write\n"),
+            "agent", "intake"), 0),
+        ("Bash beside the intake tools fails in agents/intake.md", check_definition(
+            "agents/intake.md", good.replace("name: shepherd", "name: intake").replace(
+                "model: sonnet\n",
+                "model: sonnet\ntools: intake_read, intake_titles, intake_write, Bash\n"),
+            "agent", "intake"), 1),
+        ("an intake tool fails in agents/shepherd.md", check_definition(
+            "agents/shepherd.md", good.replace(
+                "model: sonnet\n", "model: sonnet\ntools: Bash, intake_read\n"),
+            "agent", "shepherd"), 1),
         ("a possessive passes", check_prose("a.md", "The lane's branch and its head.\n"), 0),
         ("don't fails", check_prose("a.md", "Do not, and don't.\n"), 1),
         ("it's fails", check_prose("a.md", "It's here.\n"), 1),
