@@ -40,6 +40,7 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
 `script/installation_token --selftest`, `script/app_installations --selftest`,
 `script/sandbox --selftest`, `script/sandbox_egress.py --selftest`,
+`script/sandbox_token.py --selftest`,
 `script/ownership_table --selftest`,
 `script/visible_text --selftest`, `script/owners --selftest`, `script/gh_reads --selftest`,
 `script/stable --selftest`, `script/stable_worktree --selftest`, `script/canary --selftest`,
@@ -591,6 +592,11 @@ still has no network, so that socket is the only way out, and `forward`, from a 
 in that directory, runs the command with `HTTPS_PROXY` set. The log of a session name is
 `<root>/.egress/<session>.log` and stays after the run. A program that does not read `HTTPS_PROXY`,
 such as `git` over SSH, reaches nothing. No launcher passes the option yet.
+
+`script/sandbox_token.py` is a broker for outside the sandbox. It serves one role's installation
+token for one repository on a Unix socket, and `fetch` reads it. The broker reads nothing from a
+client, so a session cannot ask it for another role or repository. `stop()` revokes each token that
+still lives and returns whether GitHub confirmed every one. Nothing calls it yet.
 
 Everything a sandbox writes is tainted: a process outside a sandbox never runs git, opencode, an
 editor or anything else that reads repository configuration or hooks in a session directory,

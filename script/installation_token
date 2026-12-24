@@ -71,9 +71,9 @@ GitHub until it expires; `forget` drops the file and does not revoke the token; 
 When GitHub's answer to a mint is lost, malformed or cut off, GitHub may have made a token that
 nothing here knows: it is not revoked, and stays valid until it expires.
 The cache directory follows `XDG_CACHE_HOME` and `HOME`, so a caller who controls the environment
-chooses which cached token is served; part 3's broker sets its own. GitHub Enterprise Server is not
-supported, because the API address is fixed. The caller chooses the configuration file, and so
-which key is used; proxies are ignored
+chooses which cached token is served; `script/sandbox_token.py` uses no cache. GitHub Enterprise
+Server is not supported, because the API address is fixed. The caller chooses the configuration
+file, and so which key is used; proxies are ignored
 and redirects refused, but the TLS trust store (`SSL_CERT_FILE`, `SSL_CERT_DIR`) and the `openssl`
 found on `PATH` still follow the environment, so a caller who controls the environment and the
 network can intercept the JWT. The work-tree rule judges the
