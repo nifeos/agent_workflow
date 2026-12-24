@@ -331,9 +331,8 @@ most `pull_request_reads_per_run` reads of outside pull requests, for the whole 
 reads (open issues and open pull requests) per repository with a ready issue, and there one read
 per distinct blocker; and up to two reads per ready issue that passes test 3 (more for each open
 outside issue carrying the accepting label). The reads run on up to `LAUNCHABLE_WORKERS`
-threads, and the time grows with the ready
-issues. That read costs about 113 GraphQL points and 45 REST requests and no start is decided on
-it, so it is read at most once every `LAUNCHABLE_SECONDS` for the whole host: `kept_launchable`
+threads, and the time and the cost grow with the ready issues. No start is decided on the count, so
+it is read at most once every `LAUNCHABLE_SECONDS` for the whole host: `kept_launchable`
 keeps the count in `launchable.json` beside the orchestrator's state file, with the times it was
 read and tried, and returns it until then, whether the last try succeeded or was refused. The line
 prints a kept count with its age, `launchable 12 (3 min old)`; a count this run read prints
@@ -868,8 +867,8 @@ REPO_CONFIG_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'config.toml')
 REPO_CONFIG_LOADER = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'config.py')
 LEDGER_OWNERS = ('nifeos', 'partsfoundry')
 LAUNCHABLE_WORKERS = 8
-# The launchable count is information for a person: no start is decided on it, and reading it costs
-# about 113 GraphQL points and 45 REST requests (nifeos/agent_workflow#448). One reader keeps it for
+# The launchable count is information for a person: no start is decided on it, and its reads grow
+# with the ready issues (nifeos/agent_workflow#448). One reader keeps it for
 # the whole host this long, and a refused read is kept for as long too, so an allowance that is
 # spent is not probed by every session.
 LAUNCHABLE_SECONDS = 300
