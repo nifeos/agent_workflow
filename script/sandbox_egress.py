@@ -201,6 +201,8 @@ class EgressProxy:
         self._acceptor = None
 
     def start(self):
+        if self._listener is not None or self._stopped:
+            raise OSError("the proxy was already started")
         directory = os.path.dirname(self.socket_path) or "."
         found = os.lstat(directory)
         if not stat.S_ISDIR(found.st_mode):
@@ -713,6 +715,48 @@ def _case_start(directory):
         _expect(os.listdir(path) == [], f"a socket was left in {os.path.basename(path)}")
     with open(existing, encoding="ascii") as handle:
         _expect(handle.read() == "keep", "the file at the socket path changed")
+    _refuses_another_user(real, log)
+    _starts_once(directory)
+
+
+def _refuses_another_user(parent, log):
+    proxy = EgressProxy(os.path.join(parent, "egress.sock"), GITHUB_HOSTS, log)
+    before = set(os.listdir("/dev/fd"))
+    getuid = os.getuid
+    other = getuid() + 1
+    try:
+        os.getuid = lambda: other
+        proxy.start()
+    except OSError:
+        pass
+    else:
+        OPENED.append(proxy.stop)
+        raise AssertionError("start accepted a directory of another user")
+    finally:
+        os.getuid = getuid
+    left = set(os.listdir("/dev/fd")) - before
+    _expect(not left, f"another user: descriptors {left} are still open")
+    _expect(os.listdir(parent) == [], "another user: a socket was left")
+
+
+def _starts_once(directory):
+    once = os.path.join(directory, "once")
+    os.mkdir(once)
+    rig = _Rig(once)
+
+    def raises():
+        try:
+            rig.proxy.start()
+        except OSError:
+            return True
+        OPENED.append(rig.proxy.stop)
+        return False
+
+    _expect(raises(), "a running proxy started again")
+    _expect_answer(rig.ask(_connect_head("openrouter.ai:443")), 403, "refused host")
+    rig.proxy.stop()
+    _expect(not os.path.lexists(rig.path), "stop did not end the proxy after a second start")
+    _expect(raises(), "a stopped proxy started again")
 
 
 def _case_stop(directory):
@@ -785,39 +829,60 @@ def _case_loopback(directory):
     _resolves_once()
 
 
-def _resolves_once():
-    """The name is public when first resolved and the loopback ever after. No socket is made."""
-    resolutions, connected = [], []
+def _recorded(answered):
+    """`connect_public` with each resolution answered by `answered(count)` and no socket made:
+    `(resolutions, sockets)`, where a socket records its calls. The first of two or more
+    addresses of one answer refuses the connection."""
+    resolutions, sockets = [], []
 
-    def rebinding(*args, **kwargs):
+    def resolve_as_told(*args, **kwargs):
         resolutions.append(args)
-        address = "8.8.8.8" if len(resolutions) == 1 else "127.0.0.1"
-        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 443))]
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 443))
+                for address in answered(len(resolutions))]
 
     class Recorder:
         def __init__(self, *args):
-            pass
+            self.connected, self.timeouts, self.options, self.closed = [], [], [], False
+            sockets.append(self)
 
         def connect(self, address):
-            connected.append(address)
+            self.connected.append(address)
+            if len(sockets) == 1 and len(answered(1)) > 1:
+                raise OSError("refused")
 
         def settimeout(self, value):
-            pass
+            self.timeouts.append(value)
 
         def setsockopt(self, *args):
-            pass
+            self.options.append(args)
 
         def close(self):
-            pass
+            self.closed = True
 
     resolve, make = socket.getaddrinfo, socket.socket
     try:
-        socket.getaddrinfo, socket.socket = rebinding, Recorder
-        connect_public("github.com")
+        socket.getaddrinfo, socket.socket = resolve_as_told, Recorder
+        returned = connect_public("github.com")
     finally:
         socket.getaddrinfo, socket.socket = resolve, make
+    _expect(returned is sockets[-1], "the socket returned is not the one connected last")
+    return resolutions, sockets
+
+
+def _resolves_once():
+    """The name is public when first resolved and the loopback ever after."""
+    resolutions, sockets = _recorded(lambda count: ["8.8.8.8" if count == 1 else "127.0.0.1"])
     _expect(len(resolutions) == 1, f"resolved {len(resolutions)} times")
+    connected = [address for made in sockets for address in made.connected]
     _expect(connected == [("8.8.8.8", 443)], f"connected to {connected}")
+    timeouts, options = sockets[-1].timeouts, sockets[-1].options
+    _expect(timeouts == [CONNECT_TIMEOUT, None], f"timeouts {timeouts}")
+    _expect(options == [(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)], f"options {options}")
+
+    _, sockets = _recorded(lambda count: ["8.8.8.8", "1.1.1.1"])
+    connected = [made.connected for made in sockets]
+    _expect(connected == [[("8.8.8.8", 443)], [("1.1.1.1", 443)]], f"connected to {connected}")
+    _expect(sockets[0].closed and not sockets[1].closed, "the socket that failed is not closed")
 
 
 CASES = (_case_hosts, _case_admitted, _case_refused, _case_addresses, _case_tunnel,
