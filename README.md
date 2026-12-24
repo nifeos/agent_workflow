@@ -603,10 +603,13 @@ in that directory, runs the command with `HTTPS_PROXY` set. The log of a session
 `<root>/.egress/<session>.log` and stays after the run. A program that does not read `HTTPS_PROXY`,
 such as `git` over SSH, reaches nothing. No launcher passes the option yet.
 
-`script/sandbox_token.py` is a broker for outside the sandbox. It serves one role's installation
-token for one repository on a Unix socket, and `fetch` reads it. The broker reads nothing from a
-client, so a session cannot ask it for another role or repository. `stop()` revokes each token that
-still lives and returns whether GitHub confirmed every one. Nothing calls it yet.
+`script/sandbox_token.py` has a broker for outside the sandbox, and `fetch` and two commands for
+inside it. The broker serves one role's installation token for one repository on a Unix socket, and
+`fetch` reads it. `git-credential` is a git credential helper that gives git the token for
+`https://github.com`. `run` sets `GH_TOKEN` to the token and becomes the command it is given, such
+as `gh`. The broker reads nothing from a client, so a session cannot ask it for another role or
+repository. `stop()` revokes each token that still lives and returns whether GitHub confirmed every
+one. Nothing calls it yet.
 
 Everything a sandbox writes is tainted: a process outside a sandbox never runs git, opencode, an
 editor or anything else that reads repository configuration or hooks in a session directory,
