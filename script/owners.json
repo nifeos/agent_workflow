@@ -160,6 +160,11 @@
     "owner": "repo-owner",
     "description": "Run a command in a session directory that sees no home directory, no host network and no host environment, and probe that boundary."
   },
+  "sandbox_egress": {
+    "script": "script/sandbox_egress.py",
+    "owner": "repo-owner",
+    "description": "Carry a sandboxed session's connections to GitHub, and refuse every other."
+  },
   "senior_model": {
     "script": "script/senior_model",
     "owner": "repo-owner",
