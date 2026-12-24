@@ -184,15 +184,17 @@ item states. The `intake-untrusted` label never decides it. Do not write such an
 the ledger yourself.
 
 The order in `Next` is authoritative. A rendered `Next`, like `triage.py ready`, is in priority
-order: urgent, high, medium, low, then none, and by number within one. Start from that order. An
-open issue labelled `escaped-defect` whose Severity is `high` comes before every other issue in
-`Next` when you order it, and the top-up launches it first, once it is launchable, whatever order
-`Next` shows. When several do, they keep the order they have among themselves, and medium and low
-ones are ordered by their priority like any other issue. Order `Next` so that two lanes in flight do
-not name the same file in their scope where it can avoid it. Keep the work in progress within what
-the queue can absorb, not the number of lanes that could run. `Not doing` carries a reason for every
-refusal, so a stakeholder sees the decision rather than silence. Close an issue with a reason, and
-say where the work landed.
+order: urgent, high, medium, low, then none, and by number within one. Start from that order. On
+every run that writes the ledger, put the issues that `Next` already lists in that order again, so
+that a changed field moves its issue; keep an order that the maintainer set, and the exceptions
+below. An open issue labelled `escaped-defect` whose Severity is `high` comes before every other
+issue in `Next` when you order it, and the top-up launches it first, once it is launchable, whatever
+order `Next` shows. When several do, they keep the order they have among themselves, and medium and
+low ones are ordered by their priority like any other issue. Order `Next` so that two lanes in
+flight do not name the same file in their scope where it can avoid it. Keep the work in progress
+within what the queue can absorb, not the number of lanes that could run. `Not doing` carries a
+reason for every refusal, so a stakeholder sees the decision rather than silence. Close an issue
+with a reason, and say where the work landed.
 
 An empty ready queue is a finding. Say it.
 

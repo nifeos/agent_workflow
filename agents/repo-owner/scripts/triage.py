@@ -43,7 +43,7 @@ and an issue with the field set is not missing Priority. An escaped defect's Pri
 least its Severity. The field is visible to organization members only, and a token that cannot see
 it gets an answer without it and no error, which reads as unset. So the query asks for
 `viewerCanSetFields`, which keeps the read on the login's token (`script/gh_reads.py`), at the cost
-of one call a page from the login's allowance.
+of about 4 points a page from the login's GraphQL allowance.
 
 Every command reads every open issue, oldest first, by paging through the repository's open issues
 in creation order (`issues`), so a repository with more open issues than one page loses none of
