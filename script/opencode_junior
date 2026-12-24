@@ -352,8 +352,8 @@ state file written before the rename carries `"seat"` (null, or the repository) 
 `repository`, and reads as a junior's; a seat lane's state names its seat under `seat_session`,
 never `seat`.
 
-Without `--detach`, `--issue` names the issue for the cap on unfinished pull requests only and makes
-no seat lane.
+Without `--detach`, `--issue` names the issue for the cap on unfinished pull requests and for the
+refusal of an opencode senior on a security issue ("THE OPUS SENIOR"), and makes no seat lane.
 
 `start <dir> <brief> --agent senior-engineer|lane --parent <uuid> --detach --issue
 <owner>/<repo>#<N>` starts a seat lane: the one start a repository owner seat may run inside its
@@ -458,8 +458,9 @@ No senior runs on Opus 5.5.
 The class, in both directions. An Opus start needs a positive reason that the lane is security work.
 Over a bound of 0, an opencode start of a lane role with `--pull-request` is refused with `senior
 refused: <reason>; a security lane takes a Claude Opus senior` when the pull request gives such a
-reason; an unstated class does not refuse it. `script/security_senior.py` holds both rules, the
-proof and who is trusted.
+reason; an unstated class does not refuse it. An opencode start of a lane role with `--issue` is
+refused in the same way when the issue gives such a reason, and the message is the same.
+`script/security_senior.py` holds both rules, the proof and who is trusted.
 
 Before admission, and again when `drain` starts a queued entry, `refuse_opus_start` takes a slot of
 the bound, an exclusive `flock` on `claude-senior-<k>.opus-slot` beside the session states, which
@@ -647,7 +648,8 @@ what it may run inside itself, `status`, the refusal of a start without `--detac
 `--pull-request` or with `--issue`, and the refusal to continue its session. It runs the Claude Opus
 senior over the same stand-ins, with `claude_seniors` in the policy file: the start, the class in
 both directions, the trusted text, the bound, the lock, a declined run, the usage limit, the form, a
-queued entry that `drain` drops, and the refusal of an opencode senior on a security lane.
+queued entry that `drain` drops, and the refusal of an opencode senior on a security lane and on a
+security issue, over a `gh` that answers the issue.
 
 On Linux it also runs `reap_orphans` in process, where it must collect a finished child and leave a
 stand-in for opencode to report its own exit code, and runs `fake_opencode` with a command that
@@ -2954,6 +2956,40 @@ def refuse_security_lane(pull_request):
         raise SeniorRefused(f'senior refused: {reason}')
 
 
+def refuse_security_issue(issue):
+    """Refuse an opencode senior on `issue`, `<owner>/<repo>#<N>`, when it shows security work, or
+    cannot be read: SeniorRefused, by `issue_opencode_refusal` of `script/security_senior.py`.
+    Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495."""
+    try:
+        repository, _, digits = issue.rpartition('#')
+        number = int(digits)
+        answer = json.loads(gh_read('api', f'repos/{repository}/issues/{number}'))
+        if not (isinstance(answer, dict) and answer.get('number') == number
+                and 'pull_request' not in answer
+                and 'body' in answer and isinstance(answer['body'], (str, type(None)))
+                and isinstance(answer.get('labels'), list)
+                and all(isinstance(label, dict) and isinstance(label.get('name'), str)
+                        for label in answer['labels'])
+                and 'user' in answer
+                and (answer['user'] is None or isinstance(answer['user'], dict)
+                     and isinstance(answer['user'].get('login'), str))):
+            reason = 'the issue cannot be read'
+        else:
+            trust = load_repo_script('trust')
+            lists = trust.load_trust(load_repo_script('config').load(), run=gh_read)
+            login = (answer['user'] or {}).get('login')
+            _stale, classes, security = proof_modules()
+            reason = security.issue_opencode_refusal(
+                repository, number,
+                {'body': answer['body'], 'labels': [label['name'] for label in answer['labels']]},
+                trust.author_trusted(login, trust.wait_trust(lists)), classes,
+                load_sonnet_fallback())
+    except Exception as err:
+        reason = ' '.join(str(err).split())[:200]
+    if reason is not None:
+        raise SeniorRefused(f'senior refused: {reason}')
+
+
 def run_start(args, admitted=None):
     held = []
     try:
@@ -3027,6 +3063,9 @@ def start_run(args, admitted, held):
     elif (model not in CLAUDE_CODE_MODELS and role in LANE_ROLES
           and args.pull_request is not None and seniors > 0):
         refuse_security_lane(args.pull_request)
+    elif (model not in CLAUDE_CODE_MODELS and role in LANE_ROLES
+          and args.pull_request is None and issue is not None and seniors > 0):
+        refuse_security_issue(issue)
     state_path = orchestrator.default_state_path()
     if role in LANE_ROLES and args.pull_request is None:
         refuse_new_lane(orchestrator, issue)
@@ -9169,12 +9208,13 @@ def selftest_sonnet_senior(expect):
     """A Claude Sonnet senior the launcher starts (#418): the start, each refusal of the proof, the
     lock, the start limit, a queued entry that `drain` drops, the usage limit, the exact command,
     the session's identity, what it may run inside itself and `status`. Then the Claude Opus senior
-    and the refusal of an opencode senior on a security lane (#495), under a `claude_seniors` in
-    the policy file. A stand-in `claude` and a stand-in `gh` that answers only the fields a
-    query asks for. No model, no network."""
+    and the refusal of an opencode senior on a security lane and on a security issue (#495), under
+    a `claude_seniors` in the policy file. A stand-in `claude` and a stand-in `gh` that answers
+    only the fields a query asks for, and an issue from a file. No model, no network."""
     names = ('XDG_CACHE_HOME', 'XDG_STATE_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
              'AGENT_WORKFLOW_LEDGER', 'CLAUDE_BIN', 'PATH', 'FAKE_CLAUDE_OUT', 'FAKE_CLAUDE_CODE',
-             'FAKE_CLAUDE_ERR', 'FAKE_CLAUDE_RUN', 'FAKE_CLAUDE_DIR')
+             'FAKE_CLAUDE_ERR', 'FAKE_CLAUDE_RUN', 'FAKE_CLAUDE_DIR', 'OPENCODE_BIN',
+             'FAKE_OPENCODE_SAY', 'OPENROUTER_API_KEY')
     previous = {name: os.environ.get(name) for name in names}
     script = os.path.abspath(__file__)
     agent_id = os.path.join(os.path.dirname(script), 'agent_id')
@@ -9187,8 +9227,16 @@ args = sys.argv[1:]
 if args[:2] == ['api', '--paginate']:
     print('member')
     sys.exit(0)
+issue = len(args) == 2 and args[0] == 'api' and args[1].startswith('repos/')
+if issue:
+    with open(os.path.join(ROOT, 'issue-calls'), 'a') as f:
+        f.write(args[1] + '\\n')
 if os.path.exists(os.path.join(ROOT, 'gh-fails')):
     sys.exit('gh: no')
+if issue:
+    with open(os.path.join(ROOT, args[1].replace('/', '-') + '.json')) as f:
+        print(f.read())
+    sys.exit(0)
 words = dict(word.split('=', 1) for word in args if '=' in word)
 tokens = re.findall(r'\w+|[{}()]|[^\s\w{}()]+', words['query'])
 
@@ -9274,9 +9322,12 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
 
             # what `claude_seniors` of the policy holds, as TOML; None for no key
             bound_of = [None]
+            # further lines of `[host]`
+            host_lines = ['']
 
             def slots(count):
                 key = '' if bound_of[0] is None else f'claude_seniors = {bound_of[0]}\n'
+                key += host_lines[0]
                 with open(policy, 'w', encoding='utf-8') as f:
                     f.write(f'[host]\nslots = {count}\nper_owner = 9\ndisk_floor_gb = 0\n'
                             f'reserve_usd = 1.0\n{key}\n[remediate]\nprune_command = ""\n\n'
@@ -10311,6 +10362,137 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                     ('1', 'opencode_junior: --detach is refused inside a lane session: the '
                           'detached launcher dies with this tool call; launch the child from the '
                           'session that started this one')))
+
+            # THE SECURITY ISSUE (#495). The repositories are exempt from the cap on unfinished
+            # pull requests, so that it reads nothing.
+            host_lines[0] = 'unfinished_exempt = ["o/r", "nifeos/agent_workflow"]\n'
+            bound(1)
+
+            def put_issue(issue, without_key=None, **changes):
+                repository, _, number = issue.rpartition('#')
+                answer = dict({'number': int(number), 'body': 'A task.', 'labels': [],
+                               'user': {'login': 'member'}}, **changes)
+                answer.pop(without_key, None)
+                name = f'repos/{repository}/issues/{number}'.replace('/', '-')
+                with open(os.path.join(tmp, name + '.json'), 'w') as f:
+                    json.dump(answer, f)
+
+            def issue_words(issue):
+                return ['start', tree, brief, '--agent', 'senior-engineer', '--parent', parent,
+                        '--issue', issue]
+
+            def recorded():
+                return states(), len(ids.read_rows(ids.default_ledger())), rows()
+
+            labelled = [{'name': 'security'}]
+            yes_body = 'Security: yes (a token)\n'
+            app_user = {'login': 'nifeos-agents[bot]'}
+            labelled_refusal = ('senior refused: it carries the security label; '
+                                f'{security_lane}')
+            unread_issue = 'senior refused: the issue cannot be read'
+
+            def refused_issue(issue, **changes):
+                put_issue(issue, **changes)
+                before = recorded()
+                r = forged(issue_words(issue))
+                return (r.returncode, r.stderr.splitlines(), session_of_text(r.stdout),
+                        recorded() == before)
+
+            def told(line):
+                return 2, [f'opencode_junior: {line}'], None, True
+
+            # 1
+            answers = [refused_issue('o/r#7', labels=labelled),
+                       refused_issue('nifeos/agent_workflow#158', body=None),
+                       refused_issue('o/r#7', body=yes_body),
+                       refused_issue('o/r#7', body=yes_body, user=app_user),
+                       refused_issue('o/r#7', pull_request={}),
+                       refused_issue('o/r#7', without_key='labels')]
+            open(os.path.join(tmp, 'gh-fails'), 'w').close()
+            answers.append(refused_issue('o/r#7'))
+            forget('gh-fails')
+            expect('issue 1 a security issue takes no opencode senior', answers,
+                   [told(labelled_refusal),
+                    told('senior refused: its issue is nifeos/agent_workflow#158, a security '
+                         f'lane; {security_lane}'),
+                    told(says_yes), told(says_yes), told(unread_issue), told(unread_issue),
+                    told('senior refused: gh: no')])
+
+            # 2
+            def started_issue(**changes):
+                put_issue('o/r#7', **changes)
+                return said_by(forged(issue_words('o/r#7')))
+
+            expect('issue 2 what shows no security issue does not refuse',
+                   [started_issue(body=yes_body, user={'login': 'stranger'}),
+                    started_issue(body=yes_body, user={'login': 'dependabot[bot]'}),
+                    started_issue(body='Security: no\nIt is not Security: yes work.\n'),
+                    started_issue(), started_issue(body=None)],
+                   [(0, '')] * 5)
+
+            # 3
+            bound(0)
+            put_issue('o/r#7', labels=labelled)
+            forget('issue-calls')
+            unbounded = said_by(forged(issue_words('o/r#7')))
+            expect('issue 3 at a bound of 0 the issue is not read',
+                   (unbounded, read('issue-calls')), ((0, ''), ''))
+            bound(1)
+
+            # 4: the seat, in this process. The stand-in for opencode is set in case it starts.
+            os.environ.update(OPENCODE_BIN=STAND_IN, FAKE_OPENCODE_SAY='done')
+            os.environ.pop('OPENROUTER_API_KEY', None)
+            entry = queued_start({'args': {
+                'worktree': tree, 'brief': brief, 'parent': parent, 'agent': 'senior-engineer',
+                'detach': True, 'issue': 'o/r#7'}})
+            entry.seat_session = 'ses_' + '5' * 26
+            before = recorded()
+            text = io.StringIO()
+            with contextlib.redirect_stdout(text):
+                try:
+                    seat = run_start(entry)
+                except (SeniorRefused, Failure) as err:
+                    seat = type(err).__name__, str(err)
+            started_session = session_of_text(text.getvalue())
+            if started_session:
+                watched.append(started_session)
+                ended(started_session)
+            expect('issue 4 a seat lane is refused too', (seat, recorded() == before),
+                   (('SeniorRefused', labelled_refusal), True))
+
+            put_issue('o/r#7')
+            put_issue('o/r#8')
+            slots(1)
+            with subprocess.Popen(['sleep', '60']) as sleeper:
+                try:
+                    orchestrator.admit(orchestrator.load_policy(),
+                                       orchestrator.default_state_path(), {}, blocker, 'none',
+                                       'lane', pid=sleeper.pid)
+                    places = [forged(issue_words(issue)).stdout.split(' (')[0]
+                              for issue in ('o/r#7', 'o/r#8')]
+                finally:
+                    sleeper.kill()
+            orchestrator.release(blocker, orchestrator.default_state_path())
+            put_issue('o/r#7', labels=labelled)
+            before = len(ids.read_rows(ids.default_ledger()))
+            r = forged(['drain'])
+            slots(9)
+            expect('issue 4 drain drops a labelled issue and starts the one behind it',
+                   (places, *said_by(r), 'done' in r.stdout,
+                    len(ids.read_rows(ids.default_ledger())) - before, rows()),
+                   (['orchestrator: queued 1', 'orchestrator: queued 2'], 0,
+                    f'opencode_junior: dropped the queued start of o/r#7: {labelled_refusal}',
+                    True, 1, (0, 0)))
+            host_lines[0] = ''
+            slots(9)
+
+            # 5
+            expect('issue 5 --issue is for a senior or lane only',
+                   [raises_failure(lambda role=role: parse(
+                       ['start', tree, brief, '--parent', parent, '--issue', 'o/r#7',
+                        '--agent', role]))
+                    for role in ('technical-writer', 'junior-engineer')],
+                   ['--issue needs --agent senior-engineer or --agent lane'] * 2)
     finally:
         for session in watched:
             state = read_state(session_path(session, '.json'))
