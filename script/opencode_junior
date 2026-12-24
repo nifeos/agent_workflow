@@ -39,7 +39,12 @@ with `OPENCODE_CONFIG_DIR` at this repository's `opencode/`, which holds the mod
 agents this repository runs under opencode and the `rule_hook` plugin. It removes
 `OPENCODE_CONFIG_CONTENT` from the environment of every opencode run it starts: the orchestrator's
 own session is started with that variable naming its default agent, its shells pass it on, and a
-run it started would otherwise load the orchestrator as its default.
+run it started would otherwise load the orchestrator as its default. When the policy's `flash_host`
+names another host than `token-pass` (`script/orchestrator.py`, `FLASH_HOSTS`), the launcher sets
+the variable itself, to JSON that pins every `vercel` model of `opencode/opencode.json` to the hosts
+of that value, in order, with the gateway's session affinity off where there is more than one. A
+`start` and a `continue` read the value when they run, so a queued start reads it when `drain` lets
+it go, and a bad policy file stops both.
 
 The opencode binary is `$OPENCODE_BIN` when set, else `opencode` on `PATH`, else
 `~/.opencode/bin/opencode`; none found is exit 1 with `opencode_junior: opencode not found`.
@@ -706,6 +711,10 @@ It also runs the following of the promoted commit over stand-ins for `enter`, `k
 role's start runs (queued and drained too), the continued session that is kept, and the second line
 of `status`.
 
+It also runs `fake_opencode` under each kind of `flash_host`: what `OPENCODE_CONFIG_CONTENT` a
+started, detached, drained and continued run is given, what a bad value refuses, and the check of
+the tracked pins against the default.
+
 Exit 0 on success, 2 when `wait` times out, `continue` cannot find the session under the worktree
 or the fleet is paused, and 1 on bad usage or any failure.
 
@@ -725,8 +734,11 @@ by lane/276-stop-session.
 /dev/null. `--model` other than the default runs without a pinned provider unless
 `opencode/opencode.json` pins it. The cost line is opencode's own sum at the price opencode holds
 for the model, not the Token Pass's list price, so it overstates the use of the allowance: 2 times
-for 1017 and 1.67 times for 1214. The Flash routes are pinned to `token-pass`, the host that
-Vercel's monthly Token Pass pays for. A pin that names any other host spends the gateway's prepaid
+for 1017 and 1.67 times for 1214. Unless the policy's `flash_host` names another host, the Flash
+routes are pinned to `token-pass`, the host that Vercel's monthly Token Pass pays for. The reserve
+(`reserve_usd`) reads OpenRouter's balance only, so nothing here stops a start when the gateway's
+prepaid credit runs low, and the orchestrator's own session, which a person starts without this
+launcher, carries no pin and does not follow the setting. A pin that names any other host spends the gateway's prepaid
 credit instead, and is refused when that is empty. The pass's monthly allowance and, on its smaller
 plan, its five-hour window are shared by the whole fleet; once either is used up, every Flash call
 is refused until it resets. At the five-hour limit the gateway answers 429 with the time to wait,
@@ -1361,6 +1373,7 @@ def pinned(provider, body):
 def config_problems(config, models=None):
     """The problems of the shared opencode configuration: each route's pin and the depth."""
     problems = []
+    default_hosts = load_orchestrator().FLASH_HOSTS['token-pass']
     try:
         with open(config, encoding='utf-8') as f:
             body = json.load(f)
@@ -1379,6 +1392,12 @@ def config_problems(config, models=None):
         if not pinned(provider, request):
             problems.append(f'opencode_junior: opencode/opencode.json does not pin {model} to '
                             'one host with no fallback')
+        elif provider == 'vercel':
+            only = request['providerOptions']['gateway']['only']
+            if tuple(only) != default_hosts:
+                problems.append(f'opencode_junior: opencode/opencode.json pins {model} to '
+                                f'{only[0]}, not to token-pass, which is what the default '
+                                'flash_host means')
     if depth != 2:
         problems.append('opencode_junior: opencode/opencode.json does not set '
                         'experimental.subagent_depth to 2')
@@ -1607,9 +1626,44 @@ def with_session_path(path, folder=None):
     return os.pathsep.join([folder, *(entry for entry in entries if entry != folder)])
 
 
-def opencode_env(worktree):
+def host_override(host, config=None):
+    """The `OPENCODE_CONFIG_CONTENT` that sends every `vercel` model of `config` (the tracked
+    `opencode/opencode.json` when None) where the `flash_host` value `host` says, as compact JSON;
+    None at `token-pass`, which the tracked pins already say."""
+    if host == 'token-pass':
+        return None
+    hosts = list(load_orchestrator().FLASH_HOSTS[host])
+    routing = {'only': hosts}
+    if len(hosts) > 1:
+        # Without `sessionAffinity` false the gateway puts the host that answered a session last
+        # ahead of `order`, so credit would go on being spent after one failed call to the pass.
+        routing.update(order=hosts, sessionAffinity=False)
+    try:
+        with open(config or os.path.join(CONFIG_DIR, 'opencode.json'), encoding='utf-8') as f:
+            names = list(json.load(f)['providers']['vercel']['models'])
+    except (OSError, ValueError, KeyError, TypeError):
+        names = []
+    if not names:
+        raise Failure(f'opencode/opencode.json names no model to pin to {host}')
+    models = {name: {'body': {'providerOptions': {'gateway': routing}}} for name in names}
+    return json.dumps({'providers': {'vercel': {'models': models}}}, sort_keys=True,
+                      separators=(',', ':'))
+
+
+def flash_override(orchestrator):
+    """`host_override` of the host's policy, which `orchestrator` reads."""
+    try:
+        host = orchestrator.load_policy(announce=False)['flash_host']
+    except orchestrator.Error as err:
+        raise Failure(str(err))
+    return host_override(host)
+
+
+def opencode_env(worktree, override=None):
     env = dict(os.environ)
     env.pop('OPENCODE_CONFIG_CONTENT', None)
+    if override is not None:
+        env['OPENCODE_CONFIG_CONTENT'] = override
     env['OPENCODE_CONFIG_DIR'] = CONFIG_DIR
     env['OPENCODE_JUNIOR_LAUNCHED'] = '1'
     env['PWD'] = os.path.abspath(worktree)
@@ -2121,13 +2175,13 @@ def run_child(command, worktree, env, timeout, stdin=None, seat=None):
     return code, interrupted, log, err
 
 
-def run_junior(binary, worktree, args, timeout, agent=AGENT):
+def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None):
     command = [binary, 'run', '--standalone', '--agent', agent, '--format', 'json', *args]
     seat = None
     if agent == SEAT_ROLE and '--session' in args:
         seat = args[args.index('--session') + 1]
-    code, interrupted, log, err = run_child(command, worktree, opencode_env(worktree), timeout,
-                                            stdin=None, seat=seat)
+    code, interrupted, log, err = run_child(command, worktree, opencode_env(worktree, override),
+                                            timeout, stdin=None, seat=seat)
     events = read_events(log)
     with open(commands_path(log), 'w', encoding='utf-8') as f:
         for line in command_log(events):
@@ -3097,6 +3151,7 @@ def start_run(args, admitted, held):
         raise Failure('a Claude Code reviewer runs in the foreground; drop --detach')
     binary = find_claude() if model in CLAUDE_CODE_MODELS else find_binary()
     line = trailer(model)
+    override = None if model in CLAUDE_CODE_MODELS else flash_override(orchestrator)
     if ids.parse_brief_line(brief) is not None:
         raise Failure('the brief begins with an Agent line; the launcher writes it')
     if args.session:
@@ -3193,7 +3248,7 @@ def start_run(args, admitted, held):
                                                        role, prompt, args.timeout)
                 else:
                     text, exit_code, code = run_junior(binary, args.worktree, run_args,
-                                                       args.timeout, role)
+                                                       args.timeout, role, override=override)
             finally:
                 os.close(fd)
             if getattr(args, 'line', False):
@@ -3224,7 +3279,7 @@ def start_run(args, admitted, held):
     def work():
         if model in CLAUDE_CODE_MODELS:
             return run_claude(binary, args.worktree, session, model, role, prompt, args.timeout)
-        return run_junior(binary, args.worktree, run_args, args.timeout, role)
+        return run_junior(binary, args.worktree, run_args, args.timeout, role, override=override)
 
     try:
         return detach(session_path(session, '.json'), state, work)
@@ -3646,7 +3701,7 @@ def run_status(args, count=None, now=None):
     print(f"policy {policy['source']} slots={policy['slots']} per_owner={policy['per_owner']} "
           f"disk_floor_gb={policy['disk_floor_gb']} reserve_usd={policy['reserve_usd']} "
           f"prune_command={json.dumps(policy['prune_command'])} order={policy['order']} "
-          f"minutes_per_rank={policy['minutes_per_rank']}")
+          f"minutes_per_rank={policy['minutes_per_rank']} flash_host={policy['flash_host']}")
     kept = read_unfinished(unfinished_path(orchestrator)) or {'count': 'unread', 'read': 'none'}
     print(f"unfinished {kept['count']}/{policy['unfinished_limit']} read={kept['read']} "
           f"exempt={json.dumps(policy['unfinished_exempt'])}")
@@ -3810,6 +3865,7 @@ def run_continue(args):
     refuse_continue_claude(row_model)
     if args.model is not None:
         trailer(args.model)
+    override = flash_override(load_orchestrator())
     binary = find_binary()
     stable = load_stable_worktree()
     try:
@@ -3838,7 +3894,7 @@ def run_continue(args):
             text, exit_code, code = run_junior(
                 binary, args.worktree,
                 ['--session', args.session, *model_args(args.model), '--', message],
-                args.timeout, role)
+                args.timeout, role, override=override)
         finally:
             os.close(fd)
         if getattr(args, 'line', False):
@@ -3855,7 +3911,8 @@ def run_continue(args):
     state.update(runs=state['runs'] + 1, status='running', agent=role, model=model,
                  started=utc_now(), ended=None, exit=None, summary=None, launcher_pid=None)
     return detach(session_path(args.session, '.json'), state,
-                  lambda: run_junior(binary, args.worktree, run_args, args.timeout, role))
+                  lambda: run_junior(binary, args.worktree, run_args, args.timeout, role,
+                                     override=override))
 
 
 def write_hand_off(session, record, text):
@@ -6368,7 +6425,7 @@ def selftest_busy(expect):
             orchestrator = load_orchestrator()
             path = orchestrator.default_state_path()
             ids = load_agent_id()
-            globals()['run_junior'] = lambda *a: ('', 0, 0)
+            globals()['run_junior'] = lambda *a, override=None: ('', 0, 0)
 
             def state_of(rows=(), queue=()):
                 orchestrator.save_state(path, {'rows': list(rows), 'queue': list(queue),
@@ -6621,6 +6678,207 @@ def selftest_busy(expect):
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
+
+
+def selftest_flash_host(expect):
+    """`flash_host` against fake_opencode: what `OPENCODE_CONFIG_CONTENT` each run is given, and
+    what a bad value refuses."""
+    script = os.path.abspath(__file__)
+    both = [model.partition('/')[2] for model in (FLASH, FLASH_STRONG)]
+    sessions = ['ses_' + digit * 26 for digit in '1234']
+    first, second, third, detached = sessions
+
+    def override_of(gateway):
+        return {'providers': {'vercel': {'models': {
+            name: {'body': {'providerOptions': {'gateway': gateway}}} for name in both}}}}
+
+    def parsed(text):
+        """The JSON of `text`, or `text` itself when it holds none, such as `unset`."""
+        try:
+            return json.loads(text)
+        except (TypeError, ValueError):
+            return text
+
+    def models_of(text):
+        try:
+            return parsed(text)['providers']['vercel']['models']
+        except (KeyError, TypeError):
+            return {}
+
+    with tempfile.TemporaryDirectory() as tmp:
+        brief = os.path.join(tmp, 'brief.md')
+        with open(brief, 'w', encoding='utf-8') as f:
+            f.write('do the thing')
+        policy = os.path.join(tmp, 'policy.toml')
+        seen = os.path.join(tmp, 'seen')
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith('FAKE_OPENCODE_') and not key.startswith('GIT_')
+               and key not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
+                               'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG')}
+        env.update(OPENCODE_BIN=STAND_IN,
+                   XDG_CACHE_HOME=os.path.join(tmp, 'cache'),
+                   XDG_STATE_HOME=os.path.join(tmp, 'state'),
+                   XDG_CONFIG_HOME=os.path.join(tmp, 'config'),
+                   AGENT_WORKFLOW_ORCHESTRATOR=policy,
+                   AGENT_WORKFLOW_LEDGER=os.path.join(tmp, 'agents.jsonl'),
+                   INSTALLATION_TOKEN_CONFIG=os.path.join(tmp, 'no-installation-tokens.toml'),
+                   GIT_CEILING_DIRECTORIES=os.path.dirname(os.path.realpath(tmp)),
+                   OPENCODE_CONFIG_CONTENT='{"default_agent":"orchestrator"}',
+                   FAKE_OPENCODE_EXPORT='1', FAKE_OPENCODE_SAY='done',
+                   FAKE_OPENCODE_RUN=('printf %s "${OPENCODE_CONFIG_CONTENT-unset}" > '
+                                      + shlex.quote(seen)),
+                   FAKE_OPENCODE_RUN_DONE=brief)
+        ids = load_agent_id()
+        for session in sessions:
+            ids.mint(env['AGENT_WORKFLOW_LEDGER'], None, 'opencode', handle=session, model=FLASH,
+                     agent_type=AGENT)
+        cache = os.path.join(env['XDG_CACHE_HOME'], 'agent_workflow', 'opencode', 'sessions')
+        state_file = os.path.join(env['XDG_STATE_HOME'], 'agent_workflow', 'orchestrator.json')
+
+        def set_policy(host=None, slots=1024):
+            with open(policy, 'w', encoding='utf-8') as f:
+                f.write(f'[host]\nslots = {slots}\nper_owner = 1024\ndisk_floor_gb = 0\n'
+                        + ('' if host is None else f'flash_host = "{host}"\n')
+                        + '\n[remediate]\nprune_command = ""\n')
+
+        def run(*args):
+            """The launcher's result, and what opencode was given, or None when none ran."""
+            if os.path.exists(seen):
+                os.remove(seen)
+            r = subprocess.run([script, *args], env=env, stdin=subprocess.DEVNULL,
+                               capture_output=True, text=True, timeout=60)
+            given = None
+            if os.path.exists(seen):
+                with open(seen, encoding='utf-8') as f:
+                    given = f.read()
+            return r, given
+
+        def waited(session, *args):
+            """What opencode was given by the detached run `args` of `session`."""
+            run(*args)
+            subprocess.run([script, 'wait', session, '--timeout', '30'], env=env,
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+            if not os.path.exists(seen):
+                return None
+            with open(seen, encoding='utf-8') as f:
+                return f.read()
+
+        def start(session, *more):
+            return ('start', tmp, brief, '--session', session, *more)
+
+        def resume(session, *more):
+            return ('continue', tmp, session, brief, *more)
+
+        set_policy()
+        expect('flash_host start with no key', run(*start(first))[1], 'unset')
+        set_policy('token-pass')
+        expect('flash_host start at token-pass', run(*start(second))[1], 'unset')
+        set_policy('deepinfra')
+        deepinfra = run(*start(third))[1]
+        models = models_of(deepinfra)
+        expect('flash_host start at deepinfra',
+               (sorted(models),
+                [(pinned('vercel', model.get('body')),
+                  model['body']['providerOptions']['gateway']['only'])
+                 for model in models.values()],
+                'default_agent' in str(deepinfra)),
+               (sorted(both), [(True, ['deepinfra'])] * 2, False))
+        expect('flash_host detached start at deepinfra',
+               waited(detached, *start(detached, '--detach', '--pull-request', 'o/r#1')),
+               deepinfra)
+        set_policy('token-pass-then-deepinfra')
+        expect('flash_host start with two hosts', parsed(run(*start(second))[1]),
+               override_of({'only': ['token-pass', 'deepinfra'],
+                            'order': ['token-pass', 'deepinfra'], 'sessionAffinity': False}))
+
+        nothing, hosts = [], set()
+        for value in load_orchestrator().FLASH_HOSTS:
+            made = host_override(value)
+            if made is None:
+                nothing.append(value)
+            for model in models_of(made).values():
+                gateway = model['body']['providerOptions']['gateway']
+                hosts.update(gateway.get('only', []), gateway.get('order', []))
+        expect('flash_host no value reaches another host',
+               (hosts - {'token-pass', 'deepinfra'}, nothing), (set(), ['token-pass']))
+
+        set_policy('deepinfra')
+        expect('flash_host continue at deepinfra', run(*resume(first))[1], deepinfra)
+        set_policy()
+        expect('flash_host continue with no key', run(*resume(third))[1], 'unset')
+        set_policy('deepinfra')
+        expect('flash_host detached continue at deepinfra',
+               waited(detached, *resume(detached, '--detach')), deepinfra)
+
+        # a start queued at token-pass, behind a row of this process, drained under another value
+        set_policy('token-pass', slots=1)
+        orchestrator = load_orchestrator()
+        state = orchestrator.load_state(state_file)
+        state['rows'] = [{'session': 'ses_held', 'owner': 'alice', 'lane': 'lane-a',
+                          'pid': os.getpid(), 'started': utc_now(), 'heartbeat': utc_now()}]
+        orchestrator.save_state(state_file, state)
+        queued = run('start', tmp, brief, '--parent', 'none')
+        set_policy('deepinfra')
+        drained = run('drain')
+        expect('flash_host drain reads the value of now',
+               ('orchestrator: queued 1' in queued[0].stdout, queued[1], drained[1]),
+               (True, None, deepinfra))
+
+        set_policy(slots=1)
+        run('start', tmp, brief, '--parent', 'none')
+
+        def kept():
+            contents = []
+            for path in (state_file, env['AGENT_WORKFLOW_LEDGER'],
+                         os.path.join(cache, detached + '.json')):
+                with open(path, 'rb') as f:
+                    contents.append(f.read())
+            return contents
+
+        set_policy('deep-infra')
+        before = kept()
+        expect('flash_host refusals have a queued start to keep',
+               len(orchestrator.load_state(state_file)['queue']), 1)
+        message = ("flash_host must be one of 'token-pass', 'token-pass-then-deepinfra', "
+                   "'deepinfra'")
+        for label, words in (('start', ('start', tmp, brief, '--parent', 'none')),
+                             ('detached start', ('start', tmp, brief, '--parent', 'none',
+                                                 '--detach', '--pull-request', 'o/r#1')),
+                             ('continue', resume(detached)),
+                             ('drain', ('drain',)),
+                             ('status', ('status',))):
+            r, given = run(*words)
+            expect(f'flash_host bad value refuses {label}',
+                   (r.returncode, message in r.stderr, given, kept() == before),
+                   (1, True, None, True))
+
+        expect('flash_host host_override at the default', host_override('token-pass'), None)
+        tracked = os.path.join(CONFIG_DIR, 'opencode.json')
+        with open(tracked, encoding='utf-8') as f:
+            body = json.load(f)
+
+        def failure_of(config):
+            try:
+                host_override('deepinfra', config)
+            except Failure as err:
+                return str(err)
+            return None
+
+        other = os.path.join(tmp, 'opencode.json')
+        with open(other, 'w', encoding='utf-8') as f:
+            json.dump({'providers': {'openrouter': {}}}, f)
+        unnamed = 'opencode/opencode.json names no model to pin to deepinfra'
+        expect('flash_host no vercel model, and no file',
+               (failure_of(other), failure_of(os.path.join(tmp, 'absent.json'))),
+               (unnamed, unnamed))
+        body['providers']['vercel']['models'][both[0]]['body']['providerOptions']['gateway'] = {
+            'only': ['deepinfra']}
+        with open(other, 'w', encoding='utf-8') as f:
+            json.dump(body, f)
+        expect('flash_host a tracked pin to another host is a problem', config_problems(other),
+               [f'opencode_junior: opencode/opencode.json pins {FLASH} to deepinfra, not to '
+                'token-pass, which is what the default flash_host means'])
+        expect('flash_host the tracked configuration', config_problems(tracked), [])
 
 
 def selftest_stop(expect):
@@ -7187,6 +7445,8 @@ def selftest_orchestrator(expect):
                     'prune_command': 'python3 helpers/prune_worktrees.py --remove && '
                                      'python3 helpers/prune_build_output.py --remove',
                     'order': 'oldest-waiting-first', 'minutes_per_rank': 60})
+            expect('orchestrator example leaves flash_host at token-pass', got['flash_host'],
+                   'token-pass')
             expect('orchestrator example cap keys',
                    (got['unfinished_limit'], got['unfinished_exempt']), (24, ['o/r', 'o/r#7']))
             expect('orchestrator example leaves claude_seniors off', got['claude_seniors'], 0)
@@ -7201,6 +7461,7 @@ def selftest_orchestrator(expect):
             expect('cap 14 the cap keys default',
                    (got['unfinished_limit'], got['unfinished_exempt']), (24, []))
             expect('cap 14 claude_seniors defaults to 0', got['claude_seniors'], 0)
+            expect('flash_host defaults to token-pass', got['flash_host'], 'token-pass')
             expect('orchestrator defaults line', buffer.getvalue(),
                    'orchestrator: using built-in defaults (slots=4 per_owner=1 '
                    'disk_floor_gb=10 reserve_usd=1.0 prune_command="" '
@@ -7238,7 +7499,11 @@ def selftest_orchestrator(expect):
                     ('cap 14 claude_seniors a bool', '[host]\nclaude_seniors = true\n'),
                     ('cap 14 claude_seniors negative', '[host]\nclaude_seniors = -1\n'),
                     ('cap 14 claude_seniors text', '[host]\nclaude_seniors = "2"\n'),
-                    ('cap 14 claude_seniors a float', '[host]\nclaude_seniors = 1.0\n')):
+                    ('cap 14 claude_seniors a float', '[host]\nclaude_seniors = 1.0\n'),
+                    ('flash_host an unknown name', '[host]\nflash_host = "deep-infra"\n'),
+                    ('flash_host empty', '[host]\nflash_host = ""\n'),
+                    ('flash_host a list', '[host]\nflash_host = ["deepinfra"]\n'),
+                    ('flash_host a bool', '[host]\nflash_host = true\n')):
                 bad = os.path.join(work, 'bad-value.toml')
                 with open(bad, 'w', encoding='utf-8') as f:
                     f.write(body)
@@ -7517,7 +7782,7 @@ def selftest_orchestrator(expect):
                         for line in lines),
                     f'policy {policy_source} slots=7 per_owner=2 disk_floor_gb=3 '
                     'reserve_usd=1.0 prune_command="" order=oldest-waiting-first '
-                    'minutes_per_rank=60' in lines,
+                    'minutes_per_rank=60 flash_host=token-pass' in lines,
                     'budget credit unread (measured cost 0.00 USD)' in lines),
                    (0, True, True, True, True, True, True))
             out = io.StringIO()
@@ -11387,7 +11652,7 @@ def selftest_stable(expect):
                 os.makedirs(path)
             started = []
 
-            def run_junior(binary, worktree, run_args, timeout, role):
+            def run_junior(binary, worktree, run_args, timeout, role, override=None):
                 rows = orchestrator.snapshot(state_path)['rows']
                 row = next(r for r in rows if r['session'] == run_args[1])
                 started.append((worktree, row['lane'], run_args[3]))
@@ -12348,6 +12613,7 @@ def selftest_cases():
     selftest_nested_reviewers(expect)
     selftest_hand_off(expect)
     selftest_busy(expect)
+    selftest_flash_host(expect)
     selftest_stop(expect)
     selftest_claude(expect)
     selftest_sonnet_senior(expect)
