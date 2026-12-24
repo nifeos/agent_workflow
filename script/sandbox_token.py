@@ -9,14 +9,14 @@ sandbox. Nothing calls it yet.
 
 THE BROKER. The role and the repository are fixed for the broker's life. `start()` mints the first
 token and listens on a socket, mode 0600, in a directory that must be the caller's alone: a real
-directory with no group or other permission. A client connects and reads one line,
-`<expires_at> <token>`. The broker reads nothing from a client, so there is no request to parse and
-a session cannot ask for another role, another repository or a new token. A client that sends
-something has its connection reset, because the broker closes it with input unread. One thread
-serves the clients one at a time and owns the tokens and the log. `stop()` revokes and returns
-whether GitHub confirmed every revocation. Every process of a session may read the token, which is
-what the session is allowed to do; the boundary is the token's grant, which `installation_tokens`
-checks.
+directory with no group or other permission. A client connects and reads one line, `<expires_at>
+<token>`. The broker reads nothing from a client, so there is no request to parse and a session
+cannot ask for another role, another repository or a new token. A client that sends something has
+its connection reset, because the broker closes it with input unread. One thread serves the clients
+one at a time and owns the tokens and the log. `stop()` revokes and returns whether GitHub confirmed
+every revocation. A `stop()` during `start()` returns `False` and makes `start()` raise. Every
+process of a session may read the token, which is what the session is allowed to do; the boundary is
+the token's grant, which `installation_tokens` checks.
 
 THE TOKEN. It is only in the broker's memory: it is minted with `cache=False`, because `revoke`
 ends a cached token for every session that shares it, and it is in no argument, file or log line.
@@ -43,13 +43,15 @@ with a token within ten minutes of its end can outlive it. A token that somebody
 served until its renewal is due. One token is one repository, so a session that needs to write to
 two needs two brokers. `start()` waits for GitHub, up to about a minute, and the caller's signal
 handlers run but end that wait only when they raise. GitHub may then have made a token that nothing
-here knows, valid for up to an hour. The broker takes the environment of the process that makes it,
-which decides the configuration, the trust store and `openssl`. A launcher that a session starts
-must give it an environment of its own. The broker cannot check what a sandbox mounts. The host's
-clock decides expiry, so a clock set back can serve a dead token, and a clock set forward can leave
-a live token that `stop()` does not revoke and does not report. The role's row is read at each mint,
-so a change to `script/role_permissions.toml` in the broker's checkout reaches a running session at
-its next renewal.
+here knows, valid for up to an hour. A handler that raises while a failed `start()` revokes ends
+that clean-up: the token can live on for up to an hour, the socket stays, and `stop()` returns
+`False` and cannot try again. The broker takes the environment of the process that makes it, which
+decides the configuration, the trust store and `openssl`. A launcher that a session starts must give
+it an environment of its own. The broker cannot check what a sandbox mounts. The host's clock
+decides expiry, so a clock set back can serve a dead token, and a clock set forward can leave a live
+token that `stop()` does not revoke and does not report. The role's row is read at each mint, so a
+change to `script/role_permissions.toml` in the broker's checkout reaches a running session at its
+next renewal. It has run on Linux alone.
 
 Name: provisional, minted 2026-12-24 (UTC) by lane/242-token-broker (#242).
 """
@@ -117,6 +119,7 @@ class TokenBroker:
             listener.bind(self.socket_path)
             bound = True
             os.chmod(self.socket_path, 0o600)
+            self._revoked = False  # a `stop()` from here on cannot say that no token lives
             self._renew()
             listener.listen(64)
             self._listener = listener
@@ -132,6 +135,9 @@ class TokenBroker:
                     raise OSError(str(error)) from error
             finally:
                 signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+            # A `stop()` during the first mint found no thread to end, so this start ends here.
+            if self._stopped:
+                raise OSError("the broker was stopped")
         except BaseException:
             if self._thread is not None and self._thread.ident is not None:
                 self.stop()  # the thread runs, so it alone revokes and closes
@@ -512,6 +518,21 @@ def _case_stop_during_mint(directory):
     rig.gate.set()
     _expect(rig.broker.stop() is True, "after the mint ended")
 
+    # Every token is revoked and the thread has not ended: it is held as it closes the log.
+    rig = _Rig(directory, "closing")
+    release, close, log = threading.Event(), os.close, rig.broker._log_descriptor
+
+    def held_close(descriptor):
+        if descriptor == log:
+            release.wait(WAIT)
+        close(descriptor)
+
+    with _patched(os, close=held_close), _patched(sys.modules[__name__], STOP_TIMEOUT=0.2):
+        _expect(rig.broker.stop() is False, "True while the thread runs")
+        release.set()
+        rig.broker._thread.join(WAIT)
+    _expect(rig.broker.stop() is True, "after the thread ended")
+
     rig = _Rig(directory, "signal")
     rig.held()
     main = threading.main_thread().ident
@@ -529,6 +550,8 @@ def _case_stop_during_mint(directory):
     again = rig.broker.stop()
     _expect(again is True and rig.revoked == both, f"called again: {again}, {rig.revoked}")
 
+    _stops_during_first_mint(directory)
+
     rig = _Rig(directory, "queued")
     rig.held()
     for _ in range(3):
@@ -540,6 +563,39 @@ def _case_stop_during_mint(directory):
     stopper.join(WAIT)
     _expect(rig.attempts == 2, f"{rig.attempts - 2} attempts after the held one")
     _expect(result == [True] and rig.revoked == ["made-up-1"], f"{result}, {rig.revoked}")
+
+
+def _stops_during_first_mint(directory):
+    for name in ("handler", "another thread"):
+        rig = _Rig(directory, f"first-{name}", start=False)
+        rig.gate.clear()
+        result = []
+
+        def stop(*_):
+            result.append(rig.broker.stop())
+            rig.gate.set()
+
+        def interrupt():
+            if rig.entered.wait(WAIT):
+                if name == "handler":
+                    signal.pthread_kill(threading.main_thread().ident, signal.SIGTERM)
+                else:
+                    stop()
+
+        saved = signal.signal(signal.SIGTERM, stop)
+        helper = threading.Thread(target=interrupt, daemon=True)
+        try:
+            helper.start()
+            error = _raised(rig.broker.start)
+        finally:
+            helper.join()
+            signal.signal(signal.SIGTERM, saved)
+        _expect(str(error) == "the broker was stopped", f"{name}: {error}")
+        _expect(result == [False], f"{name}: stop() during start() was {result}")
+        _expect(rig.revoked == ["made-up-1"], f"{name}: revoked {rig.revoked}")
+        _expect(not rig.broker._thread.is_alive(), f"{name}: a thread was left")
+        _expect(not os.path.lexists(rig.path), f"{name}: a socket was left")
+        _expect(rig.broker.stop() is True, f"{name}: a later stop()")
 
 
 def _case_refused(directory):
