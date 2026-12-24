@@ -9195,10 +9195,12 @@ def selftest(junior, module):
                 return [('comment', name, text), ('label', name, 'blocked')]
 
             def told(gh):
-                """The causes of the asks that `gh` was sent, by their `Cause:` lines."""
+                """The causes of the asks that `gh` was sent, by their `Cause:` lines; a text
+                that is no cause stands for itself."""
                 by_text = {text: key for key, text in asks.CAUSES.items()}
-                return [by_text[re.search(r'^Cause: (.*)\.$', one[2], re.MULTILINE)[1]]
-                        for one in gh.posts if one[0] == 'comment']
+                found = [re.search(r'^Cause: (.*)\.$', one[2], re.MULTILINE)[1]
+                         for one in gh.posts if one[0] == 'comment']
+                return [by_text.get(text, text) for text in found]
 
             def ruled(gh, minute=10, author=member, number=3):
                 """The lane with a ruling after its ask, as it is put back on the board."""
