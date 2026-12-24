@@ -339,7 +339,7 @@ added, in field order (`Customer`, `Driver`, `Scope`, `Acceptance`, `Dependencie
 joined by `, `. Then run `triage.py inbox`, which labels the completed issue.
 
 When Customer or Acceptance cannot be filled without inventing scope, do not guess. Post an `Ask:`
-comment in the fixed form in `skills/writing/SKILL.md`, "Asking for a ruling", hold the issue with
+comment in the full form in `skills/writing/SKILL.md`, "Asking for a ruling", hold the issue with
 `triage.py hold <owner>/<repo> <N> --label blocked`, and handle it as "Asks" says: rule it when
 every option that is left passes the two-way test, and otherwise have a fresh
 `pull-request-reviewer` review it before `needs-architect` replaces `blocked`. Both labels are in
@@ -420,8 +420,8 @@ the test.
 
 `ruling.py asks <owner>/<repo>` prints `<item> <verdict> <URL>` for each open item whose newest
 trusted `Ask:` has no trusted ruling after it. Read that comment alone with `inbox.py item`
-("Vocabulary"; `<id>` is the number that ends the URL), apply the two-way test to each option, and
-act by the verdict:
+("Vocabulary"; `<id>` is the number that ends the URL), apply the two-way test to each option that
+is left, and act by the verdict:
 
 - `owner`: the ask lacks a valid `Fails the two-way test:` line, a valid `Standing rulings:` line,
   or both. When every option that is left passes the test, rule it. Otherwise post the same ask
@@ -438,7 +438,9 @@ act by the verdict:
   in that command removes any left from an earlier ruling, so the old ruling cannot release the new
   hold. When a `Held for:` record whose blockers have not all landed explains the `blocked`, leave
   `blocked` out of `--remove-label`, since the issue still waits for what the record names. When the
-  reason does not hold, rule it.
+  reason does not hold, rule it. When the `Standing rulings:` line leaves out a ruling that you
+  found, and that ruling does not decide the question, first post the same ask again with the ruling
+  and why it does not decide; that is your review, not a new ask.
 - `architect`: the item already carries `needs-architect`, and the ask carries the line. Audit both
   lines; an ask from before this rule landed may lack the second, and then you look yourself. When
   the reason does not hold for the options that are left, the label was wrong: remove it, rule the
