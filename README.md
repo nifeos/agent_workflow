@@ -761,7 +761,8 @@ The repo owner of that repository runs it at most once a day.
 ## The sandbox
 
 `script/sandbox run --session NAME [--read-only PATH]... [--pass-environment NAME]... [--chdir PATH]
-[--memory SIZE] [--egress github] -- COMMAND` starts a command under rootless podman in a session
+[--memory SIZE] [--egress github] [--token ROLE:OWNER/NAME] -- COMMAND` starts a command under
+rootless podman in a session
 directory `<root>/<NAME>`, which is also its `HOME` and working directory: the session directory
 read-write at the same path and owned by the caller's uid, each `--read-only` path read-only at the
 same path (and only paths inside the home directory are accepted), `/usr` and the merged-`/usr`
@@ -799,6 +800,12 @@ in that directory, runs the command with `HTTPS_PROXY` set. The log of a session
 `<root>/.egress/<session>.log` and stays after the run. A program that does not read `HTTPS_PROXY`,
 such as `git` over SSH, reaches nothing. No launcher passes the option yet.
 
+`run --egress github --token ROLE:OWNER/NAME` lets `git` over HTTPS and `gh` work in the run as that
+role. The launcher starts `serve` as a child, never holds the token and gives the run its socket, a
+git helper and a `gh` wrapper; the token is revoked when the run ends. Only
+`calef/agent-workflow-permission-canary` is accepted, since the checks on a repository are done for
+no other. No launcher may pass the option before the check with a real token has passed (#242).
+
 `script/sandbox_token.py` has a broker for outside the sandbox, and `fetch` and two commands for
 inside it. The broker serves one role's installation token for one repository on a Unix socket, and
 `fetch` reads it. `git-credential` is a git credential helper that gives git the token for
@@ -807,8 +814,8 @@ as `gh`. The broker reads nothing from a client, so a session cannot ask it for 
 repository. `stop()` revokes each token that still lives and returns whether GitHub confirmed every
 one. `serve` runs the broker in a process of its own, which writes `ready`, serves until its standard
 input ends and then revokes, so a launcher that is killed leaves no token live and never holds one.
-`serve` ignores the signals that a terminal or a service manager sends, and keeps the token out of a
-core dump and its memory from other processes of the user. Nothing calls it yet.
+`serve` ignores `SIGTERM`, `SIGINT`, `SIGHUP` and `SIGQUIT`, and keeps the token out of a core dump
+and its memory from other processes of the user. `script/sandbox run --token` starts it.
 
 Everything a sandbox writes is tainted: a process outside a sandbox never runs git, opencode, an
 editor or anything else that reads repository configuration or hooks in a session directory,
