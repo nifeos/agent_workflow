@@ -684,8 +684,7 @@ An issue is launchable when all six tests hold. The action scripts are in
 `script/opencode_junior status --line` counts the issues that pass tests 1 to 4 across every
 repository with a ledger, by calling these scripts. The count may be up to 5 minutes old, so launch
 a lane on the tests and never on the count. A change to those tests changes that count too,
-and its selftest. Until nifeos/agent_workflow#414 lands, its test 4 reads no lane pull request,
-so it counts some issues that test 4 refuses.
+and its selftest.
 
 Take the issues in the ledger's Next order, which is authoritative; a launchable issue that Next
 does not list yet comes after every issue it lists, in the order `ready` prints. A launchable

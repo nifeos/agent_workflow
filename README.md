@@ -469,15 +469,20 @@ kernel and system administration calls, and an environment built from nothing bu
 `HOSTNAME=sandbox`. A memory limit (`--memory`, default `8g`) and 4096 processes bound it. A
 caller's `systemd-run --scope -p MemoryMax=` does not bound a podman container, so `--memory` does.
 podman starts with an environment and a configuration of the script's own, so nothing of the
-caller's reaches it. It is layer 2 of #158, tracked in #242. The network allowlist is part 2:
-`script/sandbox_egress.py` holds its proxy, and `run` does not use it yet.
+caller's reaches it. `catatonit`, which the podman package of a distribution recommends or
+requires, must be installed, and `run` passes a signal on and leaves no container behind. It is
+layer 2 of #158, tracked in #242. The network allowlist is part 2:
+`script/sandbox_egress.py` holds its proxy and its forwarder, and `run` does not use them yet.
 
 `script/sandbox_egress.py` is an HTTP CONNECT proxy that listens on a Unix socket outside a
 sandbox. It admits `github.com` and `api.github.com` on port 443, as exact names, connects only to
 a public address and logs one line for each request. The model hosts are not among the two: a
 proxy of this kind cannot read what TLS carries, so it limits a session to a front end and not to a
-site, and the front ends of the model hosts also serve other sites. Nothing uses the module yet,
-and its one command is `--selftest`.
+site, and the front ends of the model hosts also serve other sites.
+`script/sandbox_egress.py forward --socket PATH -- COMMAND` is the other end, inside the sandbox: it
+listens on the loopback, offers itself as `HTTPS_PROXY` and carries each
+connection to that socket. It decides nothing, since the boundary is the sandbox's lack of a
+network and the proxy outside. Nothing uses the module yet.
 
 Everything a sandbox writes is tainted: a process outside a sandbox never runs git, opencode, an
 editor or anything else that reads repository configuration or hooks in a session directory,
@@ -706,14 +711,14 @@ RETURNS"). It starts the Sonnet senior of a lane with `STOP sonnet-fallback` on 
 answered review and after its junior's end (`script/orchestrator_sonnets.py`, "THE SONNET SENIORS"),
 and, over a `claude_seniors` of 0, the Opus senior of a security lane after an answered review and
 after its junior's end ("THE OPUS SENIORS" there). Where only a person or another agent can clear
-what stops the start of a Sonnet senior, it asks on the pull request. It returns a senior while a
-sweep runs too, and an agent that routes an ended junior itself runs `script/orchestrator take
-<session>` first. A pass calls no model and waits for no run. A person runs it, or the timer below,
-once a person has turned that on. Like `pause` and `start`, it is refused inside a session the
-launcher started. `script/orchestrator pass --dry-run` prints what a pass would do, starts nothing
-and is allowed there. `script/orchestrator status` also prints the last pass, and `checkout not
-moved since <time> (<why>)` when passes have not moved the checkout for more than 30 minutes. That
-line does not say that the checkout is behind main.
+what stops the start of a Claude senior, Sonnet or Opus, it asks on the pull request. It returns a
+senior while a sweep runs too, and an agent that routes an ended junior itself runs
+`script/orchestrator take <session>` first. A pass calls no model and waits for no run. A person runs
+it, or the timer below, once a person has turned that on. Like `pause` and `start`, it is refused
+inside a session the launcher started. `script/orchestrator pass --dry-run` prints what a pass would
+do, starts nothing and is allowed there. `script/orchestrator status` also prints the last pass, and
+`checkout not moved since <time> (<why>)` when passes have not moved the checkout for more than 30
+minutes. That line does not say that the checkout is behind main.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the
@@ -1090,6 +1095,18 @@ way (exit 3 when `NotRendered` is raised). `script/visible_text render <file>` p
 to GitHub's Markdown rendering API and prints the HTML, and `script/visible_text fill-fixtures`
 renders the null `html` entries of `script/fixtures/visible_text/cases.json` and writes the file
 back.
+
+## Outside intake
+
+`agents/intake/scripts/intake_sessions.py` records each session of the intake role and caps them
+(#170, meet outside issues with a low-privilege intake agent): in a day, 30 sessions in all, 5 for
+one account and 3 for one item. The record is `agent_workflow/intake.json` under `$XDG_STATE_HOME`,
+or `~/.local/state`. Nothing starts the role yet.
+
+`agents/intake/scripts/intake_read.py` prints the session's item and its newest 20 comments as a
+person sees them, each line of their text behind `| `, and records what it removed. It takes no
+target. The item is cut at 16,000, a comment at 4,000 and the output at 24,000, counted as bytes
+plus 16 a line. A pull request's diff, commits and reviews are not read.
 
 ## Starting context
 

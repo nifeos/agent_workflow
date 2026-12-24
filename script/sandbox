@@ -7,7 +7,8 @@ environment.
     script/sandbox probe [--private PATH]...
     script/sandbox --selftest
 
-`run` starts COMMAND under rootless podman. Inside, COMMAND sees its session directory
+`run` starts COMMAND under rootless podman. Inside, `catatonit` is process 1, which passes signals
+on to COMMAND and reaps orphans. COMMAND sees its session directory
 `<root>/<NAME>` read-write at the same path and owned by the caller's uid, and that directory is
 `HOME` and the working directory unless `--chdir` names a directory inside it; each `--read-only`
 path read-only at the same path, and only paths inside the home directory are accepted; `/usr`, the
@@ -52,8 +53,10 @@ the seccomp profile, the parser and the verdicts.
 EXITS. `run`: the command's own exit code when the sandbox started, 2 on a refusal (a usage error
 printed with the synopsis), and 3 when the sandbox cannot run or did not start. `probe`: 0 when
 every expected attempt held, 1 when one did not, 2 on a usage error and 3 when the sandbox cannot
-run or did not start. `--selftest`: 0 when every case passes, 1 otherwise. A killed command's
-exit code is podman's report for it.
+run or did not start. `--selftest`: 0 when every case passes, 1 otherwise. A command that a signal
+ended exits 128 plus the signal's number; a run that a signal ends before its command starts exits
+128 plus that number, or 1 when podman caught it; 127 when the command is not found and 126 when
+it cannot run; `run` removes its container in each case.
 
 ENVIRONMENT. The boundary is measured against the passwd home, the session root is its
 `.local/state/agent_workflow-sandbox` and podman is `/usr/bin/podman`; no environment variable
@@ -75,8 +78,9 @@ EXAMPLES.
     script/sandbox run --session lane --pass-environment GH_TOKEN -- sh -c 'test -n "$GH_TOKEN"'
     script/sandbox probe --private ~/notes
 
-BUGS. Linux only, with rootless podman and crun; podman, conmon, crun and podman's default seccomp
-profile must be owned by root at their fixed paths, and the probe knows the system call numbers of
+BUGS. Linux only, with rootless podman and crun; podman, conmon, crun, `catatonit` and podman's
+default seccomp profile must be owned by root at their fixed paths, and the probe knows the system
+call numbers of
 `x86_64` and `aarch64` only. The sandbox replaced bubblewrap because a ruling chose podman for its
 seccomp profile and its configuration. There is no Landlock layer inside and no network allowlist
 until part 2 of nifeos/agent_workflow#242: the sandbox reaches nothing at all, and there is no
@@ -89,7 +93,13 @@ subordinate-uid namespace, is shared with the user's own podman. `/sys` is visib
 `/dev/shm` is read-only, so a program that needs POSIX shared memory fails. A second run of a live
 session name, or a run after a launcher killed with `SIGKILL` left its container, is refused with
 exit 3 until the container is removed. The container outlives a launcher killed with `SIGKILL`
-until its command exits; part 4's launcher reaps it by label. A command that exits 125 reads as
+until its command exits; part 4's launcher reaps it by label. A signal that arrives in the moment
+when the container starts can be lost, 2 times of 250 when the delay was swept across the start,
+and the command then runs on, so a caller that must end a run sends the signal again. A run that
+starts before the last run of its session name has finished is refused with exit 3, so a launcher
+waits for the first to exit. Each session name leaves one empty lock file under the session root,
+and `probe` uses a new name each time. Remove them only when no sandbox runs. A command whose name
+holds `=` is read by `env` as a variable. A command that exits 125 reads as
 not started. `/usr` and the listed `/etc` entries are visible whole. Everything a sandbox writes is
 tainted: a process outside a sandbox never runs git, opencode, an editor or anything else that
 reads repository configuration or hooks in a session directory; session directories live under
@@ -121,6 +131,7 @@ import ctypes
 import dataclasses
 import datetime
 import errno
+import fcntl
 import io
 import json
 import os
@@ -155,6 +166,7 @@ TEMPORARY_TREES = frozenset(("/tmp", os.path.realpath("/tmp")))
 PODMAN = "/usr/bin/podman"
 CONMON = "/usr/bin/conmon"
 CRUN = "/usr/bin/crun"
+CATATONIT = "/usr/libexec/podman/catatonit"
 SECCOMP_SOURCE = "/usr/share/containers/seccomp.json"
 REFUSED_CALLS = (
     "keyctl", "add_key", "request_key",
@@ -528,6 +540,7 @@ def _podman_files(root, uid, session, run):
         "registries_conf": os.path.join(directory, "registries.conf"),
         "seccomp": os.path.join(directory, "seccomp.json"),
         "rootfs": os.path.join(directory, "rootfs", f"{session}-{run}"),
+        "lock": os.path.join(directory, "locks", session),
         "runtime": runtime,
         "storage": os.path.join(runtime, "storage"),
         "run_root": os.path.join(runtime, "run"),
@@ -542,6 +555,7 @@ def containers_conf(files):
         "[containers]\n"
         "http_proxy = false\n"
         "env_host = false\n"
+        f'init_path = "{CATATONIT}"\n'
         'default_mounts_file = "/dev/null"\n'
         'log_driver = "none"\n'
         "\n"
@@ -631,10 +645,11 @@ def podman_argv(plan, *, files):
     session = os.path.basename(plan.session_dir)
     argv = [plan.podman, "run", "--rm", "--name", f"sandbox-{session}",
             "--label", f"agent_workflow-sandbox={session}",
+            "--label", f"agent_workflow-sandbox-run={os.path.basename(files['rootfs'])}",
             "--network", "none", "--userns", "keep-id", "--cap-drop", "all",
             "--security-opt", "no-new-privileges",
             "--security-opt", f"seccomp={files['seccomp']}",
-            "--interactive", "--detach-keys=", "--read-only", "--read-only-tmpfs=false",
+            "--init", "--interactive", "--detach-keys=", "--read-only", "--read-only-tmpfs=false",
             "--tmpfs", "/tmp:rw,nosuid,nodev,mode=1777", "--no-hosts", "--hostname",
             "sandbox", "--unsetenv-all", "--env-host=false", "--http-proxy=false",
             "--memory", plan.memory, "--memory-swap", plan.memory,
@@ -657,7 +672,9 @@ def podman_argv(plan, *, files):
             value += ",ro=true"
         argv += ["--mount", value]
     argv += ["--workdir", plan.chdir, "--rootfs", "--", files["rootfs"]]
-    argv += list(plan.command)
+    # catatonit exits 1 for a command that it cannot start. env exits 127 for one that is not
+    # found and 126 for one that cannot run, as podman does without --init.
+    argv += ["/usr/bin/env", "--", *plan.command]
     return argv
 
 
@@ -697,6 +714,32 @@ def _write_private(path, text):
         raise
 
 
+def _remove_container(plan, files, session):
+    """Remove what a run that a signal ended may leave of its container. It takes two commands.
+    The first removes this run's container in any state, by the run's label and not by the name,
+    which may be that of a live run that made this one fail. A signal that kills podman between
+    two of its writes leaves a record that has the name and no label, so the second removes that
+    by name, without `--force`, which leaves a running container alone."""
+    failed = False
+    for arguments, accepted in (
+            (["--force", "--time", "0", "--filter",
+              f"label=agent_workflow-sandbox-run={os.path.basename(files['rootfs'])}"], (0,)),
+            (["--ignore", f"sandbox-{session}"], (0, 2))):
+        try:
+            done = subprocess.run([plan.podman, "rm", *arguments],
+                                  env=_podman_environment(files, os.getuid()),
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL, start_new_session=True,
+                                  timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            failed = True
+            continue
+        if done.returncode not in accepted:
+            failed = True
+    if failed:
+        print("sandbox: could not remove this run's container", file=sys.stderr)
+
+
 def start(plan, *, home, stdin=None, stdout=None, probe_canary=None, started=None):
     """Start the plan under podman and return the command's exit code, or 3 if it did not run."""
     if not sys.platform.startswith("linux"):
@@ -706,7 +749,7 @@ def start(plan, *, home, stdin=None, stdout=None, probe_canary=None, started=Non
         print("sandbox: the seccomp rules do not know this machine", file=sys.stderr)
         return 3
     for what, path in (("podman", plan.podman), ("conmon", CONMON), ("crun", CRUN),
-                       ("the seccomp profile", SECCOMP_SOURCE)):
+                       ("the init program", CATATONIT), ("the seccomp profile", SECCOMP_SOURCE)):
         if not _check_system_file(path):
             print(f"sandbox: {what} is not owned by root or is writable by others",
                   file=sys.stderr)
@@ -722,9 +765,10 @@ def start(plan, *, home, stdin=None, stdout=None, probe_canary=None, started=Non
         return 3
     session = os.path.basename(plan.session_dir)
     files = _podman_files(plan.root, uid, session, secrets.token_hex(8))
-    holder = {"process": None, "signal": None}
+    holder = {"process": None, "signal": None, "received": False}
 
     def forward(signum, _frame):
+        holder["received"] = True
         process = holder["process"]
         if process is None:
             holder["signal"] = signum
@@ -740,10 +784,11 @@ def start(plan, *, home, stdin=None, stdout=None, probe_canary=None, started=Non
         except (ValueError, OSError):
             pass
     exit_code = 0
+    lock = None
     try:
         for path in (files["directory"], files["home"], files["runtime"], files["storage"],
                      files["run_root"], files["engine_tmp"],
-                     os.path.dirname(files["rootfs"]),
+                     os.path.dirname(files["rootfs"]), os.path.dirname(files["lock"]),
                      os.path.dirname(files["environment_file"])):
             os.makedirs(path, mode=0o700, exist_ok=True)
         for path, what in ((files["directory"], "podman's directory"),
@@ -755,6 +800,13 @@ def start(plan, *, home, stdin=None, stdout=None, probe_canary=None, started=Non
             if status is None or stat.S_ISLNK(status.st_mode) or \
                     not stat.S_ISDIR(status.st_mode) or status.st_uid != uid:
                 raise Refusal(f"{what} is not the caller's own directory")
+        # The lock makes the removal by name safe: no other launcher can be creating a container
+        # of this name while it is held.
+        lock = os.open(files["lock"], os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Refusal("a run of this session name is live")
         with open(SECCOMP_SOURCE, encoding="utf-8") as handle:
             source = json.load(handle)
         _write_private(files["containers_conf"], containers_conf(files))
@@ -797,6 +849,9 @@ def start(plan, *, home, stdin=None, stdout=None, probe_canary=None, started=Non
                     with contextlib.suppress(ProcessLookupError):
                         os.kill(process.pid, holder["signal"])
                 exit_code = process.wait()
+                # podman's own --rm does not remove a container that never started.
+                if holder["received"] or exit_code < 0:
+                    _remove_container(plan, files, session)
                 if exit_code < 0:
                     exit_code = 128 - exit_code
     except (OSError, ValueError, Refusal) as error:
@@ -831,6 +886,8 @@ def start(plan, *, home, stdin=None, stdout=None, probe_canary=None, started=Non
             print("sandbox: could not remove this run's root directory", file=sys.stderr)
             if exit_code == 0:
                 exit_code = 3
+        if lock is not None:
+            os.close(lock)
         for signum, handler in saved.items():
             signal.signal(signum, handler)
     if exit_code == 125:
@@ -1412,11 +1469,13 @@ def selftest():
         check("case 11", _case_private_paths)
         check("case 12", _case_verdicts)
         check("case 13", _case_temporary_alias)
+        check("case 14", _case_container)
+        check("case 15", _case_child_signal)
     finally:
         shutil.rmtree(temporary, ignore_errors=True)
     if failures:
         return 1
-    print("sandbox selftest: 13 cases pass")
+    print("sandbox selftest: 15 cases pass")
     return 0
 
 
@@ -1436,10 +1495,11 @@ def _case_flags(temporary):
     files = _podman_files(plan.root, 1000, "session", "abc")
     expected = [PODMAN, "run", "--rm", "--name", "sandbox-session",
                 "--label", "agent_workflow-sandbox=session",
+                "--label", "agent_workflow-sandbox-run=session-abc",
                 "--network", "none", "--userns", "keep-id", "--cap-drop", "all",
                 "--security-opt", "no-new-privileges",
                 "--security-opt", f"seccomp={files['seccomp']}",
-                "--interactive", "--detach-keys=", "--read-only",
+                "--init", "--interactive", "--detach-keys=", "--read-only",
                 "--read-only-tmpfs=false", "--tmpfs", "/tmp:rw,nosuid,nodev,mode=1777",
                 "--no-hosts", "--hostname", "sandbox", "--unsetenv-all",
                 "--env-host=false", "--http-proxy=false",
@@ -1452,7 +1512,8 @@ def _case_flags(temporary):
     index = 0
     while index < len(rest) and rest[index] == "--mount":
         index += 2
-    tail = ["--workdir", plan.chdir, "--rootfs", "--", files["rootfs"], *plan.command]
+    tail = ["--workdir", plan.chdir, "--rootfs", "--", files["rootfs"],
+            "/usr/bin/env", "--", *plan.command]
     if rest[index:] != tail:
         return f"the trailing arguments are {rest[index:]}, want {tail}"
     return None
@@ -1508,6 +1569,8 @@ def _case_tmpfs(temporary):
     parsed = tomllib.loads(containers_conf(files))
     containers = parsed["containers"]
     engine = parsed["engine"]
+    if containers.get("init_path") != CATATONIT:
+        return "the init program is not pinned"
     if containers.get("log_driver") != "none":
         return "log_driver is not none"
     if engine.get("hooks_dir") != []:
@@ -1542,6 +1605,7 @@ def _case_tmpfs(temporary):
         "registries_conf": "/r/.podman/registries.conf",
         "seccomp": "/r/.podman/seccomp.json",
         "rootfs": "/r/.podman/rootfs/s-abc",
+        "lock": "/r/.podman/locks/s",
         "runtime": "/run/user/1000/agent_workflow-sandbox",
         "storage": "/run/user/1000/agent_workflow-sandbox/storage",
         "run_root": "/run/user/1000/agent_workflow-sandbox/run",
@@ -1943,7 +2007,7 @@ def _case_refusals(temporary):
             else:
                 os.environ[name] = value
     host_files = sys.platform.startswith("linux") and os.uname().machine in MACHINES
-    for path in (PODMAN, CONMON, CRUN, SECCOMP_SOURCE):
+    for path in (PODMAN, CONMON, CRUN, CATATONIT, SECCOMP_SOURCE):
         if not _check_system_file(path):
             host_files = False
     runtime_parent = f"/run/user/{os.getuid()}"
@@ -1984,38 +2048,109 @@ def _case_refusals(temporary):
                 name.startswith(failure_session + "-")
                 for name in os.listdir(environment_dir)):
             return "a failed start left its environment file"
-    if host_files:
+    if sys.platform.startswith("linux") and os.uname().machine in MACHINES:
         signal_root = os.path.join(temporary, "signal-root")
         signal_session = "selftest-signal-" + os.urandom(4).hex()
         plan = dataclasses.replace(_case_plan(temporary), root=signal_root,
                                    session_dir=os.path.join(signal_root, signal_session),
                                    chdir=os.path.join(signal_root, signal_session))
-        environment_dir = os.path.join(runtime_parent, RUNTIME_NAME, "environment")
+        # Stand-ins for what the host may lack, so that these runs of `start` need no podman.
+        runtime_stand_in = os.path.join(temporary, "runtime")
+        os.mkdir(runtime_stand_in, 0o700)
+        seccomp_stand_in = os.path.join(temporary, "seccomp-source.json")
+        with open(seccomp_stand_in, "w", encoding="utf-8") as handle:
+            json.dump({"syscalls": []}, handle)
+        present = (PODMAN, CONMON, CRUN, CATATONIT, seccomp_stand_in)
+        real = {name: globals()[name] for name in
+                ("_check_system_file", "_podman_files", "SECCOMP_SOURCE")}
+        real_stat = os.stat
+
+        def stand_in_files(*arguments):
+            return {name: path.replace(runtime_parent, runtime_stand_in, 1)
+                    if path.startswith(runtime_parent + "/") else path
+                    for name, path in real["_podman_files"](*arguments).items()}
+
+        def stand_in_stat(path, *arguments, **keywords):
+            return real_stat(runtime_stand_in if path == runtime_parent else path,
+                             *arguments, **keywords)
+
+        environment_dir = os.path.join(runtime_stand_in, RUNTIME_NAME, "environment")
         seen = {}
+        stub = {}
+        removals = []
 
         class StubPopen:
             def __init__(self, _argv, **_keywords):
+                seen["starts"] = seen.get("starts", 0) + 1
                 seen["environment_file"] = os.path.isdir(environment_dir) and any(
                     name.startswith(signal_session + "-")
                     for name in os.listdir(environment_dir))
                 self.pid = os.getpid()
 
             def poll(self):
-                return -15
+                return stub["poll"]
 
             def wait(self):
-                return -15
+                if stub["signal"] is not None:
+                    os.kill(os.getpid(), stub["signal"])
+                return stub["wait"]
 
-        saved_popen = subprocess.Popen
-        subprocess.Popen = StubPopen
-        errors = io.StringIO()
-        try:
+        def record_removal(*_arguments):
+            removals.append(True)
+
+        def started_with():
+            errors = io.StringIO()
             with contextlib.redirect_stderr(errors):
                 code = start(plan, home=fake_home, stdout=subprocess.DEVNULL, started={})
+            return code, errors.getvalue()
+
+        saved_popen = subprocess.Popen
+        saved_remove = globals()["_remove_container"]
+        saved_init = CATATONIT
+        subprocess.Popen = StubPopen
+        globals().update(_podman_files=stand_in_files, SECCOMP_SOURCE=seccomp_stand_in,
+                         _check_system_file=lambda path: path in present or
+                         real["_check_system_file"](path))
+        os.stat = stand_in_stat
+        globals()["_remove_container"] = record_removal
+        try:
+            for label, sent, result, calls, exit_code in (
+                    ("a podman killed by SIGTERM", None, -15, 1, 143),
+                    ("a podman that exits 7", None, 7, 0, 7),
+                    ("a launcher that got SIGTERM", signal.SIGTERM, 1, 1, 1)):
+                stub.update(signal=sent, wait=result, poll=None if sent is None else result)
+                removals.clear()
+                code, _said = started_with()
+                if code != exit_code:
+                    return f"start returned {code} for {label}"
+                if len(removals) != calls:
+                    return f"start removed the container {len(removals)} times for {label}"
+            stub.update(signal=None, wait=7, poll=7)
+            unsafe = os.path.join(temporary, "unsafe-init")
+            with open(unsafe, "w", encoding="utf-8") as handle:
+                handle.write("")
+            os.chmod(unsafe, 0o666)
+            seen["starts"] = 0
+            globals()["CATATONIT"] = unsafe
+            code, said = started_with()
+            globals()["CATATONIT"] = saved_init
+            if code != 3 or "the init program" not in said or seen["starts"]:
+                return f"an unsafe init program gave exit {code}, {said!r}"
+            lock_path = _podman_files(signal_root, os.getuid(), signal_session, "abc")["lock"]
+            held = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                code, said = started_with()
+            finally:
+                os.close(held)
+            if code != 3 or "a run of this session name is live" not in said or seen["starts"]:
+                return f"a held lock gave exit {code}, {said!r}"
         finally:
             subprocess.Popen = saved_popen
-        if code != 143:
-            return f"start returned {code} for a podman killed by SIGTERM"
+            os.stat = real_stat
+            globals().update(real)
+            globals()["_remove_container"] = saved_remove
+            globals()["CATATONIT"] = saved_init
         if not seen.get("environment_file"):
             return "start did not write the environment file before podman started"
         rootfs_parent = os.path.join(signal_root, ".podman", "rootfs")
@@ -2025,6 +2160,49 @@ def _case_refusals(temporary):
                 name.startswith(signal_session + "-")
                 for name in os.listdir(environment_dir)):
             return "a signalled start left its environment file"
+    return None
+
+
+def _case_container(temporary):
+    plan = _case_plan(temporary)
+    files = _podman_files(plan.root, os.getuid(), "session", "abc")
+    argv = podman_argv(plan, files=files)
+    labels = [argv[index + 1] for index in range(len(argv) - 1) if argv[index] == "--label"]
+    wanted = [[PODMAN, "rm", "--force", "--time", "0", "--filter", f"label={labels[1]}"],
+              [PODMAN, "rm", "--ignore", argv[argv.index("--name") + 1]]]
+    line = "sandbox: could not remove this run's container\n"
+    expired = subprocess.TimeoutExpired("podman", 60)
+    saved = subprocess.run
+    try:
+        for outcomes, said in (((0, 0), ""), ((0, 2), ""), ((125, 0), line),
+                               ((OSError("no podman"), 0), line), ((expired, 0), line),
+                               ((0, 1), line), ((125, 1), line)):
+            calls = []
+
+            def record(arguments, **keywords):
+                calls.append((arguments, keywords))
+                outcome = outcomes[len(calls) - 1]
+                if isinstance(outcome, Exception):
+                    raise outcome
+                return subprocess.CompletedProcess(arguments, outcome)
+
+            subprocess.run = record
+            errors = io.StringIO()
+            with contextlib.redirect_stderr(errors):
+                _remove_container(plan, files, "session")
+            if [arguments for arguments, _keywords in calls] != wanted:
+                return f"{outcomes}: the commands are {[call[0] for call in calls]}"
+            for _arguments, keywords in calls:
+                if keywords.get("env") != _podman_environment(files, os.getuid()) or \
+                        keywords.get("start_new_session") is not True or \
+                        keywords.get("timeout") != 60 or \
+                        any(keywords.get(name) != subprocess.DEVNULL
+                            for name in ("stdin", "stdout", "stderr")):
+                    return f"{outcomes}: a command is run with {keywords}"
+            if errors.getvalue() != said:
+                return f"{outcomes}: standard error is {errors.getvalue()!r}"
+    finally:
+        subprocess.run = saved
     return None
 
 
@@ -2326,7 +2504,24 @@ def _case_verdicts(temporary):
     return None
 
 
+def _case_child_signal(_temporary):
+    saved = signal.getsignal(signal.SIGCHLD)
+    try:
+        signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+        with contextlib.redirect_stderr(io.StringIO()):
+            code = main(["sandbox"])
+        if code != 2:
+            return f"main returned {code} with no command"
+        if signal.getsignal(signal.SIGCHLD) != signal.SIG_DFL:
+            return "main left SIGCHLD ignored"
+    finally:
+        signal.signal(signal.SIGCHLD, saved)
+    return None
+
+
 def main(argv):
+    # An ignored SIGCHLD is inherited, and the kernel then reaps a child before its code is read.
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
     if argv[1:] == ["--selftest"]:
         return selftest()
     if not argv[1:]:
