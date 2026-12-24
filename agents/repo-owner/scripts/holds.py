@@ -755,6 +755,12 @@ def selftest_cases(fake):
         fake.comment(ref, t1, HELD.format(refs=f'{repo}#100') + more, user=user)
         cases.append((name, run('landed', repo), nothing))
 
+    ref = held('nifeos/newest', body='')
+    fake.add('nifeos/newest#101', pull=True)
+    fake.comment(ref, t1, HELD.format(refs='nifeos/newest#100'))
+    fake.comment(ref, t3, HELD.format(refs='nifeos/newest#101'))
+    cases.append(('hold 6: the newest of two records', run('landed', 'nifeos/newest'), nothing))
+
     waits('nifeos/h7', merge=[(100, t3)])
     fake.comment('nifeos/h7#1', t2, 'Hold kept: x')
     first = run('landed', 'nifeos/h7')
