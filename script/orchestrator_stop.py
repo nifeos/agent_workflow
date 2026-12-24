@@ -786,7 +786,7 @@ def selftest_launchers(expect, junior, say, scratch, person):
                     extra['FAKE_OPENCODE_ORPHAN'] = '1'
                 done = subprocess.run(
                     [script, 'start', folder, brief, '--parent', 'none', '--detach',
-                     '--pull-request', f'o/r#{number}'], env=dict(env, **extra),
+                     '--pull-request', f'nifeos/example#{number}'], env=dict(env, **extra),
                     stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
                 session = junior_session(done.stdout)
                 if session is None:
