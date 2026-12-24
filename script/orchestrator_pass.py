@@ -10100,6 +10100,18 @@ Recommendation: A, because the work so far stays and only this cause holds it.
                         got.append((len(gh.searches), len(issue_starts_in(r))))
             expect('opus issue full bound', got, [(0, 0), (1, 1)])
 
+            got = []
+            for dry in (True, False):
+                with lanes(claude_seniors=1):
+                    with running('t', agent='senior-engineer', issue='nifeos/s#1'):
+                        gh = issue_board(1)
+                        r = passing(gh, dry=dry)
+                        got.append(([line for line in r.lines if line.startswith(
+                            ('skip opus', 'would start opus'))], issue_starts_in(r),
+                            gh.world.timelines))
+            expect('opus issue a senior runs or waits there', got, [
+                (['skip opus nifeos/s#1 a senior runs or waits there'], [], []), ([], [], [])])
+
             with lanes(claude_seniors=2):
                 issue_ran('t', 'launcher error', minutes=90, number=9)
                 with running('u', agent='senior-engineer', model=junior.CLAUDE_SONNET):
