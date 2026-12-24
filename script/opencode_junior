@@ -149,6 +149,7 @@ they print, to stdout:
     tokens input=<n> output=<n> reasoning=<n> cache_read=<n> cache_write=<n>
     cost <info.cost as opencode prints it>
     error <type>: <message>      (one per error event)
+    recovered <type>: <message>  (one per error event of a run that recovered)
 
     <the junior's last message>
 
@@ -158,7 +159,10 @@ are the session's totals so far: after `continue` they include every earlier tur
 one turn alone is the difference from the previous output. They come from `opencode session export
 <id>` (no `--standalone`; it reads the store a standalone run wrote); when export fails both read
 `unknown`. The last message is `part.text` of the last event of
-type `text`. The exit is opencode's, or 1 on timeout. An error's message is folded onto one line,
+type `text`. The exit is opencode's, or 1 on timeout, except that opencode's 1 becomes 0, for the
+`exit` line, the session's state and the launcher's own exit, when the run recovered from every
+error it recorded: the session's export shows it finished after the last one (`recovered`). An
+error's message is folded onto one line,
 and blank lines of opencode's stderr are left out, so the first blank line of the summary starts
 the junior's last message.
 
@@ -743,7 +747,10 @@ BUGS. Outside a launched session, `stop` takes the caller's `--parent` as given.
 has ended can be stopped by no agent. `stop` does not take back a start that waits. On macOS a job
 that a command left in the background goes on after a `stop`. A `stop` that arrives after the model
 has ended, while the launcher exports the session, ends the launcher without a result: `wait` says
-`launcher gone, stopped by <uuid>` although the work may be complete, so read the branch. Inside a
+`launcher gone, stopped by <uuid>` although the work may be complete, so read the branch. The rule
+for a run that recovered needs the export, so a run whose export fails stays 1. opencode exits 1
+when it cancelled a form that is not a question, and prints no event for it; a run that did so and
+also recovered from an error ends as 0. Inside a
 launched session the check trusts the caller's environment: `AGENT_WORKFLOW_LEDGER` and
 `OPENCODE_BIN` can defeat it. It catches a mistake and is not a boundary against a session that sets
 them. A stale pid that another launcher without a row now has is still signalled. The names `stop`,
@@ -1514,8 +1521,8 @@ def read_events(path):
     return events
 
 
-def parse_export(text):
-    """`info` of an export, or None."""
+def parse_document(text):
+    """The whole export as an object, or None."""
     try:
         data = json.loads(text, parse_float=str)
     except ValueError:
@@ -1526,8 +1533,65 @@ def parse_export(text):
             data = json.loads(text[start:], parse_float=str)
         except ValueError:
             return None
-    info = data.get('info') if isinstance(data, dict) else None
+    return data if isinstance(data, dict) else None
+
+
+def parse_export(text):
+    """`info` of an export, or None."""
+    document = parse_document(text)
+    info = document.get('info') if document else None
     return info if isinstance(info, dict) else None
+
+
+def number(value):
+    """Whether `value` is a number; a boolean is not one."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def recovered(events, code, document, ended):
+    """Whether a run that ended 1 recovered from its errors and finished. All of these hold:
+
+    1. opencode's own exit code, `code`, is 1.
+    2. `events`, the run's log, has at least one `error` event, and each has a numeric `timestamp`.
+    3. `document`, the session's export, was read, and in its `messages`, among those of type
+       `user`, `synthetic` or `assistant`, the last one is an `assistant` message.
+    4. That message's `finish` is `stop`, and it has no `error`.
+    5. Its `time.created` is later than the `timestamp` of every `error` event.
+    6. At least one `idle` message follows it, and every `idle` message after it has the `outcome`
+       `succeeded`: opencode can write `succeeded` a few milliseconds after `failed`.
+    7. Its `time.created` is not later than `ended`, when opencode's exit was collected, in
+       milliseconds, so a turn that another client adds after the run is not taken for its own.
+
+    The log cannot show this. opencode 2.2.0 stops printing when the session goes idle, so the last
+    step's `step_finish` is nearly always lost, and a reply cut off by the length limit leaves the
+    same last events as a whole one.
+
+    Name: provisional, minted 2026-12-24 (UTC)."""
+    if type(code) is not int or code != 1 or not number(ended):
+        return False
+    if not isinstance(events, list) or not all(isinstance(e, dict) for e in events):
+        return False
+    stamps = [e.get('timestamp') for e in events if e.get('type') == 'error']
+    if not stamps or not all(map(number, stamps)):
+        return False
+    messages = document.get('messages') if isinstance(document, dict) else None
+    if not isinstance(messages, list) or not all(isinstance(m, dict) for m in messages):
+        return False
+    turns = [i for i, m in enumerate(messages)
+             if m.get('type') in ('user', 'synthetic', 'assistant')]
+    if not turns or messages[turns[-1]].get('type') != 'assistant':
+        return False
+    last = messages[turns[-1]]
+    if last.get('finish') != 'stop' or 'error' in last:
+        return False
+    time_of = last.get('time')
+    created = time_of.get('created') if isinstance(time_of, dict) else None
+    if not number(created) or not all(created > stamp for stamp in stamps):
+        return False
+    outcomes = [m.get('outcome') for m in messages[turns[-1] + 1:] if m.get('type') == 'idle']
+    if not outcomes or any(word != 'succeeded' for word in outcomes):
+        return False
+    return created <= ended
 
 
 def tail(path, n=20):
@@ -1538,8 +1602,9 @@ def tail(path, n=20):
         return []
 
 
-def summary(events, code, log_path, info, err_path):
-    """`(text, exit)` for a finished run; `code` is opencode's exit code or 'timeout'."""
+def summary(events, code, log_path, info, err_path, recovered=False):
+    """`(text, exit)` for a finished run; `code` is opencode's exit code or 'timeout'. With
+    `recovered`, the error lines begin with `recovered `."""
     exit_code = 1 if code == 'timeout' else code
     session = next((e['sessionID'] for e in events
                     if isinstance(e.get('sessionID'), str) and e['sessionID']), None)
@@ -1571,7 +1636,7 @@ def summary(events, code, log_path, info, err_path):
             kind = 'error'
         if not isinstance(message, str):
             message = json.dumps(err, separators=(',', ':'))
-        lines.append(f'error {kind}: ' + ' '.join(
+        lines.append(f'{"recovered" if recovered else "error"} {kind}: ' + ' '.join(
             part.strip() for part in message.splitlines() if part.strip()))
     last = ''
     for e in events:
@@ -1925,8 +1990,8 @@ def claude_env(worktree):
     return env
 
 
-def export_session(binary, session, cwd):
-    """The `info` of the session's export, or None when export fails."""
+def export_document(binary, session, cwd):
+    """The session's whole export, or None when export fails."""
     try:
         with tempfile.TemporaryFile(mode='w+', encoding='utf-8') as out:
             r = subprocess.run([binary, 'session', 'export', session], cwd=cwd,
@@ -1938,7 +2003,14 @@ def export_session(binary, session, cwd):
         return None
     if r.returncode != 0:
         return None
-    return parse_export(text)
+    return parse_document(text)
+
+
+def export_session(binary, session, cwd):
+    """The `info` of the session's export, or None when export fails."""
+    document = export_document(binary, session, cwd)
+    info = document.get('info') if document else None
+    return info if isinstance(info, dict) else None
 
 
 def session_directory(info):
@@ -2293,14 +2365,16 @@ def wait_in_slices(proc, timeout):
                 raise
 
 
-def run_child(command, worktree, env, timeout, stdin=None, seat=None, paths=None):
+def run_child(command, worktree, env, timeout, stdin=None, seat=None, paths=None,
+              collected=None):
     """Run `command` in `worktree` with `env`, and return `(code, interrupted, log, err)`.
 
     Everything here is the launcher's process hygiene, whatever program runs: it becomes the
     subreaper, gives the child `stdin` (or /dev/null when none is given), kills the whole tree on a
     timeout or a signal, records `exit timeout` or `signal <NAME>`, and never collects a
     grandchild's exit status. `seat` is a seat's session, whose seat lanes are stopped with it, and
-    `paths` the log and the error file, new ones when None."""
+    `paths` the log and the error file, new ones when None. To a list `collected` it appends the
+    moment at which it collected the child's exit, in milliseconds, before it ends the tree."""
     reaping = become_subreaper()
     log, err = log_paths() if paths is None else paths
     proc = None
@@ -2355,6 +2429,8 @@ def run_child(command, worktree, env, timeout, stdin=None, seat=None, paths=None
                 proc.wait()
                 code = 'timeout'
             else:
+                if collected is not None:
+                    collected.append(time.time() * 1000)
                 if interrupted is None:
                     end_tree()
         finally:
@@ -2379,17 +2455,23 @@ def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None):
     if route is not None:
         paths = log_paths()
         copy = write_route_copy(route, paths[0])
+    collected = []
     code, interrupted, log, err = run_child(
         command, worktree, opencode_env(worktree, override, route=copy), timeout, stdin=None,
-        seat=seat, paths=paths)
+        seat=seat, paths=paths, collected=collected)
     events = read_events(log)
     with open(commands_path(log), 'w', encoding='utf-8') as f:
         for line in command_log(events):
             f.write(line + '\n')
     session = next((e['sessionID'] for e in events
                     if isinstance(e.get('sessionID'), str) and e['sessionID']), None)
-    info = export_session(binary, session, worktree) if session else None
-    text, exit_code = summary(events, code, log, info, err)
+    document = export_document(binary, session, worktree) if session else None
+    info = document.get('info') if document else None
+    again = recovered(events, code, document, collected[0] if collected else 0)
+    if again:
+        code = 0
+    text, exit_code = summary(events, code, log, info if isinstance(info, dict) else None, err,
+                              recovered=again)
     return text, 128 + interrupted if interrupted else exit_code, code
 
 
@@ -7361,7 +7443,8 @@ def selftest_route_file(expect):
             os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
             calls = []
 
-            def fake(command, worktree, env, timeout, stdin=None, seat=None, paths=None):
+            def fake(command, worktree, env, timeout, stdin=None, seat=None, paths=None,
+                     collected=None):
                 log, err = paths or log_paths()
                 write(log, '')
                 write(err, '')
@@ -10271,6 +10354,141 @@ def selftest_reap(expect):
                     else:
                         os.environ[name] = value
         expect('run_junior never lets the reaper take opencode', code, 3)
+
+
+def selftest_recovered(expect):
+    """`recovered` over events and exports shaped as opencode 2.2.0 writes them, and `run_junior`
+    over the stand-in."""
+    session = 'ses_' + 'r' * 26
+
+    def error(at=1000):
+        return {'type': 'error', 'sessionID': session, 'timestamp': at,
+                'error': {'type': 'provider.invalid-output', 'message': 'cut'}}
+
+    def turn(created=2000, finish='stop', **more):
+        return {'type': 'assistant', 'finish': finish, 'time': {'created': created}, **more}
+
+    def idle(outcome='succeeded'):
+        return {'type': 'idle', 'outcome': outcome}
+
+    user = {'type': 'user', 'time': {'created': 900}}
+    good = [user, turn(), idle()]
+    refused_turn = turn(finish='error', error={'type': 'provider.api', 'message': '402'})
+
+    def told(messages=good, events=None, code=1, ended=3000, **document):
+        found = {'messages': messages} if not document else document['document']
+        try:
+            return recovered([error()] if events is None else events, code, found, ended)
+        except Exception as err:  # so that the case that meets it is named
+            return f'raised {type(err).__name__}: {err}'
+
+    expect('recovered: a stop made after the error', told(), True)
+    text, code = summary([error()], 0, '/l.jsonl', None, '/none', recovered=True)
+    lines = text.split('\n')
+    expect('recovered: the summary',
+           (code, lines[1], 'recovered provider.invalid-output: cut' in lines,
+            [line for line in lines if line.startswith('error ')]), (0, 'exit 0', True, []))
+    for label, messages in (
+            ('two idle succeeded', [*good, idle()]),
+            ('an idle failed before the answer', [user, idle('failed'), turn(), idle()])):
+        expect(f'recovered: {label}', told(messages), True)
+
+    # Each fails on one condition; `run_junior` is run over those of the first list too.
+    ran = [
+        ('nothing after the error', [user, idle()]),
+        ('tool-calls', [user, turn(finish='tool-calls'), idle()]),
+        ('length', [user, turn(finish='length'), idle()]),
+        ('no finish', [user, {'type': 'assistant', 'time': {'created': 2000}}, idle()]),
+        ('stop and an error', [user, turn(error={'type': 'unknown'}), idle()]),
+        ('a refusal', [user, refused_turn, idle()]),
+        ('idle failed', [user, turn(), idle('failed')]),
+        ('idle interrupted', [user, turn(), idle('interrupted')]),
+        ('no idle', [user, turn()]),
+        ('the only idle before the answer', [user, idle(), turn()]),
+        ('idle failed then succeeded', [user, turn(), idle('failed'), idle()]),
+        ('idle interrupted then succeeded', [user, turn(), idle('interrupted'), idle()])]
+    for label, messages in ran:
+        expect(f'not recovered: {label}', told(messages), False)
+    for label, messages, events in (
+            ('a second error after the stop', good, [error(), error(3000)]),
+            ('the first error after the stop, the second before', good, [error(2500), error()]),
+            ('an older stop, a user message, an error', [turn(500), user, idle()], None),
+            ('an older stop as the last turn', [user, turn(500), idle()], None),
+            ('a user message after the stop', [turn(), user, idle()], None),
+            ('a synthetic message after the stop', [turn(), {'type': 'synthetic'}, idle()], None),
+            ('no error event', good, [{'type': 'text'}]),
+            ('an error with no timestamp', good, [{'type': 'error'}]),
+            ('a text timestamp', good, [error('1000')]),
+            ('a boolean timestamp', good, [error(True)]),
+            ('an answer made after the end', [user, turn(4000), idle()], None),
+            ('a message that is not an object', [*good, 5], None),
+            ('no time', [user, {'type': 'assistant', 'finish': 'stop'}, idle()], None),
+            ('a time that is a text', [user, turn('2000'), idle()], None)):
+        expect(f'not recovered: {label}', told(messages, events), False)
+    for label, document in (('no export', None), ('no messages', {'info': {}}),
+                            ('messages that are not a list', {'messages': {}})):
+        expect(f'not recovered: {label}', told(document=document), False)
+    for code in (0, 'timeout', 2, -9, 'signal SIGTERM', 130):
+        expect(f'not recovered: code {code}', told(code=code), False)
+
+    passing = load_beside('orchestrator_pass', os.path.join(ROOT, 'script', 'orchestrator_pass.py'))
+    names = ('FAKE_OPENCODE_EVENTS', 'FAKE_OPENCODE_EXPORT', 'FAKE_OPENCODE_EXPORT_MESSAGES')
+    saved = {name: os.environ.get(name) for name in names}
+    real_stop = globals()['stop_seat_lanes']
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            events_path = os.path.join(tmp, 'events.jsonl')
+            messages_path = os.path.join(tmp, 'messages.json')
+            with open(events_path, 'w', encoding='utf-8') as f:
+                for event in (error(), {'type': 'text', 'part': {'text': 'Outcome: done'}}):
+                    f.write(json.dumps(event) + '\n')
+            os.environ.update(FAKE_OPENCODE_EVENTS=events_path, FAKE_OPENCODE_EXPORT='1')
+
+            def write(messages):
+                with open(messages_path, 'w', encoding='utf-8') as f:
+                    json.dump(messages, f)
+
+            def run(messages, agent=AGENT):
+                """`(exit, the state's code, judge's word, whether the text is as given)`."""
+                if messages is None:
+                    os.environ.pop('FAKE_OPENCODE_EXPORT_MESSAGES', None)
+                else:
+                    os.environ['FAKE_OPENCODE_EXPORT_MESSAGES'] = messages_path
+                    write(messages)
+                text, exit_code, code = run_junior(STAND_IN, tmp, ['--session', session], 60,
+                                                   agent)
+                log = next((line[4:] for line in text.split('\n') if line.startswith('log ')), '')
+                word = 'recovered' if code == 0 else 'error'
+                want = (f'session {session}\nexit {code}\nlog {log}\n'
+                        f'commands {commands_path(log)} total=0 failed=0\n'
+                        'tokens input=1 output=2 reasoning=3 cache_read=4 cache_write=5\n'
+                        f'cost 0.25\n{word} provider.invalid-output: cut\n\nOutcome: done\n')
+                said = passing.judge({'exit': code, 'summary': text})
+                return exit_code, code, said, True if text == want else text
+
+            expect('recovered: a whole run', run(good), (0, 0, 'answered', True))
+            for label, messages in ran:
+                expect(f'not recovered, a whole run: {label}', run(messages),
+                       (1, 1, 'refused', True))
+            expect('not recovered, a whole run: an export with no messages', run(None),
+                   (1, 1, 'refused', True))
+
+            def stop_lanes(seat, grace=None):
+                time.sleep(0.2)
+                write([user, refused_turn, idle('failed'), user,
+                       turn(int(time.time() * 1000)), idle()])
+
+            globals()['stop_seat_lanes'] = stop_lanes
+            expect('not recovered: a turn another client adds while the seat\'s lanes stop',
+                   run([user, refused_turn, idle('failed')], SEAT_ROLE),
+                   (1, 1, 'refused', True))
+    finally:
+        globals()['stop_seat_lanes'] = real_stop
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
 
 
 def selftest_signals(expect):
@@ -13528,6 +13746,7 @@ def selftest_cases():
     selftest_claude(expect)
     selftest_sonnet_senior(expect)
     selftest_reap(expect)
+    selftest_recovered(expect)
     selftest_signals(expect)
     selftest_orchestrator(expect)
     load_unfinished_cap().selftest(expect)
