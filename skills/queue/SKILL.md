@@ -434,6 +434,10 @@ test in `script/senior_model` and puts one line that begins `Security: yes` or `
 body. After `Security: no` it runs the refused start again in the same turn, since the edit hides
 the lane from the next sweep. It still names the lane in its report.
 
+An issue that is security work and has no pull request carries the label `security`, which a
+repository owner sets (`agents/repo-owner.md`, test 6). The maintainer starts its first senior.
+Over a `claude_seniors` of 0 the launcher refuses an opencode senior on it.
+
 ## The junior waiter
 
 A senior that ends with `WAITING junior <session> on <owner>/<repo>#<N>` has left a junior running

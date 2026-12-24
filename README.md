@@ -39,7 +39,8 @@ on every pull request, and a pull request merges only when it passes. `script/li
 `script/merge_records --selftest`, `script/block_edit --selftest`, `script/trial_cost --selftest`,
 `script/pin_drift --selftest`, `script/permission_probe --selftest`,
 `script/installation_token --selftest`, `script/app_installations --selftest`,
-`script/sandbox --selftest`, `script/ownership_table --selftest`,
+`script/sandbox --selftest`, `script/sandbox_egress.py --selftest`,
+`script/ownership_table --selftest`,
 `script/visible_text --selftest`, `script/owners --selftest`, `script/gh_reads --selftest`,
 `script/stable --selftest`, `script/stable_worktree --selftest`, `script/canary --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
@@ -468,8 +469,15 @@ kernel and system administration calls, and an environment built from nothing bu
 `HOSTNAME=sandbox`. A memory limit (`--memory`, default `8g`) and 4096 processes bound it. A
 caller's `systemd-run --scope -p MemoryMax=` does not bound a podman container, so `--memory` does.
 podman starts with an environment and a configuration of the script's own, so nothing of the
-caller's reaches it. It is layer 2 of #158, tracked in #242, and the network allowlist comes in
-part 2.
+caller's reaches it. It is layer 2 of #158, tracked in #242. The network allowlist is part 2:
+`script/sandbox_egress.py` holds its proxy, and `run` does not use it yet.
+
+`script/sandbox_egress.py` is an HTTP CONNECT proxy that listens on a Unix socket outside a
+sandbox. It admits `github.com` and `api.github.com` on port 443, as exact names, connects only to
+a public address and logs one line for each request. The model hosts are not among the two: a
+proxy of this kind cannot read what TLS carries, so it limits a session to a front end and not to a
+site, and the front ends of the model hosts also serve other sites. Nothing uses the module yet,
+and its one command is `--selftest`.
 
 Everything a sandbox writes is tainted: a process outside a sandbox never runs git, opencode, an
 editor or anything else that reads repository configuration or hooks in a session directory,
@@ -668,11 +676,13 @@ with `ps -p <pid>`, and wait until they are gone. Run `stop --now` again only fo
 already ending. A line with `-` for the session can be a canary, which `script/canary stop` ends.
 
 After the boot, `script/orchestrator status` still says `stopped since`, and lists what was
-interrupted. `script/orchestrator start` allows starts again. `start` does not resume an
-interrupted run yet (nifeos/agent_workflow#387). After `start`, a pass returns a senior for a junior
-that `stop` ended, within the limits of `script/orchestrator_pass.py`, and the next sweep queues an
-interrupted review again. No pass returns a run listed as `lost`: a person continues it or starts it
-again.
+interrupted, with `(cannot be resumed: <reason>)` after a run that the fleet will not resume by
+itself, as far as the files of the host say. A person can still continue some of them, such as a
+lane on an issue, with `script/opencode_junior continue`. `script/orchestrator start` allows starts
+again. `start` does not resume an interrupted run yet (nifeos/agent_workflow#387). After `start`, a
+pass returns a senior for a junior that `stop` ended, within the limits of
+`script/orchestrator_pass.py`, and the next sweep queues an interrupted review again. No pass
+returns a run listed as `lost`: a person continues it or starts it again.
 
 ### One pass
 
