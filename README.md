@@ -1653,14 +1653,15 @@ owner, and the labelled items whose reason the owner audits.
 ## Landed holds
 
 `agents/repo-owner/scripts/holds.py hold <owner>/<repo> <N> --for <ref>` puts `blocked` on an issue
-and records in a comment what it waits for. `holds.py release <owner>/<repo>` takes `blocked` off
-again when that record explains the whole hold and every blocker is a merged pull request. It takes
-off no other label, and it leaves a hold with any sign of a second reason alone. Only the maintainer
-runs `release`, by hand, until its first live run has been read (nifeos/agent_workflow#574).
+and records in a comment what it waits for. On an issue that `blocked` holds already and whose
+blockers have all landed, `hold` records the new wait and leaves the label on.
+`holds.py release <owner>/<repo>` takes `blocked` off again when that record explains the whole hold
+and every blocker is a merged pull request. It takes off no other label, and it leaves a hold with
+any sign of a second reason alone.
 
 `holds.py landed <owner>/<repo>` lists the open issues labelled `blocked` whose blockers have all
 landed and that nothing else it reads holds, for the repository's owner to decide. It changes
-nothing on GitHub. `release` and `landed` read only the comments of trusted authors, so an
+nothing on GitHub. All three read only the comments of trusted authors, so an
 outsider's comment neither lists an issue, nor releases one, nor takes one off the list.
 
 ## Dependency reviews
