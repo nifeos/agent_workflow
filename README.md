@@ -470,14 +470,17 @@ kernel and system administration calls, and an environment built from nothing bu
 caller's `systemd-run --scope -p MemoryMax=` does not bound a podman container, so `--memory` does.
 podman starts with an environment and a configuration of the script's own, so nothing of the
 caller's reaches it. It is layer 2 of #158, tracked in #242. The network allowlist is part 2:
-`script/sandbox_egress.py` holds its proxy, and `run` does not use it yet.
+`script/sandbox_egress.py` holds its proxy and its forwarder, and `run` does not use them yet.
 
 `script/sandbox_egress.py` is an HTTP CONNECT proxy that listens on a Unix socket outside a
 sandbox. It admits `github.com` and `api.github.com` on port 443, as exact names, connects only to
 a public address and logs one line for each request. The model hosts are not among the two: a
 proxy of this kind cannot read what TLS carries, so it limits a session to a front end and not to a
-site, and the front ends of the model hosts also serve other sites. Nothing uses the module yet,
-and its one command is `--selftest`.
+site, and the front ends of the model hosts also serve other sites.
+`script/sandbox_egress.py forward --socket PATH -- COMMAND` is the other end, for the first process
+inside the sandbox: it listens on the loopback, offers itself as `HTTPS_PROXY` and carries each
+connection to that socket. It decides nothing, since the boundary is the sandbox's lack of a
+network and the proxy outside. Nothing uses the module yet.
 
 Everything a sandbox writes is tainted: a process outside a sandbox never runs git, opencode, an
 editor or anything else that reads repository configuration or hooks in a session directory,
@@ -1090,6 +1093,13 @@ way (exit 3 when `NotRendered` is raised). `script/visible_text render <file>` p
 to GitHub's Markdown rendering API and prints the HTML, and `script/visible_text fill-fixtures`
 renders the null `html` entries of `script/fixtures/visible_text/cases.json` and writes the file
 back.
+
+## Outside intake
+
+`agents/intake/scripts/intake_sessions.py` records each session of the intake role and caps them
+(#170, meet outside issues with a low-privilege intake agent): in a day, 30 sessions in all, 5 for
+one account and 3 for one item. The record is `agent_workflow/intake.json` under `$XDG_STATE_HOME`,
+or `~/.local/state`. Nothing starts the role yet.
 
 ## Starting context
 

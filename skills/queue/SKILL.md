@@ -418,6 +418,10 @@ since this host has no session or worktree of it, and no pass on its own host st
 `script/orchestrator pass --dry-run` prints `skip opus` with the reason for a lane that is not due
 or whose owner line names an agent.
 
+An issue that is security work and has no pull request carries the label `security`, which a
+repository owner sets (`agents/repo-owner.md`, test 6). The maintainer starts its first senior.
+Over a `claude_seniors` of 0 the launcher refuses an opencode senior on it.
+
 ## The junior waiter
 
 A senior that ends with `WAITING junior <session> on <owner>/<repo>#<N>` has left a junior running
