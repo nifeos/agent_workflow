@@ -81,7 +81,7 @@ UNFINISHED_CALL = ([], {'q': '-f', 'owner': '-f', 'name': '-f', 'number': '-F'})
 BOARD_CALL = ([], {'q': '-f'})  # read_board; no page follows here
 
 # What `take_lock` sends after the name of the label it creates.
-LOCK_LABEL_FIELDS = ['-f', 'color=ededed', '-f',
+LOCK_LABEL_FIELDS = ['-f', 'color=88cc44', '-f',
                      'description=Held while lease.py writes the lease table.']
 
 # The issue fields and types of every organization here, as `triage.NATIVE_QUERY` asks for them.

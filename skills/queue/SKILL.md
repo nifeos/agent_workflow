@@ -434,7 +434,7 @@ the lane one that a pass finds. When a listed file or the closed issue shows the
 (`it changes <path>`, `its issue is <issue>`, or `it carries the security label` where only the
 issue has it), it adds the label with
 `gh api -X POST repos/<owner>/<repo>/issues/<N>/labels -f 'labels[]=security'`, after
-`gh label create security -R <owner>/<repo>` where the repository has no such label. When the reason
+`gh label create security -R <owner>/<repo> --color 00bbee` where the repository has no such label. When the reason
 is `its body says Security: yes` and the body does not state the class on one line of its own
 (`Security: yes`, with nothing more than a full stop or a reason in parentheses), it adds no label:
 it applies the test in `script/senior_model` and puts one such line, `Security: yes` or
@@ -1067,6 +1067,23 @@ ready or an untriaged issue only when the launcher would start its lane
 (`script/orchestrator_pass.py`, "THE SEATS"). The orchestrator's session keeps to the same values
 when it seats.
 
+A red main lifts a repository's rest. Whoever or whatever files the issue for a red main, a failure
+that every pull request there meets, sets the label `main-red` on it; a repository that has no such
+label gets it with `gh label create main-red -R <owner>/<repo>`. The label counts only on an issue
+by a trusted author. Set it when you file the issue: a pass counts seats from when the issue was
+opened, so on an issue older than two ended seats it lifts nothing. File a new issue then. When such
+an issue is due (`script/orchestrator_pass.py`, "THE SEATS"), the next pass seats that repository's
+owner before any other, whatever rest or `nothing-new` stands; `seat_skip`, a hold, `seats_max`, the
+slots, the daily limit and the cap on unfinished pull requests still apply. That seat's brief has
+these lines after the usual ones, with the issue for `<owner>/<repo>#<N>`:
+
+```
+The one exception is <owner>/<repo>#<N>, which says that main is red: triage it and start its
+lane before any other.
+```
+
+The orchestrator's session, where it seats, does the same.
+
 A repository also gets its owner when tests 1 and 2 hold and `agents/repo-owner/scripts/ruling.py
 asks <owner>/<repo>` prints a line whose second word is `owner` or `review`, whatever test 4
 says: an ask waits on the owner.
@@ -1083,7 +1100,7 @@ starts the seat with `script/opencode_junior start <checkout> <brief> --agent re
 <session> --line --timeout 280`, in a shell call whose tool timeout is 300000 milliseconds. Exit 2
 (`repo-owner <session> running <owner>/<repo>`) means run `wait` again. Only when `wait` prints
 `repo-owner <session> succeeded` or `failed` does it check the next repository. The seat's brief
-names no item:
+names no item, save that of a repository with a due `main-red` issue:
 
 ```
 Take the seat for <owner>/<repo> and run one turn as agents/repo-owner.md says: the start of
