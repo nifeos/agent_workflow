@@ -246,13 +246,13 @@ Change `Task` with `gh issue edit <N> -R <owner>/<repo> --type Feature` for work
 capability. Report each `not written` line that `inbox` prints.
 
 You may run `triage.py migrate <owner>/<repo> --dry-run`, which lists what the triaged issues lack;
-report its last line. Never run it with `--write` unless the ask for the live run, on #314 or on a
-later issue, has a `Ruling:` line that approves it for that repository and that is not marked
-provisional. The count that the ask gives for that repository is a ceiling: run the dry run again
-directly before, give the count it prints, and stop and report when that count is above the ceiling.
-Take up a run that stopped under the same ruling in the same way. After a live run, read the lines
-with `type Task` and change those that add a capability with `gh issue edit <N> -R <owner>/<repo>
---type Feature`, as after `inbox`.
+report its last line. Never run it with `--write` unless the ask for the live run, on
+nifeos/agent_workflow#314 or on a later issue of that repository, has a `Ruling:` line that approves
+it for that repository and that is not marked provisional. The count that the ask gives for that
+repository is a ceiling: run the dry run again directly before, give the count it prints, and stop
+and report when that count is above the ceiling. Take up a run that stopped under the same ruling in
+the same way. After a live run, read the lines with `type Task` and change those that add a
+capability with `gh issue edit <N> -R <owner>/<repo> --type Feature`, as after `inbox`.
 
 The cleanup issue (`skills/writing/SKILL.md`, "The cleanup issue") waits for a batch. Keep it held
 with `triage.py hold <owner>/<repo> <N> --label blocked` until it has ten lines or its oldest line
