@@ -244,16 +244,15 @@ under "The watcher" (an armed pull request renders `queue` before its annotation
 state row), and either it is armed (`queue`), or it is ready with checks running and
 `script/pr_wait` would report no event on it now (not BEHIND, not DIRTY, no failed check). A
 Dependabot pull request that waits on a command's answer gets no `WAITING watch` line:
-`script/pr_wait` has no new-head event, so the next sweep's command test is its mover, and its row
-is `parked: sweep (dependabot command)`, recorded with `script/ownership_table set parked
-<owner>/<repo>#<N> sweep "dependabot command"`. The parked annotation renders in place of a
-GitHub-derived `lane <agent id>` mover; an armed pull request still renders `queue`. A pull
-request whose local state row holds a `watcher` annotation that holds by both tests keeps it and
-gets no line. A shepherd gives
-no `WAITING watch` line for a pull request whose local state row holds `parked: sweep (watch
-queued)` while `script/opencode_junior status` prints a `queued` line whose `owner=` is its
-launcher's owner string (it ends in its parent's UUID, or reads `none` when its parent is
-`none`): a queued request starts a watch run later.
+`script/pr_wait` has no new-head event, so the next sweep's `script/dependency_verdict stall` is its
+mover, and its row is `parked: sweep (dependabot command)`, recorded with
+`script/ownership_table set parked <owner>/<repo>#<N> sweep "dependabot command"`. The parked
+annotation renders in place of a GitHub-derived `lane <agent id>` mover; an armed pull request still
+renders `queue`. A pull request whose local state row holds a `watcher` annotation that holds by
+both tests keeps it and gets no line. A shepherd gives no `WAITING watch` line for a pull request
+whose local state row holds `parked: sweep (watch queued)` while `script/opencode_junior status`
+prints a `queued` line whose `owner=` is its launcher's owner string (it ends in its parent's UUID,
+or reads `none` when its parent is `none`): a queued request starts a watch run later.
 
 Whoever launched the shepherd reads its report, and whoever launched a senior reads the same line in
 its last comment (`agents/senior-engineer.md`, "Ready and arm"). For each
@@ -531,7 +530,7 @@ threads-open row instead of arming it. List the threads with the first query in
 | event | action |
 |---|---|
 | `check-failed`, and the log shows a flake or an infrastructure failure (a lost runner, a network timeout, a rate limit, or an `actions/checkout` that could not reach github.com) | re-run the failed jobs once (`gh run rerun <run> --failed`); a second failure on the same check routes as a real one, unless its log still shows the infrastructure signature. A job that failed in checkout did not read the change, so its name is not evidence about it |
-| `behind`, `dirty`, `check-failed`, `queue-unmergeable`, `ejected` or `threads-open`, on a pull request Dependabot opened | `behind` or `dirty`: first run the command test under "Dependency reviews"; when it finds nothing pending, comment `@dependabot rebase` on it, and its new head waits for a new review. Any other: report it to the maintainer. Never push to it, and never brief an agent to push to it or arm it |
+| `behind`, `dirty`, `check-failed`, `queue-unmergeable`, `ejected` or `threads-open`, on a pull request Dependabot opened | `behind` or `dirty`: first run `script/dependency_verdict stall` ("Dependency reviews"); when it prints `clear` and `script/dependency_verdict read` does not print `flagged` or `needs-lane`, comment `@dependabot rebase` on it, and its new head waits for a new review. When `read` prints `flagged`, act on that row, and comment `@dependabot rebase` only once its ruling accepts the head. `check-failed`: run `script/dependency_verdict stall` and then `read`, as "Dependency reviews" says. On `needs-lane`, `flagged` or `none`, act on that row. On `nothing-flagged`, do not arm it: when the log shows that code in this repository fails to compile or fails a test because of the new version, act on the `needs-lane` row; for any other cause, report it to the maintainer. Any other event: report it to the maintainer. Never push to it, and never brief an agent to push to it or arm it |
 | `unarmed` or `auto-merge-off`, and the pull request is ready and green, and Dependabot did not open it | report one from a fork to the maintainer; otherwise arm it, by the table above; with an unresolved review thread, take the threads-open row instead |
 | `unarmed` or `auto-merge-off` on a pull request Dependabot opened (`dependabot[bot]`) | "Dependency reviews" below |
 | `behind` or `dirty` with a mechanical cause (main to merge in, a CHANGELOG conflict, a pin bump) | a `junior-engineer`, with a short specification in its brief |
@@ -609,7 +608,8 @@ no other mover that reads the code. From a checkout of nifeos/agent_workflow, ru
 | `none`, with `no-review` or `older-head` | launch a `pull-request-reviewer` with the brief `dependency <pull request URL>`; the mover is `lane <its agent id>`; when it ends, run `read` again. A reviewer start refused for a slot is not queued: start it again at the next check. One review per head: when a reviewer you launched for this head has ended and `read` still gives `none`, report the pull request to the maintainer and launch no other |
 | `none`, with `malformed` | report the review's URL to the maintainer; launch no second review |
 | `nothing-flagged` | when the repository calls the arm workflow (`gh api repos/<owner>/<repo>/contents/.github/workflows/arm.yml` succeeds), arm at the commit it names: `gh pr merge <N> -R <owner>/<repo> --auto --<method> --match-head-commit <sha>`, with `--merge` or `--squash` as the table under "Arming, per repository" gives; then start `script/pr_wait` where its exit reaches you ("The watcher"), and the mover is `queue`. Otherwise, or in a repository whose row there is not a `gh pr merge` command, report it to the maintainer instead: without the arm workflow nothing disarms the pull request when Dependabot pushes a newer version to it |
-| `flagged` | report the review's URL to the maintainer and park it, `parked: architect <review URL>`; never arm it |
+| `flagged` | never arm it on the verdict. First look for a ruling that covers the head `read` prints. A ruling counts when its `Ruling:` line is by a trusted person, has no `(provisional)` mark, is newer than the trusted `Ask:` it answers and than every other trusted `Ask:` for a flagged review on the pull request, and the item carries `architect-ruled`. It covers the head that ask names, and a newer head whose own `flagged` review names the same dependencies, old and new versions, checksums or commits, and flagged items. An ask with no ruling yet covers a newer head by the same test: comment the new review's URL and head, post no second ask, and change no label. When neither a ruling nor a waiting ask covers the head, post one (`skills/writing/SKILL.md`, "Asking for a ruling") with `Fails the two-way test: security and trust; <why>`, which gives the review's URL, the head, each dependency with its old and new version and checksum or commit, and each flagged item, and asks whether to accept the bump at that head or to close the pull request; then add `blocked`. When an ask waits for its ruling, route it as "a decision" in "Routing". When it accepts and covers the head `read` prints: when the review has a section `## Work for a lane`, act as the `needs-lane` row says; otherwise mark the pull request ready if it is a draft, remove `blocked` when no other hold in "Arming" explains it, and act as the `nothing-flagged` row says. Any other newer head needs a new review and a new ask. When the ruling that answers the newest such ask says to close the pull request, close it. Any other ruling is the repository owner's to carry out |
+| `needs-lane` | nothing is flagged, and callers in this repository must change for the new version. Never arm it, never push to it and never park it as `architect`. When no trusted comment on it opens `Dependency lane:`, file an issue in its repository with the Work form: it links the pull request and the review, names each dependency with its new version and `Cargo.lock` checksum or commit, and orders a lane to make the bump and fix the callers in a pull request of its own. Copy no upstream text into it. Then comment `Dependency lane: <the issue's URL> for <the review's URL>`. When such a comment is there but its newest names another review, comment the new versions, checksums or commits and the new review's URL on that issue, or file a new one if it is closed, and post the line again with the new review's URL. The row is `parked: sweep (lane issue)`; Dependabot closes its pull request once the default branch has the version |
 | `refused` | report it to the maintainer: Dependabot did not open it; never arm it by this table |
 | `closed` | drop the row |
 | no line, exit 1 or 2 | report the error line to the maintainer; launch nothing and arm nothing |
@@ -619,28 +619,32 @@ as `older-head`. Arm a pull request with the label on only by this table. In
 partsfoundry/crate-workflows, `arm.yml` is the reusable workflow itself and
 `arm-this-repository.yml` calls it, so the same test holds there.
 
-A `@dependabot rebase` or `@dependabot recreate` comment is answered when Dependabot pushes a new
-head. One without a new head after one sweep is a stall, not a wait, whether or not Dependabot
-reacted to it. Read the newest such comment or stall note, and the head:
+Dependabot answers a `@dependabot rebase` or `@dependabot recreate` comment by pushing a new head. A
+command with no new head after 60 minutes is a stall. Before `script/dependency_verdict read`, and
+before any new command, run `script/dependency_verdict stall <owner>/<repo>#<N>` and act on the
+first word it prints:
 
-```
-gh api repos/<owner>/<repo>/issues/<N>/comments --paginate --jq '.[] | select(.body | test("^(@dependabot (rebase|recreate)|Dependabot stall:)")) | "\(.id) \(.created_at) \(.body | split("\n")[0])"' | tail -1
-gh pr view <N> -R <owner>/<repo> --json commits --jq '.commits[-1].committedDate'
-```
+| first word | action |
+|---|---|
+| `clear` | nothing is pending: go on to the table above, or post the command the routing table gives |
+| `wait` | post nothing and launch no review; the row is `parked: sweep (dependabot command)` |
+| `recreate` | comment `@dependabot recreate`; the same row |
+| `note` | a first stall, which waits for the base branch to move: comment the text after the target, exactly; the row is `parked: sweep (dependabot stall)` |
+| `parked` | the base branch has not moved since the note: change nothing; the same row |
+| `rebase` | it has moved: comment `@dependabot rebase`, and the test runs again from the start; the row is `parked: sweep (dependabot command)` |
+| `ask` | a second stall: post an `Ask:` (`skills/writing/SKILL.md`, "Asking for a ruling") that names the commands and times it prints, and asks whether to close the pull request (A) or to keep it open and try `@dependabot rebase` again (B). For a group update the next scheduled Dependabot run opens it again. For one dependency Dependabot does not propose a closed version again, so the option to close comes with an issue for a lane, as the `needs-lane` row files it. It is a two-way door: leave out the `Fails the two-way test:` line, add `blocked`, and the repository owner rules it. The row is `parked: sweep (owner ask)` |
+| `asked` | when no trusted `Ruling:` is newer than the ask, route it as "a decision" in "Routing". When one is, remove `blocked` when no other hold in "Arming" explains it, and carry the ruling out: close the pull request, after filing the lane's issue where the `ask` row requires one; or, when it stays open, mark it ready if it is a draft and comment `@dependabot rebase`, and the test runs again from the start |
+| `closed`, `refused`, or no line with exit 1 or 2 | as the table above says |
 
-Run this test before `script/dependency_verdict read`, and before any new command:
-
-- The newest is a `Dependabot stall:` note, and the head is older than it: the stall is already
-  reported and the row stays `parked: architect <that note's URL>`. Change nothing.
-- The newest is a command, the head's `committedDate` is older than its `created_at`, and it is
-  under 60 minutes old: the pull request waits for Dependabot. The row reads `parked: sweep`; post
-  nothing and launch no review.
-- The same, at least 60 minutes old: it is a stall. A stalled `@dependabot rebase` gets one comment
-  `@dependabot recreate`, and the row stays `parked: sweep`. For a stalled `@dependabot recreate`,
-  comment `Dependabot stall: recreate at <created_at> got no new head`, report the pull request to
-  the maintainer, and park it, `parked: architect <that comment's URL>`; post no third command.
-- Otherwise (no such comment, or a head newer than it) nothing is pending: go on to the table
-  above, or post the command the routing table gives.
+The cause of a stall is a command that never reached Dependabot. It puts a thumbs-up on a command
+within seconds of receiving it. In 18 commands on 12 pull requests (2026-11-25 to 2026-12-21), each
+of the 11 with a thumbs-up got a new head or a reply, and none of the 7 without one did. The account
+and the text were the same: on 2026-12-20 a command at 18:16:46Z on
+[extensible_host_controller_interface#72](https://github.com/partsfoundry/extensible_host_controller_interface/pull/72)
+got no reaction, and one a second later on
+[generational_table#57](https://github.com/partsfoundry/generational_table/pull/57) did. A branch
+that someone else changed is not the cause: Dependabot answers that with a thumbs-up and a comment.
+So the same command, posted again, can work.
 
 ## The ownership table
 
@@ -904,14 +908,17 @@ Each sweep runs these steps:
 5. For each draft, read its hold paragraph and check every item it waits on. Mark each finished draft
    ready ("The finished draft"), and put an ask on each stalled one ("The stalled draft"). A draft
    that "The finished draft" calls finished or nearly finished is never a stalled one.
-6. List the open pull requests Dependabot opened (`gh search prs --owner nifeos --owner partsfoundry
-   --state open --author app/dependabot`). Route each that is not armed by "Dependency reviews",
-   the command test there first. Check each that is armed as follows; when a `gh` call or the
+6. List the open pull requests Dependabot opened
+   (`gh search prs --owner nifeos --owner partsfoundry --state open --author app/dependabot`). Route
+   each that is not armed by "Dependency reviews", `script/dependency_verdict stall` first. One that
+   `read` calls `nothing-flagged` and that has a failed check takes the `check-failed` row in
+   "Routing" instead of being armed. Check each that is armed as follows; when a `gh` call or the
    script fails (exit 1 or 2), report the error line to the maintainer and change nothing.
-   - Labelled `dependency-review`, or in a repository that does not call the arm workflow (the
-     test under "Dependency reviews"): run `script/dependency_verdict read`. Unless it prints
-     `nothing-flagged`, disarm it (`gh pr merge <N> -R <owner>/<repo> --disable-auto`) and route
-     it by "Dependency reviews".
+   - Labelled `dependency-review`, or in a repository that does not call the arm workflow (the test
+     under "Dependency reviews"): run `script/dependency_verdict read`. Unless it prints
+     `nothing-flagged`, or prints `flagged` and its ruling accepts and covers this head as the
+     `flagged` row says, disarm it (`gh pr merge <N> -R <owner>/<repo> --disable-auto`) and route it
+     by "Dependency reviews".
    - Otherwise the arm workflow armed it as our own. Read the newest run of the repository's caller
      (`arm.yml`, or `arm-this-repository.yml` in partsfoundry/crate-workflows) for its head:
      `gh run list -R <owner>/<repo> --workflow <caller> --commit <head sha> --limit 1 --json
