@@ -672,7 +672,7 @@ def own_of(facts, fail=None):
                 return said(0)
             return said(1, stderr='gh: Not Found (HTTP 404)')
         name = facts['new']['trustpub_data']['repository']
-        if path == f'repos/{name}/actions/runs/42':
+        if path.startswith(f'repos/{name}/actions/runs/'):
             data = facts['run']
         elif '/compare/' in path:
             data = {'status': facts['status']}

@@ -614,14 +614,23 @@ no other mover that reads the code. From a checkout of nifeos/agent_workflow, ru
 | `closed` | drop the row |
 | no line, exit 1 or 2 | report the error line to the maintainer; launch nothing and arm nothing |
 
-An `Ask:` about a flagged review or a stalled command is overtaken when it still waits for its
-ruling, a newer head than the one it is about is there, and `read` prints `nothing-flagged` or
-`needs-lane` at that head. Before you act on either row, withdraw it: comment
+A clean review does not clear a flagged item. When an `Ask:` about a flagged review, ruled or not
+but not withdrawn, names a dependency with a flagged item, and the new review names that dependency
+at the same new version and checksum or commit, act as the `flagged` row says, whatever word `read`
+prints: in that row's tests, the items flagged in the older review count as flagged in the new one.
+Once a ruling that covers the head accepts them, the row of the word `read` prints applies.
+
+An `Ask:` is overtaken when it still waits for its ruling, `read` prints `nothing-flagged` or
+`needs-lane` at a newer head than the one it is about, and it is about a stalled command, or about a
+flagged review of which the paragraph above holds nothing. Before you act on either row, withdraw
+each overtaken ask with a comment of its own:
 `Ask withdrawn: <the ask's URL> is about <the older head>; <the new review's URL> judges <the head>`,
-and when no other ask waits, remove `needs-architect`, and remove `blocked` when no other hold in
+with the URL exactly as GitHub gives it, since `ruling.py asks` reads this line and lists the ask no
+more. When no other ask waits, remove `needs-architect`, and remove `blocked` when no other hold in
 "Arming" explains it. On `nothing-flagged`, then mark the pull request ready if it is a draft,
 before arming it. An ask about anything else is not overtaken, and holds the pull request as before.
-A ruling that comes after the withdrawal is the repository owner's to carry out.
+A withdrawn ask neither waits nor covers a head. A ruling that comes after the withdrawal is the
+repository owner's to carry out.
 
 Leave the label on: a push disarms the pull request and needs a new review, which `read` reports
 as `older-head`. Arm a pull request with the label on only by this table. In
