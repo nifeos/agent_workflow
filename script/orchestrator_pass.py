@@ -321,9 +321,10 @@ each repository it drops, `skip <repository> <reason>`.
 
 BUGS. A record that is `hand-off-starting` is counted and never touched; a person looks at it. An
 edit that somebody else makes to the body of a pull request between the read and the write of a
-return is lost. A repository has the label `security` only once `triage.py security` has run there,
-so a security lane without the label is told apart only by its junior's Claude parent; one wrongly
-launched on Flash gets a Flash senior again. A junior whose
+return is lost. A repository has the label `security` only once an agent has created it there
+(`triage.py security`, or "The Opus senior" in `skills/queue/SKILL.md`), so a security lane without
+the label is told apart only by its junior's Claude parent; one wrongly launched on Flash gets a
+Flash senior again. A junior whose
 launcher was killed still reads `running`, and a pass leaves it for the sweep. A pull request that
 GitHub does not know is asked for again in every pass until its end is `RETURN_HOURS` old, or, when
 a pass has released its lane, until a person removes its record from `pass.json`. A released lane

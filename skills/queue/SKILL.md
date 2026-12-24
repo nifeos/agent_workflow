@@ -423,16 +423,16 @@ pass on its own host starts it. While an `Ask:` waits, the maintainer starts the
 the ruling says so (option B). `script/orchestrator pass --dry-run` prints `skip opus` with the
 reason for a lane that is not due or whose owner line names an agent.
 
-On such a host, the agent that routes an `opus` arm, or whose start the launcher answers with
-`senior refused: <reason>; a security lane takes a Claude Opus senior`, makes the lane one that a
-pass finds. When a listed file or the closed issue shows the class (`it changes <path>`,
-`its issue is <issue>`, or `it carries the security label` where only the issue has it), it adds the
-label with `gh api -X POST repos/<owner>/<repo>/issues/<N>/labels -f 'labels[]=security'`, after
-`gh label create security -R <owner>/<repo>` where the repository has no such label. When the reason
-is `its body says Security: yes` and no line of the body begins so, it adds no label: it applies the
-test in `script/senior_model` and puts one line that begins `Security: yes` or `Security: no` in the
-body. After `Security: no` it runs the refused start again in the same turn, since the edit hides
-the lane from the next sweep. It still names the lane in its report.
+On such a host, the agent that routes an `opus` arm, or whose start with `--pull-request` the
+launcher answers with `senior refused: <reason>; a security lane takes a Claude Opus senior`, makes
+the lane one that a pass finds. When a listed file or the closed issue shows the class (`it changes
+<path>`, `its issue is <issue>`, or `it carries the security label` where only the issue has it), it
+adds the label with `gh api -X POST repos/<owner>/<repo>/issues/<N>/labels -f 'labels[]=security'`,
+after `gh label create security -R <owner>/<repo>` where the repository has no such label. When the
+reason is `its body says Security: yes` and no line of the body begins so, it adds no label: it
+applies the test in `script/senior_model` and puts one line that begins `Security: yes` or
+`Security: no` in the body. After `Security: no` it runs the refused start again in the same turn,
+since the edit hides the lane from the next sweep. It still names the lane in its report.
 
 An issue that is security work and has no pull request carries the label `security`, which a
 repository owner sets (`agents/repo-owner.md`, test 6). The maintainer starts its first senior.
