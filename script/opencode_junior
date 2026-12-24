@@ -49,7 +49,9 @@ it go, and a bad policy file stops both.
 The host's route file, which `OPENCODE_CONFIG` names, may set routes and nothing else: the provider
 `gateway` and a model for `junior-engineer` and `repo-owner`, in the closed form that
 `check_route_file` holds. `start`, `continue`, `drain`, `junior-start` and `status` refuse any
-other file, and a run reads a copy of what was checked.
+other file, and a run reads a copy of what was checked. A host moves a role to its own route with
+that file and the one `REPO_OWNER_CONFIG` names (README, "A gateway of the host"); the note of a
+role so moved says that its trailer replaces the one the brief names.
 
 The opencode binary is `$OPENCODE_BIN` when set, else `opencode` on `PATH`, else
 `~/.opencode/bin/opencode`; none found is exit 1 with `opencode_junior: opencode not found`.
@@ -98,8 +100,9 @@ whose id names no snapshot when its row states none: the launcher never writes a
 pin, and the refusal says to name the snapshot in the row. A brief whose first line is already an
 Agent line is refused: the launcher alone writes it. The title defaults to
 `junior <basename of worktree>`; with a title, opencode calls no title model.
-`--model` is passed only when given; the default is the junior's route in `ROUTES`
-(`vercel/deepseek/deepseek-v4.1-flash-1017`). It never passes `--auto`: the agent's
+opencode is always given `--model`, with the model that the launcher records: `--model`, else the
+role's route, the junior's being `vercel/deepseek/deepseek-v4.1-flash-1017` as shipped. It never
+passes `--auto`: the agent's
 permissions deny every tool they do not allow, so nothing asks.
 
 `continue` first runs `opencode session export <session>` in the worktree and refuses, with exit 2
@@ -120,9 +123,14 @@ can be continued only in the directory it began in. It refuses, with
 `opencode_junior: bad session '<session>'`, a session that is not `ses_` and 26 letters or digits,
 since the session names its lock file. Then it runs the same command as
 `start` with `--session <session>` and the message text, and no `--title`. The message opens with
-the note the role gets: the trailer note of the model the continue runs (`--model`, else the
-detached session's recorded model, else the role's route in `ROUTES`), or, for a read-only role, the
-note that it writes nothing, commits nothing and pushes nothing. A blank line and the message
+the note the role gets: the trailer note of the model the continue runs, or, for a read-only role,
+the note that it writes nothing, commits nothing and pushes nothing. That model is `--model`; else
+the session's recorded model, from its state file or, without one, its ledger row, when `TRAILERS`
+has a row for it; else the role's route in `ROUTES`. opencode is given it with `--model` either way,
+since without that it runs the one it last stored for the session. A session whose recorded model
+has no row, continued without `--model`, goes on with the role's route and says so on stderr. A
+foreground continue of a session with a state file writes the model it runs into that file, under
+the session's lock and before opencode starts. A blank line and the message
 follow; a model with no row, or one whose trailer cannot name the snapshot that runs, is refused
 before anything runs. The role is the one the session's ledger row records, so a session a launcher
 started as another agent resumes as that agent; a session with no row resumes as `junior-engineer`.
@@ -196,9 +204,8 @@ lock that can be taken means the launcher is gone, whatever became of its pid. `
 needs `--pull-request <owner>/<repo>#<N>`, `--repository <owner>/<repo>` or
 `--issue <owner>/<repo>#<N>`, except with `--agent shepherd`: a detached sweep names none of the
 three, and its state holds null for each. `continue --detach`
-needs a session that a detached `start` made and whose launcher is gone; a `--model` it is given is
-recorded, and without one it keeps the session's model, and opencode is given that model either way,
-since without `--model` it runs the one it last stored for the session. A session the launcher
+needs a session that a detached `start` made and whose launcher is gone; the model it runs, by the
+rule above, is recorded. A session the launcher
 started cannot start another, nor run or detach one: `start`, `continue`, `drain`, `junior-start`
 and `--detach` are refused in any process that belongs to it, because the child would die with the
 tool call that ran it, and a detached launcher with that call's process namespace; launch the child
@@ -624,6 +631,7 @@ The built-in `ROUTES` and `TRAILERS` tables are the fallback when no repo-owner 
 exists. When `agents/repo-owner/config.toml` is present, or `REPO_OWNER_CONFIG` names a file, its
 `[models.routes]` and `[models.trailers]` entries overlay the built-in tables key by key before any
 command runs. An explicit `REPO_OWNER_CONFIG` path that is missing or malformed is refused.
+`check` and `agent` are the exceptions: they use the shipped routes, whatever the environment says.
 
 `research-gatherer` gathers research on DeepSeek V4.1 Flash 1017 (nifeos/agent_workflow#54): it
 reads documents, code
@@ -756,9 +764,10 @@ launched session the check trusts the caller's environment: `AGENT_WORKFLOW_LEDG
 them. A stale pid that another launcher without a row now has is still signalled. The names `stop`,
 `STOP_MARK`, `run_stop`, `with_stop_mark` and `stopped_by` are provisional, minted 2026-12-24 (UTC)
 by lane/276-stop-session.
-A run reads the launcher's checked copy of the route file, not the host's file. The rule does not
-contain a session of the same user, which can write the copy, as the paragraph on the caller's
-interpreter says.
+An agent ID minted by a session without the host's variables, for a junior that a pass then starts,
+has the shipped model in the agent ledger. The session's state has the right one. A run reads the
+launcher's checked copy of the route file, not the host's file. The rule does not contain a session
+of the same user, which can write the copy, as the paragraph on the caller's interpreter says.
 `opencode run` with stdin left open hangs at start with no output, so the launcher gives it
 /dev/null. `--model` other than the default runs without a pinned provider unless
 `opencode/opencode.json` pins it. The cost line is opencode's own sum at the price opencode holds
@@ -801,8 +810,8 @@ no comment can write one, but any process of the same user can, as it can write 
 also unsets the two variables can withdraw or use up a hand-off that is not its own; no model runs.
 Meanwhile the
 orchestrator's queue is machine-local and its disk prune runs a policy command, so the policy is
-part of what a machine trusts. A `continue --detach` with `--model` records that model, and
-later detached `continue`s of the session run on it. The junior's row is minted before opencode
+part of what a machine trusts. A `continue` with `--model` records that model in the state file of
+the session, when it has one, and later `continue`s of the session run on it. The junior's row is minted before opencode
 starts, so a junior whose opencode fails to start, or whose detached launcher fails, keeps a row
 with no session behind it. The ledger is the machine's: a junior's senior is in it only when both
 run on the same machine. A read-only role holds no `shell`, so it cannot run a command to reach a
@@ -1046,7 +1055,7 @@ BUILTIN_TRAILERS = {
     },
     # The provider the routes named before nifeos/agent_workflow#429: these rows let an older
     # session still be read, and opencode/opencode.json keeps its pins. `continue` runs a detached
-    # session on the model its state names, so `--model vercel/...` is what moves one.
+    # session on its recorded model, so `--model vercel/...` is what moves one.
     'openrouter/deepseek/deepseek-v4.1-flash-1017': {
         'name': 'DeepSeek V4.1 Flash',
         'address': 'noreply@deepseek.com',
@@ -1604,7 +1613,8 @@ def tail(path, n=20):
 
 def summary(events, code, log_path, info, err_path, recovered=False):
     """`(text, exit)` for a finished run; `code` is opencode's exit code or 'timeout'. With
-    `recovered`, the error lines begin with `recovered `."""
+    `recovered`, the error lines begin with `recovered `. A run that used tokens and whose cost is 0
+    has no price, so its line is `cost unknown`."""
     exit_code = 1 if code == 'timeout' else code
     session = next((e['sessionID'] for e in events
                     if isinstance(e.get('sessionID'), str) and e['sessionID']), None)
@@ -1623,7 +1633,11 @@ def summary(events, code, log_path, info, err_path, recovered=False):
         cache = tokens['cache']
         lines.append('tokens input={} output={} reasoning={} cache_read={} cache_write={}'.format(
             tokens['input'], tokens['output'], tokens['reasoning'], cache['read'], cache['write']))
-        lines.append(f'cost {cost}' if cost is not None else 'cost unknown')
+        counts = [tokens['input'], tokens['output'], tokens['reasoning'], cache['read'],
+                  cache['write']]
+        # tokens with a cost of 0 have no price, as `script/canary` judges it
+        unpriced = cost == 0 and any(number(count) and count > 0 for count in counts)
+        lines.append('cost unknown' if cost is None or unpriced else f'cost {cost}')
     except (KeyError, TypeError):
         lines += ['tokens unknown', f'cost {cost}' if cost is not None else 'cost unknown']
     for e in events:
@@ -2764,10 +2778,22 @@ def trailer(model, table=None):
     return f'Co-Authored-By: {name} <{row["address"]}>'
 
 
-def trailer_note(line):
-    return (f'Launcher note (script/opencode_junior): sign every commit with exactly this '
-            f'trailer, as its last line: {line}. If your brief names another, stop and report '
-            f'the difference.')
+def trailer_note(line, replaces=False):
+    note = (f'Launcher note (script/opencode_junior): sign every commit with exactly this '
+            f'trailer, as its last line: {line}. ')
+    if replaces:
+        return note + ('This host runs your role on another model than the shipped one, so this '
+                       'trailer replaces the one that your brief names: that difference is no '
+                       'reason to stop. The same holds for NIFE_CLAIM_MODEL: give it the name and '
+                       'address of this trailer.')
+    return note + 'If your brief names another, stop and report the difference.'
+
+
+def host_route(role, model):
+    """Whether `model` is the route of `role` in `ROUTES` and not its shipped route.
+
+    Name: provisional, minted 2026-12-24 (UTC)."""
+    return ROUTES.get(role) == model and resolve_models(env={})[0].get(role) != model
 
 
 def read_only_note(role):
@@ -2788,12 +2814,13 @@ def launcher_notes(role, host, agent, line, model=None):
                 SENIOR_NOTE.format(name=CLAUDE_SENIORS[model])]
     if model in CLAUDE_CODE_MODELS:
         return [trailer_note(line)]
-    return [owner_note(host, agent), trailer_note(line)]
+    return [owner_note(host, agent), trailer_note(line, replaces=host_route(role, model))]
 
 
 def continue_message(model, message, role=AGENT):
     """The message `continue` sends: the note that role gets, then `message`."""
-    note = read_only_note(role) if read_only(role) else trailer_note(trailer(model))
+    note = (read_only_note(role) if read_only(role)
+            else trailer_note(trailer(model), replaces=host_route(role, model)))
     return note + '\n\n' + message
 
 
@@ -2991,9 +3018,12 @@ def resolve_models(env=None, config_path=REPO_CONFIG_PATH):
     return routes, trailers
 
 
-def configure_models():
-    """Overlay ROUTES and TRAILERS from the repo-owner configuration for this command."""
-    routes, trailers = resolve_models()
+def configure_models(env=None):
+    """Overlay ROUTES and TRAILERS from the repo-owner configuration for this command.
+
+    `check` and `agent` pass `env={}`, so they use the shipped routes, and a missing or bad
+    `REPO_OWNER_CONFIG` is not noticed there; every other command refuses it."""
+    routes, trailers = resolve_models(env)
     ROUTES.clear()
     ROUTES.update(routes)
     TRAILERS.clear()
@@ -3540,7 +3570,7 @@ def start_run(args, admitted, held):
     title = args.title or f'junior {os.path.basename(os.path.abspath(named))}'
     message = '\n'.join([ids.brief_line(agent, parent),
                          *launcher_notes(role, host, agent, line, model)])
-    run_args = ['--session', session, '--title', title, *model_args(args.model),
+    run_args = ['--session', session, '--title', title, *model_args(model),
                 '--', message + '\n\n' + brief]
     prompt = message + '\n\n' + brief
     if not args.detach:
@@ -4154,16 +4184,18 @@ def run_continue(args):
     ids = load_agent_id()
     role = session_role(ids, args.session)
     row_model = session_model(ids, args.session)
+    state = read_state(session_path(args.session, '.json'))
     if args.detach:
-        state = read_state(session_path(args.session, '.json'))
         if state is None:
             raise Failure(f'no detached session {args.session}')
         if launcher_running(args.session):
             raise Failure(f'session {args.session} is still running')
-    if args.detach:
-        model = args.model or state.get('model') or role_model(role)
-    else:
-        model = args.model or role_model(role)
+    recorded = row_model if state is None else state.get('model')
+    kept = recorded if recorded in TRAILERS else None
+    model = args.model or kept or role_model(role)
+    if args.model is None and not args.detach:
+        # a session that ran a Claude model is refused for that, whatever its role may start
+        refuse_continue_claude(recorded)
     refuse_model(model, role)
     refuse_continue_claude(model)
     refuse_continue_claude(row_model)
@@ -4192,13 +4224,19 @@ def run_continue(args):
                           f'no directory')
         raise Refusal(f'no session {args.session} in {args.worktree}; no row exists for the '
                       f'session')
+    if args.model is None and recorded and not kept:
+        print(f'opencode_junior: {args.session} ran on {recorded}, which has no trailer row here; '
+              f'it goes on with {model}', file=sys.stderr)
+    run_args = ['--session', args.session, *model_args(model), '--', message]
     if not args.detach:
         fd = take_lock(session_path(args.session, '.lock'))
         try:
-            text, exit_code, code = run_junior(
-                binary, args.worktree,
-                ['--session', args.session, *model_args(args.model), '--', message],
-                args.timeout, role, override=override)
+            path = session_path(args.session, '.json')
+            stored = read_state(path)
+            if stored is not None:
+                write_state(path, dict(stored, model=model))
+            text, exit_code, code = run_junior(binary, args.worktree, run_args, args.timeout, role,
+                                               override=override)
         finally:
             os.close(fd)
         if getattr(args, 'line', False):
@@ -4210,8 +4248,6 @@ def run_continue(args):
         else:
             sys.stdout.write(text)
         return exit_code
-    run_args = ['--session', args.session,
-                *model_args(model), '--', message]
     state.update(runs=state['runs'] + 1, status='running', agent=role, model=model,
                  started=utc_now(), ended=None, exit=None, summary=None, launcher_pid=None)
     return detach(session_path(args.session, '.json'), state,
@@ -5087,7 +5123,10 @@ def main(argv):
     if argv[1:] == ['--selftest']:
         return selftest()
     try:
-        configure_models()
+        if argv[1:2] in (['check'], ['agent']):
+            configure_models({})
+        else:
+            configure_models()
         command, ns = parse(argv[1:])
         if command in ROUTE_FILE_COMMANDS:
             check_route_file()
@@ -6358,6 +6397,357 @@ def selftest_nested_reviewers(expect):
                 os.environ[name] = value
 
 
+def capture(tmp):
+    """The environment that has fake_opencode write down what it was given: `words` returns the
+    words before `--`, the first paragraph of the prompt and `OPENCODE_CONFIG`, then forgets them.
+    Name: provisional, minted 2026-12-24 (UTC)."""
+    paths = [os.path.join(tmp, 'capture.' + name) for name in ('args', 'prompt', 'config', 'done')]
+    args, prompt, config, done = map(shlex.quote, paths)
+    env = {'FAKE_OPENCODE_EXPORT': '1', 'FAKE_OPENCODE_SAY': 'Outcome: done',
+           'FAKE_OPENCODE_RUN': (f'ps -ww -o args= -p $PPID > {args}; '
+                                 f'printf %s "$FAKE_OPENCODE_PROMPT" > {prompt}; '
+                                 f'printf %s "${{OPENCODE_CONFIG-unset}}" > {config}; touch {done}'),
+           'FAKE_OPENCODE_RUN_DONE': paths[3]}
+
+    def words():
+        found = []
+        for path in paths:
+            try:
+                with open(path, encoding='utf-8') as f:
+                    found.append(f.read())
+                os.remove(path)
+            except FileNotFoundError:
+                found.append('')
+        given = found[0].split()
+        return (given[:given.index('--')] if '--' in given else given,
+                found[1].split('\n\n')[0], found[2])
+
+    return env, words
+
+
+def model_word(words):
+    """The word after `--model` in `words`, else None."""
+    return words[words.index('--model') + 1] if '--model' in words else None
+
+
+def selftest_routes(expect):
+    """Which model a run is given, with and without a host's own routes, against fake_opencode."""
+    script = os.path.abspath(__file__)
+    moved = 'gateway/deepseek-v4.1-flash'
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = os.path.join(tmp, 'tree')
+        os.mkdir(tree)
+        brief = os.path.join(tmp, 'brief.md')
+        with open(brief, 'w', encoding='utf-8') as f:
+            f.write('do the thing')
+        policy = os.path.join(tmp, 'policy.toml')
+        with open(policy, 'w', encoding='utf-8') as f:
+            f.write('[host]\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n\n'
+                    '[remediate]\nprune_command = ""\n')
+        given, words = capture(tmp)
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith('FAKE_OPENCODE_') and not key.startswith('GIT_')
+               and key not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
+                               'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'OPENCODE_CONFIG')}
+        env.update(given, OPENCODE_BIN=STAND_IN, XDG_CACHE_HOME=os.path.join(tmp, 'cache'),
+                   XDG_STATE_HOME=os.path.join(tmp, 'state'),
+                   XDG_CONFIG_HOME=os.path.join(tmp, 'config'),
+                   XDG_DATA_HOME=os.path.join(tmp, 'data'), AGENT_WORKFLOW_ORCHESTRATOR=policy,
+                   AGENT_WORKFLOW_LEDGER=os.path.join(tmp, 'agents.jsonl'),
+                   INSTALLATION_TOKEN_CONFIG=os.path.join(tmp, 'no-installation-tokens.toml'),
+                   GIT_CEILING_DIRECTORIES=os.path.dirname(os.path.realpath(tmp)))
+        ids = load_agent_id()
+        sessions = os.path.join(env['XDG_CACHE_HOME'], 'agent_workflow', 'opencode', 'sessions')
+
+        def state_file(session):
+            return os.path.join(sessions, session + '.json')
+
+        def run(*args, **extra):
+            return subprocess.run([script, *args], env=dict(env, **extra), text=True,
+                                  stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+
+        def session_with(row, state=None):
+            """A session whose ledger row names `row` and whose state file, if any, `state`."""
+            session = mint_session()
+            ids.mint(env['AGENT_WORKFLOW_LEDGER'], None, 'opencode', handle=session, model=row,
+                     agent_type=AGENT)
+            if state is not None:
+                write_state(state_file(session), {
+                    'session': session, 'worktree': os.path.realpath(tree), 'agent': AGENT,
+                    'model': state, 'runs': 1, 'status': 'ended', 'pull_request': 'o/r#1'})
+            return session
+
+        def continued(row, state=None, *flags):
+            """`continue` of such a session: exit, the model in the words, the state's and the
+            note's trailer, and stderr with the session written `S`."""
+            session = session_with(row, state)
+            r = run('continue', tree, session, brief, *flags)
+            if '--detach' in flags:
+                run('wait', session, '--timeout', '30')
+            at, note, _ = words()
+            stored = read_state(state_file(session))
+            return (r.returncode, model_word(at), stored and stored['model'], note,
+                    r.stderr.replace(session, 'S'))
+
+        def plain(model):
+            return trailer_note(trailer(model, BUILTIN_TRAILERS))
+
+        line = (f'opencode_junior: S ran on {moved}, which has no trailer row here; it goes on '
+                f'with {FLASH}\n')
+        for label, flags in (('detached', ('--detach',)), ('foreground', ())):
+            expect(f'routes: a {label} continue after the host\'s routes are gone',
+                   continued(moved, moved, *flags), (0, FLASH, FLASH, plain(FLASH), line))
+            expect(f'routes: a {label} continue of a recorded model with a row says nothing',
+                   continued(FLASH, FLASH_STRONG, *flags),
+                   (0, FLASH_STRONG, FLASH_STRONG, plain(FLASH_STRONG), ''))
+        expect('routes: a foreground continue runs on the ledger row\'s model (#557)',
+               continued(FLASH_STRONG),
+               (0, FLASH_STRONG, None, plain(FLASH_STRONG), ''))
+        expect('routes: a foreground continue reads the state before the ledger row',
+               continued(FLASH, FLASH_STRONG)[:4],
+               (0, FLASH_STRONG, FLASH_STRONG, plain(FLASH_STRONG)))
+        expect('routes: a foreground continue with --model',
+               continued(FLASH, FLASH, '--model', FLASH_STRONG),
+               (0, FLASH_STRONG, FLASH_STRONG, plain(FLASH_STRONG), ''))
+        expect('routes: a continue with --model after the host\'s routes are gone says nothing',
+               continued(moved, moved, '--model', FLASH),
+               (0, FLASH, FLASH, plain(FLASH), ''))
+        got = continued(CLAUDE_OPUS, CLAUDE_OPUS)
+        expect('routes: a foreground continue of a Claude Opus session is refused',
+               (*got[:4], got[4].split('\n')[0]),
+               (1, None, CLAUDE_OPUS, '',
+                'opencode_junior: a Claude Code session is not continued; start a new one'))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        selftest_host_routes(expect, tmp)
+
+
+def selftest_host_routes(expect, tmp):
+    """A host's two files, through starts, a queue, `check` and `agent`, and the runbook."""
+    moved = 'gateway/deepseek-v4.1-flash'
+    shipped = resolve_models(env={})[0]
+    tree, folder, copy = (os.path.join(tmp, name) for name in ('tree', 'gateway', 'copy'))
+    os.mkdir(tree)
+    os.mkdir(folder)
+    brief = os.path.join(tmp, 'brief.md')
+    policy = os.path.join(tmp, 'policy.toml')
+    route, settings = (os.path.join(folder, name) for name in ('opencode.json', 'repo-owner.toml'))
+
+    def write(path, text):
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(text)
+
+    write(brief, 'do the thing')
+    write(policy, '[host]\nslots = 1024\nper_owner = 1024\ndisk_floor_gb = 0\n\n'
+                  '[remediate]\nprune_command = ""\n')
+    model = {'name': 'DeepSeek V4.1 Flash',
+             'capabilities': {'tools': True, 'input': ['text'], 'output': ['text']},
+             'limit': {'context': 1000000, 'output': 65536}}
+    document = {'providers': {'gateway': {
+        'name': 'gateway', 'package': ROUTE_FILE_PACKAGE,
+        'settings': {'baseURL': 'http://127.0.0.1:9/v1', 'apiKey': f'{{file:{folder}/key}}'},
+        'compatibility': {'reasoningField': 'reasoning_content', 'maxTokensField': 'max_tokens'},
+        'models': {'deepseek-v4.1-flash': model}}},
+        'agents': {'junior-engineer': {'model': moved}}}
+    step1 = (f'[models.routes]\njunior-engineer = "{moved}"\n\n'
+             f'[models.trailers."{moved}"]\nname = "DeepSeek V4.1 Flash"\n'
+             'address = "noreply@deepseek.com"\nsnapshot = "1214"\n')
+    write(route + '.step1', json.dumps(document))
+    document['agents']['repo-owner'] = {'model': moved}
+    write(route + '.step2', json.dumps(document))
+    write(settings + '.step1', step1)
+    write(settings + '.step2',
+          step1.replace('[models.routes]\n', f'[models.routes]\nrepo-owner = "{moved}"\n'))
+
+    def use(path, step):
+        """Put the kept copy of `path` in use, by the runbook's own command."""
+        name = os.path.basename(path)
+        subprocess.run(['sh', '-c', f'cp {name}.step{step} {name}.new && mv {name}.new {name}'],
+                       cwd=folder, check=True)
+
+    use(route, 1)
+    use(settings, 1)
+    given, words = capture(tmp)
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith('FAKE_OPENCODE_') and not key.startswith('GIT_')
+           and key not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
+                           'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'OPENCODE_CONFIG')}
+    env.update(given, OPENCODE_BIN=STAND_IN, AGENT_WORKFLOW_ORCHESTRATOR=policy,
+               AGENT_WORKFLOW_LEDGER=os.path.join(tmp, 'agents.jsonl'),
+               INSTALLATION_TOKEN_CONFIG=os.path.join(tmp, 'no-installation-tokens.toml'),
+               GIT_CEILING_DIRECTORIES=os.path.dirname(os.path.realpath(tmp)),
+               **{f'XDG_{kind}_HOME': os.path.join(tmp, kind.lower())
+                  for kind in ('CACHE', 'STATE', 'CONFIG', 'DATA')})
+    both = {'OPENCODE_CONFIG': route, 'REPO_OWNER_CONFIG': settings}
+    ids = load_agent_id()
+    sessions = os.path.join(env['XDG_CACHE_HOME'], 'agent_workflow', 'opencode', 'sessions')
+
+    def run(*args, script=os.path.abspath(__file__), **extra):
+        return subprocess.run([script, *args], env=dict(env, **extra), text=True,
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+
+    def seen(session):
+        """What opencode was given for `session`, and what the ledger and the state say."""
+        at, note, config = words()
+        row = next((row for row in ids.read_rows(env['AGENT_WORKFLOW_LEDGER'])
+                    if row.get('handle') == session), {})
+        state = read_state(os.path.join(sessions, session + '.json'))
+        return (at[at.index('run'):] if 'run' in at else at, note, config,
+                row.get('model'), state and state['model'], row.get('agent'))
+
+    def start(label, role, want, replaces=False, flags=(), files=None):
+        """`start` of `role`, which must run on `want` everywhere."""
+        detached = ('--detach', '--pull-request', 'o/r#1') if '--detach' in flags else ()
+        named = ('--model', want) if '--model' in flags else ()
+        r = run('start', tree, brief, '--parent', 'none', '--agent', role, '--title', 't',
+                *detached, *named, **(files or {}))
+        session = session_of_text(r.stdout) or 'none'
+        if detached:
+            run('wait', session, '--timeout', '30')
+        at, note, config, row, state, agent = seen(session)
+        line = 'DeepSeek V4.1 Flash ' + (want[-4:] if want != moved else '1214')
+        notes = ([read_only_note(role)] if read_only(role) else
+                 [owner_note(local_host(), agent),
+                  trailer_note(f'Co-Authored-By: {line} <noreply@deepseek.com>', replaces)])
+        expect(f'routes: {label}: {role}',
+               (r.returncode, at, note, config.endswith('.route.json') if files else config,
+                row, state),
+               (0, ['run', '--standalone', '--agent', role, '--format', 'json', '--session',
+                    session, '--title', 't', '--model', want],
+                '\n'.join([ids.brief_line(agent, None), *notes]), True if files else 'unset',
+                want, want if detached else None))
+
+    note = 'Launcher note (script/opencode_junior): '
+    signed = (note + 'sign every commit with exactly this trailer, as its last line: '
+              'Co-Authored-By: DeepSeek V4.1 Flash {} <noreply@deepseek.com>. If your brief '
+              'names another, stop and report the difference.')
+    for role in [role for role in ROLES if ROLES[role]['mode'] in ('primary', 'all')]:
+        owner = (note + "your own owner string is opencode@h/a. The lane's owner is the one your "
+                 'brief names; use your own string only where the brief tells you to take a lane.')
+        trailing = signed.format(shipped[role][-4:])
+        only = (note + f'you run as {role}, a read-only role: you hold no edit and no shell, so '
+                'you write no file, commit nothing and push nothing. Your last message is your '
+                'report.')
+        expect(f'routes: the notes of {role} are the same text',
+               (launcher_notes(role, 'h', 'a', f'Co-Authored-By: DeepSeek V4.1 Flash '
+                               f'{shipped[role][-4:]} <noreply@deepseek.com>', shipped[role]),
+                continue_message(shipped[role], 'm', role)),
+               ([only] if read_only(role) else [owner, trailing],
+                (only if read_only(role) else trailing) + '\n\nm'))
+        start('no variable', role, shipped[role], flags=('--detach',))
+        start('no variable, --model', role, FLASH_STRONG, flags=('--detach', '--model'))
+    expect('routes: the replacing note', trailer_note('T', True),
+           note + 'sign every commit with exactly this trailer, as its last line: T. This host '
+           'runs your role on another model than the shipped one, so this trailer replaces the '
+           'one that your brief names: that difference is no reason to stop. The same holds for '
+           'NIFE_CLAIM_MODEL: give it the name and address of this trailer.')
+    for flags in ((), ('--detach',)):
+        start(f'a moved role {flags}', AGENT, moved, replaces=True, flags=flags, files=both)
+    start('a role that did not move', 'technical-writer', FLASH, files=both)
+    start('a moved role, --model', AGENT, FLASH, flags=('--model',), files=both)
+
+    session = mint_session()
+    ids.mint(env['AGENT_WORKFLOW_LEDGER'], None, 'opencode', handle=session, model=FLASH,
+             agent_type=AGENT)
+    write_state(os.path.join(sessions, session + '.json'),
+                {'session': session, 'worktree': os.path.realpath(tree), 'agent': AGENT,
+                 'model': FLASH, 'runs': 1, 'status': 'ended', 'pull_request': 'o/r#1'})
+    run('continue', tree, session, brief, '--detach', **both)
+    run('wait', session, '--timeout', '30')
+    at, told = seen(session)[:2]
+    expect('routes: a continue of a session that began on the shipped route stays there',
+           (model_word(at), told), (FLASH, trailer_note(trailer(FLASH))))
+
+    for flags in (('--detach',), ()):
+        write_state(os.path.join(sessions, session + '.json'),
+                    {'session': session, 'worktree': os.path.realpath(tree), 'agent': AGENT,
+                     'model': moved, 'runs': 1, 'status': 'ended', 'pull_request': 'o/r#1'})
+        run('continue', tree, session, brief, *flags, **both)
+        if flags:
+            run('wait', session, '--timeout', '30')
+        at, told = seen(session)[:2]
+        expect(f'routes: a continue of a session on the host\'s route {flags}',
+               (model_word(at), told),
+               (moved, trailer_note('Co-Authored-By: DeepSeek V4.1 Flash 1214 '
+                                    '<noreply@deepseek.com>', True)))
+
+    orchestrator = load_orchestrator()
+    state_path = os.path.join(env['XDG_STATE_HOME'], 'agent_workflow', 'orchestrator.json')
+    held = mint_session()
+    orchestrator.admit(dict(orchestrator.load_policy(), slots=1), state_path, {}, held, 'none',
+                       'lane', pid=os.getpid())
+    write(policy + '.one', '[host]\nslots = 1\nper_owner = 1\ndisk_floor_gb = 0\n')
+    queued = run('start', tree, brief, '--parent', 'none', AGENT_WORKFLOW_ORCHESTRATOR=policy
+                 + '.one', **both)
+    orchestrator.release(held, state_path)
+    drained = run('drain')
+    at = words()[0]
+    expect('routes: a queued start takes the route in effect when it is let go',
+           (queued.stdout.startswith('orchestrator: queued '), drained.returncode,
+            model_word(at)), (True, 0, FLASH))
+
+    shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns('.git', '__pycache__'))
+
+    def contents():
+        found = {}
+        for where, _folders, names in os.walk(copy):
+            for name in names:
+                with open(os.path.join(where, name), 'rb') as f:
+                    found[os.path.join(where, name)] = f.read()
+        return found
+
+    before = contents()
+    copied = os.path.join(copy, 'script', 'opencode_junior')
+    checked, written = (run(word, script=copied, PYTHONDONTWRITEBYTECODE='1', **both)
+                        for word in ('check', 'agent'))
+    expect('routes: check and agent use the shipped routes',
+           (checked.returncode, checked.stdout, written.returncode, contents() == before),
+           (0, 'opencode_junior: clean\n', 0, True))
+    absent = os.path.join(tmp, 'absent.toml')
+    ran = [run(*args, REPO_OWNER_CONFIG=absent) for args in
+           (('check',), ('start', tree, brief, '--parent', 'none'), ('status',))]
+    expect('routes: an absent repo-owner file is refused, though not by check',
+           ([r.returncode for r in ran], [absent in r.stderr for r in ran], words()[0]),
+           ([0, 1, 1], [False, True, True], []))
+    loader = load_repo_config()
+    one, none = loader.load(env={'REPO_OWNER_CONFIG': settings}), loader.load(env={})
+    expect('routes: the repo-owner file of step 1 changes the models alone',
+           [key for key in one if one[key] != none[key]], ['models'])
+
+    owner_route = shipped['repo-owner']
+    for label, steps, want in (('the route file alone', (2, 1), owner_route),
+                               ('the repo-owner file alone', (1, 2), moved)):
+        use(route, steps[0])
+        use(settings, steps[1])
+        r = run('start', tree, brief, '--parent', 'none', '--agent', 'repo-owner', **both)
+        expect(f'routes: step 2 in {label}', (r.returncode, model_word(words()[0])), (0, want))
+    ran = []
+    for step, order in ((1, (route, settings)), (2, (route, settings)), (1, (settings, route)),
+                        (2, (route, settings)), (1, (settings, route))):
+        for path in order:
+            use(path, step)
+        for role in ('repo-owner', AGENT):
+            r = run('start', tree, brief, '--parent', 'none', '--agent', role, **both)
+            ran.append((r.returncode, model_word(words()[0])))
+    expect('routes: both steps and both undos of the runbook', ran,
+           [(0, word) for owner in (owner_route, moved, owner_route, moved, owner_route)
+            for word in (owner, moved)])
+
+    info = {'tokens': {'input': 1, 'output': 0, 'reasoning': 0,
+                       'cache': {'read': 0, 'write': 0}}}
+    idle = {'tokens': dict(info['tokens'], input=0)}
+    costs = []
+    none, cache = idle['tokens'], idle['tokens']['cache']
+    alone = [dict(none, **{count: 1}) for count in ('input', 'output', 'reasoning')]
+    alone += [dict(none, cache=dict(cache, **{count: 1})) for count in ('read', 'write')]
+    for found in (dict(info, cost=0), dict(info, cost=0.25), info, dict(idle, cost=0),
+                  *({'tokens': tokens, 'cost': 0} for tokens in alone)):
+        text = summary([{'sessionID': 's'}], 0, '/l.jsonl', found, '/none')[0]
+        costs.append(next(line for line in text.split('\n') if line.startswith('cost ')))
+    expect('routes: the cost of a run with and without a price', costs,
+           ['cost unknown', 'cost 0.25', 'cost unknown', 'cost 0', *['cost unknown'] * 5])
+
+
 def selftest_hand_off(expect):
     """A launched senior hands a junior's start to a session outside it (#178): the record it may
     write, who else may not, and the one start that takes the record. No model, no network."""
@@ -6570,6 +6960,19 @@ def selftest_hand_off(expect):
             expect('hand-off 15 a fix continues the same junior',
                    (result('fix'), kinds, r.returncode, state.get('runs')),
                    (('0', f'WAITING junior-start {junior} on o/r#3'), ['continue'], 0, 2))
+            gateway = 'gateway/deepseek-v4.1-flash'
+            write_state(session_path(junior, '.json'), dict(state, model=gateway))
+            inside('senior-engineer', 'gone', [call('gone', *offer(junior))])
+            given, words = capture(tmp)
+            r = run('junior-start', junior, **given)
+            run('wait', junior, '--timeout', '60')
+            at, note, _ = words()
+            expect('routes: a junior sent back after the host\'s routes are gone',
+                   (r.returncode, model_word(at), read_state(session_path(junior, '.json'))['model'],
+                    note, r.stderr),
+                   (0, FLASH, FLASH, trailer_note(trailer(FLASH)),
+                    f'opencode_junior: {junior} ran on {gateway}, which has no trailer row here; '
+                    f'it goes on with {FLASH}\n'))
             # a seat lane's state names its issue and no pull request
             seat_lane = ('import json, sys; p = sys.argv[1]; s = json.load(open(p)); '
                          's.update(pull_request=None, issue="o/r#9"); json.dump(s, open(p, "w"))')
@@ -10406,7 +10809,8 @@ def selftest_recovered(expect):
         ('no idle', [user, turn()]),
         ('the only idle before the answer', [user, idle(), turn()]),
         ('idle failed then succeeded', [user, turn(), idle('failed'), idle()]),
-        ('idle interrupted then succeeded', [user, turn(), idle('interrupted'), idle()])]
+        ('idle interrupted then succeeded', [user, turn(), idle('interrupted'), idle()]),
+        ('idle succeeded then failed', [user, turn(), idle(), idle('failed')])]
     for label, messages in ran:
         expect(f'not recovered: {label}', told(messages), False)
     for label, messages, events in (
@@ -10423,7 +10827,8 @@ def selftest_recovered(expect):
             ('an answer made after the end', [user, turn(4000), idle()], None),
             ('a message that is not an object', [*good, 5], None),
             ('no time', [user, {'type': 'assistant', 'finish': 'stop'}, idle()], None),
-            ('a time that is a text', [user, turn('2000'), idle()], None)):
+            ('a time that is a text', [user, turn('2000'), idle()], None),
+            ('an error in the same millisecond', good, [error(2000)])):
         expect(f'not recovered: {label}', told(messages, events), False)
     for label, document in (('no export', None), ('no messages', {'info': {}}),
                             ('messages that are not a list', {'messages': {}})):
@@ -13740,6 +14145,7 @@ def selftest_cases():
     selftest_nested_reviewers(expect)
     selftest_hand_off(expect)
     selftest_busy(expect)
+    selftest_routes(expect)
     selftest_flash_host(expect)
     selftest_route_file(expect)
     selftest_stop(expect)
