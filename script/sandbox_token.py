@@ -14,8 +14,8 @@ directory with no group or other permission. A client connects and reads one lin
 cannot ask for another role, another repository or a new token. A client that sends something has
 its connection reset, because the broker closes it with input unread. One thread serves the clients
 one at a time and owns the tokens and the log. `stop()` revokes and returns whether GitHub confirmed
-every revocation. A `stop()` during `start()` makes `start()` raise, and returns `True` only when
-nothing is minted. Every process of a session may read the token, which is what the session is
+every revocation. A `stop()` during `start()` makes `start()` raise, and returns `True` only when no
+token is left. Every process of a session may read the token, which is what the session is
 allowed to do; the boundary is the token's grant, which `installation_tokens` checks.
 
 THE TOKEN. It is only in the broker's memory: it is minted with `cache=False`, because `revoke`
