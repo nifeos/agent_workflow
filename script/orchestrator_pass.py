@@ -9643,6 +9643,19 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                        (gh.posts, sonnet_parts(r)[1:], gh.unexpected),
                        ([], [f'ask-failed 1 ({sonnet_pr} no event)'], []))
 
+            with lanes(seniors=False):
+                senior_ran(worktree=gone)
+                ran('e', status='running', ended=None, summary=None, exit=None)
+                gh = Board(lane(comments=[stop_comment, said(
+                    f'WAITING junior-start {sid("e")} on {sonnet_pr}', 10, 30)]))
+                for minutes in (0, 61, 122):
+                    passing(gh, at=later(minutes))
+                text = gh.posts[0][2] if gh.posts else ''
+                expect('ask after a junior whose launcher died',
+                       (gh.posts == both(text), f'Event: `junior {sid("e")} None`.' in
+                        text.split('\n'), gh.unexpected),
+                       (True, True, []))
+
             # -- the kept slots --
 
             def admit_one(session, owner='p9', queue=True, **request):

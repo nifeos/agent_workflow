@@ -25,15 +25,16 @@ post: a host whose login is not trusted does not see its own ask.
 
 BUGS. An ask older than the last 100 comments is not seen, but then neither is the STOP before it,
 unless a newer STOP was posted. Two hosts that ask in the same seconds both post. An answer of
-GitHub that is lost after the comment was made is counted as failed, and the next try finds the
-ask, unless the login of the host is not trusted, and then it posts it again. A pass that dies after
-the comment and before the save asks a second time when the login of the host is not trusted. A lane
-that is due while the host has no free slot is asked about only once one is free. `worktree`, `runs`
-and `starts` are what one host sees, and the ask holds the lane on every host, so a host that lost
-its worktree stops another that has one until the ask is ruled. An outage of GitHub, or another
-passing refusal, that lasts over three tries, which is two hours or more, asks too. RUNS and REFUSED
-repeat the wording of `script/opencode_junior`, and no test compares them, so a change there must
-change them here.
+GitHub that is lost after the comment was made is counted as failed, and the next try finds the ask,
+unless the login of the host is not trusted, and then it posts it again. A pass that dies after the
+comment and before the save asks a second time when the login of the host is not trusted. A junior
+whose launcher died twice gives one event, `junior <session> None`, both times, so a cause that was
+asked about and ruled after the first is not asked about after the second. A lane that is due while
+the host has no free slot is asked about only once one is free. `worktree`, `runs` and `starts` are
+what one host sees, and the ask holds the lane on every host, so a host that lost its worktree stops
+another that has one until the ask is ruled. An outage of GitHub, or another passing refusal, that
+lasts over three tries, which is two hours or more, asks too. RUNS and REFUSED repeat the wording of
+`script/opencode_junior`, and no test compares them, so a change there must change them here.
 
 Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#526: this module, `ASKS`,
 `SONNET_ASK`, `REFUSED`, `CAUSES`, `SECURITY`, `RUNS`, `REASONS`, `EVENT`, `cause_of`, `event_of`,
@@ -71,8 +72,9 @@ REASONS = (
     ('its body says Security: yes', 'security-body'),
     ('its body has no Security: no line', 'class-line'),
 )
+# `None` stands where the state of a junior whose launcher died keeps no end time
 EVENT = re.compile(r'stop [0-9TZ:-]+|(?:plan|final)-review https://github\.com/[\w./#-]+'
-                   r'|junior ses_[0-9a-f]{26} [0-9TZ:-]+')
+                   r'|junior ses_[0-9a-f]{26} (?:[0-9TZ:-]+|None)')
 
 
 def cause_of(reason):
