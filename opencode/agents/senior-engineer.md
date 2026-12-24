@@ -159,16 +159,20 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    trust, permission or acceptance boundary.
 6. **Hand off** to `junior-engineer`. By default the lane is bracketed: a junior under opencode on
    DeepSeek V4.1 Flash carries out the whole specification while no senior waits on it. From a
-   checkout of nifeos/agent_workflow:
+   checkout of nifeos/agent_workflow at current `main`, never from a lane's worktree of it, whose
+   launcher can be older than `main`:
    - Run `script/opencode_junior mint --parent <uuid>`, where `<uuid>` is the agent part of your
      own owner string, as `: lane-owner` answers it, or `none` when the ledger has no ID for you.
      It prints the junior's session and owner string. Take the lane for that owner string, as
-     `skills/queue/SKILL.md` says ("The owner line"): the line names the junior while it works.
+     `skills/queue/SKILL.md` says ("The owner line"): the line names the junior from here until the
+     junior ends, so release nothing at the handoff. The release in step 9 is for a finished lane.
    - Write the brief. It links the pull request, and names the worktree's absolute path, the
-     branch, the junior's owner string as the lane's owner, and the attribution trailer
-     (`Co-Authored-By: DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>`). It says to carry out the
-     whole specification, gates and pushes included, to run each gate alone on its own line, and
-     to begin the last message with the outcome line (`agents/junior-engineer.md`, "Report").
+     branch, the junior's owner string as the lane's owner, and the attribution trailer of the
+     model the junior runs on (`Co-Authored-By: DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>` by
+     default), never your own: a junior whose brief names another trailer stops before any edit. It
+     says to carry out the whole specification, gates and pushes included, to run each gate alone
+     on its own line, and to begin the last message with the outcome line
+     (`agents/junior-engineer.md`, "Report").
    - Run `script/opencode_junior start <worktree> <brief-file> --session <session> --detach
      --pull-request <owner>/<repo>#<N>`. It returns once running. Post a comment whose last line is
      `WAITING junior <session> on <owner>/<repo>#<N>` and end with it. Whoever launched you runs the
@@ -179,10 +183,12 @@ not code: the one edit you make yourself is a pull request's body or a comment.
      instead, as the last step before the comment: run
      `script/opencode_junior hand-off <worktree> <brief-file> --session <session> --pull-request
      <owner>/<repo>#<N>`. It keeps a copy of the brief and prints `WAITING junior-start <session> on
-     <owner>/<repo>#<N>`. Post a comment whose last line is that line, end with it, and do nothing
-     more in the worktree. A session outside yours starts the junior once you have ended
-     (`skills/queue/SKILL.md`, "The junior hand-off"). If `hand-off` is refused, take the lane back
-     for your own owner string and stop.
+     <owner>/<repo>#<N>`. Before you end, read the owner line again: the start is refused unless it
+     names the junior, so when it says `none`, take the lane again for the junior's owner string.
+     Post a comment whose last line is that line, end with it, and do nothing more in the worktree.
+     A session outside yours starts the junior once you have ended (`skills/queue/SKILL.md`, "The
+     junior hand-off"). If `hand-off` is refused, take the lane back for your own owner string and
+     stop.
 
    A bracketed lane runs one junior at a time. Stay with the junior instead (supervised) only when
    your brief says so, or on the fallback. To supervise, run `start` without `--detach` as a
