@@ -79,7 +79,8 @@ EXAMPLES.
     script/sandbox probe --private ~/notes
 
 BUGS. Linux only, with rootless podman and crun; podman, conmon, crun, `catatonit` and podman's
-default seccomp profile must be owned by root at their fixed paths, and the probe knows the system call numbers of
+default seccomp profile must be owned by root at their fixed paths, and the probe knows the system
+call numbers of
 `x86_64` and `aarch64` only. The sandbox replaced bubblewrap because a ruling chose podman for its
 seccomp profile and its configuration. There is no Landlock layer inside and no network allowlist
 until part 2 of nifeos/agent_workflow#242: the sandbox reaches nothing at all, and there is no
