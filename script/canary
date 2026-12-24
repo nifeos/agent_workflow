@@ -21,7 +21,8 @@ A run makes the folder `<state>/agent_workflow/canary/<UTC stamp>/`, where `<sta
 `$XDG_STATE_HOME` or `~/.local/state`, with `run.json`, `brief.md`, `report.txt`, `policy.toml`,
 `repo-owner.toml` and the folders `state/` and `cache/`. The launcher it starts has `XDG_STATE_HOME`
 and `XDG_CACHE_HOME` set to those two folders, `AGENT_WORKFLOW_ORCHESTRATOR` and `REPO_OWNER_CONFIG`
-set to those two files, and no `AGENT_WORKFLOW_LEDGER`, `AGENT_WORKFLOW_OWNERS` or `OPENCODE_DB`.
+set to those two files, and no `AGENT_WORKFLOW_LEDGER`, `AGENT_WORKFLOW_OWNERS`, `OPENCODE_DB` or
+`OPENCODE_CONFIG`.
 So the canary has its own agent ledger, owner records, gate, queue, slots, sessions and logs: what
 it counts is all its own, and closing its gate stops no run of the fleet. The host's policy file is
 not read. `following stable` is off there, so the checkout the canary was started from is the commit
@@ -397,7 +398,8 @@ class Canary:
         """Take the run folder `folder`: its paths and its environment."""
         self.folder = folder
         self.env = dict(self.host_env)
-        for name in ('AGENT_WORKFLOW_LEDGER', 'AGENT_WORKFLOW_OWNERS', 'OPENCODE_DB'):
+        for name in ('AGENT_WORKFLOW_LEDGER', 'AGENT_WORKFLOW_OWNERS', 'OPENCODE_DB',
+                     'OPENCODE_CONFIG'):
             self.env.pop(name, None)
         self.env['XDG_STATE_HOME'] = os.path.join(folder, 'state')
         self.env['XDG_CACHE_HOME'] = os.path.join(folder, 'cache')
@@ -1742,6 +1744,9 @@ def check_isolation(rig, expect):
     expect(10, 'a start after the stop', (refused.returncode, 'paused' in refused.stderr),
            (2, True))
     expect(10, "the host's folders are untouched", folder_files(rig.env), before)
+    host = dict(rig.env, OPENCODE_CONFIG='/a/opencode.json', REPO_OWNER_CONFIG='/a/owner.toml')
+    attached = type(canary)(env=host).attach(rig.path('run')).env
+    expect(10, "the host's route file is not taken", attached.get('OPENCODE_CONFIG'), None)
 
 
 def check_unreadable(rig, expect):
