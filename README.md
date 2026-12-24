@@ -665,11 +665,13 @@ with `ps -p <pid>`, and wait until they are gone. Run `stop --now` again only fo
 already ending. A line with `-` for the session can be a canary, which `script/canary stop` ends.
 
 After the boot, `script/orchestrator status` still says `stopped since`, and lists what was
-interrupted. `script/orchestrator start` allows starts again. `start` does not resume an
-interrupted run yet (nifeos/agent_workflow#387). After `start`, a pass returns a senior for a junior
-that `stop` ended, within the limits of `script/orchestrator_pass.py`, and the next sweep queues an
-interrupted review again. No pass returns a run listed as `lost`: a person continues it or starts it
-again.
+interrupted, with `(cannot be resumed: <reason>)` after a run that the fleet will not resume by
+itself, as far as the files of the host say. A person can still continue some of them, such as a
+lane on an issue, with `script/opencode_junior continue`. `script/orchestrator start` allows starts
+again. `start` does not resume an interrupted run yet (nifeos/agent_workflow#387). After `start`, a
+pass returns a senior for a junior that `stop` ended, within the limits of
+`script/orchestrator_pass.py`, and the next sweep queues an interrupted review again. No pass
+returns a run listed as `lost`: a person continues it or starts it again.
 
 ### One pass
 

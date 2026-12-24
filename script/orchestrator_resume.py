@@ -1,0 +1,291 @@
+"""Say which of the runs that a stop or a power loss cut short cannot go on.
+
+`script/orchestrator` imports this module; it is not a command. `status_lines` gives the
+`interrupted` lines of `status`, each with the reason of `local_reason` when this host's files
+already say that the fleet will not resume the run by itself: it is not a detached run of a lane
+on a pull request, a Claude Code session ran it, it ended by itself, a session of its lane still
+runs, a pass, an agent or a later run has its lane, or its worktree is gone. It asks GitHub
+nothing, so a line with no reason does not promise that the pull request is still open or that the
+lane still names the run.
+
+BUGS. A reason is read once: a run that starts a moment later is not seen. A line with no reason
+does not promise that opencode knows the session, as for a run whose signal came before opencode
+made one. A foreground `continue` writes no state, so a reason for one that `stop` ended is that of
+the run before it.
+
+Name: provisional, minted 2026-12-23 (UTC) by lane/387-status-reasons, with its functions.
+"""
+
+import contextlib
+import json
+import os
+import re
+
+
+def lane_run(junior, record):
+    """Whether `record` is the state of a run that has a lane on a pull request of its own."""
+    pull_request = record.get('pull_request')
+    form = (re.fullmatch(junior.PULL_REQUEST_FORM, pull_request)
+            if isinstance(pull_request, str) else None)
+    return (form is not None and form[1] in junior.LEDGER_OWNERS
+            and record.get('agent') in (junior.AGENT, *junior.LANE_ROLES)
+            and all(isinstance(record.get(key), str) for key in ('worktree', 'owner', 'started')))
+
+
+def later_run(junior, record, states):
+    """Whether another run with a lane's role started on the pull request of `record` after it."""
+    def order(state):
+        return str(state.get('started')), str(state.get('session'))
+
+    return any(str(other.get('pull_request')).lower() == record['pull_request'].lower()
+               and other.get('session') != record['session']
+               and other.get('agent') in junior.WRITING_ROLES and order(other) > order(record)
+               for other in states)
+
+
+def program_pid(record, junior, stopping, look):
+    """The pid of an opencode or Claude Code process of `record`'s session, or of a writing run on
+    its pull request or in its worktree, or None. A killed launcher can leave one."""
+    lane = {record['session']}
+    for other in look['states']:
+        if (other.get('agent') in junior.WRITING_ROLES
+                and (str(other.get('pull_request')).lower() == record['pull_request'].lower()
+                     or other.get('worktree') == record['worktree'])):
+            lane.add(other.get('session'))
+    for pid, (_parent, words) in sorted(look['table'].items()):
+        claude = stopping.claude_run(junior, words)
+        session = stopping.opencode_session(junior, words) or (claude and claude[0])
+        if session is not None and session in lane:
+            return pid
+    return None
+
+
+def local_reason(record, junior, module, passes, stopping, look):
+    """Why the interrupted run `record` cannot be resumed, from the `look` of `read_look`, or
+    None."""
+    if not lane_run(junior, record):
+        return 'not a detached run of a lane on a pull request'
+    if record.get('model') in junior.CLAUDE_CODE_MODELS:
+        return 'a Claude Code session is not continued'
+    if record.get('status') != 'running' and record.get('exit') not in stopping.SIGNALLED_EXITS:
+        return f"its state file says that it ended by itself, exit {record.get('exit')}"
+    if not look['table']:
+        return 'the process table cannot be read'
+    pid = program_pid(record, junior, stopping, look)
+    if pid is not None:
+        return f'a session of its lane still runs, pid {pid}'
+    if later_run(junior, record, look['states']):
+        return 'a later run has its lane'
+    entry = passes.return_entry(look['memory'], record)
+    if entry is not None and (entry['step'] in passes.FOLLOWED or 'taken' in entry):
+        return 'a pass or an agent took its lane'
+    # not its own row: `interrupted` found that no launcher runs it
+    if passes.lane_runs(junior, module, look['state'], record, look['states'], look['ids'],
+                        look['records'], caller=record['session']):
+        return 'a run or a waiting start has its lane'
+    if not os.path.isdir(record['worktree']):
+        return 'its worktree is gone'
+    return None
+
+
+def read_look(junior, module, passes, state, now, table):
+    """What `local_reason` reads: the process `table`, the session `states`, the orchestrator's
+    `state`, the `memory` of the passes, and `ids` and `records` of the agent ledger. A damaged
+    `pass.json` or an unreadable ledger raises `junior.Failure`. Of the state's rows it keeps those
+    whose pid is a launcher run in the table: a row outlives a power loss, and any process may have
+    its pid after the boot."""
+    round_ = passes.Round(junior, module, None, False, lambda: now, None, None, None, None, None)
+    round_.read_memory()
+    ids, records = passes.ledger_agents(junior)
+    table = table()
+    rows = [row for row in state['rows']
+            if row.get('pid') in table and junior.is_launcher_run(table[row['pid']][1])]
+    return {'table': table, 'states': passes.session_states(junior),
+            'state': dict(state, rows=rows), 'memory': round_.memory, 'ids': ids,
+            'records': records}
+
+
+def status_lines(junior, module, passes, stopping, state, now, table=None):
+    """The `interrupted` lines of `status`, each with why its run cannot be resumed, when this
+    host's files say so."""
+    cut = stopping.interrupted(junior, module, state, now)
+    if not cut:
+        return []
+    look, unread = None, None
+    try:
+        look = read_look(junior, module, passes, state, now, table or junior.process_arguments)
+    except junior.Failure as err:
+        unread = str(err)
+    lines = []
+    for entry in cut:
+        record = {**stopping.session_record(junior, entry[0]), 'session': entry[0]}
+        reason = unread or local_reason(record, junior, module, passes, stopping, look)
+        lines.append(stopping.interrupted_line(entry)
+                     + (f' (cannot be resumed: {reason})' if reason else ''))
+    return lines
+
+
+# ---- the self-test -----------------------------------------------------------------------------
+
+def name(letter):
+    return 'ses_' + letter * 26
+
+
+def selftest(expect, junior, module, passes, stopping, say, scratch, person):
+    """The cases over `scratch()` folders."""
+    old, late = '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z'
+
+    class Host:
+        """Interrupted runs and a process table."""
+
+        def __init__(self, home):
+            self.home, self.table = home, {1: (0, ['/sbin/init'])}
+            self.at = passes.utc_clock().strftime(passes.TIME_FORMAT)
+            module.set_stopped()
+
+        def run(self, letter, number, stopped=True, **fields):
+            """An interrupted run on pull request `number`."""
+            session, owner = name(letter), f'opencode@h/{letter}'
+            tree = os.path.join(self.home, letter)
+            os.makedirs(tree, exist_ok=True)
+            record = {'session': session, 'owner': owner, 'agent': junior.AGENT, 'model': None,
+                      'pull_request': f'nifeos/example#{number}', 'worktree': tree,
+                      'status': 'ended' if stopped else 'running', 'started': self.at,
+                      'ended': self.at if stopped else None,
+                      'exit': 'signal SIGTERM' if stopped else None, 'runs': 1}
+            record.update(fields)
+            junior.write_state(junior.session_path(session, '.json'), record)
+            if stopped:
+                state = module.load_state(module.default_state_path())
+                state.setdefault('interrupted', []).append(
+                    {'session': session, 'owner': owner, 'lane': 'l', 'started': self.at,
+                     'at': self.at, 'pid': 1})
+                module.save_state(module.default_state_path(), state)
+
+    @contextlib.contextmanager
+    def host():
+        with scratch() as home:
+            yield Host(home)
+
+    def of_pass(step, **more):
+        def change(made):
+            with open(os.path.join(passes.folder(module), 'pass.json'), 'w',
+                      encoding='utf-8') as f:
+                json.dump({'hand_offs': {}, 'starts': [], 'returns': {name('a'): {
+                    'ended': made.at, 'at': made.at, 'step': step, 'failures': 0, **more}}}, f)
+        return change
+
+    def queued(made):
+        state = module.snapshot()
+        state['queue'].append({'requested': old, 'owner': 'o', 'lane': 'l',
+                               'args': {'pull_request': 'nifeos/example#1'}})
+        module.save_state(module.default_state_path(), state)
+
+    def another(started, agent='lane'):
+        return lambda made: junior.write_state(
+            junior.session_path(name('b'), '.json'),
+            {'session': name('b'), 'agent': agent, 'started': started, 'status': 'ended',
+             'ended': late, 'exit': 0, 'pull_request': 'NifeOS/example#1'})
+
+    def row_of(letter, words):
+        """A row of the session in the run's worktree, whose pid the process `words` has."""
+        def change(made):
+            state = module.snapshot()
+            state['rows'].append(dict(module._row(name(letter), 'o', 'l', os.getpid()),
+                                      dir=os.path.join(made.home, 'a')))
+            module.save_state(module.default_state_path(), state)
+            made.table[os.getpid()] = (1, words)
+        return change
+
+    launcher = ['python3', 'script/opencode_junior', 'start', '/w']
+
+    def standing(letter, claude=False):
+        """A program of the session that no launcher runs."""
+        def change(made):
+            # `opencode_session` takes a session that this host has a lock of
+            with open(junior.session_path(name(letter), '.lock'), 'w'):
+                pass
+            words = ['opencode', 'run', '--standalone', '--agent', 'x', '--format', 'json',
+                     '--session', name(letter)]
+            if claude:
+                words = ['claude', '-p', '--agent', 'senior-engineer', '--session-id',
+                         junior.claude_session_id(name(letter)), '--agents', '{}']
+            made.table[77] = (1, words)
+        return change
+
+    def killed(key, claude=False):
+        """An earlier run of the lane, known by its `key`, whose program goes on."""
+        def change(made):
+            value = {'pull_request': 'NifeOS/example#1',
+                     'worktree': os.path.join(made.home, 'a')}[key]
+            junior.write_state(junior.session_path(name('b'), '.json'), {
+                'session': name('b'), 'agent': 'senior-engineer', 'started': old,
+                'status': 'running', key: value})
+            standing('b', claude)(made)
+        return change
+
+    senior = {'agent': 'senior-engineer'}
+    lane_only = 'not a detached run of a lane on a pull request'
+    taken = 'a pass or an agent took its lane'
+    still = 'a session of its lane still runs, pid 77'
+    for label, fields, change, reason in (
+            ('no state file', None, None, lane_only),
+            ('no pull request', {'pull_request': None}, None, lane_only),
+            ('a pull request of a stranger', {'pull_request': 'o/r#1'}, None, lane_only),
+            ('a reviewer', {'agent': junior.REVIEW_ROLE}, None, lane_only),
+            ('a Sonnet senior', {'model': junior.CLAUDE_SONNET, **senior}, None,
+             'a Claude Code session is not continued'),
+            ('it ended by itself', {'exit': 0}, None,
+             'its state file says that it ended by itself, exit 0'),
+            ('a launcher error', {'exit': 'launcher error'}, None, None),
+            ('a power loss', {'stopped': False}, None, None),
+            ('no process table', {}, lambda made: made.table.clear(),
+             'the process table cannot be read'),
+            ('opencode still runs', {}, standing('a'), still),
+            ('an earlier run whose launcher was killed', {}, killed('worktree'), still),
+            ('a killed launcher of a Claude senior', {}, killed('pull_request', claude=True),
+             still),
+            ('a later run', {}, another('2099-01-01T00:00:00Z'), 'a later run has its lane'),
+            ('an earlier run', {}, another(old), None),
+            ('a later reviewer', {}, another('2099-01-01T00:00:00Z', junior.REVIEW_ROLE), None),
+            ('released by a pass', {}, of_pass('releasing', written='2026-12-01T00:00Z'), taken),
+            ('returned by a pass', {}, of_pass('started', written='2026-12-01T00:00Z'), taken),
+            ('taken by an agent', {}, of_pass('done', taken=old), taken),
+            ('left by a pass', {}, of_pass('done'), None),
+            ('a queued start', {}, queued, 'a run or a waiting start has its lane'),
+            ('its own row, whose pid another process has', {}, row_of('a', launcher), None),
+            ('a row from before the boot, whose pid another process has', {},
+             row_of('z', ['/usr/bin/other']), None),
+            ('a launcher in its worktree', {}, row_of('z', launcher),
+             'a run or a waiting start has its lane'),
+            ('no worktree', {'worktree': '/nonexistent/w'}, None, 'its worktree is gone'),
+            ('a senior', senior, None, None)):
+        with host() as made:
+            made.run('a', 1, **(fields or {}))
+            if fields is None:
+                os.unlink(junior.session_path(name('a'), '.json'))
+            if change is not None:
+                change(made)
+            lines = status_lines(junior, module, passes, stopping, module.snapshot(),
+                                 passes.utc_clock(), lambda: made.table)
+            expect(f'resume reason: {label}', [line.partition(' (')[2] for line in lines],
+                   ['' if reason is None else f'cannot be resumed: {reason})'])
+
+    with host() as made:
+        made.run('a', 1)
+        os.makedirs(passes.folder(module), exist_ok=True)
+        with open(os.path.join(passes.folder(module), 'pass.json'), 'w', encoding='utf-8') as f:
+            f.write('{')
+        code, out, _err = say('status', count=lambda: 0, **person)
+        expect('status with a damaged pass.json', (code, 'pass.json: cannot parse' in out),
+               (0, True))
+
+    with host() as made:
+        made.run('a', 1)
+        ledger = junior.load_agent_id().default_ledger()
+        if os.path.exists(ledger):
+            os.unlink(ledger)
+        os.makedirs(ledger)
+        code, out, _err = say('status', count=lambda: 0, **person)
+        expect('status with an unreadable ledger',
+               (code, '(cannot be resumed: cannot read the agent ledger' in out), (0, True))
