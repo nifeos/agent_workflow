@@ -50,8 +50,8 @@ child serves it on a socket in the run's directory, and `GIT_CONFIG_*` and a `gh
 `PATH` finds first read it there, so it is not in the environment of COMMAND. The end of a pipe,
 which the kernel closes however the launcher ends, makes the child revoke. Only
 `calef/agent-workflow-permission-canary` is accepted, since the checks that depend on a repository
-are done for no other. No launcher may pass the option before the check with a real token has passed
-(#242).
+are done for no other. No launcher may pass the option, and nobody runs it but for that check,
+before the check with a real token has passed (#242).
 
 `probe` measures that boundary on this host and prints one line per attempt, then a summary line.
 It runs `probe-inside` in a session of its own, with this repository read-only, and reads back the
@@ -79,8 +79,9 @@ or a forwarder that did not start. `probe`: 0 when
 every expected attempt held, 1 when one did not, 2 on a usage error and 3 when the sandbox cannot
 run or did not start. `--selftest`: 0 when every case passes, 1 otherwise. A command that a signal
 ended exits 128 plus the signal's number; a run that a signal ends before its command starts exits
-128 plus that number, or 1 when podman caught it; 127 when the command is not found and 126 when
-it cannot run; `run` removes its container in each case.
+128 plus that number, or 1 when podman caught it, or 2 with podman's stack dump for a `SIGQUIT` that
+comes while podman starts; 127 when the command is not found and 126 when it cannot run; `run`
+removes its container in each case.
 A token broker that does not start is exit 3. A revocation that GitHub does not confirm keeps
 COMMAND's code and prints a line on standard error.
 
@@ -2739,6 +2740,7 @@ def _case_token(temporary):
     session = "selftest-token-" + os.urandom(4).hex()
     four = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT)  # not STOP_SIGNALS
     real_popen = subprocess.Popen
+    real_proxy = sandbox_egress.EgressProxy
     real_which = shutil.which
     real_wait = sandbox_token.STOP_TIMEOUT
     seen = {}
@@ -2905,6 +2907,17 @@ def _case_token(temporary):
                 if code != 128 + signum or seen["starts"] or noted() != ["mint", "revoke"]:
                     return f"{signum.name} during the mint gave exit {code}, {noted()}"
             before = len(children)
+
+            class Signalling(real_proxy):
+                def start(self):
+                    super().start()
+                    signal.raise_signal(signal.SIGTERM)  # blocked here: it arrives at the unblock
+
+            sandbox_egress.EgressProxy = Signalling
+            code, said = run_once("early")
+            sandbox_egress.EgressProxy = real_proxy
+            if code != 128 + signal.SIGTERM or seen["starts"] or noted():
+                return f"SIGTERM before the broker gave exit {code}, {said!r}, {noted()}"
             code, said = run_once("plain", token=False)
             if code != 7 or len(children) != before or \
                     os.path.lexists(os.path.join(seen["root"], ".token")):
@@ -2919,6 +2932,7 @@ def _case_token(temporary):
                 child.wait(30)
             for stream in (child.stdin, child.stdout):
                 stream.close()
+        sandbox_egress.EgressProxy = real_proxy
         sandbox_token.STOP_TIMEOUT = real_wait
         shutil.which = real_which
         for signum, handler in handlers.items():

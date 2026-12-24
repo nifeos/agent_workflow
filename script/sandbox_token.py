@@ -74,17 +74,16 @@ that clean-up: the token can live on for up to an hour, the socket stays, and `s
 `False` and cannot try again. The broker takes the environment of the process that makes it, which
 decides the configuration, the trust store and `openssl`. A launcher that a session starts must give
 it an environment of its own, as `script/sandbox` does. The broker cannot check what a
-sandbox mounts. The host's clock
-decides expiry, so a clock set back can serve a dead token, and a clock set forward can leave a live
-token that `stop()` does not revoke and does not report. The role's row is read at each mint, so a
-change to `script/role_permissions.toml` in the broker's checkout reaches a running session at its
-next renewal. It has run on Linux alone. Python may add `LC_CTYPE` to the environment that COMMAND
-gets, when no locale is set. `run` gives COMMAND the token that lives when it starts, so a command
-that runs longer than that token fails then. The token is in the environment of COMMAND and of every
-process that it starts, and so in a core dump of one. `git-credential` answers for the exact host
-`github.com`, so a URL that names the port or spells the host otherwise gets no token. git tells the
-helper when GitHub refuses a token, and the helper does nothing about it, so the next call gets the
-same token.
+sandbox mounts. The host's clock decides expiry, so a clock set back can serve a dead token, and a
+clock set forward can leave a live token that `stop()` does not revoke and does not report. The
+role's row is read at each mint, so a change to `script/role_permissions.toml` in the broker's
+checkout reaches a running session at its next renewal. It has run on Linux alone. Python may add
+`LC_CTYPE` to the environment that COMMAND gets, when no locale is set. `run` gives COMMAND the
+token that lives when it starts, so a command that runs longer than that token fails then. The token
+is in the environment of COMMAND and of every process that it starts, and so in a core dump of one.
+`git-credential` answers for the exact host `github.com`, so a URL that names the port or spells the
+host otherwise gets no token. git tells the helper when GitHub refuses a token, and the helper does
+nothing about it, so the next call gets the same token.
 
 Name: provisional, minted 2026-12-24 (UTC) by lane/242-token-broker (#242), and `git-credential`
 and `run`, minted 2026-12-24 (UTC) by lane/242-token-commands (#242), and `serve`, minted
