@@ -238,6 +238,11 @@ the Severity rubric are in `skills/escaped-defects/SKILL.md`.
 Change `Task` with `gh issue edit <N> -R <owner>/<repo> --type Feature` for work that adds a
 capability. Report each `not written` line that `inbox` prints.
 
+When the roadmap shows that an accepted issue's priority is too low, or an issue that waits on it
+has a higher one, raise it with `triage.py raise <owner>/<repo> <N> --priority <word>`, and comment
+on the issue why. The command never lowers a priority, and gives `urgent` only to an escaped defect
+with Severity `high`. Do not lower a set priority by any means: only a person does that, in GitHub.
+
 You may run `triage.py migrate <owner>/<repo> --dry-run`, which lists what the triaged issues lack;
 report its last line. Never run it with `--write` unless the ask for the live run, on
 nifeos/agent_workflow#314 or on a later issue of that repository, has a `Ruling:` line that approves

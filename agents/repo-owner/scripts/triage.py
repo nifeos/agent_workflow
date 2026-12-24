@@ -11,6 +11,8 @@
     triage.py missing <owner>/<repo>           incomplete trusted issues for the owner to fill
     triage.py migrate <owner>/<repo> --dry-run | --write <count>
                                                fill in the Priority and type of triaged issues
+    triage.py raise <owner>/<repo> <N> --priority <word>
+                                               raise the Priority of one issue
     triage.py stale <owner>/<repo> [<owner>/<repo>...]
                                                print repositories with a stale untriaged issue
     triage.py --selftest
@@ -122,6 +124,20 @@ mutation that fails stops the run, with `triage.py: #<N>: <reason>` and no last 
 written stays, and a field written before a refused type is printed first. To go on, run
 `--dry-run` again and give its count.
 
+`raise` sets the native `Priority` field of one open issue to `--priority <word>` (`low`, `medium`,
+`high` or `urgent`), for the repository's owner. It takes held, claimed and untriaged issues too. It
+never lowers a priority, whoever set it, because GitHub shows the same login for an owner's write
+and a person's. It refuses, with `triage.py: <reason>` and exit 1, in this order: an issue that is
+not open (`#<N> is not an open issue`); one that is not accepted (`#<N> untrusted intake`), of which
+nothing else is read or printed; a field set to an option that is not a level; a word below the
+level in force, which is the field as read directly before the write, else the body's line, and is
+at least an escaped defect's Severity; for an escaped defect, a word below its Severity, also when
+no level is in force; `urgent` for anything but an escaped defect with Severity `high`; and an
+organization with no `Priority` option of that name. When the field holds the word already, it
+prints `#<N> Priority is <word>` and writes nothing. Else it writes the field, also when the word is
+only the level in force, and prints `#<N> Priority <old or unset> to <word>`. It writes no type,
+label, comment or body.
+
 `inbox --dry-run` prints the same lines, except a `not written` line, which it never prints, and
 changes nothing. `inbox` prints one line for each acted
 or untrusted issue and a final line `inbox: triaged <n>, missing <n>, untriaged remaining <n>`.
@@ -181,25 +197,29 @@ on the issue where its host runs Claude seniors. It takes no `--label` and no `-
 `script/orchestrator pass` reads `for_owner`, not `stale`, and starts a full owner run, never a
 triage-only run.
 
-Exit 0 on success, 1 when GitHub fails or the count of `migrate --write` differs, 2 on bad usage.
+Exit 0 on success, 1 when GitHub fails, the count of `migrate --write` differs or `raise` refuses,
+2 on bad usage.
 
 BUGS.
 
 1. `inbox` reads an issue's first 100 comments; a `Triage: missing` comment past them is not seen,
    and the issue is commented again.
-2. A field that a person sets between the read and the write of `inbox` or `migrate` is
+2. A field that a person sets between the read and the write of `inbox`, `migrate` or `raise` is
    overwritten.
 3. A field, type or comment that was not written is not tried again, because `inbox` does not
    revisit a labelled issue. `migrate` writes the field or type.
 4. `triage.py label` writes neither field nor type.
 5. An issue that is closed or relabelled while `migrate` runs is still written, and one whose body
    is edited while it runs is written from the body that the list gave.
+6. The labels and the body that `raise` judges by are those that the list gave just before.
 
 Name: the command security is provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495,
 and so are NATIVE_QUERY, SET_PRIORITY_MUTATION, SET_TYPE_MUTATION and write_native, minted
 2026-12-24 (UTC) in nifeos/agent_workflow#571. read_native, native_writes, set_priority and
 set_type are provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#586, and so is the
-command migrate with `--write <count>`, minted 2026-12-24 (UTC) in nifeos/agent_workflow#594.
+command migrate with `--write <count>`, minted 2026-12-24 (UTC) in nifeos/agent_workflow#594. The
+command raise with `--priority <word>`, and raise_to, are provisional, minted 2026-12-24 (UTC) in
+nifeos/agent_workflow#602.
 """
 
 import argparse
@@ -1003,6 +1023,38 @@ def migrate(repo, settings, expected=None):
     return 0
 
 
+def raise_to(repo, number, word, settings):
+    """Raise the native `Priority` field of one issue to `word`; never lower it."""
+    issue = next((i for i in issues(repo) if i['number'] == number), None)
+    if issue is None:
+        raise Failure(f'#{number} is not an open issue')
+    if not issue_accepted(repo, issue, trust.load_trust(settings, run=gh)):
+        raise Failure(f'#{number} untrusted intake')
+    found = read_native(repo, number)
+    value = found['value']
+    if value is not None and value not in LEVELS:
+        raise Failure(f'#{number} Priority is set to an option that is not a level')
+    level = priority_for(dict(issue, priority=value))
+    if level is not None and LEVELS.index(word) < LEVELS.index(level):
+        raise Failure(f'#{number} Priority is {level}, and raise never lowers one')
+    escaped = ESCAPED_DEFECT_LABEL in names(issue)
+    severity = severity_word(issue.get('body') or '') if escaped else None
+    if severity is not None and LEVELS.index(word) < LEVELS.index(severity):
+        raise Failure(f"#{number} Severity is {severity}, and an escaped defect's Priority is "
+                      'at least that')
+    if value == word:
+        print(f'#{number} Priority is {word}')
+        return 0
+    if word == 'urgent' and severity != 'high':
+        raise Failure(f'#{number} urgent is only for an escaped defect with Severity high')
+    if found['field'] is None or word not in found['field'][1]:
+        raise Failure(f'#{number} the organization has no Priority option {word}')
+    field, options = found['field']
+    set_priority(found['id'], (field, options[word]))
+    print(f"#{number} Priority {value or 'unset'} to {word}")
+    return 0
+
+
 def missing(repo, settings):
     """Print the incomplete trusted issues for the owner to fill, oldest first, and change nothing."""
     labels = settings['labels']
@@ -1061,12 +1113,13 @@ def main(argv):
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument('command',
                         choices=('list', 'ready', 'label', 'security', 'hold', 'release',
-                                 'inbox', 'missing', 'migrate'))
+                                 'inbox', 'missing', 'migrate', 'raise'))
     parser.add_argument('repo')
     parser.add_argument('number', nargs='?', type=int)
     parser.add_argument('--label')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--write')
+    parser.add_argument('--priority')
     try:
         args = parser.parse_args(argv)
     except SystemExit:
@@ -1091,6 +1144,13 @@ def main(argv):
     if args.command == 'security' and (args.number is None or args.label is not None):
         print(usage, file=sys.stderr)
         return 2
+    if args.command == 'raise' and (args.number is None or args.priority not in LEVELS
+                                    or args.label is not None):
+        print(usage, file=sys.stderr)
+        return 2
+    if args.command != 'raise' and args.priority is not None:
+        print(usage, file=sys.stderr)
+        return 2
     try:
         settings = config.load()
         labels = settings['labels']
@@ -1101,6 +1161,8 @@ def main(argv):
         if args.command == 'migrate':
             return migrate(args.repo, settings,
                            expected=None if args.dry_run else int(args.write))
+        if args.command == 'raise':
+            return raise_to(args.repo, args.number, args.priority, settings)
         if args.command == 'list':
             trusted = trust.load_trust(settings, run=gh)
             for issue in untriaged(issues(args.repo), labels):
@@ -2635,6 +2697,124 @@ def selftest():
                     {'name': None, 'field': {'name': 'Priority'}},
                     {'field': {'name': 'Priority'}})],
                 [unwritten('the answer is malformed')] * 3))
+
+            def raised(word, item, number=140, fail=None, **native):
+                fake, recorded = fake_inbox([item], fail=fail, **native)
+                rc, out, err = run_main(
+                    ['raise', 'o/r', str(number), '--priority', word], fake)
+                return rc, out, err, writes(recorded), recorded
+
+            def target(body=None, priority=None, label_names=(), **given):
+                return issue(140, '2026-12-19T00:00:00Z',
+                             all_fields if body is None else body, priority=priority,
+                             label_names=label_names, **given)
+
+            def wrote(level, old_value):
+                return (0, f'#140 Priority {old_value} to {level}\n', '',
+                        [priority_write(level.capitalize())])
+
+            def kept(level):
+                return (0, f'#140 Priority is {level}\n', '', [])
+
+            def refusal(reason):
+                return (1, '', f'triage.py: #140 {reason}\n', [])
+
+            def lower_than(level):
+                return refusal(f'Priority is {level}, and raise never lowers one')
+
+            only_urgent = refusal('urgent is only for an escaped defect with Severity high')
+            unstated = all_fields.replace('**Priority:** high\n', '')
+
+            usage_got = []
+            for argv in (['raise', 'o/r', '--priority', 'high'], ['raise', 'o/r', '140'],
+                         ['raise', 'o/r', '140', '--priority', 'High'],
+                         ['raise', 'o/r', '140', '--priority', 'x'],
+                         ['raise', 'o/r', '140', '--priority', 'high', '--label', 'blocked'],
+                         ['raise', 'o/r', '140', '--priority', 'high', '--dry-run'],
+                         ['raise', 'o/r', '140', '--priority', 'high', '--write', '1'],
+                         ['inbox', 'o/r', '--priority', 'high'],
+                         ['label', 'o/r', '140', '--priority', 'high']):
+                fake, recorded = fake_inbox([target()])
+                usage_got.append((run_main(argv, fake)[0], recorded))
+            cases.append(('raise: bad usage exits 2 and calls nothing', usage_got,
+                          [(2, [])] * 9))
+
+            got = raised('high', target(low_fields, 'low'))
+            cases.append((
+                'raise: a low field is raised with one mutation',
+                (got[:4], [c for c in got[4] if c[:1] == ('issue',)]), (wrote('high', 'low'), [])))
+            cases.append((
+                'raise: the old value of an unset field is unset, not the body word',
+                raised('high', target(low_fields))[:4], wrote('high', 'unset')))
+            cases.append((
+                'raise: the body word is written to an unset field',
+                raised('high', target())[:4], wrote('high', 'unset')))
+            cases.append((
+                'raise: a set field is not lowered',
+                raised('medium', target(unstated, 'high'))[:4], lower_than('high')))
+            cases.append((
+                'raise: the body word is not lowered',
+                raised('medium', target())[:4], lower_than('high')))
+            cases.append((
+                'raise: the fresh read wins over the list',
+                raised('medium', target(unstated, 'low'),
+                       values=[{'name': 'High', 'field': {'name': 'Priority'}}])[:4],
+                lower_than('high')))
+            cases.append((
+                'raise: a Severity of high makes the level urgent',
+                raised('high', target(severe('high'), 'low', defect))[:4],
+                lower_than('urgent')))
+            cases.append((
+                'raise: a word below the Severity is refused with no level in force',
+                raised('low', target(severe('medium', 'soon'), label_names=defect))[:4],
+                refusal("Severity is medium, and an escaped defect's Priority is at least "
+                        'that')))
+            cases.append((
+                'raise: urgent needs an escaped defect of Severity high',
+                [raised('urgent', target())[:4],
+                 raised('urgent', target(severe('medium'), label_names=defect))[:4]],
+                [only_urgent] * 2))
+            cases.append((
+                'raise: a Severity without the label does not give urgent',
+                raised('urgent', target(severe('high')))[:4], only_urgent))
+            cases.append((
+                'raise: an escaped defect of Severity high is raised to urgent',
+                raised('urgent', target(severe('high'), 'high', defect))[:4],
+                wrote('urgent', 'high')))
+            cases.append((
+                'raise: a field that is urgent already is kept',
+                raised('urgent', target(priority='urgent'))[:4], kept('urgent')))
+            cases.append((
+                'raise: a field that holds the word is not written',
+                raised('high', target(priority='high'))[:4], kept('high')))
+
+            unread_got = [
+                raised('high', target(low_fields, title='secret title',
+                                      author={'login': 'stranger'})),
+                raised('high', target(low_fields, title='secret title'), number=141)]
+            cases.append((
+                'raise: an issue that is not accepted or not open is not read',
+                [(got[:4], [c for c in got[4] if 'query=' + NATIVE_QUERY in c],
+                  'secret title' in got[1] + got[2]) for got in unread_got],
+                [(refusal('untrusted intake'), [], False),
+                 ((1, '', 'triage.py: #141 is not an open issue\n', []), [], False)]))
+
+            cases.append((
+                'raise: an option outside the levels is not written over',
+                raised('high', target(unstated),
+                       values=[{'name': 'Someday', 'field': {'name': 'Priority'}}])[:4],
+                refusal('Priority is set to an option that is not a level')))
+            cases.append((
+                'raise: an organization without the field or the option is left',
+                [raised('high', target(low_fields), owner=owner)[:4]
+                 for owner in (organization(fields=[{}, effort_field]),
+                               organization(fields=[single_field('F_priority', 'Priority',
+                                                                 ('Low',))]))],
+                [refusal('the organization has no Priority option high')] * 2))
+            cases.append((
+                'raise: a refused mutation exits 1 and prints no change',
+                raised('high', target(low_fields), fail={'field': 'gh: refused'})[:3],
+                (1, '', 'triage.py: gh: refused\n')))
 
             fixture_ob = [
                 issue(111, '2026-12-19T00:00:00Z', half_fields,
