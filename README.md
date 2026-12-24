@@ -277,6 +277,208 @@ before a rollback to a commit that does not have the key.
   gateway chooses its host, and it can spend prepaid credit, whatever `flash_host` says.
 - The canary ("The canary"), which stays on `token-pass` and fails while the pass is used up.
 
+## A gateway of the host
+
+**What it is.** A host can send some roles through a gateway of its own that speaks the OpenAI chat
+completions form. It takes two files, named by two environment variables, and a drop-in for the
+pass's unit that sets them. Without them nothing changes. The address and the key stay on the host.
+
+**The files.** All in one folder that only the user can read, such as
+`~/.config/agent_workflow/gateway/`; each path in them is absolute.
+
+`opencode.json`, which adds the provider and names it for each role that moves. The examples move
+one role, the junior engineer:
+
+```json
+{
+  "providers": {
+    "gateway": {
+      "name": "gateway",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "<address of the gateway>/v1",
+        "apiKey": "{file:<absolute path of the key file>}"
+      },
+      "compatibility": {"reasoningField": "reasoning_content", "maxTokensField": "max_tokens"},
+      "models": {
+        "deepseek-v4.1-flash": {
+          "name": "DeepSeek V4.1 Flash",
+          "capabilities": {"tools": true, "input": ["text"], "output": ["text"]},
+          "limit": {"context": 1000000, "output": 65536}
+        }
+      }
+    }
+  },
+  "agents": {
+    "junior-engineer": {"model": "gateway/deepseek-v4.1-flash"}
+  }
+}
+```
+
+`repo-owner.toml`, which is the whole of this and holds nothing else:
+
+```toml
+[models.routes]
+junior-engineer = "gateway/deepseek-v4.1-flash"
+
+[models.trailers."gateway/deepseek-v4.1-flash"]
+name = "DeepSeek V4.1 Flash"
+address = "noreply@deepseek.com"
+snapshot = "<the snapshot that the gateway serves, such as 1017, or none>"
+```
+
+Every other setting follows the checkout. Never copy the shipped file: a copy keeps old `[trust]`
+settings when main changes them.
+
+`environment`, plain `NAME=value` lines with no quotes, no `~` and no variable:
+
+```
+OPENCODE_CONFIG=<absolute path of the folder>/opencode.json
+REPO_OWNER_CONFIG=<absolute path of the folder>/repo-owner.toml
+```
+
+The drop-in, `~/.config/systemd/user/agent-workflow-pass.service.d/gateway.conf`.
+`script/orchestrator timer on` writes the unit again and leaves the drop-in.
+`~/.config/environment.d/` is not the place, since it would give the variables to every service of
+the user:
+
+```ini
+[Service]
+EnvironmentFile=<absolute path of the folder>/environment
+```
+
+**One role at a time.** The junior engineers first, and the repository owners about 2 hours later,
+when the first runs look right. A role is moved by its line in each of the two files, and by nothing
+else.
+
+**Step 1: the junior engineers.**
+
+1. The checkout that the fleet runs ("The promoted commit") must already have this section: without
+   the launcher's part, a moved role runs on Vercel and signs the gateway's trailer. Write the first
+   three files. Write the key into the key file, which only the user can read (mode 0600). Keep a
+   second copy of each of the two files, as `opencode.json.step1` and `repo-owner.toml.step1`. The
+   kept copies are never renamed. A lane of nifeos/agent_workflow that was cut before this section
+   merges main before a junior on the gateway works there. Without it, `check` fails there, and
+   `agent` writes the host's model into tracked files.
+2. In that checkout, in a shell where neither variable is set already, run
+
+   ```sh
+   (set -a; . <folder>/environment; script/opencode_junior routes)
+   ```
+
+   It must exit 0, print `set` for both variables, and print `host` for each role that moves and for
+   no other. It compares the two files, and says when the key file is missing or empty, which
+   neither a run nor opencode reports. A misspelt variable shows as `unset`. With both misspelt the
+   command still exits 0 and says that the routes are whole, since it then checks the shipped ones:
+   read the two lines, and not the exit code alone. `script/opencode_junior check` says nothing
+   about this: it checks the repository, with the shipped routes.
+3. Write the drop-in, then `systemctl --user daemon-reload`.
+   `systemctl --user show agent-workflow-pass.service -p EnvironmentFiles` names the file; an empty
+   answer means stop, since a relative path in the drop-in is ignored with a warning and the pass
+   would run on the shipped routes. The next pass uses it.
+4. After the first run of a moved role, its session's state file
+   (`~/.cache/agent_workflow/opencode/sessions/<session>.json`, or the same under `XDG_CACHE_HOME`)
+   has `gateway/deepseek-v4.1-flash` as `model`, and the gateway's own log has its calls. If the
+   state names another model, undo step 1 and compare the names in the three files. A foreground run
+   has no state file, so look at a detached one.
+
+Without the `environment` file the unit does not start at all, so no pass runs quietly on the
+shipped routes.
+
+**Undo step 1.** Delete the drop-in, then `systemctl --user daemon-reload`; the `show` line above is
+then empty. This also undoes step 2. If step 2 was done, put the `.step1` files in use as well.
+Otherwise the drop-in, when it is written again, moves the repository owners too. Keep the other
+three files until every session that began with them has ended.
+
+**Step 2: the repository owners.**
+
+1. Copy each `.step1` file to the same name with `.step2`, and make the change there: add
+   `"repo-owner": {"model": "gateway/deepseek-v4.1-flash"}` under `agents`, and the line
+   `repo-owner = "gateway/deepseek-v4.1-flash"` under `[models.routes]`.
+2. Check the `.step2` files in the same way, but name them in the command, since `environment`
+   names the files in use:
+
+   ```sh
+   (export OPENCODE_CONFIG=<folder>/opencode.json.step2 REPO_OWNER_CONFIG=<folder>/repo-owner.toml.step2; script/opencode_junior routes)
+   ```
+
+   It must exit 0 and print `host` for both roles.
+3. Put each `.step2` file in use, `opencode.json` first. In the folder of the files:
+   `cp opencode.json.step2 opencode.json.new && mv opencode.json.new opencode.json`, then the same
+   for `repo-owner.toml`. A rename leaves no moment at which a file is half written. No
+   `daemon-reload` and no restart: the paths are the same, and each run reads the files when it
+   starts.
+4. Look at the state of the first owner run, as in step 1.
+
+**Undo step 2.** Put each `.step1` file in use in the same way, `repo-owner.toml` first. The junior
+engineers stay on the gateway.
+
+A start that falls between the two renames is whole: it runs on the model that `repo-owner.toml`
+names at that moment, and the provider is in both forms of `opencode.json`.
+
+**What happens to sessions in either undo.**
+
+- One that is running goes on with the model it began with until it ends, and no edit of the files
+  moves it. It also keeps the route file it began with, and so does each run that it starts. So a
+  junior engineer or a repository owner that it launches as a subagent still runs on the gateway
+  after the undo, whatever model the session itself runs on, and no state shows it. The gateway is
+  out of use only when every opencode session that began with the files, and every run that such a
+  session started, has ended. A pass that is running when the drop-in goes keeps the variables until
+  it ends.
+- When the gateway is down, end the sessions that run on it. For a junior engineer:
+  `script/opencode_junior stop <session> --parent <uuid>`, with the uuid of the agent that started
+  it, which `script/agent_id show <session>` prints. `stop` refuses a repository owner that a pass
+  started, since it has no parent. A person ends that one by sending SIGTERM to the `launcher_pid`
+  in its state file, after `ps -ww -o args= -p <launcher_pid>` has shown `script/opencode_junior`
+  with that session or its repository, or with `drain` alone when the start had waited in the queue.
+  The launcher then ends the whole run.
+- After the undo of step 1, the next `continue` of a session that began on the gateway, such as a
+  junior sent back to work, runs on the role's shipped route, says so on stderr, and its note names
+  that route's trailer. After the undo of step 2 alone, a continued owner session stays on the
+  gateway, since its model still has a trailer there.
+- A queued start and a waiting hand-off run on the route in effect when they start.
+
+**What it covers.** What the timer's pass starts, and what those sessions start. A pass, a `start`,
+a `continue`, a `junior-start`, a `hand-off` or a `drain` run in any other shell, a person's or the
+orchestrator's, uses the shipped routes, and a gateway session continued there moves to the shipped
+route and says so on stderr. To keep it on the gateway, run the command as
+`(set -a; . <folder>/environment; <command>)`. A repository owner that the orchestrator seats from
+its own session runs on the shipped route. A Claude Code session that the launcher started does not
+have `OPENCODE_CONFIG`; `start` and `continue` are refused in it anyway, and the junior that it
+hands off is started by the pass, with the files. So count runs by the `model` in each session's
+state and never by role. A session that began on Vercel stays there when it is continued. A start
+with `--model` runs on the model it names.
+
+**What to know first.**
+
+- `repo-owner.toml` pins only what it names. When main moves a role to another model, a role named
+  there stays where the host put it.
+- The gateway's name for the model holds no snapshot, so nothing here can notice that the gateway
+  serves another one. Change `snapshot` in `repo-owner.toml`, and in each kept form of it, before
+  the gateway changes what it serves. A session that is running then goes on signing the old one, so
+  let the sessions on the gateway end first. While the gateway may change it without notice, write
+  `snapshot = "none"`: the trailer is then `DeepSeek V4.1 Flash`, which stays true.
+- A subagent of a moved role runs on the gateway too, and no launcher note reaches it: it signs the
+  trailer in its brief. So a brief for a junior engineer that is launched as a subagent names the
+  gateway's trailer. Only `junior-engineer` and `repo-owner` can be moved: the launcher refuses a
+  route file that names another role.
+- opencode holds no price for the gateway's model, so a run there shows `cost unknown`, and its
+  spending is read at the gateway. `script/orchestrator`'s total leaves it out. A session that ran
+  on both providers shows only the Vercel part, as if it were the whole. For a lane with any run on
+  the gateway, leave `--api-usd` out of `script/trial_cost`: the cell is then `missing`, and never
+  `0`.
+- Before the address, or the gateway's name for the model, changes in the files, let the sessions
+  that began with the files end: a run that they start would take the new `repo-owner.toml` with
+  their old route file.
+- A gateway that answers 402 ends the run at once, and the pass then reports `credit refused` and
+  starts nothing new on any provider for 30 minutes, the roles on Vercel included, since it keeps
+  one judgment for all opencode runs.
+- A gateway that answers 429 or 503 is asked again by opencode with no limit. A shortage that lasts
+  until the run's timeout ends as `exit timeout`, which the pass reads as `refused` too.
+- When the provider's entry is missing or the gateway is away, no other provider is tried.
+- An agent ID minted by a session without the variables, for a junior that a pass then starts, has
+  the shipped model in the agent ledger. The session's state has the right one.
+
 ## The rule hook
 
 `script/hooks/refuse-rule-breaks` is a Claude Code `PreToolUse` hook on Bash. Before the command
@@ -609,7 +811,10 @@ inside it. The broker serves one role's installation token for one repository on
 `https://github.com`. `run` sets `GH_TOKEN` to the token and becomes the command it is given, such
 as `gh`. The broker reads nothing from a client, so a session cannot ask it for another role or
 repository. `stop()` revokes each token that still lives and returns whether GitHub confirmed every
-one. Nothing calls it yet.
+one. `serve` runs the broker in a process of its own, which writes `ready`, serves until its standard
+input ends and then revokes, so a launcher that is killed leaves no token live and never holds one.
+`serve` ignores the signals that a terminal or a service manager sends, and keeps the token out of a
+core dump and its memory from other processes of the user. Nothing calls it yet.
 
 Everything a sandbox writes is tainted: a process outside a sandbox never runs git, opencode, an
 editor or anything else that reads repository configuration or hooks in a session directory,
@@ -950,8 +1155,9 @@ timer off` ends that. Only a person runs them: both are refused inside a session
 started. Run `timer on` from the checkout that the fleet runs from, in a shell where `gh`, `git`,
 opencode and Claude Code work, since it writes that checkout and that shell's `PATH` into two
 systemd user units, `agent-workflow-pass.service` and `agent-workflow-pass.timer`. A run gets no
-other variable of that shell; put one that it needs into `~/.config/environment.d/`. Run `timer on`
-again when the checkout, the `PATH` or the unit files change.
+other variable of that shell; put one that it needs into `~/.config/environment.d/`, or, for a
+variable that only the pass may have, into a drop-in for its unit ("A gateway of the host"). Run
+`timer on` again when the checkout, the `PATH` or the unit files change.
 
 `timer off` stops new passes. It ends no pass and no run that is going, and it leaves the unit
 files. `script/orchestrator pause` stops every new start at once, by hand or by a pass, and leaves
@@ -1441,10 +1647,16 @@ whose reason the owner audits.
 
 ## Landed holds
 
-`agents/repo-owner/scripts/holds.py landed <owner>/<repo>` lists the open issues labelled `blocked`
-whose blockers have all landed and that nothing else it reads holds, for the repository's owner to
-decide. It changes nothing on GitHub. It reads only the comments of trusted authors, so an
-outsider's comment neither lists an issue nor takes one off the list.
+`agents/repo-owner/scripts/holds.py hold <owner>/<repo> <N> --for <ref>` puts `blocked` on an issue
+and records in a comment what it waits for. `holds.py release <owner>/<repo>` takes `blocked` off
+again when that record explains the whole hold and every blocker is a merged pull request. It takes
+off no other label, and it leaves a hold with any sign of a second reason alone. Only the maintainer
+runs `release`, by hand, until its first live run has been read (nifeos/agent_workflow#574).
+
+`holds.py landed <owner>/<repo>` lists the open issues labelled `blocked` whose blockers have all
+landed and that nothing else it reads holds, for the repository's owner to decide. It changes
+nothing on GitHub. `release` and `landed` read only the comments of trusted authors, so an
+outsider's comment neither lists an issue, nor releases one, nor takes one off the list.
 
 ## Dependency reviews
 

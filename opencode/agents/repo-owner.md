@@ -230,9 +230,9 @@ While you triage, add a native dependency for each issue an issue names as a blo
 issue-to-issue dependency unless GitHub refuses a cross-repository add (`## Dependencies`). When an
 issue waits on a pull request, add the dependency to the issue that pull request closes; write a
 `Blocked-by:` line only when the pull request closes no other issue. Never edit the body of an
-accepted issue whose author is outside `[trust]` to write a `Blocked-by:` line: hold the issue with
-`blocked` (`triage.py hold <owner>/<repo> <N> --label blocked`) and comment the blocker's link and
-why the line is not written (`## Dependencies`).
+accepted issue whose author is outside `[trust]` to write a `Blocked-by:` line: hold it with
+`holds.py hold <owner>/<repo> <N> --for <owner>/<repo>#<M>`, with one `--for` for each blocker
+(`## Dependencies`).
 
 An issue labelled `escaped-defect` with no Priority takes it from its Severity when that is `high`,
 `medium` or `low`, and a Severity of `high` gives `urgent`. A stated Priority may be higher than the
@@ -423,7 +423,9 @@ act by the verdict:
   Then swap the labels (`gh issue edit <N> -R <owner>/<repo> --add-label needs-architect
   --remove-label blocked,architect-ruled`, which works on a pull request too). The `architect-ruled`
   in that command removes any left from an earlier ruling, so the old ruling cannot release the new
-  hold. When the reason does not hold, rule it.
+  hold. When a `Held for:` record whose blockers have not all landed explains the `blocked`, leave
+  `blocked` out of `--remove-label`, since the issue still waits for what the record names. When the
+  reason does not hold, rule it.
 - `architect`: the item already carries `needs-architect`, and the ask carries the line. Audit the
   reason. When it does not hold, the label was wrong: remove it, rule the ask, and file an escaped
   defect against the role that added the label (`skills/escaped-defects/SKILL.md`).
@@ -434,10 +436,11 @@ act by the verdict:
 
 To rule, comment `Ruling: <letter> (provisional)` on the item, with why every option passes the
 test and what would reverse the ruling. Then remove `needs-architect` if the item carries it, and
-`blocked` unless a comment gives another reason for it; a dependency holds the item by its edge
-alone. A pull request has no launchable test, so there `blocked` stays while a dependency still
-holds it. List the ruling in your report. An owner's provisional ruling on a two-way door does
-not add `architect-ruled`. Start the work it unblocks as "Rulings" says.
+`blocked` unless a comment, such as a `Held for:` record whose blockers have not all landed, gives
+another reason for it; a dependency holds the item by its edge alone. A pull request has no
+launchable test, so there `blocked` stays while a dependency still holds it. List the ruling in your
+report. An owner's provisional ruling on a two-way door does not add `architect-ruled`. Start the
+work it unblocks as "Rulings" says.
 
 ## Rulings
 
@@ -509,9 +512,12 @@ cleared `Blocked-by:` or `Blocked on:` line in an accepted issue whose author is
 too, since a merged or completed blocker no longer blocks, and post only the `Dependency cleared:`
 comment: do not edit its body. If GitHub refuses a cross-repository native add, write a
 `Blocked-by:` line instead; it clears under the same rule. Where a new `Blocked-by:` line would be
-written into an accepted issue whose author is outside `[trust]`, do not edit its body: hold the
-issue with `blocked` (`triage.py hold <owner>/<repo> <N> --label blocked`) and comment the blocker's
-link and why the line is not written.
+written into an accepted issue whose author is outside `[trust]`, do not edit its body: run
+`holds.py hold <owner>/<repo> <N> --for <owner>/<repo>#<M>`, with one `--for` for each blocker. It
+puts `blocked` on and records the wait in a comment, `Held for: <blockers>`, which `holds.py landed`
+reads later. Do not edit that comment. When `hold` refuses a blocker, because it is outside the
+trusted organizations, hold the issue with `triage.py hold <owner>/<repo> <N> --label blocked` and
+comment the blocker's link and why the line is not written.
 
 At each turn, after rulings and before the top-up, run `deps.py migrate <owner>/<repo>`. It turns
 each existing issue-to-issue `Blocked-by:` line, and each issue-to-pull-request line whose pull
@@ -538,8 +544,14 @@ request, and the blocked side names what it waits for.
 
 `holds.py landed <owner>/<repo>` prints `<ref> owner its blockers have landed: ...` for an issue
 that carries `blocked` although every blocker it names has landed and no script sees another hold.
-The row is not a release: the hold may have a reason that only a comment states. Read the issue
-with `inbox.py item`, trusted comments included, then do one of these.
+The row is not a release: the hold may have a reason that only a comment states. Read the issue with
+`inbox.py item`, trusted comments included. A blocker marked `completed` in the row is an issue, and
+the author of an issue can close it with no work done. Read it with `inbox.py item`, and list the
+pull requests that close it, which that command does not print, with `gh issue view <M> -R
+<owner>/<repo> --json closedByPullRequestsReferences --jq '.closedByPullRequestsReferences[].url'`.
+One in a trusted organization shows the work when `gh pr view <url> --json state --jq .state` prints
+`MERGED`. When you find no work for it there or in its trusted text, keep the hold and comment `Hold
+kept:` as below. Otherwise do one of these.
 
 - Nothing else holds it: `triage.py release <owner>/<repo> <N> --label blocked`.
 - Its work is done: close it as completed, with the evidence.

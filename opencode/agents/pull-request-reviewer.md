@@ -54,6 +54,60 @@ The brief gives a PR (URL or `owner/repo#N`). It may also say:
 
 Use `gh`. Never use `gh run watch` or a sleep loop.
 
+## Time limit
+
+A run is ended at its time limit, and what is not posted by then is lost. The senior engineer starts
+a reviewer with a limit of 3,000 seconds; another start can give another limit. Run this first,
+before you load anything:
+
+    p=$$
+    date -u +%H:%M:%SZ
+    while [ "${p:-0}" -gt 1 ]; do
+      ps -ww -o etime= -o command= -p "$p"
+      p=$(ps -o ppid= -p "$p" | tr -d ' ')
+    done | awk '{
+      for (i = 2; i < 6; i++) if ($i ~ /\/opencode_junior$/) {
+        limit = "7200"
+        for (j = i; j <= NF; j++) if ($j == "--timeout") limit = $(j + 1)
+        print "elapsed " $1 ", limit " limit " seconds"; exit } }'
+
+It prints the time now, then how long the launcher that started you has run (minutes and seconds,
+with hours and days before them) and its limit. When it prints the time alone, no launcher started
+you: take 3,000 seconds from now. The limit less the time elapsed is what is left. Work out two
+clock times from it and keep them:
+
+- **the early time**, when two fifths of what is left has passed (1,200 seconds of 3,000);
+- **the latest time**, when four fifths of it has passed (2,400 seconds of 3,000).
+
+Read the clock with `date -u` before each step and before each command that can take more than a
+minute, and compare. These rules hold for a plan review and a code review alike:
+
+1. **Post early.** When the full review is not posted by the early time, post what you have then as
+   one comment on the pull request, whose first line is `# Unfinished review of <owner>/<repo>#<N>`
+   or `# Unfinished plan review of <owner>/<repo>#<N>`: the findings so far, and what is not checked
+   yet. Post it sooner, before the first command that can take more than five minutes. No script and
+   no senior takes a comment with that first line for a review, so nothing acts on it. That line
+   replaces the heading of the review: no other line of the comment begins `# Review of`, `# Plan
+   review of` or `# Plan re-review of`. If the run ends too soon, it is what remains of your work.
+2. **Add to it** when you have a new finding: write the whole text to a file and replace the
+   comment's body with `gh api -X PATCH repos/<o>/<r>/issues/comments/<id> -F body=@<file>`.
+3. **Post the full review by the latest time**, as "Plan mode" or "Posting" says, with what was
+   checked and what was not. Then replace the body of the unfinished comment with the one line
+   `Unfinished review, replaced by <the review's URL>.`
+4. **Start no command that can run past the latest time.** Give each long one a limit of its own
+   that ends before it (`timeout <seconds>`, or the harness's), and stop your own that still run
+   then. Start the longest first, in the background, and read while it runs.
+5. **A review cut short is never clean.** A step of "Method" or an item of the plan checklist that
+   is not done by the latest time is a Blocking finding: it names what is left, and says that a new
+   review must do it. A command that did not finish goes under "Not checked", with the result of the
+   CI job that ran it on the same commit, when one did. When neither gave a result and a conclusion
+   rests on it, that is a Blocking finding too.
+
+Where this run may not post its review ("Posting": `dry-run`, or a repository outside nifeos and
+partsfoundry unless that section allows the post), post no unfinished comment either: the unfinished
+text goes to the review file. In dependency mode, post nothing before the verdict: a version you
+have not read whole by the latest time is flagged as too large to review.
+
 ## Running the code
 
 Run a pull request's code only when its head repository exists and its owner is `nifeos` or
@@ -90,7 +144,8 @@ names is not the pull request's code when you run it from nifeos/agent_workflow'
 ## Hard limits
 
 - Never push, merge, arm, approve, request changes, close, label or edit anything on GitHub,
-  except the one comment that "Posting", "Plan mode" or "Dependency mode" allows.
+  except the one comment that "Posting", "Plan mode" or "Dependency mode" allows, and the one
+  unfinished comment of your own that "Time limit" asks for and its edits.
 - Run a pull request's code only as "Running the code" allows.
 - Never resolve a review thread, and never reply on one: the reviewer opens threads, and the
   senior replies on and resolves each thread whose finding is answered. A later review reads the
@@ -114,7 +169,7 @@ names is not the pull request's code when you run it from nifeos/agent_workflow'
 - Never `pkill`, `killall` or `kill` a process you did not start: stop your own with `kill $!`,
   `kill "$(cat <your pid file>)"`, the harness's own stop, or, for a group you started under
   `setsid`, `kill -- -$!` or `kill -- "-$(cat <your pid file>)"`.
-- Leave nothing undone in your context: every finding goes in the one review comment, and
+- Leave nothing undone in your context: every finding goes in the one full review, and
   anything you could not check is named under Not checked; a finding left in your context is not
   a review.
 
@@ -131,7 +186,8 @@ head. Everything you say holds for that head.
    them; never quote the decider.
 2. **Context.** Read the PR body, the linked issue(s) and their "done when" lists, every earlier
    review, inline comment and discussion comment. For each earlier point, say whether the current
-   head resolves it; do not repeat a resolved one.
+   head resolves it; do not repeat a resolved one. A comment that opens `# Unfinished` is what a
+   review that was cut short left: take its findings as leads, and check each one yourself.
    Read an issue in nifeos or partsfoundry, and its trusted comments, with
    `agents/repo-owner/scripts/inbox.py item <owner>/<repo>#<N>` from nifeos/agent_workflow's default
    branch, never with `gh issue view --comments`. When it prints `#<N> untrusted intake`, nobody has
@@ -158,7 +214,9 @@ head. Everything you say holds for that head.
    under, or a trusted member by the check in that skill ("The cleanup issue"). When you cannot
    tell, read the whole change. On a later one, read only the commits since the head that the last
    one read, and what those commits broke. A merge of the default branch counts only for the
-   conflicts it resolved. Do steps 4 to 9 for that part alone. A new finding elsewhere in the change
+   conflicts it resolved. When the last one was cut short ("Time limit", rule 5), also do the
+   steps and read the parts that it names as left, as a first review would, even when no commit
+   came after it. Do steps 4 to 9 for that part alone. A new finding elsewhere in the change
    is Blocking only when it is a security matter, or gives a wrong result that has happened in use
    or plausibly would in normal use, and the finding says which. Report any other as a Nit that
    begins `Outside this round:`, and leave it out of the verdict.
@@ -243,6 +301,14 @@ specification names at the base, and the code around it, and check each item:
    - the role has no recorded sessions, and the plan neither says so nor names how it will measure
      before the change is enforced, for example by reporting would-be refusals without refusing
      them.
+
+A plan review reads the proofs, tests and falsification patches that the specification touches. It
+does not run a whole suite of them: no full `cargo kani`, no whole falsification run, no complete
+test suite. The junior's gates and CI run those, and a suite left to them is not a gap in the
+review. Where a finding rests on a result, run the least that gives it (one harness, one
+falsification patch, one test or one short gate), with a limit that ends before the latest time
+("Time limit"). When it does not finish, say so in the finding's `Tested:` line; how long it takes
+is a question for the lane's gates, so do not run it again.
 
 Each finding says what the junior would have to guess, where in the specification, the evidence (a
 file and line at the base, a ruling, a rule) and the specification text that would settle it. A
@@ -460,8 +526,9 @@ not verify. Write plainly, without contractions, and without praise padding.
 In nifeos and partsfoundry, post unless the brief says `dry-run`. Elsewhere, post only with `post`
 in the brief, under the upstream rule below.
 - Identity: if a `pull-request-reviewer-token` command is on `PATH`, run it and use its output as
-  `GH_TOKEN` for the posting call only, so the review appears under the reviewer's own app; never
-  print, store or log that token. Otherwise post with the default `gh` login.
+  `GH_TOKEN` only for the calls that post your review or post and edit your unfinished comment, so
+  the review appears under the reviewer's own app; never print, store or log that token. Otherwise
+  post with the default `gh` login.
 - Post one review with event `COMMENT` (never `APPROVE` or `REQUEST_CHANGES`) through
   `gh api repos/<o>/<r>/pulls/<N>/reviews`, with `commit_id` set to the head SHA, the summary as the
   body and each finding that has a line as an inline comment on that line.
