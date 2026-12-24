@@ -617,15 +617,17 @@ it, a member's too."""
 
     def seventeen():
         _, source, description, body = lines_of('agents', 'intake.md')
-        _, front, copied, rest = lines_of('opencode', 'agents', 'intake.md')
-        expect(copied, description, 'description')
-        expect(rest.partition('\n')[2], '\n' + body.lstrip('\n'), 'body')
-        expect('mode: primary' in front, True, 'mode')
-        tools = next(line for line in source if line.startswith('tools: '))[7:].split(', ')
-        expect(len(tools), 3, 'tools')
+        _, front, _, rest = lines_of('opencode', 'agents', 'intake.md')
+        tools = ('intake_read', 'intake_titles', 'intake_write')
+        expect([line for line in source if line.startswith('tools:')],
+               [f'tools: {", ".join(tools)}'], 'tools')
         allow = [f'  - {{ action: {tool}, resource: "*", effect: allow }}' for tool in tools]
-        expect(front[front.index('permissions:') + 1:],
-               ['  - { action: "*", resource: "*", effect: deny }', *allow], 'permissions')
+        expect(front, ['description: >-', *description, 'mode: primary',
+                       'model: vercel/deepseek/deepseek-v4.1-flash-1017', 'permissions:',
+                       '  - { action: "*", resource: "*", effect: deny }', *allow], 'frontmatter')
+        comment = ('<!-- Copied from agents/intake.md. The self-test of '
+                   'agents/intake/scripts/intake_write.py compares the two. -->')
+        expect(rest, f'{comment}\n\n' + body.lstrip('\n'), 'comment and body')
 
     cases = (one, two, three, four, five, six, seven, eight, nine, ten, eleven, twelve, thirteen,
              fourteen, fifteen, sixteen, seventeen)
