@@ -8,7 +8,7 @@
             "providerOptions": {
               "gateway": {
                 "only": [
-                  "alibaba"
+                  "token-pass"
                 ]
               }
             }
@@ -19,7 +19,7 @@
             "providerOptions": {
               "gateway": {
                 "only": [
-                  "fireworks"
+                  "token-pass"
                 ]
               }
             }

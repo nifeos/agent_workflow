@@ -15,6 +15,10 @@ unfinished_exempt = ["o/r", "o/r#7"]
 # security work. A checkout older than this key refuses the file ("unknown key"), so add it only
 # once every checkout on the host that starts runs has it, and take it out before one goes back.
 # claude_seniors = 1
+# What serves the Flash routes: `token-pass` when absent; the other values spend prepaid credit.
+# A checkout older than this key refuses the file ("unknown key").
+# README.md, "What serves the Flash routes", has the steps.
+# flash_host = "token-pass-then-deepinfra"
 
 [remediate]
 prune_command = "python3 helpers/prune_worktrees.py --remove && python3 helpers/prune_build_output.py --remove"
