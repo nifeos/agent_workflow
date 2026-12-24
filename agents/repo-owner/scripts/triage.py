@@ -1204,7 +1204,8 @@ def main(argv):
             return 2
         if args.command == 'hold':
             color = {'needs-architect': 'b60205', 'needs-bench': '667788', 'blocked': '554400',
-                     'held-by-lane': 'ffaa77'}.get(args.label, 'd93f0b')
+                     'held-by-lane': 'ffaa77',
+                     'held-for-red-trunk': '44aa66'}.get(args.label, 'd93f0b')
             ensure_label(args.repo, args.label, color,
                          'Held: not claimable until the hold is cleared.')
         action = '--add-label' if args.command == 'hold' else '--remove-label'
