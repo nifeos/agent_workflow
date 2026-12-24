@@ -75,9 +75,9 @@ not armed by this rule:
 - one with an unresolved review thread, which the script does not read, takes the threads-open row in
   "Routing";
 - one recorded `parked: sweep (main red)`, or that the merge queue removed for the failure that an
-  open `main-red` issue names, while such an issue by a trusted author stands in its repository,
-  takes the `main-red` row in "Routing" (`agents/shepherd.md`, "Stalled lanes", says how to read the
-  removal);
+  open `main-red` issue names, while such an issue by a trusted author (by the test in "Seating
+  owners") stands in its repository, takes the `main-red` row in "Routing" (`agents/shepherd.md`,
+  "Stalled lanes", says how to read the removal);
 - one whose review wait was answered by anything but a final review that is clean on the current head
   (`agents/senior-engineer.md`, "Ready and arm") goes to a senior. The shepherd reads the review first
   (`agents/shepherd.md`, "Stalled lanes");
@@ -538,7 +538,7 @@ threads-open row instead of arming it. List the threads with the first query in
 |---|---|
 | `check-failed`, and the log shows a flake or an infrastructure failure (a lost runner, a network timeout, a rate limit, or an `actions/checkout` that could not reach github.com) | re-run the failed jobs once (`gh run rerun <run> --failed`); a second failure on the same check routes as a real one, unless its log still shows the infrastructure signature. A job that failed in checkout did not read the change, so its name is not evidence about it |
 | `behind`, `dirty`, `check-failed`, `queue-unmergeable`, `ejected` or `threads-open`, on a pull request Dependabot opened | `behind` or `dirty`: first run `script/dependency_verdict stall` ("Dependency reviews"); when it prints `clear` and `script/dependency_verdict read` does not print `flagged` or `needs-lane`, comment `@dependabot rebase` on it, and its new head waits for a new review. When `read` prints `flagged`, act on that row, and comment `@dependabot rebase` only once its ruling accepts the head. `check-failed`: run `script/dependency_verdict stall` and then `read`, as "Dependency reviews" says. On `needs-lane`, `flagged` or `none`, act on that row. On `nothing-flagged`, do not arm it: when the log shows that code in this repository fails to compile or fails a test because of the new version, act on the `needs-lane` row; for any other cause, report it to the maintainer. Any other event: report it to the maintainer. Never push to it, and never brief an agent to push to it or arm it |
-| `check-failed`, `queue-unmergeable` or `ejected`, and an open `main-red` issue by a trusted author in that repository names the failure in the log: the same check and, where the issue names a section or a test, the same one; or a sweep reads an open pull request recorded `parked: sweep (main red)` that has one of these events, or that `script/stale_lanes` prints with the route `arm` | the exceptions first: a pull request that closes such an issue or whose body says `Part of` it, and one whose log shows another failure too, take their own rows below. While any open `main-red` issue by a trusted author stands in that repository, start nothing, arm nothing, and record `parked: sweep (main red)`. At the first sweep that finds none open, act as follows, and clear the record only once the junior has started or the pull request is armed; when a start is refused, keep the record for the next sweep. When the head already contains the fix, or the pull request is a draft, clear the record at once and route it by its own row. For `check-failed`, start a `junior-engineer` to merge main in, and arm the pull request when its checks are green; for `queue-unmergeable` or `ejected` with green checks on the head, arm it again by the table above; when GitHub reports a conflict, use the `dirty` row. A failure after that takes its own row |
+| `check-failed`, `queue-unmergeable` or `ejected`, and an open `main-red` issue by a trusted author (by the test in "Seating owners") in that repository names the failure in the log: the same check and, where the issue names a section or a test, the same one; or a sweep reads an open pull request recorded `parked: sweep (main red)` that has one of these events, or that `script/stale_lanes` prints with the route `arm` | the exceptions first: a pull request that closes such an issue or whose body says `Part of` it, and one whose log shows another failure too, take their own rows below. While any open `main-red` issue by a trusted author stands in that repository, start nothing, arm nothing, and record `parked: sweep (main red)`. At the first sweep that finds none open, act as follows, and clear the record only once the junior has started or the pull request is armed; when a start is refused, keep the record for the next sweep. When the head already contains the fix, or the pull request is a draft, clear the record at once and route it by its own row. For `check-failed`, start a `junior-engineer` to merge main in, and arm the pull request when its checks are green; for `queue-unmergeable` or `ejected` with green checks on the head, arm it again by the table above; when GitHub reports a conflict, use the `dirty` row. A failure after that takes its own row |
 | `unarmed` or `auto-merge-off`, and the pull request is ready and green, and Dependabot did not open it | report one from a fork to the maintainer; otherwise arm it, by the table above; with an unresolved review thread, take the threads-open row instead |
 | `unarmed` or `auto-merge-off` on a pull request Dependabot opened (`dependabot[bot]`) | "Dependency reviews" below |
 | `behind` or `dirty` with a mechanical cause (main to merge in, a CHANGELOG conflict, a pin bump) | a `junior-engineer`, with a short specification in its brief |
@@ -1075,12 +1075,15 @@ when it seats.
 A red main lifts a repository's rest. Whoever or whatever files the issue for a red main, a failure
 that every pull request there meets, sets the label `main-red` on it; a repository that has no such
 label gets it with `gh label create main-red -R <owner>/<repo>`. The label counts only on an issue
-by a trusted author. Set it when you file the issue: a pass counts seats from when the issue was
-opened, so on an issue older than two ended seats it lifts nothing. File a new issue then. When such
-an issue is due (`script/orchestrator_pass.py`, "THE SEATS"), the next pass seats that repository's
-owner before any other, whatever rest or `nothing-new` stands; `seat_skip`, a hold, `seats_max`, the
-slots, the daily limit and the cap on unfinished pull requests still apply. That seat's brief has
-these lines after the usual ones, with the issue for `<owner>/<repo>#<N>`:
+by a trusted author, which here means that `agents/repo-owner/scripts/trust.py check
+<owner>/<repo>#<N>` prints `trusted author`; a bot in `[trust] bots`
+(`agents/repo-owner/config.toml`), such as `nife-smelter[bot]`, counts. Set it when you file the
+issue: a pass counts seats from when the issue was opened, so on an issue older than two ended seats
+it lifts nothing. File a new issue then. When such an issue is due (`script/orchestrator_pass.py`,
+"THE SEATS"), the next pass seats that repository's owner before any other, whatever rest or
+`nothing-new` stands; `seat_skip`, a hold, `seats_max`, the slots, the daily limit and the cap on
+unfinished pull requests still apply. That seat's brief has these lines after the usual ones, with
+the issue for `<owner>/<repo>#<N>`:
 
 ```
 The one exception is <owner>/<repo>#<N>, which says that main is red: triage it and start its

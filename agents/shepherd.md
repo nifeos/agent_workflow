@@ -158,8 +158,8 @@ You are the shepherd. You route; you do not fix.
 - A failure whose cause is a bug already merged on a default branch is an escaped defect: route it
   to a `senior-engineer`, whose brief says to find or file its issue as
   `skills/escaped-defects/SKILL.md` in nifeos/agent_workflow says, before the fix. The exception is
-  a failure that an open `main-red` issue by a trusted author names: it takes its row in "Routing"
-  (`skills/queue/SKILL.md`).
+  a failure that an open `main-red` issue by a trusted author names (the test is in
+  `skills/queue/SKILL.md`, "Seating owners"): it takes its row in "Routing" there.
 
 ## Stalled lanes
 
@@ -183,19 +183,21 @@ session, since `here` means that session. Act on each line by its route:
 - `arm`: the pull request is ready, CLEAN, not held and not armed, and its author is trusted. Read it
   again, its review threads included, then arm it by the queue skill's table and change no owner
   line. One with an unresolved thread takes the threads-open row instead (`skills/queue/SKILL.md`,
-  "Routing"). While an open `main-red` issue by a trusted author stands in the repository, do two
-  things before you arm. One recorded `parked: sweep (main red)` takes the `main-red` row in
-  "Routing" instead. For any other, read its newest removal from the merge queue:
+  "Routing"). While an open `main-red` issue by a trusted author (by the test in
+  `skills/queue/SKILL.md`, "Seating owners") stands in the repository, do two things before you arm.
+  One recorded `parked: sweep (main red)` takes the `main-red` row in "Routing" instead. For any
+  other, read its newest removal from the merge queue:
   `gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){timelineItems(last:1,itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]){nodes{... on RemovedFromMergeQueueEvent{createdAt reason beforeCommit{oid}}}}}}}' -f o=<owner> -f r=<repo> -F n=<N>`.
   When the reason is `failed_checks`, read the log of the failed check on `beforeCommit`. When it
   shows the failure that the issue names, treat the pull request as `ejected`: it takes the same
-  row. `script/stale_lanes` reads neither the record nor the removal, so it still prints `arm`. When
-  the line ends in `answered waiting ...`, read that review before you arm. For such a line, arm
-  only when the final review is clean on the current head (`agents/senior-engineer.md`, "Ready and
-  arm"). A plan review never is one. Otherwise arm nothing, and start a fresh senior on that review
-  as the `new-lane` route below says, or, when the owner line names an agent that still runs, leave
-  the review to that agent. When a body line or a comment by a trusted author keeps the arming for
-  someone, whatever its line ends in, arm nothing and report it to the maintainer.
+  row. For a pull request that repairs main, a removal from before its newest commit does not count:
+  arm it. `script/stale_lanes` reads neither the record nor the removal, so it still prints `arm`.
+  When the line ends in `answered waiting ...`, read that review before you arm. For such a line,
+  arm only when the final review is clean on the current head (`agents/senior-engineer.md`, "Ready
+  and arm"). A plan review never is one. Otherwise arm nothing, and start a fresh senior on that
+  review as the `new-lane` route below says, or, when the owner line names an agent that still runs,
+  leave the review to that agent. When a body line or a comment by a trusted author keeps the arming
+  for someone, whatever its line ends in, arm nothing and report it to the maintainer.
 - `resume`: the owner's turn ended in your session. When its `WAITING` names runs that are
   still running, leave it; otherwise resume it with SendMessage and the event, at the handle
   `script/agent_id show <its UUID>` prints. When SendMessage cannot reach it (an agent that
