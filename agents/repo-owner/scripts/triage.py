@@ -33,6 +33,14 @@ An issue that is not accepted is printed as `#<number> untrusted intake`, with n
 comment. The `intake-untrusted` label is never consulted: an accepted issue that still carries it is
 printed normally.
 
+An issue's Priority is its native `Priority` issue field (Urgent, High, Medium or Low) when that is
+set, else the body's `**Priority:**` line (`high`, `medium` or `low`). The field wins over the line,
+and an issue with the field set is not missing Priority. An escaped defect's Priority is still at
+least its Severity. The field is visible to organization members only, and a token that cannot see
+it gets an answer without it and no error, which reads as unset. So the query asks for
+`viewerCanSetFields`, which keeps the read on the login's token (`script/gh_reads.py`), at the cost
+of one call a page from the login's allowance.
+
 Every command reads every open issue, oldest first, by paging through the repository's open issues
 in creation order (`issues`), so a repository with more open issues than one page loses none of
 them.
@@ -138,11 +146,15 @@ BUGS.
 
 1. `inbox` reads an issue's first 100 comments; a `Triage: missing` comment past them is not seen,
    and the issue is commented again.
+2. `inbox` reads only the body when it raises an escaped defect, so with a field of `High`, a body
+   of `low` and Severity `medium` it still edits the body and comments that it raised the Priority
+   from low to medium.
 """
 
 import argparse
 import contextlib
 import datetime
+import importlib.util
 import io
 import json
 import os
@@ -175,6 +187,8 @@ AGENT_ID_LINE = re.compile(
 ROLE_APPS = frozenset({'nife-smelter[bot]', 'partsfoundry-smelter[bot]'})
 NO_RESPONSE = '_No response_'
 PRIORITIES = ('low', 'medium', 'high')
+# The levels in force, lowest first. Only the native field can say `urgent`.
+LEVELS = (*PRIORITIES, 'urgent')
 ESCAPED_DEFECT_LABEL = 'escaped-defect'
 PRIORITY_RAISED_COMMENT = ("Priority raised from {stated} to {severity}: an escaped defect's "
                            'Priority is at least its Severity.')
@@ -195,6 +209,9 @@ ESCAPED_FIELDS = (
     ('Severity', ('severity',)),
     ('Origin', ('origin',)),
 )
+# The value of `viewerCanSetFields` is not used. The word `viewer` keeps this read on the login's
+# token (`WHO_ASKS` in `script/gh_reads.py`): a token that cannot see the Priority field gets an
+# answer without it and no error, which reads as unset.
 ISSUES_QUERY = '''query($owner: String!, $name: String!, $endCursor: String) {
   repository(owner: $owner, name: $name) {
     issues(first: 100, after: $endCursor, states: OPEN,
@@ -205,6 +222,15 @@ ISSUES_QUERY = '''query($owner: String!, $name: String!, $endCursor: String) {
         title
         createdAt
         body
+        viewerCanSetFields
+        issueFieldValues(first: 100) {
+          nodes {
+            ... on IssueFieldSingleSelectValue {
+              name
+              field { ... on IssueFieldSingleSelect { name } }
+            }
+          }
+        }
         author { __typename login }
         labels(first: 100) { nodes { name } }
         assignees(first: 100) { nodes { login } }
@@ -247,6 +273,14 @@ def issues(repo):
     return items
 
 
+def native_priority(node):
+    """The option name of the node's native `Priority` field, or None."""
+    for value in (node.get('issueFieldValues') or {}).get('nodes') or []:
+        if ((value or {}).get('field') or {}).get('name') == 'Priority':
+            return value.get('name')
+    return None
+
+
 def _issue_from_node(node):
     author = node.get('author')
     if author is None:
@@ -258,6 +292,7 @@ def _issue_from_node(node):
     labels = node.get('labels') or {}
     assignees = node.get('assignees') or {}
     comments = node.get('comments') or {}
+    level = (native_priority(node) or '').lower()
     return {
         'number': node['number'],
         'title': node.get('title'),
@@ -272,6 +307,7 @@ def _issue_from_node(node):
             for comment in comments.get('nodes', [])
         ],
         'author': mapped_author,
+        'priority': level if level in LEVELS else None,
     }
 
 
@@ -359,8 +395,17 @@ def origin_text(body):
 
 
 def priority_for(issue):
-    """The Priority in force for an issue: an escaped defect's is at least its Severity."""
+    """The Priority in force for an issue: the native field, else the body's line.
+
+    An escaped defect's is at least its Severity."""
     body = issue.get('body') or ''
+    field = issue.get('priority')
+    if field is not None:
+        if ESCAPED_DEFECT_LABEL in names(issue):
+            severity = severity_word(body)
+            if severity is not None and LEVELS.index(field) < LEVELS.index(severity):
+                return severity
+        return field
     text = field_text(body, ('priority',))
     stated = priority_word(text) if text is not None else None
     if ESCAPED_DEFECT_LABEL in names(issue):
@@ -416,11 +461,12 @@ def replace_priority(body, severity):
     return '\n'.join(lines)
 
 
-def missing_fields(body, labels=()):
+def missing_fields(body, labels=(), priority=None):
     """The canonical field names, in form order, that the body does not carry.
 
     An escaped defect's Severity and Origin are missing when the body lacks them; its Priority
-    is not missing when its Severity field supplies one."""
+    is not missing when its Severity field supplies one. No Priority is missing when `priority`,
+    the native field's level, is set."""
     escaped = ESCAPED_DEFECT_LABEL in labels
     absent = []
     if escaped:
@@ -432,6 +478,8 @@ def missing_fields(body, labels=()):
         if field_text(body, names_):
             continue
         if name == 'Dependencies' and field_text(body, BLOCKED_NAMES):
+            continue
+        if name == 'Priority' and priority is not None:
             continue
         if name == 'Priority' and escaped and severity_word(body) is not None:
             continue
@@ -578,9 +626,10 @@ def for_owner(repo, items, labels, trusted, settings):
     for issue in untriaged(items, labels):
         if not issue_accepted(repo, issue, trusted):
             continue
-        if is_held(issue, labels) and missing_fields(issue.get('body'), names(issue)):
+        if is_held(issue, labels) and missing_fields(issue.get('body'), names(issue),
+                                                     issue.get('priority')):
             continue
-        if (missing_fields(issue.get('body'), names(issue))
+        if (missing_fields(issue.get('body'), names(issue), issue.get('priority'))
                 and has_triage_comment(issue, trusted)
                 and not is_fleet_agent(issue, trusted, settings)):
             continue
@@ -645,7 +694,7 @@ def inbox(repo, settings, dry_run=False):
         if not issue_accepted(repo, issue, trusted):
             print(f'#{number} untrusted intake')
             continue
-        absent = missing_fields(issue.get('body'), names(issue))
+        absent = missing_fields(issue.get('body'), names(issue), issue.get('priority'))
         if not absent:
             if dry_run:
                 primary = labels['primary_ready']
@@ -699,7 +748,7 @@ def missing(repo, settings):
             break
         if is_held(issue, labels):
             continue
-        absent = missing_fields(issue.get('body'), names(issue))
+        absent = missing_fields(issue.get('body'), names(issue), issue.get('priority'))
         if not absent:
             continue
         if has_triage_comment(issue, trusted) and not is_fleet_agent(issue, trusted, settings):
@@ -1037,8 +1086,8 @@ def selftest():
             return path
 
         def issue(number, created, body, title=None, author=None, comments=(),
-                  label_names=(), assignees=()):
-            return {'number': number, 'title': title or f'issue {number}',
+                  label_names=(), assignees=(), priority=None):
+            return {'priority': priority, 'number': number, 'title': title or f'issue {number}',
                     'labels': [{'name': name} for name in label_names],
                     'assignees': [{'login': login} for login in assignees],
                     'createdAt': created, 'body': body, 'comments': list(comments),
@@ -1066,7 +1115,11 @@ def selftest():
                                 'login': login}
                                if login is not None else None),
                     'body': entry.get('body')})
+            values = []
+            if item.get('priority'):
+                values = [{'name': item['priority'].capitalize(), 'field': {'name': 'Priority'}}]
             return {
+                'issueFieldValues': {'nodes': values},
                 'number': item['number'],
                 'title': item.get('title'),
                 'createdAt': item.get('createdAt'),
@@ -1370,6 +1423,13 @@ def selftest():
                       'hasNextPage', 'endCursor', 'number', 'title', 'createdAt',
                       'body', 'labels', 'assignees', 'comments', 'author'))),
                  True))
+            reads_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                      '..', '..', '..', 'script', 'gh_reads.py')
+            spec = importlib.util.spec_from_file_location('gh_reads', reads_path)
+            gh_reads = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(gh_reads)
+            cases.append(('the issues query stays on the login token',
+                          gh_reads.moves(list(query_call or ())), False))
             cases += [
                 ('issues query requests __typename for comment authors',
                  'comments(first: 100) { nodes { author { __typename login } body } }'
@@ -1467,7 +1527,8 @@ def selftest():
                   'body': 'body text',
                   'comments': [{'author': {'login': 'member'},
                                 'body': 'Triage: missing Priority.'}],
-                  'author': {'login': 'app/github-actions', 'is_bot': True}}]))
+                  'author': {'login': 'app/github-actions', 'is_bot': True},
+                  'priority': None}]))
 
             mapped_bot_fixture = [issue(
                 93, '2026-12-19T00:00:00Z', 'body text',
@@ -1713,6 +1774,56 @@ def selftest():
                  '**Priority:** high; why\n'),
             ]
 
+            def single(field, option):
+                return {'name': option, 'field': {'name': field}}
+
+            def read_level(*values):
+                return _issue_from_node(
+                    {'number': 1, 'issueFieldValues': {'nodes': list(values)}})['priority']
+
+            cases.append((
+                'the native Priority field is read, and no other',
+                (read_level(single('Priority', 'High')),
+                 read_level(single('Effort', 'Low'), single('Priority', 'High')),
+                 read_level(single('Effort', 'Low')),
+                 read_level(), read_level({}),
+                 _issue_from_node({'number': 1})['priority'],
+                 read_level(single('Priority', 'Someday'))),
+                ('high', 'high', None, None, None, None, None)))
+
+            def level(body, field=None, label_names=()):
+                return priority_for(issue(75, '2026-12-19T00:00:00Z', body,
+                                          label_names=label_names, priority=field))
+
+            cases.append((
+                'the body line is used with the field unset, and the field wins when set',
+                (level('**Priority:** low\n'), level('**Priority:** low\n', 'high')),
+                ('low', 'high')))
+            cases.append((
+                'escaped defect field is at least its Severity',
+                (level('Severity: medium\n', 'low', ('escaped-defect',)),
+                 level('Severity: low\n', 'urgent', ('escaped-defect',))),
+                ('medium', 'urgent')))
+            soon = 'Severity: high\n**Priority:** soon\n'
+            cases.append((
+                'a stated Priority that is not a word is None unless the field is set',
+                (level(soon, None, ('escaped-defect',)),
+                 level(soon, 'urgent', ('escaped-defect',))),
+                (None, 'urgent')))
+
+            no_line = all_fields.replace('**Priority:** high\n', '')
+            fake, recorded = fake_inbox(
+                [issue(76, '2026-12-19T00:00:00Z', no_line, priority='high')])
+            rc, out, _ = run_main(['inbox', 'o/r'], fake)
+            cases.append((
+                'inbox: a set field is not a missing Priority', out.splitlines(),
+                ['#76 triaged: triaged',
+                 'inbox: triaged 1, missing 0, untriaged remaining 0']))
+            fake, recorded = fake_inbox(
+                [issue(76, '2026-12-19T00:00:00Z', no_line, priority='high')])
+            rc, out, _ = run_main(['missing', 'o/r'], fake)
+            cases.append(('missing: a set field is not a missing Priority', (rc, out), (0, '')))
+
             fixture_p = [
                 issue(80, '2026-12-19T00:00:00Z', no_priority,
                       label_names=('escaped-defect',)),
@@ -1933,6 +2044,16 @@ def selftest():
                     issue(103, '2026-12-17T00:00:00Z', fleet_body,
                           author={'login': 'calef'}, comments=[triage_comment]),
                 ],
+                'o/fieldheld': [
+                    issue(106, '2026-12-17T00:00:00Z',
+                          all_fields.replace('**Priority:** high\n', ''),
+                          label_names=('blocked',), priority='high'),
+                ],
+                'o/fieldasked': [
+                    issue(107, '2026-12-17T00:00:00Z',
+                          all_fields.replace('**Priority:** high\n', ''),
+                          comments=[comment('Triage: missing Priority.')], priority='low'),
+                ],
                 'o/outside': [
                     issue(49, '2026-12-18T00:00:00Z', '', title='refused outside',
                           author={'login': 'outsider'}),
@@ -1994,6 +2115,12 @@ def selftest():
                 cases.append(
                     ('stale reports a fleet-agent issue with a Triage comment',
                      (rc, out), (0, 'o/fleet#103 72h\n')))
+                rc, out, _ = run_main(['stale', 'o/fieldheld'], fake_stale)
+                cases.append(('stale reports a held issue whose field is set', (rc, out),
+                              (0, 'o/fieldheld#106 72h\n')))
+                rc, out, _ = run_main(['stale', 'o/fieldasked'], fake_stale)
+                cases.append(('stale reports a commented issue whose field is set', (rc, out),
+                              (0, 'o/fieldasked#107 72h\n')))
                 accepted_numbers.add(50)
                 rc, out, _ = run_main(['stale', 'o/outside'], fake_stale)
                 accepted_numbers.clear()
