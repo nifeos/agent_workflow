@@ -418,7 +418,8 @@ can go first. A seat whose first lane is refused a kept slot ends without a lane
 rests `IDLE_REST_MINUTES` as after an idle seat; one refused for full slots rests the same way. At
 the cap on unfinished pull requests a red main waits unless the cap lets its lane start
 (`unfinished_exempt` can name the issue), and only the five newest `main-red` issues of a repository
-are read.
+are read. Seats are counted from when the issue was opened and not from when it got the label, so
+the label does nothing on an issue older than `MAIN_RED_SEATS` ended seats of its repository.
 
 Name: provisional, `orchestrator_pass`, its constants and `pass.lock`, `pass.json` and `pass.log`,
 minted 2026-12-22 (UTC) by lane/388-orchestrator-pass; `SEAT_SLOTS`, `REST_MINUTES`,

@@ -1069,12 +1069,13 @@ when it seats.
 
 A red main lifts a repository's rest. Whoever or whatever files the issue for a red main, a failure
 that every pull request there meets, sets the label `main-red` on it; a repository that has no such
-label gets it with `gh label create main-red -R <owner>/<repo>`. The label counts only on an issue by
-a trusted author. When such an issue is due (`script/orchestrator_pass.py`, "THE SEATS"), the next
-pass seats that repository's owner before any other, whatever rest or `nothing-new` stands;
-`seat_skip`, a hold, `seats_max`, the slots, the daily limit and the cap on unfinished pull requests
-still apply. That seat's brief has these lines after the usual ones, with the issue for
-`<owner>/<repo>#<N>`:
+label gets it with `gh label create main-red -R <owner>/<repo>`. The label counts only on an issue
+by a trusted author. Set it when you file the issue: a pass counts seats from when the issue was
+opened, so on an issue older than two ended seats it lifts nothing. File a new issue then. When such
+an issue is due (`script/orchestrator_pass.py`, "THE SEATS"), the next pass seats that repository's
+owner before any other, whatever rest or `nothing-new` stands; `seat_skip`, a hold, `seats_max`, the
+slots, the daily limit and the cap on unfinished pull requests still apply. That seat's brief has
+these lines after the usual ones, with the issue for `<owner>/<repo>#<N>`:
 
 ```
 The one exception is <owner>/<repo>#<N>, which says that main is red: triage it and start its

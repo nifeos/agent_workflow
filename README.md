@@ -1096,8 +1096,9 @@ answers (after the waiting reviews), or when GitHub's hourly allowance is low.
 does to a pass, and every pass adds one line to `pass.log`, beside the orchestrator's state file.
 
 An idle pass costs 1 REST request and, for each full 50 repositories with a ledger, 4 GraphQL points
-(5 at today's 52), and once an hour 1 search request; at a pass every 5 minutes that is 288 REST
-requests and 1440 GraphQL points a day. With a slot free, a start left and the credit, it also
+and about 1 for a small remainder, and once an hour 1 search request; at a pass every 5 minutes that
+is 288 REST requests a day and 288 times those GraphQL points. With a slot free, a start left and
+the credit, it also
 reads the draft pull requests for the Sonnet seniors, about 3 GraphQL points for each 50, and, while
 a lane has a STOP or, over a `claude_seniors` of 0, a security lane is open, 2 REST requests for
 the member lists. Over a `claude_seniors` of 0, each pass that has a slot free makes one search
