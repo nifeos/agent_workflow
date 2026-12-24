@@ -89,7 +89,14 @@ anything is read from a repository the crate names.
 5. Owners now: at least one is the team `github:nifeos:crate-maintainers` or
    `github:partsfoundry:crate-maintainers`; each other team is one of these two; each user has
    `github_username_matches` true and is a member of nifeos or partsfoundry.
-6. The commit in `trustpub_data.sha` is on the repository's default branch.
+6. The run that published it, `trustpub_data.run_id` in that repository, is the crate's own release
+   workflow: its `path` is `.github/workflows/release.yml`, its `head_sha` is `trustpub_data.sha`,
+   and one of its `referenced_workflows` has a `path` that starts with
+   `partsfoundry/crate-workflows/.github/workflows/release.yml@`. The approval of our own crates
+   covers that workflow and no other. That commit is on the repository's default branch
+   (`compare/<default>...<sha>` says `behind` or `identical`), so a release from an unmerged branch
+   does not pass. `check_crate` in partsfoundry/crate-workflows `helpers/bot_pull_request.py` makes
+   the same three checks of the run for the arm workflow: a change to one is a change to both.
 7. The archive is that commit: its SHA-256 is the `checksum` crates.io gives; `.cargo_vcs_info.json`
    names the same commit and is not `dirty`; each file equals the file at that path in the commit's
    tree by its git blob hash. `Cargo.toml.orig` is compared with `Cargo.toml`. Only
@@ -100,6 +107,13 @@ Exit 1, with one line on stderr, when a read of GitHub or crates.io fails or its
 field used here; `own` is never the answer then. Exit 2 on bad usage. `--selftest` runs the cases
 below with no network call and prints `dependency_verdict selftest: <n> cases pass`, or one line per
 failing case on stderr and exits 1.
+
+BUGS, both of which fail safe:
+
+- A crate published from a workspace member can be `third-party`, since cargo puts in its archive a
+  generated `Cargo.lock`, and a readme from outside the package, that the commit does not hold at
+  those paths.
+- A release whose workflow run GitHub no longer keeps ends in exit 1.
 
 Name: provisional, minted 2026-12-14 (UTC) by lane/reviewer-dependency-mode, with its subcommands,
 the marker and the verdict words. `own`, `stall` and `needs-lane` are provisional, minted
@@ -135,6 +149,9 @@ CRATE = re.compile(r'[A-Za-z0-9_-]+')
 VERSION = re.compile(r'[0-9A-Za-z.+-]+')
 LOGIN = re.compile(r'[A-Za-z0-9-]+')
 REPOSITORY = re.compile(r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_-][A-Za-z0-9_.-]*)')
+DIGITS = re.compile(r'[0-9]+')
+RELEASE_CALLER = '.github/workflows/release.yml'
+RELEASE_WORKFLOW = 'partsfoundry/crate-workflows/.github/workflows/release.yml@'
 ORGANIZATIONS = ('nifeos', 'partsfoundry')
 TEAMS = tuple(f'github:{name}:crate-maintainers' for name in ORGANIZATIONS)
 AGENT = 'agent_workflow dependency review (https://github.com/nifeos/agent_workflow)'
@@ -382,11 +399,18 @@ def judge_archive(crate, new, sha, checksum, archive, tree):
     return None
 
 
-def judge_repository(crate, new, version, repository, comparison, archive, tree):
+def judge_repository(crate, new, version, repository, workflow_run, comparison, archive, tree):
     """Lines 3, 6 and 7 of `own`: return why the crate is third-party, else None."""
     data = version['trustpub_data']
     if repository['full_name'] != data['repository']:
         return f'{data["repository"]} is now {repository["full_name"]!r}'
+    if workflow_run['path'] != RELEASE_CALLER:
+        return f'it was published by the workflow {workflow_run["path"]!r}'
+    if workflow_run['head_sha'] != data['sha']:
+        return f'the run that published it ran at {workflow_run["head_sha"]!r}'
+    called = workflow_run['referenced_workflows'] or []
+    if not any(w['path'].startswith(RELEASE_WORKFLOW) for w in called):
+        return 'the run that published it did not call our release workflow'
     if comparison['status'] not in ('behind', 'identical'):
         return f'the commit is not on the default branch: compare says {comparison["status"]!r}'
     return judge_archive(crate, new, data['sha'], version['checksum'], archive, tree)
@@ -418,13 +442,18 @@ def own(crate, old, new, run=run_gh, fetch=fetch_url):
         name, sha = ours(new_version), new_version['trustpub_data']['sha']
         if not SHA.fullmatch(sha):
             raise RuntimeError(f'crates.io gives no commit SHA: {sha!r}')
+        run_id = new_version['trustpub_data']['run_id']
+        if not DIGITS.fullmatch(run_id):
+            raise RuntimeError(f'crates.io gives no run ID: {run_id!r}')
         repository = api(f'repos/{name}', run)
+        workflow_run = api(f'repos/{name}/actions/runs/{run_id}', run)
         branch = urllib.parse.quote(repository['default_branch'])
         comparison = api(f'repos/{name}/compare/{branch}...{sha}', run)
         number = urllib.parse.quote(new, safe='')
         archive = fetch(f'{ARCHIVES}/{crate}/{crate}-{number}.crate')
         tree = api(f'repos/{name}/git/trees/{sha}?recursive=1', run)
-        reason = judge_repository(crate, new, new_version, repository, comparison, archive, tree)
+        reason = judge_repository(crate, new, new_version, repository, workflow_run, comparison,
+                                  archive, tree)
     if reason is not None:
         return f'third-party {crate} {new} {reason}', 3
     return f'own {crate} {new} {name} {sha} {new_version["checksum"]}', 0
@@ -593,7 +622,9 @@ def crate_facts():
                 'trustpub_data': None},
         'new': {'crate': 'x_y', 'num': '0.2.0', 'published_by': None,
                 'trustpub_data': {'provider': 'github', 'repository': 'partsfoundry/x_y',
-                                  'sha': sha}},
+                                  'sha': sha, 'run_id': '42'}},
+        'run': {'path': RELEASE_CALLER, 'head_sha': sha,
+                'referenced_workflows': [{'path': RELEASE_WORKFLOW + 'e' * 40}]},
         'owners': [{'kind': 'user', 'login': 'alice', 'github_username_matches': True},
                    {'kind': 'team', 'login': TEAMS[1]}],
         'members': {'alice'},
@@ -641,7 +672,9 @@ def own_of(facts, fail=None):
                 return said(0)
             return said(1, stderr='gh: Not Found (HTTP 404)')
         name = facts['new']['trustpub_data']['repository']
-        if '/compare/' in path:
+        if path == f'repos/{name}/actions/runs/42':
+            data = facts['run']
+        elif '/compare/' in path:
             data = {'status': facts['status']}
         elif '/git/trees/' in path:
             data = {'truncated': facts['truncated'], 'tree': [
@@ -712,6 +745,16 @@ def own_cases(add):
          lambda f: f['owners'][0].update(github_username_matches=False), 'does not match')
     case('ahead', lambda f: f.update(status='ahead'), 'default branch')
     case('diverged', lambda f: f.update(status='diverged'), 'default branch')
+    case('another workflow', lambda f: f['run'].update(path='.github/workflows/other.yml'),
+         'by the workflow')
+    case('another head_sha', lambda f: f['run'].update(head_sha='d' * 40), 'ran at')
+    case('no referenced_workflows', lambda f: f['run'].update(referenced_workflows=[]),
+         'did not call')
+    case('a release workflow of another owner',
+         lambda f: f['run']['referenced_workflows'][0].update(
+             path='partsfoundry2/crate-workflows/.github/workflows/release.yml@' + 'e' * 40),
+         'did not call')
+    case('another old num', lambda f: f['old'].update(num='0.1.1'), 'names it')
     case('wrong checksum', lambda f: f.update(checksum='0' * 64), 'checksum')
     case('another commit', lambda f: f['vcs']['git'].update(sha1='d' * 40), 'another commit')
     case('dirty', lambda f: f['vcs']['git'].update(dirty=True), 'dirty')
@@ -732,6 +775,9 @@ def own_cases(add):
     lacking = crate_facts()
     del lacking['new']['published_by']
     add('own, field lacking', own_of(lacking), ('', 1))
+    unnumbered = crate_facts()
+    unnumbered['new']['trustpub_data']['run_id'] = '42/../1'
+    add('own, run_id not digits', own_of(unnumbered), ('', 1))
     add('own, failed fetch',
         call_main(['x', 'own', 'x_y', '0.1.0', '0.2.0'], fetch=lambda url: b'{}'), ('', 1))
     add('own, bad crate', call_main(['x', 'own', 'a/b', '0.1.0', '0.2.0'])[1], 2)
