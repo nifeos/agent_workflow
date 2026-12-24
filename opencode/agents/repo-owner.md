@@ -651,7 +651,9 @@ An issue is launchable when all six tests hold. The action scripts are in
      only from the issue's own repository.
    - `<owner>/<repo>#<M> OPEN (branch)`: an open lane pull request of the issue's own repository, on
      a branch `lane/<N>-...`, that refers to the issue in any form, such as `Refs #<N>`. Name it in
-     the report: its body should say `Part of` or `Closes`.
+     the report: its body should say `Part of` or `Closes`. The exception is an issue that left that
+     pull request's bundle ("Bundles"): ask for neither, and leave the issue until the pull request
+     merges or closes.
 
    A lane pull request is one whose body's first line is the owner line (`skills/queue/SKILL.md`,
    "The owner line"). One that only mentions the issue does not refuse it. The docstring of `deps.py`
@@ -734,8 +736,8 @@ When a lane returns, hold each issue it was given that no open or merged pull re
 that no later run launches it again: `triage.py hold <owner>/<repo> <N> --label blocked`, then
 `gh issue comment <N> -R <owner>/<repo> --body '<why>'`, where the comment says the lane ended
 without a pull request for it and what its last message said. The report names it for the configured
-decision-maker. An issue that the lane took out of its bundle, with its comment, is not held: launch
-it on its own.
+decision-maker. An issue that the lane took out of its bundle, with its comment, is not held: a
+later run launches it on its own when all six tests hold.
 
 When the top-up ends, the ledger's Not doing names each issue that `triage.py ready` listed and
 the top-up did not launch, with its reason: the organization's slots were full (one line may name
