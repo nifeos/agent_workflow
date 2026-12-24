@@ -6,6 +6,7 @@
     script/dependency_verdict read <owner>/<repo>#<N> [--trust <login>]
     script/dependency_verdict stall <owner>/<repo>#<N> [--trust <login>]
     script/dependency_verdict own <crate> <old version> <new version>
+    script/dependency_verdict arm-run <owner>/<repo>#<N>
     script/dependency_verdict --selftest
 
 A `pull-request-reviewer` in dependency mode (agents/pull-request-reviewer.md) reviews the upstream
@@ -103,21 +104,64 @@ anything is read from a repository the crate names.
    `.cargo_vcs_info.json` and the generated `Cargo.toml` have no counterpart. The archive is read in
    memory and never extracted.
 
+`arm-run <target>` says what the arm workflow (`arm.yml` of partsfoundry/crate-workflows) judged at
+the pull request's head, and what stops the arming. It takes no `--trust`. It prints one line, and
+the first row that matches wins. `<head>` is the head's SHA and `<url>` the arm run's `html_url`.
+
+    condition                                         prints                                  exit
+    not open, or not Dependabot's                     as in `read`                            5, 6
+    no arm run at this head                           none <target> <head> no-run             4
+    the arm run is not `completed`                    wait <target> <head> <url>              0
+    no judge `success`, attempt 1, not held           rerun <target> <head> <run id>          0
+    no judge `success`, otherwise                     none <target> <head> unjudged <url>     4
+    its judgment is not that every change is ours     none <target> <head> not-ours <url>     4
+    the pull request is held                          held <target> <head> <url> <holds>      0
+    `merge_state` is `BEHIND` or `DIRTY`              rebase <target> <head> <url>            0
+    a check that is no job of the arm run failed      check <target> <head> <url> <names>     0
+    auto-merge is on, or it is in a merge queue       armed <target> <head> <url>             0
+    not exactly one merge method, or no auto-merge    setting <target> <head> <url> <allowed> 0
+    the label `dependency-review` is on               label <target> <head> <run id>          0
+    the arm run is at attempt 1                       rerun <target> <head> <run id>          0
+    otherwise                                         stuck <target> <head> <url>             0
+
+A pull request is held when it is a draft, has a label in `HOLDS`, or has a body line that
+`HOLD_LINE` of `script/stale_lanes` matches. `<holds>` is `draft`, each hold label that is on and
+`body` for a body line, in alphabetical order, joined by `,`. `<names>` is the failed checks, joined
+by `, `. `<allowed>` is `methods=<those of merge,squash,rebase allowed, or none>` and
+`auto-merge=<on|off>`.
+
+An arm run is a run of the event `pull_request_target` at the head, one of whose referenced
+workflows is that `arm.yml`; the newest is the one. The workflow file of such a run comes from the
+base branch, so a pull request cannot supply it. Its judgment is read from the log of its one judge
+job: exactly one line each of `verdict:`, `head:` and `action:`, the head the same. Every change is
+ours when the verdict is `arm` and the action is not `review`. No code of the pull request or of the
+arm workflow is run here, and no one arms on this answer: the arm workflow judges the head again
+before it arms.
+
 Exit 1, with one line on stderr, when a read of GitHub or crates.io fails or its answer lacks a
 field used here; `own` is never the answer then. Exit 2 on bad usage. `--selftest` runs the cases
 below with no network call and prints `dependency_verdict selftest: <n> cases pass`, or one line per
 failing case on stderr and exits 1.
 
-BUGS, both of which fail safe:
+BUGS, all of which fail safe:
 
 - A crate published from a workspace member can be `third-party`, since cargo puts in its archive a
   generated `Cargo.lock`, and a readme from outside the package, that the commit does not hold at
   those paths.
 - A release whose workflow run GitHub no longer keeps ends in exit 1.
+- When the arm workflow could not read where a change comes from, or someone other than Dependabot
+  pushed to the branch, it says `review` for an update that is ours, and the update gets a
+  dependency review.
+- nifeos/nife has Dependabot and no arm workflow, so an update of ours there gets a dependency
+  review (`none`, `no-run`).
+- GitHub refuses to re-run a run older than 30 days, and the word is `rerun` all the same.
+- The state and checks are read after the head. When Dependabot pushes in between, they can be the
+  new head's; the next read corrects it.
 
 Name: provisional, minted 2026-12-14 (UTC) by lane/reviewer-dependency-mode, with its subcommands,
 the marker and the verdict words. `own`, `stall` and `needs-lane` are provisional, minted
-2026-12-24 (UTC) by lane/304-dependency-review-results.
+2026-12-24 (UTC) by lane/304-dependency-review-results. `arm-run` and its words are provisional,
+minted 2026-12-24 (UTC) by lane/616-arm-run.
 """
 
 import contextlib
@@ -152,6 +196,17 @@ REPOSITORY = re.compile(r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_-][A-Za-z0-9_.-]*)')
 DIGITS = re.compile(r'[0-9]+')
 RELEASE_CALLER = '.github/workflows/release.yml'
 RELEASE_WORKFLOW = 'partsfoundry/crate-workflows/.github/workflows/release.yml@'
+ARM_WORKFLOW = 'partsfoundry/crate-workflows/.github/workflows/arm.yml@'
+# The labels that hold a pull request: `HOLD_LABELS` of `script/stale_lanes`, as selftest checks.
+HOLDS = {'needs-architect', 'needs-bench', 'blocked', 'held-by-lane', 'held-for-red-trunk'}
+# The three lines of the judge job's log that are its judgment.
+JUDGMENT = {'verdict': re.compile(r'verdict: (arm|review|leave)'),
+            'head': re.compile(r'head: ([0-9a-f]{40})'),
+            'action': re.compile(r'action: (arm|review|disarm|none)')}
+METHODS = {'merge': 'mergeCommitAllowed', 'squash': 'squashMergeAllowed',
+           'rebase': 'rebaseMergeAllowed'}
+SETTINGS_QUERY = ('query($owner:String!,$name:String!){repository(owner:$owner,name:$name){'
+                  'mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed}}')
 ORGANIZATIONS = ('nifeos', 'partsfoundry')
 TEAMS = tuple(f'github:{name}:crate-maintainers' for name in ORGANIZATIONS)
 AGENT = 'agent_workflow dependency review (https://github.com/nifeos/agent_workflow)'
@@ -163,6 +218,7 @@ USAGE = '''usage:
     script/dependency_verdict read <owner>/<repo>#<N> [--trust <login>]
     script/dependency_verdict stall <owner>/<repo>#<N> [--trust <login>]
     script/dependency_verdict own <crate> <old version> <new version>
+    script/dependency_verdict arm-run <owner>/<repo>#<N>
     script/dependency_verdict --selftest
 '''
 
@@ -459,7 +515,131 @@ def own(crate, old, new, run=run_gh, fetch=fetch_url):
     return f'own {crate} {new} {name} {sha} {new_version["checksum"]}', 0
 
 
-def main(argv, run=run_gh, fetch=fetch_url):
+def load_beside(name):
+    """Load the script `name` beside this file as a module, as `script/stale_lanes` does."""
+    import importlib.machinery
+    import importlib.util
+    import os
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), name)
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        loader = importlib.machinery.SourceFileLoader(name, path)
+        spec = importlib.util.spec_from_loader(name, loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
+def holds(pull_request, draft):
+    """Return what holds the pull request, in alphabetical order; empty when nothing does."""
+    found = {label['name'] for label in pull_request['labels']} & HOLDS
+    if draft:
+        found.add('draft')
+    hold_line = load_beside('stale_lanes').HOLD_LINE
+    if any(hold_line.match(line) for line in (pull_request['body'] or '').split('\n')):
+        found.add('body')
+    return sorted(found)
+
+
+def newest_arm_run(runs, head):
+    """Return the newest run of the arm workflow at `head`, else None."""
+    found = [r for r in runs
+             if r['event'] == 'pull_request_target' and r['head_sha'] == head
+             and any(w['path'].startswith(ARM_WORKFLOW) for w in r['referenced_workflows'] or [])]
+    return max(found, key=lambda r: (r['created_at'], r['id']), default=None)
+
+
+def judged_ours(log, head):
+    """Read the judgment in the judge job's log: True when every change at `head` is ours."""
+    found = {key: [] for key in JUDGMENT}
+    for line in log.split('\n'):
+        parts = line.split('\t', 2)
+        if len(parts) < 3:
+            continue
+        _, space, text = parts[2].partition(' ')
+        if not space:
+            continue
+        for key, pattern in JUDGMENT.items():
+            match = pattern.fullmatch(text.rstrip())
+            if match:
+                found[key].append(match.group(1))
+    for key, values in found.items():
+        if len(values) != 1:
+            raise RuntimeError(f"the judge's log has {len(values)} `{key}:` lines")
+    if found['head'] != [head]:
+        raise RuntimeError(f"the judge's log names the head {found['head'][0]}, not {head}")
+    return found['verdict'] == ['arm'] and found['action'] != ['review']
+
+
+def what_stops(pull_request, state, settings, arm_run, jobs, target):
+    """Return (line, code) for what stops the arming of an update that is ours."""
+    head, url = pull_request['head']['sha'], arm_run['html_url']
+    held = holds(pull_request, state['draft'])
+    if held:
+        return f'held {target} {head} {url} {",".join(held)}', 0
+    if state['merge_state'] in ('BEHIND', 'DIRTY'):
+        return f'rebase {target} {head} {url}', 0
+    own_jobs = {job['name'] for job in jobs}
+    failed = [name for name in state['failed'] if name not in own_jobs]
+    if failed:
+        return f'check {target} {head} {url} {", ".join(failed)}', 0
+    if state['armed'] or state['queue'] is not None:
+        return f'armed {target} {head} {url}', 0
+    methods = [word for word, field in METHODS.items() if settings[field]]
+    if len(methods) != 1 or not settings['autoMergeAllowed']:
+        auto = 'on' if settings['autoMergeAllowed'] else 'off'
+        return (f'setting {target} {head} {url} methods={",".join(methods) or "none"} '
+                f'auto-merge={auto}'), 0
+    if any(label['name'] == 'dependency-review' for label in pull_request['labels']):
+        return f'label {target} {head} {arm_run["id"]}', 0
+    if arm_run['run_attempt'] == 1:
+        return f'rerun {target} {head} {arm_run["id"]}', 0
+    return f'stuck {target} {head} {url}', 0
+
+
+def arm_run(target, run=run_gh, snapshot=None):
+    """Read the arm workflow's run at the head of `target` and return (line, code)."""
+    owner, repo, number = TARGET.fullmatch(target).groups()
+    root = f'repos/{owner}/{repo}'
+    pull_request = api(f'{root}/pulls/{number}', run)
+    unsuited = unfit(pull_request, target)
+    if unsuited:
+        return unsuited
+    head = pull_request['head']['sha']
+    runs = api(f'{root}/actions/runs?head_sha={head}&event=pull_request_target&per_page=100', run)
+    if runs['total_count'] > 100:
+        raise RuntimeError(f'{runs["total_count"]} runs at {head}, more than one page')
+    newest = newest_arm_run(runs['workflow_runs'], head)
+    if newest is None:
+        return f'none {target} {head} no-run', 4
+    url = newest['html_url']
+    if newest['status'] != 'completed':
+        return f'wait {target} {head} {url}', 0
+    jobs = api(f'{root}/actions/runs/{newest["id"]}/jobs?per_page=100', run)['jobs']
+    judges = [j for j in jobs if j['name'] == 'judge' or j['name'].endswith(' / judge')]
+    if len(judges) != 1:
+        raise RuntimeError(f'run {newest["id"]} has {len(judges)} judge jobs')
+    if judges[0]['conclusion'] != 'success':
+        if newest['run_attempt'] == 1 and not holds(pull_request, pull_request['draft']):
+            return f'rerun {target} {head} {newest["id"]}', 0
+        return f'none {target} {head} unjudged {url}', 4
+    log = run(['run', 'view', '-R', f'{owner}/{repo}', '--job', str(judges[0]['id']), '--log'])
+    if log.returncode != 0:
+        raise RuntimeError(f'gh run view: gh exited {log.returncode}: {log.stderr.strip()}')
+    if not judged_ours(log.stdout, head):
+        return f'none {target} {head} not-ours {url}', 4
+    state = (snapshot or load_beside('pr_wait').snapshot)(owner, repo, int(number))
+    if state is None:
+        raise RuntimeError(f'{target}: GitHub gave no state and checks')
+    settings = gh_json(['api', 'graphql', '-f', f'owner={owner}', '-f', f'name={repo}',
+                        '-f', f'query={SETTINGS_QUERY}'], 'gh api graphql', run)
+    return what_stops(pull_request, state, settings['data']['repository'], newest, jobs, target)
+
+
+def main(argv, run=run_gh, fetch=fetch_url, snapshot=None):
     args = argv[1:]
     if args == ['--selftest']:
         return selftest()
@@ -475,6 +655,8 @@ def main(argv, run=run_gh, fetch=fetch_url):
         crate, old, new = args[1:]
         if CRATE.fullmatch(crate) and VERSION.fullmatch(old) and VERSION.fullmatch(new):
             return answer(lambda: own(crate, old, new, run, fetch))
+    elif len(args) == 2 and args[0] == 'arm-run' and TARGET.fullmatch(args[1]):
+        return answer(lambda: arm_run(args[1], run, snapshot))
     elif (args and args[0] in ('read', 'stall') and len(args) in (2, 4)
           and TARGET.fullmatch(args[1])):
         trust = None
@@ -784,6 +966,172 @@ def own_cases(add):
     add('own, bad version', call_main(['x', 'own', 'x_y', '0.1.0', '../2'])[1], 2)
 
 
+def arm_log(verdict='arm', action='arm', head=H, extra=(), inside='ours'):
+    """The log of a judge job, in the shape `gh run view --log` prints."""
+    stamp = '2026-12-24T22:27:33.3748723Z '
+    texts = [stamp + f'\x1b[36;1mecho "{inside}"\x1b[0m', 'settings', '',
+             stamp + f'verdict: {verdict}', stamp + f'head: {head}',
+             stamp + f'- a/x: {inside}', stamp + '- b/y: ours',
+             *([stamp + f'action: {action}'] if action else []),
+             stamp + 'reason: every change is ours', *(stamp + text for text in extra)]
+    return ''.join(f'arm / judge\tUNKNOWN STEP\t{text}\n' for text in texts)
+
+
+def arm_facts():
+    """What GitHub answers for an update of ours that only is not armed."""
+    return {
+        'pull': dict(pull(), draft=False, labels=[], body='Bumps x.'),
+        'runs': [{'id': 7, 'event': 'pull_request_target', 'head_sha': H, 'status': 'completed',
+                  'run_attempt': 1, 'created_at': '2026-12-24T22:00:00Z', 'html_url': 'u7',
+                  'referenced_workflows': [{'path': ARM_WORKFLOW + 'e' * 40}]}],
+        'total': None,
+        'jobs': {7: [{'id': 70, 'name': 'arm / judge', 'conclusion': 'success'},
+                     {'id': 71, 'name': 'arm / act', 'conclusion': 'success'}]},
+        'logs': {70: arm_log()},
+        'state': {'draft': False, 'merge_state': 'BLOCKED', 'armed': False, 'queue': None,
+                  'failed': []},
+        'settings': {'mergeCommitAllowed': False, 'squashMergeAllowed': True,
+                     'rebaseMergeAllowed': False, 'autoMergeAllowed': True},
+    }
+
+
+def arm_of(facts, command=('arm-run', TARGET_NAME)):
+    """Run `arm-run` against `facts`; return its line and code, and what it read."""
+    reads = []
+    root = 'repos/o/r'
+    runs = f'{root}/actions/runs?head_sha={H}&event=pull_request_target&per_page=100'
+    total = len(facts['runs']) if facts['total'] is None else facts['total']
+    answers = {('api', f'{root}/pulls/1'): facts['pull'],
+               ('api', runs): {'total_count': total, 'workflow_runs': facts['runs']},
+               ('api', 'graphql', '-f', 'owner=o', '-f', 'name=r', '-f',
+                f'query={SETTINGS_QUERY}'): {'data': {'repository': facts['settings']}}}
+    for ident, jobs in facts['jobs'].items():
+        answers['api', f'{root}/actions/runs/{ident}/jobs?per_page=100'] = {'jobs': jobs}
+
+    def run(args):
+        if args[:5] == ['run', 'view', '-R', 'o/r', '--job'] and args[6:] == ['--log']:
+            reads.append('log')
+            found = facts['logs'][int(args[5])]
+            return failing(args) if found is None else said(0, found)
+        reads.append('jobs' if '/jobs?' in args[-1] else args[1])
+        return said(0, json.dumps(answers[tuple(args)]))
+
+    def snapshot(owner, name, number):
+        if (owner, name, number) != ('o', 'r', 1):
+            raise ValueError('another pull request')
+        reads.append('snapshot')
+        return facts['state']
+
+    return call_main(['x', *command], run=run, snapshot=snapshot), reads
+
+
+def arm_run_cases(add):
+    t = TARGET_NAME
+
+    def case(label, want, change=lambda f: None, code=0, unread=()):
+        facts = arm_facts()
+        change(facts)
+        got, reads = arm_of(facts)
+        add(f'arm-run, {label}', (got, [r for r in reads if r in unread]), ((want, code), []))
+
+    def state(**changed):
+        return lambda f: f['state'].update(changed)
+
+    def run_of(**changed):
+        return lambda f: f['runs'][0].update(changed)
+
+    def logged(**changed):
+        return lambda f: f['logs'].update({70: arm_log(**changed)})
+
+    def judge_failed(attempt=1, **pull_changed):
+        def change(f):
+            f['jobs'][7][0]['conclusion'] = 'failure'
+            f['runs'][0]['run_attempt'] = attempt
+            f['pull'].update(pull_changed)
+        return change
+
+    def labelled(*names):
+        return [{'name': name} for name in names]
+
+    def both(*changes):
+        return lambda f: [change(f) for change in changes]
+
+    rerun = f'rerun {t} {H} 7'
+    unjudged = f'none {t} {H} unjudged u7'
+    not_ours = f'none {t} {H} not-ours u7'
+    no_run = f'none {t} {H} no-run'
+    case('ours, only not armed', rerun)
+    case('a check failed', f'check {t} {H} u7 proofs / falsify',
+         state(failed=['proofs / falsify']))
+    three = {'mergeCommitAllowed': True, 'rebaseMergeAllowed': True}
+    case('three merge methods',
+         f'setting {t} {H} u7 methods=merge,squash,rebase auto-merge=on',
+         both(state(failed=['arm / act']), lambda f: f['settings'].update(three)))
+    case('auto-merge off', f'setting {t} {H} u7 methods=squash auto-merge=off',
+         lambda f: f['settings'].update(autoMergeAllowed=False))
+    case('no merge method', f'setting {t} {H} u7 methods=none auto-merge=on',
+         lambda f: f['settings'].update(squashMergeAllowed=False))
+    for status in ('in_progress', 'queued'):
+        case(f'the run is {status}', f'wait {t} {H} u7', run_of(status=status),
+             unread=('jobs', 'log'))
+    case('held', f'held {t} {H} u7 blocked,draft,needs-architect',
+         both(state(draft=True, failed=['lint']),
+              lambda f: f['pull'].update(draft=True,
+                                         labels=labelled('needs-architect', 'blocked'))))
+    for merge_state in ('BEHIND', 'DIRTY'):
+        case(merge_state, f'rebase {t} {H} u7', state(merge_state=merge_state))
+    case('armed', f'armed {t} {H} u7', state(armed=True))
+    case('in the queue', f'armed {t} {H} u7', state(queue='QUEUED'))
+    case('armed with a failed check', f'check {t} {H} u7 lint', state(armed=True, failed=['lint']))
+    for attempt in (1, 2):
+        case(f'labelled at attempt {attempt}', f'label {t} {H} 7',
+             both(logged(action='none'), run_of(run_attempt=attempt),
+                  lambda f: f['pull'].update(labels=labelled('dependency-review'))))
+    case('attempt 2', f'stuck {t} {H} u7', run_of(run_attempt=2))
+    case('judge failed at attempt 1', rerun, judge_failed())
+    case('judge failed at attempt 2', unjudged, judge_failed(2), 4)
+    case('judge failed, held by label', unjudged,
+         judge_failed(labels=labelled('held-by-lane')), 4)
+    case('judge failed, a draft', unjudged, judge_failed(draft=True), 4)
+    body = 'Bumps x.\n\nHeld on nifeos/nife#9'
+    case('held by its body', f'held {t} {H} u7 body', lambda f: f['pull'].update(body=body))
+    case('judge failed, held by its body', unjudged, judge_failed(body=body), 4)
+    for verdict, action in (('review', 'review'), ('arm', 'review'), ('leave', 'none')):
+        case(f'verdict {verdict}, action {action}', not_ours,
+             logged(verdict=verdict, action=action), 4, unread=('snapshot',))
+    case('two verdict lines', '', logged(extra=['verdict: arm']), 1)
+    case('no action line', '', logged(action=None), 1)
+    case('another head in the log', '', logged(head=O), 1)
+    case('the words inside other lines', rerun, logged(inside='verdict: review'))
+    case('no run', no_run, lambda f: f['runs'].clear(), 4)
+    for label, changed in (
+            ('another workflow', {'referenced_workflows': [{'path': RELEASE_WORKFLOW + 'e'}]}),
+            ('another owner', {'referenced_workflows': [
+                {'path': ARM_WORKFLOW.replace('partsfoundry/', 'someone/') + 'e'}]}),
+            ('another event', {'event': 'pull_request'}),
+            ('another head_sha', {'head_sha': O})):
+        case(f'a run of {label}', no_run, run_of(**changed), 4)
+
+    def newer_run(f):
+        f['runs'].append(dict(f['runs'][0], id=8, created_at='2026-12-24T23:00:00Z',
+                              html_url='u8'))
+        f['jobs'][8] = [{'id': 80, 'name': 'judge', 'conclusion': 'success'}]
+        f['logs'][80] = arm_log('review', 'review')
+
+    case('the newer of two runs', f'none {t} {H} not-ours u8', newer_run, 4)
+    case('no judge job', '', lambda f: f['jobs'][7].pop(0), 1)
+    case('two judge jobs', '', lambda f: f['jobs'][7].append(dict(f['jobs'][7][0])), 1)
+    case('closed', f'closed {t}', lambda f: f['pull'].update(state='closed'), 5)
+    case('not Dependabot', f'refused {t} someone',
+         lambda f: f['pull'].update(user={'login': 'someone'}), 6)
+    case('the log read fails', '', lambda f: f['logs'].update({70: None}), 1)
+    case('no snapshot', '', lambda f: f.update(state=None), 1)
+    case('101 runs', '', lambda f: f.update(total=101), 1)
+    add('arm-run, bad target', arm_of(arm_facts(), ('arm-run', 'o/r'))[0], ('', 2))
+    add('arm-run, --trust', arm_of(arm_facts(), ('arm-run', t, '--trust', 'agents'))[0], ('', 2))
+    add('arm-run, hold labels', HOLDS, load_beside('stale_lanes').HOLD_LABELS)
+
+
 def selftest():
     cases = []
 
@@ -840,6 +1188,7 @@ def selftest():
 
     stall_cases(numbered)
     own_cases(numbered)
+    arm_run_cases(numbered)
 
     failed = 0
     for k, label, got, want in sorted(cases, key=lambda c: c[0]):
