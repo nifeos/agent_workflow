@@ -742,6 +742,8 @@ def _case_head(directory):
         answer = rig.ask(b"CONNECT " + b"a" * (1 << 20))
         _expect_answer(answer, 400, "refused malformed request")
         with _patched(HEAD_TIMEOUT=0.5):
+            # A client that sends nothing is ended by the time limit of its one read.
+            _expect_answer(rig.ask(b""), 400, "refused malformed request")
             client = rig.client(b"CONNECT")
             began = time.monotonic()
             while time.monotonic() - began < 2:
@@ -771,7 +773,8 @@ def _case_limit(directory):
         _expect(rig.lines()[-1].endswith(" - - refused too many connections"), f"{rig.lines()}")
         first.close()
         deadline = time.monotonic() + 2
-        answer = rig.ask(request)
+        # The loop always runs once, so the lines that run do not depend on when the slot is free.
+        answer = b"HTTP/1.1 503"
         while answer.startswith(b"HTTP/1.1 503") and time.monotonic() < deadline:
             time.sleep(0.05)
             answer = rig.ask(request)
@@ -822,8 +825,10 @@ def _case_log(directory):
 
 def _case_start(directory):
     deadline = time.monotonic() + WAIT
-    while threading.active_count() > 1 and time.monotonic() < deadline:
+    busy = True  # so that the loop always runs once, whatever the threads do
+    while busy and time.monotonic() < deadline:
         time.sleep(0.02)  # threads of earlier cases still close descriptors
+        busy = threading.active_count() > 1
     real, wide, taken = (os.path.join(directory, name) for name in ("real", "wide", "taken"))
     for path in (real, wide, taken):
         os.mkdir(path, 0o700)
@@ -1056,9 +1061,9 @@ def _finish(child, send=None):
     return child.returncode, output, errors
 
 
-def _ready(child):
-    _expect(select.select([child.stdout], [], [], 4 * WAIT)[0], "no `ready` in time")
-    line = child.stdout.readline()
+def _ready(stream):
+    _expect(select.select([stream], [], [], 4 * WAIT)[0], "no `ready` in time")
+    line = stream.readline()
     _expect(line == b"ready\n", f"read {line!r} and not `ready`")
 
 
@@ -1176,9 +1181,16 @@ def _case_signals(directory):
     rig = _Rig(directory)
     wait = _shell('trap "exit 7" TERM INT HUP; echo ready; i=0; '
                   "while [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done")
+    # `forward` says on standard error that it waits for the command. A signal sent before that
+    # takes the path of `during_start` below. The two calls share a line, so no line starts between.
+    waiting = """
+wait = egress.os.wait
+egress.os.wait = lambda: (print("ready", file=sys.stderr, flush=True), wait())[1]
+"""
     for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        child = _forward(rig.path, wait)
-        _ready(child)
+        child = _forward(rig.path, wait, waiting)
+        _ready(child.stdout)
+        _ready(child.stderr)
         child.send_signal(signum)
         code, _, errors = _finish(child)
         _expect(code == 7, f"{signum.name}: exit {code}: {errors[-200:]!r}")
@@ -1238,7 +1250,7 @@ except ConnectionResetError:
 def _case_gone(directory):
     rig = _Rig(directory)
     child = _forward(rig.path, _python(_UNTIL_THE_END))
-    _ready(child)
+    _ready(child.stdout)
     rig.proxy.stop()
     code, _, errors = _finish(child, b"go\n")
     _expect(code == 0, f"exit {code}: {errors[-200:]!r}")
