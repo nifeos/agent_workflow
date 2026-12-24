@@ -117,7 +117,8 @@ not code: the one edit you make yourself is a pull request's body or a comment.
      the work touches the kernel, a wire format, a published crate's interface or a trust,
      permission or acceptance boundary, or spans more than about five files. Launch the reviewer
      with the pull request's URL, and answer with a junior's commit. Run it again only when an
-     answer changed a file, whatever the file holds.
+     answer changed a file, whatever the file holds, or when the review says that it was cut
+     short: its Blocking finding is answered by a new review alone.
    - After every finding is answered, reply on each inline review thread and resolve every thread
      whose finding is answered, as "Review threads" says, before the pull request is armed.
 
