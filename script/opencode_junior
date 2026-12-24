@@ -7305,9 +7305,12 @@ def selftest_orchestrator(expect):
                                         line=True)}],
                 'last_prune': None})
             code, refusal, recorded, out, err = called(lambda: run_drain(None))
+            shown = out.rstrip('\n')
             expect('drain line',
                    (out.startswith(f'junior-engineer {queued_line} failed - exit=0 · log '),
-                    out.count('\n'), out.rstrip().endswith('.jsonl')),
+                    out.count('\n'),
+                    shown.endswith('.jsonl')
+                    or (len(shown) == RESULT_LIMIT and shown.endswith('...'))),
                    (True, 1, True))
 
             path = use('drain-blocked', slots=1, per_owner=10)
