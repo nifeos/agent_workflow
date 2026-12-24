@@ -1,0 +1,921 @@
+#!/usr/bin/python3 -I
+"""Carry a sandboxed session's connections to GitHub, and refuse every other.
+
+    script/sandbox_egress.py --selftest
+
+This is a module: `EgressProxy` is an HTTP CONNECT proxy that listens on a Unix socket outside a
+sandbox. Nothing uses it yet. The one command checks it.
+
+THE HOSTS. It admits `github.com` and `api.github.com` on port 443, as exact names and never as a
+pattern or a suffix. A CONNECT proxy sees the host a client names and then carries TLS that it
+cannot read, so it limits a session to a front end and not to a site. A host is admitted only when
+its front end was measured not to serve a site of another owner under another TLS name or `Host`.
+The front end of `github.com` also serves `gist.github.com`, which is GitHub's own. Measured on
+2026-12-24: a request to `github.com` and one to `api.github.com` that named another site in `Host`
+got no content of that site, and requests to `raw.githubusercontent.com`, `ai-gateway.vercel.sh`
+and `openrouter.ai` did, so those three are refused. 18 other names were tried on each admitted
+host.
+
+THE REQUEST. Only the request line is read, and no header is. The proxy answers 400 to a request it
+cannot read, 403 to another method, port or host, 502 when the upstream or the log fails and 503
+above 256 live connections. A refused host is never resolved. An admitted host is resolved once, a
+connection is made only to a public address among the answers, and the log line is written before
+the client is told that the tunnel is open.
+
+THE DIRECTORIES. The socket is in a directory of its own, mode 0700, that no sandboxed process can
+write. The sandbox gets that directory by `--read-only`, which does not stop `connect`. The log is
+outside every directory that the sandbox sees. `start()` refuses a socket directory that is a
+symbolic link, is not a directory, is not the caller's or has any group or other permission. It
+cannot check what a sandbox mounts, so the caller has to.
+
+THE LOG. One line for each request, `<YYYY-MM-DDTHH:MM:SSZ> <method> <target> <outcome>`. It never
+holds a header, a path, a query or a byte that the request pattern did not accept. After 10000
+refused lines, one line says that further refused requests are not logged; admitted requests always
+are.
+
+EXITS. `--selftest`: 0 when every case passes, 1 otherwise. Any other use prints the synopsis and
+exits 2.
+
+BUGS. The tunnel is TLS from end to end, so the proxy sees the host and not the path, and a session
+can send what it can read to any repository its token may write, to a gist, or to an account of its
+own on an admitted host. The name in the TLS handshake is not compared with the target, so the
+boundary is what an admitted front end serves, and GitHub can change that. Model hosts,
+`raw.githubusercontent.com`, run logs, artifacts, the cargo registry and `rustup` are refused.
+There is no idle limit and no byte count.
+
+Name: provisional, minted 2026-12-24 (UTC) by lane/242-egress-proxy (#242).
+"""
+
+import contextlib
+import ipaddress
+import os
+import re
+import select
+import shutil
+import socket
+import stat
+import sys
+import tempfile
+import threading
+import time
+
+GITHUB_HOSTS = frozenset({"github.com", "api.github.com"})
+UPSTREAM_PORT = 443
+HEAD_LIMIT = 8192
+HEAD_TIMEOUT = 10
+CONNECT_TIMEOUT = 15
+DRAIN_TIMEOUT = 1
+CONNECTION_LIMIT = 256
+REFUSED_LOG_LIMIT = 10000
+
+REQUEST_LINE = re.compile(r"([A-Z]{1,16}) ([^ ]+) HTTP/1\.[01]", re.ASCII)
+TARGET = re.compile(r"([A-Za-z0-9.-]{1,253}):([0-9]{1,5})", re.ASCII)
+UNSAFE_NETWORKS = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("::/96"))
+REASONS = {400: "Bad Request", 403: "Forbidden", 502: "Bad Gateway", 503: "Service Unavailable"}
+
+
+def decide(head, hosts):
+    """What to do with a request head: `(status, outcome, method, target)`."""
+    line = head.split(b"\r\n", 1)[0].decode("latin-1")
+    request = REQUEST_LINE.fullmatch(line)
+    if not request:
+        return 400, "refused malformed request", "-", "-"
+    method, target = request.groups()
+    if method != "CONNECT":
+        return 403, "refused method", method, "-"
+    parts = TARGET.fullmatch(target)
+    if not parts:
+        return 400, "refused malformed target", method, "-"
+    name, port = parts.groups()
+    if port != "443":
+        return 403, "refused port", method, target.lower()
+    if name.lower() not in hosts:
+        return 403, "refused host", method, target.lower()
+    return 200, "admitted", method, target.lower()
+
+
+def public_addresses(answers):
+    """The `(family, address)` pairs of `socket.getaddrinfo` answers that are public."""
+    public = []
+    for family, _, _, _, address in answers:
+        try:
+            ip = ipaddress.ip_address(address[0])
+        except ValueError:
+            continue
+        if not ip.is_global or ip.is_multicast:
+            continue
+        if ip.version == 6 and (ip.is_site_local or any(ip in net for net in UNSAFE_NETWORKS)):
+            continue
+        public.append((family, address))
+    return public
+
+
+def connect_public(host):
+    """A socket connected to a public address of `host`, resolved once."""
+    answers = socket.getaddrinfo(host, UPSTREAM_PORT, type=socket.SOCK_STREAM)
+    failure = None
+    for family, address in public_addresses(answers):
+        upstream = None
+        try:
+            upstream = socket.socket(family, socket.SOCK_STREAM)
+            upstream.settimeout(CONNECT_TIMEOUT)
+            upstream.connect(address)
+            upstream.settimeout(None)
+            upstream.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            return upstream
+        except OSError as error:
+            failure = error
+            if upstream is not None:
+                upstream.close()
+    raise OSError(f"no public address of {host} answers") from failure
+
+
+def _shut(connection, how=socket.SHUT_RDWR):
+    with contextlib.suppress(OSError):
+        connection.shutdown(how)
+
+
+def _copy(source, destination):
+    try:
+        while True:
+            data = source.recv(65536)
+            if not data:
+                break
+            destination.sendall(data)
+        destination.shutdown(socket.SHUT_WR)
+    except OSError:
+        _shut(source)
+        _shut(destination)
+
+
+def relay(left, right):
+    """Copy both ways until both directions end, each direction in its own thread."""
+    back = threading.Thread(target=_copy, args=(right, left), daemon=True)
+    back.start()
+    _copy(left, right)
+    back.join()
+
+
+def _read_head(client):
+    """`(head, rest)`; `(None, b"")` when no whole head arrived within the time and the size; and
+    `None` when the connection ended before it sent a byte, which is no request."""
+    deadline = time.monotonic() + HEAD_TIMEOUT
+    data = b""
+    while True:
+        end = data.find(b"\r\n\r\n")
+        if end >= 0:
+            return data[:end + 4], data[end + 4:]
+        left = deadline - time.monotonic()
+        if len(data) >= HEAD_LIMIT or left <= 0:
+            return None, b""
+        client.settimeout(left)
+        try:
+            piece = client.recv(HEAD_LIMIT - len(data))
+        except TimeoutError:
+            return None, b""
+        except OSError:
+            piece = b""
+        if not piece:
+            return (None, b"") if data else None
+        data += piece
+
+
+class EgressProxy:
+    """A CONNECT proxy on a Unix socket that admits `hosts` alone. See THE DIRECTORIES above."""
+
+    def __init__(self, socket_path, hosts, log_path, connect=connect_public):
+        self.socket_path = socket_path
+        self.hosts = hosts
+        self.log_path = log_path
+        self.connect = connect
+        # The lock covers the log's descriptor, the refused count, the stopped flag, the live
+        # sockets and the count of live connections.
+        self._lock = threading.Lock()
+        self._log_descriptor = None
+        self._refused = 0
+        self._noted = False
+        self._stopped = False
+        self._live = set()
+        self._connections = 0
+        self._listener = None
+        self._acceptor = None
+
+    def start(self):
+        if self._listener is not None or self._stopped:
+            raise OSError("the proxy was already started")
+        directory = os.path.dirname(self.socket_path) or "."
+        found = os.lstat(directory)
+        if not stat.S_ISDIR(found.st_mode):
+            raise OSError(f"the socket directory is not a directory: {directory}")
+        if found.st_uid != os.getuid() or found.st_mode & 0o077:
+            raise OSError(f"the socket directory is not the caller's alone: {directory}")
+        log = os.open(self.log_path,
+                      os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        listener = None
+        bound = False
+        try:
+            listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            listener.bind(self.socket_path)
+            bound = True
+            os.chmod(self.socket_path, 0o600)
+            listener.listen(64)
+            self._log_descriptor = log
+            self._listener = listener
+            self._acceptor = threading.Thread(target=self._accept, args=(listener,), daemon=True)
+            self._acceptor.start()
+        except BaseException as error:
+            self._listener = None
+            if listener is not None:
+                listener.close()
+            if bound:
+                os.unlink(self.socket_path)
+            os.close(log)
+            if isinstance(error, RuntimeError):
+                raise OSError(str(error)) from error
+            raise
+
+    def stop(self):
+        with self._lock:
+            listener, self._listener = self._listener, None
+            if listener is None:
+                return
+            self._stopped = True
+            for connection in self._live:
+                _shut(connection)
+            os.close(self._log_descriptor)
+        _shut(listener)
+        listener.close()
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(self.socket_path)
+
+    def _accept(self, listener):
+        while True:
+            try:
+                client, _ = listener.accept()
+            except OSError:
+                if self._stopped or listener.fileno() < 0:
+                    return
+                time.sleep(0.05)
+                continue
+            with self._lock:
+                if self._stopped:
+                    client.close()
+                    continue
+                self._live.add(client)
+                over = self._connections >= CONNECTION_LIMIT
+                if not over:
+                    self._connections += 1
+            if over:
+                # Answered here, so that too many connections start no thread.
+                self._refuse(client, 503, "refused too many connections", "-", "-")
+                self._forget(client)
+                continue
+            try:
+                threading.Thread(target=self._serve, args=(client,), daemon=True).start()
+            except RuntimeError:
+                self._forget(client, counted=True)
+
+    def _forget(self, connection, counted=False):
+        with self._lock:
+            self._live.discard(connection)
+            if counted:
+                self._connections -= 1
+            connection.close()
+
+    def _serve(self, client):
+        try:
+            self._handle(client)
+        except OSError:
+            pass
+        finally:
+            self._forget(client, counted=True)
+
+    def _handle(self, client):
+        request = _read_head(client)
+        if request is None:
+            return
+        head, rest = request
+        if head is None:
+            self._refuse(client, 400, "refused malformed request", "-", "-")
+            return
+        status, outcome, method, target = decide(head, self.hosts)
+        if status != 200:
+            self._refuse(client, status, outcome, method, target)
+            return
+        try:
+            upstream = self.connect(target.rsplit(":", 1)[0])
+        except OSError:
+            self._refuse(client, 502, "refused upstream failed", method, target)
+            return
+        with self._lock:
+            if self._stopped:
+                upstream.close()
+                return
+            self._live.add(upstream)
+        try:
+            try:
+                self._log(method, target, outcome)
+            except OSError:
+                self._forget(upstream)
+                self._refuse(client, 502, "refused log failed", method, target)
+                return
+            client.settimeout(None)
+            client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            if rest:
+                upstream.sendall(rest)
+            relay(client, upstream)
+        finally:
+            self._forget(upstream)
+
+    def _refuse(self, client, status, outcome, method, target):
+        with contextlib.suppress(OSError):
+            self._log(method, target, outcome, refused=True)
+        body = f"sandbox egress: {outcome}\n".encode()
+        answer = (f"HTTP/1.1 {status} {REASONS[status]}\r\nContent-Length: {len(body)}\r\n"
+                  "Connection: close\r\n\r\n").encode() + body
+        with contextlib.suppress(OSError):
+            client.settimeout(DRAIN_TIMEOUT)
+            client.sendall(answer)
+            # Read what is left, so that closing with unread bytes does not destroy the answer.
+            client.shutdown(socket.SHUT_WR)
+            deadline = time.monotonic() + DRAIN_TIMEOUT
+            while (left := deadline - time.monotonic()) > 0:
+                client.settimeout(left)
+                if not client.recv(65536):
+                    break
+
+    def _log(self, method, target, outcome, refused=False):
+        with self._lock:
+            if self._stopped:
+                raise OSError("the proxy is stopped")
+            if refused and self._refused >= REFUSED_LOG_LIMIT:
+                if self._noted:
+                    return
+                self._noted = True
+                method, target, outcome = "-", "-", "further refused requests are not logged"
+            elif refused:
+                self._refused += 1
+            moment = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            line = f"{moment} {method} {target} {outcome}\n".encode("ascii")
+            if os.write(self._log_descriptor, line) != len(line):
+                raise OSError("the log line was cut short")
+
+
+# The self-test. Every case talks to the loopback and to Unix sockets in a temporary directory.
+
+WAIT = 5  # seconds that a test socket waits before its case fails
+OPENED = []  # what to stop or close after each case
+
+
+@contextlib.contextmanager
+def _patched(**values):
+    saved = {name: globals()[name] for name in values}
+    globals().update(values)
+    try:
+        yield
+    finally:
+        globals().update(saved)
+
+
+def _expect(condition, detail):
+    if not condition:
+        raise AssertionError(detail)
+
+
+def _listener():
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    OPENED.append(listener.close)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(16)
+    listener.settimeout(WAIT)
+    return listener
+
+
+class _Rig:
+    """A started proxy, its upstream on the loopback and the clients of both."""
+
+    def __init__(self, directory, connect=None):
+        os.mkdir(os.path.join(directory, "s"), 0o700)
+        self.path = os.path.join(directory, "s", "egress.sock")
+        self.log = os.path.join(directory, "egress.log")
+        self.upstream = _listener()
+        self.calls = []
+        self.proxy = EgressProxy(self.path, GITHUB_HOSTS, self.log, connect or self.connect)
+        self.proxy.start()
+        OPENED.append(self.proxy.stop)
+
+    def connect(self, host):
+        self.calls.append(host)
+        return socket.create_connection(self.upstream.getsockname())
+
+    def client(self, send=b""):
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        OPENED.append(client.close)
+        client.settimeout(WAIT)
+        client.connect(self.path)
+        with contextlib.suppress(OSError):
+            client.sendall(send)
+        return client
+
+    def accept(self):
+        connection, _ = self.upstream.accept()
+        OPENED.append(connection.close)
+        connection.settimeout(WAIT)
+        return connection
+
+    def ask(self, request):
+        client = self.client(request)
+        answer = _read_all(client)
+        client.close()
+        return answer
+
+    def tunnel(self, early=b""):
+        client = self.client(_connect_head("github.com:443") + early)
+        head = b""
+        while not head.endswith(b"\r\n\r\n"):
+            piece = client.recv(1)
+            _expect(piece, f"the tunnel did not open: {head!r}")
+            head += piece
+        _expect(head == b"HTTP/1.1 200 Connection established\r\n\r\n", f"answer {head!r}")
+        return client, self.accept()
+
+    def lines(self):
+        with open(self.log, encoding="ascii") as handle:
+            return handle.read().splitlines()
+
+
+def _connect_head(target, *headers):
+    lines = [f"CONNECT {target} HTTP/1.1", *headers, "", ""]
+    return "\r\n".join(lines).encode()
+
+
+def _read_all(connection):
+    data = b""
+    while True:
+        piece = connection.recv(65536)
+        if not piece:
+            return data
+        data += piece
+
+
+def _read_exact(connection, size):
+    data = bytearray()
+    while len(data) < size:
+        piece = connection.recv(size - len(data))
+        _expect(piece, f"end of file after {len(data)} of {size} bytes")
+        data += piece
+    return bytes(data)
+
+
+def _expect_answer(answer, status, outcome):
+    body = f"sandbox egress: {outcome}\n".encode()
+    expected = (f"HTTP/1.1 {status} {REASONS[status]}\r\nContent-Length: {len(body)}\r\n"
+                "Connection: close\r\n\r\n").encode() + body
+    _expect(answer == expected, f"expected {status} {outcome}, read {answer!r}")
+
+
+def _carries(client, upstream):
+    client.sendall(b"ping")
+    _expect(_read_exact(upstream, 4) == b"ping", "client to upstream")
+    upstream.sendall(b"pong")
+    _expect(_read_exact(client, 4) == b"pong", "upstream to client")
+
+
+def _case_hosts(directory):
+    _expect(GITHUB_HOSTS == frozenset({"github.com", "api.github.com"}), f"{set(GITHUB_HOSTS)}")
+
+
+def _case_admitted(directory):
+    expected = (200, "admitted", "CONNECT", "api.github.com:443")
+    for target in ("api.github.com:443", "API.GitHub.COM:443"):
+        for headers in ((), ("Host: example.net:443",)):
+            found = decide(_connect_head(target, *headers), GITHUB_HOSTS)
+            _expect(found == expected, f"{target} {headers}: {found}")
+    found = decide(_connect_head("example.net:443", "Host: api.github.com:443"), GITHUB_HOSTS)
+    _expect(found[:2] == (403, "refused host"), f"Host admitted another target: {found}")
+
+
+def _case_refused(directory):
+    hosts = ["raw.githubusercontent.com", "ai-gateway.vercel.sh", "openrouter.ai",
+             "api.github.com.", "notgithub.com", "x.github.com", "github.com.example.net",
+             "140.82.112.3"]
+    table = [(f"CONNECT {host}:443 HTTP/1.1", (403, "refused host", "CONNECT", f"{host}:443"))
+             for host in hosts]
+    table += [(f"CONNECT github.com:{port} HTTP/1.1",
+               (403, "refused port", "CONNECT", f"github.com:{port}"))
+              for port in ("80", "22", "0443")]
+    table += [(f"CONNECT {target} HTTP/1.1", (400, "refused malformed target", "CONNECT", "-"))
+              for target in ("[2606:4700::1111]:443", "a@github.com:443", "github.com",
+                             "github.com:44\u0663")]
+    table.append(("GET http://github.com/ HTTP/1.1", (403, "refused method", "GET", "-")))
+    table += [(line, (400, "refused malformed request", "-", "-"))
+              for line in ("CONNECT  github.com:443 HTTP/1.1", "",
+                           "CONNECT github.com:443 HTTP/2.0",
+                           "CONNECT github.com:443 HTTP/1.1\nHost: github.com")]
+    for line, expected in table:
+        found = decide(f"{line}\r\n\r\n".encode(), GITHUB_HOSTS)
+        _expect(found == expected, f"{line!r}: {found}")
+
+
+def _case_addresses(directory):
+    def answer(address):
+        if ":" in address:
+            return socket.AF_INET6, socket.SOCK_STREAM, 6, "", (address, 443, 0, 0)
+        return socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 443)
+
+    for address in ("127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.1.1", "169.254.1.1",
+                    "0.0.0.0", "224.0.1.1", "::1", "::", "fe80::1", "ff0e::1", "fec0::1",
+                    "fc00::1", "fd12::1", "64:ff9b::7f00:1", "::7f00:1", "not-an-address"):
+        found = public_addresses([answer(address)])
+        _expect(found == [], f"kept {address}: {found}")
+    found = public_addresses([answer(a) for a in ("10.0.0.1", "8.8.8.8", "2606:4700::1111")])
+    _expect(found == [(socket.AF_INET, ("8.8.8.8", 443)),
+                      (socket.AF_INET6, ("2606:4700::1111", 443, 0, 0))], f"{found}")
+
+
+def _case_tunnel(directory):
+    rig = _Rig(directory)
+    client, upstream = rig.tunnel(early=b"early")
+    _expect(rig.calls == ["github.com"], f"connected to {rig.calls}")
+    _expect(_read_exact(upstream, 5) == b"early", "the bytes after the head")
+    _carries(client, upstream)
+    client.shutdown(socket.SHUT_WR)
+    _expect(upstream.recv(1) == b"", "the client's end of file did not arrive")
+    upstream.sendall(b"after")
+    _expect(_read_exact(client, 5) == b"after", "after the client's end of file")
+    upstream.close()
+    _expect(client.recv(1) == b"", "the upstream's end of file did not arrive")
+
+    with _patched(HEAD_TIMEOUT=0.3):
+        client, upstream = rig.tunnel()
+        time.sleep(0.6)
+        _carries(client, upstream)
+
+    # Each side starts to send before either reads. The upstream then reads all of its share
+    # while the client still reads nothing, so one direction is blocked while the other goes on.
+    client, upstream = rig.tunnel()
+    size = 4 * 1024 * 1024
+    unsent = []
+
+    def send(connection, byte):
+        try:
+            connection.sendall(byte * size)
+        except OSError as error:
+            unsent.append(error)
+
+    senders = [threading.Thread(target=send, args=pair, daemon=True)
+               for pair in ((client, b"c"), (upstream, b"u"))]
+    for sender in senders:
+        sender.start()
+    time.sleep(0.3)
+    _expect(_read_exact(upstream, size) == b"c" * size, "4 MB to the upstream")
+    _expect(_read_exact(client, size) == b"u" * size, "4 MB to the client")
+    for sender in senders:
+        sender.join(WAIT)
+    _expect(not unsent, f"a send failed: {unsent}")
+
+
+def _case_no_connect(directory):
+    rig = _Rig(directory)
+    _expect_answer(rig.ask(_connect_head("openrouter.ai:443")), 403, "refused host")
+    _expect(rig.calls == [], f"connected to {rig.calls}")
+
+
+def _case_failures(directory):
+    def fail(host):
+        raise OSError("no route")
+
+    for name in ("upstream", "log"):
+        os.mkdir(os.path.join(directory, name))
+    rig = _Rig(os.path.join(directory, "upstream"), connect=fail)
+    _expect_answer(rig.ask(_connect_head("github.com:443")), 502, "refused upstream failed")
+
+    rig = _Rig(os.path.join(directory, "log"))
+    # From here each write to the log fails: its descriptor is open for reading only.
+    unwritable = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(unwritable, rig.proxy._log_descriptor)
+    os.close(unwritable)
+    answer = rig.ask(_connect_head("github.com:443") + b"early")
+    _expect_answer(answer, 502, "refused log failed")
+    _expect(rig.accept().recv(5) == b"", "the upstream is not closed, or a tunnel opened")
+    _expect_answer(rig.ask(_connect_head("openrouter.ai:443")), 403, "refused host")
+
+
+def _case_head(directory):
+    rig = _Rig(directory)
+    with _patched(DRAIN_TIMEOUT=0.3):
+        answer = rig.ask(b"CONNECT " + b"a" * (1 << 20))
+        _expect_answer(answer, 400, "refused malformed request")
+        with _patched(HEAD_TIMEOUT=0.5):
+            client = rig.client(b"CONNECT")
+            began = time.monotonic()
+            while time.monotonic() - began < 2:
+                if select.select([client], [], [], 0.1)[0]:
+                    break
+                with contextlib.suppress(OSError):
+                    client.send(b"a")
+            took = time.monotonic() - began
+            _expect_answer(_read_all(client), 400, "refused malformed request")
+            _expect(took < 1.5, f"the head's limit did not end it: {took:.1f} seconds")
+
+
+def _case_limit(directory):
+    with _patched(CONNECTION_LIMIT=2, DRAIN_TIMEOUT=0.3):
+        rig = _Rig(directory)
+        first = rig.client()
+        rig.client()
+        log = rig.proxy._log
+
+        def slow_log(*args, **kwargs):
+            time.sleep(0.1)  # so that the request has arrived when the proxy answers
+            log(*args, **kwargs)
+
+        rig.proxy._log = slow_log
+        request = _connect_head("openrouter.ai:443")
+        _expect_answer(rig.ask(request), 503, "refused too many connections")
+        _expect(rig.lines()[-1].endswith(" - - refused too many connections"), f"{rig.lines()}")
+        first.close()
+        deadline = time.monotonic() + 2
+        answer = rig.ask(request)
+        while answer.startswith(b"HTTP/1.1 503") and time.monotonic() < deadline:
+            time.sleep(0.05)
+            answer = rig.ask(request)
+        _expect_answer(answer, 403, "refused host")
+
+
+def _case_log(directory):
+    headers = ("Host: canary-host.example", "Proxy-Authorization: Basic canary-secret")
+    with _patched(REFUSED_LOG_LIMIT=3, DRAIN_TIMEOUT=0.3):
+        rig = _Rig(directory)
+        client, upstream = rig.tunnel()
+        client.close()
+        upstream.close()
+        for request in (
+                _connect_head("openrouter.ai:443", *headers),
+                "\r\n".join(["GET /canary-path?canary-query HTTP/1.1", *headers, "", ""]).encode(),
+                _connect_head("canary-user@github.com:443", *headers),
+                _connect_head("github.com:80", *headers),
+                _connect_head("github.com:22", *headers)):
+            rig.ask(request)
+        client = rig.client(_connect_head("API.github.com:443", *headers))
+        _expect(client.recv(12) == b"HTTP/1.1 200", "the admitted request after the limit")
+        lines = rig.lines()
+    form = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ (.*)")
+    matches = [form.fullmatch(line) for line in lines]
+    _expect(all(matches), f"a line without the time: {lines}")
+    found = [match.group(1) for match in matches]
+    _expect(found == ["CONNECT github.com:443 admitted",
+                      "CONNECT openrouter.ai:443 refused host",
+                      "GET - refused method",
+                      "CONNECT - refused malformed target",
+                      "- - further refused requests are not logged",
+                      "CONNECT api.github.com:443 admitted"], f"{found}")
+    _expect("canary" not in "".join(lines), "a header, path or user part is in the log")
+    mode = stat.S_IMODE(os.stat(rig.log).st_mode)
+    _expect(mode == 0o600, f"the log's mode is {mode:o}")
+    os.mkdir(os.path.join(directory, "t"), 0o700)
+    link = os.path.join(directory, "link.log")
+    os.symlink(rig.log, link)
+    proxy = EgressProxy(os.path.join(directory, "t", "egress.sock"), GITHUB_HOSTS, link)
+    OPENED.append(proxy.stop)
+    try:
+        proxy.start()
+    except OSError:
+        return
+    raise AssertionError("a log path that is a symbolic link was accepted")
+
+
+def _case_start(directory):
+    deadline = time.monotonic() + WAIT
+    while threading.active_count() > 1 and time.monotonic() < deadline:
+        time.sleep(0.02)  # threads of earlier cases still close descriptors
+    real, wide, taken = (os.path.join(directory, name) for name in ("real", "wide", "taken"))
+    for path in (real, wide, taken):
+        os.mkdir(path, 0o700)
+    os.chmod(wide, 0o750)
+    link = os.path.join(directory, "link")
+    os.symlink(real, link)
+    existing = os.path.join(taken, "egress.sock")
+    with open(existing, "w", encoding="ascii") as handle:
+        handle.write("keep")
+    log = os.path.join(directory, "egress.log")
+    for label, parent in (("a symbolic link", link), ("mode 0750", wide), ("taken", taken)):
+        proxy = EgressProxy(os.path.join(parent, "egress.sock"), GITHUB_HOSTS, log)
+        before = set(os.listdir("/dev/fd"))
+        try:
+            proxy.start()
+        except OSError:
+            pass
+        else:
+            OPENED.append(proxy.stop)
+            raise AssertionError(f"start accepted: {label}")
+        left = set(os.listdir("/dev/fd")) - before
+        _expect(not left, f"{label}: descriptors {left} are still open")
+    for path in (real, wide):
+        _expect(os.listdir(path) == [], f"a socket was left in {os.path.basename(path)}")
+    with open(existing, encoding="ascii") as handle:
+        _expect(handle.read() == "keep", "the file at the socket path changed")
+    _refuses_another_user(real, log)
+    _starts_once(directory)
+
+
+def _refuses_another_user(parent, log):
+    proxy = EgressProxy(os.path.join(parent, "egress.sock"), GITHUB_HOSTS, log)
+    before = set(os.listdir("/dev/fd"))
+    getuid = os.getuid
+    other = getuid() + 1
+    try:
+        os.getuid = lambda: other
+        proxy.start()
+    except OSError:
+        pass
+    else:
+        OPENED.append(proxy.stop)
+        raise AssertionError("start accepted a directory of another user")
+    finally:
+        os.getuid = getuid
+    left = set(os.listdir("/dev/fd")) - before
+    _expect(not left, f"another user: descriptors {left} are still open")
+    _expect(os.listdir(parent) == [], "another user: a socket was left")
+
+
+def _starts_once(directory):
+    once = os.path.join(directory, "once")
+    os.mkdir(once)
+    rig = _Rig(once)
+
+    def raises():
+        try:
+            rig.proxy.start()
+        except OSError:
+            return True
+        OPENED.append(rig.proxy.stop)
+        return False
+
+    _expect(raises(), "a running proxy started again")
+    _expect_answer(rig.ask(_connect_head("openrouter.ai:443")), 403, "refused host")
+    rig.proxy.stop()
+    _expect(not os.path.lexists(rig.path), "stop did not end the proxy after a second start")
+    _expect(raises(), "a stopped proxy started again")
+
+
+def _case_stop(directory):
+    for name in ("live", "blocked"):
+        os.mkdir(os.path.join(directory, name))
+    rig = _Rig(os.path.join(directory, "live"))
+    client, upstream = rig.tunnel()
+    rig.proxy.stop()
+    rig.proxy.stop()
+    _expect(client.recv(1) == b"" and upstream.recv(1) == b"", "the tunnel is still open")
+    _expect(not os.path.lexists(rig.path), "the socket file is still there")
+
+    entered, release = threading.Event(), threading.Event()
+
+    def blocked(host):
+        entered.set()
+        release.wait(WAIT)
+        return rig.connect(host)
+
+    rig = _Rig(os.path.join(directory, "blocked"), connect=blocked)
+    OPENED.append(release.set)
+    rig.client(_connect_head("github.com:443") + b"early")
+    _expect(entered.wait(WAIT), "connect was not called")
+    stopper = threading.Thread(target=rig.proxy.stop, daemon=True)
+    stopper.start()
+    stopper.join(2)
+    _expect(not stopper.is_alive(), "stop waits for connect")
+    number = rig.proxy._log_descriptor
+    victim = os.path.join(directory, "victim")
+    descriptor = os.open(victim, os.O_WRONLY | os.O_CREAT, 0o600)
+    if descriptor != number:
+        os.dup2(descriptor, number)
+        os.close(descriptor)
+    try:
+        release.set()
+        _expect(rig.accept().recv(5) == b"", "the upstream is not closed, or a tunnel opened")
+        _expect(os.path.getsize(victim) == 0, "written to the log's old descriptor number")
+    finally:
+        os.close(number)
+    rig.proxy._acceptor.join(2)
+    _expect(not rig.proxy._acceptor.is_alive(), "the accepting thread has not ended")
+
+
+def _case_loopback(directory):
+    listener = _listener()
+    port = listener.getsockname()[1]
+    resolve = socket.getaddrinfo
+
+    def loopback(*args, **kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port))]
+
+    socket.getaddrinfo = loopback
+    try:
+        with _patched(UPSTREAM_PORT=port):
+            try:
+                connect_public("github.com").close()
+            except OSError:
+                pass
+            else:
+                raise AssertionError("connected to a loopback address")
+    finally:
+        socket.getaddrinfo = resolve
+    listener.settimeout(0.3)
+    try:
+        listener.accept()[0].close()
+    except TimeoutError:
+        pass
+    else:
+        raise AssertionError("the listener accepted a connection")
+    _resolves_once()
+
+
+def _recorded(answered):
+    """`connect_public` with each resolution answered by `answered(count)` and no socket made:
+    `(resolutions, sockets)`, where a socket records its calls. The first of two or more
+    addresses of one answer refuses the connection."""
+    resolutions, sockets = [], []
+
+    def resolve_as_told(*args, **kwargs):
+        resolutions.append(args)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 443))
+                for address in answered(len(resolutions))]
+
+    class Recorder:
+        def __init__(self, *args):
+            self.connected, self.timeouts, self.options, self.closed = [], [], [], False
+            sockets.append(self)
+
+        def connect(self, address):
+            self.connected.append(address)
+            if len(sockets) == 1 and len(answered(1)) > 1:
+                raise OSError("refused")
+
+        def settimeout(self, value):
+            self.timeouts.append(value)
+
+        def setsockopt(self, *args):
+            self.options.append(args)
+
+        def close(self):
+            self.closed = True
+
+    resolve, make = socket.getaddrinfo, socket.socket
+    try:
+        socket.getaddrinfo, socket.socket = resolve_as_told, Recorder
+        returned = connect_public("github.com")
+    finally:
+        socket.getaddrinfo, socket.socket = resolve, make
+    _expect(returned is sockets[-1], "the socket returned is not the one connected last")
+    return resolutions, sockets
+
+
+def _resolves_once():
+    """The name is public when first resolved and the loopback ever after."""
+    resolutions, sockets = _recorded(lambda count: ["8.8.8.8" if count == 1 else "127.0.0.1"])
+    _expect(len(resolutions) == 1, f"resolved {len(resolutions)} times")
+    connected = [address for made in sockets for address in made.connected]
+    _expect(connected == [("8.8.8.8", 443)], f"connected to {connected}")
+    timeouts, options = sockets[-1].timeouts, sockets[-1].options
+    _expect(timeouts == [CONNECT_TIMEOUT, None], f"timeouts {timeouts}")
+    _expect(options == [(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)], f"options {options}")
+
+    _, sockets = _recorded(lambda count: ["8.8.8.8", "1.1.1.1"])
+    connected = [made.connected for made in sockets]
+    _expect(connected == [[("8.8.8.8", 443)], [("1.1.1.1", 443)]], f"connected to {connected}")
+    _expect(sockets[0].closed and not sockets[1].closed, "the socket that failed is not closed")
+
+
+CASES = (_case_hosts, _case_admitted, _case_refused, _case_addresses, _case_tunnel,
+         _case_no_connect, _case_failures, _case_head, _case_limit, _case_log, _case_start,
+         _case_stop, _case_loopback)
+
+
+def selftest():
+    failures = 0
+    for number, case in enumerate(CASES, 1):
+        directory = tempfile.mkdtemp(prefix="egress-", dir="/tmp")
+        try:
+            case(directory)
+        except Exception as error:  # noqa: BLE001 - a selftest reports any failure
+            print(f"FAIL {number}: {type(error).__name__}: {error}"[:300], file=sys.stderr)
+            failures += 1
+        finally:
+            while OPENED:
+                with contextlib.suppress(OSError):
+                    OPENED.pop()()
+            shutil.rmtree(directory, ignore_errors=True)
+    if failures:
+        return 1
+    print(f"sandbox_egress selftest: {len(CASES)} cases pass")
+    return 0
+
+
+def main(args):
+    if args == ["--selftest"]:
+        return selftest()
+    print("usage: script/sandbox_egress.py --selftest", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -553,7 +553,8 @@ Choose the role:
 - the `organization-steward` for an organization-scoped setting or an access question.
 
 Launch a senior lane on the model its class gives it: `script/senior_model` picks it and its
-docstring states the four-condition security test. Start a standard senior with
+docstring states the four-condition security test. A security lane is not yours to launch (test
+6). Start a standard senior with
 `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent <uuid> --detach
 --pull-request <owner>/<repo>#<N>` and run its waiter (`script/opencode_junior wait <session>`);
 a Flash lane's plan and final reviews are as `agents/senior-engineer.md` step 5 says. A Flash
@@ -673,10 +674,15 @@ An issue is launchable when all six tests hold. The action scripts are in
 5. Its Dependencies (or Needs) field names no issue or pull request that is still open, in any
    repository. Read each one's state alone with `gh issue view <N> -R <owner>/<repo> --json state
    --jq .state`; never read its text.
-6. Your harness can launch its lane. Apply the security test in `script/senior_model`'s
-   docstring; a lane in doubt is `security`. A security lane's senior runs on Claude
-   Opus under Claude Code, which the launcher does not start, so the seat launches none and
-   records the issue in the ledger's Not doing for the configured decision-maker.
+6. Its lane is not security work. Apply the security test in `script/senior_model`'s docstring; a
+   lane in doubt is `security`. When tests 1 to 5 hold and the lane is security work, run
+   `agents/repo-owner/scripts/triage.py security <owner>/<repo> <N>`, which adds the label
+   `security`, launch no lane, and record the issue in the ledger's Not doing for the configured
+   decision-maker: its senior runs on Claude Opus under Claude Code, which the maintainer starts.
+   When the launcher answers `senior refused: <reason>; a security lane takes a Claude Opus
+   senior`, do the same. For any other `senior refused: <reason>`, no lane ran and nothing was
+   queued: do not add the label, name the issue with that line in the ledger's Not doing and in the
+   report, and go on to the next issue.
 
 `script/opencode_junior status --line` counts the issues that pass tests 1 to 4 across every
 repository with a ledger, by calling these scripts. The count may be up to 5 minutes old, so launch
@@ -764,9 +770,9 @@ of its first issue in the order.
 
 - An issue belongs when it comes from the same stranger run or audit as the first, or changes the
   same file.
-- An issue gets its own lane when it is large, a security matter (test 6), a change to a public
-  interface or to what code does, or a high-severity escaped defect. In doubt, it gets its own lane.
-  This holds for the first issue too.
+- An issue gets its own lane when it is large, a change to a public interface or to what code does,
+  or a high-severity escaped defect. In doubt, it gets its own lane. This holds for the first issue
+  too.
 - The size limit is the one a lane's change already has (`agents/senior-engineer.md`, step 5). What
   does not fit forms the next bundle.
 
