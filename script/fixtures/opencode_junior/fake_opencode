@@ -8,6 +8,10 @@ prints, right after the first event, an event of type `text` whose part's text i
 each two-character sequence `\\n` (backslash, n) replaced by a newline, flushes it, and exits 0 at
 once; it neither starts a grandchild nor writes the pid file.
 
+When $FAKE_OPENCODE_EVENTS is set it names a file with one JSON event on each line, and `run` prints
+each one, right after the first event and before it looks at any other variable, with `sessionID`
+set to the session, and exits 1.
+
 When $FAKE_OPENCODE_ERROR is set it holds `<type> <message>`, and `run` prints, right after the
 first event and before it looks at any other variable, one event of type `error` whose `error` holds
 that `type` and `message`, flushes it and exits 1.
@@ -23,7 +27,8 @@ as opencode 2.2.0 does. Its `info` is the shape opencode 2.2.0 writes: `id`, `di
 of $FAKE_OPENCODE_EXPORT_DIRECTORY when set, else $PWD, or the working directory when $PWD is
 unset), `time` with `created` and `updated`, `cost` and `tokens`. With
 $FAKE_OPENCODE_EXPORT_NOTIME set it leaves `time` out, as an export whose start time cannot be
-read. Every other command fails.
+read. With $FAKE_OPENCODE_EXPORT_MESSAGES set, the value of the JSON file it names is the export's
+`messages`; without it the export has none. Every other command fails.
 
 When $FAKE_OPENCODE_ORPHAN is set it starts, in its own session,
 `sh -c 'sleep 300 & echo $! > "$FAKE_OPENCODE_PID_FILE"'` instead and waits for that `sh` to exit,
@@ -50,7 +55,12 @@ if sys.argv[1:3] == ['session', 'export'] and os.environ.get('FAKE_OPENCODE_EXPO
                        'cache': {'read': 4, 'write': 5}}}
     if not os.environ.get('FAKE_OPENCODE_EXPORT_NOTIME'):
         info['time'] = {'created': 1793158592784, 'updated': 1793158592784}
-    text = json.dumps({'info': info, 'pad': 'x' * 300000})
+    document = {'info': info}
+    messages = os.environ.get('FAKE_OPENCODE_EXPORT_MESSAGES')
+    if messages:
+        with open(messages, encoding='utf-8') as f:
+            document['messages'] = json.load(f)
+    text = json.dumps({**document, 'pad': 'x' * 300000})
     if stat.S_ISREG(os.fstat(1).st_mode):
         sys.stdout.write(text)
     else:
@@ -61,6 +71,12 @@ if sys.argv[1:2] != ['run']:
     sys.exit(1)
 session = sys.argv[sys.argv.index('--session') + 1] if '--session' in sys.argv else 'ses_fake'
 print(json.dumps({'type': 'step_start', 'sessionID': session}), flush=True)
+events = os.environ.get('FAKE_OPENCODE_EVENTS')
+if events:
+    with open(events, encoding='utf-8') as f:
+        for line in f:
+            print(json.dumps({**json.loads(line), 'sessionID': session}), flush=True)
+    sys.exit(1)
 error = os.environ.get('FAKE_OPENCODE_ERROR')
 if error is not None:
     kind, _, message = error.partition(' ')
