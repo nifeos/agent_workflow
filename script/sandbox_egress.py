@@ -30,7 +30,7 @@ symbolic link, is not a directory, is not the caller's or has any group or other
 cannot check what a sandbox mounts, so the caller has to.
 
 THE FORWARDER. `git`, `gh`, `curl` and opencode reach a proxy at a TCP address and not at a Unix
-socket. `forward` runs as the sandbox's first process. It listens on `127.0.0.1` port 3128, carries
+socket. `forward` is the command that the sandbox's first process starts. It listens on `127.0.0.1` port 3128, carries
 each connection to the socket at PATH and runs COMMAND. It sets `HTTPS_PROXY` and `https_proxy` to
 that address and `NO_PROXY` and `no_proxy` to the loopback's names, and it removes `HTTP_PROXY`,
 `http_proxy`, `ALL_PROXY` and `all_proxy`. It is no part of the boundary: a command that kills,
