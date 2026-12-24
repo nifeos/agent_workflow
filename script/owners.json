@@ -180,6 +180,11 @@
     "owner": "repo-owner",
     "description": "Carry a sandboxed session's connections to GitHub, and refuse every other."
   },
+  "sandbox_token": {
+    "script": "script/sandbox_token.py",
+    "owner": "repo-owner",
+    "description": "Serve a sandboxed session its role's GitHub token for one repository."
+  },
   "senior_model": {
     "script": "script/senior_model",
     "owner": "repo-owner",
