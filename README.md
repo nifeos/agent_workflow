@@ -1091,6 +1091,13 @@ to GitHub's Markdown rendering API and prints the HTML, and `script/visible_text
 renders the null `html` entries of `script/fixtures/visible_text/cases.json` and writes the file
 back.
 
+## Outside intake
+
+`agents/intake/scripts/intake_sessions.py` records each session of the intake role and caps them
+(#170, meet outside issues with a low-privilege intake agent): in a day, 30 sessions in all, 5 for
+one account and 3 for one item. The record is `agent_workflow/intake.json` under `$XDG_STATE_HOME`,
+or `~/.local/state`. Nothing starts the role yet.
+
 ## Starting context
 
 Every agent starts with a good deal in context before it reads its brief (#40): the system prompt,
