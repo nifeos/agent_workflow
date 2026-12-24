@@ -534,9 +534,9 @@ disabled command, such as a stub in its place that says it is not to be run, or 
 get its effect another way: never unset, rename or bypass the condition that caused the refusal, run
 no copy or saved original of the command, use no other path or tool, and do not write its work
 yourself. Never edit or remove what refused it. Go on only when this definition, a skill it names,
-the repository's `AGENTS.md`, a ruling or the refusal itself says what to do instead: then do
-exactly that. Report the command, its whole message and what is left undone. A usage error is not a
-refusal, so correct the call. Neither is a refusal that a test of a guard expects. The same holds when you
+the repository's `AGENTS.md` or the refusal itself says what to do instead: then do exactly that.
+Report the command, its whole message and what is left undone. A usage error is not a refusal, so
+correct the call. Neither is a refusal that a test of a guard expects. The same holds when you
 answer a junior's stop on a refused command: give it no other way to the same effect, except one
 that this paragraph allows.
 

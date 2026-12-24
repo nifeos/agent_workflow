@@ -243,9 +243,10 @@ continued the run. Inside a session that the launcher started, `--parent` must b
 agent, read from the process table as `hand-off` reads it; outside one, nothing proves the name.
 `--parent none` is refused, since a run with no parent was started by a person or a pass, and a
 person ends it. Refused too are a session the ledger does not know, a run that is not going (one
-that waits in the queue, is handed off or is only just admitted among them) and a run whose launcher
-the process table does not show. `stop` sends that launcher SIGTERM, never SIGKILL, with the
-functions of `script/orchestrator_stop.py`, and waits up to its `ENDING_SECONDS` for the run to end.
+that waits in the queue, is handed off or is only just admitted among them), a run whose launcher
+the process table does not show and a launcher pid that a row of another session holds. `stop` sends
+that launcher SIGTERM, never SIGKILL, with the functions of `script/orchestrator_stop.py`, and waits
+up to its `ENDING_SECONDS` for the run to end.
 A launcher ends its own tree on SIGTERM, and a seat's lanes end with it. Before the signal, `stop`
 writes `<session>.stop` beside the session states, `{"by", "at", "pid"}`, so that no waiter sees the
 end without it: `wait` then prints `exit <x>, stopped by <uuid>`, and with `--line`
@@ -696,9 +697,9 @@ It also runs `stop` against detached and foreground runs of `fake_opencode`: the
 run and `wait` saying who stopped it, each refusal (another agent, a grandparent, no parent, a run
 that has ended, one only minted and an unknown one), a launched session held to its own runs over a
 made-up process table with an opencode and a Claude Code senior, no second signal within the limit,
-the mark written before the signal, a launcher the table does not show, a signal that is not
-permitted, a launcher that is gone at the signal, a damaged orchestrator state, a ledger that cannot
-be read, a mark of an earlier run, and the parser.
+the mark written before the signal, a launcher the table does not show, a pid that another session
+holds, a signal that is not permitted, a launcher that is gone at the signal, a damaged
+orchestrator state, a ledger that cannot be read, a mark of an earlier run, and the parser.
 
 It also runs the following of the promoted commit over stand-ins for `enter`, `keep`, `line` and
 `execv`: which commands ask, a paused fleet, the arguments of the `exec`, its failures, where each
@@ -714,9 +715,12 @@ BUGS. Outside a launched session, `stop` takes the caller's `--parent` as given.
 has ended can be stopped by no agent. `stop` does not take back a start that waits. On macOS a job
 that a command left in the background goes on after a `stop`. A `stop` that arrives after the model
 has ended, while the launcher exports the session, ends the launcher without a result: `wait` says
-`launcher gone, stopped by <uuid>` although the work may be complete, so read the branch. The names
-`stop`, `STOP_MARK`, `run_stop`, `with_stop_mark` and `stopped_by` are provisional, minted
-2026-12-24 (UTC) by lane/276-stop-session.
+`launcher gone, stopped by <uuid>` although the work may be complete, so read the branch. Inside a
+launched session the check trusts the caller's environment: `AGENT_WORKFLOW_LEDGER` and
+`OPENCODE_BIN` can defeat it. It catches a mistake and is not a boundary against a session that sets
+them. A stale pid that another launcher without a row now has is still signalled. The names `stop`,
+`STOP_MARK`, `run_stop`, `with_stop_mark` and `stopped_by` are provisional, minted 2026-12-24 (UTC)
+by lane/276-stop-session.
 `opencode run` with stdin left open hangs at start with no output, so the launcher gives it
 /dev/null. `--model` other than the default runs without a pinned provider unless
 `opencode/opencode.json` pins it. The cost line is opencode's own sum at the price opencode holds
@@ -4092,6 +4096,8 @@ def run_stop(args, table=None, pid=None, state_path=None, stopping=None, grace=N
     launcher = stopping.launcher_pid(sys.modules[__name__], session, row, processes)
     if launcher is None:
         raise Failure(f'cannot tell which process runs session {session}; nothing signalled')
+    if any(r.get('pid') == launcher and r.get('session') != session for r in snapshot['rows']):
+        raise Failure(f'pid {launcher} runs another session; nothing signalled')
     mark_path = session_path(session, STOP_MARK)
     mark = read_state(mark_path) or {}
     now = datetime.datetime.now(datetime.timezone.utc)
@@ -6910,6 +6916,18 @@ def selftest_stop(expect):
                     os.environ['AGENT_WORKFLOW_LEDGER'] = ledger
                 expect('stop: a ledger that cannot be read is refused', (got, sent),
                        (f'cannot read the agent ledger {tmp}: Is a directory', []))
+
+                session = locked()
+                shared = os.path.join(tmp, 'shared.json')
+                with open(shared, 'w', encoding='utf-8') as f:
+                    json.dump({'rows': [{'session': session, 'pid': fake_pid},
+                                        {'session': mint_session(), 'pid': fake_pid}]}, f)
+                del sent[:]
+                got = refusal(session, parent, table={}, state_path=shared,
+                              stopping=stand_in(session, lambda *a: fake_pid), grace=0)
+                expect('stop: a pid that another session holds is refused',
+                       (got, sent, mark(session)),
+                       (f'pid {fake_pid} runs another session; nothing signalled', [], None))
 
                 session = mint_session()
                 ended = {'session': session, 'launcher_pid': fake_pid, 'exit': 'signal SIGTERM'}
