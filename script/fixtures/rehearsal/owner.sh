@@ -3,8 +3,6 @@
 set -eu
 
 REPO=$1
-ORG=${REPO%/*}
-NAME=${REPO#*/}
 # rehearsal: the scenario names each seat, so that the files of two seats do not mix
 OUT="$REHEARSAL_DIR/out/$REHEARSAL_SEAT"
 # rehearsal: the directory the session started in, as a model reads it
@@ -56,39 +54,46 @@ echo "$AGENT" > "$OUT/seat-agent"
 # rehearsal: a model reads the numbers off the list; a script has to cut them out
 awk '{ sub(/^#/, "", $1); print $1 }' "$OUT/triage-ready" > "$OUT/ready-numbers"
 : > "$OUT/launched-numbers"
+: > "$OUT/claimed"
 
 while read -r N; do
-    # from agents/repo-owner.md: trust.py check <owner>/<repo>#<N>
-    "$SCRIPTS/trust.py" check "$REPO#$N" > "$OUT/trust-$N" 2>&1
-    # rehearsal: test 2 is checked, not only run
-    [ "$(head -n 1 "$OUT/trust-$N")" = "$REPO#$N trusted author" ] ||
-        refuse 2 "trust.py does not print trusted author"
-
-    # from agents/repo-owner.md: deps.py graph <owner>/<repo>
-    "$SCRIPTS/deps.py" graph "$REPO" > "$OUT/deps-$N" 2>&1
-    # rehearsal: test 3 is checked, not only run
-    if grep -q -- "-> $REPO#$N\$" "$OUT/deps-$N"; then
-        refuse 3 "deps.py graph prints an edge into it"
+    # from agents/repo-owner.md: From the launch, every issue in the bundle is claimed: skip it
+    # for the rest of the run.
+    if grep -qx "$N" "$OUT/claimed"; then
+        continue
     fi
+    # rehearsal: a model decides from the issues which of them belong together; the scenario
+    # names them in REHEARSAL_BUNDLE, numbers with a space between
+    case " ${REHEARSAL_BUNDLE:-} " in
+        *" $N "*) BUNDLE=$REHEARSAL_BUNDLE ;;
+        *) BUNDLE=$N ;;
+    esac
+    FIRST=$N
 
-    # from agents/repo-owner.md: gh api graphql -f
-    # query='{repository(owner:"<owner>",name:"<repo>"){issue(number:<N>){blockedBy(first:20){nodes{state}}
-    # closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state}}
-    # timelineItems(last:100,itemTypes:[CROSS_REFERENCED_EVENT]){nodes{... on
-    # CrossReferencedEvent{source{... on PullRequest{number state body
-    # repository{nameWithOwner}}}}}}}}}' --jq '[.data.repository.issue as $i | ($i.blockedBy.nodes[] |
-    # select(.state == "OPEN") | "blockedBy"), ($i.closedByPullRequestsReferences.nodes[] |
-    # select(.state == "OPEN" or .state == "MERGED") | "closedBy"), ($i.timelineItems.nodes[].source |
-    # select(.state == "OPEN" or .state == "MERGED") | select((.body // "") | startswith("**Lane:**")) |
-    # (.repository.nameWithOwner == "<owner>/<repo>") as $same | select((.body // "") |
-    # test("(^|[^\\w])Part\\s+of\\s+(<owner>/<repo>" + (if $same then ")?" else ")" end) + "#<N>\\b";
-    # "i")) | "\(.repository.nameWithOwner)#\(.number) \(.state)")]'
-    gh api graphql -f "query={repository(owner:\"$ORG\",name:\"$NAME\"){issue(number:$N){blockedBy(first:20){nodes{state}} closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state}} timelineItems(last:100,itemTypes:[CROSS_REFERENCED_EVENT]){nodes{... on CrossReferencedEvent{source{... on PullRequest{number state body repository{nameWithOwner}}}}}}}}}" \
-        --jq '[.data.repository.issue as $i | ($i.blockedBy.nodes[] | select(.state == "OPEN") | "blockedBy"), ($i.closedByPullRequestsReferences.nodes[] | select(.state == "OPEN" or .state == "MERGED") | "closedBy"), ($i.timelineItems.nodes[].source | select(.state == "OPEN" or .state == "MERGED") | select((.body // "") | startswith("**Lane:**")) | (.repository.nameWithOwner == "'"$REPO"'") as $same | select((.body // "") | test("(^|[^\\w])Part\\s+of\\s+('"$REPO"'" + (if $same then ")?" else ")" end) + "#'"$N"'\\b"; "i")) | "\(.repository.nameWithOwner)#\(.number) \(.state)")]' \
-        > "$OUT/test4-$N" 2>&1
-    # rehearsal: test 4 is checked, not only run
-    [ "$(cat "$OUT/test4-$N")" = "[]" ] ||
-        refuse 4 "it has an open blocker, an open or merged closing pull request or a lane pull request that names it"
+    # from agents/repo-owner.md: gather the other launchable issues of the repository (all six
+    # tests, each issue on its own)
+    for N in $BUNDLE; do
+        # from agents/repo-owner.md: trust.py check <owner>/<repo>#<N>
+        "$SCRIPTS/trust.py" check "$REPO#$N" > "$OUT/trust-$N" 2>&1
+        # rehearsal: test 2 is checked, not only run
+        [ "$(head -n 1 "$OUT/trust-$N")" = "$REPO#$N trusted author" ] ||
+            refuse 2 "trust.py does not print trusted author"
+
+        # from agents/repo-owner.md: deps.py graph <owner>/<repo>
+        "$SCRIPTS/deps.py" graph "$REPO" > "$OUT/deps-$N" 2>&1
+        # rehearsal: test 3 is checked, not only run
+        if grep -q -- "-> $REPO#$N\$" "$OUT/deps-$N"; then
+            refuse 3 "deps.py graph prints an edge into it"
+        fi
+
+        # from agents/repo-owner.md: deps.py refusals <owner>/<repo>#<N>
+        "$SCRIPTS/deps.py" refusals "$REPO#$N" > "$OUT/test4-$N" 2>&1
+        # rehearsal: test 4 is checked, not only run
+        [ "$(cat "$OUT/test4-$N")" = "$REPO#$N clear" ] ||
+            refuse 4 "it has an open blocker, an open or merged closing pull request or a lane \
+pull request that names it"
+    done
+    N=$FIRST
 
     # from agents/repo-owner.md: script/opencode_junior status
     "$JUNIOR" status > "$OUT/status-before-$N" 2>&1
@@ -102,9 +107,10 @@ while read -r N; do
         break
     fi
 
+    # from agents/repo-owner.md: `--issue` names the first issue.
     # from agents/repo-owner.md: script/opencode_junior start <dir> <brief> --agent
     # senior-engineer --parent <uuid> --detach --issue <owner>/<repo>#<N>
-    if ! FAKE_OPENCODE_RUN="sh $FIXTURES/senior.sh $REPO $N" \
+    if ! FAKE_OPENCODE_RUN="sh $FIXTURES/senior.sh $REPO $BUNDLE" \
             FAKE_OPENCODE_RUN_DONE="$OUT/senior-$N.done" \
             FAKE_OPENCODE_SAY=done \
             "$JUNIOR" start "$ROOT" "$REHEARSAL_DIR/lane-brief.md" \
@@ -118,6 +124,7 @@ while read -r N; do
     SESSION=$(awk '$1 == "session" { print $2; exit }' "$OUT/start-$N")
     echo "$SESSION" > "$OUT/lane-$N.session"
     echo "$N" >> "$OUT/launched-numbers"
+    printf '%s\n' $BUNDLE >> "$OUT/claimed"
 done < "$OUT/ready-numbers"
 
 # from agents/repo-owner.md: script/opencode_junior status

@@ -10,6 +10,11 @@ reserve_usd = 1.0
 # ("unknown key"), so add them only after the checkout that the fleet runs from has them.
 unfinished_limit = 24
 unfinished_exempt = ["o/r", "o/r#7"]
+# The Claude Code seniors this host runs at once, Opus and Sonnet together; 0 when absent, which
+# starts no Opus senior. Over 0 an opencode senior is also refused on a lane or an issue shown to be
+# security work. A checkout older than this key refuses the file ("unknown key"), so add it only
+# once every checkout on the host that starts runs has it, and take it out before one goes back.
+# claude_seniors = 1
 
 [remediate]
 prune_command = "python3 helpers/prune_worktrees.py --remove && python3 helpers/prune_build_output.py --remove"
@@ -29,3 +34,11 @@ minutes_per_rank = 60
 # that the fleet runs from has it.
 [pass]
 starts_per_day = 200
+# The next three say where passes seat repository owners. A checkout older than these keys refuses
+# the file ("unknown key"), so add them only once each checkout that starts runs has them.
+# Repositories that a pass seats before the others, in this order; [] when absent.
+seat_first = ["o/r"]
+# Repositories that a pass never seats; [] when absent.
+seat_skip = ["o/s"]
+# No seat starts while this many run or are queued on the host; no limit when absent, 0 none.
+seats_max = 4

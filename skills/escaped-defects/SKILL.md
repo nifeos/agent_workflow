@@ -47,7 +47,7 @@ its sections the same way. The label applies only on GitHub's new-issue page: fr
 file with `gh issue create --label escaped-defect --body-file <file>`. When the repository has no
 such label, create it first with `gh label create escaped-defect`.
 
-A line on the cleanup issue carries Severity and Origin at its end, in the same line form, and the
+A line on the cleanup issue carries Severity and Origin at its end, in this line form, and the
 cleanup issue does not carry the label:
 
 ```markdown
@@ -141,6 +141,11 @@ settle it, put `unknown (<why, in one clause>)` in the Origin field.
   with the exact text for the form's Severity and Origin fields, asks a member to add them or
   rewrite the wrong one and then reapply the accepted label, and goes on with the fix without
   waiting.
+- A lane that fixes a failure of the fleet itself, in nifeos/agent_workflow, adds the scenario that
+  would have caught it to `script/rehearsal`, and shows that the scenario fails without the fix.
+  When the rehearsal cannot show it, the pull request body says why and proposes the check that the
+  canary (README, "The canary") would need. This holds for a defect with an issue of its own and
+  for one without.
 
 ## Security findings
 

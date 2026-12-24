@@ -460,8 +460,6 @@ def _fake(items, documents, states=(), edits=(), ledger='', trees=None, contents
                 return 'calef\n'
             if path.startswith('repos/o/r/issues?'):
                 return ledger
-            if path.endswith('/timeline?per_page=100'):
-                return '\n'.join(json.dumps(event) for event in TIMELINE)
             raise AssertionError(args)
         if args[:2] == ('api', 'graphql'):
             if 'reviews' in args[-3]:
@@ -486,6 +484,8 @@ def _fake(items, documents, states=(), edits=(), ledger='', trees=None, contents
             number = int(args[3].rsplit('/', 1)[1])
             document = documents[number]
             return document if isinstance(document, str) else json.dumps(document)
+        if args[:1] == ('api',) and args[1].endswith('/timeline?per_page=100&page=1'):
+            return '\n'.join(json.dumps(line) for line in (len(TIMELINE), *TIMELINE))
         if args[:1] == ('api',) and args[1].startswith('repos/o/r/issues/'):
             return json.dumps(items[int(args[1].rsplit('/', 1)[1])])
         raise AssertionError(args)

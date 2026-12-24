@@ -4,6 +4,7 @@
     deps.py graph <owner>/<repo> [--json]
     deps.py check <owner>/<repo>
     deps.py migrate <owner>/<repo> [--dry-run]
+    deps.py refusals <owner>/<repo>#<N>
     deps.py --selftest
 
 The graph is the union of native GitHub issue dependencies (`blockedBy` on an issue) and text
@@ -42,10 +43,10 @@ otherwise.
 
 `migrate` converts each existing issue-to-issue `Blocked-by:` line, and each
 issue-to-pull-request line whose pull request closes an issue, into a native dependency and
-removes the line; it never makes an item wait on itself: a target that is the item itself is
-handled by the clear-or-keep rule, and the item's own ref is skipped among a pull request's
-closing issues, so a pull request that closes only the item follows that rule too; it clears
-each remaining text line in an issue body whose blocker is a merged pull request or an issue
+removes the line; it never makes an item wait on itself: a target that is the item itself, in any
+letter case, is handled by the clear-or-keep rule, and the item's own ref is skipped among a pull
+request's closing issues, so a pull request that closes only the item follows that rule too; it
+clears each remaining text line in an issue body whose blocker is a merged pull request or an issue
 closed as completed, posts `Dependency cleared: <blocker> (<reason>)`
 on the issue, and keeps a triage `Dependencies` field when a line is deleted; a line with any
 word beside its targets is left as it is; it writes nothing to a pull request; it skips an item
@@ -57,7 +58,24 @@ prints nothing for it; a line inside a code block is read too, as `graph` reads 
 posted before the body edit; `--dry-run` prints the actions and changes nothing; it ends with
 `migrate: <native> native, <cleared> cleared, <kept> kept` and returns 0.
 
-Every command reads at most 1000 open issues and 1000 open pull requests of the repository.
+`refusals` prints what refuses issue N a new lane: `blockedBy` for each open blocker, `closedBy`
+for each open or merged pull request that closes it, then each lane pull request that holds it,
+once. A lane pull request, one whose body opens with the owner line, holds the issue when it is
+open or merged and its body says `Part of #N` or `Part of <owner>/<repo>#N`, the bare form counting
+only from the issue's own repository; it prints as `<owner>/<repo>#<M> OPEN` or `... MERGED`. It
+also holds the issue when it is open, is in the issue's own repository, has a head branch that
+begins `lane/N-` and refers to the issue in any form; it prints as
+`<owner>/<repo>#<M> OPEN (branch)`. With nothing to print it prints `<owner>/<repo>#<N> clear`.
+Exit 0 either way, 1 when the read fails, which refuses the issue too.
+
+`Part of` is matched without letter case and as a whole reference, with any white space, a line
+break included, between `Part`, `of` and the reference. A reference in a code span counts, because
+lanes declare their part that way. A list names only its first issue (`Part of #6 and #7` names #6,
+not #7). A numbered part (`part 2 of #7`) and a URL (`Part of https://github.com/o/r/issues/7`) name
+none.
+
+Every command but `refusals` reads at most 1000 open issues and 1000 open pull requests of the
+repository.
 
 Exit 2 on bad usage, 1 when GitHub fails or `check` finds a problem. `--dry-run` on a command
 other than `migrate` is bad usage, exit 2.
@@ -70,6 +88,12 @@ reapplied, between the two reads, after an edit, accepts a body this run did not
 is one run's list-to-verdict time.
 `migrate` keeps only issues, but its `items` call reads outside pull requests through the same
 acceptance gate and discards the result, spending up to `pull_request_reads_per_run` reads.
+`migrate` compares a target with the item's native dependencies and with its other targets letter
+for letter, so it asks GitHub twice for one target written in two letter cases. If GitHub refuses
+the second request, the line of an open blocker stays.
+`refusals` reads the first 20 blockers, the first 20 closers and the last 100 cross-references. It
+misses a lane whose branch does not carry the number and that says only `Refs`, and a lane on
+`lane/N-` whose reference makes no cross-reference event, as one in a code span does not.
 """
 
 import argparse
@@ -94,12 +118,26 @@ MIGRATE_LINE = re.compile(
 FULL = re.compile(r'(?:https?://github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)'
                   r'(?:/(?:issues|pull)/|#)([0-9]+)')
 HASH = re.compile(r'#([0-9]+)')
+ISSUE_REF = re.compile(r'([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([0-9]+)')
+REFUSALS_QUERY = '''
+query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){
+  issue(number:$number){
+    blockedBy(first:20){nodes{state}}
+    closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state}}
+    timelineItems(last:100,itemTypes:[CROSS_REFERENCED_EVENT]){nodes{
+      ... on CrossReferencedEvent{source{
+        ... on PullRequest{number state body headRefName repository{nameWithOwner}}}}}}}}}
+'''
 
 Failure = config.Failure
 
 
 def gh(*args, input_text=None):
-    run = subprocess.run(['gh', *args], capture_output=True, text=True, input=input_text)
+    try:
+        run = subprocess.run(['gh', *args], capture_output=True, text=True, input=input_text,
+                             timeout=config.GH_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise Failure(f'gh timed out after {config.GH_TIMEOUT} s')
     if run.returncode != 0:
         raise Failure(run.stderr.strip() or f'gh exited {run.returncode}')
     return run.stdout
@@ -272,7 +310,9 @@ def graph_from(all_items, repo, state):
     return split_graph(all_items, repo, state)[0]
 
 
-def graph(repo, settings=None, trusted=None, reads=None):
+def edges_and_withheld(repo, settings=None, trusted=None, reads=None):
+    """The active edges, and the references of the items the trust gate withheld, whose edges were
+    not read."""
     if settings is None:
         settings = config.load()
     if trusted is None:
@@ -287,7 +327,12 @@ def graph(repo, settings=None, trusted=None, reads=None):
             cache[ref] = target_state(ref)
         return cache[ref]
 
-    return graph_from(all_items, repo, state)
+    return (graph_from(all_items, repo, state),
+            [item['ref'] for item in all_items if not item['accepted']])
+
+
+def graph(repo, settings=None, trusted=None, reads=None):
+    return edges_and_withheld(repo, settings, trusted, reads)[0]
 
 
 def closing_issues(ref):
@@ -376,7 +421,8 @@ def migrate(repo, settings, dry_run=False):
                 if target in first:
                     continue
                 is_by = bool(re.fullmatch(r'blocked[- ]by', keyword, re.I))
-                kind = state(target).get('kind') if is_by and target != ref else None
+                to_itself = target.casefold() == ref.casefold()
+                kind = state(target).get('kind') if is_by and not to_itself else None
                 if is_by and kind == 'issue':
                     record = {'op': 'native', 'target': target,
                               'add': target not in native}
@@ -387,7 +433,7 @@ def migrate(repo, settings, dry_run=False):
                     seq.append(record)
                 elif is_by and kind == 'pull-request':
                     closes = [closing for closing in closing_issues(target)
-                              if closing != ref]
+                              if closing.casefold() != ref.casefold()]
                     if closes:
                         record = {'op': 'moved', 'target': target, 'closers': []}
                         first[target] = record
@@ -522,11 +568,56 @@ def migrate(repo, settings, dry_run=False):
     return 0
 
 
+def refused_by(pull, repo, number):
+    """The line by which a cross-referencing pull request refuses issue `number` of `repo`, or
+    None."""
+    state = pull.get('state')
+    body = pull.get('body') or ''
+    if state not in ('OPEN', 'MERGED') or not body.startswith('**Lane:**'):
+        return None
+    source = pull['repository']['nameWithOwner']
+    same = source.lower() == repo.lower()
+    named = f'(?:{re.escape(repo)}){"?" if same else ""}'
+    line = f'{source}#{pull["number"]} {state}'
+    if re.search(rf'(?:^|[^\w])Part\s+of\s+{named}#{number}\b', body, re.I):
+        return line
+    if state == 'OPEN' and same and (pull.get('headRefName') or '').startswith(f'lane/{number}-'):
+        return f'{line} (branch)'
+    return None
+
+
+def refusals(repo, number, run=None):
+    """What refuses issue `number` of `repo` a new lane, one string each."""
+    owner, _, name = repo.partition('/')
+    out = (run or gh)('api', 'graphql', '-f', f'owner={owner}', '-f', f'name={name}',
+                      '-F', f'number={number}', '-f', f'query={REFUSALS_QUERY}')
+    malformed = f'{repo}#{number}: the read of test 4 is malformed'
+    try:
+        issue = json.loads(out)['data']['repository']['issue']
+        lists = [issue[key]['nodes'] for key in
+                 ('blockedBy', 'closedByPullRequestsReferences', 'timelineItems')]
+    except (ValueError, KeyError, TypeError):
+        raise Failure(malformed)
+    if not all(isinstance(nodes, list) for nodes in lists):
+        raise Failure(malformed)
+    blockers, closers, events = lists
+    found = ['blockedBy' for node in blockers if node['state'] == 'OPEN']
+    found += ['closedBy' for node in closers if node['state'] in ('OPEN', 'MERGED')]
+    lanes = []
+    for event in events:
+        pull = (event or {}).get('source')
+        if pull:
+            line = refused_by(pull, repo, number)
+            if line and line not in lanes:
+                lanes.append(line)
+    return found + lanes
+
+
 def main(argv):
     if '--selftest' in argv:
         return selftest()
     parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument('command', choices=('graph', 'check', 'migrate'))
+    parser.add_argument('command', choices=('graph', 'check', 'migrate', 'refusals'))
     parser.add_argument('repo')
     parser.add_argument('--json', action='store_true')
     parser.add_argument('--dry-run', action='store_true')
@@ -535,13 +626,19 @@ def main(argv):
     except SystemExit:
         print(__doc__.split('\n\n')[1], file=sys.stderr)
         return 2
-    if args.dry_run and args.command != 'migrate':
+    issue_ref = ISSUE_REF.fullmatch(args.repo)
+    if ((args.dry_run and args.command != 'migrate')
+            or (args.command == 'refusals' and (args.json or not issue_ref))):
         print(__doc__.split('\n\n')[1], file=sys.stderr)
         return 2
     try:
         settings = config.load()
         if args.command == 'migrate':
             return migrate(args.repo, settings, dry_run=args.dry_run)
+        if args.command == 'refusals':
+            found = refusals(issue_ref.group(1), int(issue_ref.group(2)))
+            print('\n'.join(found) if found else f'{args.repo} clear')
+            return 0
         all_items = items(args.repo, settings)
         withheld = [item['ref'] for item in all_items if not item['accepted']]
         cache = {}
@@ -905,6 +1002,21 @@ def selftest_body():
                                  for call in item_calls], ['1000', '1000']),
     ]
 
+    def withheld_gh(*args, input_text=None):
+        if args[:2] == ('issue', 'list'):
+            return json.dumps([issue(1, 'Blocked-by: #3'),
+                               issue(2, 'Blocked-by: #3', author='stranger')])
+        if args[:2] == ('pr', 'list'):
+            return '[]'
+        return json.dumps({'number': 3, 'state': 'open'})
+
+    def read_edges(function):
+        return safe(lambda: with_gh(withheld_gh, lambda: function(
+            'o/r', settings, trusted, trust.ReadBudget(trusted))))
+
+    cases.append(('edges_and_withheld names the withheld issue, graph gives the edges alone',
+                  (read_edges(edges_and_withheld), read_edges(graph)),
+                  (([('o/r#3', 'o/r#1')], ['o/r#2']), [('o/r#3', 'o/r#1')])))
     secret_items, _ = read_items([issue(2, 'Blocked-by: #3\nSECRET-BODY', author='stranger',
                                         blocked_by=['o/r#9'])])
     cases.append((
@@ -1090,6 +1202,8 @@ def selftest_body():
         38: 'Blocked-by: o/r#39\n',
         41: 'Blocked-by: o/r#41\n',
         42: 'Blocked-by: #2\n',
+        43: 'Blocked-by: O/r#43\n',
+        44: 'Blocked-by: #45\n',
     }
     migration_native = {7: 'https://github.com/o/r/issues/2',
                         25: 'https://github.com/o/r/issues/11'}
@@ -1130,6 +1244,8 @@ def selftest_body():
                    'pull_request': {'merged_at': '2026-12-21T00:31:39Z'}},
         'o/r#39': {'number': 39, 'state': 'open', 'pull_request': {}},
         'o/r#41': {'number': 41, 'state': 'open'},
+        'O/r#43': {'number': 43, 'state': 'open'},
+        'o/r#45': {'number': 45, 'state': 'open', 'pull_request': {}},
         'x/y#20': {'number': 20, 'state': 'open'},
         'x/y#5': {'number': 5, 'state': 'closed', 'state_reason': 'completed',
                   'closed_at': '2026-12-21T00:01:02Z'},
@@ -1142,7 +1258,8 @@ def selftest_body():
                        35: ['https://github.com/o/r/issues/34'],
                        37: ['https://github.com/o/r/issues/36'],
                        39: ['https://github.com/o/r/issues/38',
-                            'https://github.com/o/r/issues/40']}
+                            'https://github.com/o/r/issues/40'],
+                       45: ['https://github.com/O/r/issues/44']}
     refused_adds = ('https://github.com/x/y/issues/20',
                     'https://github.com/x/y/issues/5')
     record = {'writes': [], 'rereads': [], 'adds': []}
@@ -1232,7 +1349,9 @@ def selftest_body():
         'o/r#38 native o/r#40',
         'o/r#41 kept o/r#41',
         'o/r#42 untrusted intake',
-        'migrate: 10 native, 7 cleared, 8 kept',
+        'o/r#43 kept O/r#43',
+        'o/r#44 kept o/r#45',
+        'migrate: 10 native, 7 cleared, 10 kept',
     ]
     migration_adds = [
         (1, 'https://github.com/o/r/issues/2'),
@@ -1354,10 +1473,99 @@ def selftest_body():
         'o/r#38 native o/r#40',
         'o/r#41 kept o/r#41',
         'o/r#42 untrusted intake',
-        'migrate: 16 native, 4 cleared, 5 kept',
+        'o/r#43 kept O/r#43',
+        'o/r#44 kept o/r#45',
+        'migrate: 16 native, 4 cleared, 7 kept',
     ]))
     cases.append(('migrate dry run re-reads the same items', dry_rereads,
                   [1, 3, 4, 6, 7, 9, 16, 18, 19, 21, 25, 26, 27, 28, 29, 32, 33, 36, 38]))
+
+    def cross(body, branch='lane/37-x', state='OPEN', repo='o/r', number=38, owned=True):
+        opening = f'**Lane:** `{branch}`\n\n' if owned else ''
+        return {'source': {'number': number, 'state': state, 'body': opening + body,
+                           'headRefName': branch, 'repository': {'nameWithOwner': repo}}}
+
+    def answer(events=(), blockers=(), closers=()):
+        return {'blockedBy': {'nodes': [{'state': state} for state in blockers]},
+                'closedByPullRequestsReferences': {'nodes': [{'state': state}
+                                                             for state in closers]},
+                'timelineItems': {'nodes': list(events)}}
+
+    refusal_calls = []
+
+    def run_refusals(issue_node, argv=('refusals', 'o/r#37'), failing=False):
+        def fake(*args, input_text=None):
+            refusal_calls.append(args)
+            if failing:
+                raise Failure('gh exited 1')
+            return json.dumps({'data': {'repository': {'issue': issue_node}}})
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = with_gh(fake, lambda: main(list(argv)))
+        return code, out.getvalue().splitlines()
+
+    def printed(*events, **lists):
+        return run_refusals(answer(events, **lists))
+
+    clear = (0, ['o/r#37 clear'])
+    cases.append(('refusals: a branch lane that refers to the issue',
+                  printed(cross('Refs #37')), (0, ['o/r#38 OPEN (branch)'])))
+    cases.append(('refusals sends variables in one call', list(refusal_calls),
+                  [('api', 'graphql', '-f', 'owner=o', '-f', 'name=r', '-F', 'number=37',
+                    '-f', f'query={REFUSALS_QUERY}')]))
+    cases.append(('refusals: no owner line', printed(cross('Refs #37', owned=False)), clear))
+    cases.append(('refusals: a mention from another branch',
+                  printed(cross('found in #37', branch='lane/40-y')), clear))
+    cases.append(('refusals: a longer number in the branch',
+                  printed(cross('Refs #37', branch='lane/370-x')), clear))
+    cases.append(('refusals: a merged and a closed branch lane',
+                  printed(cross('Refs #37', state='MERGED'),
+                          cross('Refs #37', state='CLOSED', number=39)), clear))
+    cases.append(('refusals: a branch lane of another repository',
+                  printed(cross('Refs o/r#37', repo='x/y')), clear))
+    cases.append(('refusals: two events print one line',
+                  printed(cross('Refs #37'), cross('Refs #37')),
+                  (0, ['o/r#38 OPEN (branch)'])))
+    cases.append(('refusals: wrapped Part of, open and merged',
+                  printed(cross('Part\nof #37', branch='lane/40-y'),
+                          cross('Part\nof #37', branch='lane/41-z', state='MERGED', number=39)),
+                  (0, ['o/r#38 OPEN', 'o/r#39 MERGED'])))
+    cases.append(('refusals: Part of wins over the branch', printed(cross('Part of #37')),
+                  (0, ['o/r#38 OPEN'])))
+    cases.append(('refusals: a bare Part of in another repository',
+                  printed(cross('Part of #37', repo='x/y', number=5)), clear))
+    cases.append(('refusals: a full Part of in another repository',
+                  printed(cross('part of O/R#37', repo='x/y', number=5)),
+                  (0, ['x/y#5 OPEN'])))
+    cases.append(('refusals: Part of another number',
+                  printed(cross('Part of #370', branch='lane/40-y'),
+                          cross('Part of #6 and #37', branch='lane/6-y', number=39)), clear))
+    cases.append(('refusals: blockers and closers',
+                  printed(blockers=('OPEN', 'CLOSED'), closers=('CLOSED', 'OPEN', 'MERGED')),
+                  (0, ['blockedBy', 'closedBy', 'closedBy'])))
+    cases.append(('refusals: a closed Part of',
+                  printed(cross('Part of #37', branch='lane/40-y', state='CLOSED')), clear))
+    cases.append(('refusals: other words and forms name none',
+                  [printed(cross(body, branch='lane/40-y')) for body in (
+                      'Counterpart of #37', 'part 2 of #37',
+                      'Part of https://github.com/o/r/issues/37')], [clear] * 3))
+    cases.append(('refusals: Part of in a code span',
+                  printed(cross('`Part of #37`', branch='lane/40-y')), (0, ['o/r#38 OPEN'])))
+    cases.append(('refusals: the repository in another letter case',
+                  printed(cross('Refs #37', repo='O/R')), (0, ['O/R#38 OPEN (branch)'])))
+    cases.append(('refusals: a dot in the repository is literal',
+                  run_refusals(answer([cross('Part of o/rxs#37', repo='x/y')]),
+                               argv=('refusals', 'o/r.s#37')), (0, ['o/r.s#37 clear'])))
+    missing = answer()
+    del missing['timelineItems']
+    cases.append(('refusals: a failed read',
+                  [run_refusals(None), run_refusals(missing),
+                   run_refusals(answer(), failing=True)], [(1, [])] * 3))
+    cases.append(('refusals: bad usage',
+                  [run_refusals(answer(), argv=argv)[0] for argv in (
+                      ('refusals', 'o/r'), ('refusals', 'o/r#37', '--json'),
+                      ('refusals', 'o/r#37', '--dry-run'))], [2, 2, 2]))
     bad = 0
     for label, got, want in cases:
         if got != want:

@@ -40,9 +40,18 @@ THE TABLE. Four columns, exactly as the skill gives them:
     | pull request | owner | mover | since (UTC) |
 
 The owner column copies the pull request's owner line: the `**Owner:** `<owner>`` on the first line
-of its body, `none` included. A body with no owner line reads `(no owner line)`. The `since` column
-is the owner line's time, written `2026-12-14T05:50Z`, or `-` when the line gives none. A draft is
+of its body, `none` included. The backticks may be missing around `none` or an owner string. A body
+with no owner line reads `(no owner line)`. The `since` column is the owner line's time, written
+`2026-12-14T05:50Z`, or `-` when the line gives none. A draft is
 marked ` (draft)` after `<owner>/<repo>#<N>`.
+
+A pull request that is not accepted reads `untrusted intake` in the owner column and `-` in
+`since`, and nothing from its body is printed. It is accepted when its author is trusted (a member
+of a `[trust] organizations` organization, or a bot in `[trust] bots` or `[trust] wait_bots`,
+`agents/repo-owner/config.toml`) or when `trust.acceptance` accepts it (a member's review of its
+head commit, `agents/repo-owner/scripts/trust.py`). A failed acceptance read withholds it, and so
+does a run that has spent its `pull_request_reads_per_run` reads. The `intake-untrusted` label is
+not read. Its mover is `queue`, its local annotation or `none (unclaimed)`.
 
 THE MOVER. GitHub records movement in two forms, and the local state adds two:
 
@@ -54,8 +63,9 @@ THE MOVER. GitHub records movement in two forms, and the local state adds two:
 3. otherwise a `watcher` annotation renders `watcher on <target> by <by>`;
 4. otherwise `lane <agent id>` when the owner line names an owner string of the form
    `<harness>@<host>/<agent>`, `<agent id>` being the part after its last `/`;
-5. otherwise `none (unclaimed)`: no owner line, an owner of `none`, or an owner string that is not
-   of that form. Such a row is printed, never dropped, so the sweep can see that no lane claims it.
+5. otherwise `none (unclaimed)`: no owner line, an owner of `none`, an owner string that is not
+   of that form, or a pull request that is not accepted. Such a row is printed, never dropped, so
+   the sweep can see that no lane claims it.
 
 A running junior waiter is not recorded locally: its pull request renders `lane <session>` from the
 owner line the senior wrote. An entry whose pull request is not in the open rows read from GitHub is
@@ -96,16 +106,22 @@ ORDER. Rows sort by `<owner>/<repo>` and then by number, so two runs that read t
 the same table.
 
 EXITS. 0 when every repository was read, 1 when the table was printed but something was unread, 2
-on bad usage, when no pull request and no repository could be read, or when the state file cannot be
-read or does not hold the schema. `--write` and every other argument are retired: they return 2 with
-the usage on stderr.
+on bad usage, when no pull request and no repository could be read, when the configuration or the
+trusted authors cannot be read, or when the state file cannot be read or does not hold the schema.
+`--write` and every other argument are retired: they return 2 with the usage on stderr.
+
+Requires Python 3.11 or newer for `tomllib`, which `config.py` imports; `set` and `clear` need it
+too.
 
 THE API CONTRACT. It shares one API budget with every agent and script on the account:
 
 1. It lists the repositories of each organization with `gh repo list <org> --limit 1000 --json
    nameWithOwner` (two REST calls), and reads their open pull requests with one GraphQL call per
    ten repositories, `pullRequests(states:OPEN, first:100)`, asking only for `number`, `isDraft`,
-   `body`, `mergeQueueEntry{state}` and `autoMergeRequest{enabledAt}`.
+   `body`, `author`, `mergeQueueEntry{state}` and `autoMergeRequest{enabledAt}`. Before that call
+   it reads the members of each `[trust] organizations` entry (one REST call for each 100
+   members), and it makes one GraphQL call for each outside pull request, at most
+   `pull_request_reads_per_run` in a run.
 2. It does not poll and does not loop on a timer: it runs once and exits.
 3. A render changes nothing; only a state-update command writes the local state file, and none of
    them makes a GitHub call.
@@ -122,12 +138,20 @@ agent through the sandbox; a later part of #242 that runs the shepherd under `sc
 hides `~/.local/state/agent_workflow` and sets `HOME` to the session directory, so that part must
 add a read-write exception for this state file or expose another path for it, since this change adds
 none. A repository the token cannot see at all is absent from `gh repo list` and is not named. A
-page beyond the first 100 open pull requests is reported `incomplete` but not paged.
+page beyond the first 100 open pull requests is reported `incomplete` but not paged. One failed
+member list gives no table at all, since no author can be judged without it. A login that cannot
+see an organization's private members trusts fewer authors, and withholds more rows; when it sees
+no member at all, as in an organization with no public member, there is no table. The acceptance
+reads are spent in the table's repository order, so more outside pull requests than
+`pull_request_reads_per_run` withhold an accepted one that comes after them. A pull request's body
+is read before its verdict: when its author edits it and a member then reviews it between the two
+reads, the row shows the owner line from before the edit.
 
 Name: provisional, minted 2026-12-16 (UTC) by lane/86-ownership-table (#86). The state file's rows
 and the state-update subcommands `set` and `clear` with their option names are provisional, minted
 2026-12-20 (UTC) by lane/255-ownership-table-local-state. The `parked: sweep (<reason>)` form is
-provisional, minted 2026-12-20 (UTC) by lane/240-opencode-watch (#261).
+provisional, minted 2026-12-20 (UTC) by lane/240-opencode-watch (#261). The owner column's
+`untrusted intake` is provisional, minted 2026-12-23 (UTC) by lane/407-ownership-trust (#407).
 """
 
 import contextlib
@@ -144,12 +168,23 @@ import sys
 import tempfile
 import threading
 
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), 'agents', 'repo-owner', 'scripts'))
+import config  # noqa: E402
+import triage  # noqa: E402
+import trust  # noqa: E402
+import unfinished_cap  # noqa: E402
+
 ORGS = ('nifeos', 'partsfoundry')
 PAGE = 100
 CHUNK = 10
 HEADER = '| pull request | owner | mover | since (UTC) |'
 RULE = '|---|---|---|---|'
-OWNER = re.compile(r'\*\*Owner:\*\*\s*`([^`]*)`')
+# The owner between backticks, or bare in one of the two forms the owner line takes.
+OWNER = re.compile(r'\*\*Owner:\*\*\s*(?:`([^`]*)`|'
+                   r'(none|[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?!\S))')
 SINCE = re.compile(r'\bsince\s+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z)\b')
 OWNER_FORM = re.compile(r'[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+/\S+')
 REF = re.compile(r'[a-z0-9_.-]+/[a-z0-9_.-]+#[1-9][0-9]*')
@@ -157,8 +192,10 @@ WHEN = re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z')
 PARKED = re.compile(r'parked: (sweep(?: \([a-z0-9_-]+(?: [a-z0-9_-]+)*\))?|'
                     r'architect \S+|bench \S+)')
 HOST = re.compile(r'[A-Za-z0-9_.-]+')
-FIELDS = ('number isDraft body mergeQueueEntry{state} '
+FIELDS = ('number isDraft body author{__typename login} mergeQueueEntry{state} '
           'autoMergeRequest{enabledAt}')
+# The owner column of a pull request that is not accepted, the words deps.py and triage.py print.
+UNACCEPTED_OWNER = 'untrusted intake'
 WATCHER_FIELDS = ('target', 'by', 'pid', 'host', 'start')
 WATCHER_OPTIONS = tuple('--' + name for name in WATCHER_FIELDS)
 USAGE = """usage: script/ownership_table | script/ownership_table --selftest
@@ -360,13 +397,14 @@ def parse_owner(body):
     """`(owner, since)` from the first line of `body`, either None when it gives none.
 
     The owner line is `skills/queue/SKILL.md`, "The owner line": `**Owner:** `<owner>`` on the
-    body's first line, with `since <2026-12-14T05:50Z>` after it. An empty owner is None.
+    body's first line, with `since <2026-12-14T05:50Z>` after it. The backticks may be missing
+    around `none` or an owner string. An empty owner is None.
     """
     line = body.split('\n', 1)[0].rstrip('\r')
     matched = OWNER.search(line)
     if not matched:
         return (None, None)
-    owner = matched.group(1).strip() or None
+    owner = (matched.group(1) or matched.group(2) or '').strip() or None
     since = SINCE.search(line[matched.end():])
     return (owner, since.group(1) if since else None)
 
@@ -397,13 +435,17 @@ def cell(value):
     return str(value).replace('|', '\\|')
 
 
-def row(repo, node, annotation=None):
-    """`(repo, number, draft, owner, mover, since)` for one pull request node."""
-    owner, since = parse_owner(node.get('body') or '')
+def row(repo, node, annotation=None, *, accepted):
+    """`(repo, number, draft, owner, mover, since)` for one pull request node.
+
+    When `accepted` is false the body is not parsed: the owner is UNACCEPTED_OWNER, `since` is
+    None, and the mover is the one of a pull request with no owner line.
+    """
+    owner, since = parse_owner(node.get('body') or '') if accepted else (None, None)
     if not isinstance(node.get('number'), int):
         raise ValueError('a pull request node names no number')
-    return (repo, node['number'], bool(node.get('isDraft')), owner,
-            mover(node, owner, annotation), since)
+    return (repo, node['number'], bool(node.get('isDraft')),
+            owner if accepted else UNACCEPTED_OWNER, mover(node, owner, annotation), since)
 
 
 def render(rows):
@@ -448,6 +490,14 @@ def gh(argv):
     except OSError as error:
         return 127, '', str(error)
     return run.returncode, run.stdout, run.stderr
+
+
+def trust_gh(*args):
+    """The stdout of `gh` for `trust.py`, or `config.Failure` when it exits nonzero."""
+    code, out, err = gh(list(args))
+    if code != 0:
+        raise config.Failure(one_line(err) or 'gh exited {}'.format(code))
+    return out
 
 
 def list_org_repos(org):
@@ -510,11 +560,35 @@ def fetch_chunk(repos):
     return prs, problems
 
 
-def gather(repos, fetch, annotations=None):
+def pull_request_accepted(repo, node, loaded, reads):
+    """True when the text of the pull request `node` may reach an agent.
+
+    Its author is trusted (`unfinished_cap.trusted_by`), or `trust.acceptance` accepts it. That
+    costs one read from `reads`, a `trust.ReadBudget`. No read left, a failed read and an author
+    that GitHub no longer names all give False.
+    """
+    author = node.get('author')
+    if unfinished_cap.trusted_by(loaded, trust, triage.author_login)(author):
+        return True
+    if not reads.take():
+        return False
+    item = {'number': node['number'], 'author': triage.author_login(author),
+            'author_type': (author or {}).get('__typename'), 'labels': [],
+            'pull_request': True}
+    try:
+        verdict = trust.acceptance(repo, item, loaded, run=trust_gh)
+    except config.Failure:
+        return False
+    return isinstance(verdict, trust.Verdict) and verdict.accepted
+
+
+def gather(repos, fetch, gate, annotations=None):
     """`(rows, problems)` over `repos`, one chunk at a time through `fetch`.
 
     `annotations` maps `<owner>/<repo>#<N>` to the local row for that pull request; an annotation
-    for a pull request that is not in the open rows is never looked up.
+    for a pull request that is not in the open rows is never looked up. `gate` is a function of
+    `(repo, node)` that says whether the pull request is accepted; there is no default that
+    accepts.
     """
     annotations = annotations or {}
     rows, problems = [], []
@@ -531,7 +605,8 @@ def gather(repos, fetch, annotations=None):
                     repo, one_line(cut.get(repo) or 'no answer')))
                 continue
             try:
-                found = [row(repo, node, annotations.get('{}#{}'.format(repo, node['number'])))
+                found = [row(repo, node, annotations.get('{}#{}'.format(repo, node['number'])),
+                             accepted=gate(repo, node))
                          for node in nodes]
             except (KeyError, TypeError, ValueError) as error:
                 problems.append('unreachable {} (malformed answer: {})'.format(
@@ -545,6 +620,12 @@ def gather(repos, fetch, annotations=None):
 
 def read_table(state):
     """`(table, rows, problems)`: the table, its rows, and everything not read."""
+    loaded = trust.load_trust(config.load(), run=trust_gh)
+    reads = trust.ReadBudget(loaded)
+
+    def gate(repo, node):
+        return pull_request_accepted(repo, node, loaded, reads)
+
     repos, problems = [], []
     for org in ORGS:
         try:
@@ -557,7 +638,7 @@ def read_table(state):
             continue
         repos.extend(names)
     repos = sorted(set(repos))
-    rows, unread = gather(repos, fetch_chunk, state['rows'])
+    rows, unread = gather(repos, fetch_chunk, gate, state['rows'])
     return render(rows), rows, problems + unread
 
 
@@ -622,7 +703,7 @@ def command_render():
         return 2
     try:
         table, rows, problems = read_table(state)
-    except LookupError as error:
+    except (LookupError, config.Failure) as error:
         print('ownership_table: {}'.format(one_line(error)), file=sys.stderr)
         return 2
     summary = summarize(rows, len(problems))
@@ -736,9 +817,35 @@ def selftest():
         net.append(('graphql',) + tuple(wanted))
         return {}, {repo: 'the selftest makes no network call' for repo in wanted}
 
+    budget = {'reads': 20}
+
+    def fake_load(env=None):
+        return {}
+
+    def fake_load_trust(settings, run=None):
+        return trust.Trust(
+            members=frozenset({'calef'}), bots=frozenset({'dependabot[bot]'}),
+            settings={'pull_request_reads_per_run': budget['reads'],
+                      'wait_bots': ('nifeos-agents[bot]',),
+                      'acceptance_not_before': '2026-12-20T00:00:00Z'})
+
+    verdicts, judged = {}, []
+    real_acceptance = trust.acceptance
+    no_acceptance = trust.Verdict(False, trust.NO_ACCEPTANCE)
+
+    def fake_acceptance(repository, item, trust, run=trust.gh):
+        judged.append((repository, dict(item)))
+        verdict = verdicts.get(item['number'], no_acceptance)
+        if isinstance(verdict, Exception):
+            raise verdict
+        return verdict
+
     had_xdg = 'XDG_STATE_HOME' in os.environ
     saved_xdg = os.environ.get('XDG_STATE_HOME')
     saved = (gh, utc_now, list_org_repos, fetch_chunk, os.replace)
+    saved_trust = (config.load, trust.load_trust, trust.acceptance)
+    config.load, trust.load_trust, trust.acceptance = (
+        fake_load, fake_load_trust, fake_acceptance)
     scratch = tempfile.mkdtemp(prefix='ownership-table-selftest.')
     os.environ['XDG_STATE_HOME'] = scratch
     gh, utc_now, list_org_repos, fetch_chunk = (
@@ -756,10 +863,11 @@ def selftest():
                    'updated': stamp}
 
     def pr(number, draft=False, owner='claude-code@anvil/a1',
-           since='2026-12-14T05:50Z', queue=False, auto=False):
+           since='2026-12-14T05:50Z', queue=False, auto=False, author=None):
         line = ('**Lane:** `lane/x` \u00b7 **Owner:** `{}` since {}\n'.format(owner, since)
                 if owner is not None else 'Closes #1\n')
         return {'number': number, 'isDraft': draft, 'body': line,
+                'author': author or {'__typename': 'User', 'login': 'calef'},
                 'mergeQueueEntry': {'state': 'QUEUED'} if queue else None,
                 'autoMergeRequest': {'enabledAt': '2026-12-15T22:38:20Z'} if auto else None}
 
@@ -928,17 +1036,17 @@ def selftest():
                        'parked: architect https://github.com/nifeos/agent_workflow/issues/9',
                        'parked: bench nifeos/nife#9'):
             annotation = {'parked': reason, 'updated': stamp}
-            built = row('nifeos/a', pr(7), annotation)
+            built = row('nifeos/a', pr(7), annotation, accepted=True)
             check(3, '{} renders its exact string'.format(reason), built[4], reason)
             check(3, '{} keeps the owner and since columns'.format(reason),
                   (built[3], built[5]), ('claude-code@anvil/a1', '2026-12-14T05:50Z'))
 
         # 4. Watcher annotations.
         check(4, 'a watcher on its own pull request',
-              row('nifeos/a', pr(7), watcher_row)[4],
+              row('nifeos/a', pr(7), watcher_row, accepted=True)[4],
               'watcher on nifeos/a#7 by opencode@anvil/01a2923b')
         check(4, 'a watcher on a blocker pull request',
-              row('nifeos/a', pr(7), blocker_row)[4],
+              row('nifeos/a', pr(7), blocker_row, accepted=True)[4],
               'watcher on nifeos/b#3 by opencode@anvil/01a2923b')
 
         # 5. Precedence and armed pull requests.
@@ -984,11 +1092,11 @@ def selftest():
         drop_state()
 
         # 7. The summary counts every mover in the exact format.
-        summary_rows = [row('nifeos/a', pr(1)),
-                        row('nifeos/a', pr(2, queue=True)),
-                        row('nifeos/a', pr(3), parked_row),
-                        row('nifeos/a', pr(4), watcher_row),
-                        row('nifeos/a', pr(5, owner='none'))]
+        summary_rows = [row('nifeos/a', pr(1), accepted=True),
+                        row('nifeos/a', pr(2, queue=True), accepted=True),
+                        row('nifeos/a', pr(3), parked_row, accepted=True),
+                        row('nifeos/a', pr(4), watcher_row, accepted=True),
+                        row('nifeos/a', pr(5, owner='none'), accepted=True)]
         check(7, 'the summary counts every mover in order', summarize(summary_rows, 2),
               'open 5, lane 1, queue 1, watcher 1, parked 1, unclaimed 1, unread 2')
 
@@ -1233,6 +1341,15 @@ def selftest():
               ('opencode@anvil/ses_1', None))
         check(12, 'an empty owner', parse_owner('**Owner:** `` since 2026-12-14T01:00Z\n'),
               (None, '2026-12-14T01:00Z'))
+        check(12, 'a bare owner string', parse_owner(
+            '**Owner:** claude-code@anvil/a1 since 2026-12-14T05:50Z\n'),
+            ('claude-code@anvil/a1', '2026-12-14T05:50Z'))
+        check(12, 'a bare none', parse_owner('**Owner:** none since 2026-12-14T01:00Z\n'),
+              ('none', '2026-12-14T01:00Z'))
+        for bad in ('the maintainer', '`opencode@your-host/ses_1', 'opencode@your-host/ses_1,',
+                    'nonesuch', 'opencode@your-host/'):
+            check(12, 'malformed: ' + bad,
+                  parse_owner(f'**Owner:** {bad} since 2026-12-14T01:00Z\n'), (None, None))
 
         # 13. The GitHub-derived mover, with no annotation.
         check(13, 'a merge-queue entry moves it', mover(pr(1, queue=True), 'none'), 'queue')
@@ -1250,7 +1367,9 @@ def selftest():
         base_a = pr(12, owner='claude-code@anvil/a2')
         base_b = pr(3, draft=True, owner='none', since='2026-12-14T01:00Z')
         base_c = pr(9, owner=None)
-        base_rows = [row('nifeos/b', base_b), row('nifeos/a', base_a), row('nifeos/a', base_c)]
+        base_rows = [row('nifeos/b', base_b, accepted=True),
+                     row('nifeos/a', base_a, accepted=True),
+                     row('nifeos/a', base_c, accepted=True)]
         check(14, 'rows sort by repository and number, drafts marked, no owner named',
               render(base_rows),
               '| pull request | owner | mover | since (UTC) |\n'
@@ -1261,6 +1380,15 @@ def selftest():
         check(14, 'the summary counts those three rows in the new format',
               summarize(base_rows, 2),
               'open 3, lane 1, queue 0, watcher 0, parked 0, unclaimed 2, unread 2')
+        for owner, cells in (
+                ('opencode@your-host/0197c2a0-0000-7000-8000-000000000000',
+                 'lane 0197c2a0-0000-7000-8000-000000000000'),
+                ('none', 'none (unclaimed)')):
+            bare = pr(4)
+            bare['body'] = f'**Lane:** `lane/x` \u00b7 **Owner:** {owner} since 2026-12-22T10:19Z\n'
+            check(14, 'a bare line renders: ' + owner,
+                  render([row('nifeos/a', bare, accepted=True)]).splitlines()[-1],
+                  f'| nifeos/a#4 | {owner} | {cells} | 2026-12-22T10:19Z |')
 
         # 15. gather honesty.
         def fake_fetch(wanted):
@@ -1268,7 +1396,8 @@ def selftest():
                      'nifeos/d': [pr(3)]},
                     {'nifeos/d': 'more than 100 open pull requests; the rest are not read'})
         honest_rows, honest_problems = gather(
-            ['nifeos/a', 'nifeos/b', 'nifeos/c', 'nifeos/d'], fake_fetch)
+            ['nifeos/a', 'nifeos/b', 'nifeos/c', 'nifeos/d'], fake_fetch,
+            lambda repo, node: True)
         check(15, 'a repository missing from the answer is unreachable, never zero rows; an '
                   'unclaimed row is kept',
               (len(honest_rows), [r[4] for r in honest_rows], honest_problems),
@@ -1277,7 +1406,8 @@ def selftest():
                 'incomplete nifeos/d (more than 100 open pull requests; '
                 'the rest are not read)']))
         check(15, 'an excepting fetcher is a hole', gather(
-            ['nifeos/a'], lambda wanted: (_ for _ in ()).throw(RuntimeError('boom')))[1],
+            ['nifeos/a'], lambda wanted: (_ for _ in ()).throw(RuntimeError('boom')),
+            lambda repo, node: True)[1],
             ['unreachable nifeos/a (boom)'])
 
         # 16. The render cases kept from before host-local state.
@@ -1322,9 +1452,159 @@ def selftest():
                'no pull request could be read' in err), (2, False, True, True))
         drop_state()
 
+        # 17. The trust gate.
+        outside = {'__typename': 'User', 'login': 'stranger'}
+        secret = 'claude-code@anvil/SECRET'
+        withheld = '| nifeos/a#7 | untrusted intake | none (unclaimed) | - |'
+        shown = '| nifeos/a#{} | ' + secret + ' | lane SECRET | 2026-12-14T05:50Z |'
+
+        def judged_item(number, author, author_type):
+            return ('nifeos/a', {'number': number, 'author': author, 'author_type': author_type,
+                                 'labels': [], 'pull_request': True})
+
+        def outsider(number=7, **kwargs):
+            kwargs.setdefault('author', outside)
+            return pr(number, owner=secret, **kwargs)
+
+        def rows_of(out):
+            return [line for line in out.splitlines() if line.startswith('| nifeos/a#')]
+
+        list_org_repos = lambda org: (['nifeos/a'] if org == 'nifeos'
+                                      else ['partsfoundry/z'])
+
+        def gated(nodes, given=None, reads=20):
+            global fetch_chunk
+            budget['reads'] = reads
+            verdicts.clear()
+            verdicts.update(given or {})
+            judged.clear()
+            fetch_chunk = lambda wanted: ({'nifeos/a': nodes, 'partsfoundry/z': []}, {})
+            code, out, err = run_main(['ownership_table'])
+            budget['reads'] = 20
+            return code, out, err, list(judged)
+
+        accepted = trust.Verdict(True, trust.ACCEPTED)
+
+        code, out, err, calls = gated([outsider()])
+        check(17, 'an unaccepted pull request renders untrusted intake',
+              (code, rows_of(out), 'SECRET' in out + err, '2026-12-14T05:50Z' in out + err,
+               calls),
+              (0, [withheld], False, False, [judged_item(7, 'stranger', 'User')]))
+        code, out, err, calls = gated([outsider(queue=True)])
+        check(17, 'an unaccepted armed pull request keeps queue', rows_of(out),
+              ['| nifeos/a#7 | untrusted intake | queue | - |'])
+        use_state({'nifeos/a#7': parked_row})
+        code, out, err, calls = gated([outsider()])
+        check(17, 'an unaccepted pull request keeps its local annotation', rows_of(out),
+              ['| nifeos/a#7 | untrusted intake | parked: sweep | - |'])
+        drop_state()
+        code, out, err, calls = gated([outsider()], {7: accepted})
+        check(17, 'an accepted outside pull request renders its owner', rows_of(out),
+              [shown.format(7)])
+        code, out, err, calls = gated([outsider(), outsider(8)], {7: accepted, 8: accepted},
+                                      reads=1)
+        check(17, 'an outside pull request past the read budget is withheld',
+              (rows_of(out), calls),
+              ([shown.format(7), '| nifeos/a#8 | untrusted intake | none (unclaimed) | - |'],
+               [judged_item(7, 'stranger', 'User')]))
+        code, out, err, calls = gated([outsider()], {7: config.Failure('boom')})
+        check(17, 'an acceptance failure withholds the row', (code, rows_of(out)),
+              (0, [withheld]))
+        code, out, err, calls = gated([outsider()], {7: True})
+        check(17, 'a verdict of another type withholds the row', rows_of(out), [withheld])
+        code, out, err, calls = gated([
+            outsider(1, author={'__typename': 'User', 'login': 'calef'}),
+            outsider(2, author={'__typename': 'Bot', 'login': 'dependabot'}),
+            outsider(3, author={'__typename': 'Bot', 'login': 'nifeos-agents'})])
+        check(17, 'a trusted author needs no acceptance read', (rows_of(out), calls),
+              ([shown.format(number) for number in (1, 2, 3)], []))
+        code, out, err, calls = gated(
+            [outsider(author={'__typename': 'User', 'login': 'nifeos-agents'})])
+        check(17, 'a person with a trusted bot\'s name is outside trust', rows_of(out),
+              [withheld])
+        code, out, err, calls = gated([outsider(author={'__typename': 'Bot', 'login': 'other'})])
+        check(17, 'another bot is outside trust, by its suffixed login', (rows_of(out), calls),
+              ([withheld], [judged_item(7, 'other[bot]', 'Bot')]))
+        nameless = outsider()
+        nameless['author'] = None
+        code, out, err, calls = gated([nameless])
+        check(17, 'a null author is outside trust', (rows_of(out), calls),
+              ([withheld], [judged_item(7, None, None)]))
+
+        def review_record(login):
+            head = 'a' * 40
+            record = {'__typename': 'PullRequest', 'headRefOid': head, 'lastEditedAt': None,
+                      'reviews': {'nodes': [{'state': 'APPROVED',
+                                             'submittedAt': '2026-12-20T07:00:00Z',
+                                             'commit': {'oid': head},
+                                             'author': {'__typename': 'User',
+                                                        'login': login}}]}}
+            for key in ('renames', 'forcePushes', 'deletions', 'restores', 'reopenings'):
+                record[key] = {'nodes': []}
+            return json.dumps(record)
+
+        trust.acceptance = real_acceptance
+        asked, shows = [], []
+        for login in ('calef', 'stranger'):
+            answer = review_record(login)
+            gh = lambda argv: (asked.append(argv[:2]), (0, answer, ''))[1]
+            code, out, err, calls = gated([outsider()])
+            shows.append(rows_of(out))
+        gh = recorded_gh
+        trust.acceptance = fake_acceptance
+        check(17, 'a real acceptance reads through this script\'s gh', (shows, asked),
+              ([[shown.format(7)], [withheld]], [['api', 'graphql']] * 2))
+
+        asked, got = [], []
+        for answer in ((0, 'x', ''), (1, '', 'boom\nmore'), (3, '', '')):
+            gh = lambda argv: (asked.append(argv), answer)[1]
+            try:
+                got.append(trust_gh('api', 'x'))
+            except config.Failure as error:
+                got.append(('Failure', str(error)))
+        gh = recorded_gh
+        check(17, 'trust_gh returns stdout and raises on a failure', (got, asked),
+              (['x', ('Failure', 'boom more'), ('Failure', 'gh exited 3')],
+               [['api', 'x']] * 3))
+
+        def refusing(message):
+            def refuse(*args, **kwargs):
+                raise config.Failure(message)
+            return refuse
+
+        listed = []
+        list_org_repos = lambda org: listed.append(org) or []
+        fetch_chunk = lambda wanted: listed.append(wanted) or ({}, {})
+        got = []
+        trust.load_trust = refusing('no members')
+        got.append(run_main(['ownership_table']))
+        trust.load_trust = fake_load_trust
+        config.load = refusing('bad file')
+        got.append(run_main(['ownership_table']))
+        config.load = fake_load
+        check(17, 'an unreadable trust exits 2 with no table', (got, listed),
+              ([(2, '', 'ownership_table: no members\n'),
+                (2, '', 'ownership_table: bad file\n')], []))
+
+        check(17, 'the query asks for the author', 'author{__typename login}' in query_for(1),
+              True)
+
+        def refused(call):
+            try:
+                call()
+            except TypeError:
+                return True
+            return False
+
+        check(17, 'gather and row have no default that accepts',
+              (refused(lambda: gather(['nifeos/a'], recorded_fetch)),
+               refused(lambda: row('nifeos/a', pr(1)))),
+              (True, True))
+
         check(11, 'no case made a GitHub call', net, [])
     finally:
         gh, utc_now, list_org_repos, fetch_chunk, os.replace = saved
+        config.load, trust.load_trust, trust.acceptance = saved_trust
         if had_xdg:
             os.environ['XDG_STATE_HOME'] = saved_xdg
         else:

@@ -1,10 +1,13 @@
 #!/bin/sh
-# One senior-engineer lane, <owner>/<repo> <N>, as a model would run it, up to the merge, or up
-# to a refused final review when REHEARSAL_REVIEW is set.
+# One senior-engineer lane, <owner>/<repo> <N> [<N>...], as a model would run it, up to the merge,
+# or up to a refused final review when REHEARSAL_REVIEW is set. The first <N> names the lane; the
+# others are the rest of its bundle.
 set -eu
 
 REPO=$1
-N=$2
+shift
+N=$1
+ISSUES=$*
 OUT="$REHEARSAL_DIR/out/$REHEARSAL_SEAT"
 # rehearsal: the directory the session started in, as a model reads it
 ROOT=$(pwd)
@@ -31,7 +34,10 @@ BODY="$OUT/senior-$N.body"
 {
     printf '**Lane:** `%s` · **Owner:** `%s` since %s\n\n' \
         "$BRANCH" "$OWNER" "$(date -u +%Y-%m-%dT%H:%MZ)"
-    printf 'Closes #%s\n' "$N"
+    # from agents/repo-owner.md: Its pull request has one `Closes #<N>` line for each
+    for ISSUE in $ISSUES; do
+        printf 'Closes #%s\n' "$ISSUE"
+    done
 } > "$BODY"
 
 # rehearsal: the lane opens its pull request as a draft, as its definition does

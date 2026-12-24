@@ -14,12 +14,18 @@ it loads. Procedures shared between roles live in `../skills/`; rules live in
 | `technical-writer` | opus | Bash, Read, Edit, Write, Agent, SendMessage, ToolSearch, WebFetch, WebSearch | record and repository prose, drafts of upstream text | `writing` |
 | `pull-request-reviewer` | opus | Bash, Read, Write, ToolSearch, WebFetch, WebSearch | reviews one pull request, read-only, and posts one comment review; with `plan`, a lane's specification and its size before handoff; a Flash lane's plan review and final review as `agents/senior-engineer.md` step 5 says; also a risky lane's final head before arming | `writing` |
 | `organization-steward` | DeepSeek V4.1 Flash 1017 under opencode, or sonnet | Bash, Read, Edit, Write, Glob, Grep, ToolSearch, WebFetch | runs the partsfoundry organization steward through the read-only app; reads the private policy, inventories the organization, and reports drift and proposals | nothing; its brief names the `partsfoundry/org-policy` checkout |
+| `executive` | inherit | chosen at launch | the maintainer's partner session: measures the fleet and its host, files fixes as issues, sets the fleet's dials within limits; hands off, so it never commits, reviews, arms, merges or starts fleet sessions | `writing`, `escaped-defects` |
 | `repo-owner` | opus | Bash, Read, Write, Agent, SendMessage, ToolSearch, WebFetch | the single-threaded owner of one repository: its roadmap, dependencies, configuration and own record; delegates to lanes and never writes code | `queue`, `writing` |
 | `stranger` | sonnet | set by `script/stranger_run` | tests a repository from its public text alone, as an outside developer | nothing; run only by script/stranger_run |
 | `bench-operator` | opus | every tool (no `tools` line) | runs one hardware bench session with the architect at the desk: one physical step at a time, consoles logged, the desk put back, raw results kept private | nothing; its brief names the machine-local files |
 
 The `model` column is Claude Code's. The model each role starts on under opencode is the route in
 `script/opencode_junior` (`ROUTES`), below.
+
+`executive` is not a fleet role. The architect starts it and chooses its harness, model and
+permissions, so `script/opencode_junior` does not start it and it has no route: `model: inherit`
+pins no model, and `opencode/agents/executive.md` is a wrapper written by hand that only points to
+`agents/executive.md`.
 
 A junior runs under opencode through `script/opencode_junior`, which reads `opencode/`; its
 definition there is generated from `junior-engineer.md`. The same launcher runs any role its
@@ -55,7 +61,8 @@ definitions keep their own models.
 
 A senior lane is bracketed: a senior writes the specification on 1214, a junior carries it out on
 1017, and a fresh senior judges the result on 1214; a Flash senior whose plan is sent back twice
-moves to a Claude Sonnet senior as `agents/senior-engineer.md` ("The bracket") says.
+moves to a Claude Sonnet senior, which `script/opencode_junior` starts, as
+`agents/senior-engineer.md` ("The bracket") says.
 `agents/senior-engineer.md` ("The bracket") states the model of each of those three phases, and
 `script/opencode_junior check` fails when that table and `ROUTES` disagree. A role with no row in `ROUTES`, a route to a model with no
 `TRAILERS` row, or a route `opencode/opencode.json` does not pin is a refusal:
@@ -63,9 +70,10 @@ moves to a Claude Sonnet senior as `agents/senior-engineer.md` ("The bracket") s
 
 ## Quota mode
 
-When the Claude subscription's limit is reached (Claude Code then starts no session;
-`skills/queue/SKILL.md`, "Routing"), a Flash lane's plan and final review waits stand and no
-reviewer is launched, and a security lane waits whole, senior and reviewer, until the limit resets. The other roles run under opencode on the models in the table
+When the Claude subscription's limit is reached (the docstring of
+`script/opencode_junior`, "THE CLAUDE LIMIT", states the test), a Flash lane's plan and final review
+waits stand and no reviewer is launched, and a security lane waits whole, senior and reviewer, until
+the limit resets. The other roles run under opencode on the models in the table
 above, the junior included. The generated definitions in `opencode/agents/` take their
 model from `ROUTES`, and `script/opencode_junior agent` rewrites them from the sources here;
 `script/opencode_junior check`, which `script/lint` runs, fails when one is stale or its route is

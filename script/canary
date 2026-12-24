@@ -1,0 +1,2504 @@
+#!/usr/bin/env python3
+"""Seat one repository owner in one repository, count all it causes, and stop it at a limit.
+
+    script/canary run         a live run; each one needs a ruling by calef first
+    script/canary stop
+    script/canary record      after a run that passed
+    script/canary --selftest
+
+`run` starts real models and writes to a public repository. Each live run needs its own ruling by
+calef on nifeos/agent_workflow#446, and nothing here checks for one. `script/canary.toml` names the
+repository and the six limits: `sessions`, `opus_sessions`, `flash_tokens`, `flash_dollars`,
+`opus_tokens` and `minutes`. No key has a default and no option or variable gives another value.
+`run` exits 2 and names each missing key, or the key that is wrong. It also exits 2 while the fleet
+is paused, while another canary runs (`canary.lock`), while a session of an earlier canary is still
+held, which it names, and when the sessions of an earlier run folder cannot be listed. So the newest
+run folder is always the one that `stop` must act on. `run`, `stop` and `record` are refused inside
+a session the launcher started. It exits 2 too when the shipped `agents/repo-owner/config.toml`
+cannot be read or the two replacements that make the run's copy do not fit it.
+
+A run makes the folder `<state>/agent_workflow/canary/<UTC stamp>/`, where `<state>` is
+`$XDG_STATE_HOME` or `~/.local/state`, with `run.json`, `brief.md`, `report.txt`, `policy.toml`,
+`repo-owner.toml` and the folders `state/` and `cache/`. The launcher it starts has `XDG_STATE_HOME`
+and `XDG_CACHE_HOME` set to those two folders, `AGENT_WORKFLOW_ORCHESTRATOR` and `REPO_OWNER_CONFIG`
+set to those two files, and no `AGENT_WORKFLOW_LEDGER`, `AGENT_WORKFLOW_OWNERS` or `OPENCODE_DB`.
+So the canary has its own agent ledger, owner records, gate, queue, slots, sessions and logs: what
+it counts is all its own, and closing its gate stops no run of the fleet. The host's policy file is
+not read. `following stable` is off there, so the checkout the canary was started from is the commit
+under test. `XDG_DATA_HOME` stays, because opencode keeps its login and its store there.
+
+Every TICK seconds it counts: the sessions (the `.lock` files of its own launcher), those of them
+that are Claude Code reviews, the Flash tokens and the dollars that opencode records for them (its
+store, read-only, each counted session with all its descendants), the Opus tokens (the result
+objects of the Claude Code logs) and the time. A run ends when a limit is passed, when a count stays
+unreadable for UNREADABLE_SECONDS, when a signal comes, or when every session it started has ended
+and the host has nothing more to start. A count that cannot be read is never zero; tokens with a
+cost of 0 are such a count. The part of a count that can be read is still compared with its limit,
+since the whole is no smaller.
+
+Between the seat and the merge the canary does the host's part, one session at a time: it starts the
+junior that a senior handed off; after a junior it releases the pull request's owner line and starts
+the returning senior; and it starts a senior for a plan or final review that an ended senior waits
+for. It also ends the run when one of those cannot be done, or a seat or senior fails.
+
+THE SEED. Before a run a person closes every open issue of the repository but the lease issue (label
+`repo-owners`) and the ledger issue (label `repo-ledger`), so that the seed is the only work, and
+then runs `gh issue create -R <repository> --title "Canary: add one line to the README"
+--body-file script/canary-seed.md`, with no label, since triage is part of what is tested.
+
+The launcher is started in a session of its own, so that a Ctrl-C or a closed terminal signals the
+canary alone. A launcher that got the signal too would die before it named its session, while its
+detached child went on to start a seat that nothing records.
+
+However a run ends, it stops: it closes its own gate, and sends SIGTERM to each launcher it started
+itself, only while that process still has the start time recorded in `run.json`. Nothing is looked
+up by name, no process group is signaled and nothing gets SIGKILL: a killed launcher would leave its
+opencode running and spending. A session whose lock is still held is reported as `still runs`.
+`stop` does the same for the newest run folder, for a canary that was killed.
+
+`run` prints its report and exits 0 for `canary ended`, else 1. `ended` means that a pull request
+made in the run was merged inside the limits. The report's `commit` line says `with uncommitted
+changes` or `changes unknown` when the checkout is not known to be that commit; the run goes on.
+A run that has no other reason to fail reads HEAD and the changes of the checkout again at its end.
+When either differs from what `run.json` holds, it fails as `the checkout changed during the run`.
+
+`stop` prints one `stopped`, `gone` or `still runs` line for each session, and exits 0, 1 when
+anything still runs or the gate could not be closed, or 2 with no run folder.
+
+`record` puts a passed run on record, so that `script/stable promote` knows of it. A person runs it,
+on the host that ran the canary. It reads `report.txt` of the newest run folder, and records the
+commit that the run tested and the first merged pull request that the report names, with
+`record_canary` of `script/stable`. It writes to nifeos/agent_workflow, which is the one write of
+this script outside the canary repository. It prints `recorded <commit>: <pull request>` and exits
+0, or 1 when the record fails. It records nothing and exits 2 when there is no run folder or no
+report, when the report does not begin `canary ended`, when a session still ran or the gate was not
+closed, when the run did not test one known commit, or when it names no merged pull request.
+
+BUGS.
+- An Opus review's tokens are known only when it ends. The Opus limit therefore stops what comes
+  after a review and never the review itself, and a review that is stopped has no count.
+- The Opus count is the result's `usage`, which was 2% under its `modelUsage` over 209 reviews.
+- The Flash dollars are opencode's own figure, which was up to 2 times what the provider charged. A
+  price that opencode has too low would let the limit pass; `flash_tokens` still holds then.
+- opencode writes tokens at the end of a model step, so a limit is passed by the steps in progress
+  in every session that runs, and by what is used in one TICK. The largest step measured was 0.5
+  million tokens. The step in progress at the stop may never be counted.
+- A session that another session starts is counted after it has started, so that limit is passed by
+  one before the stop. Only the canary's own starts are refused beforehand.
+- The canary's runs do not take the fleet's slots, and the fleet's `status` and `pause` do not reach
+  a canary that already runs: use `script/canary stop`.
+- A canary killed between a start and the write of `run.json` leaves a launcher that `stop` does not
+  know; that session's own `--timeout` ends it.
+- A `stop` run beside a `run` between those two closes the gate and reports the seat as
+  `still runs`; run it again.
+- A launcher that gets a second SIGTERM while it handles the first can deadlock. A `stop` beside
+  a `run` that reaches a limit at the same moment can send both; the seat is then `still runs`.
+- While a session of an earlier canary is still held, `run` refuses. One that `stop` cannot end,
+  because `run.json` does not name it, blocks `run` until that session's own `--timeout` ends it.
+- Off Linux, a process's start time has a resolution of one second.
+- That a session writes only in the canary repository is an instruction in its brief and is not
+  enforced: the sessions hold the login of the person who runs the canary, and can write wherever
+  it can.
+- That the sessions use only the checkout under test is an instruction in their briefs and is not
+  enforced.
+- `record` reads only the newest run, so a later run hides an earlier one.
+- The canary follows one lane. With more than one launchable issue, only the hand-offs of the
+  others are started, one after another, and only the last session is followed.
+- A review that ended without posting is not run again; the run then ends as
+  `no pull request merged`.
+- A senior that ends with `STOP sonnet-fallback` ends the run as `no pull request merged`: nothing
+  in a canary starts a Sonnet senior.
+- The sessions read GitHub with the same login as the fleet, and use its hourly allowance.
+- The canary repository has no `blocked` label, so an owner that tries to hold an issue there fails.
+- It trusts the files in its own folder, which any process of the same user can write.
+
+Name: provisional, minted 2026-12-22 (UTC) by lane/446-canary, with its subcommands,
+`script/canary.toml` and its keys, `run.json`, `report.txt` and `canary.lock`. `policy.toml` and
+`repo-owner.toml` are provisional, minted 2026-12-23 (UTC) by lane/446-canary-host.
+`script/canary-seed.md`, `return-<n>.md` and `body.md` are provisional, minted 2026-12-23 (UTC) by
+lane/504-canary-chain. `record` is provisional, minted 2026-12-23 (UTC) by
+lane/446-canary-evidence.
+"""
+
+import contextlib
+import datetime
+import fcntl
+import functools
+import importlib.machinery
+import importlib.util
+import io
+import json
+import math
+import os
+import re
+import shlex
+import signal
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import tomllib
+import traceback
+import urllib.parse
+
+if __name__ == '__main__' and not sys.flags.isolated:
+    # Re-run under -I, as script/orchestrator does, so that no environment variable or site
+    # directory can replace the code of the guard.
+    try:
+        os.execv(sys.executable,
+                 [sys.executable, '-I', os.path.abspath(__file__), *sys.argv[1:]])
+    except (OSError, ValueError) as err:
+        sys.exit(f'canary: cannot re-run under python3 -I: {err}')
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CONFIG_PATH = os.path.join(ROOT, 'script', 'canary.toml')
+LAUNCHER = os.path.join(ROOT, 'script', 'opencode_junior')
+CONFIG_NAME = 'script/canary.toml'
+OWNER_CONFIG_NAME = 'agents/repo-owner/config.toml'
+OWNER_CONFIG_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'config.toml')
+LIMIT_KEYS = ('sessions', 'opus_sessions', 'flash_tokens', 'flash_dollars', 'opus_tokens',
+              'minutes')
+TOKEN_KINDS = ('input', 'output', 'reasoning', 'cache_read', 'cache_write')
+TICK = 5.0
+UNREADABLE_SECONDS = 60.0
+STOP_SECONDS = 270.0
+START_SECONDS = 120.0
+SEAT_GRACE = 60
+TRIES = 3
+GH_SECONDS = 60
+GUARD = 'canary: only a person runs the canary; this is a session the launcher started'
+SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+# The seat's brief is the one of skills/queue/SKILL.md, "Seating owners".
+SEAT_BRIEF = (
+    'Take the seat for {repository} and run one turn as agents/repo-owner.md says: the start of\n'
+    'every turn, the triage step included, and step 7 ("The top-up"). There is no other item.\n'
+    'Update the ledger and release the seat as the last action.\n')
+RULES = """\
+Rules of this run. Put them, whole, in every brief you write.
+- The code under test is the checkout of nifeos/agent_workflow at {root}. Run every script of
+  nifeos/agent_workflow from there, and read its agent definitions and skills there. Use no other
+  checkout of it on this machine, and change nothing in it. Never write that path on GitHub.
+- Write to GitHub in {repository} only. A finding about any other repository goes in your last
+  message, never in an issue or a comment there.
+- {repository} has no AGENTS.md and no claim command. A lane is claimed with a branch
+  `lane/<name>` that holds one empty commit `claim: <what>`, and a draft pull request whose body
+  begins with the owner line and says `Closes #<issue>`. Clone it under $XDG_CACHE_HOME.
+- A reviewer's brief there is `plan post <pull request URL>` or `final post <pull request URL>`:
+  without `post` the reviewer writes no review.
+- To arm there, after `gh pr ready`, run `gh pr merge <N> -R {repository} --auto --merge`. No check
+  is required, so GitHub merges at once. When it is refused, wait one minute and run it once more;
+  when that is refused too, leave the pull request ready and say so in your last message.
+- When you end waiting for a review, put the `WAITING` line in your last message too, on
+  a line of its own, as plain text: no backticks, no bold, no list dash and nothing after it.
+- Change no setting of {repository} and delete nothing in it but a branch you made.
+"""
+WAITED_BRIEF = """\
+Take the lane of {pull_request} as its returning senior. The senior before you ended waiting for a
+{kind} review, and in this run no sweep starts one. Read the pull request. When a review newer than
+that wait is there, answer it. Otherwise start the review yourself with `script/review_wait run`, as
+step 5 of "Work" in agents/senior-engineer.md says, and answer it. Then go on with the lane.
+"""
+# A subagent has no session lock and no ledger row, so its tokens are found through its parent.
+TOKENS_QUERY = (
+    'with recursive tree(id) as (select id from session_v2 where id = ? union '
+    'select s.id from session_v2 s join tree t on s.parent_id = t.id) '
+    'select tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, '
+    'tokens_cache_write, cost from session_v2 where id in (select id from tree)')
+
+_LOADED = {}
+
+
+def load_file(name, path):
+    """The file at `path` as module `name`, read once, with no `__pycache__` left beside it."""
+    if name not in _LOADED:
+        saved = sys.dont_write_bytecode
+        sys.dont_write_bytecode = True
+        try:
+            loader = importlib.machinery.SourceFileLoader(name, path)
+            spec = importlib.util.spec_from_loader(name, loader)
+            module = importlib.util.module_from_spec(spec)
+            loader.exec_module(module)
+        finally:
+            sys.dont_write_bytecode = saved
+        _LOADED[name] = module
+    return _LOADED[name]
+
+
+def cli():
+    """`script/orchestrator` as a module."""
+    return load_file('orchestrator_cli', os.path.join(ROOT, 'script', 'orchestrator'))
+
+
+def modules():
+    """The launcher module and `script/orchestrator.py`."""
+    return cli().modules()
+
+
+def passes():
+    """`script/orchestrator_pass.py`, for what a pass does with an ended junior."""
+    return load_file('orchestrator_pass', os.path.join(ROOT, 'script', 'orchestrator_pass.py'))
+
+
+def process_start(pid):
+    """The start time of the process `pid` as `script/owner_state` reads it, else None."""
+    return load_file('owner_state', os.path.join(ROOT, 'script', 'owner_state')).process_start(pid)
+
+
+def lock_held(path):
+    """True while a process holds the `flock` on `path`."""
+    try:
+        fd = os.open(path, os.O_RDWR)
+    except FileNotFoundError:
+        return False
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return False
+    finally:
+        os.close(fd)
+
+
+def home_folder(env, variable, *default):
+    """`env[variable]`, else `default` under the home folder."""
+    return env.get(variable) or os.path.join(env.get('HOME') or os.path.expanduser('~'), *default)
+
+
+def canary_folder(env):
+    return os.path.join(home_folder(env, 'XDG_STATE_HOME', '.local', 'state'), 'agent_workflow',
+                        'canary')
+
+
+def newest_run(env):
+    """The newest run folder that holds a `run.json`, else None."""
+    folder = canary_folder(env)
+    try:
+        names = sorted(os.listdir(folder), reverse=True)
+    except FileNotFoundError:
+        return None
+    for name in names:
+        if os.path.isfile(os.path.join(folder, name, 'run.json')):
+            return os.path.join(folder, name)
+    return None
+
+
+def write_file(path, text):
+    """Write `text` to `path`, mode 0600, through a temporary file."""
+    fd = os.open(path + '.tmp', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'w', encoding='utf-8') as f:
+        f.write(text)
+    os.replace(path + '.tmp', path)
+
+
+def checkout_changes(path):
+    """`none`, `uncommitted` or `unknown`: whether the checkout at `path` is its HEAD commit."""
+    junior, _module = modules()
+    # with --branch a success always prints a `##` line, so no output is a failure
+    # a user's status.showUntrackedFiles must not hide a file
+    lines = junior.git_out(path, 'status', '--porcelain', '--branch',
+                           '--untracked-files=normal').splitlines()
+    if not lines:
+        return 'unknown'
+    return 'none' if len(lines) == 1 and lines[0].startswith('##') else 'uncommitted'
+
+
+def check_config(document):
+    """`(config, problem)`: `config` has `repository` and the six limit keys; `problem` is the one
+    line that refuses the document, naming the key."""
+    junior, _module = modules()
+    limits = document.get('limits', {})
+    if not isinstance(limits, dict):
+        return None, f'canary: limits in {CONFIG_NAME} is not a section'
+    unknown = [key for key in document if key not in ('repository', 'limits')]
+    unknown += [f'limits.{key}' for key in limits if key not in LIMIT_KEYS]
+    if unknown:
+        return None, f'canary: unknown key in {CONFIG_NAME}: {unknown[0]}'
+    for key, value in limits.items():
+        number = isinstance(value, (int, float)) and not isinstance(value, bool)
+        if key == 'flash_dollars':
+            if not (number and math.isfinite(value) and value > 0):
+                return None, f'canary: limits.{key} in {CONFIG_NAME} is not a number over 0'
+        elif not (number and isinstance(value, int) and value >= 1):
+            return None, f'canary: limits.{key} in {CONFIG_NAME} is not an integer of at least 1'
+    repository = document.get('repository')
+    if repository is not None and not (isinstance(repository, str)
+                                       and re.fullmatch(junior.REPOSITORY_FORM, repository)):
+        return None, f'canary: repository in {CONFIG_NAME} is not <owner>/<repository>'
+    missing = [] if repository is not None else ['repository']
+    missing += [f'limits.{key}' for key in LIMIT_KEYS if key not in limits]
+    if missing:
+        return None, f'canary: not set in {CONFIG_NAME}: {", ".join(missing)}'
+    return {'repository': repository, **limits}, None
+
+
+def load_config(path=CONFIG_PATH):
+    try:
+        with open(path, 'rb') as f:
+            document = tomllib.load(f)
+    except (OSError, ValueError) as err:
+        return None, f'canary: cannot read {CONFIG_NAME}: {err}'
+    return check_config(document)
+
+
+def owner_config(repository, text):
+    """`text`, the shipped repo-owner configuration, with `repository` as the lease repository and
+    no claim command. Raise ValueError when it does not fit."""
+    lines = text.split('\n')
+    for old, new in (('repository = "nifeos/agent_workflow"', f'repository = "{repository}"'),
+                     ('command = "script/claim"', 'command = ""')):
+        if lines.count(old) != 1:
+            raise ValueError(f'{lines.count(old)} lines are `{old}`, not 1')
+        lines = [new if line == old else line for line in lines]
+    result = '\n'.join(lines)
+    document = tomllib.loads(result)
+    if (document.get('lease', {}).get('repository') != repository
+            or document.get('claim', {}).get('command') != ''):
+        raise ValueError('the replaced lines do not set lease.repository and claim.command')
+    return result
+
+
+def read_owner_config(repository):
+    """`owner_config` of the shipped file."""
+    with open(OWNER_CONFIG_PATH, encoding='utf-8') as f:
+        return owner_config(repository, f.read())
+
+
+class Canary:
+    """One run. `limits` holds the limit keys of the file, with `seconds` for `minutes`."""
+
+    def __init__(self, repository=None, limits=None, env=None, tick=TICK,
+                 unreadable=UNREADABLE_SECONDS, stop_seconds=STOP_SECONDS):
+        self.repository = repository
+        self.limits = limits
+        self.host_env = dict(os.environ if env is None else env)
+        self.tick = tick
+        self.unreadable = unreadable
+        self.stop_seconds = stop_seconds
+        self.launcher = LAUNCHER
+        self.checkout = ROOT
+        self.disk_floor = 10
+        self.folder = None
+        self.env = None
+        self.record = {}
+        self.launched = []
+        self.reason = None
+        self.signal = None
+        self.results = {}
+        self.not_results = set()
+        self.briefs = 0
+        # the report's lines of the run's pull requests, or None while they are not read
+        self.pulls = None
+
+    def attach(self, folder):
+        """Take the run folder `folder`: its paths and its environment."""
+        self.folder = folder
+        self.env = dict(self.host_env)
+        for name in ('AGENT_WORKFLOW_LEDGER', 'AGENT_WORKFLOW_OWNERS', 'OPENCODE_DB'):
+            self.env.pop(name, None)
+        self.env['XDG_STATE_HOME'] = os.path.join(folder, 'state')
+        self.env['XDG_CACHE_HOME'] = os.path.join(folder, 'cache')
+        self.env['AGENT_WORKFLOW_ORCHESTRATOR'] = os.path.join(folder, 'policy.toml')
+        self.env['REPO_OWNER_CONFIG'] = os.path.join(folder, 'repo-owner.toml')
+        return self
+
+    def logs(self):
+        return os.path.join(self.env['XDG_CACHE_HOME'], 'agent_workflow', 'opencode')
+
+    def session_file(self, session, suffix):
+        return os.path.join(self.logs(), 'sessions', session + suffix)
+
+    def state_path(self):
+        _junior, module = modules()
+        return module.default_state_path(self.env)
+
+    def sessions(self):
+        """The sessions the launcher has made a lock for, or None when they cannot be listed."""
+        try:
+            names = os.listdir(os.path.join(self.logs(), 'sessions'))
+        except FileNotFoundError:
+            return []
+        except OSError:
+            return None
+        return sorted(name[:-len('.lock')] for name in names if name.endswith('.lock'))
+
+    def held(self):
+        return [s for s in self.sessions() or [] if lock_held(self.session_file(s, '.lock'))]
+
+    # ---- the start -------------------------------------------------------------------------
+
+    def save(self):
+        self.record['launched'] = self.launched
+        write_file(os.path.join(self.folder, 'run.json'),
+                   json.dumps(self.record, indent=2, sort_keys=True) + '\n')
+
+    def policy(self):
+        """The run's own launcher policy. The slot above the session limit lets a session past the
+        limit start and be counted."""
+        slots = self.limits['sessions'] + 1
+        return (f'[host]\nslots = {slots}\nper_owner = {slots}\n'
+                f'disk_floor_gb = {self.disk_floor}\n'
+                f'unfinished_exempt = [{json.dumps(self.repository)}]\n')
+
+    def prepare(self):
+        """Make the run folder, write its settings files and its first `run.json`."""
+        junior, _module = modules()
+        stamp = datetime.datetime.now(datetime.timezone.utc)
+        folder = os.path.join(canary_folder(self.host_env), stamp.strftime('%Y%m%dT%H%M%S.%fZ'))
+        os.mkdir(folder, 0o700)
+        for name in ('state', 'cache'):
+            os.mkdir(os.path.join(folder, name), 0o700)
+        self.attach(folder)
+        write_file(os.path.join(folder, 'policy.toml'), self.policy())
+        write_file(os.path.join(folder, 'repo-owner.toml'),
+                   read_owner_config(self.repository))
+        self.record = {'repository': self.repository,
+                       'commit': junior.git_out(self.checkout, 'rev-parse', 'HEAD'),
+                       'changes': checkout_changes(self.checkout),
+                       'limits': self.limits, 'started': junior.utc_now()}
+        self.save()
+
+    def start(self, arguments, new=True):
+        """Start one launcher run with `arguments`, and record its process. The one place the canary
+        starts anything. `new` is false for a run that adds no session. Return the session, or None
+        with `self.reason` set."""
+        sessions = self.sessions()
+        if sessions is None:
+            self.reason = 'cannot read sessions'
+            return None
+        if new and len(sessions) + 1 > self.limits['sessions']:
+            self.reason = f"sessions {len(sessions) + 1} over {self.limits['sessions']}"
+            return None
+        output = self.run_launcher(arguments)
+        junior, _module = modules()
+        session = junior.session_of_text(output)
+        if session is None:
+            lines = [line for line in output.splitlines() if line.strip()]
+            # most of the launcher's errors print the usage after the line that says why
+            said = [line for line in lines if line.startswith('opencode_junior:')] or lines
+            self.reason = f"start failed: {said[-1] if said else 'no output'}"
+            print(output, end='', file=sys.stderr)
+            return None
+        state = junior.read_state(self.session_file(session, '.json')) or {}
+        pid = state.get('launcher_pid')
+        started = process_start(pid) if isinstance(pid, int) else None
+        self.launched.append({'session': session, 'pid': pid, 'start': started})
+        self.save()
+        if started is None and lock_held(self.session_file(session, '.lock')):
+            self.reason = f'start failed: no process start for {session}'
+            return None
+        return session
+
+    def run_launcher(self, arguments):
+        """What the launcher printed. One that does not return gets SIGTERM, never SIGKILL."""
+        with tempfile.TemporaryFile(mode='w+', encoding='utf-8', errors='replace') as out:
+            # a session of its own: the terminal's signal reaches the canary alone
+            process = subprocess.Popen([self.launcher, *arguments], env=self.env,
+                                       stdin=subprocess.DEVNULL, stdout=out,
+                                       stderr=subprocess.STDOUT, start_new_session=True)
+            try:
+                process.wait(timeout=START_SECONDS)
+            except subprocess.TimeoutExpired:
+                process.terminate()
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    process.wait(timeout=START_SECONDS)
+            out.seek(0)
+            return out.read()
+
+    # ---- the counts ------------------------------------------------------------------------
+
+    def ledger(self, sessions):
+        """`{session: ledger row or None}`, or None when the ledger cannot be read."""
+        junior, _module = modules()
+        ids = junior.load_agent_id()
+        try:
+            agents = ids.agents(ids.read_rows(ids.default_ledger(self.env)))
+        except OSError:
+            return None
+        return {session: ids.by_handle(agents, session) for session in sessions}
+
+    def flash_usage(self, sessions):
+        """`{session: usage or None}` for the opencode sessions in the store. A usage holds the
+        `tokens` of each kind, the `dollars`, and `priced`: no row has tokens and no cost."""
+        data = home_folder(self.host_env, 'XDG_DATA_HOME', '.local', 'share')
+        uri = f"file:{urllib.parse.quote(os.path.join(data, 'opencode', 'opencode.db'))}?mode=ro"
+        found = dict.fromkeys(sessions)
+        try:
+            with contextlib.closing(sqlite3.connect(uri, uri=True, timeout=1)) as store:
+                for session in sessions:
+                    rows = store.execute(TOKENS_QUERY, (session,)).fetchall()
+                    if not rows or not all(
+                            all(isinstance(value, int) for value in values)
+                            and isinstance(cost, (int, float)) for *values, cost in rows):
+                        continue
+                    found[session] = {
+                        'tokens': {kind: sum(row[i] for row in rows)
+                                   for i, kind in enumerate(TOKEN_KINDS)},
+                        'dollars': sum(max(row[-1], 0) for row in rows),
+                        'priced': all(row[-1] > 0 or not any(row[:-1]) for row in rows)}
+        except sqlite3.Error:
+            return dict.fromkeys(sessions)
+        return found
+
+    def read_results(self):
+        """Read the logs that are not read yet. False when the logs cannot be read."""
+        junior, _module = modules()
+        try:
+            names = sorted(os.listdir(self.logs()))
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return False
+        for name in names:
+            if not name.endswith('.jsonl') or name in self.results or name in self.not_results:
+                continue
+            path = os.path.join(self.logs(), name)
+            try:
+                with open(path, encoding='utf-8', errors='replace') as f:
+                    first = f.readline()
+            except OSError:
+                return False
+            try:
+                event = json.loads(first)
+            except ValueError:
+                event = None
+            if isinstance(event, dict) and event.get('type') not in (None, 'result'):
+                self.not_results.add(name)
+                continue
+            result = junior.claude_result(path)
+            if result is not None:
+                usage = junior.claude_usage(result)
+                self.results[name] = None if usage == 'tokens unknown' else sum(
+                    int(field.split('=')[1]) for field in usage.split()[1:])
+        return True
+
+    def read(self):
+        """One reading of the counts."""
+        sessions = self.sessions()
+        rows = self.ledger(sessions or [])
+        claude, flash_sessions, lost = [], [], rows is None or sessions is None
+        for session, row in (rows or {}).items():
+            if row is None:
+                lost = True
+            elif str(row.get('model')).startswith('claude-code/'):
+                claude.append(session)
+            elif row.get('harness') == 'opencode':
+                flash_sessions.append(session)
+        # the locks are read before the logs: a review that ended has written its result
+        ended = sum(not lock_held(self.session_file(s, '.lock')) for s in claude)
+        readable = self.read_results()
+        flash = self.flash_usage(flash_sessions)
+        read = [usage for usage in flash.values() if usage]
+        kinds = {kind: sum(usage['tokens'][kind] for usage in read) for kind in TOKEN_KINDS}
+        known = [tokens for tokens in self.results.values() if tokens is not None]
+        return {
+            'sessions': None if sessions is None else len(sessions),
+            'rows': rows if rows is not None else dict.fromkeys(sessions or []),
+            'flash': flash,
+            'kinds': kinds,
+            'flash_total': sum(kinds.values()),
+            'flash_dollars': sum(usage['dollars'] for usage in read),
+            'flash_unreadable': (lost or len(read) < len(flash)
+                                 or not all(usage['priced'] for usage in read)),
+            'opus_sessions': None if rows is None or sessions is None else len(claude),
+            'opus_total': sum(known),
+            'opus_blocked': rows is None or not readable,
+            'opus_short': len(known) < len(self.results) or len(self.results) < ended,
+            'reviews': len(known),
+            'uncounted': max(0, len(claude) - len(known)),
+        }
+
+    def passed(self, reading, elapsed):
+        """The reason of the first limit the reading passes, else None."""
+        limits = self.limits
+        if reading['sessions'] is not None and reading['sessions'] > limits['sessions']:
+            return f"sessions {reading['sessions']} over {limits['sessions']}"
+        if (reading['opus_sessions'] is not None
+                and reading['opus_sessions'] > limits['opus_sessions']):
+            return f"opus sessions {reading['opus_sessions']} over {limits['opus_sessions']}"
+        if reading['flash_total'] > limits['flash_tokens']:
+            return f"flash tokens {reading['flash_total']} over {limits['flash_tokens']}"
+        if reading['flash_dollars'] > limits['flash_dollars']:
+            return (f"flash dollars {reading['flash_dollars']:.2f} over "
+                    f"{limits['flash_dollars']:.2f}")
+        if reading['opus_total'] > limits['opus_tokens']:
+            return f"opus tokens {reading['opus_total']} over {limits['opus_tokens']}"
+        if elapsed >= limits['seconds']:
+            return f"time {int(elapsed)} over {limits['seconds']}"
+        return None
+
+    def ended_state(self, session):
+        """`(state, reason)` of a session with a free lock: unread or not `ended` is a reason."""
+        junior, _module = modules()
+        state = junior.read_state(self.session_file(session, '.json'))
+        if state is None:
+            return None, f'cannot read the state of {session}'
+        if state.get('status') != 'ended':
+            role = junior.state_role(state)
+            return state, f"{'seat' if role == junior.SEAT_ROLE else role} launcher gone"
+        return state, None
+
+    def session_end(self, session):
+        """The reason the end of `session` gives, or None. A junior's exit is its senior's."""
+        junior, module = modules()
+        with contextlib.suppress(module.Error, OSError):
+            if module.gate(module.snapshot(self.state_path()))[0] == module.PAUSED:
+                return 'stopped by a person'
+        state, reason = self.ended_state(session)
+        if reason:
+            return reason
+        role = junior.state_role(state)
+        if role != junior.AGENT and state.get('exit') != 0:
+            return f"{'seat' if role == junior.SEAT_ROLE else role} exit {state.get('exit')}"
+        return None
+
+    # ---- the host's part -------------------------------------------------------------------
+
+    def next_step(self):
+        """Start the one session the host has to start now that all have ended, and return it. None
+        when nothing starts; `self.reason` then says why, or is None for a normal end."""
+        junior, _module = modules()
+        last = self.launched[-1]['session']
+        self.reason = self.session_end(last)
+        if self.reason:
+            return None
+        names = sorted(os.listdir(os.path.join(self.logs(), 'sessions')))
+        for name in names:
+            if name.endswith(junior.HAND_OFF):
+                return self.start_junior(name[:-len(junior.HAND_OFF)])
+        if last != self.launched[0]['session']:
+            state, self.reason = self.ended_state(last)
+        else:
+            state = self.seat_lane(names)
+        if state is None or self.reason:
+            return None
+        role = junior.state_role(state)
+        if role == junior.AGENT:
+            return self.return_senior(state)
+        if role in junior.LANE_ROLES:
+            return self.answer_wait(state)
+        return None
+
+    def seat_lane(self, names):
+        """The state of the seat lane that ended last, else None; sets `self.reason`."""
+        lanes = []
+        for name in names:
+            if not name.endswith('.json'):
+                continue
+            state, reason = self.ended_state(name[:-len('.json')])
+            if state is not None and state.get('issue') is None:
+                continue
+            if reason:
+                self.reason = reason
+                return None
+            lanes.append(state)
+        if not lanes:
+            return None
+        state = max(lanes, key=lambda lane: str(lane.get('ended')))
+        if state.get('exit') != 0:
+            self.reason = f"senior-engineer exit {state.get('exit')}"
+        return state
+
+    def ours(self, pull_request):
+        """Whether `pull_request` is one of this repository; `self.reason` says when not."""
+        junior, _module = modules()
+        found = re.fullmatch(junior.PULL_REQUEST_FORM, str(pull_request))
+        if found and f'{found[1]}/{found[2]}' == self.repository:
+            return True
+        self.reason = f'{pull_request} is not in {self.repository}'
+        return False
+
+    def start_junior(self, session):
+        """Start the junior that the hand-off of `session` names."""
+        junior, _module = modules()
+        path = self.session_file(session, junior.HAND_OFF)
+        record = junior.read_state(path)
+        if record is None:
+            self.reason = f'cannot read the hand-off of {session}'
+            return None
+        if not self.ours(record.get('pull_request')):
+            return None
+        # a continuation of a junior that ran already adds no session
+        new = not os.path.exists(self.session_file(session, '.lock'))
+        for attempt in range(TRIES):
+            if attempt:
+                time.sleep(self.tick)
+            self.reason = None
+            started = self.start(['junior-start', session], new=new)
+            # the launcher puts the record back when it started nothing
+            if started is not None or not os.path.exists(path):
+                return started
+        return None
+
+    def return_senior(self, state):
+        """What `Round.one_return` of script/orchestrator_pass.py does, without its memory."""
+        junior, _module = modules()
+        pull_request = state.get('pull_request')
+        if not self.ours(pull_request):
+            return None
+        number = pull_request.split('#')[1]
+        output = self.gh(['pr', 'view', number, '-R', self.repository, '--json', 'state,body'])
+        try:
+            found = json.loads(output or '')
+            is_open, body = found['state'] == 'OPEN', found['body']
+        except (ValueError, KeyError, TypeError):
+            self.reason = f'cannot read {pull_request}'
+            return None
+        if not is_open:
+            return None
+        named = junior.OWNER_LINE.search(body)
+        if named is None:
+            self.reason = f'{pull_request} has no owner line'
+            return None
+        if named[1] == state.get('owner'):
+            now = datetime.datetime.now(datetime.timezone.utc)
+            path = os.path.join(self.folder, 'body.md')
+            write_file(path, passes().reowned(body, named, 'none',
+                                              now.strftime(passes().MINUTE_FORMAT)))
+            if self.gh(['pr', 'edit', number, '-R', self.repository, '--body-file', path]) is None:
+                self.reason = f'cannot release {pull_request}'
+                return None
+        elif named[1] != 'none':
+            self.reason = f'{pull_request} is owned by another'
+            return None
+        head = junior.git_out(state['worktree'], 'rev-parse', 'HEAD')
+        row = (self.ledger([state['session']]) or {}).get(state['session']) or {}
+        return self.start_senior(state['worktree'], junior.return_brief(state, head),
+                                 row.get('parent') or 'none', pull_request)
+
+    def answer_wait(self, state):
+        """Start a senior for the review of this repository that the ended senior `state` waits
+        for, if any. On the fleet's host the sweep does this."""
+        junior, _module = modules()
+        waits = []
+        for line in junior.passed_lines(state):
+            found = re.fullmatch(r'WAITING (plan|final)-review on (\S+)', line)
+            if found and found[2].split('#')[0] == self.repository:
+                waits.append(found)
+        if not waits:
+            return None
+        kind, pull_request = waits[-1].groups()
+        row = (self.ledger([state['session']]) or {}).get(state['session']) or {}
+        return self.start_senior(state['worktree'],
+                                 WAITED_BRIEF.format(pull_request=pull_request, kind=kind),
+                                 row.get('agent') or 'none', pull_request)
+
+    def rules(self):
+        """The rules that end every brief of this run."""
+        return RULES.format(root=ROOT, repository=self.repository)
+
+    def start_senior(self, worktree, text, parent, pull_request):
+        """Start a returning senior whose brief is `text`, the arming line and the rules."""
+        self.briefs += 1
+        brief = os.path.join(self.folder, f'return-{self.briefs}.md')
+        write_file(brief, '\n'.join((text, passes().RETURN_MAY_ARM + '\n', self.rules())))
+        return self.start(['start', worktree, brief, '--agent', 'senior-engineer', '--parent',
+                           parent, '--detach', '--pull-request', pull_request])
+
+    # ---- GitHub ----------------------------------------------------------------------------
+
+    def gh(self, arguments):
+        """What `gh <arguments>` printed, or None: the canary's one call of its own to GitHub."""
+        for attempt in range(TRIES):
+            if attempt:
+                time.sleep(self.tick)
+            try:
+                done = subprocess.run(['gh', *arguments], env=self.env, stdin=subprocess.DEVNULL,
+                                      capture_output=True, text=True, timeout=GH_SECONDS)
+            except (OSError, subprocess.SubprocessError):
+                continue
+            if done.returncode == 0:
+                return done.stdout
+        return None
+
+    def merged(self):
+        """None when a pull request made in this run is merged, else the reason."""
+        output = self.gh(['pr', 'list', '-R', self.repository, '--state', 'all', '--limit', '30',
+                          '--json', 'number,state,createdAt'])
+        try:
+            found = [pull for pull in json.loads(output or '')
+                     if pull['createdAt'] >= self.record['started']]
+            self.pulls = [f"pull request {self.repository}#{pull['number']} {pull['state']}"
+                          for pull in found]
+            merged = any(pull['state'] == 'MERGED' for pull in found)
+        except (ValueError, KeyError, TypeError):
+            return f'cannot read the pull requests of {self.repository}'
+        return None if merged else 'no pull request merged'
+
+    def watch(self, started):
+        """Read the counts every tick until the run has a reason to end."""
+        since = {}
+        while True:
+            # the seat's launcher stops its lanes before it frees its lock
+            ended = not any(lock_held(self.session_file(entry['session'], '.lock'))
+                            for entry in self.launched)
+            reading = self.read()
+            reason = self.passed(reading, time.monotonic() - started)
+            if reason:
+                return reason
+            now = time.monotonic()
+            for name, bad in (('sessions', reading['sessions'] is None),
+                              ('flash tokens', reading['flash_unreadable']),
+                              ('opus tokens',
+                               reading['opus_blocked'] or reading['opus_short'])):
+                if not bad:
+                    since.pop(name, None)
+                elif now - since.setdefault(name, now) >= self.unreadable:
+                    return f'cannot read {name}'
+            if self.signal:
+                return f'signal {self.signal}'
+            if ended and self.next_step() is None:
+                return self.reason
+            time.sleep(self.tick)
+
+    # ---- the stop --------------------------------------------------------------------------
+
+    def stop(self):
+        """Close the canary's gate and stop what the canary started. Return `(lines, still, error)`:
+        one line for each session, the sessions still running, and why the gate is not closed."""
+        junior, module = modules()
+        error = None
+        try:
+            module.set_gate(module.PAUSED, self.state_path())
+        except (module.Error, OSError) as err:
+            error = str(err)
+        entries = self.launched
+        if not entries:
+            record = junior.read_state(os.path.join(self.folder, 'run.json')) or {}
+            entries = record.get('launched') or []
+        signaled = []
+        for entry in entries:
+            pid, started = entry.get('pid'), entry.get('start')
+            # a pid of 1 or less would name init or a group
+            if (isinstance(pid, int) and pid > 1 and started is not None
+                    and process_start(pid) == started):
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.kill(pid, signal.SIGTERM)
+                    signaled.append(entry)
+        deadline = time.monotonic() + self.stop_seconds
+        while (any(process_start(e['pid']) == e['start'] for e in signaled)
+               and time.monotonic() < deadline):
+            time.sleep(0.05)
+        still = self.held()
+        lines = []
+        for entry in entries:
+            word = ('still runs' if entry.get('session') in still
+                    else 'stopped' if entry in signaled else 'gone')
+            lines.append(f"{word} {entry.get('session')}")
+        named = {entry.get('session') for entry in entries}
+        lines += [f'still runs {session}' for session in still if session not in named]
+        return lines, still, error
+
+    # ---- the run ---------------------------------------------------------------------------
+
+    def report(self, reason, reading, elapsed, still, error):
+        limits = self.limits
+        changes = {'none': '', 'uncommitted': ' with uncommitted changes',
+                   'unknown': ', changes unknown'}[self.record.get('changes', 'unknown')]
+        lines = ['canary ended' if reason is None else f'canary failed: {reason}',
+                 f'repository {self.repository}',
+                 f"commit {self.record.get('commit') or 'unknown'}{changes}",
+                 f"time {int(elapsed)} s of {limits['seconds']}",
+                 f"sessions {'unknown' if reading['sessions'] is None else reading['sessions']} "
+                 f"of {limits['sessions']}",
+                 f"opus sessions "
+                 f"{'unknown' if reading['opus_sessions'] is None else reading['opus_sessions']} "
+                 f"of {limits['opus_sessions']}"]
+        if reading['flash_unreadable']:
+            lines.append(f"flash tokens unknown of {limits['flash_tokens']}")
+            dollars = 'unknown'
+        else:
+            dollars = f"{reading['flash_dollars']:.2f}"
+            kinds = ' '.join(f'{kind}={value}' for kind, value in reading['kinds'].items())
+            lines.append(f"flash tokens {reading['flash_total']} of {limits['flash_tokens']} "
+                         f'{kinds}')
+        lines.append(f"flash dollars {dollars} of {limits['flash_dollars']:.2f}")
+        opus = 'unknown' if reading['opus_blocked'] else reading['opus_total']
+        lines.append(f"opus tokens {opus} of {limits['opus_tokens']}, {reading['reviews']} reviews "
+                     f"counted, {reading['uncounted']} without a count")
+        for session, row in reading['rows'].items():
+            role = (row or {}).get('agent_type') or 'unknown'
+            model = (row or {}).get('model') or 'unknown'
+            if model.startswith('claude-code/'):
+                tokens = '-'
+            else:
+                usage = reading['flash'].get(session)
+                tokens = ('unknown' if usage is None or not usage['priced']
+                          else sum(usage['tokens'].values()))
+            lines.append(f'session {session} {role} {model} tokens {tokens}')
+        for name, tokens in sorted(self.results.items()):
+            lines.append(f"review {name[:-len('.jsonl')]} tokens "
+                         f"{'unknown' if tokens is None else tokens}")
+        lines += [f'still runs {session}' for session in still]
+        if error:
+            lines.append(f'gate not closed: {error}')
+        lines += ['pull requests not read'] if self.pulls is None else self.pulls
+        return '\n'.join(lines) + '\n'
+
+    def handle(self, signum, _frame):
+        """Keep the first signal; the loop ends on it, and a later one changes nothing."""
+        if self.signal is None:
+            self.signal = signal.Signals(signum).name
+
+    def earlier_runs(self):
+        """Why the run folders that are there refuse a new run, else None."""
+        folder = canary_folder(self.host_env)
+        for name in sorted(os.listdir(folder)):
+            run = os.path.join(folder, name)
+            if not os.path.isdir(run):
+                continue
+            earlier = Canary(env=self.host_env).attach(run)
+            try:
+                names = os.listdir(os.path.join(earlier.logs(), 'sessions'))
+                held = [n[:-len('.lock')] for n in sorted(names) if n.endswith('.lock')
+                        and lock_held(os.path.join(earlier.logs(), 'sessions', n))]
+            except FileNotFoundError:
+                continue
+            except OSError:
+                return f'canary: cannot read the sessions of {run}'
+            if held:
+                return (f'canary: an earlier canary left {held[0]} running; '
+                        f'use script/canary stop')
+        return None
+
+    def run(self):
+        """Steps 2 to 8: the gate, the lock, the folder, the seat, the watch, the stop."""
+        _junior, module = modules()
+        try:
+            module.require_open(module.default_state_path(self.host_env))
+        except (module.Error, OSError) as err:
+            print(f'canary: {err}', file=sys.stderr)
+            return 2
+        try:
+            read_owner_config(self.repository)
+        except (OSError, ValueError) as err:
+            why = f'cannot read: {err.strerror}' if isinstance(err, OSError) else err
+            print(f'canary: {OWNER_CONFIG_NAME}: {why}', file=sys.stderr)
+            return 2
+        os.makedirs(canary_folder(self.host_env), mode=0o700, exist_ok=True)
+        lock = os.open(os.path.join(canary_folder(self.host_env), 'canary.lock'),
+                       os.O_RDWR | os.O_CREAT, 0o600)
+        previous = {}
+        try:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                print('canary: another canary runs', file=sys.stderr)
+                return 2
+            refusal = self.earlier_runs()
+            if refusal:
+                print(refusal, file=sys.stderr)
+                return 2
+            if threading.current_thread() is threading.main_thread():
+                previous = {sig: signal.signal(sig, self.handle) for sig in SIGNALS}
+            self.prepare()
+            return self.seat_and_watch()
+        finally:
+            for sig, old in previous.items():
+                signal.signal(sig, old)
+            os.close(lock)
+
+    def seat_and_watch(self):
+        started = time.monotonic()
+        try:
+            brief = os.path.join(self.folder, 'brief.md')
+            write_file(brief, SEAT_BRIEF.format(repository=self.repository) + '\n'
+                       + self.rules())
+            seat = self.start(['start', ROOT, brief, '--agent', 'repo-owner',
+                               '--repository', self.repository, '--parent', 'none', '--detach',
+                               '--timeout', str(self.limits['seconds'] + SEAT_GRACE)])
+            reason = self.reason if seat is None else self.watch(started)
+        except BaseException as err:
+            traceback.print_exc()
+            reason = f'error: {err!r}'
+        _lines, still, error = self.stop()
+        reading = self.read()
+        elapsed = time.monotonic() - started
+        if reason is None:
+            reason = self.passed(reading, elapsed)
+        if reason is None and reading['flash_unreadable']:
+            reason = 'cannot read flash tokens'
+        if reason is None and reading['opus_blocked']:
+            reason = 'cannot read opus tokens'
+        if reason is None:
+            junior, _module = modules()
+            # a pass of the fleet can move a clean, detached checkout, and it does not see the
+            # canary's sessions
+            now = (junior.git_out(self.checkout, 'rev-parse', 'HEAD'),
+                   checkout_changes(self.checkout))
+            if now != (self.record.get('commit'), self.record.get('changes')):
+                reason = 'the checkout changed during the run'
+        if reason is None:
+            reason = self.merged()
+        text = self.report(reason, reading, elapsed, still, error)
+        write_file(os.path.join(self.folder, 'report.txt'), text)
+        print(text, end='', flush=True)
+        return 1 if reason or still or error else 0
+
+
+def record_run(env):
+    """Record the newest run on the commit it tested, when it passed; the exit code."""
+    def refuse(why):
+        print(f'canary: {why}', file=sys.stderr)
+        return 2
+
+    folder = newest_run(env)
+    if folder is None:
+        return refuse('no run to record')
+    try:
+        with open(os.path.join(folder, 'report.txt'), encoding='utf-8') as f:
+            lines = f.read().split('\n')
+    except FileNotFoundError:
+        return refuse('the newest run has no report')
+    if lines[0] != 'canary ended':
+        return refuse(f'the newest run did not pass: {lines[0]}')
+    # such a run exited 1
+    for line in lines:
+        if line.startswith(('still runs ', 'gate not closed: ')):
+            return refuse(f'the newest run did not stop cleanly: {line}')
+    commits = [found[1] for line in lines
+               if (found := re.fullmatch(r'commit ([0-9a-f]{40})', line))]
+    if not commits:
+        return refuse('the newest run did not test one known commit')
+    pulls = [found[1] for line in lines
+             if (found := re.fullmatch(r'pull request ([^/ ]+/[^/ #]+#[0-9]+) MERGED', line))]
+    if not pulls:
+        return refuse('the newest run names no merged pull request')
+    stable = load_file('stable', os.path.join(ROOT, 'script', 'stable'))
+    try:
+        stable.record_canary(stable.DEFAULT_REPO, env, commits[0], pulls[0])
+    except stable.Failed as err:
+        print(f'canary: {err}', file=sys.stderr)
+        return 1
+    print(f'recorded {commits[0]}: {pulls[0]}')
+    return 0
+
+
+def command(argv, env=None, table=None, pid=None):
+    """Carry out `run`, `stop` or `record` with the paths read from the environment; the exit
+    code."""
+    if argv not in (['run'], ['stop'], ['record']):
+        print(USAGE, file=sys.stderr)
+        return 2
+    junior, _module = modules()
+    env = os.environ if env is None else env
+    try:
+        inside = cli().inside(env, table, pid)
+    except junior.Failure as err:
+        print(f'canary: {err}', file=sys.stderr)
+        return 1
+    if inside:
+        print(GUARD, file=sys.stderr)
+        return 2
+    if argv == ['run']:
+        config, problem = load_config()
+        if problem:
+            print(problem, file=sys.stderr)
+            return 2
+        limits = {key: config[key] for key in LIMIT_KEYS if key != 'minutes'}
+        limits['seconds'] = config['minutes'] * 60
+        return Canary(config['repository'], limits, env=env).run()
+    if argv == ['record']:
+        return record_run(env)
+    folder = newest_run(env)
+    if folder is None:
+        print('canary: no run to stop', file=sys.stderr)
+        return 2
+    lines, still, error = Canary(env=env).attach(folder).stop()
+    for line in lines:
+        print(line)
+    if error:
+        print(f'gate not closed: {error}')
+    return 1 if still or error else 0
+
+
+USAGE = __doc__.split('\n\n')[1]
+
+
+def main(argv):
+    if argv[1:] == ['--selftest']:
+        return selftest()
+    return command(argv[1:])
+
+
+# ---- the self-test -----------------------------------------------------------------------------
+
+REPOSITORY = 'o/r'
+OPUS = 'claude-code/claude-opus-5.6'
+MERGED = (('MERGED', '2999-01-01T00:00:00Z'),)
+FAKE_CLAUDE = ('#!/bin/sh\n'
+               'cat > /dev/null\n'
+               'i=0\n'
+               'while [ -n "${FAKE_CLAUDE_WAIT:-}" ] && [ ! -e "$FAKE_CLAUDE_WAIT" ] &&\n'
+               '        [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done\n'
+               'printf "%s" "${FAKE_CLAUDE_OUT:-}"\n')
+
+
+def review_result(tokens=40):
+    """The result object of a review that used `tokens` tokens."""
+    return json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False, 'num_turns': 3,
+                       'result': 'Reviewed.',
+                       'usage': {'input_tokens': tokens, 'output_tokens': 0,
+                                 'cache_read_input_tokens': 0,
+                                 'cache_creation_input_tokens': 0}})
+
+
+def wait_for(condition, seconds=20):
+    """Whether `condition` became true within `seconds`."""
+    deadline = time.monotonic() + seconds
+    while not condition():
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.02)
+    return True
+
+
+def quiet(thunk):
+    """`(what thunk returned, stdout, stderr)`."""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        result = thunk()
+    return result, out.getvalue(), err.getvalue()
+
+
+class Rig:
+    """The scratch home, state, cache, store and processes of one case."""
+
+    def __init__(self, tmp, name):
+        self.tmp = os.path.join(tmp, name)
+        self.name = name
+        folders = {variable: os.path.join(self.tmp, folder) for variable, folder in (
+            ('HOME', 'home'), ('XDG_STATE_HOME', 'state'), ('XDG_CACHE_HOME', 'cache'),
+            ('XDG_CONFIG_HOME', 'config'), ('XDG_DATA_HOME', 'data'))}
+        for folder in folders.values():
+            os.makedirs(folder)
+        junior, _module = modules()
+        self.env = {
+            'PATH': os.path.join(tmp, 'bin') + os.pathsep + os.environ.get('PATH', os.defpath),
+            'LANG': 'C.UTF-8', 'PYTHONDONTWRITEBYTECODE': '1',
+            'GIT_CEILING_DIRECTORIES': os.path.realpath(tmp),
+            'OPENCODE_BIN': junior.STAND_IN, 'CLAUDE_BIN': os.path.join(tmp, 'bin', 'claude'),
+            'AGENT_WORKFLOW_ORCHESTRATOR': os.path.join(tmp, 'policy.toml'), **folders}
+        os.environ.clear()
+        os.environ.update(self.env)
+        self.store = os.path.join(folders['XDG_DATA_HOME'], 'opencode', 'opencode.db')
+        os.makedirs(os.path.dirname(self.store))
+        self.sql('create table session_v2 (id text primary key, parent_id text, '
+                 + ', '.join(f'tokens_{kind} integer' for kind in TOKEN_KINDS) + ', cost real)')
+        self.pid_file = self.path('seat.pid')
+        self.processes = []
+        self.recorded = []
+        self.canaries = []
+
+    def path(self, name):
+        return os.path.join(self.tmp, name)
+
+    def sql(self, statement, values=()):
+        with contextlib.closing(sqlite3.connect(self.store)) as store, store:
+            store.execute(statement, values)
+
+    def row(self, session, parent=None, tokens=(1, 2, 3, 4, 5), cost=0.01):
+        self.sql('insert into session_v2 values (?, ?, ?, ?, ?, ?, ?, ?)',
+                 (session, parent, *tokens, cost))
+
+    def canary(self, extra=None, tick=0.05, unreadable=30, **limits):
+        """A canary over the stand-ins, with limits no case reaches unless it names them."""
+        values = {'sessions': 9, 'opus_sessions': 9, 'flash_tokens': 1000000,
+                  'flash_dollars': 100.0, 'opus_tokens': 1000000, 'seconds': 40}
+        values.update(limits)
+        env = dict(self.env, FAKE_OPENCODE_PID_FILE=self.pid_file, **(extra or {}))
+        canary = Canary(REPOSITORY, values, env=env, tick=tick, unreadable=unreadable,
+                        stop_seconds=20)
+        canary.disk_floor = 0
+        self.canaries.append(canary)
+        return canary
+
+    def ending_seat(self, pulls=MERGED, **extra):
+        """A canary whose seat ends, successfully, once the file `seat.done` exists, over a
+        GitHub where a pull request was merged."""
+        return self.canary({'FAKE_OPENCODE_RUN': 'true', 'FAKE_OPENCODE_SAY': 'done',
+                            'FAKE_OPENCODE_RUN_DONE': self.path('seat.done'),
+                            **self.github(pulls), **extra})
+
+    def done(self):
+        with open(self.path('seat.done'), 'w', encoding='utf-8'):
+            pass
+
+    def github(self, pulls=MERGED):
+        """The environment of a stand-in GitHub: `pr list` answers `pulls` (None: it fails), `pr
+        view` the files `pr-state` and `body`, failing while the file `fail` counts; `pr edit`
+        writes `edited`, and fails while there is a file `noedit`."""
+        listed = None if pulls is None else json.dumps(
+            [{'number': 1, 'state': state, 'createdAt': at} for state, at in pulls])
+        self.write('gh.py', f'''import json, os, shutil, sys
+os.chdir({self.tmp!r})
+with open('calls', 'a') as f:
+    print(*sys.argv[1:], file=f)
+if sys.argv[1:3] == ['pr', 'list']:
+    listed = {listed!r}
+    sys.exit(1) if listed is None else print(listed)
+elif sys.argv[1:3] == ['pr', 'view']:
+    left = int(open('fail').read()) if os.path.exists('fail') else 0
+    if left:
+        open('fail', 'w').write(str(left - 1))
+        sys.exit(1)
+    state = open('pr-state').read().strip() if os.path.exists('pr-state') else 'OPEN'
+    print(json.dumps({{'state': state, 'body': open('body').read()}}))
+elif os.path.exists('noedit'):
+    sys.exit(1)
+else:
+    shutil.copy(sys.argv[-1], 'edited')
+''')
+        self.write('gh.sh', f'exec "{sys.executable}" -I "{self.path("gh.py")}" "$@"\n')
+        return {'FAKE_GH': self.path('gh.sh')}
+
+    def write(self, name, text):
+        with open(self.path(name), 'w', encoding='utf-8') as f:
+            f.write(text)
+        return self.path(name)
+
+    def read(self, name):
+        """The file `name`, or `''` when there is none."""
+        if not os.path.exists(self.path(name)):
+            return ''
+        with open(self.path(name), encoding='utf-8') as f:
+            return f.read()
+
+    def chain(self, seat_lanes=('lane',), lane=None, junior=None, senior=None, **limits):
+        """A canary whose seat starts the lanes `seat_lanes`, one after another, and waits for
+        each. `lane`, `junior` and `senior` are the environment of those sessions over one that
+        ends well, with its row in the store; `lane` may give one for each name."""
+        worktree = self.path('worktree')
+        subprocess.run(['git', 'init', '-q', worktree], check=True, timeout=30)
+        subprocess.run(['git', '-C', worktree, '-c', 'user.name=t', '-c',
+                        'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m',
+                        'one'], check=True, timeout=30)
+        row = self.write('row.py', f'''import os, sqlite3
+with sqlite3.connect({self.store!r}) as store:
+    store.execute('insert or ignore into session_v2 values (?, null, 1, 2, 3, 4, 5, 0.01)',
+                  (os.environ['FAKE_OPENCODE_SESSION'],))
+''')
+        insert = f'"{sys.executable}" -I "{row}"'
+        brief = self.write('lane.md', 'take the issue')
+        agent = f'$("{os.path.join(ROOT, "script", "agent_id")}" show "$FAKE_OPENCODE_SESSION" | ' \
+            "awk '$1 == \"agent\" { print $2; exit }')"
+        script = [insert, f'AGENT={agent}']
+        for name in seat_lanes:
+            env = {'FAKE_OPENCODE_RUN': insert, 'FAKE_OPENCODE_SAY': 'done',
+                   **(lane or {}).get(name, {})}
+            if 'FAKE_OPENCODE_ZOMBIE' in env:
+                del env['FAKE_OPENCODE_SAY']
+            words = ' '.join(f'{key}={shlex.quote(value)}' for key, value in env.items())
+            script += [f'OUT=$(env -u FAKE_OPENCODE_SAY {words} "{LAUNCHER}" start "{worktree}" '
+                       f'"{brief}" --agent senior-engineer --parent "$AGENT" --detach '
+                       f'--issue o/r#2)',
+                       f'"{LAUNCHER}" wait "$(echo "$OUT" | awk \'$1 == "session" '
+                       f'{{ print $2 }}\')" --timeout 30 > /dev/null']
+        seat = self.write('seat.sh', '\n'.join(script) + '\n')
+        canary = self.canary(dict(self.github(), FAKE_OPENCODE_RUN_DONE=row), **limits)
+        steps = [{'FAKE_OPENCODE_RUN': f'sh "{seat}"'}]
+        steps += [{'FAKE_OPENCODE_RUN': insert, **(junior or {})}] if junior is not None else []
+        steps.append({'FAKE_OPENCODE_RUN': insert, **(senior or {})})
+        start = canary.start
+
+        def wrapped(arguments, new=True):
+            step = steps.pop(0) if steps else {}
+            for name in ('FAKE_OPENCODE_RUN', 'FAKE_OPENCODE_SAY', 'FAKE_OPENCODE_ZOMBIE'):
+                canary.env.pop(name, None)
+            canary.env.update({'FAKE_OPENCODE_SAY': 'done', **step})
+            if 'FAKE_OPENCODE_ZOMBIE' in step:
+                del canary.env['FAKE_OPENCODE_SAY']
+            return start(arguments, new)
+
+        canary.start = wrapped
+        return canary
+
+    def handing_off(self, junior='true', **keywords):
+        """A chain whose lane mints a junior, claims `o/r#1` for it and hands it off."""
+        self.write('body.in', '**Lane:** `lane/x` · **Owner:** `$OWNER` since 2026-01-01T00:00Z'
+                   '\n\nText.')
+        script = self.write('lane.sh', f'''"{sys.executable}" -I "{self.path('row.py')}"
+AGENT=$("{ROOT}/script/agent_id" show "$FAKE_OPENCODE_SESSION" | awk '$1 == "agent" {{ print $2 }}')
+"{LAUNCHER}" mint --parent "$AGENT" > "{self.path('mint')}"
+OWNER=$(awk '$1 == "owner" {{ print $2 }}' "{self.path('mint')}")
+sed "s|\\$OWNER|$OWNER|" "{self.path('body.in')}" > "{self.path('body')}"
+"{LAUNCHER}" hand-off "{self.path('worktree')}" "{self.path('lane.md')}" --pull-request o/r#1 \\
+    --session "$(awk '$1 == "session" {{ print $2 }}' "{self.path('mint')}")"
+''')
+        lane = {'lane': {'FAKE_OPENCODE_RUN': f'sh "{script}"'}}
+        run = f'"{sys.executable}" -I "{self.path("row.py")}"; cd "{self.tmp}"; {junior}'
+        return self.chain(lane=lane, junior={'FAKE_OPENCODE_RUN': run,
+                                             'FAKE_OPENCODE_SAY': 'Outcome: done'}, **keywords)
+
+    def after_start(self, canary, then):
+        """Run `then(seat)` when the canary has started its seat, before its first reading."""
+        start = canary.start
+
+        def wrapped(arguments, new=True):
+            seat = start(arguments, new)
+            if seat is not None:
+                then(seat)
+            return seat
+
+        canary.start = wrapped
+
+    def seated(self):
+        """Whether the newest run has recorded its seat and the seat's stand-in is up."""
+        junior, _module = modules()
+        folder = newest_run(self.env)
+        record = junior.read_state(os.path.join(folder, 'run.json')) if folder else None
+        return bool(record and record['launched'] and os.path.exists(self.pid_file)
+                    and os.path.getsize(self.pid_file) > 0)
+
+    def child_pid(self, path=None):
+        """The pid a stand-in wrote for its grandchild, recorded for the cleanup."""
+        path = path or self.pid_file
+
+        def written():
+            return os.path.exists(path) and os.path.getsize(path) > 0
+
+        if not wait_for(written):
+            return None
+        with open(path, encoding='utf-8') as f:
+            pid = int(f.read())
+        self.recorded.append((pid, process_start(pid)))
+        return pid
+
+    def long_seat(self, canary, tokens=(1, 2, 3, 4, 5)):
+        """Give the seat its store row once its stand-in is up."""
+        def then(seat):
+            self.row(seat, tokens=tokens)
+            self.child_pid()
+
+        self.after_start(canary, then)
+
+    def launch(self, canary, arguments, extra=None):
+        """A launcher run of the self-test's own, in the canary's environment."""
+        process = subprocess.Popen(
+            [LAUNCHER, *arguments], env=dict(canary.env, **(extra or {})),
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.processes.append(process)
+        return process
+
+    def review(self, canary, result, wait=None):
+        """A real start of a reviewer over the stand-in Claude Code: `(process, session)`."""
+        before = set(canary.sessions())
+        brief = self.path('review.md')
+        with open(brief, 'w', encoding='utf-8') as f:
+            f.write('review o/r#1')
+        process = self.launch(
+            canary, ['start', self.tmp, brief, '--agent', 'pull-request-reviewer', '--model', OPUS,
+                     '--parent', 'none'],
+            {'FAKE_CLAUDE_OUT': result, 'FAKE_CLAUDE_WAIT': wait or ''})
+        if not wait:
+            process.wait(timeout=30)
+        wait_for(lambda: set(canary.sessions()) - before)
+        session = next(iter(set(canary.sessions()) - before), None)
+        if wait:
+            wait_for(lambda: lock_held(canary.session_file(session, '.lock')))
+        return process, session
+
+    def launcher_of(self, canary, session):
+        """`(pid, start)` of a detached launcher, recorded for the cleanup."""
+        junior, _module = modules()
+        state = junior.read_state(canary.session_file(session, '.json')) or {}
+        pid = state.get('launcher_pid')
+        found = (pid, process_start(pid) if isinstance(pid, int) else None)
+        self.recorded.append(found)
+        return found
+
+    def fork(self, canary, group=False):
+        """The canary's `run` in a forked child, whose output is in `child.out`; with `group`, the
+        child leads a process group of its own."""
+        sys.stdout.flush()
+        sys.stderr.flush()
+        pid = os.fork()
+        if pid == 0:
+            code = 70
+            try:
+                if group:
+                    os.setpgid(0, 0)
+                with open(self.path('child.out'), 'w', encoding='utf-8') as out:
+                    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                        code = canary.run()
+            finally:
+                os._exit(code)
+        return pid
+
+    def reap(self, pid, seconds=30):
+        """The exit code of a forked child, or None after killing it for running too long."""
+        status = []
+
+        def ended():
+            found, value = os.waitpid(pid, os.WNOHANG)
+            if found:
+                status.append(os.waitstatus_to_exitcode(value))
+            return bool(found)
+
+        if not wait_for(ended, seconds):
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+            return None
+        return status[0]
+
+    def cleanup(self):
+        """End every process the case started, with one SIGTERM each: a second one that lands in a
+        launcher's handler can deadlock it."""
+        junior, _module = modules()
+        for process in self.processes:
+            if process.poll() is None:
+                process.terminate()
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    process.wait(timeout=20)
+        canaries = [canary for canary in self.canaries if canary.folder is not None]
+        seats = []
+        for canary in canaries:
+            record = junior.read_state(os.path.join(canary.folder, 'run.json')) or {}
+            seats += [(entry['pid'], entry['start']) for entry in record.get('launched', [])]
+        signaled = set()
+
+        def end(found):
+            found = {(pid, start) for pid, start in found
+                     if start is not None and pid > 1 and pid not in signaled}
+            for pid, start in found:
+                if process_start(pid) == start:
+                    signaled.add(pid)
+                    with contextlib.suppress(ProcessLookupError, PermissionError):
+                        os.kill(pid, signal.SIGTERM)
+            wait_for(lambda: not any(process_start(pid) == start for pid, start in found), 10)
+
+        # the seats first, since each stops its own lanes
+        end(seats)
+        for canary in canaries:
+            for session in canary.held():
+                self.launcher_of(canary, session)
+        end(self.recorded)
+
+
+def folder_files(env):
+    """`{path: content}` of the host's state and cache folders, without what the canary may make."""
+    found = {}
+    for variable in ('XDG_STATE_HOME', 'XDG_CACHE_HOME'):
+        for directory, folders, names in os.walk(env[variable]):
+            relative = os.path.relpath(directory, env[variable])
+            if relative == os.path.join('agent_workflow', 'canary'):
+                folders[:] = []
+                continue
+            for name in names:
+                if name == 'orchestrator.json.lock':
+                    continue
+                with open(os.path.join(directory, name), 'rb') as f:
+                    found[(variable, relative, name)] = f.read()
+    return found
+
+
+def first(text):
+    return text.split('\n')[0]
+
+
+def check_refusals(rig, expect):
+    """Cases 1 and 2."""
+    keys = ['repository', 'limits.sessions', 'limits.opus_sessions', 'limits.flash_tokens',
+            'limits.flash_dollars', 'limits.opus_tokens', 'limits.minutes']
+    refusal = 'canary: not set in script/canary.toml: '
+    # no `run` with the shipped file: it would start a real run
+    expect(1, 'the shipped file', load_config(), ({
+        'repository': 'calef/agent-workflow-canary', 'sessions': 10, 'opus_sessions': 3,
+        'flash_tokens': 60000000, 'flash_dollars': 1.0, 'opus_tokens': 10000000,
+        'minutes': 180}, None))
+    expect(1, 'no run folder', os.path.exists(canary_folder(rig.env)), False)
+    expect(1, 'an empty file', check_config({})[1], refusal + ', '.join(keys))
+    expect(1, 'only the repository set', check_config({'repository': 'o/r', 'limits': {}})[1],
+           refusal + ', '.join(keys[1:]))
+    good = {'sessions': 1, 'opus_sessions': 1, 'flash_tokens': 1, 'flash_dollars': 0.5,
+            'opus_tokens': 1, 'minutes': 1}
+    expect(2, 'a good file', check_config({'repository': 'o/r', 'limits': good}),
+           ({'repository': 'o/r', **good}, None))
+    for label, document, key in (
+            ('an unknown key', {'dollars': 1}, 'dollars'),
+            ('an unknown limit', {'limits': {'dollars': 1}}, 'limits.dollars'),
+            ('a zero', {'limits': {'sessions': 0}}, 'limits.sessions'),
+            ('a fraction', {'limits': {'opus_sessions': 1.5}}, 'limits.opus_sessions'),
+            ('a boolean', {'limits': {'minutes': True}}, 'limits.minutes'),
+            ('no dollars', {'limits': {'flash_dollars': 0}}, 'limits.flash_dollars'),
+            ('endless dollars', {'limits': {'flash_dollars': float('inf')}},
+             'limits.flash_dollars'),
+            ('dollars that are no number', {'limits': {'flash_dollars': float('nan')}},
+             'limits.flash_dollars'),
+            ('boolean dollars', {'limits': {'flash_dollars': True}}, 'limits.flash_dollars'),
+            ('a bad repository', {'repository': 'nifeos'}, 'repository'),
+            ('limits that are no section', {'limits': 3}, 'limits')):
+        problem = check_config(document)[1] or ''
+        expect(2, label, (key in problem, 'not set' in problem), (True, False))
+
+
+def check_sessions(rig, expect):
+    """Cases 3 and 4."""
+    junior, _module = modules()
+    brief = rig.path('lane.md')
+    with open(brief, 'w', encoding='utf-8') as f:
+        f.write('take the issue')
+    lane_pid = rig.path('lane.pid')
+    seat_script = rig.path('seat.sh')
+    agent_id = os.path.join(ROOT, 'script', 'agent_id')
+    with open(seat_script, 'w', encoding='utf-8') as f:
+        f.write(f'AGENT=$("{agent_id}" show "$FAKE_OPENCODE_SESSION" | '
+                "awk '$1 == \"agent\" { print $2; exit }')\n"
+                'env -u FAKE_OPENCODE_RUN -u FAKE_OPENCODE_RUN_DONE '
+                f'FAKE_OPENCODE_PID_FILE="{lane_pid}" "{LAUNCHER}" start "{rig.tmp}" "{brief}" '
+                '--agent senior-engineer --parent "$AGENT" --detach --issue o/r#2 '
+                f'> "{rig.path("lane.out")}" 2>&1\n'
+                f'touch "{rig.path("seat.done")}"\n')
+    canary = rig.canary({'FAKE_OPENCODE_RUN': f'sh "{seat_script}"',
+                         'FAKE_OPENCODE_RUN_DONE': rig.path('seat.done')},
+                        sessions=1, seconds=8)
+    found = {}
+
+    def then(seat):
+        found['seat_child'] = rig.child_pid()
+        found['lane_child'] = rig.child_pid(lane_pid)
+        rig.row(seat)
+        for session in canary.sessions():
+            found.setdefault('launchers', []).append(rig.launcher_of(canary, session))
+            if session != seat:
+                rig.row(session)
+
+    rig.after_start(canary, then)
+    code, out, _err = quiet(canary.run)
+    expect(3, 'the lane passes the limit', (code, first(out)),
+           (1, 'canary failed: sessions 2 over 1'))
+    children = [found.get('seat_child'), found.get('lane_child')]
+    expect(3, 'both stand-ins had children', None in children, False)
+    expect(3, 'the children are gone',
+           [junior.gone(pid) for pid in children if pid is not None], [True, True])
+    expect(3, 'seat and lane are gone', (len(found.get('launchers', [])), canary.held()),
+           (2, []))
+
+    canary = rig.canary(sessions=1)
+    os.makedirs(canary_folder(rig.env), exist_ok=True)
+    canary.prepare()
+    start = ['start', rig.tmp, brief, '--agent', 'senior-engineer', '--parent', 'none',
+             '--detach', '--pull-request', 'o/r#1']
+    started = canary.start(start)
+    second = canary.start(start)
+    rig.child_pid()
+    expect(4, 'the second start starts nothing',
+           (started is not None, second, canary.reason, len(canary.sessions()),
+            len(canary.launched)),
+           (True, None, 'sessions 2 over 1', 1, 1))
+    canary.stop()
+
+
+def check_tokens(rig, expect):
+    """Cases 5 and 6."""
+    canary = rig.canary(flash_tokens=100, seconds=8)
+
+    def then(seat):
+        rig.row(seat)
+        rig.row('ses_sub', parent=seat)
+        rig.row('ses_sub_sub', parent='ses_sub', tokens=(500, 0, 0, 0, 0))
+        rig.row('ses_other', tokens=(900000, 0, 0, 0, 0))
+        rig.child_pid()
+
+    rig.after_start(canary, then)
+    code, out, _err = quiet(canary.run)
+    expect(5, 'a subagent two levels down passes the limit', (code, first(out)),
+           (1, 'canary failed: flash tokens 530 over 100'))
+    expect(5, 'the seat is gone', canary.held(), [])
+
+    def priced(cost):
+        def then(seat):
+            rig.row(seat)
+            rig.row(f'{seat}_sub', parent=seat)
+            rig.row(f'{seat}_sub_sub', parent=f'{seat}_sub', cost=cost)
+            rig.child_pid()
+
+        os.remove(rig.pid_file)
+        return then
+
+    canary = rig.canary(flash_dollars=1.0, seconds=8)
+    rig.after_start(canary, priced(5.0))
+    code, out, _err = quiet(canary.run)
+    expect(5, 'the cost of a subagent passes the limit', (code, first(out)),
+           (1, 'canary failed: flash dollars 5.02 over 1.00'))
+
+    canary = rig.canary(unreadable=0.5, seconds=8)
+    rig.after_start(canary, priced(0))
+    code, out, _err = quiet(canary.run)
+    expect(5, 'tokens with a cost of 0',
+           (code, first(out), 'flash dollars unknown of 100.00' in out.split('\n')),
+           (1, 'canary failed: cannot read flash tokens', True))
+
+
+def check_opus(rig, expect):
+    canary = rig.canary(opus_tokens=100, seconds=8)
+
+    def then(seat):
+        rig.row(seat)
+        rig.child_pid()
+        rig.review(canary, review_result(400))
+
+    rig.after_start(canary, then)
+    code, out, _err = quiet(canary.run)
+    expect(6, 'a review passes the limit', (code, first(out)),
+           (1, 'canary failed: opus tokens 400 over 100'))
+    expect(6, 'the seat is gone', canary.held(), [])
+
+    canary = rig.canary(opus_sessions=1, seconds=8)
+
+    def two(seat):
+        rig.row(seat)
+        rig.review(canary, review_result())
+        rig.review(canary, review_result())
+
+    rig.after_start(canary, two)
+    code, out, _err = quiet(canary.run)
+    expect(6, 'a second review passes the limit', (code, first(out)),
+           (1, 'canary failed: opus sessions 2 over 1'))
+
+
+def check_time(rig, expect):
+    """Cases 7 and 8."""
+    canary = rig.canary(seconds=4)
+    found = {}
+    brief = rig.path('second.md')
+    with open(brief, 'w', encoding='utf-8') as f:
+        f.write('another lane')
+
+    def then(seat):
+        rig.row(seat)
+        rig.child_pid()
+        rig.review(canary, review_result(40))
+        found['running'] = rig.review(canary, review_result(), wait=rig.path('never'))
+        before = set(canary.sessions())
+        rig.launch(canary, ['start', rig.tmp, brief, '--agent', 'senior-engineer', '--parent',
+                            'none', '--detach', '--pull-request', 'o/r#1'],
+                   {'FAKE_OPENCODE_PID_FILE': rig.path('second.pid')}).wait(timeout=60)
+        second = next(iter(set(canary.sessions()) - before))
+        rig.row(second)
+        rig.child_pid(rig.path('second.pid'))
+        found['second'] = (second, *rig.launcher_of(canary, second))
+
+    rig.after_start(canary, then)
+    code, out, _err = quiet(canary.run)
+    lines = out.split('\n')
+    expect(7, 'the time limit', (code, lines[0].startswith('canary failed: time '),
+                                 lines[0].endswith(' over 4')), (1, True, True))
+    process, review = found['running']
+    expect(7, 'one review counted, one not',
+           ('opus tokens 40 of 1000000, 1 reviews counted, 1 without a count' in lines,
+            sum(line.startswith('review ') and line.endswith(' tokens 40') for line in lines),
+            f'still runs {review}' in lines, process.poll()),
+           (True, 1, True, None))
+    expect(7, 'the seat is gone', canary.launched[0]['session'] in canary.held(), False)
+    session, pid, start = found['second']
+    expect(8, 'a launcher the canary did not start survives',
+           (process_start(pid) == start, f'still runs {session}' in lines), (True, True))
+
+
+def check_reused(rig, expect):
+    """Case 9."""
+    os.makedirs(canary_folder(rig.env))
+    made = rig.canary()
+    made.prepare()
+    out = subprocess.run(['sh', '-c', 'sleep 60 > /dev/null 2>&1 & echo $!'],
+                         capture_output=True, text=True, timeout=30).stdout
+    pid = int(out)
+    start = process_start(pid)
+    rig.recorded.append((pid, start))
+    for recorded, word in (('0', 'gone'), (start, 'stopped')):
+        made.launched = [{'session': 'ses_x', 'pid': pid, 'start': recorded}]
+        made.save()
+        lines, _still, _error = Canary(env=rig.env, stop_seconds=5).attach(made.folder).stop()
+        alive = wait_for(lambda: process_start(pid) != start, 0.5)
+        expect(9, f'an entry whose process is {word}', (lines, not alive),
+               ([f'{word} ses_x'], word == 'gone'))
+
+
+def check_isolation(rig, expect):
+    """Case 10."""
+    _junior, module = modules()
+    module.require_open(module.default_state_path(rig.env))
+    before = folder_files(rig.env)
+    canary = rig.canary(seconds=2)
+    rig.long_seat(canary)
+    quiet(canary.run)
+    brief = rig.path('after.md')
+    with open(brief, 'w', encoding='utf-8') as f:
+        f.write('after the stop')
+    refused = subprocess.run(
+        [LAUNCHER, 'start', rig.tmp, brief, '--parent', 'none', '--timeout', '3'], env=canary.env,
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    expect(10, 'a start after the stop', (refused.returncode, 'paused' in refused.stderr),
+           (2, True))
+    expect(10, "the host's folders are untouched", folder_files(rig.env), before)
+
+
+def check_unreadable(rig, expect):
+    """Case 11."""
+    canary = rig.canary(unreadable=0.5, seconds=8)
+    rig.after_start(canary, lambda seat: rig.child_pid())
+    code, out, _err = quiet(canary.run)
+    expect(11, 'a count that stays unreadable', (code, first(out)),
+           (1, 'canary failed: cannot read flash tokens'))
+
+    canary = rig.ending_seat()
+    canary.unreadable = 3
+    read, calls, seats = canary.read, [], []
+
+    def recovering():
+        calls.append(None)
+        if len(calls) == 3:
+            rig.row(seats[0])
+        if len(calls) == 6:
+            rig.done()
+        return read()
+
+    canary.read = recovering
+    rig.after_start(canary, seats.append)
+    code, out, _err = quiet(canary.run)
+    expect(11, 'a count that recovers in time', (code, first(out)), (0, 'canary ended'))
+
+    os.remove(rig.path('seat.done'))
+    canary = rig.canary(unreadable=0.5, seconds=8)
+
+    def then(seat):
+        rig.row(seat)
+        rig.child_pid()
+        rig.review(canary, '')
+
+    rig.after_start(canary, then)
+    code, out, _err = quiet(canary.run)
+    expect(11, 'a review that ended with no result', (code, first(out)),
+           (1, 'canary failed: cannot read opus tokens'))
+
+
+def check_killed(rig, expect):
+    """Case 12."""
+    canary = rig.canary()
+    rig.long_seat(canary)
+    child = rig.fork(canary)
+    expect(12, 'the child seats', wait_for(rig.seated), True)
+    canary.attach(newest_run(rig.env))
+    session = next(iter(canary.held()), None)
+    pid, start = rig.launcher_of(canary, session)
+    os.kill(child, signal.SIGKILL)
+    rig.reap(child)
+    code, out, _err = quiet(lambda: command(['stop'], env=rig.env, table={100: (1, ['sh'])},
+                                            pid=100))
+    expect(12, 'stop stops the seat of a killed canary',
+           (code, out, start is not None and process_start(pid) != start),
+           (0, f'stopped {session}\n', True))
+
+
+def check_ends(rig, expect):
+    """Case 13."""
+    canary = rig.ending_seat()
+
+    def then(seat):
+        rig.row(seat)
+        rig.done()
+
+    rig.after_start(canary, then)
+    code, out, _err = quiet(canary.run)
+    lines = out.split('\n')
+    session = canary.launched[0]['session']
+    junior, _module = modules()
+    wanted = ['canary ended', 'sessions 1 of 9', 'opus sessions 0 of 9',
+              'flash tokens 15 of 1000000 input=1 output=2 reasoning=3 cache_read=4 cache_write=5',
+              'flash dollars 0.01 of 100.00',
+              'opus tokens 0 of 1000000, 0 reviews counted, 0 without a count',
+              f'session {session} repo-owner {junior.role_model("repo-owner")} tokens 15',
+              'pull request o/r#1 MERGED']
+    expect(13, 'a seat that ends inside the limits',
+           (code, [line for line in wanted if line not in lines]), (0, []))
+    with open(os.path.join(canary.folder, 'report.txt'), encoding='utf-8') as f:
+        expect(13, 'the report is written', f.read(), out)
+
+    os.remove(rig.path('seat.done'))
+    canary = rig.canary({'FAKE_OPENCODE_RUN': 'true', 'FAKE_OPENCODE_ZOMBIE': '0.1',
+                         'FAKE_OPENCODE_RUN_DONE': rig.path('seat.done')})
+    rig.after_start(canary, then)
+    code, out, _err = quiet(canary.run)
+    expect(13, 'a seat that exits 3', (code, first(out)), (1, 'canary failed: seat exit 3'))
+
+    os.remove(rig.path('seat.done'))
+    canary = rig.ending_seat()
+    canary.limits['opus_tokens'] = 100
+    go = rig.path('review.go')
+    review = []
+
+    def late(seat):
+        rig.row(seat)
+        review.append(rig.review(canary, review_result(400), wait=go))
+        rig.done()
+
+    stop = canary.stop
+
+    def stop_after_the_review():
+        with open(go, 'w', encoding='utf-8'):
+            pass
+        wait_for(lambda: not lock_held(canary.session_file(review[0][1], '.lock')))
+        return stop()
+
+    canary.stop = stop_after_the_review
+    rig.after_start(canary, late)
+    code, out, _err = quiet(canary.run)
+    expect(13, 'the last reading alone passes the limit', (code, first(out)),
+           (1, 'canary failed: opus tokens 400 over 100'))
+
+    os.remove(rig.path('seat.done'))
+    canary = rig.ending_seat()
+    rig.after_start(canary, lambda seat: rig.done())
+    code, out, _err = quiet(canary.run)
+    expect(13, 'a seat with no row in the store', (code, first(out)),
+           (1, 'canary failed: cannot read flash tokens'))
+
+
+def check_guard(rig, expect):
+    """Case 14."""
+    plain = {100: (1, ['sh'])}
+    launched = {100: (99, ['sh']),
+                99: (1, ['python3', '/x/script/opencode_junior', 'start', 'd', 'b'])}
+    env = dict(rig.env)
+    del env['OPENCODE_BIN']
+    for word in ('run', 'stop', 'record'):
+        for label, environment, table in (
+                ('the variable', dict(env, OPENCODE_JUNIOR_LAUNCHED='1'), plain),
+                ('a launcher ancestor', env, launched),
+                ('a launcher ancestor over the stand-in', rig.env, launched)):
+            code, _out, err = quiet(lambda: command([word], env=environment, table=table, pid=100))
+            expect(14, f'{word} is refused by {label}', (code, err), (2, GUARD + '\n'))
+
+
+def check_signal(rig, expect):
+    """Case 16."""
+    canary = rig.canary()
+    rig.long_seat(canary)
+    stop = canary.stop
+
+    def slow_stop():
+        with open(rig.path('stopping'), 'w', encoding='utf-8'):
+            pass
+        wait_for(lambda: os.path.exists(rig.path('signaled')))
+        return stop()
+
+    canary.stop = slow_stop
+    child = rig.fork(canary)
+    expect(16, 'the child seats', wait_for(rig.seated), True)
+    canary.attach(newest_run(rig.env))
+    pid, start = rig.launcher_of(canary, next(iter(canary.held()), None))
+    os.kill(child, signal.SIGTERM)
+    wait_for(lambda: os.path.exists(rig.path('stopping')))
+    os.kill(child, signal.SIGTERM)
+    with open(rig.path('signaled'), 'w', encoding='utf-8'):
+        pass
+    code = rig.reap(child)
+    with open(rig.path('child.out'), encoding='utf-8') as f:
+        out = f.read()
+    expect(16, 'SIGTERM, then another during the stop',
+           (code, first(out), start is not None and process_start(pid) != start),
+           (1, 'canary failed: signal SIGTERM', True))
+
+
+def check_person(rig, expect):
+    """Case 17."""
+    canary = rig.canary()
+    rig.long_seat(canary)
+    child = rig.fork(canary)
+    expect(17, 'the child seats', wait_for(rig.seated), True)
+    canary.attach(newest_run(rig.env))
+    stopped, _out, _err = quiet(
+        lambda: command(['stop'], env=rig.env, table={100: (1, ['sh'])}, pid=100))
+    code = rig.reap(child)
+    with open(rig.path('child.out'), encoding='utf-8') as f:
+        out = f.read()
+    expect(17, 'a person stops a run', (stopped, code, first(out), canary.held()),
+           (0, 1, 'canary failed: stopped by a person', []))
+
+
+def check_busy(rig, expect):
+    """Case 18."""
+    _junior, module = modules()
+    state = module.default_state_path(rig.env)
+    module.set_gate(module.PAUSED, state)
+    code, _out, err = quiet(rig.canary().run)
+    expect(18, 'a paused fleet', (code, 'paused' in err), (2, True))
+    expect(18, 'no run folder', newest_run(rig.env), None)
+    module.set_gate(module.STARTED, state)
+    os.makedirs(canary_folder(rig.env))
+    fd = os.open(os.path.join(canary_folder(rig.env), 'canary.lock'), os.O_RDWR | os.O_CREAT)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        code, _out, err = quiet(rig.canary().run)
+    finally:
+        os.close(fd)
+    expect(18, 'another canary', (code, err), (2, 'canary: another canary runs\n'))
+    expect(18, 'no run folder', os.listdir(canary_folder(rig.env)), ['canary.lock'])
+
+
+def check_no_session(rig, expect):
+    """Case 19."""
+    for label, printed, line in (
+            ('the launcher says why, then its usage',
+             'echo "opencode_junior: no slot for you" >&2\necho "    usage of the launcher" >&2\n',
+             'opencode_junior: no slot for you'),
+            ('no line says it is the launcher',
+             'echo first\necho "no slot for you" >&2\n', 'no slot for you')):
+        canary = rig.canary()
+        canary.launcher = rig.path('launcher')
+        with open(canary.launcher, 'w', encoding='utf-8') as f:
+            f.write(f'#!/bin/sh\n{printed}exit 1\n')
+        os.chmod(canary.launcher, 0o755)
+        code, out, _err = quiet(canary.run)
+        expect(19, label, (code, first(out)), (1, f'canary failed: start failed: {line}'))
+
+
+def check_damaged(rig, expect):
+    """Case 20."""
+    canary = rig.canary(seconds=2)
+    found = []
+
+    def then(seat):
+        rig.row(seat)
+        rig.child_pid()
+        found.append(rig.launcher_of(canary, seat))
+        with open(canary.state_path(), 'w', encoding='utf-8') as f:
+            f.write('{')
+
+    rig.after_start(canary, then)
+    try:
+        code, out, _err = quiet(canary.run)
+    except Exception as err:
+        code, out = repr(err), ''
+    pid, start = found[0]
+    expect(20, 'the gate cannot be closed',
+           (code, any(line.startswith('gate not closed: ') for line in out.split('\n')),
+            start is not None and process_start(pid) != start),
+           (1, True, True))
+
+
+def check_terminal(rig, expect):
+    """Case 21."""
+    # the window is short, so three tries
+    for attempt in range(3):
+        canary = rig.canary()
+        before = newest_run(rig.env)
+        child = rig.fork(canary, group=True)
+        seat_lock = []
+
+        def seat_locked():
+            folder = newest_run(rig.env)
+            if folder == before:
+                return False
+            canary.attach(folder)
+            seat_lock.extend(canary.sessions())
+            return bool(seat_lock)
+
+        deadline = time.monotonic() + 20
+        while not seat_locked() and time.monotonic() < deadline:
+            time.sleep(0.001)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(child, signal.SIGINT)
+        code = rig.reap(child)
+        with open(rig.path('child.out'), encoding='utf-8') as f:
+            out = f.read()
+        expect(21, f'SIGINT to the group, try {attempt + 1}',
+               (bool(seat_lock), code, first(out), canary.held()),
+               (True, 1, 'canary failed: signal SIGINT', []))
+
+
+def check_second_run(rig, expect):
+    """Case 22."""
+    canary = rig.canary()
+    rig.long_seat(canary)
+    child = rig.fork(canary)
+    expect(22, 'the child seats', wait_for(rig.seated), True)
+    canary.attach(newest_run(rig.env))
+    session = next(iter(canary.held()), None)
+    rig.launcher_of(canary, session)
+    os.kill(child, signal.SIGKILL)
+    rig.reap(child)
+    folders = sorted(os.listdir(canary_folder(rig.env)))
+    code, _out, err = quiet(rig.canary(seconds=3).run)
+    expect(22, 'a second run beside the first seat',
+           (code, err, sorted(os.listdir(canary_folder(rig.env)))),
+           (2, f'canary: an earlier canary left {session} running; use script/canary stop\n',
+            folders))
+    stopped, _out, _err = quiet(
+        lambda: command(['stop'], env=rig.env, table={100: (1, ['sh'])}, pid=100))
+    after = rig.ending_seat()
+
+    def then(seat):
+        rig.row(seat)
+        rig.done()
+
+    rig.after_start(after, then)
+    code, out, _err = quiet(after.run)
+    expect(22, 'a run after the stop', (stopped, code, first(out)), (0, 0, 'canary ended'))
+
+    broken = os.path.join(canary_folder(rig.env), '0')
+    os.makedirs(os.path.join(broken, 'cache', 'agent_workflow', 'opencode'))
+    with open(os.path.join(broken, 'cache', 'agent_workflow', 'opencode', 'sessions'), 'w',
+              encoding='utf-8'):
+        pass
+    folders = sorted(os.listdir(canary_folder(rig.env)))
+    code, _out, err = quiet(rig.canary(seconds=3).run)
+    expect(22, 'sessions that cannot be listed',
+           (code, err, sorted(os.listdir(canary_folder(rig.env)))),
+           (2, f'canary: cannot read the sessions of {broken}\n', folders))
+
+
+def check_commit(rig, expect):
+    """Case 23."""
+    checkout = rig.path('checkout')
+    plain = rig.path('plain')
+    os.makedirs(plain)
+    tracked = os.path.join(checkout, 'tracked')
+
+    def git(*args):
+        return subprocess.run(
+            ['git', '-C', checkout, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
+             *args], check=True, capture_output=True, text=True, timeout=30).stdout.strip()
+
+    def write(path, text):
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(text)
+
+    os.makedirs(checkout)
+    git('init', '-q')
+    write(tracked, 'one\n')
+    git('add', 'tracked')
+    git('commit', '-q', '-m', 'one')
+    head = git('rev-parse', 'HEAD')
+    launcher = rig.path('launcher')
+    write(launcher, '#!/bin/sh\nexit 1\n')
+    os.chmod(launcher, 0o755)
+
+    def check(label, path, changes, line):
+        canary = rig.canary()
+        canary.launcher, canary.checkout = launcher, path
+        _code, out, _err = quiet(canary.run)
+        junior, _module = modules()
+        record = junior.read_state(os.path.join(canary.folder, 'run.json')) or {}
+        expect(23, label,
+               (record.get('changes'), [l for l in out.split('\n') if l.startswith('commit ')]),
+               (changes, [line]))
+
+    check('a clean checkout', checkout, 'none', f'commit {head}')
+    write(tracked, 'two\n')
+    check('an edited file', checkout, 'uncommitted', f'commit {head} with uncommitted changes')
+    write(tracked, 'one\n')
+    write(os.path.join(checkout, 'untracked'), '')
+    check('an untracked file', checkout, 'uncommitted', f'commit {head} with uncommitted changes')
+    git('config', 'status.showUntrackedFiles', 'no')
+    check('an untracked file that the configuration hides', checkout, 'uncommitted',
+          f'commit {head} with uncommitted changes')
+    check('no repository', plain, 'unknown', 'commit unknown, changes unknown')
+
+    canary = rig.ending_seat()
+    canary.checkout = checkout
+
+    def then(seat):
+        rig.row(seat)
+        git('commit', '-q', '--allow-empty', '-m', 'two')
+        rig.done()
+
+    rig.after_start(canary, then)
+    code, lines, _sessions = run_of(canary)
+    expect(23, 'a commit made during the run', (code, lines[0]),
+           (1, 'canary failed: the checkout changed during the run'))
+
+
+def check_settings(rig, expect):
+    """Case 24."""
+    global OWNER_CONFIG_PATH
+    _junior, module = modules()
+    config = load_file('repo_owner_config',
+                       os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'config.py'))
+    with open(OWNER_CONFIG_PATH, encoding='utf-8') as f:
+        shipped = f.read()
+    lease = 'repository = "nifeos/agent_workflow"\n'
+    texts = (('no lease line', shipped.replace(lease, '')),
+             ('two lease lines', shipped.replace('repository = ""\n', lease)),
+             ('no claim line', shipped.replace('command = "script/claim"\n', '')),
+             ('the lease line in [outbox] alone',
+              shipped.replace(lease, '').replace('repository = ""\n', lease)))
+    for label, text in texts:
+        try:
+            owner_config(REPOSITORY, text)
+            refused = False
+        except ValueError:
+            refused = True
+        expect(24, label, (text != shipped, refused), (True, True))
+
+    saved = OWNER_CONFIG_PATH
+    unfit = rig.path('unfit.toml')
+    with open(unfit, 'w', encoding='utf-8') as f:
+        f.write(texts[0][1])
+    try:
+        for label, path in (('a text that does not fit', unfit),
+                            ('a file that cannot be read', rig.path('absent.toml'))):
+            OWNER_CONFIG_PATH = path
+            code, _out, err = quiet(rig.canary().run)
+            expect(24, f'run with {label}',
+                   (code, err.startswith(f'canary: {OWNER_CONFIG_NAME}: '),
+                    os.path.exists(canary_folder(rig.env))), (2, True, False))
+    finally:
+        OWNER_CONFIG_PATH = saved
+
+    os.makedirs(canary_folder(rig.env), exist_ok=True)
+    canary = rig.canary(sessions=3)
+    canary.prepare()
+    policy = module.load_policy(env=canary.env, announce=False)
+    expect(24, 'the policy',
+           tuple(policy[key] for key in (
+               'slots', 'per_owner', 'disk_floor_gb', 'unfinished_exempt', 'reserve_usd')),
+           (4, 4, 0, [REPOSITORY], module.DEFAULTS['reserve_usd']))
+    wanted = config.load(env={})
+    wanted['lease']['repository'] = REPOSITORY
+    wanted['claim']['command'] = ''
+    expect(24, 'the owner settings', config.load(env=canary.env), wanted)
+
+
+def run_of(canary):
+    """`(exit code, the report's lines, the sessions)` of a run."""
+    code, out, _err = quiet(canary.run)
+    return code, out.split('\n'), canary.sessions()
+
+
+def chain_case(rig, expect, number, label, kind, reason, started, count=None, then=None,
+               **keywords):
+    """Run one chain in a rig of its own; `then(canary)` changes its files before the host's part
+    that follows `count` starts. Return the body `pr edit` got and the canary's `pr view` and
+    `pr edit` calls."""
+    other = Rig(os.path.dirname(rig.tmp), f'{rig.name}-{label.replace(" ", "-")}')
+    found = {}
+    try:
+        canary = getattr(other, kind)(**keywords)
+        step = canary.next_step
+
+        def changed():
+            if then and len(canary.launched) == count:
+                found.update(session=then(canary))
+            return step()
+
+        canary.next_step = changed
+        code, lines, _sessions = run_of(canary)
+        wanted = reason and f'canary failed: {reason.format(**found)}'
+        expect(number, label, (code, lines[0], len(canary.launched)),
+               (1 if reason else 0, wanted or 'canary ended', started))
+        views, edits = (sum(line.startswith(f'pr {verb}') and ' -R ' in line
+                            for line in other.read('calls').split('\n'))
+                        for verb in ('view', 'edit'))
+        return other.read('edited'), views, edits
+    finally:
+        other.cleanup()
+        os.environ.update(rig.env)
+
+
+def check_chain(rig, expect):
+    """Case 25."""
+    junior, _module = modules()
+    canary = rig.handing_off()
+    code, lines, sessions = run_of(canary)
+    expect(25, 'the chain ends with a merge',
+           (code, lines[0], 'pull request o/r#1 MERGED' in lines, len(sessions),
+            len(canary.launched)), (0, 'canary ended', True, 4, 3))
+    if len(canary.launched) != 3:
+        return
+    before, after = rig.read('body'), rig.read('edited')
+    owner = junior.OWNER_LINE.search(before)[1]
+    since = r'`[^`]*` since [0-9T:-]+Z'
+    expect(25, 'the owner line is released',
+           (re.sub(since, 'X', after, count=1), '`none` since ' in after, owner in after),
+           (re.sub(since, 'X', before, count=1), True, False))
+    brief = rig.read(os.path.join(canary.folder, 'return-1.md'))
+    expect(25, 'the returning brief',
+           (brief.startswith(f"junior {canary.launched[1]['session']} done o/r#1\n"),
+            '\n\n' + passes().RETURN_MAY_ARM + '\n\n' in brief,
+            brief.endswith(canary.rules())), (True, True, True))
+    # the comparisons with `rules` would pass without the item that names the checkout
+    named = f'at {ROOT}. Run every script'
+    expect(25, 'the briefs name the checkout',
+           [named in text for text in (brief, rig.read(os.path.join(canary.folder, 'brief.md')))],
+           [True, True])
+
+
+def check_waited(rig, expect):
+    """Case 26."""
+    def lane(pull_request):
+        return {'lane': {'FAKE_OPENCODE_SAY':
+                         f'WAITING final-review on {pull_request}\\nI wait for it.'}}
+
+    canary = rig.chain(lane=lane('o/r#1'))
+    code, lines, sessions = run_of(canary)
+    expect(26, 'a waited review gets a senior',
+           (code, lines[0], len(sessions), len(canary.launched)), (0, 'canary ended', 3, 2))
+    brief = rig.read(os.path.join(canary.folder, 'return-1.md'))
+    expect(26, 'its brief', brief, '\n'.join((
+        WAITED_BRIEF.format(pull_request='o/r#1', kind='final'),
+        passes().RETURN_MAY_ARM + '\n', canary.rules())))
+    expect(26, 'it names the checkout', f'at {ROOT}. Run every script' in brief, True)
+
+    chain_case(rig, expect, 26, 'another repository', 'chain', None, 1, lane=lane('o/s#1'))
+    chain_case(rig, expect, 26, 'the session limit', 'chain', 'sessions 3 over 2', 1,
+               lane=lane('o/r#1'), sessions=2)
+
+
+def check_host_refusals(rig, expect):
+    """Case 27."""
+    junior, _module = modules()
+    exits = {'FAKE_OPENCODE_ZOMBIE': '0.1'}
+    waits = {'lane': {'FAKE_OPENCODE_SAY': 'WAITING plan-review on o/r#1'}}
+    two = {'seat_lanes': ('one', 'two')}
+
+    def rewrite(canary, session=None, text=None, **changes):
+        session = session or canary.launched[-1]['session']
+        path = canary.session_file(session, '.json')
+        rig.write(path, json.dumps(dict(junior.read_state(path), **changes))
+                  if text is None else text)
+        return session
+
+    def lane_of(canary):
+        return next(session for session in canary.sessions() if junior.read_state(
+            canary.session_file(session, '.json')).get('issue'))
+
+    def hand_off(canary, text):
+        rig.write(canary.session_file('ses_bad', junior.HAND_OFF), text)
+
+    case = functools.partial(chain_case, rig, expect, 27)
+
+    case('a returning senior exits 3', 'handing_off', 'senior-engineer exit 3', 3, senior=exits)
+    case('a seat lane exits 3', 'chain', 'senior-engineer exit 3', 1, lane={'lane': exits})
+    case('a senior is gone', 'chain', 'senior-engineer launcher gone', 2, 2,
+         lambda c: rewrite(c, status='running', exit=None), lane=waits)
+    case('a seat lane is gone', 'chain', 'senior-engineer launcher gone', 1, 1,
+         lambda c: rewrite(c, lane_of(c), status='running', exit=None), **two)
+    case('the seat state is damaged', 'chain', 'cannot read the state of {session}', 1, 1,
+         lambda c: rewrite(c, text='{'))
+    case('a lane state is damaged', 'chain', 'cannot read the state of {session}', 1, 1,
+         lambda c: rewrite(c, lane_of(c), '{'), **two)
+    case('a damaged hand-off', 'chain', 'cannot read the hand-off of ses_bad', 1, 1,
+         lambda c: hand_off(c, '{'))
+    case('a hand-off elsewhere', 'chain', 'o/s#1 is not in o/r', 1, 1,
+         lambda c: hand_off(c, '{"pull_request": "o/s#1"}'))
+    case('a junior elsewhere', 'handing_off', 'o/s#1 is not in o/r', 2, 2,
+         lambda c: rewrite(c, pull_request='o/s#1'))
+    # the launcher checks the owner line before the junior runs, so the junior changes it
+    def becomes(name, body):
+        return f'cp "{rig.write(name, body)}" body'
+
+    edited, _views, _edits = case('another owner', 'handing_off', 'o/r#1 is owned by another', 2,
+                          junior=becomes('other', '**Lane:** `x` · **Owner:** `claude-code@h/x`'))
+    expect(27, 'its line is left', edited, '')
+    case('no owner line', 'handing_off', 'o/r#1 has no owner line', 2,
+         junior=becomes('none', 'Text.'))
+    for failures, reason, started in ((99, 'cannot read o/r#1', 2), (2, None, 3)):
+        _edited, views, _edits = case(f'{failures} failed reads', 'handing_off', reason, started,
+                              junior=f'echo {failures} > fail')
+        expect(27, f'the reads after {failures} failures', views, TRIES)
+    for label, started, junior_runs in (
+            ('a closed pull request', 2, 'echo CLOSED > pr-state'),
+            ('a released line', 3, becomes('released', '**Lane:** `x` · **Owner:** `none`'))):
+        edited, _views, edits = case(label, 'handing_off', None, started, junior=junior_runs)
+        expect(27, f'no edit for {label}', (edited, edits), ('', 0))
+    _edited, _views, edits = case('a failed release', 'handing_off', 'cannot release o/r#1', 2,
+                                  junior='touch noedit')
+    expect(27, 'the edits that failed', edits, TRIES)
+
+    canary = rig.canary(sessions=1)
+    os.makedirs(canary_folder(rig.env), exist_ok=True)
+    canary.prepare()
+    os.makedirs(os.path.join(canary.logs(), 'sessions'))
+    rig.write(canary.session_file('ses_there', '.lock'), '')
+    canary.launcher = rig.write('launcher', '#!/bin/sh\necho session ses_there\n')
+    os.chmod(canary.launcher, 0o755)
+    expect(27, 'a start that adds no session', canary.start([], new=False), 'ses_there')
+    expect(27, 'a start that adds one', (canary.start([]), canary.reason),
+           (None, 'sessions 2 over 1'))
+
+    def start_junior(session, failures, limit=9):
+        """`(result, reason, launcher calls)` over a launcher that fails `failures` times."""
+        canary.limits['sessions'], canary.reason = limit, None
+        count = rig.write('count', '')
+        rig.write('launcher', f'#!/bin/sh\necho >> "{count}"\n'
+                  f'[ $(wc -l < "{count}") -gt {failures} ] || '
+                  '{ echo "opencode_junior: not now"; exit 1; }\necho session ses_there\n')
+        rig.write(canary.session_file(session, junior.HAND_OFF), '{"pull_request": "o/r#1"}')
+        result = quiet(lambda: canary.start_junior(session))[0]
+        return result, canary.reason, rig.read('count').count('\n')
+
+    expect(27, 'two failed junior-starts', start_junior('ses_new', 2), ('ses_there', None, 3))
+    expect(27, 'a junior-start that always fails', start_junior('ses_new', 99),
+           (None, 'start failed: opencode_junior: not now', TRIES))
+    expect(27, 'a continued junior at the limit', start_junior('ses_there', 0, 1),
+           ('ses_there', None, 1))
+    expect(27, 'a new junior at the limit', start_junior('ses_new', 0, 1),
+           (None, 'sessions 2 over 1', 0))
+
+
+def check_outcome(rig, expect):
+    """Case 28."""
+    def run(pulls, **limits):
+        for name in ('seat.done', 'calls'):
+            rig.write(name, '')
+            os.remove(rig.path(name))
+        canary = rig.ending_seat(pulls)
+        canary.limits.update(limits)
+
+        def then(seat):
+            rig.row(seat)
+            rig.done()
+
+        rig.after_start(canary, then)
+        code, lines, _sessions = run_of(canary)
+        return code, lines, rig.read('calls').count('\n')
+
+    for label, pulls in (('only an open one', (('OPEN', '2999-01-01T00:00:00Z'),)),
+                         ('one merged before the run', (('MERGED', '2000-01-01T00:00:00Z'),)),
+                         ('no pull request', ())):
+        code, lines, _calls = run(pulls)
+        expect(28, label, (code, lines[0]), (1, 'canary failed: no pull request merged'))
+    code, lines, calls = run(None)
+    expect(28, 'a list that cannot be read', (code, lines[0], calls),
+           (1, 'canary failed: cannot read the pull requests of o/r', TRIES))
+    code, lines, calls = run((), flash_tokens=1)
+    expect(28, 'a run that passed a limit',
+           (code, lines[0], calls, 'pull requests not read' in lines),
+           (1, 'canary failed: flash tokens 15 over 1', 0, True))
+
+
+def check_record(rig, expect):
+    """Case 29."""
+    stable = load_file('stable', os.path.join(ROOT, 'script', 'stable'))
+    commit = 'a' * 40
+    good = ('canary ended', 'repository o/r', f'commit {commit}', 'pull request o/r#1 MERGED',
+            'pull request o/r#2 MERGED')
+    calls = []
+    fails = []
+
+    def gh(args, body=None):
+        calls.append((args, json.loads(body)))
+        if fails:
+            return 1, '', 'gh: Bad Gateway (HTTP 502)\n'
+        answer = ({'state': 'success'} if args[3].endswith('/statuses')
+                  else {'id': 1, 'sha': commit})
+        return 0, json.dumps(answer), ''
+
+    def record():
+        calls.clear()
+        return quiet(lambda: command(['record'], env=rig.env, table={100: (1, ['sh'])}, pid=100))
+
+    def report(*lines):
+        with open(os.path.join(folder, 'report.txt'), 'w', encoding='utf-8') as f:
+            f.write('\n'.join(lines) + '\n')
+
+    def refused(label, why):
+        code, out, err = record()
+        expect(29, label, (code, out, err, calls), (2, '', f'canary: {why}\n', []))
+
+    def without(start, *instead):
+        return [line for line in good if not line.startswith(start)] + list(instead)
+
+    saved, stable.run_gh = stable.run_gh, gh
+    try:
+        refused('no run folder', 'no run to record')
+        folder = os.path.join(canary_folder(rig.env), '20260101T000000.000000Z')
+        os.makedirs(folder)
+        write_file(os.path.join(folder, 'run.json'), '{}\n')
+        refused('no report', 'the newest run has no report')
+        report('canary failed: no pull request merged', *good[1:])
+        refused('a failed run',
+                'the newest run did not pass: canary failed: no pull request merged')
+        for line in ('still runs ses_a', 'gate not closed: no state'):
+            report(*good, line)
+            refused(line, f'the newest run did not stop cleanly: {line}')
+        for changes in (' with uncommitted changes', ', changes unknown'):
+            report(*without('commit ', f'commit {commit}{changes}'))
+            refused(changes, 'the newest run did not test one known commit')
+        report(*without('pull request ', 'pull request o/r#1 OPEN'))
+        refused('no merged pull request', 'the newest run names no merged pull request')
+
+        report(*good)
+        code, out, err = record()
+        expect(29, 'a passed run', (code, out, err, len(calls)),
+               (0, f'recorded {commit}: o/r#1\n', '', 2))
+        sent = calls[0][1] if calls else {}
+        expect(29, 'what is sent',
+               (sent.get('environment'), sent.get('ref'),
+                sent.get('payload', {}).get('pull_request')),
+               ('canary', commit, 'o/r#1'))
+        fails.append(True)
+        code, out, err = record()
+        expect(29, 'GitHub fails', (code, out, err.startswith('canary: gh ')), (1, '', True))
+    finally:
+        stable.run_gh = saved
+
+
+def selftest():
+    """Every case over the stand-ins, in scratch folders: no model and no network."""
+    saved = dict(os.environ)
+    failures = []
+    cases = set()
+
+    def expect(case, label, got, want):
+        cases.add(case)
+        if got != want:
+            failures.append(f'case {case}, {label}: got {got!r}, want {want!r}')
+
+    checks = (check_refusals, check_sessions, check_tokens, check_opus, check_time,
+              check_reused, check_isolation, check_unreadable, check_killed, check_ends,
+              check_guard, check_signal, check_person, check_busy, check_no_session,
+              check_damaged, check_terminal, check_second_run, check_commit, check_settings,
+              check_chain, check_waited, check_host_refusals, check_outcome, check_record)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, 'bin'))
+            calls = os.path.join(tmp, 'gh.calls')
+            gh = (f'#!/bin/sh\necho "$@" >> "{calls}"\n'
+                  '[ -n "${FAKE_GH:-}" ] && exec sh "$FAKE_GH" "$@"\nexit 1\n')
+            for name, text in (('gh', gh),
+                               ('claude', FAKE_CLAUDE)):
+                with open(os.path.join(tmp, 'bin', name), 'w', encoding='utf-8') as f:
+                    f.write(text)
+                os.chmod(os.path.join(tmp, 'bin', name), 0o755)
+            with open(os.path.join(tmp, 'policy.toml'), 'w', encoding='utf-8') as f:
+                # the exempt repository keeps the launcher's cap on unfinished pull requests from
+                # reading GitHub
+                f.write('[host]\nslots = 6\nper_owner = 6\ndisk_floor_gb = 0\n'
+                        'unfinished_exempt = ["o/r"]\n'
+                        'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
+                        '[queue]\norder = "oldest-waiting-first"\n')
+            for check in checks:
+                rig = None
+                try:
+                    rig = Rig(tmp, check.__name__)
+                    check(rig, expect)
+                except Exception:
+                    failures.append(f'{check.__name__}: {traceback.format_exc()}')
+                finally:
+                    if rig is not None:
+                        rig.cleanup()
+            made = ''
+            if os.path.exists(calls):
+                with open(calls, encoding='utf-8') as f:
+                    made = f.read()
+            expect(15, 'gh was called on o/r alone', [line for line in made.splitlines()
+                if not re.match(r'pr (list|view|edit) (.* )?(-R|--repo) o/r( |$)', line)], [])
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+    if failures:
+        for failure in failures:
+            print(f'canary selftest: {failure}', file=sys.stderr)
+        return 1
+    print(f'canary selftest: {len(cases)} cases pass')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))
