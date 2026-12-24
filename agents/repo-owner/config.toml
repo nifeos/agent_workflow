@@ -62,8 +62,8 @@ bots = ["dependabot[bot]", "github-actions[bot]", "nife-smelter[bot]", "partsfou
 review_bots = ["nifeos-reviewer[bot]"]
 # Bot logins whose `WAITING` line counts as a lane's wait and whose own pull request is read as a
 # lane (`script/stale_lanes`), beside the members of the organizations. Such a login also counts as
-# an author whose pull request or issue states its security class (`script/security_senior.py`), and
-# is trusted for nothing else. It holds the App that mints the tokens of the roles that post a wait
+# an author whose pull request or issue states its security class and as the account that sets the
+# label `security` on an issue (`script/security_senior.py`), and is trusted for nothing else. It holds the App that mints the tokens of the roles that post a wait
 # (`script/role_permissions.toml`).
 wait_bots = ["nifeos-agents[bot]"]
 # A human member applies this label to accept an outside issue. It counts only when the timeline's

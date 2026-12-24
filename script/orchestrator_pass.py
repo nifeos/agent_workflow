@@ -10063,6 +10063,136 @@ Recommendation: A, because the work so far stays and only this cause holds it.
                 r = once()
                 expect('pass drain ignores kept',
                        (r.commands.made(), module.snapshot()['queue']), ([('drain',)], []))
+
+            # -- the proof of a security issue (#495) --
+
+            security = junior.load_beside('security_senior', junior.SECURITY_SENIOR_PATH)
+            proof_triage, proof_deps, proof_trust = (junior.load_repo_script(name)
+                                                     for name in ('triage', 'deps', 'trust'))
+            lists = proof_trust.Trust(
+                members=frozenset(('m',)),
+                bots=frozenset(shipped.settings['trust']['bots']),
+                settings=shipped.settings['trust'])
+            set_at = '2026-11-30T10:00:00Z'
+
+            def event(actor='m', what='labeled', at=set_at):
+                return {'event': what, 'created_at': at, 'label': 'security',
+                        'actor': {'login': actor, 'type': 'User'}, 'app': False}
+
+            class ProofGh:
+                """`gh` for what the proof of an issue reads, of the one issue `o/r#1`."""
+
+                def __init__(self, labels=('triaged', 'security'), author='m', body='',
+                             events=None, listed=True, closers=(), fails=False, over=False):
+                    self.labels, self.author, self.body = list(labels), author, body
+                    self.events = [event()] if events is None else events
+                    self.listed, self.closers = listed, list(closers)
+                    self.fails, self.over = fails, over
+
+                def __call__(self, *args, input_text=None):
+                    if self.fails:
+                        raise junior.Failure('gh: no')
+                    names = [{'name': name} for name in self.labels]
+                    if 'query=' + proof_triage.ISSUES_QUERY in args:
+                        node = {'number': 1, 'title': 't', 'labels': {'nodes': names},
+                                'assignees': {'nodes': []}, 'createdAt': set_at,
+                                'body': self.body, 'comments': {'nodes': []},
+                                'author': {'__typename': 'User', 'login': self.author}}
+                        return json.dumps([{'data': {'repository': {'issues': {
+                            'nodes': [node] if self.listed else []}}}}])
+                    if 'query=' + proof_deps.REFUSALS_QUERY in args:
+                        return json.dumps({'data': {'repository': {'issue': {
+                            'blockedBy': {'nodes': []},
+                            'closedByPullRequestsReferences': {'nodes': []},
+                            'timelineItems': {'nodes': [
+                                {'source': one} for one in self.closers]}}}}})
+                    if args[:2] == ('issue', 'list'):
+                        return json.dumps([{
+                            'number': 1, 'body': self.body, 'blockedBy': {'nodes': []},
+                            'author': {'login': self.author, 'is_bot': False}, 'labels': names}])
+                    if args[:2] == ('pr', 'list'):
+                        return '[]'
+                    if args[:2] == ('api', 'repos/o/r/issues/2'):
+                        return json.dumps({'state': 'open', 'state_reason': None,
+                                           'closed_at': None, 'pull_request': None})
+                    if args[:2] == ('api', 'repos/o/r/issues/1'):
+                        return json.dumps({
+                            'number': 1, 'author': self.author, 'author_type': 'User',
+                            'labels': self.labels, 'pull_request': False})
+                    path = 'repos/o/r/issues/1/timeline?per_page=100&page='
+                    if args[:1] == ('api',) and args[1].startswith(path):
+                        events = self.events
+                        if self.over:
+                            events = events * proof_trust.PAGE_SIZE
+                        return ''.join(json.dumps(one) + '\n' for one in [len(events), *events])
+                    raise AssertionError(f'the proof made an unknown call: {args}')
+
+            def proved(gh, withheld=None):
+                real = proof_triage.gh, proof_deps.gh, proof_deps.edges_and_withheld
+                proof_triage.gh = proof_deps.gh = gh
+                if withheld is not None:
+                    proof_deps.edges_and_withheld = lambda *_args: ([], withheld)
+                try:
+                    reason, at, issue = security.issue_refusal(
+                        'o/r', 1, proof_triage, proof_deps, proof_trust, shipped.settings,
+                        lists, gh)
+                    return reason, at, None if issue is None else issue['number']
+                except Exception as err:
+                    return 'raised', type(err).__name__, str(err)
+                finally:
+                    proof_triage.gh, proof_deps.gh, proof_deps.edges_and_withheld = real
+
+            def refused_as(reason):
+                return reason, None, None
+
+            untrusted = refused_as('the label security was not set by a trusted account')
+            unset = refused_as('no event shows who set the label security')
+            part_of = {'state': 'OPEN', 'body': '**Lane:** x\n\nPart of #1\n', 'number': 9,
+                       'headRefName': 'x', 'repository': {'nameWithOwner': 'o/r'}}
+            expect('issue proof: a sound issue', proved(ProofGh()), (None, set_at, 1))
+            expect('issue proof: labelled by a wait bot',
+                   proved(ProofGh(events=[event('nifeos-agents[bot]')])), (None, set_at, 1))
+            expect('issue proof: no label',
+                   proved(ProofGh(labels=['triaged'])),
+                   refused_as('it does not carry the label security'))
+            expect('issue proof: labelled by an outsider',
+                   proved(ProofGh(events=[event('x')])), untrusted)
+            expect('issue proof: labelled by a bot that is no wait bot',
+                   proved(ProofGh(events=[event('nife-smelter[bot]')])), untrusted)
+            expect('issue proof: removed and set again by an outsider',
+                   proved(ProofGh(events=[
+                       event(at='2026-11-28T10:00:00Z'),
+                       event(what='unlabeled', at='2026-11-29T10:00:00Z'), event('x')])),
+                   untrusted)
+            expect('issue proof: removed after it was set',
+                   proved(ProofGh(events=[
+                       event(at='2026-11-29T10:00:00Z'), event(what='unlabeled')])), unset)
+            expect('issue proof: a timeline over the limit',
+                   proved(ProofGh(over=True)), refused_as('its history is too long to read'))
+            expect('issue proof: an unaccepted issue of an outsider',
+                   proved(ProofGh(author='x')),
+                   refused_as('its author is not trusted and nobody has accepted it'))
+            expect('issue proof: a body line and no label',
+                   proved(ProofGh(labels=['triaged'], body='Security: yes\n')),
+                   refused_as('it does not carry the label security'))
+            expect('issue proof: held',
+                   proved(ProofGh(labels=['triaged', 'security', 'blocked'])),
+                   refused_as('it is not ready: it is not triaged, is held, or is claimed'))
+            expect('issue proof: a closed issue',
+                   proved(ProofGh(listed=False)), refused_as('it is not an open issue'))
+            expect('issue proof: an edge into it',
+                   proved(ProofGh(body='Blocked by: #2\n')), refused_as('another issue blocks it'))
+            expect('issue proof: withheld',
+                   proved(ProofGh(), withheld=['o/r#1']),
+                   refused_as('its Dependencies field was not read'))
+            expect('issue proof: an open pull request',
+                   proved(ProofGh(closers=[part_of])),
+                   refused_as('test 4 refuses it: o/r#9 OPEN'))
+            many = [dict(part_of, number=number) for number in range(100, 130)]
+            expect('issue proof: a long test 4 refusal is cut',
+                   len(proved(ProofGh(closers=many))[0]), len('test 4 refuses it: ') + 200)
+            expect('issue proof: gh fails',
+                   proved(ProofGh(fails=True))[0], 'raised')
         finally:
             signal.signal(signal.SIGINT, interrupt)
             for name, value in saved.items():
