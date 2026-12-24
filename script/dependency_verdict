@@ -2,8 +2,10 @@
 """The verdict of a dependency review, as code the reviewer and the shepherd both run.
 
     script/dependency_verdict marker
-    script/dependency_verdict line <nothing-flagged|flagged> <sha>
+    script/dependency_verdict line <nothing-flagged|needs-lane|flagged> <sha>
     script/dependency_verdict read <owner>/<repo>#<N> [--trust <login>]
+    script/dependency_verdict stall <owner>/<repo>#<N> [--trust <login>]
+    script/dependency_verdict own <crate> <old version> <new version>
     script/dependency_verdict --selftest
 
 A `pull-request-reviewer` in dependency mode (agents/pull-request-reviewer.md) reviews the upstream
@@ -14,9 +16,11 @@ so its format is code both sides run and not prose one side parses.
 `marker` prints the first line every dependency review starts with, and exits 0.
 
 `line <word> <sha>` prints the last line every dependency review ends with:
-`Dependency verdict: nothing flagged at <sha>` or `Dependency verdict: flagged at <sha>`. `<sha>` is
-the 40 hexadecimal digits of the pull request's head commit. Any other word or SHA, or a wrong
-number of arguments, prints the usage and exits 2.
+`Dependency verdict: nothing flagged at <sha>`, `Dependency verdict: needs a lane at <sha>` or
+`Dependency verdict: flagged at <sha>`. `<sha>` is the 40 hexadecimal digits of the pull request's
+head commit. Any other word or SHA, or a wrong number of arguments, prints the usage and exits 2.
+`needs a lane` means that nothing is flagged and that callers in the repository must change for the
+new version.
 
 `read <target> [--trust <login>]` reads the pull request and its reviews with `gh`, and prints one
 line, then exits with the code below. The trusted login is `--trust`'s value, else the output of
@@ -25,6 +29,7 @@ request. The line is one of:
 
     nothing-flagged <target> <head> <review url>      exit 0
     flagged <target> <head> <review url>              exit 3
+    needs-lane <target> <head> <review url>           exit 7
     none <target> <head> no-review                    exit 4
     none <target> <head> older-head <commit>          exit 4
     none <target> <head> malformed <review url>       exit 4
@@ -44,30 +49,103 @@ The order of the rules:
    with a verdict line that names the head. Otherwise: `malformed`.
 6. Its verdict is the answer. A pending review (no `submitted_at`) is never a candidate.
 
-Exit 1, with one line on stderr, when `gh` fails or its answer lacks a field used here; exit 2 on
-bad usage. `--selftest` runs the cases below with no network call and prints
-`dependency_verdict selftest: <n> cases pass`, or one line per failing case on stderr and exits 1.
+`stall <target> [--trust <login>]` says what to do about the `@dependabot` commands on a pull
+request, since a command can be lost before it reaches Dependabot. It reads the pull request, the
+head commit (`commit.committer.date` is the head's time), the base branch (`commit.sha` is the base;
+never the pull request's `base.sha`, which goes stale) and all comments. A pull request that is not
+open is `closed` (exit 5) and one Dependabot did not open is `refused` (exit 6), as in `read`.
+Otherwise it takes the comments by the trusted login that were created after the head's time and
+whose first line, without trailing white space, is `@dependabot rebase` or `@dependabot recreate`,
+or opens with `Dependabot stall:` or `Ask:`. It orders them by `created_at`, then `id`. An `Ask:` is
+taken only when a command is among the comments taken before it: any other belongs to a flagged
+review. The newest decides, and each line below exits 0:
+
+    newest taken comment                                  prints
+    none                                                  clear <target>
+    an `Ask:`                                             asked <target> <comment url>
+    a stall note ending `is at <sha>`, the base now       parked <target> <comment url>
+    any other stall note                                  rebase <target>
+    a command under 60 minutes old                        wait <target>
+    `rebase`, 60 minutes old or more                      recreate <target>
+    `recreate`, as old, with no stall note taken          note <target> Dependabot stall: recreate
+        at <created_at> got no new head; <base ref> is at <base sha>
+    the same, with a stall note taken                     ask <target> <command> at <created_at>,
+        for each command taken, oldest first, joined by `,`
+
+`own <crate> <old version> <new version>` says whether a crate bump is a bump of our own crate.
+Neither the crate's name nor its `repository` field counts, because any publisher chooses both. It
+prints `own <crate> <new> <repository> <sha> <checksum>` (exit 0) only when every line below holds,
+and `third-party <crate> <new> <reason>` (exit 3) otherwise. A crate is `[A-Za-z0-9_-]+` and a
+version `[0-9A-Za-z.+-]+`; anything else is bad usage. Lines 1, 2, 4 and 5 are judged before
+anything is read from a repository the crate names.
+
+1. crates.io names the crate and each version exactly as asked.
+2. The new version has `published_by` null and `trustpub_data` with `provider` `github` and a
+   `repository` whose owner is exactly `nifeos` or `partsfoundry`. crates.io writes this field from
+   the token GitHub signs for the workflow run.
+3. GitHub answers `repos/<that repository>` with the same `full_name`: it has not moved.
+4. The old version was published in the same way from a repository of either organization, or by a
+   user who is one of the crate's owners now and passes line 5.
+5. Owners now: at least one is the team `github:nifeos:crate-maintainers` or
+   `github:partsfoundry:crate-maintainers`; each other team is one of these two; each user has
+   `github_username_matches` true and is a member of nifeos or partsfoundry.
+6. The commit in `trustpub_data.sha` is on the repository's default branch.
+7. The archive is that commit: its SHA-256 is the `checksum` crates.io gives; `.cargo_vcs_info.json`
+   names the same commit and is not `dirty`; each file equals the file at that path in the commit's
+   tree by its git blob hash. `Cargo.toml.orig` is compared with `Cargo.toml`. Only
+   `.cargo_vcs_info.json` and the generated `Cargo.toml` have no counterpart. The archive is read in
+   memory and never extracted.
+
+Exit 1, with one line on stderr, when a read of GitHub or crates.io fails or its answer lacks a
+field used here; `own` is never the answer then. Exit 2 on bad usage. `--selftest` runs the cases
+below with no network call and prints `dependency_verdict selftest: <n> cases pass`, or one line per
+failing case on stderr and exits 1.
 
 Name: provisional, minted 2026-12-14 (UTC) by lane/reviewer-dependency-mode, with its subcommands,
-the marker and the verdict words.
+the marker and the verdict words. `own`, `stall` and `needs-lane` are provisional, minted
+2026-12-24 (UTC) by lane/304-dependency-review-results.
 """
 
 import contextlib
+import copy
+import datetime
+import hashlib
 import io
 import json
 import re
 import subprocess
 import sys
+import tarfile
+import urllib.parse
+import urllib.request
 
 MARKER = '<!-- pull-request-reviewer: dependency review -->'
-VERDICT = re.compile(r'Dependency verdict: (nothing flagged|flagged) at ([0-9a-f]{40})')
+# Each verdict word: its text in the verdict line, and the exit code `read` answers it with.
+TEXTS = {'nothing-flagged': 'nothing flagged', 'needs-lane': 'needs a lane', 'flagged': 'flagged'}
+CODES = {'nothing-flagged': 0, 'needs-lane': 7, 'flagged': 3}
+VERDICT = re.compile(r'Dependency verdict: (' + '|'.join(TEXTS.values()) + r') at ([0-9a-f]{40})')
 SHA = re.compile(r'[0-9a-f]{40}')
 TARGET = re.compile(r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([0-9]+)')
 DEPENDABOT = 'dependabot[bot]'
+COMMANDS = {'@dependabot rebase': 'rebase', '@dependabot recreate': 'recreate'}
+STALL = 'Dependabot stall:'
+STALL_BASE = re.compile(r'is at ([0-9a-f]{40})$')
+STALL_AFTER = datetime.timedelta(minutes=60)
+CRATE = re.compile(r'[A-Za-z0-9_-]+')
+VERSION = re.compile(r'[0-9A-Za-z.+-]+')
+LOGIN = re.compile(r'[A-Za-z0-9-]+')
+REPOSITORY = re.compile(r'([A-Za-z0-9_.-]+)/([A-Za-z0-9_-][A-Za-z0-9_.-]*)')
+ORGANIZATIONS = ('nifeos', 'partsfoundry')
+TEAMS = tuple(f'github:{name}:crate-maintainers' for name in ORGANIZATIONS)
+AGENT = 'agent_workflow dependency review (https://github.com/nifeos/agent_workflow)'
+CRATES = 'https://crates.io/api/v1/crates'
+ARCHIVES = 'https://static.crates.io/crates'
 USAGE = '''usage:
     script/dependency_verdict marker
-    script/dependency_verdict line <nothing-flagged|flagged> <sha>
+    script/dependency_verdict line <nothing-flagged|needs-lane|flagged> <sha>
     script/dependency_verdict read <owner>/<repo>#<N> [--trust <login>]
+    script/dependency_verdict stall <owner>/<repo>#<N> [--trust <login>]
+    script/dependency_verdict own <crate> <old version> <new version>
     script/dependency_verdict --selftest
 '''
 
@@ -76,14 +154,22 @@ def order(review):
     return (review.get('submitted_at') or '', review.get('id', 0))
 
 
-def assess(pull_request, reviews, trusted, target):
-    """Return (line, code) for one pull request and its reviews."""
-    head = pull_request['head']['sha']
+def unfit(pull_request, target):
+    """Return (line, code) for a pull request no rule here applies to, else None."""
     if pull_request['state'] != 'open':
         return f'closed {target}', 5
     author = pull_request['user']['login']
     if author != DEPENDABOT:
         return f'refused {target} {author}', 6
+    return None
+
+
+def assess(pull_request, reviews, trusted, target):
+    """Return (line, code) for one pull request and its reviews."""
+    head = pull_request['head']['sha']
+    answer = unfit(pull_request, target)
+    if answer:
+        return answer
     candidates = []
     for review in reviews:
         if review['user']['login'] != trusted or not review.get('submitted_at'):
@@ -103,34 +189,97 @@ def assess(pull_request, reviews, trusted, target):
     match = VERDICT.fullmatch(lines[-1]) if lines else None
     if match is None or match.group(2) != head:
         return f'none {target} {head} malformed {url}', 4
-    if match.group(1) == 'nothing flagged':
-        return f'nothing-flagged {target} {head} {url}', 0
-    return f'flagged {target} {head} {url}', 3
+    word = next(w for w, text in TEXTS.items() if text == match.group(1))
+    return f'{word} {target} {head} {url}', CODES[word]
 
 
-def gh_json(args, what):
+def moment(text):
+    return datetime.datetime.fromisoformat(text.replace('Z', '+00:00'))
+
+
+def first_line(comment):
+    return (comment['body'] or '').split('\n')[0].rstrip()
+
+
+def decide_stall(pull_request, head_time, base_sha, comments, trusted, target, now):
+    """Return (line, code) for the `@dependabot` commands on one pull request at `now`."""
+    answer = unfit(pull_request, target)
+    if answer:
+        return answer
+    since = moment(head_time)
+    mine = [c for c in comments
+            if c['user']['login'] == trusted and moment(c['created_at']) > since]
+    commands, notes, newest = [], [], None
+    for comment in sorted(mine, key=lambda c: (moment(c['created_at']), c['id'])):
+        line = first_line(comment)
+        if line in COMMANDS:
+            commands.append((COMMANDS[line], comment['created_at']))
+        elif line.startswith(STALL):
+            notes.append(comment)
+        elif not (line.startswith('Ask:') and commands):
+            continue
+        newest = comment
+    if newest is None:
+        return f'clear {target}', 0
+    line = first_line(newest)
+    if line.startswith('Ask:'):
+        return f'asked {target} {newest["html_url"]}', 0
+    if line.startswith(STALL):
+        base = STALL_BASE.search(line)
+        if base and base.group(1) == base_sha:
+            return f'parked {target} {newest["html_url"]}', 0
+        return f'rebase {target}', 0
+    command, created = COMMANDS[line], newest['created_at']
+    if now - moment(created) < STALL_AFTER:
+        return f'wait {target}', 0
+    if command == 'rebase':
+        return f'recreate {target}', 0
+    if not notes:
+        return (f'note {target} {STALL} recreate at {created} got no new head; '
+                f'{pull_request["base"]["ref"]} is at {base_sha}'), 0
+    return f'ask {target}' + ','.join(f' {c} at {t}' for c, t in commands), 0
+
+
+def run_gh(args):
+    return subprocess.run(['gh'] + args, capture_output=True, text=True)
+
+
+def fetch_url(url):
+    request = urllib.request.Request(url, headers={'User-Agent': AGENT})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return response.read()
+
+
+def gh_json(args, what, run=run_gh):
     """Run `gh` and parse its JSON; raise RuntimeError naming the call on any failure."""
-    run = subprocess.run(['gh'] + args, capture_output=True, text=True)
-    if run.returncode != 0:
-        raise RuntimeError(f'{what}: gh exited {run.returncode}: {run.stderr.strip()}')
+    answer = run(args)
+    if answer.returncode != 0:
+        raise RuntimeError(f'{what}: gh exited {answer.returncode}: {answer.stderr.strip()}')
     try:
-        return json.loads(run.stdout)
+        return json.loads(answer.stdout)
     except ValueError as err:
         raise RuntimeError(f'{what}: not JSON: {err}')
 
 
-def read(target, trust):
+def trusted_login(trust, run):
+    if trust is not None:
+        return trust
+    answer = run(['api', 'user', '--jq', '.login'])
+    if answer.returncode != 0:
+        raise RuntimeError(f'gh api user: gh exited {answer.returncode}: {answer.stderr.strip()}')
+    return answer.stdout.strip()
+
+
+def api(path, run, *flags):
+    return gh_json(['api', *flags, path], f'gh api {path}', run)
+
+
+def read(target, trust, run=run_gh):
     owner, repo, number = TARGET.fullmatch(target).groups()
-    if trust is None:
-        run = subprocess.run(['gh', 'api', 'user', '--jq', '.login'], capture_output=True,
-                             text=True)
-        if run.returncode != 0:
-            raise RuntimeError(f'gh api user: gh exited {run.returncode}: {run.stderr.strip()}')
-        trust = run.stdout.strip()
+    trust = trusted_login(trust, run)
     base = f'repos/{owner}/{repo}/pulls/{number}'
-    pull_request = gh_json(['api', base], f'gh api {base}')
-    pages = gh_json(['api', '--paginate', '--slurp', f'{base}/reviews'],
-                    f'gh api {base}/reviews')
+    pull_request = api(base, run)
+    pages = api(f'{base}/reviews', run, '--paginate', '--slurp')
     try:
         reviews = [review for page in pages for review in page]
         return assess(pull_request, reviews, trust, target)
@@ -138,7 +287,150 @@ def read(target, trust):
         raise RuntimeError(f'gh api {base}: unexpected shape, missing {err}')
 
 
-def main(argv):
+def stall(target, trust, run=run_gh, now=None):
+    owner, repo, number = TARGET.fullmatch(target).groups()
+    trust = trusted_login(trust, run)
+    root = f'repos/{owner}/{repo}'
+    pull_request = api(f'{root}/pulls/{number}', run)
+    head = api(f'{root}/commits/{pull_request["head"]["sha"]}', run)
+    ref = urllib.parse.quote(pull_request['base']['ref'])
+    branch = api(f'{root}/branches/{ref}', run)
+    pages = api(f'{root}/issues/{number}/comments', run, '--paginate', '--slurp')
+    comments = [comment for page in pages for comment in page]
+    return decide_stall(pull_request, head['commit']['committer']['date'],
+                        branch['commit']['sha'], comments, trust, target,
+                        now or datetime.datetime.now(datetime.timezone.utc))
+
+
+def ours(version):
+    """Return the repository of ours that published `version`, else None."""
+    data = version['trustpub_data']
+    if version['published_by'] is not None or data is None or data['provider'] != 'github':
+        return None
+    match = REPOSITORY.fullmatch(data['repository'])
+    return data['repository'] if match and match.group(1) in ORGANIZATIONS else None
+
+
+def judge_registry(crate, old, new, old_version, new_version, owners, members):
+    """Lines 1, 2, 4 and 5 of `own`: return why the crate is third-party, else None."""
+    for version, number in ((new_version, new), (old_version, old)):
+        if version['crate'] != crate or version['num'] != number:
+            return f'crates.io names it {version["crate"]!r} {version["num"]!r}'
+    if ours(new_version) is None:
+        return f'{new} was not published by trusted publishing from a repository of ours'
+    teams = [o['login'] for o in owners if o['kind'] == 'team']
+    if not any(team in TEAMS for team in teams):
+        return 'no crate-maintainers team of ours owns it'
+    for team in teams:
+        if team not in TEAMS:
+            return f'the team {team!r} owns it'
+    users = []
+    for owner in owners:
+        if owner['kind'] == 'team':
+            continue
+        if owner['kind'] != 'user':
+            return f'it has an owner of kind {owner["kind"]!r}'
+        if owner['github_username_matches'] is not True:
+            return f'the owner {owner["login"]!r} does not match a GitHub user name'
+        if not members[owner['login']]:
+            return f'the owner {owner["login"]!r} is no member of ours'
+        users.append(owner['login'])
+    publisher = old_version['published_by']
+    if ours(old_version) is None and (publisher is None or publisher['login'] not in users):
+        return f'{old} was published neither from a repository of ours nor by an owner of ours'
+    return None
+
+
+def judge_archive(crate, new, sha, checksum, archive, tree):
+    """Line 7 of `own`: return why the archive is not the commit's tree, else None."""
+    if hashlib.sha256(archive).hexdigest() != checksum:
+        return 'the archive does not have the checksum crates.io gives'
+    if tree['truncated']:
+        return "GitHub truncated the commit's tree"
+    blobs = {e['path']: e['sha'] for e in tree['tree'] if e['type'] == 'blob'}
+    root = f'{crate}-{new}/'
+    files = {}
+    with tarfile.open(fileobj=io.BytesIO(archive), mode='r:gz') as tar:
+        for member in tar.getmembers():
+            if not member.isreg():
+                return f'the member {member.name!r} is not a regular file'
+            if not member.name.startswith(root):
+                return f'the member {member.name!r} is outside {root}'
+            name = member.name[len(root):]
+            if name in files:
+                return f'two members are named {member.name!r}'
+            files[name] = tar.extractfile(member).read()
+    for name in ('.cargo_vcs_info.json', 'Cargo.toml.orig'):
+        if name not in files:
+            return f'the archive has no {name}'
+    info = json.loads(files.pop('.cargo_vcs_info.json'))
+    if info['git']['sha1'] != sha:
+        return '.cargo_vcs_info.json names another commit'
+    if info['git'].get('dirty'):
+        return '.cargo_vcs_info.json says the tree was dirty'
+    prefix = info['path_in_vcs']
+    if '..' in prefix.split('/'):
+        return f'path_in_vcs is {prefix!r}'
+    if prefix:
+        prefix = prefix.rstrip('/') + '/'
+    files.pop('Cargo.toml', None)
+    for name, content in files.items():
+        path = prefix + ('Cargo.toml' if name == 'Cargo.toml.orig' else name)
+        blob = hashlib.sha1(b'blob %d\0' % len(content) + content).hexdigest()
+        if blobs.get(path) != blob:
+            return f'{name!r} is not the file {path!r} of the commit'
+    return None
+
+
+def judge_repository(crate, new, version, repository, comparison, archive, tree):
+    """Lines 3, 6 and 7 of `own`: return why the crate is third-party, else None."""
+    data = version['trustpub_data']
+    if repository['full_name'] != data['repository']:
+        return f'{data["repository"]} is now {repository["full_name"]!r}'
+    if comparison['status'] not in ('behind', 'identical'):
+        return f'the commit is not on the default branch: compare says {comparison["status"]!r}'
+    return judge_archive(crate, new, data['sha'], version['checksum'], archive, tree)
+
+
+def is_member(login, run):
+    if not LOGIN.fullmatch(login):
+        return False
+    for organization in ORGANIZATIONS:
+        answer = run(['api', '--silent', f'orgs/{organization}/members/{login}'])
+        if answer.returncode == 0:
+            return True
+        if 'HTTP 404' not in answer.stderr:
+            raise RuntimeError(f'gh api orgs/{organization}/members/{login}: gh exited '
+                               f'{answer.returncode}: {answer.stderr.strip()}')
+    return False
+
+
+def own(crate, old, new, run=run_gh, fetch=fetch_url):
+    def version_of(number):
+        url = f'{CRATES}/{crate}/{urllib.parse.quote(number, safe="")}'
+        return json.loads(fetch(url))['version']
+
+    new_version, old_version = version_of(new), version_of(old)
+    owners = json.loads(fetch(f'{CRATES}/{crate}/owners'))['users']
+    members = {o['login']: is_member(o['login'], run) for o in owners if o['kind'] == 'user'}
+    reason = judge_registry(crate, old, new, old_version, new_version, owners, members)
+    if reason is None:
+        name, sha = ours(new_version), new_version['trustpub_data']['sha']
+        if not SHA.fullmatch(sha):
+            raise RuntimeError(f'crates.io gives no commit SHA: {sha!r}')
+        repository = api(f'repos/{name}', run)
+        branch = urllib.parse.quote(repository['default_branch'])
+        comparison = api(f'repos/{name}/compare/{branch}...{sha}', run)
+        number = urllib.parse.quote(new, safe='')
+        archive = fetch(f'{ARCHIVES}/{crate}/{crate}-{number}.crate')
+        tree = api(f'repos/{name}/git/trees/{sha}?recursive=1', run)
+        reason = judge_repository(crate, new, new_version, repository, comparison, archive, tree)
+    if reason is not None:
+        return f'third-party {crate} {new} {reason}', 3
+    return f'own {crate} {new} {name} {sha} {new_version["checksum"]}', 0
+
+
+def main(argv, run=run_gh, fetch=fetch_url):
     args = argv[1:]
     if args == ['--selftest']:
         return selftest()
@@ -147,25 +439,37 @@ def main(argv):
         return 0
     if len(args) == 3 and args[0] == 'line':
         word, sha = args[1], args[2]
-        if word in ('nothing-flagged', 'flagged') and SHA.fullmatch(sha):
-            print(f'Dependency verdict: {word.replace("-", " ")} at {sha}')
+        if word in TEXTS and SHA.fullmatch(sha):
+            print(f'Dependency verdict: {TEXTS[word]} at {sha}')
             return 0
-    elif args and args[0] == 'read' and len(args) in (2, 4) and TARGET.fullmatch(args[1]):
+    elif len(args) == 4 and args[0] == 'own':
+        crate, old, new = args[1:]
+        if CRATE.fullmatch(crate) and VERSION.fullmatch(old) and VERSION.fullmatch(new):
+            return answer(lambda: own(crate, old, new, run, fetch))
+    elif (args and args[0] in ('read', 'stall') and len(args) in (2, 4)
+          and TARGET.fullmatch(args[1])):
         trust = None
         if len(args) == 4:
             if args[2] != '--trust' or not args[3]:
                 sys.stderr.write(USAGE)
                 return 2
             trust = args[3]
-        try:
-            line, code = read(args[1], trust)
-        except RuntimeError as err:
-            sys.stderr.write(f'dependency_verdict: {err}\n')
-            return 1
-        print(line)
-        return code
+        command = read if args[0] == 'read' else stall
+        return answer(lambda: command(args[1], trust, run))
     sys.stderr.write(USAGE)
     return 2
+
+
+def answer(command):
+    """Print the line `command` returns and give its code; any failure is one line and exit 1."""
+    try:
+        line, code = command()
+    except Exception as err:  # a failed or short read must never give a traceback or `own`
+        message = ' '.join(str(err).split())
+        sys.stderr.write(f'dependency_verdict: {type(err).__name__}: {message}\n')
+        return 1
+    print(line)
+    return code
 
 
 H = 'a' * 40
@@ -188,11 +492,250 @@ def review(word='nothing flagged', commit=H, sha=H, login='agents', submitted='2
     return out
 
 
-def call_main(argv):
+def call_main(argv, **readers):
     out = io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-        code = main(argv)
+        code = main(argv, **readers)
     return out.getvalue().strip(), code
+
+
+def said(returncode, stdout='', stderr=''):
+    return subprocess.CompletedProcess([], returncode, stdout, stderr)
+
+
+def failing(args):
+    return said(1, stderr='HTTP 502: Bad Gateway\nsecond line')
+
+
+def note(base='b' * 40):
+    return f'{STALL} recreate at 2026-12-20T19:56:25Z got no new head; main is at {base}'
+
+
+def comment(ident, created, body, login='agents'):
+    return {'id': ident, 'created_at': created, 'body': body, 'user': {'login': login},
+            'html_url': f'c{ident}'}
+
+
+def stall_cases(add):
+    """The stall test, replaying partsfoundry/extensible_host_controller_interface#72."""
+    t = TARGET_NAME
+    base, moved = 'b' * 40, 'c' * 40
+    pr = dict(pull(), base={'ref': 'main', 'sha': 'd' * 40})
+    head = '2026-12-20T12:32:31Z'
+    rebase = comment(1, '2026-12-20T18:16:46Z', '@dependabot rebase')
+    recreate = comment(2, '2026-12-20T19:56:25Z', '@dependabot recreate')
+    stalled = comment(3, '2026-12-20T20:59:45Z', note(base))
+    again = comment(4, '2026-12-21T04:15:48Z', '@dependabot rebase\r\n')
+    second = comment(5, '2026-12-21T05:20:00Z', '@dependabot recreate')
+    asked = comment(6, '2026-12-21T06:30:00Z', 'Ask: close it?\n\nOptions')
+    ruled = comment(7, '2026-12-21T07:00:00Z', 'Ruling: keep it')
+    four = [rebase, recreate, stalled, again, second]
+
+    def at(comments, now, base_sha=base, head_time=head, pr=pr):
+        return decide_stall(pr, head_time, base_sha, comments, 'agents', t, moment(now))
+
+    late = '2026-12-21T09:00:00Z'
+    add('stall, no comments', at([], late), (f'clear {t}', 0))
+    add('stall, wait', at([rebase], '2026-12-20T18:30:00Z'), (f'wait {t}', 0))
+    add('stall, wait at 59 minutes', at([rebase], '2026-12-20T19:15:46Z'), (f'wait {t}', 0))
+    add('stall, not at 60 minutes', at([rebase], '2026-12-20T19:16:46Z'), (f'recreate {t}', 0))
+    add('stall, recreate', at([rebase], '2026-12-20T19:20:00Z'), (f'recreate {t}', 0))
+    add('stall, note', at([recreate, rebase], '2026-12-20T20:57:00Z'),
+        (f'note {t} Dependabot stall: recreate at 2026-12-20T19:56:25Z got no new head; '
+         f'main is at {base}', 0))
+    add('stall, parked', at([rebase, recreate, stalled], late), (f'parked {t} c3', 0))
+    add('stall, base moved', at([rebase, recreate, stalled], late, moved), (f'rebase {t}', 0))
+    old_form = comment(3, stalled['created_at'],
+                       f'{STALL} recreate at 2026-12-20T19:56:25Z got no new head')
+    add('stall, old form of note', at([rebase, recreate, old_form], late), (f'rebase {t}', 0))
+    add('stall, recreate again', at(four[:4], '2026-12-21T05:20:00Z'), (f'recreate {t}', 0))
+    add('stall, ask', at(four, '2026-12-21T06:20:00Z'),
+        (f'ask {t} rebase at 2026-12-20T18:16:46Z, recreate at 2026-12-20T19:56:25Z, '
+         'rebase at 2026-12-21T04:15:48Z, recreate at 2026-12-21T05:20:00Z', 0))
+    add('stall, asked', at(four + [asked], late), (f'asked {t} c6', 0))
+    add('stall, newer head', at(four + [asked], late, head_time='2026-12-21T08:00:00Z'),
+        (f'clear {t}', 0))
+    add('stall, only an ask', at([asked], late), (f'clear {t}', 0))
+    add('stall, ask and ruling', at([asked, ruled], late), (f'clear {t}', 0))
+    strangers = [comment(8, '2026-12-21T08:00:00Z', body, login='someone')
+                 for body in (note(base), '@dependabot rebase', 'Ask: arm it?')]
+    add('stall, stranger', at([rebase, recreate, stalled] + strangers, late),
+        (f'parked {t} c3', 0))
+    add('stall, stranger alone', at(strangers, late), (f'clear {t}', 0))
+    add('stall, closed', at([], late, pr=dict(pr, state='closed')), (f'closed {t}', 5))
+    add('stall, refused', at([], late, pr=dict(pr, user={'login': 'someone'})),
+        (f'refused {t} someone', 6))
+
+    answers = {'repos/o/r/pulls/1': pr,
+               f'repos/o/r/commits/{H}': {'commit': {'committer': {'date': head}}},
+               'repos/o/r/branches/main': {'commit': {'sha': base}},
+               'repos/o/r/issues/1/comments': [[rebase, recreate], [stalled]]}
+
+    def reader(found):
+        return lambda args: said(0, json.dumps(found[args[-1]]))
+
+    command = ['x', 'stall', t, '--trust', 'agents']
+    add('stall, read', call_main(command, run=reader(answers)), (f'parked {t} c3', 0))
+    add('stall, failed read', call_main(command, run=failing), ('', 1))
+    short = dict(answers, **{'repos/o/r/branches/main': {'commit': {}}})
+    add('stall, field lacking', call_main(command, run=reader(short)), ('', 1))
+    add('stall, bad target', call_main(['x', 'stall', 'o/r'])[1], 2)
+
+
+def crate_facts():
+    """What GitHub and crates.io answer for a crate of ours, the old version from a member."""
+    sha = 'c' * 40
+    vcs = {'git': {'sha1': sha}, 'path_in_vcs': ''}
+    source = {'src/lib.rs': b'pub fn f() {}\n', 'Cargo.toml.orig': b'[package]\n'}
+    return {
+        'sha': sha,
+        'old': {'crate': 'x_y', 'num': '0.1.0', 'published_by': {'login': 'alice'},
+                'trustpub_data': None},
+        'new': {'crate': 'x_y', 'num': '0.2.0', 'published_by': None,
+                'trustpub_data': {'provider': 'github', 'repository': 'partsfoundry/x_y',
+                                  'sha': sha}},
+        'owners': [{'kind': 'user', 'login': 'alice', 'github_username_matches': True},
+                   {'kind': 'team', 'login': TEAMS[1]}],
+        'members': {'alice'},
+        'full_name': None,
+        'status': 'behind',
+        'vcs': vcs,
+        'files': [('.cargo_vcs_info.json', None), ('Cargo.toml', b'generated\n'),
+                  *source.items()],
+        'tree': {'src/lib.rs': source['src/lib.rs'], 'Cargo.toml': source['Cargo.toml.orig']},
+        'truncated': False,
+        'link': None,
+        'checksum': None,
+    }
+
+
+def own_of(facts, fail=None):
+    """Run `own` against `facts`; `fail` breaks the GitHub reads."""
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode='w:gz') as tar:
+        for name, content in facts['files']:
+            content = json.dumps(facts['vcs']).encode() if content is None else content
+            info = tarfile.TarInfo(name if '/x/' in name else f'x_y-0.2.0/{name}')
+            info.size = len(content)
+            tar.addfile(info, io.BytesIO(content))
+        if facts['link']:
+            info = tarfile.TarInfo(f'x_y-0.2.0/{facts["link"]}')
+            info.type, info.linkname = tarfile.SYMTYPE, 'src/lib.rs'
+            tar.addfile(info)
+    archive = out.getvalue()
+    new = dict(facts['new'])
+    new.setdefault('checksum', facts['checksum'] or hashlib.sha256(archive).hexdigest())
+    crates = {f'{CRATES}/x_y/0.1.0': {'version': facts['old']},
+              f'{CRATES}/x_y/0.2.0': {'version': new},
+              f'{CRATES}/x_y/owners': {'users': facts['owners']}}
+
+    def fetch(url):
+        return archive if url.startswith(ARCHIVES) else json.dumps(crates[url]).encode()
+
+    def run(args):
+        path = args[-1]
+        if fail:
+            return fail(args)
+        if path.startswith('orgs/'):
+            if path.rsplit('/', 1)[1] in facts['members']:
+                return said(0)
+            return said(1, stderr='gh: Not Found (HTTP 404)')
+        name = facts['new']['trustpub_data']['repository']
+        if '/compare/' in path:
+            data = {'status': facts['status']}
+        elif '/git/trees/' in path:
+            data = {'truncated': facts['truncated'], 'tree': [
+                {'path': p, 'type': 'blob',
+                 'sha': hashlib.sha1(b'blob %d\0' % len(c) + c).hexdigest()}
+                for p, c in facts['tree'].items()]}
+        else:
+            data = {'full_name': facts['full_name'] or name, 'default_branch': 'main'}
+        return said(0, json.dumps(data))
+
+    return call_main(['x', 'own', 'x_y', '0.1.0', '0.2.0'], run=run, fetch=fetch)
+
+
+def own_cases(add):
+    def case(label, change, want, facts=None):
+        facts = copy.deepcopy(facts or crate_facts())
+        change(facts)
+        line, code = own_of(facts)
+        add(f'own, {label}', (line.startswith('third-party x_y 0.2.0 ') and want in line, code),
+            (True, 3))
+
+    def passes(label, change, repository='partsfoundry/x_y'):
+        facts = crate_facts()
+        change(facts)
+        line, code = own_of(facts)
+        add(f'own, {label}', (line.startswith(f'own x_y 0.2.0 {repository} {facts["sha"]} '), code),
+            (True, 0))
+
+    def trusted_old(f):
+        f['old'].update(published_by=None, trustpub_data=dict(f['new']['trustpub_data']))
+
+    passes('old version by a member', lambda f: None)
+    passes('old version by trusted publishing', trusted_old)
+    passes('a repository of nifeos',
+           lambda f: f['new']['trustpub_data'].update(repository='nifeos/x_y'), 'nifeos/x_y')
+    passes('identical', lambda f: f.update(status='identical'))
+
+    def path_in_vcs(f):
+        f['vcs']['path_in_vcs'] = 'crates/x'
+        f['tree'] = {f'crates/x/{p}': c for p, c in f['tree'].items()}
+
+    passes('path_in_vcs', path_in_vcs)
+
+    case('another name', lambda f: f['new'].update(crate='x-y'), 'names it')
+    case('published by a user', lambda f: f['new'].update(published_by={'login': 'alice'}),
+         'trusted publishing')
+    case('no publisher', lambda f: f['new'].update(trustpub_data=None), 'trusted publishing')
+    case('another provider', lambda f: f['new']['trustpub_data'].update(provider='gitlab'),
+         'trusted publishing')
+    for owner in ('partsfoundry-crates', 'partsfoundry2', 'Partsfoundry'):
+        case(f'repository owner {owner}',
+             lambda f: f['new']['trustpub_data'].update(repository=f'{owner}/x_y'),
+             'trusted publishing')
+    case('moved', lambda f: f.update(full_name='someone/x_y'), 'is now')
+    case('old publisher a stranger', lambda f: f['old'].update(published_by={'login': 'mallory'}),
+         'neither')
+    case('old repository a stranger\'s',
+         lambda f: (trusted_old(f), f['old']['trustpub_data'].update(repository='someone/x_y')),
+         'neither')
+    case('no team', lambda f: f['owners'].pop(), 'no crate-maintainers')
+    case('a stranger\'s team',
+         lambda f: f['owners'].append({'kind': 'team', 'login': 'github:someone:x'}), 'the team')
+    case('a user who is no member',
+         lambda f: f['owners'].append(
+             {'kind': 'user', 'login': 'mallory', 'github_username_matches': True}),
+         'no member')
+    case('a member with another name',
+         lambda f: f['owners'][0].update(github_username_matches=False), 'does not match')
+    case('ahead', lambda f: f.update(status='ahead'), 'default branch')
+    case('diverged', lambda f: f.update(status='diverged'), 'default branch')
+    case('wrong checksum', lambda f: f.update(checksum='0' * 64), 'checksum')
+    case('another commit', lambda f: f['vcs']['git'].update(sha1='d' * 40), 'another commit')
+    case('dirty', lambda f: f['vcs']['git'].update(dirty=True), 'dirty')
+    case('one byte changed', lambda f: f['tree'].update({'src/lib.rs': b'pub fn g() {}\n'}),
+         'src/lib.rs')
+    case('a file the tree lacks', lambda f: f['files'].append(('build.rs', b'')), 'build.rs')
+    case('another Cargo.toml.orig', lambda f: f['tree'].update({'Cargo.toml': b'[x]\n'}),
+         'Cargo.toml.orig')
+    case('a duplicate member', lambda f: f['files'].append(f['files'][2]), 'two members')
+    case('a link member', lambda f: f.update(link='l'), 'regular file')
+    case('a truncated tree', lambda f: f.update(truncated=True), 'truncated')
+    case('a member outside', lambda f: f['files'].append(('o/x/a', b'')), 'outside')
+    case('no .cargo_vcs_info.json', lambda f: f['files'].pop(0), 'no .cargo_vcs_info.json')
+    case('no Cargo.toml.orig', lambda f: f['files'].pop(), 'no Cargo.toml.orig')
+    case('path_in_vcs upwards', lambda f: f['vcs'].update(path_in_vcs='a/../b'), 'path_in_vcs')
+
+    add('own, failed read', own_of(crate_facts(), fail=failing), ('', 1))
+    lacking = crate_facts()
+    del lacking['new']['published_by']
+    add('own, field lacking', own_of(lacking), ('', 1))
+    add('own, failed fetch',
+        call_main(['x', 'own', 'x_y', '0.1.0', '0.2.0'], fetch=lambda url: b'{}'), ('', 1))
+    add('own, bad crate', call_main(['x', 'own', 'a/b', '0.1.0', '0.2.0'])[1], 2)
+    add('own, bad version', call_main(['x', 'own', 'x_y', '0.1.0', '../2'])[1], 2)
 
 
 def selftest():
@@ -239,6 +782,18 @@ def selftest():
     add(16, 'line bad word', call_main(['x', 'line', 'clean', H])[1], 2)
     add(17, 'marker', call_main(['x', 'marker']), (MARKER, 0))
     add(18, 'read bad target', call_main(['x', 'read', 'o/r'])[1], 2)
+    add(21, 'needs-lane at head', run([review('needs a lane', url='u1')]),
+        (f'needs-lane {t} {H} u1', 7))
+    add(22, 'needs-lane at an older head', run([review('needs a lane', commit=O, sha=O)]),
+        (f'none {t} {H} older-head {O}', 4))
+    add(23, 'line needs-lane', call_main(['x', 'line', 'needs-lane', H]),
+        (f'Dependency verdict: needs a lane at {H}', 0))
+
+    def numbered(label, got, want):
+        add(len(cases) + 1, label, got, want)
+
+    stall_cases(numbered)
+    own_cases(numbered)
 
     failed = 0
     for k, label, got, want in sorted(cases, key=lambda c: c[0]):
