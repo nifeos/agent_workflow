@@ -178,12 +178,13 @@ lock that can be taken means the launcher is gone, whatever became of its pid. `
 needs `--pull-request <owner>/<repo>#<N>`, `--repository <owner>/<repo>` or
 `--issue <owner>/<repo>#<N>`, except with `--agent shepherd`: a detached sweep names none of the
 three, and its state holds null for each. `continue --detach`
-needs a session that a detached `start` made and whose launcher is gone; a `--model` it is
-given is recorded, and without one it keeps the session's model. A session the launcher started
-cannot start another, nor run or detach one: `start`, `continue`, `drain`, `junior-start` and
-`--detach` are refused in any process that belongs to it, because the child would die with the
-tool call that ran it, and a detached launcher with that call's process namespace; launch the
-child from the session that started this one. The exceptions are a seat lane and a lane's reviewer
+needs a session that a detached `start` made and whose launcher is gone; a `--model` it is given is
+recorded, and without one it keeps the session's model, and opencode is given that model either way,
+since without `--model` it runs the one it last stored for the session. A session the launcher
+started cannot start another, nor run or detach one: `start`, `continue`, `drain`, `junior-start`
+and `--detach` are refused in any process that belongs to it, because the child would die with the
+tool call that ran it, and a detached launcher with that call's process namespace; launch the child
+from the session that started this one. The exceptions are a seat lane and a lane's reviewer
 (below). Any one of three signals refuses. `OPENCODE_JUNIOR_LAUNCHED=1`,
 which the launcher writes into opencode's environment and its shells inherit, is the fast path.
 `OPENCODE_SESSION_ID` naming a handle with a launch row in the agent ledger is the second; a
@@ -368,7 +369,7 @@ owner is the seat's own owner string, so `per_owner` bounds the lanes one seat r
 its lane is the issue, so `status` lists it as `row <session> owner=opencode@<host>/<seat uuid>
 lane=<owner>/<repo>#<N> ...` for its whole run.
 The same `per_owner` value bounds seats per repository and a seat's lanes at once, so a host
-whose `per_owner` is below `[ledger] wip_limit` fills a seat's lanes only that far (the built-in
+whose `per_owner` is below the free slots fills a seat's lanes only that far (the built-in
 default, 1, allows one). It is never queued: a refusal prints
 `opencode_junior: not admitted (<reason>); a seat lane is never queued` and exits 1, with
 nothing recorded. One such reason is `slots kept <n> for waiting work, <m> free`: a pass keeps
@@ -412,6 +413,18 @@ This launcher still starts no session
 through `script/sandbox` and mints no role token for any role; a reviewer gets what every launched
 session gets. Every session it starts finds `script/session_path/gh` before the real `gh`: it sends
 the reads that `script/gh_reads.py` names with a read-only App token, and the rest with the login.
+
+THE CLAUDE LIMIT. No command here reads how much of the Claude subscription is left: a start is the
+test. The limit is reached when a Claude Code run ends before its first turn and its reason names
+the limit. The line is `Claude Code did not start the <who>: <reason>`, where `<who>` is `reviewer`
+or the senior's role and `<reason>` is Claude Code's own text, else the last line of its stderr,
+else its exit code. A reviewer's `start` prints the line on stderr and exits 1. The `start` of a
+senior is detached and has exited 0 by then, so its line is in the brief that `wait` prints, after
+`launcher error: `. Any other failure before the first turn gives the same line, so read the reason.
+No other model takes the work: a review waits, and so does a Claude senior. A run that ends before
+its first turn changed nothing on the pull request, so the same command is right later. A run that
+Claude Code ends in the middle with no result object gives the same line (BUGS), so read the pull
+request first; `skills/queue/SKILL.md` ("Routing") says who runs it again, and when.
 
 THE SONNET SENIOR (nifeos/agent_workflow#418). A lane whose pull request carries
 `STOP sonnet-fallback` moves to a Claude Sonnet senior, and `start --agent senior-engineer|lane
@@ -547,17 +560,20 @@ work that needs less judgment: `junior-engineer`, `research-gatherer`, `shepherd
 pin bumps, mechanical sweeps, research gathering, routing, prose and the partsfoundry organization
 steward. The decision roles run on DeepSeek V4.1 Flash 1214
 (`vercel/deepseek/deepseek-v4.1-flash-1214`), the stronger snapshot, because a bad specification,
-judgment or review costs a whole lane and they spend few tokens: `senior-engineer`, `lane` and
-`pull-request-reviewer` for design, specification, plan and code review, and judging finished work.
-A senior lane is still bracketed: a senior writes the specification on 1214, a junior carries it out
-on 1017, and a fresh senior judges the result on 1214. The split is a trial from 2026-12-17 (UTC),
-with an interim checkpoint on 2026-12-18, when the Claude Code week resets; the opencode experiment
-pauses there. If rework does not fall, the three decision roles return to 1017. #42 first routed the
-senior roles to Claude Opus 5.5 and the junior roles to DeepSeek V4.1 Flash 1017. An instruction of
-2026-12-16 (UTC) then sent every role to DeepSeek V4.1 Flash 1214, and a later one the same day
-returned every role to 1017, because 1214's price premium over 1017 was not yet worth it; opencode
-is billed per token through Vercel AI Gateway and the Claude scales cost too much. The Claude Code
-definitions in `agents/` keep their own models.
+judgment or review costs a whole lane and they spend few tokens: `senior-engineer`, `lane`,
+`pull-request-reviewer` and `repo-owner` for design, specification, judging finished work, a review
+that is neither a plan nor a final review, and the ownership of a repository. A senior lane is
+bracketed: a senior writes the specification on 1214, a junior carries it out on 1017, and a fresh
+senior judges the result on 1214.
+
+`ROUTES` names no Claude model. Work that runs on Claude runs under Claude Code, and its start names
+the model with `--model`. The class of a lane (`script/senior_model`) decides its senior: a lane
+that is not security work has a senior on DeepSeek V4.1 Flash 1214 under opencode, and a security
+lane has one on Claude Opus ("THE OPUS SENIOR"). A Flash senior whose plan is sent back twice gives
+the lane to a Claude Sonnet senior ("THE SONNET SENIOR"). A plan or final review is by a
+`pull-request-reviewer` on Claude Opus, whatever the senior. "THE CLAUDE LIMIT" says what happens
+when the subscription is used up. opencode is billed per token through Vercel AI Gateway. The Claude
+Code definitions in `agents/` keep their own models.
 
 The built-in `ROUTES` and `TRAILERS` tables are the fallback when no repo-owner configuration file
 exists. When `agents/repo-owner/config.toml` is present, or `REPO_OWNER_CONFIG` names a file, its
@@ -750,11 +766,11 @@ scripts it calls in-process (`triage.py`, `deps.py`, `trust.py`) run `gh` withou
 stalled read there holds the line until `gh` gives up. When no count is kept, every session on the
 host waits for the one reader, so a stalled read holds `status --line` for all of them until `gh`
 gives up; nifeos/agent_workflow#417 is to bound those calls. The slots count is the runs the
-launcher admitted; a lane a seated owner launches with opencode's `subagent` action is not among
-them (nifeos/agent_workflow#306). The `tool_output` and `compaction` settings in
-`opencode/opencode.json` are global to every role run with this configuration directory, and when
-opencode's own model table gives a window not larger than the buffer, opencode falls back to its
-default threshold.
+launcher admitted, a seat's lanes among them (`skills/queue/SKILL.md`, "Seating owners"); an agent
+that an opencode `subagent` call starts inside a run is not. The `tool_output` and `compaction`
+settings in `opencode/opencode.json` are global to every role run with this configuration directory,
+and when opencode's own model table gives a window not larger than the buffer, opencode falls back
+to its default threshold.
 A Claude Code run writes an empty `.commands` file or none, since it is not opencode and its result
 object holds no command log; its session id (`--session-id`) is not one Claude Code can resume
 through `continue`, so a Claude Code session is never continued; Claude Code's own hook mints a
@@ -878,8 +894,7 @@ def ps_path():
 FLASH = 'vercel/deepseek/deepseek-v4.1-flash-1017'
 # The stronger snapshot, DeepSeek V4.1 Flash 1214, for the decision roles: a specification, a
 # judgment or a review that goes wrong costs a whole lane, and those roles spend few tokens. The
-# architect's trial of 2026-12-17 (UTC) has an interim checkpoint on 2026-12-18, when the Claude
-# Code week resets.
+# module docstring says which work runs on Claude instead.
 FLASH_STRONG = 'vercel/deepseek/deepseek-v4.1-flash-1214'
 # The Claude model a reviewer runs under Claude Code (maintainer, 2026-12-21 UTC): the launcher
 # starts it through the `claude` program, never through OpenRouter, whose guardrail blocks Claude on
@@ -1043,10 +1058,10 @@ ROLES = {
 # The routing table (nifeos/agent_workflow#42): the model each role starts on. The execution and
 # support roles run on DeepSeek V4.1 Flash 1017, because they spend most of the tokens on work that
 # needs less judgment; the decision roles run on DeepSeek V4.1 Flash 1214, the stronger snapshot,
-# because a bad specification, judgment or review costs a whole lane and they spend few tokens. The
-# split is the architect's trial from 2026-12-17 (UTC), with a checkpoint on 2026-12-18 when the
-# Claude Code week resets. A role absent here, a routed model absent from TRAILERS, or one
-# opencode.json does not pin is refused, never replaced by a default.
+# because a bad specification, judgment or review costs a whole lane and they spend few tokens. No
+# role is routed to a Claude model: the module docstring says which work runs on one. A role absent
+# here, a routed model absent from TRAILERS, or one opencode.json does not pin is refused, never
+# replaced by a default.
 BUILTIN_ROUTES = {
     'junior-engineer': FLASH,
     'research-gatherer': FLASH,
@@ -3795,7 +3810,7 @@ def run_continue(args):
             sys.stdout.write(text)
         return exit_code
     run_args = ['--session', args.session,
-                *model_args(model if model != role_model(role) else None), '--', message]
+                *model_args(model), '--', message]
     state.update(runs=state['runs'] + 1, status='running', agent=role, model=model,
                  started=utc_now(), ended=None, exit=None, summary=None, launcher_pid=None)
     return detach(session_path(args.session, '.json'), state,
@@ -4996,6 +5011,50 @@ def selftest_detach(expect):
                 state = read_state(session_path(U, '.json'))
                 expect('detach 11', (r.returncode, r2.stdout.split('\n')[0], state['runs']),
                        (0, f'junior {U} done o/r#3', 3))
+
+                def continued_model(*words):
+                    """Run a detached continue of U to its end; its exit code and the word after
+                    `--model` in the arguments opencode was run with, else None."""
+                    args_file = os.path.join(tmp, 'U.args')
+                    done = os.path.join(tmp, 'U.done')
+                    for path in (args_file, done):
+                        with contextlib.suppress(FileNotFoundError):
+                            os.remove(path)
+                    r = run('continue', tmp, U, message, '--detach', *words,
+                            FAKE_OPENCODE_EXPORT='1', FAKE_OPENCODE_SAY='Outcome: done',
+                            FAKE_OPENCODE_RUN=(f'ps -ww -o args= -p $PPID > '
+                                               f'{shlex.quote(args_file)}; '
+                                               f'touch {shlex.quote(done)}'),
+                            FAKE_OPENCODE_RUN_DONE=done)
+                    run('wait', U, '--timeout', '30')
+                    args = []
+                    with contextlib.suppress(FileNotFoundError):
+                        with open(args_file) as f:
+                            args = f.read().split()
+                    if '--' in args:
+                        args = args[:args.index('--')]
+                    word = args[args.index('--model') + 1] if '--model' in args else None
+                    return r.returncode, word
+
+                other = 'openrouter/deepseek/deepseek-v4.1-flash-1017'
+
+                def set_model(model):
+                    state = read_state(session_path(U, '.json'))
+                    state['model'] = model
+                    write_state(session_path(U, '.json'), state)
+
+                set_model(other)
+                code, word = continued_model('--model', FLASH)
+                expect('detach 11a a continue passes a --model equal to the route',
+                       (code, word, read_state(session_path(U, '.json'))['model']),
+                       (0, FLASH, FLASH))
+                expect('detach 11b a continue without --model passes the session\'s model',
+                       continued_model(), (0, FLASH))
+                set_model(other)
+                code, word = continued_model()
+                expect('detach 11c a continue without --model keeps a model that is not the route',
+                       (code, word, read_state(session_path(U, '.json'))['model']),
+                       (0, other, other))
 
                 r = run('wait', 'ses_' + '0' * 26)
                 expect('detach 12', (r.returncode, r.stderr.startswith(
@@ -7285,9 +7344,12 @@ def selftest_orchestrator(expect):
                                         line=True)}],
                 'last_prune': None})
             code, refusal, recorded, out, err = called(lambda: run_drain(None))
+            shown = out.rstrip('\n')
             expect('drain line',
                    (out.startswith(f'junior-engineer {queued_line} failed - exit=0 · log '),
-                    out.count('\n'), out.rstrip().endswith('.jsonl')),
+                    out.count('\n'),
+                    shown.endswith('.jsonl')
+                    or (len(shown) == RESULT_LIMIT and shown.endswith('...'))),
                    (True, 1, True))
 
             path = use('drain-blocked', slots=1, per_owner=10)
