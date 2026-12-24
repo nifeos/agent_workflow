@@ -46,6 +46,11 @@ of that value, in order, with the gateway's session affinity off where there is 
 `start` and a `continue` read the value when they run, so a queued start reads it when `drain` lets
 it go, and a bad policy file stops both.
 
+The host's route file, which `OPENCODE_CONFIG` names, may set routes and nothing else: the provider
+`gateway` and a model for `junior-engineer` and `repo-owner`, in the closed form that
+`check_route_file` holds. `start`, `continue`, `drain`, `junior-start` and `status` refuse any
+other file, and a run reads a copy of what was checked.
+
 The opencode binary is `$OPENCODE_BIN` when set, else `opencode` on `PATH`, else
 `~/.opencode/bin/opencode`; none found is exit 1 with `opencode_junior: opencode not found`.
 The Claude Code binary is `$CLAUDE_BIN` when set, else `claude` on `PATH`, else
@@ -156,6 +161,9 @@ one turn alone is the difference from the previous output. They come from `openc
 type `text`. The exit is opencode's, or 1 on timeout. An error's message is folded onto one line,
 and blank lines of opencode's stderr are left out, so the first blank line of the summary starts
 the junior's last message.
+
+With a route file, an opencode run also writes `<log base>.route.json`, the checked copy that its
+`OPENCODE_CONFIG` names (name provisional, minted 2026-12-24 (UTC)).
 
 Both also write `<log base>.commands`, the commands file: one line for each shell command the
 junior ran, `<exit>\\t<command>`. `<exit>` is the exit code of the whole shell call, which is its
@@ -723,6 +731,9 @@ It also runs `fake_opencode` under each kind of `flash_host`: what `OPENCODE_CON
 started, detached, drained and continued run is given, what a bad value refuses, and the check of
 the tracked pins against the default.
 
+It also holds the route file to its form over a table of files, and runs the stand-in to see the
+copy a run reads and the commands that refuse a file of another form.
+
 Exit 0 on success, 2 when `wait` times out, `continue` cannot find the session under the worktree
 or the fleet is paused, and 1 on bad usage or any failure.
 
@@ -738,6 +749,9 @@ launched session the check trusts the caller's environment: `AGENT_WORKFLOW_LEDG
 them. A stale pid that another launcher without a row now has is still signalled. The names `stop`,
 `STOP_MARK`, `run_stop`, `with_stop_mark` and `stopped_by` are provisional, minted 2026-12-24 (UTC)
 by lane/276-stop-session.
+A run reads the launcher's checked copy of the route file, not the host's file. The rule does not
+contain a session of the same user, which can write the copy, as the paragraph on the caller's
+interpreter says.
 `opencode run` with stdin left open hangs at start with no output, so the launcher gives it
 /dev/null. `--model` other than the default runs without a pinned provider unless
 `opencode/opencode.json` pins it. The cost line is opencode's own sum at the price opencode holds
@@ -919,6 +933,21 @@ SENIOR_MODEL_PATH = os.path.join(ROOT, 'script', 'senior_model')
 SECURITY_SENIOR_PATH = os.path.join(ROOT, 'script', 'security_senior.py')
 # The commands that start or continue a run, so that they follow the promoted commit.
 FOLLOWS = ('start', 'continue', 'drain', 'junior-start')
+# The commands that check the host's route file, the file that `OPENCODE_CONFIG` names, and the
+# form it must have, closed at every level. Names: provisional, minted 2026-12-24 (UTC).
+ROUTE_FILE_COMMANDS = FOLLOWS + ('status',)
+ROUTE_FILE_ROLES = ('junior-engineer', 'repo-owner')
+ROUTE_FILE_PROVIDER = 'gateway'
+ROUTE_FILE_PACKAGE = '@opencode/ai/providers/openai-compatible'
+ROUTE_FILE_URL = (r'https?://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?'
+                  r'(/[A-Za-z0-9._~/-]*)?')
+ROUTE_FILE_KEY = r'\{file:/[^{}"\\\x00-\x1f\x7f\ud800-\udfff]+\}'
+ROUTE_FILE_MODEL = r'[a-z0-9][a-z0-9._-]*'
+ROUTE_FILE_NAME = r'[A-Za-z0-9][A-Za-z0-9 ._()-]{0,59}'
+ROUTE_FILE_REASONING = ('reasoning', 'reasoning_content', 'reasoning_text')
+ROUTE_FILE_MAX_TOKENS = ('max_tokens', 'max_completion_tokens')
+ROUTE_FILE_MEDIA = ('text', 'image', 'audio', 'video', 'pdf')
+ROUTE_FILE_LIMIT = 2 ** 53 - 1
 # The roles that work in a checkout of this repository and in nothing else.
 CHECKOUT_ROLES = ('repo-owner', 'shepherd')
 REPO_CONFIG_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'config.toml')
@@ -1671,9 +1700,161 @@ def flash_override(orchestrator):
     return host_override(host)
 
 
-def opencode_env(worktree, override=None):
+def route_failure(what):
+    """The Failure that refuses the route file. It names a place, never a value of the file.
+    Name: provisional, minted 2026-12-24 (UTC)."""
+    return Failure(f'OPENCODE_CONFIG: {what}')
+
+
+def route_object(value, place, allowed, required=()):
+    """The `(key, value, its place)` of `value`, an object with no key outside `allowed` and every
+    key of `required`. Name: provisional, minted 2026-12-24 (UTC)."""
+    if not isinstance(value, dict):
+        raise route_failure(f'{place or "the file"} is not an object')
+    items = []
+    for key, item in value.items():
+        at = f'{place}.{ascii(key)[1:-1][:60]}' if place else ascii(key)[1:-1][:60]
+        if key not in allowed:
+            raise route_failure(f'{at} is not allowed')
+        items.append((key, item, at))
+    for key in required:
+        if key not in value:
+            raise route_failure(f'{place + "." if place else ""}{key} is required')
+    return items
+
+
+def route_string(value, place, pattern, form):
+    """Refuse `value` unless it is a string of `pattern`, which `form` describes. Name:
+    provisional, minted 2026-12-24 (UTC)."""
+    if not isinstance(value, str) or not re.fullmatch(pattern, value):
+        raise route_failure(f'{place} is not {form}')
+
+
+def route_word(value, place, words):
+    """Refuse `value` unless it is one of `words`. Name: provisional, minted 2026-12-24 (UTC)."""
+    if not isinstance(value, str) or value not in words:
+        raise route_failure(f'{place} is not one of {", ".join(words)}')
+
+
+def route_model(model, place):
+    """Check one model of the route file. Name: provisional, minted 2026-12-24 (UTC)."""
+    for key, value, at in route_object(model, place, ('name', 'capabilities', 'limit')):
+        if key == 'name':
+            route_string(value, at, ROUTE_FILE_NAME, 'a name')
+        elif key == 'capabilities':
+            for part, given, spot in route_object(value, at, ('tools', 'input', 'output')):
+                if part == 'tools':
+                    if not isinstance(given, bool):
+                        raise route_failure(f'{spot} is not true or false')
+                elif not isinstance(given, list):
+                    raise route_failure(f'{spot} is not a list')
+                else:
+                    for entry in given:
+                        route_word(entry, spot, ROUTE_FILE_MEDIA)
+        else:
+            for _, count, spot in route_object(value, at, ('context', 'output')):
+                # `type` and not `isinstance`, so that true is no number
+                if type(count) is not int or not 1 <= count <= ROUTE_FILE_LIMIT:
+                    raise route_failure(f'{spot} is not an integer from 1 to {ROUTE_FILE_LIMIT}')
+
+
+def route_provider(provider, place):
+    """Check the provider of the route file, and return the keys of its models. Name:
+    provisional, minted 2026-12-24 (UTC)."""
+    models = []
+    for key, value, at in route_object(
+            provider, place, ('name', 'package', 'settings', 'compatibility', 'models'),
+            ('package', 'settings', 'models')):
+        if key == 'name':
+            route_string(value, at, ROUTE_FILE_NAME, 'a name')
+        elif key == 'package':
+            route_word(value, at, (ROUTE_FILE_PACKAGE,))
+        elif key == 'settings':
+            for part, given, spot in route_object(value, at, ('baseURL', 'apiKey'),
+                                                  ('baseURL', 'apiKey')):
+                if part == 'baseURL':
+                    route_string(given, spot, ROUTE_FILE_URL, 'a plain http or https address')
+                else:
+                    route_string(given, spot, ROUTE_FILE_KEY, '{file:<absolute path>}')
+        elif key == 'compatibility':
+            for part, given, spot in route_object(value, at, ('reasoningField', 'maxTokensField')):
+                route_word(given, spot, ROUTE_FILE_REASONING if part == 'reasoningField'
+                           else ROUTE_FILE_MAX_TOKENS)
+        else:
+            if not isinstance(value, dict) or not value:
+                raise route_failure(f'{at} is not an object of one or more models')
+            for name, model, spot in route_object(value, at, value):
+                route_string(name, spot, ROUTE_FILE_MODEL, 'a model key')
+                route_model(model, spot)
+                models.append(name)
+    return models
+
+
+def route_pairs(pairs):
+    """An object of the route file, ValueError when a key is in it twice. Name: provisional,
+    minted 2026-12-24 (UTC)."""
+    made = dict(pairs)
+    if len(made) != len(pairs):
+        raise ValueError('a key twice')
+    return made
+
+
+def route_constant(word):
+    """Refuse `NaN` and `Infinity`. Name: provisional, minted 2026-12-24 (UTC)."""
+    raise ValueError('not a number of JSON')
+
+
+def check_route_file(env=None):
+    """The route file that `OPENCODE_CONFIG` names, checked: the object it holds, None when the
+    variable is unset or empty, and a Failure for the first thing that is not of the form. Name:
+    provisional, minted 2026-12-24 (UTC)."""
+    path = (os.environ if env is None else env).get('OPENCODE_CONFIG')
+    if not path:
+        return None
+    if not os.path.isabs(path):
+        raise route_failure('the path is not absolute')
+    # asked before the open, since opening a named pipe would wait
+    if not os.path.isfile(path):
+        raise route_failure('the path is not a regular file')
+    try:
+        with open(path, 'rb') as f:
+            data = f.read()
+        made = json.loads(data.decode('utf-8'), object_pairs_hook=route_pairs,
+                          parse_constant=route_constant)
+    except (OSError, ValueError, RecursionError):
+        raise route_failure('the file cannot be read as UTF-8 strict JSON with no key twice')
+    top = {key: (value, at) for key, value, at
+           in route_object(made, '', ('providers', 'agents'))}
+    models = []
+    if 'providers' in top:
+        for _, provider, at in route_object(*top['providers'], (ROUTE_FILE_PROVIDER,)):
+            models = route_provider(provider, at)
+    if 'agents' in top:
+        routes = [f'{ROUTE_FILE_PROVIDER}/{model}' for model in models]
+        for _, role, at in route_object(*top['agents'], ROUTE_FILE_ROLES):
+            for _, model, spot in route_object(role, at, ('model',), ('model',)):
+                if model not in routes:
+                    raise route_failure(f'{spot} is not gateway/<a model of this file>')
+    return made
+
+
+def write_route_copy(route, log):
+    """Write the checked `route` beside `log`, readable by this user only, and return the absolute
+    path, since opencode reads a relative one against the worktree. Name: provisional, minted
+    2026-12-24 (UTC)."""
+    path = os.path.abspath(log[:-len('.jsonl')] + '.route.json')
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with open(fd, 'w', encoding='utf-8') as f:
+        json.dump(route, f, ensure_ascii=False)
+    return path
+
+
+def opencode_env(worktree, override=None, route=None):
     env = dict(os.environ)
     env.pop('OPENCODE_CONFIG_CONTENT', None)
+    env.pop('OPENCODE_CONFIG', None)
+    if route is not None:
+        env['OPENCODE_CONFIG'] = route
     if override is not None:
         env['OPENCODE_CONFIG_CONTENT'] = override
     env['OPENCODE_CONFIG_DIR'] = CONFIG_DIR
@@ -2111,15 +2292,16 @@ def wait_in_slices(proc, timeout):
                 raise
 
 
-def run_child(command, worktree, env, timeout, stdin=None, seat=None):
+def run_child(command, worktree, env, timeout, stdin=None, seat=None, paths=None):
     """Run `command` in `worktree` with `env`, and return `(code, interrupted, log, err)`.
 
     Everything here is the launcher's process hygiene, whatever program runs: it becomes the
     subreaper, gives the child `stdin` (or /dev/null when none is given), kills the whole tree on a
     timeout or a signal, records `exit timeout` or `signal <NAME>`, and never collects a
-    grandchild's exit status. `seat` is a seat's session, whose seat lanes are stopped with it."""
+    grandchild's exit status. `seat` is a seat's session, whose seat lanes are stopped with it, and
+    `paths` the log and the error file, new ones when None."""
     reaping = become_subreaper()
-    log, err = log_paths()
+    log, err = log_paths() if paths is None else paths
     proc = None
     interrupted = None
     ending = True
@@ -2192,8 +2374,13 @@ def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None):
     seat = None
     if agent == SEAT_ROLE and '--session' in args:
         seat = args[args.index('--session') + 1]
-    code, interrupted, log, err = run_child(command, worktree, opencode_env(worktree, override),
-                                            timeout, stdin=None, seat=seat)
+    route, paths, copy = check_route_file(), None, None
+    if route is not None:
+        paths = log_paths()
+        copy = write_route_copy(route, paths[0])
+    code, interrupted, log, err = run_child(
+        command, worktree, opencode_env(worktree, override, route=copy), timeout, stdin=None,
+        seat=seat, paths=paths)
     events = read_events(log)
     with open(commands_path(log), 'w', encoding='utf-8') as f:
         for line in command_log(events):
@@ -4819,6 +5006,8 @@ def main(argv):
     try:
         configure_models()
         command, ns = parse(argv[1:])
+        if command in ROUTE_FILE_COMMANDS:
+            check_route_file()
         if command in FOLLOWS:
             follow_stable(argv)
         if command == 'start':
@@ -4849,7 +5038,8 @@ def main(argv):
         return 2
     except Failure as err:
         print(f'opencode_junior: {err}', file=sys.stderr)
-        if 'not found' not in str(err):
+        # a key that the route file chose may hold those words
+        if 'not found' not in str(err) or str(err).startswith('OPENCODE_CONFIG: '):
             print(USAGE, file=sys.stderr)
         return 1
 
@@ -6776,7 +6966,7 @@ def selftest_flash_host(expect):
         env = {key: value for key, value in os.environ.items()
                if not key.startswith('FAKE_OPENCODE_') and not key.startswith('GIT_')
                and key not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
-                               'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG')}
+                               'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'OPENCODE_CONFIG')}
         env.update(OPENCODE_BIN=STAND_IN,
                    XDG_CACHE_HOME=os.path.join(tmp, 'cache'),
                    XDG_STATE_HOME=os.path.join(tmp, 'state'),
@@ -6941,6 +7131,427 @@ def selftest_flash_host(expect):
                [f'opencode_junior: opencode/opencode.json pins {FLASH} to deepinfra, not to '
                 'token-pass, which is what the default flash_host means'])
         expect('flash_host the tracked configuration', config_problems(tracked), [])
+
+
+def selftest_route_file(expect):
+    """The host's route file may set routes and nothing else (#583): the closed form, the copy a
+    run reads, and the commands that refuse any other file. No model, no network."""
+    script, q = os.path.abspath(__file__), shlex.quote
+    agent_id = os.path.join(os.path.dirname(script), 'agent_id')
+    names = ('XDG_CACHE_HOME', 'XDG_STATE_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
+             'AGENT_WORKFLOW_LEDGER', 'OPENCODE_CONFIG')
+    previous = {name: os.environ.get(name) for name in names}
+    real = {name: globals()[name] for name in ('run_child', 'run_agent')}
+    watched = []
+    drop = object()
+    gateway = ('providers', 'gateway')
+    model = (*gateway, 'models', 'm')
+    role = ('agents', 'junior-engineer')
+    address = 'http://gw.invalid:4000/v1'
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = os.path.realpath(tmp)
+            route, bad, tree, other, seen, brief, policy = (os.path.join(tmp, name) for name in (
+                'route.json', 'bad.json', 'tree', 'other', 'seen', 'brief.md', 'policy.toml'))
+            key = '{file:' + os.path.join(tmp, 'secret-key') + '}'
+            secrets_of = ('gw.invalid', 'secret-key', 'sk-plain', tmp)
+
+            def write(path, content):
+                with open(path, 'wb') as f:
+                    f.write(content if isinstance(content, bytes) else content.encode('utf-8'))
+
+            def read(path):
+                try:
+                    with open(path, 'rb') as f:
+                        return f.read().decode('utf-8')
+                except FileNotFoundError:
+                    return ''
+
+            def good():
+                return {'providers': {'gateway': {
+                    'name': 'The gateway (1)', 'package': ROUTE_FILE_PACKAGE,
+                    'settings': {'baseURL': address, 'apiKey': key},
+                    'compatibility': {'reasoningField': 'reasoning',
+                                      'maxTokensField': 'max_tokens'},
+                    'models': {'m': {'name': 'M', 'limit': {'context': 100, 'output': 10},
+                                     'capabilities': {'tools': True, 'input': ['text'],
+                                                      'output': ['text']}}}}},
+                        'agents': {name: {'model': 'gateway/m'} for name in ROUTE_FILE_ROLES}}
+
+            def put(path, value):
+                """A change of `good()`: the value at `path`, or no key there for `drop`."""
+                def change(doc):
+                    for step in path[:-1]:
+                        doc = doc[step]
+                    if value is drop:
+                        del doc[path[-1]]
+                    else:
+                        doc[path[-1]] = value
+                return change
+
+            def raw(path, text):
+                """A change that writes `text` as it stands for the value at `path`."""
+                def change(doc):
+                    put(path, 'MARK')(doc)
+                    return json.dumps(doc).replace('"MARK"', text)
+                return change
+
+            def checked(path):
+                try:
+                    return '', check_route_file({'OPENCODE_CONFIG': path})
+                except Failure as err:
+                    return str(err), None
+                except Exception as err:
+                    return f'raised {type(err).__name__}', None
+
+            def changed(change):
+                doc = good()
+                made = change(doc)
+                write(route, json.dumps(doc) if made is None else made)
+                return checked(route)
+
+            def refusal(label, message, words):
+                expect(f'route file refuses {label}',
+                       (words if words in message else message,
+                        any(one in message for one in secrets_of)), (words, False))
+
+            refused = []
+
+            def refuse(label, path, value, words):
+                refused.append((label, put(path, value), words))
+
+            with open(os.path.join(CONFIG_DIR, 'opencode.json'), encoding='utf-8') as f:
+                tracked = json.load(f)
+            front = {'color'}
+            for name in os.listdir(os.path.join(CONFIG_DIR, 'agents')):
+                head = read(os.path.join(CONFIG_DIR, 'agents', name)).split('\n---\n')[0]
+                front.update(re.findall(r'(?m)^([A-Za-z_][A-Za-z0-9_-]*):', head))
+            for word in sorted(front - {'model'}):
+                refuse(f'{word} in a role', (*role, word), 1, f'junior-engineer.{word} is not all')
+            for word in sorted(set(tracked) - {'providers'}):
+                refuse(f'{word} at the top', (word,), {}, f': {word} is not allowed')
+            for word in sorted(set(ROLES) - set(ROUTE_FILE_ROLES) | {'orchestrator'}):
+                refuse(f'the role {word}', ('agents', word), {'model': 'gateway/m'},
+                       f'agents.{word} is not allowed')
+            for word in tracked['providers']:
+                refuse(f'{word} beside gateway', ('providers', word), {}, f'providers.{word} is no')
+                refuse(f'{word} for gateway', ('providers',), {word: good()['providers'][
+                    'gateway']}, f'providers.{word} is not allowed')
+            for at in (gateway, (*gateway, 'settings'), (*gateway, 'compatibility'), model,
+                       (*model, 'capabilities'), (*model, 'limit'), ('providers',), ('agents',)):
+                refuse(f'one more key at {at[-1]}', (*at, 'extra'), 1,
+                       f'{".".join(at)}.extra is not allowed')
+            refuse('a long key', ('k\n' * 60,), 1, ': ' + 'k\\n' * 20 + ' is not allowed')
+            for at in ((*gateway, 'package'), (*gateway, 'settings'), (*gateway, 'models'),
+                       (*gateway, 'settings', 'baseURL'), (*gateway, 'settings', 'apiKey'),
+                       (*role, 'model')):
+                refuse(f'no {at[-1]}', at, drop, f'{".".join(at)} is required')
+            for at, values in (
+                    (('providers',), [[]]), (('agents',), [[]]), (gateway, ['x']), (role, ['x']),
+                    ((*gateway, 'settings'), [[]]), ((*gateway, 'compatibility'), [[]]),
+                    ((*gateway, 'models'), [[], {}]), (model, [1]), ((*model, 'limit'), [[]]),
+                    ((*model, 'capabilities'), [[]]), ((*model, 'capabilities', 'tools'), ['y', 1]),
+                    ((*model, 'capabilities', 'input'), ['text', [1]]),
+                    ((*model, 'capabilities', 'output'), [{}]),
+                    ((*model, 'limit', 'context'), ['1', True, 0, 2 ** 53]),
+                    ((*model, 'limit', 'output'), [True]),
+                    ((*gateway, 'name'), [1]), ((*model, 'name'), [1]), ((*role, 'model'), [1]),
+                    ((*gateway, 'package'), [1, ROUTE_FILE_PACKAGE + 'x', '@ai-sdk/openai']),
+                    ((*gateway, 'compatibility', 'reasoningField'), [1, 'thought']),
+                    ((*gateway, 'compatibility', 'maxTokensField'), [1, 'maxTokens']),
+                    ((*gateway, 'settings', 'baseURL'), [
+                        1, 'http://u:p@gw.invalid/v1', address + '?a=1', 'ftp://gw.invalid',
+                        'http:///v1']),
+                    ((*gateway, 'settings', 'apiKey'), [
+                        1, 'sk-plain', '{env:X}', '{file:secret-key}', key + 'x'])):
+                for value in values:
+                    refuse(f'{at[-1]} {value!r}', at, value, at[-1])
+            for mark in ('$', '{', '}', '\\', '\n'):
+                refuse(f'{mark!r} in baseURL', (*gateway, 'settings', 'baseURL'), address + mark,
+                       'baseURL is not')
+                refuse(f'{mark!r} in name', (*gateway, 'name'), 'n' + mark, 'name is not a name')
+                refuse(f'{mark!r} in input', (*model, 'capabilities', 'input'), ['text' + mark],
+                       'input is not one of')
+                if mark != '$':
+                    refuse(f'{mark!r} in apiKey', (*gateway, 'settings', 'apiKey'),
+                           '{file:/secret-key' + mark + '}', 'apiKey is not')
+            refuse('a name of 61', (*model, 'name'), 'n' * 61, 'name is not a name')
+            for word in ('M', 'm$', 'm{', 'm/a', '.m'):
+                refused.append((f'the model key {word}', lambda doc, word=word: (
+                    put((*gateway, 'models'), {word: {}})(doc),
+                    put(('agents',), {name: {'model': f'gateway/{word}'}
+                                      for name in ROUTE_FILE_ROLES})(doc)) and None,
+                    'is not a model key'))
+            for text in ('1e6', '1e400'):
+                refused.append((f'a limit of {text}', raw((*model, 'limit', 'context'), text),
+                                'context is not an integer'))
+            refused.append(('half a surrogate pair', raw(
+                (*gateway, 'settings', 'apiKey'), '"{file:/secret-key\\ud800}"'), 'apiKey is not'))
+            for at in ((*gateway, 'name'), (*gateway, 'settings', 'baseURL'),
+                       (*model, 'capabilities', 'input')):
+                for text in ('{file:/secret-key}', '{env:X}', '\\u007bfile:/secret-key}',
+                             '\\u007benv:X}'):
+                    value = f'["{text}"]' if at[-1] == 'input' else f'"{text}"'
+                    refused.append((f'{text} in {at[-1]}', raw(at, value), f'{at[-1]} is not'))
+            for label, value in (('the same model', 'gateway/nope'), ('a tracked route', FLASH)):
+                refuse(f'{label} in a role', (*role, 'model'), value, 'model is not gateway/<a')
+            unread = 'cannot be read as UTF-8 strict JSON'
+            for label, text in (
+                    ('a key twice at the top', '{"agents": {}, "agents": {}}'),
+                    ('a key twice in a role', json.dumps(good()).replace(
+                        '"model": "gateway/m"', '"model": "gateway/m", "model": "gateway/m"', 1)),
+                    ('NaN', '{"providers": NaN}'), ('Infinity', '{"providers": Infinity}'),
+                    ('malformed JSON', '{'), ('a comment', '// c\n{}'), ('no UTF-8', b'\xff{}'),
+                    ('an empty file', ''), ('200000 brackets', '[' * 200000),
+                    ('5000 digits', '{"providers": ' + '1' * 5000 + '}')):
+                refused.append((label, lambda doc, text=text: text, unread))
+            refused.append(('a list', lambda doc: '[]', 'the file is not an object'))
+            for label, change, words in refused:
+                refusal(label, changed(change)[0], words)
+
+            accepted = [('the good file', lambda doc: None), ('{}', lambda doc: '{}'),
+                        ('no agents', put(('agents',), drop)),
+                        ('one role', put(('agents', 'repo-owner'), drop))]
+            for at, values in (
+                    ((*gateway, 'settings', 'baseURL'), ['https://[::1]:8/v1']),
+                    ((*gateway, 'settings', 'apiKey'), ['{file:/a$b}']),
+                    ((*model, 'limit', 'context'), [2 ** 53 - 1]),
+                    ((*gateway, 'compatibility', 'reasoningField'), ROUTE_FILE_REASONING),
+                    ((*gateway, 'compatibility', 'maxTokensField'), ROUTE_FILE_MAX_TOKENS),
+                    ((*model, 'capabilities', 'input'), [list(ROUTE_FILE_MEDIA)])):
+                accepted.extend((f'{at[-1]} {value}', put(at, value)) for value in values)
+            for label, change in accepted:
+                expect(f'route file accepts {label}', changed(change)[0], '')
+
+            write(route, json.dumps(good()))
+            os.mkdir(tree)
+            os.mkdir(other)
+            os.mkfifo(os.path.join(tmp, 'pipe'))
+            closed = os.path.join(tmp, 'closed')
+            write(closed, '{}')
+            os.chmod(closed, 0)
+            files = [('a named pipe', os.path.join(tmp, 'pipe'), 'not a regular file'),
+                     ('an absent file', os.path.join(tmp, 'none'), 'not a regular file'),
+                     ('a folder', tree, 'not a regular file'),
+                     ('a relative path', 'route.json', 'the path is not absolute')]
+            if os.geteuid() != 0:
+                files.append(('no read permission', closed, unread))
+            here = os.getcwd()
+            os.chdir(tmp)
+            try:
+                for label, path, words in files:
+                    refusal(label, checked(path)[0], words)
+            finally:
+                os.chdir(here)
+
+            os.environ['XDG_CACHE_HOME'] = os.path.join(tmp, 'cache')
+            os.environ['XDG_STATE_HOME'] = os.path.join(tmp, 'state')
+            os.environ['AGENT_WORKFLOW_LEDGER'] = os.path.join(tmp, 'agents.jsonl')
+            os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
+            calls = []
+
+            def fake(command, worktree, env, timeout, stdin=None, seat=None, paths=None):
+                log, err = paths or log_paths()
+                write(log, '')
+                write(err, '')
+                named = env.get('OPENCODE_CONFIG')
+                calls.append((command, named and read(named), paths is None))
+                return 0, None, log, err
+
+            globals()['run_child'] = fake
+
+            def junior(value):
+                if value is None:
+                    os.environ.pop('OPENCODE_CONFIG', None)
+                else:
+                    os.environ['OPENCODE_CONFIG'] = value
+                calls.clear()
+                try:
+                    run_junior(STAND_IN, tree, ['x'], 5)
+                except Failure as err:
+                    return str(err), calls
+                return '', calls
+
+            words = [STAND_IN, 'run', '--standalone', '--agent', AGENT, '--format', 'json', 'x']
+            expect('route file unset and empty leave the run as it was',
+                   [(junior(value)[0], list(calls)) for value in (None, '')],
+                   [('', [(words, None, True)])] * 2)
+            write(route, '{}')
+            expect('route file {} is copied too', junior(route)[1], [(words, '{}', False)])
+            changed(raw((*gateway, 'settings', 'apiKey'), '"\\u007bfile:/a}"'))
+            expect('route file copy has the plain brace',
+                   '"apiKey": "{file:/a}"' in junior(route)[1][0][1], True)
+            write(bad, '{"extra": 1}')
+            expect('route file run_junior refuses a bad file', junior(bad),
+                   ('OPENCODE_CONFIG: extra is not allowed', []))
+            globals()['run_child'] = real['run_child']
+
+            paths = (os.path.join(tmp, 'mine.log'), os.path.join(tmp, 'mine.err'))
+            made = run_child(['sh', '-c', 'echo out; echo err >&2'], tree, dict(os.environ), 30,
+                             paths=paths)
+            expect('route file run_child uses the paths it is given',
+                   (made[2:], [read(path) for path in paths]), (paths, ['out\n', 'err\n']))
+
+            def set_policy(slots):
+                write(policy, f'[host]\nslots = {slots}\nper_owner = 9\ndisk_floor_gb = 0\n'
+                              'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n')
+
+            set_policy(9)
+            bindir = os.path.join(tmp, 'bin')
+            os.mkdir(bindir)
+            write(os.path.join(bindir, 'gh'), '#!/bin/sh\nexit 1\n')
+            os.chmod(os.path.join(bindir, 'gh'), 0o755)
+            env = {name: value for name, value in os.environ.items()
+                   if not name.startswith(('FAKE_OPENCODE_', 'GIT_'))
+                   and name not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
+                                    'OPENROUTER_API_KEY', 'OPENCODE_CONFIG')}
+            env.update(OPENCODE_BIN=STAND_IN, FAKE_OPENCODE_EXPORT='1', FAKE_OPENCODE_SAY='done',
+                       FAKE_OPENCODE_RUN_DONE=brief, PATH=bindir + os.pathsep + env['PATH'],
+                       GIT_CEILING_DIRECTORIES=os.path.dirname(tmp))
+            write(brief, 'carry it out')
+            for command in (['init', '-q', '-b', 'lane/x', tree],
+                            ['-C', tree, '-c', 'user.name=t', '-c', 'user.email=t@example.com',
+                             'commit', '-q', '--allow-empty', '-m', 'x']):
+                subprocess.run(['git', *command], env=env, check=True, capture_output=True)
+
+            def run(*args, named=None, cwd=None, **extra):
+                given = dict(env, **extra)
+                if named is not None:
+                    given['OPENCODE_CONFIG'] = named
+                return subprocess.run([script, *args], env=given, cwd=cwd, text=True,
+                                      stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+
+            def result(r):
+                return [line for line in r.stdout.split('\n')
+                        if not line.startswith(('session ', 'log ', 'commands '))]
+
+            start = ('start', tree, brief, '--parent', 'none')
+            write(route, json.dumps(good()))
+            copies = [os.path.join(tmp, f'copy{i}') for i in range(2)]
+            inside = (f'printf %s "$OPENCODE_CONFIG" > {q(seen)}; echo x > {q(route)}; '
+                      f'cp "$OPENCODE_CONFIG" {q(copies[0])}; rm {q(route)}; '
+                      f'cp "$OPENCODE_CONFIG" {q(copies[1])}')
+            mask = os.umask(0o002)
+            try:
+                r = run(*start, named=route, FAKE_OPENCODE_RUN=inside)
+            finally:
+                os.umask(mask)
+            log = next((line[4:] for line in r.stdout.split('\n') if line.startswith('log ')), '')
+            copy = log.removesuffix('.jsonl') + '.route.json'
+            expect('route file a start gives opencode the copy, mode 0600',
+                   (r.returncode, read(seen), os.path.exists(copy)
+                    and os.stat(copy).st_mode & 0o777), (0, copy, 0o600))
+            expect('route file the copy stays when the host file changes and goes',
+                   [json.loads(read(path) or 'null') for path in copies], [good()] * 2)
+            expect('route file the result and cost are as without it', result(r),
+                   result(run(*start)))
+
+            write(route, json.dumps(good()))
+            r = run(*start, named=route, cwd=other, XDG_CACHE_HOME='rel',
+                    FAKE_OPENCODE_RUN=f'test -f "$OPENCODE_CONFIG" && printf %s '
+                                      f'"$OPENCODE_CONFIG" > {q(seen)}.rel')
+            expect('route file a relative cache folder gives an absolute copy',
+                   (r.returncode, read(seen + '.rel').startswith(os.path.join(other, 'rel', ''))
+                    and read(seen + '.rel').endswith('.route.json')), (0, True))
+
+            write(bad, json.dumps({'agents': {AGENT: {'not found': 1}}}))
+            message = 'OPENCODE_CONFIG: agents.junior-engineer.not found is not allowed'
+            orchestrator = load_orchestrator()
+            state_path = orchestrator.default_state_path()
+
+            def kept():
+                sessions = os.path.dirname(session_path('x', ''))
+                return (read(state_path), read(env['AGENT_WORKFLOW_LEDGER']),
+                        sorted(os.listdir(sessions)) if os.path.isdir(sessions) else [])
+
+            def said(r):
+                return (r.returncode, r.stderr.split('\n')[0], USAGE in r.stderr,
+                        any(one in r.stdout + r.stderr for one in secrets_of))
+
+            want = (1, f'opencode_junior: {message}', True, False)
+            stranger = mint_session()
+            for label, args in (
+                    ('start', (*start, '--detach', '--pull-request', 'o/r#1')),
+                    ('continue', ('continue', tree, stranger, brief)), ('drain', ('drain',)),
+                    ('junior-start', ('junior-start', stranger)), ('status', ('status',))):
+                before = kept()
+                os.remove(seen) if os.path.exists(seen) else None
+                r = run(*args, named=bad, FAKE_OPENCODE_RUN=f'touch {q(seen)}')
+                expect(f'route file {label} refuses a bad file',
+                       (said(r), kept() == before, os.path.exists(seen)), (want, True, False))
+
+            junior_file, code = os.path.join(tmp, 'junior'), os.path.join(tmp, 'code')
+            done, lines = os.path.join(tmp, 'done'), os.path.join(tmp, 'senior.sh')
+            write(lines, f"ME=$({q(agent_id)} show $FAKE_OPENCODE_SESSION"
+                         " | awk '$1==\"agent\"{print $2; exit}')\n"
+                         f'J=$({q(script)} mint --parent $ME | awk \'$1=="session"{{print $2}}\')\n'
+                         f'echo $J > {q(junior_file)}\n'
+                         f'OPENCODE_CONFIG={q(bad)} {q(script)} hand-off {q(tree)} {q(brief)} '
+                         f'--session $J --pull-request o/r#3\necho $? > {q(code)}\n'
+                         f'touch {q(done)}\n')
+            r = run(*start, '--agent', 'senior-engineer', '--detach', '--pull-request', 'o/r#3',
+                    FAKE_OPENCODE_RUN=f'sh {q(lines)}', FAKE_OPENCODE_RUN_DONE=done)
+            watched.append(session_of_text(r.stdout))
+            run('wait', watched[-1], '--timeout', '60')
+            junior_session = read(junior_file).strip()
+            expect('route file hand-off takes no note of a bad file',
+                   (read(code).strip(), [record['session'] for record in hand_offs()]),
+                   ('0', [junior_session]))
+
+            set_policy(1)
+            state = orchestrator.load_state(state_path)
+            state['rows'] = [{'session': 'ses_held', 'owner': 'alice', 'lane': 'a',
+                              'pid': os.getpid(), 'started': utc_now(), 'heartbeat': utc_now()}]
+            orchestrator.save_state(state_path, state)
+            run(*start)
+            exits = [run(*args, named=bad).returncode
+                     for args in (('drain',), ('junior-start', junior_session))]
+            expect('route file a queued start and a hand-off go on waiting',
+                   (exits, len(orchestrator.load_state(state_path)['queue']),
+                    [record['session'] for record in hand_offs()]),
+                   ([1, 1], 1, [junior_session]))
+            orchestrator.save_state(state_path, dict(state, rows=[], queue=[]))
+            set_policy(9)
+
+            ids = load_agent_id()
+            parent = ids.mint(ids.default_ledger(), None, 'opencode', handle=mint_session(),
+                              model=FLASH, agent_type=AGENT)
+            pid_file = os.path.join(tmp, 'pid')
+            r = run('start', tree, brief, '--parent', parent, '--detach', '--pull-request',
+                    'o/r#3', FAKE_OPENCODE_PID_FILE=pid_file, FAKE_OPENCODE_SAY='')
+            del env['FAKE_OPENCODE_SAY']
+            watched.append(session_of_text(r.stdout))
+            run('stop', watched[-1], '--parent', parent, named=bad)
+            r = run('start', tree, brief, '--parent', parent, '--detach', '--pull-request',
+                    'o/r#3', FAKE_OPENCODE_PID_FILE=pid_file)
+            running = session_of_text(r.stdout)
+            watched.append(running)
+            for _ in range(400):
+                if read(pid_file):
+                    break
+                time.sleep(0.05)
+            waiting = run('wait', running, '--timeout', '0', named=bad)
+            r = run('stop', running, '--parent', parent, named=bad)
+            expect('route file wait and stop of a running session go on',
+                   (waiting.returncode, r.returncode, r.stdout), (2, 0, f'stopped {running}\n'))
+            expect('route file check goes on', run('check', named=bad).returncode,
+                   run('check').returncode)
+            os.environ['OPENCODE_CONFIG'] = bad
+            globals()['run_agent'] = lambda: 0
+            expect('route file agent goes on', main([script, 'agent']), 0)
+    finally:
+        globals().update(real)
+        for session in watched:
+            state = read_state(session_path(session, '.json')) if session else None
+            pid = state.get('launcher_pid') if state else None
+            if isinstance(pid, int) and launcher_running(session):
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.kill(pid, signal.SIGTERM)
+        for name, value in previous.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
 
 
 def selftest_stop(expect):
@@ -12040,7 +12651,7 @@ def selftest():
     names = ('AGENT_WORKFLOW_LEDGER', 'OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
              'XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
              'AGENT_WORKFLOW_ORCHESTRATOR', 'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG',
-             'OPENCODE_BIN', 'INSTALLATION_TOKEN_CONFIG')
+             'OPENCODE_BIN', 'INSTALLATION_TOKEN_CONFIG', 'OPENCODE_CONFIG')
     saved = {name: os.environ.get(name) for name in names}
     with tempfile.TemporaryDirectory() as home:
         policy = os.path.join(home, 'orchestrator.toml')
@@ -12053,6 +12664,7 @@ def selftest():
         os.environ.pop('OPENCODE_JUNIOR_LAUNCHED', None)
         os.environ.pop('OPENCODE_SESSION_ID', None)
         os.environ.pop('REPO_OWNER_CONFIG', None)
+        os.environ.pop('OPENCODE_CONFIG', None)
         os.environ['XDG_STATE_HOME'] = os.path.join(home, 'state')
         os.environ['XDG_CONFIG_HOME'] = os.path.join(home, 'config')
         os.environ['XDG_CACHE_HOME'] = os.path.join(home, 'cache')
@@ -12895,6 +13507,7 @@ def selftest_cases():
     selftest_hand_off(expect)
     selftest_busy(expect)
     selftest_flash_host(expect)
+    selftest_route_file(expect)
     selftest_stop(expect)
     selftest_claude(expect)
     selftest_sonnet_senior(expect)
