@@ -790,10 +790,10 @@ def classify(message, record):
 
     TABLE, in order: a full slot table stops the pass (`not-admitted`), an owner at its cap waits
     (`owner-cap`), a request behind a queued deadline stops it (`behind-queue`), a pause ends it
-    (`paused`), a disk, credit, GitHub or missing opencode refusal stops it and rests nothing
-    (`host-refused`), a senior that runs (`senior-runs`) and a record already taken (`taken`) wait,
-    a pull request that is closed, merged or owned by another is `withdrawn`, and anything else is
-    `failed`.
+    (`paused`), a disk, credit, GitHub, missing opencode or route file (`OPENCODE_CONFIG: `)
+    refusal stops it and rests nothing (`host-refused`), a senior that runs (`senior-runs`) and a
+    record already taken (`taken`) wait, a pull request that is closed, merged or owned by another
+    is `withdrawn`, and anything else is `failed`.
     """
     if message is None:
         return 'failed'
@@ -814,7 +814,7 @@ def classify(message, record):
                       f'{pull_request} names the owner .+, not .+; nothing started'),
         ('host-refused', r'gh timed out after .*|gh cannot run: .*|error connecting to .*|'
                          f'{pull_request}: gh gave no state and body|.*rate limit.*|'
-                         r'opencode not found'),
+                         r'opencode not found|OPENCODE_CONFIG: .*'),
     )
     for reason, form in table:
         if re.fullmatch(form, message):
@@ -3833,6 +3833,8 @@ def selftest(junior, module):
                          ('disk below floor', 'disk still below floor',
                           'remaining credit 0.50 USD is under reserve 1.00 USD',
                           'opencode not found'))
+            host_refused('pass bad route file rests nothing',
+                         ('OPENCODE_CONFIG: agents.junior-engineer.color is not allowed',))
             host_refused('pass github failed midway rests nothing',
                          ('gh timed out after 60 s', 'gh cannot run: no such file',
                           'error connecting to api.github.com', 'o/r#3: gh gave no state and body',

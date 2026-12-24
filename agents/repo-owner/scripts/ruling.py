@@ -31,7 +31,10 @@ has no trusted ruling after it, and changes nothing. It reads the open items car
 requests workflow removes `blocked` from a pull request that still has an ask. The verdict is
 `owner` for a two-way ask the owner rules provisionally, `review` for an ask that claims a
 category and waits for the owner's check, `architect` for one that fails the two-way test, and
-`owner no-ask` for an item that carries `needs-architect` with no ask.
+`owner no-ask` for an item that carries `needs-architect` with no ask. A withdrawn ask is not read,
+so the next older one is: an ask is withdrawn by a comment, from an author who counts as an ask's
+author would, that starts `Ask withdrawn: <the ask's URL>`, followed by white space or nothing. That
+form is provisional, minted 2026-12-24 (UTC) by lane/304-dependency-review-results.
 
 `gate` runs when the `needs-architect` label is added. It keeps the label when the newest ask by
 an author who can write to the repository carries a valid `Fails the two-way test:` line; when
@@ -42,7 +45,8 @@ it in the same call, in both the kept branch and the branch that replaces the la
 so an older ruling cannot release the new hold. It changes nothing when the label is absent. Write
 permission is what it reads, not organization membership: the workflow's token sees only public
 organization members, so an organization read would refuse every private member's ask, and an
-outsider never holds write permission.
+outsider never holds write permission. A withdrawn ask is not read: here the comment `Ask withdrawn:
+<the ask's URL>`, the provisional form `asks` describes, counts when its author can write.
 
 `pending` and `apply` read the item and its comments under the trust gate in `trust.py`: a
 `Ruling:` line from an untrusted author is ignored and changes nothing, and no untrusted text is
@@ -250,9 +254,14 @@ def fails_category(text):
 
 
 def newest_ask(comments, counts):
-    """The newest `Ask:` comment whose user satisfies `counts`, or None.
+    """The newest `Ask:` comment whose user satisfies `counts` and that is not withdrawn, or None.
 
-    `counts` is called on no comment after the one returned."""
+    `counts` is called on no ask older than the one returned. An ask is withdrawn when a comment
+    whose user satisfies `counts` starts `Ask withdrawn: <the ask's html_url>`, followed by white
+    space or the end of the body (a provisional form, minted 2026-12-24 (UTC) by
+    lane/304-dependency-review-results); `counts` is called on the author of such a comment only
+    when it names an ask whose own author has passed. An ask with no `html_url` text is not
+    withdrawn."""
     asked = [comment for comment in comments
              if isinstance(comment, dict)
              and isinstance(comment.get('created_at'), str)
@@ -260,9 +269,22 @@ def newest_ask(comments, counts):
              and comment['body'].startswith('Ask:')]
     asked.sort(key=lambda comment: comment['created_at'], reverse=True)
     for comment in asked:
-        if counts(comment.get('user')):
+        if counts(comment.get('user')) and not withdrawn(comment, comments, counts):
             return comment
     return None
+
+
+def withdrawn(ask, comments, counts):
+    """True when a comment whose user satisfies `counts` withdraws this ask."""
+    url = ask.get('html_url')
+    if not isinstance(url, str) or not url:
+        return False
+    names = re.compile(re.escape(f'Ask withdrawn: {url}') + r'(?=\s|\Z)')
+    return any(isinstance(comment, dict)
+               and isinstance(comment.get('body'), str)
+               and names.match(comment['body'])
+               and counts(comment.get('user'))
+               for comment in comments)
 
 
 def trusted_ask(user, trusted):
@@ -647,6 +669,34 @@ def selftest():
     listing('o/pulls', HOLD, [62])
     pulls('o/pulls', [61, 62])
 
+    failing_line = 'Ask: which option?\n\nFails the two-way test: money; it costs.'
+    plain_line = 'Ask: which option?\n\nNo line.'
+
+    def withdrawal(comment_id, url, user=member, tail=' is about aaa; u judges bbb'):
+        return comment(comment_id, '2027-02-02T00:00:00Z', f'Ask withdrawn: {url}{tail}', user)
+
+    def url_of(number, comment_id):
+        return f'https://github.com/o/withdrawn/issues/{number}#issuecomment-{comment_id}'
+
+    def withdrawn_item(number, asked, *after):
+        add('o/withdrawn', number, [HOLD], comments=[[
+            comment(comment_id, at, body, url=url_of(number, comment_id))
+            for comment_id, at, body in asked] + list(after)])
+
+    at = '2027-02-01T05:00:00Z'
+    withdrawn_item(90, [(900, at, failing_line)], withdrawal(901, url_of(90, 900)))
+    withdrawn_item(91, [(910, at, plain_line)], withdrawal(911, url_of(91, 910), tail=''))
+    withdrawn_item(92, [(920, at, plain_line)], withdrawal(921, url_of(92, 920), stranger))
+    withdrawn_item(93, [(930, at, plain_line)], withdrawal(931, url_of(90, 900)))
+    withdrawn_item(94, [(41, at, plain_line)], withdrawal(941, url_of(94, 410)))
+    withdrawn_item(95, [(950, at, plain_line), (951, '2027-02-01T06:00:00Z', failing_line)],
+                   withdrawal(952, url_of(95, 951), tail='\nmore'))
+    listing('o/withdrawn', HOLD, [90, 91, 92, 93, 94, 95])
+    add('o/gatewithdrawn', 96, [LABEL], user=member, body='No line here.', comments=[[
+        comment(960, at, failing_line),
+        withdrawal(961, 'https://github.com/o/r/issues/0#issuecomment-960')]])
+    can('o/gatewithdrawn', 'member', 'admin')
+
     add('o/gatekeep', 70, [LABEL], comments=[[
         comment(700, '2027-02-01T09:00:00Z',
                 'Ask: which option?\n\nFails the two-way test: money; it costs.')]])
@@ -962,6 +1012,28 @@ def selftest():
             (rc, out, made_writes),
             (0, f'o/pulls#61 owner {u610}\n'
                 f'o/pulls#62 owner {u620}\n', ())))
+
+        rc, out, err, made_calls, made_writes = run_main(['asks', 'o/withdrawn'])
+        listed = dict(line.split(' ', 1) for line in out.splitlines())
+        for name, number, want in (
+                ('a withdrawn ask with the verdict review is not listed', 90, None),
+                ('a withdrawn ask with the verdict owner is not listed', 91, None),
+                ('a withdrawal by an untrusted author withdraws nothing', 92,
+                 f'owner {url_of(92, 920)}'),
+                ("a withdrawal of another ask's URL withdraws nothing", 93,
+                 f'owner {url_of(93, 930)}'),
+                ('a withdrawal of a longer URL withdraws nothing', 94,
+                 f'owner {url_of(94, 41)}'),
+                ('a withdrawn newest ask lists the older one', 95, f'owner {url_of(95, 950)}')):
+            cases.append((name, (rc, listed.get(f'o/withdrawn#{number}'), made_writes),
+                          (0, want, ())))
+
+        rc, out, err, made_calls, made_writes = run_main(['gate', 'o/gatewithdrawn#96'])
+        cases.append((
+            'gate replaces the label when the only ask is withdrawn',
+            (rc, out, made_writes),
+            (0, 'o/gatewithdrawn#96 replaced needs-architect with blocked\n',
+             replaced_writes('o/gatewithdrawn', 96))))
 
         bad_asks = run_main(['asks'])
         bad_gate = run_main(['gate', 'o/r'])

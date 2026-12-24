@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Record what a `blocked` hold waits for, and list the held issues whose blockers have all landed.
+"""Record what a `blocked` hold waits for, list the held issues whose blockers have all landed, and
+release a hold that its record explains.
 
     holds.py landed <owner>/<repo>
     holds.py hold <owner>/<repo> <N> --for <owner>/<repo>#<M> [--for ...]
+    holds.py release <owner>/<repo>
     holds.py --selftest
 
 `hold` puts `blocked` on one open issue and records what it waits for, each an open issue or pull
@@ -38,24 +40,56 @@ An issue is listed when it has a blocker and nothing below holds it:
 - a trusted comment `Hold kept: <reason>` newer than the newest landing and the label: the owner
   has decided. A later landing puts the issue back on the list.
 
+`release` takes `blocked`, and no other label, off each issue that `landed` would list and whose
+hold has a record that explains all of it. It prints nothing for an issue that stays held, that is
+not accepted, or whose hold has no record. For each other one it reads the edit time of the issue.
+It prints `<ref> owner <reason>`, and writes nothing, for the first of these doubts that is true:
+
+1. `the time of the label is unknown`;
+2. `the record is not the label's`: the account that wrote the record is not the one that put the
+   label on, the record came more than `RECORDED_WITHIN_MINUTES` after the label, or it was edited;
+3. `<ref> is not in the trusted organizations`, of a blocker;
+4. `<ref> is an issue, not a merged pull request`, of a blocker: a merge needs write access to the
+   repository, but an author can close an issue of their own, so the owner reads who closed it and
+   whether its work is done;
+5. `a comment came after the hold`: a trusted comment other than the record was written or edited
+   since the label, and is not a `Dependency cleared:` or a `Hold released:` comment with nothing
+   after its list;
+6. `the body changed after the hold`;
+7. `a label or the title changed after the hold`, a ready label that was put on apart.
+
+With no doubt it reads the issue again. When the issue is no longer open, or its labels, body,
+update time or native dependencies are not those of the list, it writes nothing and prints `<ref>
+changed while it was read, so the next run looks again`. Otherwise it posts `Hold released: <ref>
+(<reason>)[, ...]`, unless the newest trusted comment is already that text, takes the label off and
+prints `<ref> released <ref> (<reason>)[, ...]`.
+
 Exit 0 on success, 1 when GitHub, the configuration or the read of one issue fails, 2 on bad usage.
 
-Name: `holds.py`, `landed`, `hold`, `--for` and the comment forms `Hold kept:` and `Held for:` are
-provisional (nifeos/agent_workflow#574).
+Name: `holds.py`, `landed`, `hold`, `--for`, `release` and the comment forms `Hold kept:`,
+`Held for:` and `Hold released:` are provisional (nifeos/agent_workflow#574).
 
-BUGS. A deleted comment leaves no trace. A hold whose reason names its blocker only in prose has no
-blocker here and is not listed. A blocker closed without landing still blocks and is not listed. At
-most 1000 held issues are read. A `Blocks:` line in an item of another repository is not seen,
-since `deps.graph` reads one repository. A person who adds `blocked` between the read of `hold`
-and its write is not noticed, and the record then explains a hold that has a second reason. When
-the comment fails after the label, or GitHub takes the label from a call that then fails, the issue
-is held with no record, and only the error of that run says so. `hold` does not ask whether the
-issue is accepted, as `triage.py hold` does not, and `landed` reports an issue that is not as
-`untrusted intake`. A hold whose only edge is a `Blocks:` line in another item is not listed once
-that item closes, since `deps.graph` reads open items.
+BUGS. A hold whose reason names its blocker only in prose has no blocker here and is not listed. A
+blocker closed without landing still blocks and is not listed. At most 1000 held issues are read. A
+`Blocks:` line in an item of another repository is not seen, since `deps.graph` reads one
+repository. A person who adds `blocked` between the read of `hold` and its write is not noticed, and
+the record then explains a hold that has a second reason. When the comment fails after the label, or
+GitHub takes the label from a call that then fails, the issue is held with no record, and only the
+error of that run says so. `hold` does not ask whether the issue is accepted, as `triage.py hold`
+does not, and `landed` reports an issue that is not as `untrusted intake`. A hold whose only edge is
+a `Blocks:` line in another item is not listed once that item closes, since `deps.graph` reads open
+items. In `release`, a change between the second read and the removal of the label is not seen; that
+is the time of two calls. The second read is of the issue alone, so a `Blocks:` line added to
+another item after the graph was read, or a blocker opened again after it was read, is not seen. A
+comment or a new title in the same second as the last change before the list is not seen. A deleted
+comment leaves no trace, so a second reason that was deleted before the run holds nothing. Every
+agent of one account looks the same, so the record says which account held the issue and not which
+agent.
 """
 
+import collections
 import contextlib
+import datetime
 import io
 import json
 import os
@@ -76,6 +110,15 @@ KEPT = 'Hold kept: '
 HELD = ('Held for: {refs}\n\n'
         '`blocked` comes off when all of these have landed and nothing else holds this issue.')
 RECORD = re.compile(re.escape(HELD).replace(re.escape('{refs}'), '(.+)'))
+RELEASED = 'Hold released: '
+RECORDED_WITHIN_MINUTES = 5
+# One blocker and its reason, for the comments that `doubt` passes over: nothing may follow them.
+ITEM = r'\S+ \([^()\n]+\)'
+CLEARED_ALONE = re.compile(f'Dependency cleared: {ITEM}')
+RELEASED_ALONE = re.compile(f'{RELEASED}{ITEM}(?:, {ITEM})*')
+FIELDS = 'number,author,labels,body,blockedBy,updatedAt'
+UNTRUSTED = 'untrusted intake'
+Finding = collections.namedtuple('Finding', 'listed landed_on comments events since record')
 USAGE = __doc__.split('\n\n')[1]
 
 
@@ -104,7 +147,7 @@ def parsed(out, what):
 def held_issues(repo):
     """The open issues that carry the hold label, in number order."""
     listed = parsed(gh('issue', 'list', '-R', repo, '--state', 'open', '--label', HOLD,
-                       '--json', 'number,author,labels,body,blockedBy', '--limit', '1000'), repo)
+                       '--json', FIELDS, '--limit', '1000'), repo)
     for issue in listed:
         number = issue.get('number') if isinstance(issue, dict) else None
         if not isinstance(number, int) or isinstance(number, bool) or number < 1:
@@ -151,8 +194,8 @@ def labelled_since(events):
     return max(times, default=None)
 
 
-def blockers(repo, issue, comments, since):
-    """The references this issue waits on or has waited on."""
+def dependencies(repo, issue):
+    """The references of the native dependencies of one read of an issue, and their count."""
     native = issue.get('blockedBy')
     nodes = native.get('nodes') if isinstance(native, dict) else None
     if not isinstance(nodes, list):
@@ -167,6 +210,12 @@ def blockers(repo, issue, comments, since):
         if target is None:
             raise config.Failure('a native dependency cannot be read')
         found.add(target)
+    return found, total
+
+
+def blockers(repo, issue, comments, since):
+    """The references this issue waits on or has waited on."""
+    found, _ = dependencies(repo, issue)
     found.update(target for kind, target in deps.refs(issue['body'], repo)
                  if kind == 'blocked-by')
     for comment in comments:
@@ -180,8 +229,8 @@ def blockers(repo, issue, comments, since):
 
 
 def record(comments, since):
-    """The references in the record of this hold, or an empty list when it has none."""
-    found = []
+    """The record of this hold as `(comment, references)`, or None when it has none."""
+    found = None
     for comment in sorted(comments, key=lambda comment: comment['created_at']):
         if since is not None and comment['created_at'] < since:
             continue
@@ -190,12 +239,13 @@ def record(comments, since):
             continue
         refs = match.group(1).split(', ')
         if all(deps.ISSUE_REF.fullmatch(ref) for ref in refs):
-            found = refs
+            found = comment, refs
     return found
 
 
 def landing(ref):
-    """`(reason, time)` when the blocker has landed, or None while it still blocks."""
+    """`(reason, time, merged)` when the blocker has landed, or None while it still blocks.
+    `merged` is true when the blocker is a pull request."""
     target = deps.target_state(ref)
     if target['kind'] != 'missing' and (
             target.get('state') not in ('open', 'closed')
@@ -207,7 +257,7 @@ def landing(ref):
     at = target.get('merged_at') or target.get('closed_at')
     if not isinstance(at, str):
         raise config.Failure(f'{ref}: the blocker has no time of landing')
-    return reason, at
+    return reason, at, target['kind'] == 'pull-request'
 
 
 class Graph:
@@ -232,22 +282,25 @@ class Graph:
         return any(blocked.lower() == ref.lower() for _, blocked in self.edges)
 
 
-def look(repo, issue, labels, trusted, graph):
-    """The line to print for one held issue, or None when it stays held."""
+def examine(repo, issue, labels, trusted, graph):
+    """None when the issue stays held, `UNTRUSTED` when the trust gate does not accept it, and
+    otherwise what was found of a hold that looks over."""
     check_issue(issue)
     number = issue['number']
     ref = f'{repo}#{number}'
     if not triage.issue_accepted(repo, issue, trusted, run=gh):
-        return f'{ref} untrusted intake'
+        return UNTRUSTED
     if triage.names(issue) & (set(labels['holds']) - {HOLD}):
         return None
     comments = trusted_comments(repo, number, trusted)
     ask = ruling.newest_ask(comments, lambda user: True)
     if ask is not None and not ruling.ask_ruled(comments, trusted, ask['created_at']):
         return None
-    since = labelled_since(trust.timeline(repo, number, run=gh))
+    events = trust.timeline(repo, number, run=gh)
+    since = labelled_since(events)
     recorded = record(comments, since)
-    waited_on = sorted({*blockers(repo, issue, comments, since), *recorded})
+    refs = recorded[1] if recorded else []
+    waited_on = sorted({*blockers(repo, issue, comments, since), *refs})
     if not waited_on:
         return None
     landed_on = []
@@ -258,25 +311,130 @@ def look(repo, issue, labels, trusted, graph):
         landed_on.append((target, *found))
     if graph.blocks(ref):
         return None
-    newest = max(at for _, _, at in landed_on)
+    newest = max(at for _, _, at, _ in landed_on)
     if not recorded and since is not None and newest < since:
         return None
     floor = newest if since is None else max(newest, since)
     if any(comment['body'].startswith(KEPT) and comment['body'][len(KEPT):].strip()
            and comment['created_at'] > floor for comment in comments):
         return None
-    listed = ', '.join(f'{target} ({reason})' for target, reason, _ in landed_on)
-    return f'{ref} owner its blockers have landed: {listed}'
+    listed = ', '.join(f'{target} ({reason})' for target, reason, _, _ in landed_on)
+    return Finding(listed, landed_on, comments, events, since, recorded)
 
 
-def landed(repo, settings):
-    """Print each held issue whose blockers have landed, and change nothing."""
+def look(repo, issue, settings, trusted, graph):
+    """The line `landed` prints for one held issue, or None when it stays held."""
+    finding = examine(repo, issue, settings['labels'], trusted, graph)
+    if finding is None:
+        return None
+    ref = f'{repo}#{issue["number"]}'
+    if finding is UNTRUSTED:
+        return f'{ref} {UNTRUSTED}'
+    return f'{ref} owner its blockers have landed: {finding.listed}'
+
+
+def answered(out, what):
+    """The JSON object in one answer of `gh`."""
+    try:
+        found = json.loads(out)
+    except ValueError:
+        raise config.Failure(f'{what}: the answer is not JSON')
+    if not isinstance(found, dict):
+        raise config.Failure(f'{what}: the answer is not an object')
+    return found
+
+
+def update_time(comment):
+    """When a comment was last written."""
+    if not isinstance(comment.get('updated_at'), str):
+        raise config.Failure('a comment has no update time')
+    return comment['updated_at']
+
+
+def doubt(finding, edited_at, settings):
+    """Why the record does not explain the whole hold, or None. It makes no call to GitHub."""
+    since = finding.since
+    if since is None:
+        return 'the time of the label is unknown'
+    recorded = finding.record[0]
+    label = [event for event in finding.events
+             if event['event'] == 'labeled' and event['label'] == HOLD][-1]
+    actor = label['actor']['login']
+    updated = update_time(recorded)
+    late = datetime.timedelta(minutes=RECORDED_WITHIN_MINUTES)
+    if (actor is None or recorded['user']['login'].lower() != actor.lower()
+            or trust._when(recorded['created_at']) - trust._when(since) > late
+            or updated != recorded['created_at']):
+        return "the record is not the label's"
+    organizations = {org.lower() for org in settings['trust']['organizations']}
+    for target, _, _, _ in finding.landed_on:
+        if target.split('/')[0].lower() not in organizations:
+            return f'{target} is not in the trusted organizations'
+    for target, _, _, merged in finding.landed_on:
+        if not merged:
+            return f'{target} is an issue, not a merged pull request'
+    for comment in finding.comments:
+        if comment is recorded:
+            continue
+        body = comment['body'].rstrip()
+        if (update_time(comment) >= since and not CLEARED_ALONE.fullmatch(body)
+                and not RELEASED_ALONE.fullmatch(body)):
+            return 'a comment came after the hold'
+    if edited_at is not None and edited_at >= since:
+        return 'the body changed after the hold'
+    for event in finding.events:
+        ready = event['event'] == 'labeled' and event['label'] in settings['labels']['ready']
+        if event['created_at'] >= since and event is not label and not ready:
+            return 'a label or the title changed after the hold'
+    return None
+
+
+def unchanged(repo, issue):
+    """True when the issue, read again, is open and is what the list said."""
+    number = issue['number']
+    ref = f'{repo}#{number}'
+    found = answered(gh('issue', 'view', str(number), '-R', repo, '--json', f'state,{FIELDS}'),
+                     ref)
+    check_issue(found)
+    if found.get('number') != number or not isinstance(found.get('state'), str):
+        raise config.Failure('the second read has no number or state')
+    if not all(isinstance(read.get('updatedAt'), str) for read in (issue, found)):
+        raise config.Failure('the issue has no update time')
+    before, after = dependencies(repo, issue), dependencies(repo, found)
+    return (found['state'] == 'OPEN' and triage.names(found) == triage.names(issue)
+            and found['body'] == issue['body'] and found['updatedAt'] == issue['updatedAt']
+            and after == before)
+
+
+def let_go(repo, issue, settings, trusted, graph):
+    """Release one held issue when its record explains the hold, and return the line to print."""
+    finding = examine(repo, issue, settings['labels'], trusted, graph)
+    if finding is None or finding is UNTRUSTED or finding.record is None:
+        return None
+    number = str(issue['number'])
+    ref = f'{repo}#{number}'
+    edited_at, _ = trust.issue_edits(repo, issue['number'], run=gh)
+    reason = doubt(finding, edited_at, settings)
+    if reason is not None:
+        return f'{ref} owner {reason}'
+    if not unchanged(repo, issue):
+        return f'{ref} changed while it was read, so the next run looks again'
+    text = f'{RELEASED}{finding.listed}'
+    newest = sorted(finding.comments, key=lambda comment: comment['created_at'])[-1]
+    if newest['body'] != text:
+        gh('api', f'repos/{repo}/issues/{number}/comments', '-f', f'body={text}')
+    gh('issue', 'edit', number, '-R', repo, '--remove-label', HOLD)
+    return f'{ref} released {finding.listed}'
+
+
+def each_held(repo, settings, act):
+    """Print what `act` returns for each held issue, and go on after one that fails."""
     trusted = trust.load_trust(settings, run=gh)
     graph = Graph(repo, settings, trusted)
     code = 0
     for issue in held_issues(repo):
         try:
-            line = look(repo, issue, settings['labels'], trusted, graph)
+            line = act(repo, issue, settings, trusted, graph)
         except config.Failure as err:
             print(f'holds.py: {repo}#{issue["number"]}: {err}', file=sys.stderr)
             code = 1
@@ -368,9 +526,11 @@ def hold(repo, number, values, settings):
 def main(argv):
     if argv == ['--selftest']:
         return selftest()
-    if len(argv) == 2 and argv[0] == 'landed' and ruling.REPOSITORY.fullmatch(argv[1]):
+    if (len(argv) == 2 and argv[0] in ('landed', 'release')
+            and ruling.REPOSITORY.fullmatch(argv[1])):
         try:
-            return landed(argv[1], config.load())
+            act = look if argv[0] == 'landed' else let_go
+            return each_held(argv[1], config.load(), act)
         except config.Failure as err:
             print(f'holds.py: {err}', file=sys.stderr)
             return 1
@@ -389,8 +549,9 @@ def main(argv):
 class FakeGitHub:
     """The issues, pull requests, comments and events of the self-test, behind one `gh`.
 
-    It answers the reads of `landed` and `hold`, takes the three writes of `hold`, and raises on
-    every other call."""
+    It answers the reads of `landed`, `hold` and `release`, takes the three writes of `hold` and
+    the removal of a label, and raises on every other call. Every write but a new native dependency
+    moves the update time of its issue."""
 
     def __init__(self):
         self.items = {}
@@ -400,6 +561,14 @@ class FakeGitHub:
         self.writes = []
         self.now = None
         self.commenter = 'member'
+        self.tick = 0
+        self.omit = set()
+        self.omit_view = set()
+        self.before_view = None
+
+    def touch(self, ref):
+        self.tick += 1
+        self.items[ref]['updated'] = f'update {self.tick}'
 
     def add(self, ref, pull=False, labels=(), body='', author='member', native=()):
         self.items[ref] = {
@@ -407,22 +576,28 @@ class FakeGitHub:
             'author': author,
             'native': list(native), 'unread': 0, 'state': 'open', 'state_reason': None,
             'closed_at': None,
-            'merged_at': None, 'comments': [], 'events': [], 'long': False}
+            'merged_at': None, 'comments': [], 'events': [], 'long': False,
+            'edited': None}
+        self.touch(ref)
         return self.items[ref]
 
     def comment(self, ref, at, body, user='member'):
         self.items[ref]['comments'].append(
-            {'created_at': at, 'body': body, 'user': {'login': user, 'type': 'User'}})
+            {'created_at': at, 'updated_at': at, 'body': body,
+             'user': {'login': user, 'type': 'User'}})
+        self.touch(ref)
 
     def hold(self, ref, at, label=HOLD):
         self.items[ref]['events'].append(
             {'event': 'labeled', 'created_at': at, 'label': label,
              'actor': {'login': 'member', 'type': 'User'}, 'app': False})
+        self.touch(ref)
 
     def close(self, ref, at, merged=False, reason='completed'):
         item = self.items[ref]
         item.update(state='closed', closed_at=at, state_reason=None if item['pull'] else reason,
                     merged_at=at if merged else None)
+        self.touch(ref)
 
     def listed(self, repo, pull, label=None):
         found = []
@@ -437,10 +612,36 @@ class FakeGitHub:
                           'labels': [{'name': name} for name in item['labels']],
                           'author': {'login': item['author'], 'is_bot': False},
                           'blockedBy': {'nodes': nodes,
-                                        'totalCount': len(nodes) + item['unread']}})
+                                        'totalCount': len(nodes) + item['unread']},
+                          'updatedAt': item['updated']})
         return found[::-1]
 
+    def fields(self, found, names, omit):
+        """What `--json <names>` answers of one item, without the fields `omit` holds."""
+        return {name: found[name] for name in names.split(',')
+                if name in found and name not in omit}
+
+    def view(self, repo, number, names):
+        if self.before_view:
+            change, self.before_view = self.before_view, None
+            change()
+        item = self.items[f'{repo}#{number}']
+        every = dict(item, state='open', labels=item['labels'] or [])
+        found = next(one for one in self.listed_of(every, repo, number))
+        found['state'] = item['state'].upper()
+        return json.dumps(self.fields(found, names, self.omit | self.omit_view))
+
+    def listed_of(self, item, repo, number):
+        """The one item as the list answers it, whatever its state."""
+        saved, self.items = self.items, {f'{repo}#{number}': item}
+        try:
+            return self.listed(repo, item['pull'])
+        finally:
+            self.items = saved
+
     def __call__(self, *args, input_text=None):
+        if not all(isinstance(arg, str) for arg in args):
+            raise TypeError(f'an argument is not a string: {args}')
         self.calls.append(args)
         if args in self.failing or args[:4] in self.failing or args[:2] in self.failing:
             raise config.Failure('the read failed')
@@ -454,6 +655,20 @@ class FakeGitHub:
                 self.items[ref]['labels'].append(args[6])
                 self.hold(ref, self.now, args[6])
             return ''
+        if args[:2] == ('issue', 'edit') and len(args) == 7 and args[5] == '--remove-label':
+            ref = f'{args[4]}#{args[2]}'
+            self.writes.append(args)
+            self.items[ref]['labels'].remove(args[6])
+            self.hold(ref, self.now, args[6])
+            self.items[ref]['events'][-1]['event'] = 'unlabeled'
+            return ''
+        if args[:2] == ('issue', 'view') and len(args) == 7:
+            return self.view(args[4], args[2], args[6])
+        if args[:2] == ('api', 'graphql'):
+            values = dict(word.split('=', 1) for word in args[3:10:2])
+            item = self.items[f'{values["owner"]}/{values["name"]}#{values["number"]}']
+            return json.dumps({'__typename': 'Issue', 'lastEditedAt': item['edited'],
+                               'timelineItems': {'totalCount': len(item['events'])}})
         if args[0] == 'api' and len(args) in (2, 4):
             one = re.fullmatch(r'repos/(.+)/issues/([0-9]+)(/comments)?', args[1])
             if one and one[3] and args[2:3] == ('-f',):
@@ -470,10 +685,12 @@ class FakeGitHub:
                     found['pull_request'] = {'merged_at': item['merged_at']}
                 return json.dumps(found)
         if args[:2] == ('api', '--paginate') and args[2].startswith('orgs/'):
-            return 'member\n'
+            return 'member\nother\n'
         if args[:2] in (('issue', 'list'), ('pr', 'list')) and input_text is None:
             label = args[args.index('--label') + 1] if '--label' in args else None
-            return json.dumps(self.listed(args[3], args[0] == 'pr', label))
+            names = args[args.index('--json') + 1]
+            return json.dumps([self.fields(found, names, self.omit)
+                               for found in self.listed(args[3], args[0] == 'pr', label)])
         if args[:3] == ('api', '--paginate', '--slurp') and len(args) == 4:
             found = re.fullmatch(r'repos/(.+)/issues/([0-9]+)/comments\?per_page=100', args[3])
             if found:
@@ -757,9 +974,10 @@ def selftest_cases(fake):
 
     ref = held('nifeos/newest', body='')
     fake.add('nifeos/newest#101', pull=True)
-    fake.comment(ref, t1, HELD.format(refs='nifeos/newest#100'))
-    fake.comment(ref, t3, HELD.format(refs='nifeos/newest#101'))
-    cases.append(('hold 6: the newest of two records', run('landed', 'nifeos/newest'), nothing))
+    fake.comment(ref, t1, HELD.format(refs='nifeos/newest#101'))
+    fake.comment(ref, t3, HELD.format(refs='nifeos/newest#100'))
+    cases.append(('hold 6: the newest of two records', run('landed', 'nifeos/newest'),
+                  merged('nifeos/newest')))
 
     waits('nifeos/h7', merge=[(100, t3)])
     fake.comment('nifeos/h7#1', t2, 'Hold kept: x')
@@ -794,7 +1012,7 @@ def selftest_cases(fake):
         fake.items['nifeos/h8#1'].update(changes)
         fake.writes.clear()
         code, out, err = run('hold', 'nifeos/h8', '1', '--for', target)
-        cases.append((f'hold 8: {name}', (code, out, why in err, fake.writes),
+        cases.append((f'hold 8: {name}', (code, out, why in err, list(fake.writes)),
                       (1, '', True, [])))
 
     for name, repo, commenter in (('a failed comment', 'nifeos/h9', 'member'),
@@ -818,12 +1036,224 @@ def selftest_cases(fake):
 
     code, out, err = waits('nifeos/h12', labels=None)
     cases.append(('hold 11: an issue read without labels',
-                  (code, out, 'no label list' in err, fake.writes), (1, '', True, [])))
+                  (code, out, 'no label list' in err, list(fake.writes)), (1, '', True, [])))
 
     fake.calls.clear()
     usage = [run('hold', 'nifeos/h1', *words)[0] for words in
              (('1',), ('--for', 'nifeos/h1#100'), ('x', '--for', 'nifeos/h1#100'))]
     cases.append(('hold 12: bad usage', (usage, fake.calls), ([2] * 3, [])))
+    def due(repo, *targets, **fields):
+        """Hold issue 1 of `repo` at `t1`, merge `#100` at `t2` and return the issue."""
+        waits(repo, *targets, merge=[(100, t2)], **fields)
+        fake.now = t3
+        fake.writes.clear()
+        return f'{repo}#1'
+
+    def release(repo):
+        fake.writes.clear()
+        found = run('release', repo)
+        return found, list(fake.writes)
+
+    def released(repo, *found):
+        listed = ', '.join(f'{target} ({reason})' for target, reason in found
+                           or ((f'{repo}#100', f'merged {t2}'),))
+        return ((0, f'{repo}#1 released {listed}\n', ''),
+                [('api', f'repos/{repo}/issues/1/comments', '-f', f'body=Hold released: {listed}'),
+                 ('issue', 'edit', '1', '-R', repo, '--remove-label', HOLD)])
+
+    repo = 'nifeos/r1'
+    ref = due(repo)
+    first = release(repo)
+    ready_now = [i['number'] for i in triage.ready(fake.listed(repo, False), settings['labels'])]
+    edges = [edge for edge in deps.graph(repo, settings) if edge[1] == ref]
+    cases += [
+        ('release 1: after the hold and the merge', first, released(repo)),
+        ('release 1: ready, with no edge into it', (ready_now, edges), ([1], [])),
+        ('release 1: a second run', release(repo), (nothing, [])),
+    ]
+
+    repo = 'nifeos/r2'
+    waits(repo, at=t3, merge=[(100, t2)])
+    cases.append(('release 2: a merge between the read and the label', release(repo),
+                  released(repo)))
+
+    def native(ref, target, **closing):
+        """Make `target` a native dependency of `ref`, closed when `closing` says how."""
+        fake.add(target)
+        if closing:
+            fake.close(target, **closing)
+        fake.items[ref]['native'] = [target]
+
+    seconds = [
+        ('needs-architect', lambda ref: fake.items[ref]['labels'].append('needs-architect')),
+        ('needs-bench', lambda ref: fake.items[ref]['labels'].append('needs-bench')),
+        ('an open ask', lambda ref: fake.comment(ref, t3, 'Ask: which option?')),
+        ('an open native blocker', lambda ref: native(ref, ref.replace('#1', '#2'))),
+        ('a Blocks: line', lambda ref: fake.add(ref.replace('#1', '#2'), body='Blocks: #1')),
+        ('Hold kept', lambda ref: fake.comment(ref, t3, 'Hold kept: x')),
+    ]
+    for place, (name, change) in enumerate(seconds):
+        repo = f'nifeos/s{place}'
+        change(due(repo))
+        cases.append((f'release 3: {name}', (release(repo), run('landed', repo)),
+                      ((nothing, []), nothing)))
+
+    def event(ref, kind, at, label):
+        fake.hold(ref, at, label)
+        fake.items[ref]['events'][-1]['event'] = kind
+
+    def edit(ref, place, **values):
+        fake.items[ref]['comments'][place].update(values)
+
+    def actor_unknown(ref):
+        fake.items[ref]['events'][-1]['actor']['login'] = None
+
+    def edited_older(ref):
+        fake.comment(ref, '2026-12-31T00:00:00Z', 'Waits for the driver.')
+        edit(ref, -1, updated_at=t3)
+
+    six = '2027-01-01T00:06:00Z'
+    unknown, not_the_labels = 'the time of the label is unknown', "the record is not the label's"
+    commented = 'a comment came after the hold'
+    changed = 'a label or the title changed after the hold'
+    doubts = [
+        ('a timeline too long to read', unknown,
+         lambda ref: fake.items[ref].update(long=True)),
+        ('a record by another account', not_the_labels,
+         lambda ref: edit(ref, 0, user={'login': 'other', 'type': 'User'})),
+        ('a label with no login', not_the_labels, actor_unknown),
+        ('a record six minutes late', not_the_labels,
+         lambda ref: edit(ref, 0, created_at=six, updated_at=six)),
+        ('an edited record', not_the_labels, lambda ref: edit(ref, 0, updated_at=t3)),
+        ('a blocker in another organization', 'other/repo#5 is not in the trusted organizations',
+         lambda ref: native(ref, 'other/repo#5', at=t2)),
+        ('a blocker that is an issue', '{repo}#2 is an issue, not a merged pull request',
+         lambda ref: native(ref, ref.replace('#1', '#2'), at=t2)),
+        ('a plain comment', commented, lambda ref: fake.comment(ref, t3, 'Please wait.')),
+        ('text after Dependency cleared', commented, lambda ref: fake.comment(
+            ref, t3, f'Dependency cleared: #100 (merged {t2}) but not the driver (yet)')),
+        ('text after Hold released', commented, lambda ref: fake.comment(
+            ref, t3, f'Hold released: #100 (merged {t2}) was wrong (see above)')),
+        ('an older comment edited', commented, edited_older),
+        ('an edited body', 'the body changed after the hold',
+         lambda ref: fake.items[ref].update(body='New.', edited=t3)),
+        ('a new title', changed, lambda ref: event(ref, 'renamed', t3, None)),
+        ('another label', changed, lambda ref: event(ref, 'labeled', t3, 'extra')),
+        ('a comment in the same second', commented,
+         lambda ref: fake.comment(ref, t1, 'Please wait.')),
+        ('a body edited in the same second', 'the body changed after the hold',
+         lambda ref: fake.items[ref].update(edited=t1)),
+        ('another label in the same second', changed,
+         lambda ref: event(ref, 'labeled', t1, 'extra')),
+    ]
+    for place, (name, reason, change) in enumerate(doubts):
+        repo = f'nifeos/d{place}'
+        change(due(repo))
+        cases.append((f'release 4: {name}', release(repo),
+                      ((0, f'{repo}#1 owner {reason.format(repo=repo)}\n', ''), [])))
+
+    repo = 'nifeos/r4'
+    event(due(repo), 'labeled', t3, 'triaged')
+    cases.append(('release 4: a triaged label is no doubt', release(repo), released(repo)))
+
+    held('nifeos/r5')
+    cases.append(('release 5: a hold with no record',
+                  (run('landed', 'nifeos/r5'), release('nifeos/r5')),
+                  (merged('nifeos/r5'), (nothing, []))))
+    repo = 'nifeos/r5b'
+    waits(repo, body='Blocked-by: #100')
+    fake.hold(f'{repo}#1', t2)
+    fake.close(f'{repo}#100', t3, merged=True)
+    cases.append(('release 5: the label put on again by hand',
+                  (run('landed', repo), release(repo)),
+                  ((0, row(repo, 1, (f'{repo}#100', f'merged {t3}')), ''), (nothing, []))))
+
+    ref = held('nifeos/r6', body='')
+    fake.comment(ref, t1, HELD.format(refs='nifeos/r6#100'), user='stranger')
+    cases.append(('release 6: a record by an outsider',
+                  (release('nifeos/r6'), run('landed', 'nifeos/r6')), ((nothing, []), nothing)))
+    repo = 'nifeos/r6b'
+    ref = due(repo)
+    for body in ('Hold kept: x', 'Ask: x', 'Please wait.'):
+        fake.comment(ref, t3, body, user='stranger')
+    cases.append(("release 6: an outsider's comments", release(repo), released(repo)))
+
+    repo = 'nifeos/r7'
+    ref = due(repo)
+    removal = ('issue', 'edit', '1', '-R', repo, '--remove-label', HOLD)
+    fake.failing.add(removal)
+    first = release(repo)[0], list(fake.items[ref]['labels'])
+    fake.failing.discard(removal)
+    second = release(repo)
+    cases += [
+        ('release 7: a failed removal', first,
+         ((1, '', f'holds.py: {ref}: the read failed\n'), ['triaged', HOLD])),
+        ('release 7: the next run finishes',
+         (second, sum(c['body'].startswith(RELEASED) for c in fake.items[ref]['comments'])),
+         ((released(repo)[0], [removal]), 1)),
+    ]
+
+    def relabel(ref, change, label):
+        change(fake.items[ref]['labels'], label)
+        fake.touch(ref)
+
+    def rewrite(ref):
+        fake.items[ref]['body'] = 'New.'
+        fake.touch(ref)
+
+    meanwhile = [
+        ('needs-architect put on', lambda ref: relabel(ref, list.append, 'needs-architect')),
+        ('blocked taken off', lambda ref: relabel(ref, list.remove, HOLD)),
+        ('a new comment', lambda ref: fake.comment(ref, t3, 'Wait.')),
+        ('an edited body', rewrite),
+        ('the issue closed', lambda ref: fake.close(ref, t3)),
+        ('a new native dependency', lambda ref: native(ref, ref.replace('#1', '#2'))),
+    ]
+    for place, (name, change) in enumerate(meanwhile):
+        repo = f'nifeos/m{place}'
+        ref = due(repo)
+        fake.before_view = lambda change=change, ref=ref: change(ref)
+        cases.append((f'release 8: {name}', release(repo),
+                      ((0, f'{ref} changed while it was read, so the next run looks again\n', ''),
+                       [])))
+
+    def refused(repo, why):
+        (code, out, err), writes = release(repo)
+        return code, out, why in err, writes
+
+    failed = (1, '', True, [])
+    for field, why in (('labels', 'no label list'), ('blockedBy', 'no list of native')):
+        repo = f'nifeos/no-{field}'
+        due(repo)
+        fake.omit_view = {field}
+        cases.append((f'release 8: an answer without {field}', refused(repo, why), failed))
+        fake.omit_view = set()
+
+    repo = 'nifeos/r4b'
+    fake.add(f'{repo}#2')
+    waits(repo, f'{repo}#2')
+    fake.close(f'{repo}#2', t2)
+    cases.append(('release 4: a hold that waits for an issue alone',
+                  (run('landed', repo), release(repo)),
+                  ((0, row(repo, 1, (f'{repo}#2', f'completed {t2}')), ''),
+                   ((0, f'{repo}#1 owner {repo}#2 is an issue, not a merged pull request\n', ''),
+                    []))))
+
+    repo = 'nifeos/r8b'
+    del fake.items[due(repo)]['comments'][0]['updated_at']
+    cases.append(('release 8: a comment without updated_at',
+                  (refused(repo, 'no update time'), run('landed', repo)[0]), (failed, 0)))
+
+    repo = 'nifeos/r8c'
+    due(repo)
+    fake.omit = {'updatedAt'}
+    cases.append(('release 8: both reads without updatedAt', refused(repo, 'no update time'),
+                  failed))
+    fake.omit = set()
+
+    fake.calls.clear()
+    usage = [run('release', *words)[0] for words in ((), ('o/one', '--all'), ('--all',))]
+    cases.append(('release 9: bad usage', (usage, fake.calls), ([2] * 3, [])))
     cases.append(('no unknown call and no write', fake.unknown, []))
     return cases
 

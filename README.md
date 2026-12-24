@@ -127,8 +127,8 @@ dry run is run, in `provider-refuses` and `slots-kept`, since a real pass refuse
 session the launcher started and a scenario must pass there; `reviewer-refused` runs
 `script/review_wait next` and `script/opencode_junior drain` in place of a pass. Its returning
 senior is a child process of the shepherd's script, since the stand-in for opencode has no
-`subagent` tool. `read.py`, `ruling.py`, `holds.py` and `deps.py migrate` are not run; and the
-stand-in knows only what is written in it, so a change in GitHub's own answers is not seen.
+`subagent` tool. `inbox.py`, `read.py`, `ruling.py`, `holds.py` and `deps.py migrate` are not run;
+and the stand-in knows only what is written in it, so a change in GitHub's own answers is not seen.
 
 ## The canary
 
@@ -315,7 +315,7 @@ checkout and every agent. Merge this block into an existing `hooks` key, never r
       {
         "matcher": "Bash|Agent",
         "hooks": [
-          { "type": "command", "command": "/path/to/agent_workflow/script/hooks/refuse-rule-breaks" }
+          { "type": "command", "command": "/path/to/agent_workflow/script/hooks/refuse-rule-breaks", "onFailure": "block" }
         ]
       }
     ],
@@ -339,7 +339,17 @@ checkout and every agent. Merge this block into an existing `hooks` key, never r
 ```
 
 `/path/to/agent_workflow` is a checkout of this repository on `main` that you keep current, not a
-lane worktree (a worktree's path disappears when the lane ends). Then check it:
+lane worktree (a worktree's path disappears when the lane ends).
+
+`"onFailure": "block"` needs Claude Code v2.1.295 or later. With it, Claude Code refuses the call
+when the hook cannot start, ends with an exit code other than 0 or 2, prints JSON that Claude Code
+cannot read, or runs longer than its limit (600 seconds by default); without it, the call goes on
+unchecked ([hooks reference](https://code.claude.com/docs/en/hooks)). So while the checkout is
+missing or the script is broken, every Bash and Agent call of every session on the machine is
+refused, and the refusal says `blocking because onFailure is "block"`. A person then repairs the
+checkout from a shell of their own. The other two events only write IDs, so they do not set it.
+
+Then check it:
 
 ```
 echo '{"tool_name":"Bash","tool_input":{"command":"git stash"}}' | /path/to/agent_workflow/script/hooks/refuse-rule-breaks; echo $?
@@ -370,8 +380,8 @@ under its parent session, and at a `subagent` call it mints the child and puts t
 the top of its prompt. An opencode junior's owner string is `opencode@<host>/<its uuid>`, from the
 row `script/opencode_junior` mints for it ("Agent IDs"). The plugin loads only when opencode runs
 with `OPENCODE_CONFIG_DIR` at this repository's `opencode/`, which `script/opencode_junior` sets;
-the machine's global opencode configuration does not change. Unlike Claude Code, the plugin refuses
-the command when the hook cannot run.
+the machine's global opencode configuration does not change. The plugin refuses the command when the
+hook cannot run, as `"onFailure": "block"` does under Claude Code.
 
 The prose in `agents/*.md` stays the rule, because the hook covers only machines where it is wired;
 force-push and branch deletion are also refused on the server by a ruleset.
@@ -861,8 +871,8 @@ calls no model and waits for no run. A person runs it, or the timer below, once 
 that on. Like `pause` and `start`, it is refused inside a session the launcher started.
 `script/orchestrator pass --dry-run` prints what a pass would do, starts nothing and is allowed
 there. `script/orchestrator status` also prints the last pass, and `checkout not moved since <time>
-(<why>)` when passes have not moved the checkout for more than 30 minutes. That line does not say
-that the checkout is behind main.
+(<why>)` when passes have noted `not-moved` for more than 30 minutes. That line does not say that
+the checkout is behind main.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the
@@ -949,8 +959,8 @@ the timer: each pass ends as `paused` until `start`. Without `loginctl enable-li
 only while the user is logged in, and the last logout ends every run that a pass started; `timer on`
 says so when it is off.
 
-`script/orchestrator status` shows `timer on` or `timer off`, the last pass and, when the passes of
-the last 30 minutes or more did not move the checkout, `checkout not moved since`.
+`script/orchestrator status` shows `timer on` or `timer off`, the last pass and, when passes have
+noted `not-moved` for more than 30 minutes, `checkout not moved since`.
 `journalctl --user -u agent-workflow-pass.service` has what each pass printed. The line
 `Found left-over process` there is a run that outlived its pass, as it should.
 
@@ -1094,8 +1104,9 @@ an owner `none` whose newest wait is an unanswered `plan-review` or `final-revie
 ready pull request nobody armed, `release` for an owner on another host that has gone stale (a live
 one there reads `leave`), and `maintainer` for everything else, including an owner running for
 longer than `--running-minutes` (default 180), since an end event can be lost. An answered review
-wait prints `answered` before `waiting` and routes
-`new-lane`. The rules are at the top of the script.
+wait prints `answered` before `waiting` and routes `new-lane` when its owner has ended or is
+`none`, unless the pull request is ready to arm, which routes `arm`. The rules are at the top of the
+script.
 
 It runs one GraphQL search, about 3 points per 50 pull requests, and at most one member-list read
 for each trusted organization, reads the owner state from this machine's files, and changes nothing.
@@ -1442,9 +1453,13 @@ A Dependabot pull request that is not armed, labelled `dependency-review` or not
 upstream change between the two versions without building or running it, and posts one review that
 ends with a verdict line. `script/dependency_verdict read` gives the verdict at the pull request's
 current head, counting only a review by the login the agents' `gh` uses; the shepherd arms on
-`nothing-flagged` and takes `flagged` to the architect (`skills/queue/SKILL.md`, "Dependency
-reviews"). It counts a verdict only on a pull request Dependabot opened. The verdict line's format
-is `script/dependency_verdict`'s, and the reviewer writes it with the same script.
+`nothing-flagged`, puts `flagged` on the pull request as an ask for the architect, and gives
+`needs-lane` to a lane through an issue (`skills/queue/SKILL.md`, "Dependency reviews"). It counts a
+verdict only on a pull request Dependabot opened. The verdict line's format is
+`script/dependency_verdict`'s, and the reviewer writes it with the same script. Its `own` subcommand
+tells a bump of our own crate from anyone else's, by who published it, who owns it and whether the
+archive is the commit. Its `stall` subcommand says what to do about a `@dependabot` command that got
+no new head.
 
 ## License
 
