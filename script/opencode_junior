@@ -7443,7 +7443,8 @@ def selftest_route_file(expect):
             os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
             calls = []
 
-            def fake(command, worktree, env, timeout, stdin=None, seat=None, paths=None):
+            def fake(command, worktree, env, timeout, stdin=None, seat=None, paths=None,
+                     collected=None):
                 log, err = paths or log_paths()
                 write(log, '')
                 write(err, '')
