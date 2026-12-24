@@ -32,8 +32,10 @@ made one. A foreground `continue` writes no state, so a reason for one that `sto
 the run before it. A foreground `continue` is not seen when it names its worktree by a relative path
 or by one with a space, nor is the program that a killed foreground launcher left once an admission
 has reclaimed its row. A `continue` of a reviewer in the worktree gives a reason too, while it runs.
-`status` does not see a lane of a seat on an issue that the pull request closes; `remote_reason`
-does.
+Only the owner line tells of a foreground `start` that names the pull request in another worktree,
+of a start in another worktree on an issue that the pull request does not close, and of a session
+that no launcher started. `status` does not see a lane of a seat on an issue that the pull request
+closes; `remote_reason` does.
 
 Name: provisional, minted 2026-12-23 (UTC) by lane/387-status-reasons, with its functions; `waits`,
 `programs`, `issue_run`, `remote_reason`, `slot` and `pass_lock` are of 2026-12-24 (UTC), by
@@ -250,6 +252,9 @@ def remote_reason(record, junior, module, passes, stopping, look, gh_read=None, 
         if issue_run({f'{where}#{number}'.lower() for where, number in issues}, junior, stopping,
                      seen):
             return 'a run on an issue that its pull request closes has its lane'
+        # its state now: it may have been continued, and have ended by itself, since `record`
+        record = next((state for state in seen['states']
+                       if state.get('session') == record['session']), {})
         return local_reason(record, junior, module, passes, stopping, seen)
     except Exception as err:
         return 'its pull request or this host cannot be read: ' + ' '.join(
@@ -280,6 +285,9 @@ def slot(record, junior, module, passes, policy):
             junior.claim_directory(path, session, record['worktree'], True, True)
     except (junior.Failure, module.Error) as err:
         why = str(err)
+    except BaseException:
+        module.release(session)
+        raise
     try:
         yield why
     finally:
@@ -698,6 +706,30 @@ def selftest(expect, junior, module, passes, stopping, say, scratch, person):
             expect(f'resume pull request: {label} that starts while GitHub is read',
                    remote_reason(made.record(), junior, module, passes, stopping, made.look,
                                  gh_read), reason)
+
+    with host() as made:
+        made.run('a', 1)
+
+        def gh_read(*_words):
+            path = junior.session_path(name('a'), '.json')
+            junior.write_state(path, dict(junior.read_state(path), exit=0, runs=2))
+            return json.dumps({'data': {'repository': {'pullRequest': pull()}}})
+
+        expect('resume pull request: the run ends by itself while GitHub is read',
+               remote_reason(made.record(), junior, module, passes, stopping, made.look, gh_read),
+               'its state file says that it ended by itself, exit 0')
+
+    with host() as made:
+        made.run('a', 1)
+        module.set_gate(module.STARTED)
+
+        def broken(*_words):
+            raise OSError('no disk')
+        made.patch(junior, 'claim_directory', broken)
+        with contextlib.suppress(OSError), slot(made.record(), junior, module, passes,
+                                                module.load_policy(announce=False)):
+            pass
+        expect('resume slot: an unforeseen error leaves no row', module.snapshot()['rows'], [])
 
     def with_row(letter, owner='o', **fields):
         def change(made):
