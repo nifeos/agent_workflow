@@ -1067,6 +1067,13 @@ ready or an untriaged issue only when the launcher would start its lane
 (`script/orchestrator_pass.py`, "THE SEATS"). The orchestrator's session keeps to the same values
 when it seats.
 
+A red main adds these lines to the brief of the seat it gets, after the usual ones:
+
+```
+The one exception is <owner>/<repo>#<N>, which says that main is red: triage it and start its
+lane before any other.
+```
+
 A repository also gets its owner when tests 1 and 2 hold and `agents/repo-owner/scripts/ruling.py
 asks <owner>/<repo>` prints a line whose second word is `owner` or `review`, whatever test 4
 says: an ask waits on the owner.
