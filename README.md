@@ -363,15 +363,15 @@ else.
 2. In that checkout, in a shell where neither variable is set already, run
 
    ```sh
-   (set -a; . <folder>/environment; test -r "$OPENCODE_CONFIG" && test -r "$REPO_OWNER_CONFIG" && script/opencode_junior status)
+   (set -a; . <folder>/environment; script/opencode_junior routes)
    ```
 
-   It must exit 0: a misspelt variable or path stops it, and the launcher refuses a bad file of
-   either kind by name. `test -s <absolute path of the key file>` must exit 0 as well: neither the
-   launcher nor opencode reports a missing or empty key file, and the request then goes out without
-   a key. The role and the model must be the same in the two files. `script/opencode_junior check`
-   says nothing about this: it checks the repository, with the shipped routes.
-   (nifeos/agent_workflow#596 replaces this step with one command.)
+   It must exit 0, print `set` for both variables, and print `host` for each role that moves and for
+   no other. It compares the two files, and says when the key file is missing or empty, which
+   neither a run nor opencode reports. A misspelt variable shows as `unset`. With both misspelt the
+   command still exits 0 and says that the routes are whole, since it then checks the shipped ones:
+   read the two lines, and not the exit code alone. `script/opencode_junior check` says nothing
+   about this: it checks the repository, with the shipped routes.
 3. Write the drop-in, then `systemctl --user daemon-reload`.
    `systemctl --user show agent-workflow-pass.service -p EnvironmentFiles` names the file; an empty
    answer means stop, since a relative path in the drop-in is ignored with a warning and the pass
@@ -395,8 +395,14 @@ three files until every session that began with them has ended.
 1. Copy each `.step1` file to the same name with `.step2`, and make the change there: add
    `"repo-owner": {"model": "gateway/deepseek-v4.1-flash"}` under `agents`, and the line
    `repo-owner = "gateway/deepseek-v4.1-flash"` under `[models.routes]`.
-2. Check the `.step2` files as in step 1, with `OPENCODE_CONFIG` and `REPO_OWNER_CONFIG` set to
-   them.
+2. Check the `.step2` files in the same way, but name them in the command, since `environment`
+   names the files in use:
+
+   ```sh
+   (export OPENCODE_CONFIG=<folder>/opencode.json.step2 REPO_OWNER_CONFIG=<folder>/repo-owner.toml.step2; script/opencode_junior routes)
+   ```
+
+   It must exit 0 and print `host` for both roles.
 3. Put each `.step2` file in use, `opencode.json` first. In the folder of the files:
    `cp opencode.json.step2 opencode.json.new && mv opencode.json.new opencode.json`, then the same
    for `repo-owner.toml`. A rename leaves no moment at which a file is half written. No

@@ -764,9 +764,9 @@ the tracked pins against the default.
 It also holds the route file to its form over a table of files, and runs the stand-in to see the
 copy a run reads and the commands that refuse a file of another form.
 
-It also runs `routes` over the README's two files of a gateway, over one change to them for each
-problem, and over variables that are unset, misspelt or set alone, and sees that no run prints the
-address, the key or a path, or writes a file.
+It also runs `routes` over the README's two files of a gateway and by the README's two commands,
+over one change to the files for each problem, and over variables that are unset, misspelt or set
+alone, and sees that no run prints the address, the key or a path, or writes a file.
 
 Exit 0 on success, 2 when `wait` times out, `continue` cannot find the session under the worktree
 or the fleet is paused, and 1 on bad usage or any failure.
@@ -7790,6 +7790,9 @@ def selftest_routes_command(expect):
             expect(f'routes command: no placeholder is left in the {label}', '<' in body, False)
             return body
 
+        commands = [
+            block('command of step 1', 'sh', lambda body: f'. {folder}/environment' in body),
+            block('command of step 2', 'sh', lambda body: 'opencode.json.step2' in body)]
         document = block('json block', 'json', lambda body: '"providers"' in body)
         toml = block('toml block', 'toml', lambda body: True)
         lines = block('environment block', '', lambda body: body.startswith('OPENCODE_CONFIG='))
@@ -7889,6 +7892,9 @@ def selftest_routes_command(expect):
         expect('routes command: the step 1 files', routes('step 1', files), first)
         expect('routes command: the step 2 files',
                routes('step 2', {name: path + '.step2' for name, path in files.items()}), second)
+        for step, command, want in ((1, commands[0], first), (2, commands[1], second)):
+            label = f'the README\'s command of step {step}'
+            expect(f'routes command: {label}', run(label, ['sh', '-c', command], ROOT, {}), want)
         expect('routes command: inside a lane session',
                routes('lane session', dict(files, OPENCODE_JUNIOR_LAUNCHED='1')), first)
         for label, word, first_line in (
