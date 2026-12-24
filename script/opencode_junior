@@ -27,6 +27,7 @@
                                  --pull-request OWNER/REPO#N [--timeout SECONDS]
     script/opencode_junior junior-start <session>
     script/opencode_junior withdraw <session>
+    script/opencode_junior stop <session> --parent <uuid>
     script/opencode_junior status [--line]
     script/opencode_junior --selftest
 
@@ -235,14 +236,31 @@ one after the reviews, as `hand-off <session> owner=<owner> pull_request=<pr> ki
 requested=<time> worktree=<path>`, and each taken one that has not finished as `hand-off-starting
 ...`.
 
+`stop <session> --parent <uuid>` ends a run of this launcher for the agent that started it, and
+prints `stopped <session>` when the run has ended. Only the agent that the ledger records as the
+run's parent may: an ancestor further up is refused, and so is the agent of a session that only
+continued the run. Inside a session that the launcher started, `--parent` must be that session's own
+agent, read from the process table as `hand-off` reads it; outside one, nothing proves the name.
+`--parent none` is refused, since a run with no parent was started by a person or a pass, and a
+person ends it. Refused too are a session the ledger does not know, a run that is not going (one
+that waits in the queue, is handed off or is only just admitted among them) and a run whose launcher
+the process table does not show. `stop` sends that launcher SIGTERM, never SIGKILL, with the
+functions of `script/orchestrator_stop.py`, and waits up to its `ENDING_SECONDS` for the run to end.
+A launcher ends its own tree on SIGTERM, and a seat's lanes end with it. Before the signal, `stop`
+writes `<session>.stop` beside the session states, `{"by", "at", "pid"}`, so that no waiter sees the
+end without it: `wait` then prints `exit <x>, stopped by <uuid>`, and with `--line`
+`stopped-by=<uuid>`, for a run whose launcher has the mark's pid and whose exit is not 0. A second
+`stop` within `ENDING_SECONDS` of the mark sends no second signal and waits. The exit code is 0 when
+the run ended, and 1 for every refusal and for a run that still runs at the limit.
+
 `start` is the host's one fork point and takes its limits from the orchestrator
 (`script/orchestrator.py`, imported through `load_orchestrator()`). The gate comes first: while
 `script/orchestrator pause` holds, `start`, `continue`, `drain` and `junior-start` refuse before
 they read or rename a file, read the credit or mint an agent, with the first line on stderr saying
 `the fleet is paused since <time>; a person runs script/orchestrator start` and exit 2; a gate that
 closes between that test and `admit` or `drain` refuses the same way. `mint`, `hand-off`,
-`withdraw`, `wait`, `status`, `agent` and `check` read no gate, since they start nothing, and a
-start that `drain` admitted does not test the gate again. The policy is the TOML file
+`withdraw`, `stop`, `wait`, `status`, `agent` and `check` read no gate, since they start nothing,
+and a start that `drain` admitted does not test the gate again. The policy is the TOML file
 `$AGENT_WORKFLOW_ORCHESTRATOR` names, else `$XDG_CONFIG_HOME/agent_workflow/orchestrator.toml`,
 else the built-in defaults (slots 4, one session per owner, a 10 GB floor, a 1.00 USD reserve, no
 prune command). Before minting, `start` reads the provider credit and refuses a remaining amount
@@ -674,6 +692,13 @@ leaves an orphan that exits at once, which must be gone while the run still last
 that run must report opencode's own exit code, 3. On Linux it also runs `run_junior` in process with
 opencode's exit status left uncollected for 1.5 s, and the run must still report 3.
 
+It also runs `stop` against detached and foreground runs of `fake_opencode`: the parent ending its
+run and `wait` saying who stopped it, each refusal (another agent, a grandparent, no parent, a run
+that has ended, one only minted and an unknown one), a launched session held to its own runs over a
+made-up process table with an opencode and a Claude Code senior, no second signal within the limit,
+the mark written before the signal, a launcher the table does not show, a mark of an earlier run,
+and the parser.
+
 It also runs the following of the promoted commit over stand-ins for `enter`, `keep`, `line` and
 `execv`: which commands ask, a paused fleet, the arguments of the `exec`, its failures, where each
 role's start runs (queued and drained too), the continued session that is kept, and the second line
@@ -684,7 +709,14 @@ or the fleet is paused, and 1 on bad usage or any failure.
 
 Name: provisional, minted 2026-12-13 (UTC) in nifeos/agent_workflow#37.
 
-BUGS. `opencode run` with stdin left open hangs at start with no output, so the launcher gives it
+BUGS. Outside a launched session, `stop` takes the caller's `--parent` as given. A run whose parent
+has ended can be stopped by no agent. `stop` does not take back a start that waits. On macOS a job
+that a command left in the background goes on after a `stop`. A `stop` that arrives after the model
+has ended, while the launcher exports the session, ends the launcher without a result: `wait` says
+`launcher gone, stopped by <uuid>` although the work may be complete, so read the branch. The names
+`stop`, `STOP_MARK`, `run_stop`, `with_stop_mark` and `stopped_by` are provisional, minted
+2026-12-24 (UTC) by lane/276-stop-session.
+`opencode run` with stdin left open hangs at start with no output, so the launcher gives it
 /dev/null. `--model` other than the default runs without a pinned provider unless
 `opencode/opencode.json` pins it. The cost line is opencode's own sum at the price opencode holds
 for the model, not the Token Pass's list price, so it overstates the use of the allowance: 2 times
@@ -852,6 +884,7 @@ PS_PATHS = ('/bin/ps', '/usr/bin/ps')
 LAUNCHER_COMMANDS = ('start', 'continue', 'drain', 'junior-start')
 AGENT_ID_PATH = os.path.join(ROOT, 'script', 'agent_id')
 ORCHESTRATOR_PATH = os.path.join(ROOT, 'script', 'orchestrator.py')
+ORCHESTRATOR_STOP_PATH = os.path.join(ROOT, 'script', 'orchestrator_stop.py')
 UNFINISHED_CAP_PATH = os.path.join(ROOT, 'script', 'unfinished_cap.py')
 STABLE_WORKTREE_PATH = os.path.join(ROOT, 'script', 'stable_worktree')
 SONNET_FALLBACK_PATH = os.path.join(ROOT, 'script', 'sonnet_fallback.py')
@@ -1009,6 +1042,8 @@ RESULT_LIMIT = 200
 HAND_OFF = '.hand-off'
 HAND_OFF_TEXT = '.hand-off.md'
 HAND_OFF_STARTING = '.hand-off.starting'
+# The suffix of the mark that `stop` writes beside a session: `{"by", "at", "pid"}`.
+STOP_MARK = '.stop'
 # the keys of a hand-off record; a record that lacks one is not one `hand-off` wrote
 HAND_OFF_KEYS = frozenset(('session', 'owner', 'kind', 'worktree', 'pull_request', 'timeout', 'text',
                            'requested', 'by', 'role'))
@@ -4017,6 +4052,67 @@ def run_withdraw(args, table=None, pid=None):
     return 0
 
 
+def run_stop(args, table=None, pid=None, state_path=None, stopping=None, grace=None):
+    """End the run of `args.session` for the agent that started it. Every refusal sends nothing.
+    `table`, `pid`, `state_path`, `stopping` (the loaded `orchestrator_stop`) and `grace` (its
+    `ENDING_SECONDS` when not given) are for the self-test."""
+    parent = parent_arg(args.parent)
+    if parent is None:
+        raise Failure('stop needs the agent that started the run; a person ends a run that has '
+                      'no parent')
+    session = args.session
+    if inside_lane_session(table=table, pid=pid):
+        seen = process_arguments() if table is None else table
+        caller = launched_session(seen, pid) or launched_claude(seen, pid)
+        if caller is None or agent_of_session(caller[2]) != parent:
+            raise Failure('a launched session stops only a run that its own agent started')
+    ids = load_agent_id()
+    ledger = ids.default_ledger()
+    try:
+        record = ledger_record(ids, session)
+    except OSError as err:
+        raise Failure(f'cannot read the agent ledger {ledger}: {err.strerror}')
+    if record is None:
+        raise Failure(f'no agent for session {session}')
+    if record['parent'] != parent:
+        raise Failure(f"session {session} was started by {record['parent'] or 'none'}, "
+                      f'not by {parent}')
+    if not launcher_running(session):
+        raise Failure(f'session {session} is not running; a start of it that waits still begins')
+    orchestrator = load_orchestrator()
+    try:
+        snapshot = orchestrator.snapshot(state_path or orchestrator.default_state_path())
+    except orchestrator.Error as err:
+        raise Failure(str(err))
+    row = next((r for r in snapshot['rows'] if r.get('session') == session), None)
+    if stopping is None:
+        stopping = load_beside('orchestrator_stop', ORCHESTRATOR_STOP_PATH)
+    processes = process_arguments() if table is None else table
+    launcher = stopping.launcher_pid(sys.modules[__name__], session, row, processes)
+    if launcher is None:
+        raise Failure(f'cannot tell which process runs session {session}; nothing signalled')
+    mark_path = session_path(session, STOP_MARK)
+    mark = read_state(mark_path) or {}
+    now = datetime.datetime.now(datetime.timezone.utc)
+    ending = datetime.timedelta(seconds=stopping.ENDING_SECONDS)
+    # A second signal that arrives while the launcher ends would end it without a result.
+    if not (mark.get('pid') == launcher and stopping.younger(mark.get('at'), now, ending)):
+        write_state(mark_path, {'by': parent, 'at': utc_now(), 'pid': launcher})
+        try:
+            stopping.kill_process(launcher, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            raise Failure(f'may not signal pid {launcher}')
+    deadline = time.monotonic() + (stopping.ENDING_SECONDS if grace is None else grace)
+    while launcher_running(session):
+        if time.monotonic() >= deadline:
+            raise Failure(f'session {session} still runs, pid {launcher}; it was told to end')
+        time.sleep(0.1)
+    print(f'stopped {session}')
+    return 0
+
+
 def run_mint(args):
     ids = load_agent_id()
     session = mint_session()
@@ -4120,6 +4216,17 @@ def running_line(state):
     return f"sweep {state['session']} running"
 
 
+def with_stop_mark(state):
+    """`state`, or a copy with `stopped_by` when `stop` ended this run of the session: the mark's
+    pid is the state's `launcher_pid` and the exit is not 0. A mark of an earlier run has another
+    pid."""
+    mark = read_state(session_path(state['session'], STOP_MARK))
+    pid = state.get('launcher_pid')
+    if mark is None or pid is None or mark.get('pid') != pid or state.get('exit') == 0:
+        return state
+    return dict(state, stopped_by=mark.get('by'))
+
+
 def return_brief(state, head):
     def show(value):
         return value if value else 'unknown'
@@ -4162,7 +4269,8 @@ def return_brief(state, head):
              f"{'Seat' if repository else 'Lane' if state.get('issue') else 'Sweep' if sweep else name}: "
              f"session {state['session']}, owner "
              f"{state['owner']}, model {state['model']}, "
-             f"run {state['runs']}, exit {'none' if state['exit'] is None else state['exit']}",
+             f"run {state['runs']}, exit {'none' if state['exit'] is None else state['exit']}"
+             + (f", stopped by {state['stopped_by']}" if state.get('stopped_by') else ''),
              f"Commits: {show(state['base'])}..{show(head)}"]
     head_lines = []
     if isinstance(state['summary'], str):
@@ -4219,8 +4327,9 @@ def result_line(state):
     if text is None:
         text = '(no message)'
     text = ' '.join(text.split())
+    stopped = f' stopped-by={state["stopped_by"]}' if state.get('stopped_by') else ''
     line = (f'{role} {state["session"]} {word} {target} '
-            f'exit={"none" if exit_code is None else exit_code} \u00b7 {text}')
+            f'exit={"none" if exit_code is None else exit_code}{stopped} \u00b7 {text}')
     return line if len(line) <= RESULT_LIMIT else line[:RESULT_LIMIT - 3] + '...'
 
 
@@ -4250,6 +4359,7 @@ def run_wait(args):
         if state is None:
             raise Failure(f'no detached session {args.session}')
         if state['status'] == 'ended':
+            state = with_stop_mark(state)
             if args.line:
                 print(line_report(state), end='')
             else:
@@ -4262,6 +4372,7 @@ def run_wait(args):
                 raise Failure(f'no detached session {args.session}')
             if state['status'] != 'ended':
                 state = dict(state, status='ended', exit='launcher gone', summary=None)
+            state = with_stop_mark(state)
             if args.line:
                 print(line_report(state), end='')
             else:
@@ -4468,7 +4579,7 @@ def parse(argv):
     positional = {'start': ('worktree', 'brief'), 'continue': ('worktree', 'session', 'message'),
                   'mint': (), 'wait': ('session',), 'agent': (), 'check': (), 'drain': (),
                   'status': (), 'hand-off': ('worktree', 'text'),
-                  'junior-start': ('session',), 'withdraw': ('session',)}
+                  'junior-start': ('session',), 'withdraw': ('session',), 'stop': ('session',)}
     if command not in positional:
         raise Failure(f'unknown subcommand {command!r}')
     flags = {'start': ('--model', '--title', '--timeout', '--session', '--detach',
@@ -4479,7 +4590,7 @@ def parse(argv):
              'mint': ('--parent',), 'agent': (), 'check': (), 'drain': (),
              'status': ('--line',),
              'hand-off': ('--session', '--pull-request', '--timeout'), 'junior-start': (),
-             'withdraw': ()}[command]
+             'withdraw': (), 'stop': ('--parent',)}[command]
     ns = Namespace()
     values = []
     i = 0
@@ -4575,6 +4686,10 @@ def parse(argv):
     if (command in ('junior-start', 'withdraw')
             and not re.fullmatch(SESSION_FORM, ns.session)):
         raise Failure(f'bad session {ns.session!r}')
+    if command == 'stop' and not re.fullmatch(ANY_SESSION_FORM, ns.session):
+        raise Failure(f'bad session {ns.session!r}')
+    if command == 'stop' and ns.parent is None:
+        raise Failure('stop needs --parent')
     if command == 'junior-start' and inside_lane_session():
         raise Failure('junior-start is refused inside a lane session: a session the launcher '
                       'started cannot start another; put its WAITING junior-start line in the '
@@ -4617,6 +4732,8 @@ def main(argv):
             return run_junior_start(ns)
         if command == 'withdraw':
             return run_withdraw(ns)
+        if command == 'stop':
+            return run_stop(ns)
         if command == 'wait':
             return run_wait(ns)
         if command == 'agent':
@@ -6493,6 +6610,301 @@ def selftest_busy(expect):
         for fd in held.values():
             os.close(fd)
         for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
+def selftest_stop(expect):
+    """`stop` ends a run for the agent that started it and refuses everyone else (#276). The first
+    runs are real detached launchers of the stand-in. No model, no network."""
+    script = os.path.abspath(__file__)
+    names = ('XDG_CACHE_HOME', 'XDG_STATE_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
+             'AGENT_WORKFLOW_LEDGER')
+    previous = {name: os.environ.get(name) for name in names}
+    watched, grandchildren, launchers, held = [], [], [], []
+
+    def end_all():
+        """End what a failed case left: only the launchers and grandchildren of these cases."""
+        for session in watched:
+            state = read_state(session_path(session, '.json')) if session else None
+            pid = state.get('launcher_pid') if state else None
+            if isinstance(pid, int) and launcher_running(session):
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.kill(pid, signal.SIGTERM)
+                for _ in range(600):
+                    if not launcher_running(session):
+                        break
+                    time.sleep(0.05)
+                else:
+                    with contextlib.suppress(ProcessLookupError, PermissionError):
+                        os.kill(pid, signal.SIGKILL)
+        for launcher in launchers:
+            if launcher.poll() is None:
+                launcher.terminate()
+                try:
+                    launcher.communicate(timeout=30)
+                except subprocess.TimeoutExpired:
+                    launcher.kill()
+                    launcher.communicate()
+        table = process_arguments()
+        for pid in grandchildren:
+            if pid in table and table[pid][1] == ['sleep', '300']:
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.kill(pid, signal.SIGKILL)
+        for handle in held:
+            os.close(handle)
+
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                os.environ['XDG_CACHE_HOME'] = tmp
+                os.environ['XDG_STATE_HOME'] = os.path.join(tmp, 'state')
+                os.environ['AGENT_WORKFLOW_LEDGER'] = os.path.join(tmp, 'agents.jsonl')
+                policy = os.path.join(tmp, 'policy.toml')
+                with open(policy, 'w', encoding='utf-8') as f:
+                    f.write('[host]\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\n'
+                            'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
+                            '[queue]\norder = "oldest-waiting-first"\n')
+                os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
+                tree = os.path.join(tmp, 'tree')
+                os.mkdir(tree)
+                env = {key: value for key, value in os.environ.items()
+                       if not key.startswith('FAKE_OPENCODE_') and not key.startswith('GIT_')
+                       and key not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID')}
+                env['OPENCODE_BIN'] = STAND_IN
+                env['FAKE_OPENCODE_EXPORT'] = '1'
+                env['FAKE_OPENCODE_EXPORT_DIRECTORY'] = tree
+                bindir = os.path.join(tmp, 'bin')
+                os.mkdir(bindir)
+                with open(os.path.join(bindir, 'gh'), 'w') as f:
+                    f.write('#!/bin/sh\nexit 1\n')
+                os.chmod(os.path.join(bindir, 'gh'), 0o755)
+                env['PATH'] = bindir + os.pathsep + env['PATH']
+                brief = os.path.join(tmp, 'brief.md')
+                with open(brief, 'w') as f:
+                    f.write('carry it out')
+                ids = load_agent_id()
+                orchestrator = load_orchestrator()
+
+                def agent(parent, session=None, harness='opencode', model=FLASH, role=AGENT):
+                    """`(session, agent id)` of a new ledger row."""
+                    session = mint_session() if session is None else session
+                    handle = session
+                    if harness == 'claude-code':
+                        handle = 'session-' + claude_session_id(session)
+                    return session, ids.mint(ids.default_ledger(), parent, harness, handle=handle,
+                                             model=model, agent_type=role)
+
+                def run(*args, **extra):
+                    return subprocess.run([script, *args], env=dict(env, **extra), text=True,
+                                          stdin=subprocess.DEVNULL, capture_output=True,
+                                          timeout=120)
+
+                def said(r):
+                    return r.returncode, r.stderr.split('\n')[0]
+
+                def grandchild(name):
+                    """The pid of the stand-in's grandchild, once written, else 0."""
+                    for _ in range(400):
+                        with contextlib.suppress(FileNotFoundError, ValueError):
+                            with open(os.path.join(tmp, name)) as f:
+                                grandchildren.append(int(f.read()))
+                            return grandchildren[-1]
+                        time.sleep(0.05)
+                    return 0
+
+                def detached(parent, name):
+                    r = run('start', tree, brief, '--parent', parent, '--detach', '--pull-request',
+                            'o/r#3', FAKE_OPENCODE_PID_FILE=os.path.join(tmp, name))
+                    session = session_of_text(r.stdout)
+                    watched.append(session)
+                    return session, grandchild(name)
+
+                def rows(session):
+                    return [row for row in orchestrator.snapshot(orchestrator.default_state_path())
+                            ['rows'] if row['session'] == session]
+
+                def mark(session):
+                    return read_state(session_path(session, STOP_MARK))
+
+                _, grandparent = agent(None)
+                _, parent = agent(grandparent)
+                _, other = agent(None)
+
+                session, child = detached(parent, 'first.pid')
+                r = run('stop', session, '--parent', parent)
+                state = read_state(session_path(session, '.json')) or {}
+                expect('stop: the parent ends its run',
+                       (r.returncode, r.stdout, state.get('status'), state.get('exit'),
+                        child > 1 and gone(child), rows(session)),
+                       (0, f'stopped {session}\n', 'ended', 'signal SIGTERM', True, []))
+
+                brief_said = run('wait', session, '--timeout', '60').stdout
+                line_said = run('wait', session, '--timeout', '60', '--line').stdout
+                expect('stop: wait says who stopped it',
+                       (f'exit signal SIGTERM, stopped by {parent}\n' in brief_said,
+                        f' exit=signal SIGTERM stopped-by={parent} ' in line_said),
+                       (True, True))
+
+                going, _child = detached(parent, 'second.pid')
+                refused = [said(run('stop', going, '--parent', who))
+                           for who in (other, grandparent, 'none')]
+                expect('stop: another agent is refused',
+                       (refused, mark(going), launcher_running(going)),
+                       ([(1, f'opencode_junior: session {going} was started by {parent}, '
+                             f'not by {other}'),
+                         (1, f'opencode_junior: session {going} was started by {parent}, '
+                             f'not by {grandparent}'),
+                         (1, 'opencode_junior: stop needs the agent that started the run; a person '
+                             'ends a run that has no parent')], None, True))
+                run('stop', going, '--parent', parent)
+
+                minted = run('mint', '--parent', parent).stdout.split()[1]
+                unknown = mint_session()
+
+                def not_running(which):
+                    return (1, f'opencode_junior: session {which} is not running; a start of it '
+                               f'that waits still begins')
+
+                expect('stop: a run that is not going is refused',
+                       [said(run('stop', which, '--parent', parent))
+                        for which in (session, minted, unknown)],
+                       [not_running(session), not_running(minted),
+                        (1, f'opencode_junior: no agent for session {unknown}')])
+
+                def arguments(session, parent):
+                    return parse(['stop', session, '--parent', parent])[1]
+
+                def refusal(session, parent, **options):
+                    try:
+                        with contextlib.redirect_stdout(io.StringIO()):
+                            run_stop(arguments(session, parent), **options)
+                    except Failure as err:
+                        return str(err)
+                    return None
+
+                _, stranger = agent(None)
+                stranger_run = agent(stranger)[0]
+                own_only = 'a launched session stops only a run that its own agent started'
+                got, want = [], []
+                seniors = []
+                for harness in ('opencode', 'claude-code'):
+                    model = FLASH if harness == 'opencode' else CLAUDE_OPUS
+                    senior, senior_agent = agent(None, harness=harness, model=model,
+                                                 role='senior-engineer')
+                    own_run = agent(senior_agent)[0]
+                    if harness == 'opencode':
+                        words = ['opencode', 'run', '--standalone', '--agent', 'senior-engineer',
+                                 '--format', 'json', '--session', senior]
+                    else:
+                        words = ['claude', '-p', '--agent', 'senior-engineer', '--session-id',
+                                 claude_session_id(senior)]
+                    seniors.append((words, senior_agent, own_run))
+                # a session under a launcher whose arguments name no session
+                seniors.append((['sh'], seniors[0][1], seniors[0][2]))
+                launched = os.environ.get('OPENCODE_JUNIOR_LAUNCHED')
+                os.environ['OPENCODE_JUNIOR_LAUNCHED'] = '1'
+                try:
+                    for words, senior_agent, own_run in seniors:
+                        table = {900000001: (1, ['python3', 'script/opencode_junior', 'start']),
+                                 900000002: (900000001, words),
+                                 900000003: (900000002, ['sh'])}
+                        options = {'table': table, 'pid': 900000003}
+                        got.append((refusal(stranger_run, stranger, **options),
+                                    refusal(own_run, senior_agent, **options)))
+                        passes = (f'session {own_run} is not running; a start of it that '
+                                  f'waits still begins')
+                        want.append((own_only, passes if words != ['sh'] else own_only))
+                finally:
+                    if launched is None:
+                        os.environ.pop('OPENCODE_JUNIOR_LAUNCHED', None)
+                    else:
+                        os.environ['OPENCODE_JUNIOR_LAUNCHED'] = launched
+                expect('stop: a launched session stops only its own', got, want)
+
+                real = load_beside('orchestrator_stop', ORCHESTRATOR_STOP_PATH)
+                fake_pid = 900000004
+                sent = []
+
+                def stand_in(session, find):
+                    def kill_process(target, signum):
+                        sent.append((target, signum, mark(session)))
+
+                    return types.SimpleNamespace(
+                        launcher_pid=find, kill_process=kill_process, younger=real.younger,
+                        ENDING_SECONDS=real.ENDING_SECONDS)
+
+                def locked():
+                    session = agent(parent)[0]
+                    held.append(take_lock(session_path(session, '.lock')))
+                    return session
+
+                session = locked()
+                stopping = stand_in(session, lambda *a: fake_pid)
+                write_state(session_path(session, STOP_MARK),
+                            {'by': parent, 'at': utc_now(), 'pid': fake_pid})
+                first = refusal(session, parent, table={}, stopping=stopping, grace=0)
+                before = list(sent)
+                write_state(session_path(session, STOP_MARK),
+                            {'by': parent, 'at': utc_now(), 'pid': fake_pid + 1})
+                refusal(session, parent, table={}, stopping=stopping, grace=0)
+                expect('stop: a second stop sends no second signal',
+                       (first, before,
+                        [(target, signum, (at or {}).get('pid'), (at or {}).get('by'))
+                         for target, signum, at in sent]),
+                       (f'session {session} still runs, pid {fake_pid}; it was told to end', [],
+                        [(fake_pid, signal.SIGTERM, fake_pid, parent)]))
+
+                session = locked()
+                del sent[:]
+                got = refusal(session, parent, table={},
+                              stopping=stand_in(session, real.launcher_pid), grace=0)
+                expect('stop: no process found', (got, sent, mark(session)),
+                       (f'cannot tell which process runs session {session}; nothing signalled', [],
+                        None))
+
+                session = mint_session()
+                ended = {'session': session, 'launcher_pid': fake_pid, 'exit': 'signal SIGTERM'}
+                unmarked = with_stop_mark(ended)
+                write_state(session_path(session, STOP_MARK),
+                            {'by': parent, 'at': utc_now(), 'pid': fake_pid})
+                another = dict(ended, launcher_pid=fake_pid + 1)
+                finished = dict(ended, exit=0)
+                expect('stop: a mark of an earlier run is not shown',
+                       (with_stop_mark(another), with_stop_mark(finished), unmarked),
+                       (another, finished, ended))
+
+                session = run('mint', '--parent', parent).stdout.split()[1]
+                launcher = subprocess.Popen(
+                    [script, 'start', tree, brief, '--session', session],
+                    env=dict(env, FAKE_OPENCODE_PID_FILE=os.path.join(tmp, 'front.pid')),
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    text=True)
+                launchers.append(launcher)
+                grandchild('front.pid')
+                r = run('stop', session, '--parent', parent)
+                out = launcher.communicate(timeout=60)[0]
+                expect('stop: a foreground run',
+                       (r.returncode, r.stdout, 'exit signal SIGTERM' in out.split('\n')),
+                       (0, f'stopped {session}\n', True))
+
+                def parsed(*words):
+                    try:
+                        parse(['stop', *words])
+                    except Failure as err:
+                        return str(err)
+                    return None
+
+                expect('stop: parse',
+                       (parsed(session), parsed('bad', '--parent', parent),
+                        parsed(session, '--parent', parent, '--detach')),
+                       ('stop needs --parent', "bad session 'bad'", 'bad option --detach'))
+            finally:
+                end_all()
+    finally:
+        for name, value in previous.items():
             if value is None:
                 os.environ.pop(name, None)
             else:
@@ -11872,6 +12284,7 @@ def selftest_cases():
     selftest_nested_reviewers(expect)
     selftest_hand_off(expect)
     selftest_busy(expect)
+    selftest_stop(expect)
     selftest_claude(expect)
     selftest_sonnet_senior(expect)
     selftest_reap(expect)
