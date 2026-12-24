@@ -111,7 +111,7 @@ ledger or ignored label, held and claimed ones included, by number. An issue tha
 prints `#<N> untrusted intake`, and nothing else about it is read or written. It writes only what is
 unset: a set field is never written over, not even one below an escaped defect's Severity, a set
 type is never changed, and no body is edited. A level with no option, or a type that is not enabled,
-stops the run. Exactly one of two flags is needed. `--dry-run` sends reads only, and prints a line
+stops the run. Exactly one of two options is needed. `--dry-run` sends reads only, and prints a line
 for each issue to write, `#<N> Priority <level>, type <name>` with only the unset parts (`no
 priority` when no level is in force), one for each untrusted issue and each with no priority, and a
 last line of counts. `--write <count>` writes nothing unless `<count>` is the number of issues to
