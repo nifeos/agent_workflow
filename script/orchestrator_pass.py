@@ -6,7 +6,8 @@ sweep when it is due, then seat repository owners.
 pass calls no model and waits for no run. It starts, in this order, the plan and final reviews that
 wait, the junior hand-offs that wait (oldest first), the starts that the launcher queued, the
 seniors for the juniors that ended and that nobody took, the Claude Sonnet and Opus seniors that are
-due, the sweep that is due, the watch runs that ended runs ask for, and then a repository owner in
+due, the sweep that is due, the watch runs that ended runs ask for, the first Claude Opus senior of
+a security issue that has no pull request, and then a repository owner in
 each repository that passes the seating tests of `skills/queue/SKILL.md` ("Seating owners"), within
 the limits below. A person runs it, or the timer that `script/orchestrator timer on` installs;
 nothing here starts, enables or installs a unit.
@@ -21,7 +22,10 @@ junior session `ended`, the end it is about, `at`, `step` (`releasing`, `started
 line with `none`, and, for an end that `take` claimed, `taken`, the time of the claim; `sonnets`,
 per pull request with a trusted `STOP sonnet-fallback`, and over a `claude_seniors` of 0 per Opus
 lane, `event`, `since` and `at`, `failed` once a start was refused, and `asked` once a pass asked
-(`script/orchestrator_sonnets.py`); `repositories`, the list of
+(`script/orchestrator_sonnets.py`); `opus_issues`, per security issue with no pull request, in
+lower case, `at`, the time of its last try or refused proof, and, once a proof gave no reason,
+`since`, the time its label was set, `failed`, the refused starts, and `asked`, the cause asked about
+(`script/orchestrator_opus_issues.py`); `repositories`, the list of
 repositories with a ledger, as `at` and `names`, or empty; `seats`, per repository `at`, the time a
 pass last tried to seat it or failed to read it; `capped_seats`, per session of a seat, the time a
 pass last found that the cap may have stopped it; `checked`, per repository `at` and `activity`,
@@ -38,7 +42,8 @@ the count of starts is unknown. A pass that holds the lock and fails writes `<ti
 pass seated, `<owner>--<repository>.md` (0600), `sweep.md` (0600) for the sweeps,
 `watch--<owner>--<repository>--<N>.md` (0600) for each watch run, `return--<session>.md` (0600) for
 each junior a pass returned a senior to, and `sonnet--<owner>--<repo>--<N>.md` (0600) for each
-Sonnet senior and `opus--<owner>--<repo>--<N>.md` (0600) for each Opus senior; each stays, because a
+Sonnet senior and `opus--<owner>--<repo>--<N>.md` (0600) for each Opus senior of a lane, and
+`opus-issue--<owner>--<repo>--<N>.md` (0600) for each Opus senior of an issue; each stays, because a
 queued start keeps its path and reads it later. `drain-<pid>-<n>.log` (0600) holds the output of the
 `n`th `drain` of the pass whose process is `<pid>`. The pass removes it when the command has ended,
 and leaves it otherwise.
@@ -206,6 +211,15 @@ A start that is queued ends the pass's starts, as one that fails or times out do
 cannot be read counts `watch-ledger-unread` and ends them too. The pass reads nothing of the pull
 request and writes no row of the ownership table.
 
+THE OPUS SENIORS OF ISSUES. After the watch runs and before the seats, over a `claude_seniors` of 0
+in `[host]`, a pass starts at most one Claude Opus senior for a security issue that has no pull
+request: the label `security`, set by a trusted account, is the proof of its class
+(`script/orchestrator_opus_issues.py`, "WHAT IT DOES"). It comes after every lane under way and the
+slots kept for waiting work, and before new seats, since one seat starts several lanes. It needs one
+slot, proves at most 5 issues in a pass, and starts at most 2 runs for one setting of the label,
+then asks on the issue. It costs one search request in each pass that has a slot free, and for each
+issue it proves the reads of the seating tests.
+
 THE SEATS. The slots spoken for come off the slots that seats may use: one for each queued start,
 for each review that waits and does not rest, and for each running seat that has no lane, because
 work that already waits and the first lane of a seat keep their slots. What waits starts first and
@@ -222,7 +236,8 @@ started no lane, save one that the cap stopped), has not changed since the full 
 (`no-work`). The others are taken one at a time, one never tried first and the one tried longest ago
 next. A repository qualifies for a ready issue that passes tests 1 to 4 of the launchable test, for
 an ask that waits on the owner or, when it has neither, for an untriaged issue that an owner can act
-on (`triage.for_owner`). So there are two rounds over the candidates in the same order: the first
+on (`triage.for_owner`). Over a `claude_seniors` of 0, a ready issue with the label `security` gives
+no work, since no seat can start a senior for it. So there are two rounds over the candidates in the same order: the first
 for ready issues and asks, the second, over those it found nothing in, for untriaged issues. The
 same untriaged issues, with the same bodies and labels, get `UNTRIAGED_SEATS` seats and then none
 for `UNTRIAGED_HOURS` (`untriaged-rests`), since a seat that starts no lane would otherwise be
@@ -319,7 +334,8 @@ start opus <pull request>`, `would release <pull request>` or `skip opus <pull r
 `would hold <repository> (<session> <session>)`, `would seat <repository> (<reference>)` and, for
 each repository it drops, `skip <repository> <reason>`.
 
-BUGS. A record that is `hand-off-starting` is counted and never touched; a person looks at it. An
+BUGS. `launchable` counts issues with the label `security` too, which no seat starts. A record that
+is `hand-off-starting` is counted and never touched; a person looks at it. An
 edit that somebody else makes to the body of a pull request between the read and the write of a
 return is lost. A repository has the label `security` only once an agent has created it there
 (`triage.py security`, or "The Opus senior" in `skills/queue/SKILL.md`), so a security lane without
@@ -424,7 +440,11 @@ provisional, minted 2026-12-23 (UTC) by lane/508-cap-rest; `Round.untriaged`, `R
 `untriaged-rests`, provisional, minted 2026-12-23 (UTC) by lane/525-untriaged-seat; `Round.sonnets`,
 provisional, minted 2026-12-23 (UTC) by lane/388-pass-sonnet-senior, whose other names
 `script/orchestrator_sonnets.py` lists; `Round.keep`, `Round.kept`, `Round.unfit`, `Round.waiting`
-and `Round.begun`, provisional, minted 2026-12-23 (UTC) by lane/451-kept-slots.
+and `Round.begun`, provisional, minted 2026-12-23 (UTC) by lane/451-kept-slots; `Round.passing_names`,
+`Round.opus_issues`, `Round.scripts`, `Round.loaded`, `Round.load_step`, `Round.asks_posted`, the key
+`opus_issues` of `pass.json` and
+`pass-briefs/opus-issue--<owner>--<repo>--<N>.md`, provisional, minted 2026-12-24 (UTC) in
+nifeos/agent_workflow#495.
 """
 
 import contextlib
@@ -874,7 +894,8 @@ def session_states(junior):
 
 def well_formed(memory):
     """Whether the seats' three keys of `pass.json`, the capped seats', the sweep's, the watch
-    runs', the returns', the Sonnet seniors', the holds' and `untriaged` have their shapes."""
+    runs', the returns', the Sonnet seniors', the holds', `untriaged` and `opus_issues` have their
+    shapes."""
     if 'holds' in memory:
         holds = memory['holds']
         if not (isinstance(holds, dict) and parse_time(holds.get('since'))
@@ -901,10 +922,11 @@ def well_formed(memory):
         return False
     if sweep and not parse_time(sweep.get('at')):
         return False
-    watches = memory['watches']
-    if not (isinstance(watches, dict) and all(
+    # `opus_issues` is only there once a pass ran the step, over a `claude_seniors` of 0
+    watches, opus = memory['watches'], memory.get('opus_issues', {})
+    if not all(isinstance(value, dict) and all(
             isinstance(entry, dict) and parse_time(entry.get('at'))
-            for entry in watches.values())):
+            for entry in value.values()) for value in (watches, opus)):
         return False
     sonnets = memory['sonnets']
     if not (isinstance(sonnets, dict) and all(
@@ -1427,6 +1449,10 @@ class Round:
         self.issues = {}
         # per repository, the digest of its untriaged issues that `tried_enough` made in this pass
         self.digests = {}
+        # what `scripts` loads, once in a pass
+        self.loaded = None
+        # the asks that this pass has posted, or in a dry run would
+        self.asks_posted = 0
 
     # -- pass.json and pass.log --
 
@@ -1660,6 +1686,10 @@ class Round:
             free, allowed, stopped = self.watches(free, limit, allowed)
             if stopped:
                 return self.finish()
+        # a new lane goes before new seats, since one seat starts several lanes
+        free, allowed, stopped = self.opus_issues(free, limit, allowed)
+        if stopped:
+            return self.finish()
         return self.finish(self.seats(free, limit, allowed))
 
     def record_capped(self, state):
@@ -2330,16 +2360,35 @@ class Round:
     def sonnets(self, free, limit, allowed):
         """Start the Claude seniors that are due (`script/orchestrator_sonnets.py`):
         `(free, allowed, stop)`, where `stop` ends the pass's new starts."""
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'orchestrator_sonnets.py')
-        step = self.junior.load_beside('orchestrator_sonnets', path)
-        passing = types.SimpleNamespace(
+        step = self.load_step('orchestrator_sonnets')
+        return step.sonnets(self, self.passing_names(), free, limit, allowed)
+
+    def load_step(self, name):
+        """The module `script/<name>.py` that lies beside this one."""
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), name + '.py')
+        return self.junior.load_beside(name, path)
+
+    def passing_names(self):
+        """What the steps for the Claude seniors take from this module."""
+        return types.SimpleNamespace(
             HAND_OFF_MINUTES=HAND_OFF_MINUTES, RETURN_MAY_ARM=RETURN_MAY_ARM,
             START_SECONDS=START_SECONDS, STOP_SECONDS=STOP_SECONDS, LINE_LIMIT=LINE_LIMIT,
             ReadFailed=ReadFailed,
             parse_time=parse_time, stamp=stamp, session_states=session_states,
             ledger_agents=ledger_agents, lane_runs=lane_runs, return_entry=return_entry,
             reowned=reowned)
-        return step.sonnets(self, passing, free, limit, allowed)
+
+    # -- the Opus seniors of security issues --
+
+    def opus_issues(self, free, limit, allowed):
+        """Start the first Claude Opus senior of a security issue with no pull request
+        (`script/orchestrator_opus_issues.py`): `(free, allowed, stop)`, where `stop` ends the
+        pass's new starts."""
+        step = self.load_step('orchestrator_opus_issues')
+        return step.opus_issues(self, self.passing_names(),
+                                self.load_step('orchestrator_sonnets'),
+                                self.load_step('orchestrator_asks'), self.scripts, free, limit,
+                                allowed)
 
     # -- the sweep --
 
@@ -2497,6 +2546,12 @@ class Round:
         return running + sum(1 for entry in state['queue']
                              if str(entry.get('owner')).startswith(prefix))
 
+    def scripts(self):
+        """The repo-owner scripts that the seating tests call, loaded once in a pass."""
+        if self.loaded is None:
+            self.loaded = self.read(self.load_scripts)
+        return self.loaded
+
     def trust(self, scripts):
         """The trust lists, read once in a pass."""
         if self.lists is None:
@@ -2565,7 +2620,7 @@ class Round:
         word = self.limited(free, limit, allowed)
         if word is not None:
             return word
-        scripts = self.read(self.load_scripts)
+        scripts = self.scripts()
         names = self.repositories(scripts.settings)
         if not names:
             return None
@@ -2875,6 +2930,12 @@ class Round:
         if ready > 0:
             issues = self.issues[repository] = self.read(scripts.triage.issues, repository)
             found = scripts.triage.ready(issues, settings['labels'])
+            # no seat can start a lane for a security issue where the host runs Claude seniors
+            if self.policy['claude_seniors'] > 0:
+                label = self.junior.load_beside(
+                    'security_senior', self.junior.SECURITY_SENIOR_PATH).SECURITY_LABEL
+                found = [issue for issue in found
+                         if label not in [each['name'] for each in issue.get('labels', [])]]
             # before the blockers are read, which at the cap would be for nothing
             kept = [issue for issue in found if self.lane_starts(
                 scripts, f"{repository}#{issue['number']}", issue)]
@@ -3462,7 +3523,10 @@ def selftest(junior, module):
             self.lanes = []
             self.members_fail = False
             self.search_fails = False
+            # True, or the number of reads of the trust lists that fail
             self.trust_fails = False
+            # the issues whose timeline was read
+            self.timelines = []
             # the repositories whose issues were read, and the reads of the lease issue
             self.read_issues = []
             self.lease_reads = 0
@@ -3492,6 +3556,7 @@ def selftest(junior, module):
                 labels = ('triaged', *fields.get('labels', ()))
                 found.append({'number': number, 'labels': [{'name': each} for each in labels],
                               'assignees': [], 'body': fields.get('body', ''),
+                              'title': fields.get('title', ''),
                               'author': {'login': fields.get('author', 'm'), 'is_bot': False}})
             for number, fields in self.repos[name]['untriaged'].items():
                 found.append({'number': number,
@@ -3503,6 +3568,8 @@ def selftest(junior, module):
 
         def load_trust(self, _settings):
             if self.trust_fails:
+                if self.trust_fails is not True:
+                    self.trust_fails -= 1
                 raise ValueError('trust refused')
             return shipped.trust.Trust(members=frozenset(('m',)), bots=frozenset(),
                                        settings=shipped.settings['trust'])
@@ -3513,11 +3580,26 @@ def selftest(junior, module):
                 self.hooks[name]()
             return self.repos[name]['edges']
 
-        def item(self, name, number):
+        def item(self, name, number, run=None):
             self.items.append(f'{name}#{number}')
             return (name, number)
 
-        def acceptance(self, name, item, _trust):
+        def timeline(self, name, number, run=None):
+            self.timelines.append(f'{name}#{number}')
+            set_at = self.repos[name]['fields'].get(number, {}).get('set_at',
+                                                                   '2026-12-01T09:00:00Z')
+            return [{'event': 'labeled', 'created_at': set_at, 'label': 'security',
+                     'actor': {'login': 'm', 'type': 'User'}, 'app': False}]
+
+        def refusals(self, name, number, _run):
+            if number in self.repos[name].get('broken', ()):
+                raise ValueError('boom')
+            return self.repos[name].get('refused', {}).get(number, [])
+
+        def edges_and_withheld(self, name, _settings, _lists, _reads):
+            return self.repos[name]['edges'], []
+
+        def acceptance(self, name, item, _trust, run=None):
             refused = item[1] in self.repos[name]['untrusted']
             return types.SimpleNamespace(
                 reason=shipped.trust.NO_ACCEPTANCE if refused else shipped.trust.ACCEPTED)
@@ -3538,12 +3620,15 @@ def selftest(junior, module):
                     untriaged=shipped.triage.untriaged, for_owner=shipped.triage.for_owner,
                     author_login=shipped.triage.author_login,
                     severity_word=shipped.triage.severity_word),
-                deps=types.SimpleNamespace(graph=self.graph, refs=shipped.deps.refs),
+                deps=types.SimpleNamespace(
+                    graph=self.graph, refs=shipped.deps.refs, refusals=self.refusals,
+                    edges_and_withheld=self.edges_and_withheld),
                 trust=types.SimpleNamespace(
                     load_trust=self.load_trust, item=self.item,
                     wait_trust=shipped.trust.wait_trust,
                     author_trusted=shipped.trust.author_trusted,
-                    acceptance=self.acceptance, TRUSTED=shipped.trust.TRUSTED,
+                    acceptance=self.acceptance, timeline=self.timeline,
+                    ReadBudget=shipped.trust.ReadBudget, TRUSTED=shipped.trust.TRUSTED,
                     ACCEPTED=shipped.trust.ACCEPTED),
                 ruling=types.SimpleNamespace(asks=self.asks, LABEL=shipped.ruling.LABEL,
                                              HOLD=shipped.ruling.HOLD))
@@ -3564,6 +3649,8 @@ def selftest(junior, module):
     cap = junior.load_unfinished_cap()
     stale_query = junior.load_beside('stale_lanes', junior.STALE_LANES_PATH).SEARCH_QUERY
     proof_query = junior.load_sonnet_fallback().QUERY
+    comments_query = 'query=' + junior.load_beside('orchestrator_opus_issues', os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), 'orchestrator_opus_issues.py')).COMMENTS_QUERY
 
     with tempfile.TemporaryDirectory() as checkouts:
         def git(*words):
@@ -8374,6 +8461,11 @@ def selftest(junior, module):
                     self.refuse_comment = self.refuse_label = None
                     self.interrupt = False
                     self.poster, self.posted_at = member, '2026-12-01T12:00:00Z'
+                    # the issues that the search lists, what it and its answer do wrong, the
+                    # comments of each issue of `nifeos/s` and the reads of them
+                    self.found, self.searches, self.threads = [], [], {}
+                    self.incomplete, self.search_error = False, None
+                    self.reads_of_comments = []
                     for one in lanes:
                         self.put(one)
 
@@ -8385,11 +8477,23 @@ def selftest(junior, module):
 
                 def write(self, args):
                     """The answer to a write of an ask."""
-                    found = re.fullmatch(r'repos/nifeos/r/issues/([0-9]+)/(comments|labels)',
+                    found = re.fullmatch(r'repos/nifeos/([rs])/issues/([0-9]+)/(comments|labels)',
                                          args[3] if len(args) == 6 else '')
                     if args[:3] == ('api', '-X', 'POST') and found and args[4] == '-f':
-                        number, what = int(found[1]), found[2]
-                        name = f'nifeos/r#{number}'
+                        number, what = int(found[2]), found[3]
+                        name = f'nifeos/{found[1]}#{number}'
+                        if found[1] == 's':
+                            if what == 'comments' and args[5].startswith('body='):
+                                text = args[5].removeprefix('body=')
+                                self.posts.append(('comment', name, text))
+                                self.threads.setdefault(number, []).append(
+                                    {'body': text, 'author': self.poster})
+                                return '{}'
+                            if what == 'labels' and args[5] == 'labels[]=blocked':
+                                self.posts.append(('label', name, 'blocked'))
+                                fields = self.world.repos['nifeos/s']['fields'][number]
+                                fields['labels'] = (*fields['labels'], 'blocked')
+                                return '[]'
                         if what == 'comments' and args[5].startswith('body='):
                             if self.interrupt:
                                 self.interrupt = False
@@ -8424,6 +8528,21 @@ def selftest(junior, module):
                         'null': False}
 
                 def __call__(self, *args):
+                    if args[:4] == ('api', '-X', 'GET', 'search/issues'):
+                        self.searches.append(args)
+                        if self.search_error:
+                            raise junior.Failure(self.search_error)
+                        return json.dumps({
+                            'total_count': len(self.found),
+                            'incomplete_results': self.incomplete,
+                            'items': [{'repository_url':
+                                       f'https://api.github.com/repos/{repository}',
+                                       'number': number} for repository, number in self.found]})
+                    if comments_query in args:
+                        self.reads_of_comments.append(args)
+                        number = int(args[-1].removeprefix('number='))
+                        return json.dumps({'data': {'repository': {'issue': {
+                            'comments': {'nodes': self.threads.get(number, [])}}}}})
                     if '-X' in args:
                         return self.write(args)
                     said = self.sonnet_read(args)
@@ -9768,6 +9887,416 @@ Recommendation: A, because the work so far stays and only this cause holds it.
                 expect('opus rests after a start',
                        (len(opus_starts_in(r)), opus_parts(r)),
                        (0, [f'opus-rests 1 ({sonnet_pr})']))
+
+            # -- the Opus seniors of security issues (#495) --
+
+            labelled_at = '2026-12-01T09:00:00Z'
+            relabelled_at = '2026-12-01T12:30:00Z'
+
+            def security_world(*numbers):
+                """`nifeos/s` with the ready issues `numbers`, each with the label `security`."""
+                return World().add('nifeos/s', ready=list(numbers), fields={
+                    number: {'labels': ('security',), 'title': 'secret title',
+                             'body': 'secret body'} for number in numbers})
+
+            def issue_board(*numbers, lanes_of=(), world=None):
+                """`gh` whose search lists the issues `numbers` of `nifeos/s`, over the lanes."""
+                gh = Board(*lanes_of, world=world or security_world(*numbers))
+                gh.found = [('nifeos/s', number) for number in numbers]
+                return gh
+
+            def issue_brief(number=1):
+                return os.path.join(folder(module), 'pass-briefs',
+                                    f'opus-issue--nifeos--s--{number}.md')
+
+            def issue_argv(number=1):
+                return [sys.executable, script, 'start', detached, issue_brief(number), '--agent',
+                        'senior-engineer', '--parent', 'none', '--model', junior.CLAUDE_OPUS,
+                        '--detach', '--issue', f'nifeos/s#{number}']
+
+            def issue_starts_in(result):
+                return [call for call in result.commands.calls if '--issue' in call]
+
+            def issue_pass(gh, minutes=0, commands=None, **options):
+                """A pass `minutes` from now, when the provider has just answered and a sweep has
+                just begun, so that neither holds back what the case is about."""
+                if minutes:
+                    ran('9', minutes=-minutes)
+                    launch_row(previous, -minutes)
+                return passing(gh, commands, at=later(minutes), **options)
+
+            def issue_parts(result):
+                return [part for part in result.parts
+                        if part.startswith(('opus', 'claude-', 'github-', 'ask'))]
+
+            def issue_entries():
+                return memory().get('opus_issues', {})
+
+            def issue_ran(name, code=0, minutes=100, number=1):
+                """An ended Opus senior of the issue, which started 10 minutes before its end."""
+                ran(name, minutes=minutes, code=code, agent='senior-engineer',
+                    model=junior.CLAUDE_OPUS, issue=f'nifeos/s#{number}',
+                    started=ago(minutes=minutes + 10))
+
+            def issue_refused(message):
+                commands = Commands()
+                commands.answers[('start', detached)] = refuse(f'opus senior refused: {message}')
+                return commands
+
+            def fields_of(gh, number=1):
+                return gh.world.repos['nifeos/s']['fields'][number]
+
+            started_one = f'opus {seat_session} nifeos/s#1'
+
+            with lanes(claude_seniors=1):
+                gh = issue_board(1, 2)
+                r = passing(gh)
+                expect('opus issue start',
+                       (issue_starts_in(r), issue_parts(r), r.lines[0], memory()['starts'],
+                        issue_entries(), mode(issue_brief()), r.gh.searches),
+                       ([issue_argv()], [started_one], started_one, [stamp(now)],
+                        {'nifeos/s#1': {'at': stamp(now), 'since': labelled_at}}, 0o600,
+                        [('api', '-X', 'GET', 'search/issues', '-f',
+                          'q=is:issue is:open is:public archived:false label:security org:nifeos '
+                          'org:partsfoundry', '-f', 'sort=created', '-f', 'order=asc', '-f',
+                          'per_page=100')]))
+                want = (
+                    'Take nifeos/s#1, a security issue with no pull request, from the claim to an '
+                    'armed pull request.\n'
+                    '- Read it with `agents/repo-owner/scripts/inbox.py item nifeos/s#1` from a '
+                    'checkout of nifeos/agent_workflow. It is `Security: yes`, and the body of your '
+                    'pull request says so on a line of its own with the reason.\n'
+                    '- First read the state of each thing its Dependencies or Needs field names. '
+                    'When one is still open, run `agents/repo-owner/scripts/triage.py hold '
+                    'nifeos/s 1 --label blocked`, say why in a comment on the issue, and end.\n'
+                    "- Claim as the repository's `AGENTS.md` says, on `lane/1-<slug>`, in a new "
+                    'worktree of a clone of that repository on this host. The directory you start '
+                    "in is the launcher's: write nothing there.\n"
+                    '- When this host has no clone of the repository, clone it into a new '
+                    'directory outside every checkout. Where the repository has no `AGENTS.md`, '
+                    'claim with an empty `claim:` commit on the branch and a draft pull request '
+                    'that opens with the lane line.\n'
+                    '- If something stops you before the draft exists, say why in a comment on the '
+                    'issue, run `agents/repo-owner/scripts/triage.py hold nifeos/s 1 --label '
+                    'blocked`, and end.\n'
+                    "- Mark the lane's pull request ready and arm it once its final review is clean "
+                    'on the current head, as "Ready and arm" of agents/senior-engineer.md says. Do '
+                    'neither while one of the reasons it lists holds: read them again just before.\n'
+                    '- Take this lane until its pull request is armed. If something stops you after '
+                    'the draft exists, end as your definition says for it, with a WAITING or STOP '
+                    'line or an Ask: comment on the pull request. Never end with an open draft that '
+                    'has none of these.\n')
+                expect('opus issue brief', contents(issue_brief()), want)
+                expect('opus issue brief holds nothing of GitHub',
+                       'secret' in contents(issue_brief()), False)
+                r = passing(gh, at=later(1))
+                expect('opus issue rests after a start', (issue_starts_in(r), issue_parts(r)),
+                       ([issue_argv(2)],
+                        [f'opus {seat_session} nifeos/s#2', 'opus-rests 1 (nifeos/s#1)']))
+                gh.found = [('nifeos/s', 2)]
+                passing(gh, at=later(2))
+                expect('opus issue entry is dropped with its issue', list(issue_entries()),
+                       ['nifeos/s#2'])
+
+            got = []
+            for bound_of in (None, 0):
+                with lanes(claude_seniors=bound_of):
+                    ran('t', minutes=5, code='launcher error', agent='senior-engineer',
+                        model=junior.CLAUDE_OPUS, summary='launcher error: usage limit')
+                    gh = issue_board(1)
+                    r = passing(gh)
+                    got.append((gh.searches, issue_starts_in(r), issue_parts(r)))
+            expect('opus issue at a bound of 0', got, [([], [], [])] * 2)
+
+            def six(exempt=None, refused=()):
+                world = security_world(1, 2, 3, 4, 5, 6)
+                world.pulls = [] if exempt is None else [lane_pull()]
+                world.repos['nifeos/s']['refused'] = {number: ['closedBy'] for number in refused}
+                if exempt is not None:
+                    set_policy(per_owner=3, claude_seniors=1, unfinished_limit=1,
+                               unfinished_exempt=[exempt])
+                return issue_board(1, 2, 3, 4, 5, 6, world=world)
+
+            for label, options in (('at the cap', {'exempt': 'nifeos/s#6'}),
+                                   ('refused', {'refused': (1, 2, 3, 4, 5)})):
+                with lanes(claude_seniors=1):
+                    gh = six(**options)
+                    first = passing(gh)
+                    proved = list(gh.world.timelines)
+                    second = passing(gh, at=later(1))
+                    expect(f'opus issue five proofs in a pass: {label}',
+                           (len(issue_starts_in(first)), len(proved), sorted(issue_entries())[:5],
+                            issue_starts_in(second), issue_parts(second)),
+                           (0, 5, [f'nifeos/s#{number}' for number in range(1, 6)],
+                            [issue_argv(6)],
+                            [f'opus {seat_session} nifeos/s#6']
+                            + [f'opus-rests 1 (nifeos/s#{number})' for number in range(1, 6)]))
+
+            with lanes(claude_seniors=1):
+                gh = issue_board(1, world=security_world(1).add('o/r'))
+                gh.world.trust_fails = 1
+                r = passing(gh)
+                expect('opus issue trust list',
+                       (issue_parts(r), issue_entries(), seated_in(r), issue_starts_in(r)),
+                       (['github-failed trust refused'], {}, ['o/r'], []))
+
+            with lanes(claude_seniors=1):
+                gh = issue_board(1, 2)
+                gh.world.repos['nifeos/s']['broken'] = (1,)
+                r = passing(gh)
+                expect('opus issue failed proof',
+                       (issue_parts(r), issue_starts_in(r), sorted(issue_entries())),
+                       ([f'opus {seat_session} nifeos/s#2', 'opus-failed 1 (nifeos/s#1 boom)'],
+                        [issue_argv(2)], ['nifeos/s#1', 'nifeos/s#2']))
+
+            with lanes(claude_seniors=1):
+                gh = issue_board(1)
+                gh.world.repos['nifeos/s']['refused'] = {1: ['closedBy']}
+                seen = []
+                for minutes in (0, 30, 61):
+                    passing(gh, at=later(minutes))
+                    seen.append((len(gh.world.timelines), issue_parts(passing(gh, at=later(
+                        minutes)))))
+                expect('opus issue rests after a refused proof', seen,
+                       [(1, ['opus-rests 1 (nifeos/s#1)'])] * 2
+                       + [(2, ['opus-rests 1 (nifeos/s#1)'])])
+
+            got = {}
+            for case, answer in (('incomplete', {'incomplete': True}),
+                                 ('refused', {'search_error': 'gh: no'})):
+                with lanes(claude_seniors=1):
+                    gh = issue_board(1, world=security_world(1).add('o/r'))
+                    for name, value in answer.items():
+                        setattr(gh, name, value)
+                    r = passing(gh)
+                    got[case] = (issue_parts(r), seated_in(r), issue_starts_in(r))
+            expect('opus issue search that fails', got, {
+                'incomplete': (['github-failed the search answer is incomplete'], ['o/r'], []),
+                'refused': (['github-failed gh: no'], ['o/r'], [])})
+
+            with lanes(claude_seniors=1):
+                set_policy(per_owner=3, claude_seniors=1, seat_skip=['NIFEOS/S'])
+                gh = issue_board(1)
+                r = passing(gh, dry=True)
+                expect('opus issue seat-skip',
+                       ([line for line in r.lines if 'opus' in line and line.startswith(
+                           ('skip', 'would'))], issue_starts_in(r), gh.world.read_issues),
+                       (['skip opus nifeos/s#1 seat-skip'], [], []))
+
+            with lanes(claude_seniors=1):
+                set_policy(per_owner=1, claude_seniors=1)
+                gh = issue_board(1)
+                r = passing(gh)
+                expect('opus issue owner cap',
+                       (issue_parts(r), issue_starts_in(r), gh.world.timelines),
+                       (['opus-owner-cap 1'], [], []))
+
+            got = []
+            for bound_of in (1, 2):
+                with lanes(claude_seniors=bound_of):
+                    with running('t', agent='senior-engineer', model=junior.CLAUDE_OPUS):
+                        gh = issue_board(1)
+                        r = passing(gh)
+                        got.append((len(gh.searches), len(issue_starts_in(r))))
+            expect('opus issue full bound', got, [(0, 0), (1, 1)])
+
+            with lanes(claude_seniors=2):
+                issue_ran('t', 'launcher error', minutes=90, number=9)
+                with running('u', agent='senior-engineer', model=junior.CLAUDE_SONNET):
+                    gh = issue_board(1)
+                    r = passing(gh)
+                    expect('opus issue probe', (gh.searches, issue_starts_in(r)), ([], []))
+
+            got = []
+            for sonnet_lane in ((), (lane(),)):
+                with lanes(claude_seniors=1):
+                    ran('t', minutes=5, code='launcher error', agent='senior-engineer',
+                        model=junior.CLAUDE_OPUS, summary='launcher error: usage limit')
+                    gh = issue_board(1, lanes_of=sonnet_lane)
+                    r = passing(gh)
+                    got.append((gh.searches, issue_parts(r)))
+            expect('opus issue subscription refused', got,
+                   [([], ['claude-rests 1 (usage limit)'])] * 2)
+
+            queued_said = 'session ses_q\norchestrator: queued 1 (slots full 4/4)\n'
+            with lanes(claude_seniors=1):
+                gh = issue_board(1, world=security_world(1).add('o/r'))
+                queued = Commands()
+                queued.answers[('start', detached)] = lambda _argv: (
+                    0, 'orchestrator: queued 1 (slots full 4/4)\n', '', False)
+                r = passing(gh, queued)
+                expect('opus issue queued start ends the starts',
+                       (issue_parts(r), seated_in(r)),
+                       (['opus-queued 1 (nifeos/s#1 1 (slots full 4/4))'], []))
+
+            # -- the asks about an issue --
+
+            issue_event = f'label {labelled_at}'
+            issue_text = """Ask: how does this issue go on, since an unattended pass cannot start its Claude Opus senior?
+
+Background: the issue carries the label `security`, so its lane takes a Claude Opus senior, and it has no pull request. The label `blocked` keeps it out of the ready list until this is ruled.
+
+Cause: two Opus seniors ended without moving the lane.
+
+Event: `label 2026-12-01T09:00:00Z`.
+
+Options:
+- A. Clear the cause. For two seniors that ended, read their last reports, and say on the issue what is left to do. For three refused starts, read the log of the pass on its host and remove the reason it gives. Then take the label `security` off and set it again, post the ruling, and remove `blocked`: a pass starts the Opus senior again. Cost to reverse: nothing outside this issue.
+- B. A person starts the lane with a Claude Opus senior, and leaves `blocked` on the issue until its draft is open. Cost to reverse: nothing outside this issue.
+- C. Close the issue. Cost to reverse: reopening it.
+
+Recommendation: A, because the class of the issue stands and only this cause holds it.
+"""
+
+            def both_on_issue(text):
+                return [('comment', 'nifeos/s#1', text), ('label', 'nifeos/s#1', 'blocked')]
+
+            def unblock(gh):
+                fields_of(gh)['labels'] = ('security',)
+
+            with lanes(claude_seniors=1):
+                issue_ran('t')
+                issue_ran('u')
+                gh = issue_board(1)
+                r = passing(gh)
+                held_runs = 'opus-held 1 (nifeos/s#1 2 runs left no pull request)'
+                expect('opus issue two runs',
+                       (issue_starts_in(r), issue_parts(r), gh.posts, gh.unexpected),
+                       ([], [held_runs, 'asked 1 (nifeos/s#1 runs)'], both_on_issue(issue_text),
+                        []))
+                unblock(gh)
+                os.remove(os.path.join(folder(module), 'pass.json'))
+                r = passing(gh, at=later(1))
+                expect('opus issue asked once: second pass without pass.json',
+                       (issue_starts_in(r), issue_parts(r), len(gh.posts)), ([], [held_runs], 2))
+
+            with lanes(claude_seniors=1):
+                issue_ran('t')
+                issue_ran('u')
+                gh = issue_board(1)
+                passing(gh)
+                # the label is taken off and set again, with no pass between
+                unblock(gh)
+                fields_of(gh)['set_at'] = relabelled_at
+                r = issue_pass(gh, 61)
+                expect('opus issue label set again', (issue_starts_in(r), issue_parts(r)),
+                       ([issue_argv()], [started_one]))
+                issue_ran('v', minutes=-90)
+                issue_ran('w', minutes=-100)
+                r = issue_pass(gh, 200)
+                expect('opus issue second labelling',
+                       (issue_parts(r), [post[2].count(f'Event: `label {relabelled_at}`.')
+                                         for post in gh.posts if post[0] == 'comment']),
+                       ([held_runs, 'asked 1 (nifeos/s#1 runs)'], [0, 1]))
+
+            with lanes(claude_seniors=1):
+                issue_ran('t')
+                issue_ran('u', 'launcher error')
+                r = passing(issue_board(1))
+                expect('opus issue launcher error is no run', issue_starts_in(r), [issue_argv()])
+
+            with lanes(claude_seniors=1):
+                gh = issue_board(1)
+                gh.world.lanes = []
+                seen = [issue_parts(issue_pass(gh, 61 * index, issue_refused('nope')))
+                        for index in range(3)]
+                failed_part = 'opus-failed 1 (nifeos/s#1 opus senior refused: nope)'
+                expect('opus issue three refused starts',
+                       (seen, [post[0] for post in gh.posts],
+                        gh.posts[0][2].splitlines()[4] if gh.posts else None),
+                       ([[failed_part], [failed_part],
+                         [failed_part, 'asked 1 (nifeos/s#1 starts)']], ['comment', 'label'],
+                        'Cause: the launcher refused three starts of the Opus senior; the log of '
+                        'the pass on its host has the reasons.'))
+                unblock(gh)
+                r = issue_pass(gh, 183)
+                expect('opus issue no fourth start', (issue_starts_in(r), issue_parts(r)),
+                       ([], ['opus-held 1 (nifeos/s#1 3 starts were refused)']))
+
+            with lanes(claude_seniors=1):
+                gh = issue_board(1)
+                for index in range(4):
+                    r = issue_pass(gh, 61 * index, issue_refused(
+                        '1 Claude Code seniors run and this host allows 1'))
+                expect('opus issue full host counts nothing',
+                       (len(issue_starts_in(r)), gh.posts,
+                        'failed' in issue_entries()['nifeos/s#1']), (1, [], False))
+
+            with lanes(seniors=False, claude_seniors=1):
+                for number in range(3, 6):
+                    senior_ran(str(number), gone, pull_request=f'nifeos/r#{number}')
+                issue_ran('t')
+                issue_ran('u')
+                gh = issue_board(1, lanes_of=[lane(number) for number in range(3, 6)])
+                r = passing(gh)
+                expect('opus issue the bound of asks',
+                       ([post[1] for post in gh.posts if post[0] == 'comment'],
+                        [part for part in issue_parts(r) if part.startswith('ask-cap')]),
+                       (['nifeos/r#3', 'nifeos/r#4', 'nifeos/r#5'],
+                        ['ask-cap 1 (nifeos/s#1)']))
+
+            with lanes(claude_seniors=1):
+                issue_ran('t')
+                issue_ran('u')
+                gh = issue_board(1)
+                gh.threads[1] = [{'body': issue_text, 'author': stranger}]
+                passing(gh)
+                expect('opus issue ask of an outsider does not count',
+                       gh.posts, both_on_issue(issue_text))
+
+            with lanes(5, claude_seniors=1):
+                issue_ran('t')
+                issue_ran('u')
+                gh = issue_board(1)
+                r = passing(gh, dry=True)
+                expect('opus issue dry ask',
+                       ([line for line in r.lines if line.startswith(('would ask', 'skip opus'))],
+                        gh.posts, [call for call in gh.reads_of_comments]),
+                       (['would ask nifeos/s#1 runs'], [], []))
+
+            with lanes(claude_seniors=1):
+                state_with(rows=3)
+                state = module.snapshot()
+                state['rows'][0]['owner'] = junior.SEAT_OWNER.format(repository='o/r')
+                module.save_state(module.default_state_path(), state)
+                gh = issue_board(1)
+                hand_off(a)
+                with running('5'):
+                    r = passing(gh)
+                expect('opus issue no kept slot',
+                       (r.commands.calls, gh.searches, issue_parts(r)), ([], [], []))
+
+            got = []
+            for refused in ((), (1,)):
+                with lanes(claude_seniors=1):
+                    gh = issue_board(1)
+                    gh.world.repos['nifeos/s']['refused'] = {n: ['closedBy'] for n in refused}
+                    r = passing(gh, dry=True)
+                    got.append(([line for line in r.lines
+                                 if line.startswith(('would start opus', 'skip opus'))],
+                                r.commands.calls, read('pass.json'), contents(issue_brief())))
+            expect('opus issue dry run', got, [
+                (['would start opus nifeos/s#1'], [], None, None),
+                (['skip opus nifeos/s#1 test 4 refuses it: closedBy'], [], None, None)])
+
+            got = []
+            for value in ([], {'nifeos/s#1': 1}, {'nifeos/s#1': {'at': 'x'}}):
+                with lanes(claude_seniors=1):
+                    os.makedirs(folder(module), exist_ok=True)
+                    with open(os.path.join(folder(module), 'pass.json'), 'w',
+                              encoding='utf-8') as f:
+                        json.dump({'hand_offs': {}, 'starts': [], 'opus_issues': value}, f)
+                    r = passing(issue_board(1))
+                    got.append((r.code, r.commands.calls, 'not the record of a pass' in r.err))
+            expect('opus issue malformed memory', got, [(1, [], True)] * 3)
+
+            got = []
+            for bound_of in (1, None):
+                with lanes(claude_seniors=bound_of):
+                    world = World('o/r')
+                    world.repos['o/r']['fields'] = {1: {'labels': ('security',)}}
+                    got.append(seated_in(passing(Board(world=world))))
+            expect('opus issue seats', got, [[], ['o/r']])
 
             # -- the kept slots --
 

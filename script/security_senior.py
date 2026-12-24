@@ -1,10 +1,11 @@
 """The proof that a security lane, or a security issue that has no pull request, may start a Claude
 Opus senior, and that an opencode senior may not start on one.
 
-`script/opencode_junior` imports this module through `load_beside`; it is not a command. It loads
-nothing and runs nothing by itself: the caller passes the pull request node that `read` of
-`script/sonnet_fallback.py` gives, that module, the `stale_lanes` module, the `senior_model` module
-as `classes`, and the functions that decide trust.
+`script/opencode_junior` and `script/orchestrator_opus_issues.py` import this module through
+`load_beside`; it is not a command. It loads nothing and runs nothing by itself: the caller passes
+what a function reads, such as the pull request node that `read` of `script/sonnet_fallback.py`
+gives, that module, the `stale_lanes` module, the `senior_model` module as `classes`, the repo-owner
+modules and the functions that decide trust.
 
 THE PROOF. An Opus senior starts only from what the pull request itself shows. `refusal` returns one
 line that says why no senior starts, or None. The first rule that holds decides:
