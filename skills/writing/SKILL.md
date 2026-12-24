@@ -64,9 +64,7 @@ order. The repository's owner triages on the fields the form asks for (`agents/r
   read `.github/ISSUE_TEMPLATE/work.yml` in the repository that owns the issue, and write its
   fields into the body as `### <label>` sections, in the form's order, each with text. An escaped
   defect uses `.github/ISSUE_TEMPLATE/escaped-defect.yml` instead
-  (`skills/escaped-defects/SKILL.md`). When the repository that owns the issue has no such form,
-  read it from nifeos/agent_workflow's `.github/ISSUE_TEMPLATE/` and write its sections the same
-  way.
+  (`skills/escaped-defects/SKILL.md`).
 - An issue it waits on is a native dependency: add it with
   `gh issue edit <N> --add-blocked-by https://github.com/<owner>/<repo>/issues/<M>` (or `<M>` alone
   for an issue in the same repository) when filing, or the owner adds it while triaging. Write no
