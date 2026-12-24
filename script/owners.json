@@ -35,6 +35,11 @@
     "owner": "repo-owner",
     "description": "Find trusted Ruling: lines on items labelled needs-architect, swap that label for architect-ruled, and print the ruling to record; list the asks that wait on the owner, and refuse the label without its two-way line."
   },
+  "holds": {
+    "script": "agents/repo-owner/scripts/holds.py",
+    "owner": "repo-owner",
+    "description": "List the held issues whose blockers have all landed, for the owner to decide."
+  },
   "read": {
     "script": "agents/repo-owner/scripts/read.py",
     "owner": "repo-owner",
