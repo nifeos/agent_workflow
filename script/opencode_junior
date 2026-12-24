@@ -326,10 +326,12 @@ queue counts are those `status` prints. The launchable count is the issues that 
 of the launchable test in `agents/repo-owner.md` ("The top-up"), across every repository in nifeos
 and partsfoundry with an open `repo-ledger` issue. The tests are read by calling `triage.py`,
 `deps.py` and `trust.py` in `agents/repo-owner/scripts/` in-process. The cost is one search; one
-issue-list read per repository with a ledger; two more reads (open issues and open pull requests)
-per repository with a ready issue; one member-list read per trust organization; and up to two
-reads per ready issue that passes test 3 (more only for an outside issue carrying the accepting
-label). The reads run on up to `LAUNCHABLE_WORKERS` threads, and the time grows with the ready
+issue-list read per repository with a ledger; one member-list read per trust organization and at
+most `pull_request_reads_per_run` reads of outside pull requests, for the whole run; two more
+reads (open issues and open pull requests) per repository with a ready issue, and there one read
+per distinct blocker; and up to two reads per ready issue that passes test 3 (more for each open
+outside issue carrying the accepting label). The reads run on up to `LAUNCHABLE_WORKERS`
+threads, and the time grows with the ready
 issues. That read costs about 113 GraphQL points and 45 REST requests and no start is decided on
 it, so it is read at most once every `LAUNCHABLE_SECONDS` for the whole host: `kept_launchable`
 keeps the count in `launchable.json` beside the orchestrator's state file, with the times it was
@@ -3269,16 +3271,19 @@ def launchable_issues(repositories, ready_of, edges_of, trusted, clear, workers=
     """The `<owner>/<repo>#<N>` issues that pass tests 1 to 4 of the launchable test.
 
     `agents/repo-owner.md` ("The top-up") gives the tests: 1, the issue is ready (`ready_of`);
-    2, its author is trusted or accepted (`trusted`); 3, `deps.py graph` prints no edge into it,
-    whether its blocker is open or closed (`edges_of`); 4, GitHub shows no open blocker and no
-    open or merged closing pull request (`clear`). They run in the order 1, 3, 4, 2, and a cheap
+    2, its author is trusted or accepted (`trusted`); 3, `deps.py graph` prints no active edge into
+    it and does not withhold it (`edges_of`); 4, nothing that `deps.py refusals` reads refuses it
+    (`clear`). They run in the order 1, 3, 4, 2, and a cheap
     one stops the rest. Tests 5 and 6 need reading and stay the owner's. Reads run on up to
     `workers` threads and the result keeps the input order.
     """
     def candidates(repo):
         numbers = ready_of(repo)
-        blocked = {b for _a, b in edges_of(repo)} if numbers else set()
-        return [(repo, n) for n in numbers if f'{repo}#{n}' not in blocked]
+        if not numbers:
+            return []
+        edges, withheld = edges_of(repo)
+        refused = {blocked for _blocker, blocked in edges} | set(withheld)
+        return [(repo, n) for n in numbers if f'{repo}#{n}' not in refused]
 
     def passes(pair):
         return bool(clear(*pair) and trusted(*pair))
@@ -3291,25 +3296,38 @@ def launchable_issues(repositories, ready_of, edges_of, trusted, clear, workers=
 
 def launchable_count(root=ROOT):
     """How many issues pass tests 1 to 4, read by calling the repo-owner scripts in-process."""
-    triage = load_repo_script('triage', root)
     deps = load_repo_script('deps', root)
-    trust = load_repo_script('trust', root)
+    triage, trust = deps.triage, deps.trust
     settings = triage.config.load()
     lock = threading.Lock()
-    cache = []
+    loaded = []
+
+    def shared():
+        """The trust lists and the one budget of outside pull request reads for this run."""
+        with lock:
+            if not loaded:
+                try:
+                    lists = trust.load_trust(settings)
+                    loaded.append(((lists, trust.ReadBudget(lists)), None))
+                except Exception as err:
+                    loaded.append((None, err))
+        pair, failure = loaded[0]
+        if failure is not None:
+            raise failure
+        return pair
 
     def ready_of(repo):
         return [i['number'] for i in triage.ready(triage.issues(repo), settings['labels'])]
 
     def trusted(repo, number):
-        with lock:
-            if not cache:
-                cache.append(trust.load_trust(settings))
-        reason = trust.acceptance(repo, trust.item(repo, number), cache[0]).reason
+        reason = trust.acceptance(repo, trust.item(repo, number), shared()[0]).reason
         return reason in (trust.TRUSTED, trust.ACCEPTED)
 
+    def edges_of(repo):
+        return deps.edges_and_withheld(repo, settings, *shared())
+
     repositories = ledger_repositories(settings['labels']['ledger'])
-    return len(launchable_issues(repositories, ready_of, deps.graph, trusted, github_clear,
+    return len(launchable_issues(repositories, ready_of, edges_of, trusted, github_clear,
                                  workers=LAUNCHABLE_WORKERS))
 
 
@@ -6457,6 +6475,66 @@ def selftest_busy(expect):
                 os.environ[name] = value
 
 
+COUNT_STAND_IN = """\
+import json, sys, time
+
+args = sys.argv[1:]
+with open(LOG, 'a', encoding='utf-8') as f:
+    f.write(json.dumps(args) + '\\n')
+fields = dict(arg.split('=', 1) for arg in args if '=' in arg)
+query = fields.get('query', '')
+label = [{'name': 'triaged'}]
+closed = {'state': 'closed', 'state_reason': None, 'closed_at': '2026-12-01T00:00:00Z',
+          'pull_request': None}
+targets = {'11': dict(closed, pull_request={'merged_at': '2026-12-01T00:00:00Z'}),
+           '12': dict(closed, state_reason='completed'),
+           '13': dict(closed, state_reason='not_planned'),
+           '14': dict(closed, pull_request={'merged_at': None})}
+
+
+def answer(value):
+    print(json.dumps(value))
+    sys.exit(0)
+
+
+if args[:2] == ['search', 'issues']:
+    print('\\n'.join(REPOSITORIES))
+    sys.exit(0)
+if args[:2] == ['api', '--paginate'] and args[2].startswith('orgs/'):
+    if STALL:
+        time.sleep(30)
+    print('calef')
+    sys.exit(0)
+if args[:2] == ['api', 'graphql']:
+    repository = fields.get('owner', '') + '/' + fields.get('name', '')
+    if 'issues(first:' in query:
+        nodes = [{'number': number, 'title': 't', 'createdAt': '2026-12-01T00:00:00Z',
+                  'body': body, 'author': {'__typename': 'User', 'login': 'calef'},
+                  'labels': {'nodes': label}, 'assignees': {'nodes': []},
+                  'comments': {'nodes': []}}
+                 for number, body in REPOSITORIES[repository].items()]
+        answer([{'data': {'repository': {'issues': {'nodes': nodes}}}}])
+    if 'closedByPullRequestsReferences' in query:
+        answer({'data': {'repository': {'issue': {
+            'blockedBy': {'nodes': []},
+            'closedByPullRequestsReferences': {'nodes': []}}}}})
+if args[:2] == ['issue', 'list']:
+    answer([{'number': number, 'body': body, 'author': {'login': 'calef', 'is_bot': False},
+             'labels': label, 'blockedBy': {'nodes': []}}
+            for number, body in REPOSITORIES[args[3]].items()])
+if args[:2] == ['pr', 'list']:
+    answer([{'number': 9, 'body': '', 'author': {'login': 'stranger', 'is_bot': False},
+             'labels': []}])
+if args[:1] == ['api'] and args[1].startswith('repos/'):
+    _, owner, name, _, number = args[1].split('/')
+    if owner + '/' + name == 'o/x':
+        answer(targets[number])
+    answer({'number': int(number), 'author': 'calef', 'author_type': 'User',
+            'labels': ['triaged'], 'pull_request': False})
+sys.exit(1)
+"""
+
+
 def selftest_orchestrator(expect):
     """The orchestrator module and the launcher integration: policy lookup and defaults, state,
     admission and the queue, disk remediation, the credit read and reserve, status and drain, and
@@ -7163,12 +7241,13 @@ def selftest_orchestrator(expect):
 
             def launch_calls(workers, failing=None):
                 edges_calls, clear_calls, trusted_calls = [], [], []
-                ready = {'o/a': [1, 2, 3, 4], 'o/b': [5], 'o/c': []}
+                ready = {'o/a': [1, 2, 3, 4, 6], 'o/b': [5], 'o/c': []}
                 edges = {'o/a': [('o/x#9', 'o/a#2')], 'o/b': []}
+                withheld = {'o/a': ['o/a#6'], 'o/b': []}
 
                 def edges_of(repo):
                     edges_calls.append(repo)
-                    return edges[repo]
+                    return edges[repo], withheld[repo]
 
                 def clear(repo, number):
                     clear_calls.append((repo, number))
@@ -7188,8 +7267,9 @@ def selftest_orchestrator(expect):
             expect('orchestrator launchable tests', result, ['o/a#1', 'o/b#5'])
             expect('orchestrator launchable tests stop at the first refusal',
                    (('o/a', 2) in clear_calls, ('o/a', 2) in trusted_calls,
-                    ('o/a', 3) in trusted_calls, 'o/c' in edges_calls),
-                   (False, False, False, False))
+                    ('o/a', 3) in trusted_calls, 'o/c' in edges_calls,
+                    ('o/a', 6) in clear_calls, ('o/a', 6) in trusted_calls),
+                   (False, False, False, False, False, False))
             expect('orchestrator launchable tests keep order on threads',
                    launch_calls(4)[0], ['o/a#1', 'o/b#5'])
             try:
@@ -7305,6 +7385,62 @@ def selftest_orchestrator(expect):
                    (bounded, load_repo_script('deps').config.GH_TIMEOUT == GH_TIMEOUT),
                    (['gh timed out after 0.2 s'] * 3, True))
 
+            count_log = os.path.join(work, 'count-gh.log')
+            count_config = os.path.join(work, 'count-config.toml')
+            with open(count_config, 'w', encoding='utf-8') as f:
+                f.write('[trust]\npull_request_reads_per_run = 1\n')
+
+            def counted(folder, repositories, stall, seconds):
+                """The launchable count over a stand-in `gh` that serves `repositories`, a dict of
+                repository to `{number: body}`, and the arguments of every call. With `stall` a member
+                list does not answer."""
+                with contextlib.suppress(OSError):
+                    os.unlink(count_log)
+                world = (f'#!{sys.executable}\n'
+                         f'LOG, REPOSITORIES, STALL = {count_log!r}, {repositories!r}, {stall!r}\n'
+                         + COUNT_STAND_IN)
+
+                def run():
+                    before = os.environ.get('REPO_OWNER_CONFIG')
+                    try:
+                        os.environ['REPO_OWNER_CONFIG'] = count_config
+                        return with_repo_timeout(seconds, launchable_count)
+                    finally:
+                        if before is None:
+                            os.environ.pop('REPO_OWNER_CONFIG', None)
+                        else:
+                            os.environ['REPO_OWNER_CONFIG'] = before
+
+                try:
+                    value = with_stand_in_gh(folder, world, run)
+                except load_repo_script('deps').Failure as err:
+                    value = str(err)
+                calls = []
+                with contextlib.suppress(OSError):
+                    with open(count_log, encoding='utf-8') as f:
+                        calls = [json.loads(line) for line in f]
+                return value, calls
+
+            def member_reads(calls):
+                return sum(1 for args in calls if args[1:2] == ['--paginate']
+                           and args[2].startswith('orgs/'))
+
+            value, calls = counted(
+                'count', {'o/a': {1: 'Blocked-by: o/x#11', 2: 'Blocked-by: o/x#12',
+                                  3: 'Blocked-by: o/x#13', 4: 'Blocked-by: o/x#14'},
+                          'o/b': {5: ''}}, False, 60)
+            outside_query = 'query=' + load_repo_script('trust').PULL_REQUEST_QUERY
+            expect('orchestrator launchable count',
+                   (value, member_reads(calls),
+                    sum(1 for args in calls if outside_query in args),
+                    sum(1 for args in calls if args[1:] and args[1].startswith('repos/o/x/'))),
+                   (3, 2, 1, 4))
+
+            value, calls = counted('count-stalled',
+                                   {'o/a': {1: ''}, 'o/b': {2: ''}, 'o/c': {3: ''}}, True, 1)
+            expect('orchestrator launchable count with a stalled member list',
+                   (value, member_reads(calls)), ('gh timed out after 1 s', 1))
+
             expect('orchestrator parse status line',
                    (parse(['status', '--line'])[1].line, parse(['status'])[1].line,
                     failure_of(lambda: parse(['drain', '--line']))),
@@ -7314,7 +7450,8 @@ def selftest_orchestrator(expect):
             expect('orchestrator repo scripts load',
                    (all(hasattr(triage_module, n) for n in ('ready', 'issues', 'config')),
                     trust_module.TRUSTED, trust_module.ACCEPTED,
-                    hasattr(load_repo_script('deps'), 'graph')),
+                    all(hasattr(load_repo_script('deps'), n)
+                        for n in ('graph', 'edges_and_withheld', 'refusals'))),
                    (True, 'trusted author', 'accepted', True))
 
             use('drain-empty', slots=10, per_owner=10)

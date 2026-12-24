@@ -311,7 +311,9 @@ def graph_from(all_items, repo, state):
     return split_graph(all_items, repo, state)[0]
 
 
-def graph(repo, settings=None, trusted=None, reads=None):
+def edges_and_withheld(repo, settings=None, trusted=None, reads=None):
+    """The active edges, and the references of the items the trust gate withheld, whose edges were
+    not read."""
     if settings is None:
         settings = config.load()
     if trusted is None:
@@ -326,7 +328,12 @@ def graph(repo, settings=None, trusted=None, reads=None):
             cache[ref] = target_state(ref)
         return cache[ref]
 
-    return graph_from(all_items, repo, state)
+    return (graph_from(all_items, repo, state),
+            [item['ref'] for item in all_items if not item['accepted']])
+
+
+def graph(repo, settings=None, trusted=None, reads=None):
+    return edges_and_withheld(repo, settings, trusted, reads)[0]
 
 
 def closing_issues(ref):
@@ -996,6 +1003,21 @@ def selftest_body():
                                  for call in item_calls], ['1000', '1000']),
     ]
 
+    def withheld_gh(*args, input_text=None):
+        if args[:2] == ('issue', 'list'):
+            return json.dumps([issue(1, 'Blocked-by: #3'),
+                               issue(2, 'Blocked-by: #3', author='stranger')])
+        if args[:2] == ('pr', 'list'):
+            return '[]'
+        return json.dumps({'number': 3, 'state': 'open'})
+
+    def read_edges(function):
+        return safe(lambda: with_gh(withheld_gh, lambda: function(
+            'o/r', settings, trusted, trust.ReadBudget(trusted))))
+
+    cases.append(('edges_and_withheld names the withheld issue, graph gives the edges alone',
+                  (read_edges(edges_and_withheld), read_edges(graph)),
+                  (([('o/r#3', 'o/r#1')], ['o/r#2']), [('o/r#3', 'o/r#1')])))
     secret_items, _ = read_items([issue(2, 'Blocked-by: #3\nSECRET-BODY', author='stranger',
                                         blocked_by=['o/r#9'])])
     cases.append((

@@ -130,6 +130,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from dataclasses import dataclass
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -617,13 +619,15 @@ class ReadBudget:
         if not isinstance(cap, int) or isinstance(cap, bool) or cap < 1:
             raise Failure('pull_request_reads_per_run must be an integer at least 1')
         self.left = cap
+        self.lock = threading.Lock()
 
     def take(self):
         """Spend one read and return True, or return False when none is left."""
-        if self.left < 1:
-            return False
-        self.left -= 1
-        return True
+        with self.lock:
+            if self.left < 1:
+                return False
+            self.left -= 1
+            return True
 
 
 def partition(repository, items, comments, trust, acceptance, reads):
@@ -1844,6 +1848,27 @@ def selftest(load=config.load):
     result = _partition([_outside(number=7), _pull_request(8)], reads=reads)
     add('issue reads not counted', (result, _asked_numbers(), reads.left),
         (((7, 8), (), (), (), ()), [7, 8], 0))
+
+    class SlowLeft(int):
+        def __lt__(self, other):
+            time.sleep(0.05)
+            return int(self) < other
+
+    reads = ReadBudget(_trust(pull_request_reads_per_run=1))
+    reads.left = SlowLeft(1)
+    together = threading.Barrier(2)
+    taken = []
+
+    def take_together():
+        together.wait()
+        taken.append(reads.take())
+
+    threads = [threading.Thread(target=take_together) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    add('the read budget holds on threads', sorted(taken), [False, True])
 
     budget_errors = []
     for value in (0, -1, True, '20', 1.5):
