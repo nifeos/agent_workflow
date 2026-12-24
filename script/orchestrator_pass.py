@@ -791,9 +791,9 @@ def classify(message, record):
     TABLE, in order: a full slot table stops the pass (`not-admitted`), an owner at its cap waits
     (`owner-cap`), a request behind a queued deadline stops it (`behind-queue`), a pause ends it
     (`paused`), a disk, credit, GitHub, missing opencode or route file (`OPENCODE_CONFIG: `)
-    refusal stops it and rests nothing (`host-refused`), a senior that runs (`senior-runs`) and a record already taken (`taken`) wait,
-    a pull request that is closed, merged or owned by another is `withdrawn`, and anything else is
-    `failed`.
+    refusal stops it and rests nothing (`host-refused`), a senior that runs (`senior-runs`) and a
+    record already taken (`taken`) wait, a pull request that is closed, merged or owned by another
+    is `withdrawn`, and anything else is `failed`.
     """
     if message is None:
         return 'failed'
