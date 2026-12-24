@@ -28,6 +28,10 @@ configuration (`claim.command`); this script reads and labels, and does not clai
 call per issue. The configured claim command refuses such an issue, so a stale ready line is a
 report to check.
 
+`ready` prints the accepted issues highest Priority first (urgent, high, medium, low, then none,
+and by number within one), each as `#<number> <title> [<level>]` or `#<number> <title> [no
+priority]`, then each untrusted one by number, with neither level nor title.
+
 `list` and `ready` print an issue's title only when its author is trusted or `trust.py` accepts it.
 An issue that is not accepted is printed as `#<number> untrusted intake`, with no title, body or
 comment. The `intake-untrusted` label is never consulted: an accepted issue that still carries it is
@@ -461,6 +465,12 @@ def replace_priority(body, severity):
     return '\n'.join(lines)
 
 
+def by_priority(issue):
+    """A sort key: the highest Priority in force first, none last, then the number."""
+    level = priority_for(issue)
+    return (-LEVELS.index(level) if level else 1, issue['number'])
+
+
 def missing_fields(body, labels=(), priority=None):
     """The canonical field names, in form order, that the body does not carry.
 
@@ -824,11 +834,15 @@ def main(argv):
             return 0
         if args.command == 'ready':
             trusted = trust.load_trust(settings, run=gh)
+            accepted, refused = [], []
             for issue in ready(issues(args.repo), labels):
-                if not issue_accepted(args.repo, issue, trusted):
-                    print(f"#{issue['number']} untrusted intake")
-                    continue
-                print(f"#{issue['number']} {issue['title']}")
+                kept = accepted if issue_accepted(args.repo, issue, trusted) else refused
+                kept.append(issue)
+            for issue in sorted(accepted, key=by_priority):
+                level = priority_for(issue) or 'no priority'
+                print(f"#{issue['number']} {issue['title']} [{level}]")
+            for issue in sorted(refused, key=lambda item: item['number']):
+                print(f"#{issue['number']} untrusted intake")
             return 0
         if args.number is None:
             print(f'{args.command} needs an issue number', file=sys.stderr)
@@ -1486,9 +1500,25 @@ def selftest():
             cases.append(
                 ('ready withholds untrusted and prints accepted outside issues',
                  (rc, out.splitlines(), 'SECRET-TITLE' in out, 'REFUSED-TITLE' in out),
-                 (0, ['#1 fresh', '#2 untrusted intake', '#3 ACCEPTED-TITLE',
+                 (0, ['#1 fresh [high]', '#3 ACCEPTED-TITLE [high]', '#2 untrusted intake',
                       '#4 untrusted intake'], False, False)))
             accepted_numbers.clear()
+
+            def ready_issue(number, priority=None, **given):
+                return issue(number, '2026-12-18T00:00:00Z', '', priority=priority,
+                             label_names=('triaged',), **given)
+
+            fake, recorded = fake_inbox(
+                [ready_issue(9, 'urgent', author={'login': 'stranger'}), ready_issue(1),
+                 ready_issue(2, 'low'), ready_issue(3, 'medium'), ready_issue(6, 'high'),
+                 ready_issue(4, 'high'), ready_issue(5, 'urgent'),
+                 ready_issue(8, author={'login': 'stranger'})])
+            rc, out, _ = run_main(['ready', 'o/r'], fake)
+            cases.append((
+                'ready is in priority order, untrusted last', out.splitlines(),
+                ['#5 issue 5 [urgent]', '#4 issue 4 [high]', '#6 issue 6 [high]',
+                 '#3 issue 3 [medium]', '#2 issue 2 [low]', '#1 issue 1 [no priority]',
+                 '#8 untrusted intake', '#9 untrusted intake']))
 
             def fake_paged(*args, input_text=None):
                 return json.dumps(issue_pages(
