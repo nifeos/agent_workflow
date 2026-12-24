@@ -42,7 +42,8 @@ minutes_per_rank = 60
 starts_per_day = 200
 # The next three say where passes seat repository owners. A checkout older than these keys refuses
 # the file ("unknown key"), so add them only once each checkout that starts runs has them.
-# Repositories that a pass seats before the others, in this order; [] when absent.
+# Repositories that a pass seats before the others, in this order, save a repository with a due
+# `main-red` issue, which comes first; [] when absent.
 seat_first = ["o/r"]
 # Repositories that a pass never seats, and starts no lane from an issue in; [] when absent.
 seat_skip = ["o/s"]

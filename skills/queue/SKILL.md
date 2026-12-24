@@ -434,7 +434,7 @@ the lane one that a pass finds. When a listed file or the closed issue shows the
 (`it changes <path>`, `its issue is <issue>`, or `it carries the security label` where only the
 issue has it), it adds the label with
 `gh api -X POST repos/<owner>/<repo>/issues/<N>/labels -f 'labels[]=security'`, after
-`gh label create security -R <owner>/<repo>` where the repository has no such label. When the reason
+`gh label create security -R <owner>/<repo> --color 00bbee` where the repository has no such label. When the reason
 is `its body says Security: yes` and the body does not state the class on one line of its own
 (`Security: yes`, with nothing more than a full stop or a reason in parentheses), it adds no label:
 it applies the test in `script/senior_model` and puts one such line, `Security: yes` or
@@ -611,7 +611,7 @@ no other mover that reads the code. From a checkout of nifeos/agent_workflow, ru
 | `none`, with `no-review` or `older-head` | launch a `pull-request-reviewer` with the brief `dependency <pull request URL>`; the mover is `lane <its agent id>`; when it ends, run `read` again. A reviewer start refused for a slot is not queued: start it again at the next check. One review per head: when a reviewer you launched for this head has ended and `read` still gives `none`, report the pull request to the maintainer and launch no other |
 | `none`, with `malformed` | report the review's URL to the maintainer; launch no second review |
 | `nothing-flagged` | first withdraw an overtaken ask, as below the table; then when the repository calls the arm workflow (`gh api repos/<owner>/<repo>/contents/.github/workflows/arm.yml` succeeds), arm at the commit it names: `gh pr merge <N> -R <owner>/<repo> --auto --<method> --match-head-commit <sha>`, with `--merge` or `--squash` as the table under "Arming, per repository" gives; then start `script/pr_wait` where its exit reaches you ("The watcher"), and the mover is `queue`. Otherwise, or in a repository whose row there is not a `gh pr merge` command, report it to the maintainer instead: without the arm workflow nothing disarms the pull request when Dependabot pushes a newer version to it |
-| `flagged` | never arm it on the verdict. First look for a ruling that covers the head `read` prints. A ruling counts when its `Ruling:` line is by a trusted person, has no `(provisional)` mark, is newer than the trusted `Ask:` it answers and than every other trusted `Ask:` for a flagged review on the pull request, and the item carries `architect-ruled`. It covers the head that ask names, and a newer head whose own `flagged` review names the same dependencies, old and new versions, checksums or commits, and flagged items. An ask with no ruling yet covers a newer head by the same test: comment the new review's URL and head, post no second ask, and change no label. When neither a ruling nor a waiting ask covers the head, post one (`skills/writing/SKILL.md`, "Asking for a ruling") with `Fails the two-way test: security and trust; <why>`, which gives the review's URL, the head, each dependency with its old and new version and checksum or commit, and each flagged item, and asks whether to accept the bump at that head or to close the pull request; then add `blocked`. When an ask waits for its ruling, route it as "a decision" in "Routing". When it accepts and covers the head `read` prints: when the review has a section `## Work for a lane`, act as the `needs-lane` row says; otherwise mark the pull request ready if it is a draft, remove `blocked` when no other hold in "Arming" explains it, and act as the `nothing-flagged` row says. Any other newer head needs a new review and a new ask. When the ruling that answers the newest such ask says to close the pull request, close it. Any other ruling is the repository owner's to carry out |
+| `flagged` | never arm it on the verdict. First look for a ruling that covers the head `read` prints. A ruling counts when its `Ruling:` line is by a trusted person, has no `(provisional)` mark, is newer than the trusted `Ask:` it answers and than every other trusted `Ask:` for a flagged review on the pull request, and the item carries `architect-ruled`. It covers the head that ask names, and a newer head whose own `flagged` review names the same dependencies, old and new versions, checksums or commits, and flagged items. An ask with no ruling yet covers a newer head by the same test: comment the new review's URL and head, post no second ask, and change no label. When neither a ruling nor a waiting ask covers the head, post one (`skills/writing/SKILL.md`, "Asking for a ruling") with `Fails the two-way test: security and trust; <why>` and a `Standing rulings:` line. The ask gives the review's URL, the head, each dependency with its old and new version and checksum or commit, and each flagged item, and asks whether to accept the bump at that head or to close the pull request; then add `blocked`. When an ask waits for its ruling, route it as "a decision" in "Routing". When it accepts and covers the head `read` prints: when the review has a section `## Work for a lane`, act as the `needs-lane` row says; otherwise mark the pull request ready if it is a draft, remove `blocked` when no other hold in "Arming" explains it, and act as the `nothing-flagged` row says. Any other newer head needs a new review and a new ask. When the ruling that answers the newest such ask says to close the pull request, close it. Any other ruling is the repository owner's to carry out |
 | `needs-lane` | nothing is flagged, and callers in this repository must change for the new version. First withdraw an overtaken ask, as below the table. Never arm it, never push to it and never park it as `architect`. When no trusted comment on it opens `Dependency lane:`, file an issue in its repository with the Work form: it links the pull request and the review, names each dependency with its new version and `Cargo.lock` checksum or commit, and orders a lane to make the bump and fix the callers in a pull request of its own. Copy no upstream text into it. Then comment `Dependency lane: <the issue's URL> for <the review's URL>`. When such a comment is there but its newest names another review, comment the new versions, checksums or commits and the new review's URL on that issue, or file a new one if it is closed, and post the line again with the new review's URL. The row is `parked: sweep (lane issue)`; Dependabot closes its pull request once the default branch has the version |
 | `refused` | report it to the maintainer: Dependabot did not open it; never arm it by this table |
 | `closed` | drop the row |
@@ -1067,6 +1067,23 @@ ready or an untriaged issue only when the launcher would start its lane
 (`script/orchestrator_pass.py`, "THE SEATS"). The orchestrator's session keeps to the same values
 when it seats.
 
+A red main lifts a repository's rest. Whoever or whatever files the issue for a red main, a failure
+that every pull request there meets, sets the label `main-red` on it; a repository that has no such
+label gets it with `gh label create main-red -R <owner>/<repo>`. The label counts only on an issue
+by a trusted author. Set it when you file the issue: a pass counts seats from when the issue was
+opened, so on an issue older than two ended seats it lifts nothing. File a new issue then. When such
+an issue is due (`script/orchestrator_pass.py`, "THE SEATS"), the next pass seats that repository's
+owner before any other, whatever rest or `nothing-new` stands; `seat_skip`, a hold, `seats_max`, the
+slots, the daily limit and the cap on unfinished pull requests still apply. That seat's brief has
+these lines after the usual ones, with the issue for `<owner>/<repo>#<N>`:
+
+```
+The one exception is <owner>/<repo>#<N>, which says that main is red: triage it and start its
+lane before any other.
+```
+
+The orchestrator's session, where it seats, does the same.
+
 A repository also gets its owner when tests 1 and 2 hold and `agents/repo-owner/scripts/ruling.py
 asks <owner>/<repo>` prints a line whose second word is `owner` or `review`, whatever test 4
 says: an ask waits on the owner.
@@ -1083,7 +1100,7 @@ starts the seat with `script/opencode_junior start <checkout> <brief> --agent re
 <session> --line --timeout 280`, in a shell call whose tool timeout is 300000 milliseconds. Exit 2
 (`repo-owner <session> running <owner>/<repo>`) means run `wait` again. Only when `wait` prints
 `repo-owner <session> succeeded` or `failed` does it check the next repository. The seat's brief
-names no item:
+names no item, save that of a repository with a due `main-red` issue:
 
 ```
 Take the seat for <owner>/<repo> and run one turn as agents/repo-owner.md says: the start of

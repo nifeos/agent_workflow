@@ -215,7 +215,7 @@ def find(repo, label):
 def ensure_label(repo, labels):
     """Create the ledger label if the repository has none. An existing label is left alone."""
     try:
-        gh('label', 'create', labels['ledger'], '-R', repo, '--color', '0e8a16',
+        gh('label', 'create', labels['ledger'], '-R', repo, '--color', '663355',
            '--description', labels['ledger_description'])
     except Failure:
         pass

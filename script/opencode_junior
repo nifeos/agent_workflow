@@ -22,6 +22,7 @@
     script/opencode_junior wait <session> [--timeout SECONDS] [--line]
     script/opencode_junior agent
     script/opencode_junior check
+    script/opencode_junior routes
     script/opencode_junior drain
     script/opencode_junior hand-off <worktree> <brief-file> --session ID
                                  --pull-request OWNER/REPO#N [--timeout SECONDS]
@@ -284,8 +285,8 @@ the run ended, and 1 for every refusal and for a run that still runs at the limi
 they read or rename a file, read the credit or mint an agent, with the first line on stderr saying
 `the fleet is paused since <time>; a person runs script/orchestrator start` and exit 2; a gate that
 closes between that test and `admit` or `drain` refuses the same way. `mint`, `hand-off`,
-`withdraw`, `stop`, `wait`, `status`, `agent` and `check` read no gate, since they start nothing,
-and a start that `drain` admitted does not test the gate again. The policy is the TOML file
+`withdraw`, `stop`, `wait`, `status`, `agent`, `check` and `routes` read no gate, since they start
+nothing, and a start that `drain` admitted does not test the gate again. The policy is the TOML file
 `$AGENT_WORKFLOW_ORCHESTRATOR` names, else `$XDG_CONFIG_HOME/agent_workflow/orchestrator.toml`,
 else the built-in defaults (slots 4, one session per owner, a 10 GB floor, a 1.00 USD reserve, no
 prune command). Before minting, `start` reads the provider credit and refuses a remaining amount
@@ -631,7 +632,8 @@ The built-in `ROUTES` and `TRAILERS` tables are the fallback when no repo-owner 
 exists. When `agents/repo-owner/config.toml` is present, or `REPO_OWNER_CONFIG` names a file, its
 `[models.routes]` and `[models.trailers]` entries overlay the built-in tables key by key before any
 command runs. An explicit `REPO_OWNER_CONFIG` path that is missing or malformed is refused.
-`check` and `agent` are the exceptions: they use the shipped routes, whatever the environment says.
+`check`, `agent` and `routes` are the exceptions: they use the shipped routes, whatever the
+environment says, and `routes` then reads the host's files itself.
 
 `research-gatherer` gathers research on DeepSeek V4.1 Flash 1017 (nifeos/agent_workflow#54): it
 reads documents, code
@@ -656,6 +658,21 @@ when `TRAILERS` has no row for a routed model or its row cannot name the snapsho
 `ROUTES` gives that phase; else it prints `opencode_junior: clean`. It needs no network and no
 opencode. The bracket table states each phase's model once for a reader of the definition, and this
 check holds it to the routing table, so the two cannot drift apart (#56).
+
+`routes` takes no argument, starts nothing and writes nothing. It reads the two files of a gateway
+of the host (the route file and `REPO_OWNER_CONFIG`) and prints one line for each role of `ROLES`,
+`<role> <model> <shipped|host> <trailer>`, then whether each of the two variables is set, and either
+`opencode_junior: the routes are whole` or, on stderr, one line for each problem, with exit 1. A
+problem is a routed model with no trailer, a file that cannot be used, a model that no opencode file
+defines, a role that the two files route differently, a key file that is missing or empty, a section
+other than `[models]` in `REPO_OWNER_CONFIG`, or a relative path there. It prints no value of either
+file other than a role, a model and a trailer. It does print the name of a key that the route file
+may not have, up to 60 characters, so an address or a secret written in the place of a key, a model
+or a trailer is shown: read the output before you share it.
+
+It judges the files of a gateway. A role that `REPO_OWNER_CONFIG` moves to any other model is
+reported too, although a `start` follows it: the route file cannot name that model, so a subagent of
+that role stays on the shipped one.
 
 `start` and `continue` put `--` right before the brief or message, so a text that begins with `--`
 is sent as text, not read as a flag.
@@ -745,6 +762,10 @@ the tracked pins against the default.
 
 It also holds the route file to its form over a table of files, and runs the stand-in to see the
 copy a run reads and the commands that refuse a file of another form.
+
+It also runs `routes` over the README's two files of a gateway and by the README's two commands,
+over one change to the files for each problem, and over variables that are unset, misspelt or set
+alone, and sees that no run prints the address, the key or a path, or writes a file.
 
 Exit 0 on success, 2 when `wait` times out, `continue` cannot find the session under the worktree
 or the fleet is paused, and 1 on bad usage or any failure.
@@ -892,7 +913,9 @@ without `--detach`, which writes none, nor a detached one between its admission 
 the owner line is the guard there. For a Claude Opus senior: a Sonnet start takes no slot, so one
 at the same moment can pass the bound by one; two Opus starts at one moment can both be refused; a
 queued Opus start waits behind the OpenRouter credit reserve in `drain`, though it spends none; and
-the bound is per host.
+the bound is per host. `routes` cannot tell whether the gateway answers, nor whether it serves the
+snapshot that the trailer names. It does not notice a changed trailer of a shipped model except by
+printing it, or a key file that holds only white space.
 """
 
 import concurrent.futures
@@ -912,6 +935,7 @@ import shlex
 import shutil
 import socket
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -949,8 +973,9 @@ SENIOR_MODEL_PATH = os.path.join(ROOT, 'script', 'senior_model')
 SECURITY_SENIOR_PATH = os.path.join(ROOT, 'script', 'security_senior.py')
 # The commands that start or continue a run, so that they follow the promoted commit.
 FOLLOWS = ('start', 'continue', 'drain', 'junior-start')
-# The commands that check the host's route file, the file that `OPENCODE_CONFIG` names, and the
-# form it must have, closed at every level. Names: provisional, minted 2026-12-24 (UTC).
+# The commands that refuse a bad route file, the file that `OPENCODE_CONFIG` names, before they
+# start (`routes` reports one instead), and the form it must have, closed at every level. Names:
+# provisional, minted 2026-12-24 (UTC).
 ROUTE_FILE_COMMANDS = FOLLOWS + ('status',)
 ROUTE_FILE_ROLES = ('junior-engineer', 'repo-owner')
 ROUTE_FILE_PROVIDER = 'gateway'
@@ -3021,8 +3046,9 @@ def resolve_models(env=None, config_path=REPO_CONFIG_PATH):
 def configure_models(env=None):
     """Overlay ROUTES and TRAILERS from the repo-owner configuration for this command.
 
-    `check` and `agent` pass `env={}`, so they use the shipped routes, and a missing or bad
-    `REPO_OWNER_CONFIG` is not noticed there; every other command refuses it."""
+    `check`, `agent` and `routes` pass `env={}`, so they use the shipped routes. A missing or bad
+    `REPO_OWNER_CONFIG` is not noticed by `check` or `agent`; `routes` reads the host's files itself
+    and reports it; every other command refuses it."""
     routes, trailers = resolve_models(env)
     ROUTES.clear()
     ROUTES.update(routes)
@@ -4554,6 +4580,101 @@ def run_check(config=os.path.join(CONFIG_DIR, 'opencode.json')):
     return report_problems(roles_problems(config))
 
 
+def host_problems(routes, shipped, route, compare):
+    """Where the route file `route` (None when there is none to use) disagrees with `routes`, or
+    with the opencode files, or names a key file that cannot be used. `shipped` is the routes of
+    this checkout. The two comparisons are left out when `compare` is false.
+
+    Name: provisional, minted 2026-12-24 (UTC)."""
+    route = route or {}
+    providers = route.get('providers', {})
+    problems = []
+    if compare:
+        with open(os.path.join(CONFIG_DIR, 'opencode.json'), encoding='utf-8') as f:
+            tracked = json.load(f)['providers']
+        routed = [(role, routes[role]) for role in ROLES if role in routes]
+        for role, model in routed:
+            provider, _, name = model.partition('/')
+            if not any(name in found.get(provider, {}).get('models', {})
+                       for found in (tracked, providers)):
+                problems.append(f'{role}: no opencode file defines the model {model}')
+        for role, model in routed:
+            entry = route.get('agents', {}).get(role, {}).get('model')
+            if entry != model and (entry is not None or model != shipped.get(role)):
+                problems.append(f'{role}: runs on {model}, but the route file names '
+                                f'{entry or "no model"} for it')
+    for provider in providers.values():
+        # asked and never opened: the key is read by opencode alone
+        path = provider['settings']['apiKey'][len('{file:'):-1]
+        try:
+            found = os.stat(path)
+            usable = (stat.S_ISREG(found.st_mode) and found.st_size > 0
+                      and os.access(path, os.R_OK))
+        except OSError:
+            usable = False
+        if not usable:
+            problems.append('the key file that settings.apiKey names is not a regular file with '
+                            'content that this user can read')
+    return problems
+
+
+def run_routes(env=None):
+    """Print where each role goes with the host's two files, and each way in which they disagree;
+    0 when there is none, else 1. It starts nothing and writes nothing.
+
+    Name: provisional, minted 2026-12-24 (UTC)."""
+    env = os.environ if env is None else env
+    shipped, trailers = resolve_models(env={})
+    routes, route, compare = shipped, None, True
+    path = env.get('REPO_OWNER_CONFIG')
+    unread, sections = [], []
+    try:
+        routes, trailers = resolve_models(env)
+    except (Failure, RecursionError):
+        # the Failure holds the path, so its text is not printed
+        unread.append('REPO_OWNER_CONFIG: the file cannot be used; script/opencode_junior status, '
+                      'run with the same variables, says why')
+        compare = False
+    else:
+        if path:
+            loader = load_repo_config()
+            with open(path, 'rb') as f:
+                held = loader.tomllib.load(f)
+            sections = [f'REPO_OWNER_CONFIG holds [{section}], and it should hold [models] alone'
+                        for section in loader.SECTIONS if section in held]
+    try:
+        route = check_route_file(env)
+    except Failure as err:
+        unread.append(str(err))
+        compare = False
+    problems = [problem.removeprefix('opencode_junior: ') for problem
+                in route_problems(routes) + model_problems(routes.values(), trailers)]
+    problems += unread + host_problems(routes, shipped, route, compare) + sections
+    if path and not os.path.isabs(path):
+        problems.append('REPO_OWNER_CONFIG: the path is not absolute')
+    lines = []
+    for role in ROLES:
+        model = routes.get(role)
+        signed = '-'
+        if model:
+            try:
+                signed = trailer(model, trailers)
+            except Failure:
+                pass
+        origin = 'shipped' if model == shipped.get(role) else 'host'
+        lines.append(f'{role} {model or "-"} {origin} {signed}')
+    lines += [f'{name} {"set" if env.get(name) else "unset"}'
+              for name in ('REPO_OWNER_CONFIG', 'OPENCODE_CONFIG')]
+    if not problems:
+        lines.append('opencode_junior: the routes are whole')
+    # a value of a host's file may hold a control character, which must not break a line
+    for line in lines:
+        print(ascii(line)[1:-1])
+    for problem in problems:
+        print(f'opencode_junior: {ascii(problem)[1:-1]}', file=sys.stderr)
+    return 1 if problems else 0
+
+
 # ---- waiting -----------------------------------------------------------------------------------
 
 INSTRUCTIONS = {
@@ -4985,6 +5106,7 @@ def parse(argv):
     command, rest = argv[0], argv[1:]
     positional = {'start': ('worktree', 'brief'), 'continue': ('worktree', 'session', 'message'),
                   'mint': (), 'wait': ('session',), 'agent': (), 'check': (), 'drain': (),
+                  'routes': (),
                   'status': (), 'hand-off': ('worktree', 'text'),
                   'junior-start': ('session',), 'withdraw': ('session',), 'stop': ('session',)}
     if command not in positional:
@@ -4994,7 +5116,7 @@ def parse(argv):
                        '--issue', '--line'),
              'continue': ('--model', '--timeout', '--detach', '--line'),
              'wait': ('--timeout', '--line'),
-             'mint': ('--parent',), 'agent': (), 'check': (), 'drain': (),
+             'mint': ('--parent',), 'agent': (), 'check': (), 'drain': (), 'routes': (),
              'status': ('--line',),
              'hand-off': ('--session', '--pull-request', '--timeout'), 'junior-start': (),
              'withdraw': (), 'stop': ('--parent',)}[command]
@@ -5123,7 +5245,7 @@ def main(argv):
     if argv[1:] == ['--selftest']:
         return selftest()
     try:
-        if argv[1:2] in (['check'], ['agent']):
+        if argv[1:2] in (['check'], ['agent'], ['routes']):
             configure_models({})
         else:
             configure_models()
@@ -5154,6 +5276,8 @@ def main(argv):
             return run_drain(ns)
         if command == 'status':
             return run_status(ns)
+        if command == 'routes':
+            return run_routes()
         return run_check()
     except Refusal as err:
         print(f'opencode_junior: {err}', file=sys.stderr)
@@ -7617,6 +7741,247 @@ def selftest_flash_host(expect):
                [f'opencode_junior: opencode/opencode.json pins {FLASH} to deepinfra, not to '
                 'token-pass, which is what the default flash_host means'])
         expect('flash_host the tracked configuration', config_problems(tracked), [])
+
+
+def readme_gateway(folder):
+    """The README's section "A gateway of the host": its text and its fenced blocks, each as
+    `(language, body)` without the indentation of a list item, with the placeholders filled with
+    made-up values for the files in `folder`.
+
+    Name: provisional, minted 2026-12-24 (UTC)."""
+    with open(os.path.join(ROOT, 'README.md'), encoding='utf-8') as f:
+        text = f.read()
+    section = text.split('\n## A gateway of the host\n', 1)[-1].split('\n## ', 1)[0]
+    values = {'address of the gateway': 'http://gw.invalid:4000',
+              'absolute path of the key file': os.path.join(folder, 'key'),
+              'absolute path of the folder': folder}
+    blocks = []
+    for found in re.finditer(r'^( *)```(\w*)\n(.*?)^\1```$', section, re.M | re.S):
+        indent, language, body = found.groups()
+        body = ''.join(line.removeprefix(indent) for line in body.splitlines(True))
+        for name, value in values.items():
+            body = body.replace(f'<{name}>', value)
+        body = re.sub(r'<the snapshot [^>]*>', '1214', body.replace('<folder>', folder))
+        blocks.append((language, body))
+    return section, blocks
+
+
+def selftest_routes_command(expect):
+    """`routes` over the README's two files of a gateway and over changes to them. The README's
+    drop-in and prose are not covered. Nothing is started, and no model is called.
+
+    Name: provisional, minted 2026-12-24 (UTC)."""
+    script = os.path.abspath(__file__)
+    moved, other = 'gateway/deepseek-v4.1-flash', 'gateway/other'
+    shipped, trailers = resolve_models(env={})
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = os.path.realpath(tmp)
+        folder = os.path.join(tmp, 'gateway')
+        os.mkdir(folder)
+        route, settings, environment, key = (os.path.join(folder, name) for name in (
+            'opencode.json', 'repo-owner.toml', 'environment', 'key'))
+        section, blocks = readme_gateway(folder)
+
+        def block(label, language, holds):
+            found = [body for given, body in blocks if given == language and holds(body)]
+            expect(f'routes command: the README has one {label}', len(found), 1)
+            body = found[0] if found else ''
+            expect(f'routes command: no placeholder is left in the {label}', '<' in body, False)
+            return body
+
+        commands = [
+            block('command of step 1', 'sh', lambda body: f'. {folder}/environment' in body),
+            block('command of step 2', 'sh', lambda body: 'opencode.json.step2' in body)]
+        document = block('json block', 'json', lambda body: '"providers"' in body)
+        toml = block('toml block', 'toml', lambda body: True)
+        lines = block('environment block', '', lambda body: body.startswith('OPENCODE_CONFIG='))
+        expect('routes command: each line of the environment block is one that systemd reads',
+               [line for line in lines.splitlines()
+                if not re.fullmatch(r"[A-Z_]+=/[^\s\"'$~\\]*", line)], [])
+        added = [re.findall(pattern, section) for pattern in
+                 (r'`("repo-owner": \{[^`]*\})`', r'`(repo-owner = "[^`]*")`')]
+        expect('routes command: the README names the two lines of step 2',
+               [len(found) for found in added], [1, 1])
+
+        def write(path, text):
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(text)
+
+        try:
+            good = json.loads(document)
+            both = json.loads(document)
+            both['agents'].update(json.loads('{' + added[0][0] + '}'))
+        except (ValueError, KeyError, IndexError):
+            expect('routes command: the README\'s json can be read', False, True)
+            return
+        write(environment, lines)
+        write(route + '.step2', json.dumps(both))
+        write(settings + '.step2',
+              toml.replace('[models.routes]\n', f'[models.routes]\n{added[1][0]}\n'))
+        fails = os.path.join(tmp, 'opencode')
+        write(fails, '#!/bin/sh\nexit 97\n')
+        os.chmod(fails, 0o755)
+        env = {name: value for name, value in os.environ.items()
+               if not name.startswith('FAKE_OPENCODE_') and not name.startswith('GIT_')
+               and name not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
+                                'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG', 'OPENCODE_CONFIG')}
+        env.update(OPENCODE_BIN=fails, GIT_CEILING_DIRECTORIES=os.path.dirname(tmp),
+                   AGENT_WORKFLOW_ORCHESTRATOR=os.path.join(tmp, 'policy.toml'),
+                   AGENT_WORKFLOW_LEDGER=os.path.join(tmp, 'agents.jsonl'),
+                   INSTALLATION_TOKEN_CONFIG=os.path.join(tmp, 'no-installation-tokens.toml'),
+                   **{f'XDG_{kind}_HOME': os.path.join(tmp, kind.lower())
+                      for kind in ('CACHE', 'STATE', 'CONFIG', 'DATA')})
+        files = {'OPENCODE_CONFIG': route, 'REPO_OWNER_CONFIG': settings}
+        secret = 'sk-made-up-key-text'
+
+        def contents():
+            found = {}
+            for where, _folders, names in os.walk(tmp):
+                for name in names:
+                    path = os.path.join(where, name)
+                    # a named pipe is left unread, since the read would wait on it
+                    if os.path.isfile(path):
+                        with open(path, 'rb') as f:
+                            found[path] = f.read()
+            return found
+
+        def run(label, command, cwd, extra):
+            before = contents()
+            try:
+                r = subprocess.run(command, env=dict(env, **extra), cwd=cwd, text=True,
+                                   stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+                got = r.returncode, r.stdout, r.stderr
+            except subprocess.TimeoutExpired:
+                got = 'timeout', '', ''
+            expect(f'routes command: {label} prints no secret and writes nothing',
+                   ([one for one in ('gw.invalid', secret, key, tmp)
+                     if one in got[1] + got[2]], contents() == before), ([], True))
+            return got
+
+        def routes(label, extra, *args, cwd=ROOT):
+            return run(label, [script, 'routes', *args], cwd, extra)
+
+        def put(doc=None, text=None):
+            """The step 1 files, with `doc` or `text` in the place of one, and a good key."""
+            write(route, json.dumps(good if doc is None else doc))
+            write(settings, toml if text is None else text)
+            if os.path.isdir(key):
+                os.rmdir(key)
+            elif os.path.lexists(key):
+                os.remove(key)
+            write(key, secret)
+
+        def output(hosts, state):
+            """The whole stdout of a whole pair that moves `hosts`."""
+            made = []
+            for role in ROLES:
+                model = moved if role in hosts else shipped[role]
+                signed = ('Co-Authored-By: DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>'
+                          if role in hosts else trailer(model, trailers))
+                made.append(f'{role} {model} {"host" if role in hosts else "shipped"} {signed}')
+            made += [f'REPO_OWNER_CONFIG {state}', f'OPENCODE_CONFIG {state}',
+                     'opencode_junior: the routes are whole']
+            return '\n'.join(made) + '\n'
+
+        put()
+        none = (0, output((), 'unset'), '')
+        first = (0, output((AGENT,), 'set'), '')
+        second = (0, output((AGENT, 'repo-owner'), 'set'), '')
+        expect('routes command: no variable', routes('no variable', {}), none)
+        expect('routes command: the step 1 files', routes('step 1', files), first)
+        expect('routes command: the step 2 files',
+               routes('step 2', {name: path + '.step2' for name, path in files.items()}), second)
+        for step, command, want in ((1, commands[0], first), (2, commands[1], second)):
+            label = f'the README\'s command of step {step}'
+            expect(f'routes command: {label}', run(label, ['sh', '-c', command], ROOT, {}), want)
+        expect('routes command: inside a lane session',
+               routes('lane session', dict(files, OPENCODE_JUNIOR_LAUNCHED='1')), first)
+        for label, word, first_line in (
+                ('an argument', 'now', 'opencode_junior: routes takes no arguments'),
+                ('an option', '--line', 'opencode_junior: bad option --line')):
+            code, out, err = routes(label, files, word)
+            expect(f'routes command: {label}',
+                   (code, out, err.split('\n')[0], USAGE in err), (1, '', first_line, True))
+        expect('routes command: both variables misspelt',
+               routes('misspelt', {name + 'S': path for name, path in files.items()}), none)
+
+        def problems(label, want, extra=None, **how):
+            code, out, err = routes(label, files if extra is None else extra, **how)
+            expect(f'routes command: {label}',
+                   (code, err.splitlines(), 'the routes are whole' in out),
+                   (1, [f'opencode_junior: {line}' for line in want], False))
+
+        unused = ('REPO_OWNER_CONFIG: the file cannot be used; script/opencode_junior status, run '
+                  'with the same variables, says why')
+        keyless = ('the key file that settings.apiKey names is not a regular file with content '
+                   'that this user can read')
+
+        def differs(role, model, entry):
+            return f'{role}: runs on {model}, but the route file names {entry} for it'
+
+        def undefined(role, model):
+            return f'{role}: no opencode file defines the model {model}'
+
+        put(text=re.sub(r'(?m)^snapshot = .*\n', '', toml))
+        problems('1, a trailer with no snapshot',
+                 [f"the model '{moved}' names no snapshot, so its trailer cannot say which build "
+                  "ran; put the snapshot in its TRAILERS row in script/opencode_junior (or run a "
+                  "model whose id names one)"])
+        put(text=toml + '\n[models.routes\n')
+        problems('2, a table left open', [unused])
+        put(text='a = ' + '[' * 100000)
+        problems('2, a file nested very deeply', [unused])
+        put(doc=dict(good, extra=1))
+        problems('2, a key that the route file may not have',
+                 ['OPENCODE_CONFIG: extra is not allowed'])
+        put(text=toml.replace(moved, other))
+        problems('3, a model that no file defines',
+                 [undefined(AGENT, other), differs(AGENT, other, moved)])
+        put(doc=dict(good, agents={}))
+        problems('4, no entry', [differs(AGENT, moved, 'no model')])
+        doc = json.loads(document)
+        doc['providers']['gateway']['models']['other'] = (
+            doc['providers']['gateway']['models'][moved.split('/')[1]])
+        doc['agents'][AGENT]['model'] = other
+        put(doc=doc)
+        problems('4, another model', [differs(AGENT, moved, other)])
+        put(doc=both)
+        problems('4, an entry of a role that did not move',
+                 [differs('repo-owner', shipped['repo-owner'], moved)])
+        for label, make in (('no key file', None), ('a directory', os.mkdir),
+                            ('an empty file', lambda path: write(path, '')),
+                            ('a named pipe', os.mkfifo)):
+            put()
+            os.remove(key)
+            if make:
+                make(key)
+            problems(f'5, {label}', [keyless])
+        put(text=toml + '\n[triage]\nbudget = 11\n')
+        problems('6, one section', [
+            'REPO_OWNER_CONFIG holds [triage], and it should hold [models] alone'])
+        with open(REPO_CONFIG_PATH, encoding='utf-8') as f:
+            tables = re.split(r'(?m)^(?=\[)', f.read())[1:]
+        copied = ''.join(table for table in tables if not table.startswith('[models'))
+        loader = load_repo_config()
+        put(text=toml + '\n' + copied)
+        problems('6, a copy of the shipped sections', [
+            f'REPO_OWNER_CONFIG holds [{name}], and it should hold [models] alone'
+            for name in loader.SECTIONS if name in loader.tomllib.loads(copied)])
+        put()
+        problems('7, a relative path', ['REPO_OWNER_CONFIG: the path is not absolute'],
+                 dict(files, REPO_OWNER_CONFIG=os.path.basename(settings)), cwd=folder)
+
+        put(text=toml.replace(f'{AGENT} = "{moved}"', f'{AGENT} = "gateway/a\\nAFTER"'))
+        code, out, err = routes('a newline in a model', files)
+        expect('routes command: a newline in a model breaks no line',
+               (code, [line for line in (out + err).splitlines() if line.startswith('AFTER')]),
+               (1, []))
+        put()
+        problems('only REPO_OWNER_CONFIG set',
+                 [undefined(AGENT, moved), differs(AGENT, moved, 'no model')],
+                 {'REPO_OWNER_CONFIG': settings})
+        problems('only OPENCODE_CONFIG set', [differs(AGENT, shipped[AGENT], moved)],
+                 {'OPENCODE_CONFIG': route})
 
 
 def selftest_route_file(expect):
@@ -14146,6 +14511,7 @@ def selftest_cases():
     selftest_hand_off(expect)
     selftest_busy(expect)
     selftest_routes(expect)
+    selftest_routes_command(expect)
     selftest_flash_host(expect)
     selftest_route_file(expect)
     selftest_stop(expect)

@@ -363,15 +363,15 @@ else.
 2. In that checkout, in a shell where neither variable is set already, run
 
    ```sh
-   (set -a; . <folder>/environment; test -r "$OPENCODE_CONFIG" && test -r "$REPO_OWNER_CONFIG" && script/opencode_junior status)
+   (set -a; . <folder>/environment; script/opencode_junior routes)
    ```
 
-   It must exit 0: a misspelt variable or path stops it, and the launcher refuses a bad file of
-   either kind by name. `test -s <absolute path of the key file>` must exit 0 as well: neither the
-   launcher nor opencode reports a missing or empty key file, and the request then goes out without
-   a key. The role and the model must be the same in the two files. `script/opencode_junior check`
-   says nothing about this: it checks the repository, with the shipped routes.
-   (nifeos/agent_workflow#596 replaces this step with one command.)
+   It must exit 0, print `set` for both variables, and print `host` for each role that moves and for
+   no other. It compares the two files, and says when the key file is missing or empty, which
+   neither a run nor opencode reports. A misspelt variable shows as `unset`. With both misspelt the
+   command still exits 0 and says that the routes are whole, since it then checks the shipped ones:
+   read the two lines, and not the exit code alone. `script/opencode_junior check` says nothing
+   about this: it checks the repository, with the shipped routes.
 3. Write the drop-in, then `systemctl --user daemon-reload`.
    `systemctl --user show agent-workflow-pass.service -p EnvironmentFiles` names the file; an empty
    answer means stop, since a relative path in the drop-in is ignored with a warning and the pass
@@ -395,8 +395,14 @@ three files until every session that began with them has ended.
 1. Copy each `.step1` file to the same name with `.step2`, and make the change there: add
    `"repo-owner": {"model": "gateway/deepseek-v4.1-flash"}` under `agents`, and the line
    `repo-owner = "gateway/deepseek-v4.1-flash"` under `[models.routes]`.
-2. Check the `.step2` files as in step 1, with `OPENCODE_CONFIG` and `REPO_OWNER_CONFIG` set to
-   them.
+2. Check the `.step2` files in the same way, but name them in the command, since `environment`
+   names the files in use:
+
+   ```sh
+   (export OPENCODE_CONFIG=<folder>/opencode.json.step2 REPO_OWNER_CONFIG=<folder>/repo-owner.toml.step2; script/opencode_junior routes)
+   ```
+
+   It must exit 0 and print `host` for both roles.
 3. Put each `.step2` file in use, `opencode.json` first. In the folder of the files:
    `cp opencode.json.step2 opencode.json.new && mv opencode.json.new opencode.json`, then the same
    for `repo-owner.toml`. A rename leaves no moment at which a file is half written. No
@@ -1097,8 +1103,10 @@ answers (after the waiting reviews), or when GitHub's hourly allowance is low.
 `script/orchestrator_pass.py` states each limit and what each refusal of `junior-start` and `drain`
 does to a pass, and every pass adds one line to `pass.log`, beside the orchestrator's state file.
 
-An idle pass costs 1 REST request and 1 GraphQL point, and once an hour 1 search request; at a pass
-every 5 minutes that is 288 of each a day. With a slot free, a start left and the credit, it also
+An idle pass costs 1 REST request and, for each full 50 repositories with a ledger, 4 GraphQL points
+and about 1 for a small remainder, and once an hour 1 search request; at a pass every 5 minutes that
+is 288 REST requests a day and 288 times those GraphQL points. With a slot free, a start left and
+the credit, it also
 reads the draft pull requests for the Sonnet seniors, about 3 GraphQL points for each 50, and, while
 a lane has a STOP or, over a `claude_seniors` of 0, a security lane is open, 2 REST requests for
 the member lists. Over a `claude_seniors` of 0, each pass that has a slot free makes one search
@@ -1112,6 +1120,8 @@ for its issues and asks and more for each blocker, ready issue, held issue and o
 reads. An untriaged issue by an author who is not trusted costs the reads of its acceptance. A
 repository rests 30 minutes after a pass tried to seat it or its seat ended, and 120 minutes after a
 seat that failed or started no lane, because the seating tests do not see the whole launchable test.
+An open issue with the label `main-red` by a trusted author, which says that main is red there, lifts
+both rests and puts its repository first, for up to two seats that end.
 A seat that exited 0, started no lane and ran while the cap on unfinished pull requests was full is
 the exception: its repository rests 10 minutes after the attempt, and after that only while the
 count is at the limit. The cap does this once for a repository: while a second such seat is still
@@ -1144,11 +1154,12 @@ that the fleet runs from has it. The names `pass` and `starts_per_day` are provi
 
 `[pass]` may also hold `seat_first` and `seat_skip`, lists of `<owner>/<repo>` that are empty when
 absent, and `seats_max`, which is no limit when absent: passes seat the first list before the other
-repositories and the second never, and start no owner while `seats_max` of them run or are queued on
-the host, whoever started them (0 seats nobody). A checkout from before these keys refuses the whole
-file ("unknown key"), so add them only once every checkout on the host that starts runs has them,
-and take them out before one goes back behind them. `script/orchestrator pass --dry-run` shows what
-they do. The three names are provisional.
+repositories, save a repository with a due `main-red` issue, which comes first, and the second
+never, and start no owner while `seats_max` of them run or are queued on the host, whoever started
+them (0 seats nobody). A checkout from before these keys refuses the whole file ("unknown key"), so
+add them only once every checkout on the host that starts runs has them, and take them out before
+one goes back behind them. `script/orchestrator pass --dry-run` shows what they do. The three names
+are provisional.
 
 ### The timer
 
@@ -1642,17 +1653,23 @@ Limits:
 "Asking for a ruling"). When the label is added in this repository,
 `.github/workflows/needs-architect-gate.yml` runs `agents/repo-owner/scripts/ruling.py gate` on the
 item. It keeps the label when the newest `Ask:` by someone who can write to the repository carries
-a valid `Fails the two-way test:` line, and otherwise replaces it with `blocked` and says so in a
-comment. In both cases it removes an `architect-ruled` left from an earlier ruling. `ruling.py asks
-<owner>/<repo>` lists the asks that wait on the repository's owner, and the labelled items
-whose reason the owner audits.
+a valid `Fails the two-way test:` line and a valid `Standing rulings:` line, and otherwise replaces
+it with `blocked` and says so in a comment. In both cases it removes an `architect-ruled` left
+from an earlier ruling. `ruling.py asks <owner>/<repo>` lists the asks that wait on the repository's
+owner, and the labelled items whose reason the owner audits.
 
 ## Landed holds
 
-`agents/repo-owner/scripts/holds.py landed <owner>/<repo>` lists the open issues labelled `blocked`
-whose blockers have all landed and that nothing else it reads holds, for the repository's owner to
-decide. It changes nothing on GitHub. It reads only the comments of trusted authors, so an
-outsider's comment neither lists an issue nor takes one off the list.
+`agents/repo-owner/scripts/holds.py hold <owner>/<repo> <N> --for <ref>` puts `blocked` on an issue
+and records in a comment what it waits for. `holds.py release <owner>/<repo>` takes `blocked` off
+again when that record explains the whole hold and every blocker is a merged pull request. It takes
+off no other label, and it leaves a hold with any sign of a second reason alone. Only the maintainer
+runs `release`, by hand, until its first live run has been read (nifeos/agent_workflow#574).
+
+`holds.py landed <owner>/<repo>` lists the open issues labelled `blocked` whose blockers have all
+landed and that nothing else it reads holds, for the repository's owner to decide. It changes
+nothing on GitHub. `release` and `landed` read only the comments of trusted authors, so an
+outsider's comment neither lists an issue, nor releases one, nor takes one off the list.
 
 ## Dependency reviews
 

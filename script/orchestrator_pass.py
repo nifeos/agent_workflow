@@ -233,17 +233,32 @@ that has a seat running or queued (`seated`), has a live lease (`leased`), rests
 `REST_MINUTES` after an attempt or a seat, and `IDLE_REST_MINUTES` after a seat that failed or
 started no lane, save one that the cap stopped), has not changed since the full check found no work
 (`nothing-new`: `RECHECK_MINUTES`, or `CHANGED_MINUTES` whatever changed), or has nothing counted
-(`no-work`). The others are taken one at a time, one never tried first and the one tried longest ago
-next. A repository qualifies for a ready issue that passes tests 1 to 4 of the launchable test, for
-an ask that waits on the owner or, when it has neither, for an untriaged issue that an owner can act
-on (`triage.for_owner`). Over a `claude_seniors` of 0, a ready issue with the label `security` gives
-no work, since no seat can start a senior for it. So there are two rounds over the candidates in the same order: the first
-for ready issues and asks, the second, over those it found nothing in, for untriaged issues. The
-same untriaged issues, with the same bodies and labels, get `UNTRIAGED_SEATS` seats and then none
-for `UNTRIAGED_HOURS` (`untriaged-rests`), since a seat that starts no lane would otherwise be
-started again at every rest. Just before a start the slots are read again. Each seat starts with the
-launcher of the checkout that `run_root` gives, in it. A start that does not answer with a session
-ends the step.
+(`no-work`); save a repository with a due `main-red` issue, which is never dropped for `resting`,
+`nothing-new` or `no-work`. The others are taken one at a time, one never tried first and the one
+tried longest ago next. A repository qualifies for a ready issue that passes tests 1 to 4 of the
+launchable test, for an ask that waits on the owner or, when it has neither, for an untriaged issue
+that an owner can act on (`triage.for_owner`). Over a `claude_seniors` of 0, a ready issue with the
+label `security` gives no work, since no seat can start a senior for it. So there are two rounds
+over the candidates in the same order: the first for ready issues and asks, the second, over those
+it found nothing in, for untriaged issues. The same untriaged issues, with the same bodies and
+labels, get `UNTRIAGED_SEATS` seats and then none for `UNTRIAGED_HOURS` (`untriaged-rests`), since a
+seat that starts no lane would otherwise be started again at every rest. Just before a start the
+slots are read again. Each seat starts with the launcher of the checkout that `run_root` gives, in
+it. A start that does not answer with a session ends the step.
+
+A red main lifts a rest. An open issue with the label `main-red`, by an author that
+`trust.author_trusted` accepts, says that main is red in its repository. It is due when it has none
+of `[labels] holds`, no assignee and, over a `claude_seniors` of 0, not the label `security`; no
+live row and no queue entry has it as its lane; no attempt to seat the repository since it was
+opened is under `REST_MINUTES` old and no seat that started since then ended under `REST_MINUTES`
+ago; fewer than `MAIN_RED_SEATS` seats that started since then have ended (a seat whose start cannot
+be read counts in both); its author is trusted; the launcher would start its lane; and nothing
+refuses it (`github_clear`). A repository with a due issue is seated before any other, `seat_first`
+included, whatever rest or `nothing-new` stands, and its brief ends with `MAIN_RED_BRIEF`; the line
+of the pass has `main-red <reference>`. `seat_skip`, a hold, `seats_max`, the slots, the daily
+limit and the cap still apply, and a repository with no due issue is treated as any other. When the
+reads of an issue fail, the pass counts `main-red-unread` and seats the repository by the ordinary
+tests.
 
 A seat that only the cap on unfinished pull requests stopped does not rest as idle. Each pass, one
 that ends early too, reads the count that the launcher keeps and, when it is at the limit, records
@@ -257,16 +272,16 @@ The host's policy bounds what this step starts in four ways (`script/orchestrato
 a listed repository is left out before the lease issue, the probe and the holds, so the pass seats
 it for no issue and no ask, reads nothing of it and writes no hold issue there; when no repository
 is left, the step ends. A seat that is already queued is still started. `seat_first`: the listed
-repositories that pass the tests above come first, in the list's order, and the others follow as
-before; a listed one that is left out stays left out. `seats_max`: while that many owner seats run
-or are queued on the host, whoever started them, each candidate is left out, for an ask too. The cap
-on unfinished pull requests (`unfinished_limit` and `unfinished_exempt`,
-`script/unfinished_cap.py`): a ready or an untriaged issue gives a repository work only when the
-launcher would start its lane, so it is exempt, or the count that the pass reads once is under the
-limit, or another exception of the launcher holds. A count that cannot be read is at the limit. An
-ask still seats an owner at the cap. A repository whose check the cap cut short is not checked in
-full again while the pass is at the cap and its entry of `checked` would stand, and is checked in
-the first pass under it.
+repositories that pass the tests above come first, in the list's order, save a repository with a due
+`main-red` issue, which comes before them, and the others follow as before; a listed one that is
+left out stays left out. `seats_max`: while that many owner seats run or are queued on the host,
+whoever started them, each candidate is left out, for an ask too. The cap on unfinished pull
+requests (`unfinished_limit` and `unfinished_exempt`, `script/unfinished_cap.py`): a ready or an
+untriaged issue gives a repository work only when the launcher would start its lane, so it is
+exempt, or the count that the pass reads once is under the limit, or another exception of the
+launcher holds. A count that cannot be read is at the limit. An ask still seats an owner at the cap.
+A repository whose check the cap cut short is not checked in full again while the pass is at the cap
+and its entry of `checked` would stand, and is checked in the first pass under it.
 
 The words for a repository that these leave out are `seat-skip`, `seats-max` and `cap`. A dry run
 prints `skip <repository> <word>`, and the line of the pass has, after the tally, one part for each
@@ -400,7 +415,11 @@ that something other than a slot holds: an owner at `per_owner`, a return that G
 or a credit word that allows nothing. A slot that then frees stays empty until the next pass. No
 slot is kept for a sweep, a watch run or a Claude senior that is due, so in a busy pool new work
 can go first. A seat whose first lane is refused a kept slot ends without a lane, so its repository
-rests `IDLE_REST_MINUTES` as after an idle seat; one refused for full slots rests the same way.
+rests `IDLE_REST_MINUTES` as after an idle seat; one refused for full slots rests the same way. At
+the cap on unfinished pull requests a red main waits unless the cap lets its lane start
+(`unfinished_exempt` can name the issue), and only the five newest `main-red` issues of a repository
+are read. Seats are counted from when the issue was opened and not from when it got the label, so
+the label does nothing on an issue older than `MAIN_RED_SEATS` ended seats of its repository.
 
 Name: provisional, `orchestrator_pass`, its constants and `pass.lock`, `pass.json` and `pass.log`,
 minted 2026-12-22 (UTC) by lane/388-orchestrator-pass; `SEAT_SLOTS`, `REST_MINUTES`,
@@ -444,7 +463,9 @@ and `Round.begun`, provisional, minted 2026-12-23 (UTC) by lane/451-kept-slots; 
 `Round.opus_issues`, `Round.scripts`, `Round.loaded`, `Round.load_step`, `Round.asks_posted`, the key
 `opus_issues` of `pass.json` and
 `pass-briefs/opus-issue--<owner>--<repo>--<N>.md`, provisional, minted 2026-12-24 (UTC) in
-nifeos/agent_workflow#495.
+nifeos/agent_workflow#495; `Round.main_red`, `Round.red`, `MAIN_RED_LABEL`, `MAIN_RED_SEATS`,
+`MAIN_RED_ISSUES`, `MAIN_RED_BRIEF`, the label `main-red` and the words `main-red` and
+`main-red-unread`, provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#547.
 """
 
 import contextlib
@@ -563,6 +584,16 @@ SEAT_BRIEF = (
     'every turn, the triage step included, and step 7 ("The top-up"). There is no other item. '
     'Update\n'
     'the ledger and release the seat as the last action.\n')
+# the label of an issue that says main is red in its repository
+MAIN_RED_LABEL = 'main-red'
+# the seats that one such issue gets before the ordinary rest applies
+MAIN_RED_SEATS = 2
+# how many of them the probe reads per repository, newest first
+MAIN_RED_ISSUES = 5
+# the lines that the brief of such a seat has after `SEAT_BRIEF`, as the same skill gives them
+MAIN_RED_BRIEF = (
+    'The one exception is {reference}, which says that main is red: triage it and start its\n'
+    'lane before any other.\n')
 # a name that goes into a query and a file name
 REPOSITORY_NAME = re.compile(r'[A-Za-z0-9-]+/[A-Za-z0-9._-]+')
 SESSION_LINE = re.compile(r'session (ses_[A-Za-z0-9]+)')
@@ -851,14 +882,20 @@ def probe_query(names, ready, held):
             f'held:issues(states:OPEN,labels:{json.dumps(list(held))}){{totalCount}} '
             'issues:issues(states:OPEN){totalCount} '
             'open:pullRequests(states:OPEN){totalCount} '
+            f'red:issues(states:OPEN,labels:{json.dumps([MAIN_RED_LABEL])},'
+            f'first:{MAIN_RED_ISSUES},orderBy:{{field:CREATED_AT,direction:DESC}})'
+            '{nodes{number createdAt body author{__typename login} assignees{totalCount} '
+            'labels(first:100){nodes{name}}}} '
             f'latestIssue:issues({newest}){{nodes{{updatedAt}}}} '
             f'latestPull:pullRequests({newest}){{nodes{{updatedAt}}}}}}')
     return 'query{' + ' '.join(parts) + '}'
 
 
 def parse_probe(out, names):
-    """Per name `((ready, held, open, others), activity)`, where `others` is the open issues less
-    one for the ledger, at least 0; ReadFailed when the answer is not whole."""
+    """Per name `((ready, held, open, others), activity, red)`, where `others` is the open issues
+    less one for the ledger, at least 0, and `red` lists the `main-red` issues, newest first, each
+    as `number`, `created` (a time), `body`, `author` (may be None), `assigned` (a count) and
+    `labels` (`[{'name': ...}]`); ReadFailed when the answer is not whole."""
     try:
         data = json.loads(out)['data']
         found = {}
@@ -874,7 +911,20 @@ def parse_probe(out, names):
                 times.append(nodes[0]['updatedAt'] if nodes else '-')
             if not all(type(count) is int for count in counts):
                 raise TypeError('totalCount')
-            found[name] = ((*counts[:3], max(counts[3] - 1, 0)), ' '.join(times))
+            red = []
+            if not isinstance(entry['red']['nodes'], list):
+                raise TypeError('red')
+            for node in entry['red']['nodes']:
+                number, created = node['number'], parse_time(node['createdAt'])
+                assigned = node['assignees']['totalCount']
+                labels = node['labels']['nodes']
+                if type(number) is not int or created is None or type(assigned) is not int:
+                    raise TypeError('red')
+                if not isinstance(labels, list):
+                    raise TypeError('labels')
+                red.append({'number': number, 'created': created, 'body': node['body'],
+                            'author': node['author'], 'assigned': assigned, 'labels': labels})
+            found[name] = ((*counts[:3], max(counts[3] - 1, 0)), ' '.join(times), red)
     except (KeyError, TypeError, ValueError):
         raise ReadFailed('the probe answer is malformed')
     return found
@@ -1439,6 +1489,8 @@ class Round:
         self.swept = False
         # the repositories that this pass holds
         self.holding = set()
+        # the due `main-red` issue of a repository, as `<owner>/<repo>#<N>`
+        self.red = {}
         # per reason, the repositories that the line of the pass names
         self.left_out = {}
         # what `trust` and `at_cap` read, once in a pass
@@ -2656,9 +2708,12 @@ class Round:
                     continue
                 if self.on_hold(repository):
                     continue
-                counts, activity = probed[repository]
+                counts, activity, _red = probed[repository]
                 try:
-                    reference, cut = check(scripts, repository, counts)
+                    if repository in self.red:
+                        reference, cut = self.red[repository], False
+                    else:
+                        reference, cut = check(scripts, repository, counts)
                 except ReadFailed as err:
                     # it rests and then sorts behind those never tried, so it cannot hold the rest
                     self.memory['seats'][repository] = {'at': stamp(self.clock())}
@@ -2691,6 +2746,8 @@ class Round:
                 if most is not None and owners >= most:
                     self.leave_out(repository, 'seats-max')
                     continue
+                if repository in self.red:
+                    self.notes.append(f'main-red {reference}')
                 if not self.seat(repository, reference):
                     return None
                 if second:
@@ -2840,7 +2897,8 @@ class Round:
         return True
 
     def candidates(self, scripts, names, probed, leased):
-        """The names that may have work: those of `seat_first` in its order, then the others,
+        """The names that may have work: those with a due `main-red` issue, which it puts in
+        `red`, before the others; among each, those of `seat_first` in its order, then the rest,
         one never tried first and the longest ago next."""
         first = [name.lower() for name in self.policy['seat_first']]
         state = self.module.snapshot()
@@ -2850,6 +2908,8 @@ class Round:
         newest = {}
         # per repository, its seats that exited 0, started no lane and are in `capped_seats`
         capped = {}
+        # per repository, its ended seats as `(ended, started or None)`
+        seats = {}
         for found in states:
             repository, ended = found.get('repository'), parse_time(found.get('ended'))
             if (found.get('agent') != self.junior.SEAT_ROLE or found.get('status') != 'ended'
@@ -2859,29 +2919,82 @@ class Round:
             if (type(code) is int and code == 0 and session not in with_lane
                     and session in self.memory['capped_seats']):
                 capped[repository] = capped.get(repository, 0) + 1
+            seats.setdefault(repository, []).append((ended, parse_time(found.get('started'))))
             if repository not in newest or ended > newest[repository][0]:
                 newest[repository] = (ended, found)
         order = []
         for repository in names:
-            counts, activity = probed[repository]
+            counts, activity, red = probed[repository]
             tried = parse_time(self.memory['seats'].get(repository, {}).get('at'))
             seat = newest.get(repository)
             if self.seated(state, repository):
                 self.drop(repository, 'seated')
-            elif repository in leased:
+                continue
+            if repository in leased:
                 self.drop(repository, 'leased')
+                continue
+            reference = self.main_red(scripts, repository, red, state, tried,
+                                      seats.get(repository, ()))
+            if reference is not None:
+                self.red[repository] = reference
             elif self.resting(scripts, tried, seat, with_lane, capped.get(repository, 0) > 1):
                 self.drop(repository, 'resting')
+                continue
             elif reason := self.nothing_new(scripts, repository, activity):
                 (self.leave_out if reason == 'cap' else self.drop)(repository, reason)
+                continue
             elif not any(counts):
                 self.drop(repository, 'no-work')
-            else:
-                times = [at for at in (tried, seat and seat[0]) if at is not None]
-                lower = repository.lower()
-                position = first.index(lower) if lower in first else len(first)
-                order.append((position, bool(times), max(times) if times else None, repository))
-        return [repository for _position, _tried, _at, repository in sorted(order)]
+                continue
+            times = [at for at in (tried, seat and seat[0]) if at is not None]
+            lower = repository.lower()
+            position = first.index(lower) if lower in first else len(first)
+            order.append((repository not in self.red, position, bool(times),
+                          max(times) if times else None, repository))
+        return [entry[-1] for entry in sorted(order)]
+
+    def main_red(self, scripts, repository, red, state, tried, seats):
+        """The reference of the newest due `main-red` issue of `repository`, or None. `red` is what
+        the probe gives, `state` the snapshot, `tried` the last attempt or None and `seats` the
+        ended owner seats as `(ended, started or None)`. The docstring above says when an issue is
+        due; the tests that cost a request come last."""
+        now = self.clock()
+        rest = datetime.timedelta(minutes=REST_MINUTES)
+        holds = set(scripts.settings['labels']['holds'])
+        if self.policy['claude_seniors'] > 0:
+            holds.add(self.junior.load_beside(
+                'security_senior', self.junior.SECURITY_SENIOR_PATH).SECURITY_LABEL)
+        running = [row for row in state['rows'] if self.module.is_alive(row.get('pid'))]
+        lanes = {str(each.get('lane')).lower() for each in [*running, *state['queue']]}
+        for issue in red:
+            reference = f"{repository}#{issue['number']}"
+            if issue['assigned'] or holds & {label['name'] for label in issue['labels']}:
+                continue
+            if reference.lower() in lanes:
+                continue
+            opened = issue['created']
+            if tried is not None and tried >= opened and now - tried < rest:
+                continue
+            since = [ended for ended, started in seats if started is None or started >= opened]
+            if any(now - ended < rest for ended in since):
+                continue
+            if len(since) >= MAIN_RED_SEATS:
+                continue
+            try:
+                lists = self.trust(scripts)
+                login = scripts.triage.author_login(issue['author'])
+                if not scripts.trust.author_trusted(login, lists):
+                    continue
+                if not self.lane_starts(scripts, reference, issue):
+                    continue
+                if not self.read(self.junior.github_clear, repository, issue['number'],
+                                 self.gh_read):
+                    continue
+            except ReadFailed as err:
+                self.count('main-red-unread', f'{reference} {err}')
+                return None
+            return reference
+        return None
 
     def resting(self, scripts, tried, seat, with_lane, again):
         """Whether a repository rests. `tried` is the last attempt and `seat` `(ended, state)` of
@@ -3036,8 +3149,10 @@ class Round:
             print(said)
             self.started.append(said)
             return True
-        brief = self.write_brief(repository.replace('/', '--') + '.md',
-                                 SEAT_BRIEF.format(repository=repository))
+        text = SEAT_BRIEF.format(repository=repository)
+        if repository in self.red:
+            text += MAIN_RED_BRIEF.format(reference=self.red[repository])
+        brief = self.write_brief(repository.replace('/', '--') + '.md', text)
         return self.begin(['start', root, brief, '--agent', self.junior.SEAT_ROLE,
                            '--repository', repository, '--parent', 'none', '--detach'], at,
                           'seat', repository, root) == 'started'
@@ -3483,7 +3598,21 @@ def selftest(junior, module):
             for alias, owner, name in re.findall(form, query):
                 repo = self.world.repos[f'{owner}/{name}']
                 at = [] if repo['updated'] is None else [{'updatedAt': repo['updated']}]
-                data[alias] = {'ready': {'totalCount': len(repo['ready'])},
+                red = re.search(r'red:issues\(([^)]*)\)', query)
+                asked = re.search(r'labels:(\[[^\]]*\])', red[1])
+                wanted = None if asked is None else set(json.loads(asked[1]))
+                found = sorted(
+                    ({'number': number, 'createdAt': issue.get('at', ago(minutes=40)),
+                      'body': issue.get('body', ''),
+                      'author': issue.get('author', {'__typename': 'User', 'login': 'm'}),
+                      'assignees': {'totalCount': issue.get('assigned', 0)},
+                      'labels': {'nodes': [{'name': label}
+                                           for label in issue.get('labels', ['main-red'])]}}
+                     for number, issue in repo['red'].items()
+                     if wanted is None or wanted & set(issue.get('labels', ['main-red']))),
+                    key=lambda node: node['createdAt'], reverse=True)
+                data[alias] = {'red': {'nodes': found},
+                               'ready': {'totalCount': len(repo['ready'])},
                                'held': {'totalCount': repo['held']},
                                'open': {'totalCount': repo['open']},
                                # the last one is the ledger
@@ -3536,7 +3665,7 @@ def selftest(junior, module):
         def add(self, name, **fields):
             repo = {'ready': [1], 'edges': [], 'closers': {}, 'untrusted': (), 'held': 0,
                     'open': 0, 'asks': [], 'updated': '2026-11-30T00:00:00Z', 'fields': {},
-                    'untriaged': {}}
+                    'untriaged': {}, 'red': {}}
             repo.update(fields)
             self.repos[name] = repo
             return self
@@ -3571,7 +3700,8 @@ def selftest(junior, module):
                 if self.trust_fails is not True:
                     self.trust_fails -= 1
                 raise ValueError('trust refused')
-            return shipped.trust.Trust(members=frozenset(('m',)), bots=frozenset(),
+            return shipped.trust.Trust(members=frozenset(('m',)),
+                                       bots=frozenset(('filer[bot]',)),
                                        settings=shipped.settings['trust'])
 
         def graph(self, name):
@@ -4147,9 +4277,10 @@ def selftest(junior, module):
                 with open(os.path.join(folder(module), 'pass.json'), 'w', encoding='utf-8') as f:
                     json.dump(kept, f)
 
-            def seat_ran(name, repository, minutes, code=0, lane=True):
+            def seat_ran(name, repository, minutes, code=0, lane=True, started=None):
                 """An ended seat of `repository`, with a lane of its own when `lane`."""
-                ran(name, minutes=minutes, code=code, agent='repo-owner', repository=repository)
+                ran(name, minutes=minutes, code=code, agent='repo-owner', repository=repository,
+                    **({} if started is None else {'started': ago(minutes=started)}))
                 if lane:
                     ran(name + 'l', minutes=200, seat_session=sid(name))
 
@@ -4752,6 +4883,149 @@ def selftest(junior, module):
                 r = seat_pass(World(*three), seat_first=['o/c'])
                 expect('seat first', (seated_in(r), 'resting 1' in r.parts),
                        (['o/a', 'o/b'], True))
+
+            # -- a red main --
+
+            def red_pass(issue=None, seats=((60, 100),), tried=None, lane_row=None, queue=(),
+                         policy=None, commands=None, pulls=None, **repo):
+                """One pass over `o/r`, whose only issue is the main-red issue 5 unless `repo`
+                says otherwise. `seats` are its idle seats as minutes ago of their end and start,
+                or None for no start, and `tried` the minutes since the last attempt."""
+                with scratch():
+                    if tried is not None:
+                        remember(seats={'o/r': {'at': ago(minutes=tried)}})
+                    for name, (ended, started) in zip('12', seats):
+                        seat_ran(name, 'o/r', minutes=ended, lane=False, started=started)
+                    if queue:
+                        state_with(queue=list(queue))
+                    if lane_row is not None:
+                        only_row(lane_row)
+                    fields = {'ready': [], 'red': {5: issue or {}}, **repo}
+                    world = World().add('o/r', **fields)
+                    world.pulls = pulls or []
+                    set_policy(slots=16, **(policy or {}))
+                    r = once(commands, Allowance(world=world))
+                    r.brief = contents(brief_file('o/r'))
+                    return r
+
+            def red_seats(**fields):
+                return seated_in(red_pass(**fields))
+
+            resting, seated = [], ['o/r']
+
+            r, without = red_pass(), red_pass(red={})
+            expect('pass main red lifts a rest',
+                   (seated_in(r), seated_in(without), 'resting 1' in without.parts),
+                   (seated, resting, True))
+
+            def checked_red(**fields):
+                with scratch():
+                    remember(checked={'o/r': {'at': ago(minutes=5),
+                                              'activity': '2026-11-30T00:00:00Z -'}})
+                    world = World().add('o/r', ready=[], **fields)
+                    return seat_pass(world)
+
+            r, without = checked_red(red={5: {}}), checked_red()
+            expect('pass main red over nothing-new',
+                   (seated_in(r), seated_in(without), 'nothing-new 1' in without.parts),
+                   (seated, resting, True))
+
+            with scratch():
+                world = World(*three)
+                world.repos['o/c']['red'] = {5: {}}
+                expect('pass main red comes first',
+                       seated_in(seat_pass(world, seat_first=['o/a'])), ['o/c', 'o/a', 'o/b'])
+
+            r = red_pass()
+            expect('pass main red is named', (r.brief, 'main-red o/r#5' in r.parts),
+                   (brief_of('o/r') + MAIN_RED_BRIEF.format(reference='o/r#5'), True))
+
+            after_seat = [red_seats(seats=((minutes, 35),))
+                          for minutes in (REST_MINUTES - 1, REST_MINUTES)]
+            after_attempt = [red_seats(tried=minutes)
+                             for minutes in (REST_MINUTES - 1, REST_MINUTES)]
+            expect('pass main red rests after its seat',
+                   (after_seat, after_attempt,
+                    red_seats(issue={'at': ago(minutes=3)}, tried=5),
+                    red_seats(seats=((5, 50),))),
+                   ([resting, seated], [resting, seated], seated, seated))
+
+            expect('pass main red seats twice',
+                   [red_seats(seats=seats) for seats in (
+                       ((REST_MINUTES, 35), (31, 38)), ((REST_MINUTES, 35), (31, 50)),
+                       ((REST_MINUTES, 35), (31, None)), ((5, None),))],
+                   [resting, seated, resting, resting])
+
+            expect('pass main red with a lane',
+                   (red_seats(lane_row=dict(row('p'), lane='O/R#5')),
+                    red_seats(queue=[queued_entry('p', 'O/R#5')], commands=Commands(
+                        {('drain',): lambda _a: (0, 'orchestrator: queued 1 (slots)\n')})),
+                    red_seats(lane_row=dict(row('p', gone.pid), lane='O/R#5'))),
+                   (resting, resting, seated))
+
+            expect('pass main red by a stranger',
+                   [red_seats(issue={'author': author}) for author in (
+                       {'__typename': 'User', 'login': 'outsider'},
+                       {'__typename': 'Bot', 'login': 'm'}, None,
+                       {'__typename': 'Bot', 'login': 'filer'})],
+                   [resting, resting, resting, seated])
+
+            expect('pass main red needs the label', red_seats(issue={'labels': []}), resting)
+
+            holding = shipped.settings['labels']['holds']
+            expect('pass main red held',
+                   [red_seats(issue={'labels': ['main-red', label]}) for label in holding]
+                   + [red_seats(issue={'assigned': 1}),
+                      red_seats(issue={'labels': ['main-red', 'security']},
+                                policy={'claude_seniors': 1}),
+                      red_seats(issue={'labels': ['main-red', 'security']})],
+                   [resting] * (len(holding) + 2) + [seated])
+
+            expect('pass main red already has a pull request',
+                   red_seats(closers={5: ['OPEN']}), resting)
+
+            expect('pass main red at the cap',
+                   [red_seats(policy={'unfinished_limit': 1, **exempt}, pulls=[lane_pull()])
+                    for exempt in ({}, {'unfinished_exempt': ['o/r#5']})],
+                   [resting, seated])
+
+            with scratch():
+                seat_ran('1', 'o/a', minutes=60, lane=False, started=100)
+                world = World('o/b')
+                world.add('o/a', ready=[], red={5: {}}, closers={5: None})
+                r = seat_pass(world)
+                expect('pass main red unread',
+                       (seated_in(r), 'resting 1' in r.parts,
+                        [part for part in r.parts
+                         if part.startswith('main-red-unread 1 (o/a#5 ')] != []),
+                       (['o/b'], True, True))
+
+            fenced = re.findall(r'^```\n(The one exception is.*?\n)```$', contents(skill),
+                                re.MULTILINE | re.DOTALL)
+            expect('pass main red brief is the skill\'s',
+                   [block.replace('<owner>/<repo>#<N>', '{reference}') for block in fenced],
+                   [MAIN_RED_BRIEF])
+
+            def parsed(change):
+                world = World().add('o/r', red={5: {'author': None}})
+                query = probe_query(['o/r'], ('triaged',), ('blocked',))
+                answer = json.loads(Allowance(world=world).probe(query))
+                change(answer['data']['r0']['red'])
+                try:
+                    parse_probe(json.dumps(answer), ['o/r'])
+                except ReadFailed:
+                    return 'failed'
+                return 'read'
+
+            def node(**fields):
+                return lambda red: red['nodes'][0].update(fields)
+
+            expect('pass main red malformed',
+                   [parsed(change) for change in (
+                       lambda red: None, node(number='5'), node(createdAt='today'),
+                       node(assignees={'totalCount': None}), lambda red: red.update(nodes={}),
+                       node(labels={'nodes': {}}))],
+                   ['read'] + ['failed'] * 5)
 
             with scratch():
                 remember(holds={'since': ago(days=1), 'repositories': {}},
@@ -9336,6 +9610,8 @@ def selftest(junior, module):
 
             worktree_text = """Ask: how does this lane go on, since an unattended pass cannot start its Claude Sonnet senior?
 
+Standing rulings: `skills/queue/SKILL.md` and any earlier ruling here; they do not say how this lane goes on after this event.
+
 Background: the lane has a `STOP sonnet-fallback` that is due, and nothing else moves it. A pass tries again once a `Ruling:` answers this comment. It does not ask twice about one cause of one event.
 
 Cause: the host that runs the pass has no worktree of the lane.
@@ -9353,6 +9629,8 @@ Recommendation: A, because the work so far stays and only this cause holds it.
 
 Fails the two-way test: security and trust; only a person starts the senior of a security lane.
 
+Standing rulings: `skills/queue/SKILL.md` and any earlier ruling here; they do not say how this lane goes on after this event.
+
 Background: the lane has a `STOP sonnet-fallback` that is due, and nothing else moves it. A pass tries again once a `Ruling:` answers this comment. It does not ask twice about one cause of one event.
 
 Cause: the lane changes a file that the security test lists.
@@ -9367,6 +9645,8 @@ Options:
 Recommendation: B, because the Sonnet senior may not have a security lane.
 """
             file_text_with_opus = """Ask: how does this lane go on, since an unattended pass cannot start its Claude Sonnet senior?
+
+Standing rulings: `skills/queue/SKILL.md` and any earlier ruling here; they do not say how this lane goes on after this event.
 
 Background: the lane has a `STOP sonnet-fallback` that is due, and nothing else moves it. A pass tries again once a `Ruling:` answers this comment. It does not ask twice about one cause of one event.
 
@@ -9409,6 +9689,8 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
             expect('ask each cause', got, want)
             expect('ask whole text', (got['worktree'][0][0][2], got['security-file'][0][0][2]),
                    (worktree_text, file_text))
+            expect('ask with the two-way line is whole for the gate',
+                   shipped.ruling.lacks(got['security-file'][0][0][2], True), [])
 
             got, want, texts = {}, {}, {}
             for key in asks.SECURITY:
@@ -9747,6 +10029,8 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
 
             opus_event = f'plan-review {review_url}'
             opus_worktree_text = """Ask: how does this lane go on, since an unattended pass cannot start its Claude Opus senior?
+
+Standing rulings: `skills/queue/SKILL.md` and any earlier ruling here; they do not say how this lane goes on after this event.
 
 Background: the lane is security work, its Claude Opus senior is due, and nothing else moves it. A pass tries again once a `Ruling:` answers this comment. It does not ask twice about one cause of one event.
 
@@ -10171,6 +10455,8 @@ Recommendation: A, because the work so far stays and only this cause holds it.
             issue_event = f'label {labelled_at}'
             issue_text = """Ask: how does this issue go on, since an unattended pass cannot start its Claude Opus senior?
 
+Standing rulings: `skills/queue/SKILL.md` and any earlier ruling here; they do not say how this lane goes on after this event.
+
 Background: the issue carries the label `security`, so its lane takes a Claude Opus senior, and it has no pull request. The label `blocked` keeps it out of the ready list until this is ruled.
 
 Cause: two Opus seniors ended without moving the lane.
@@ -10240,7 +10526,7 @@ Recommendation: A, because the class of the issue stands and only this cause hol
                 failed_part = 'opus-failed 1 (nifeos/s#1 opus senior refused: nope)'
                 expect('opus issue three refused starts',
                        (seen, [post[0] for post in gh.posts],
-                        gh.posts[0][2].splitlines()[4] if gh.posts else None),
+                        gh.posts[0][2].splitlines()[6] if gh.posts else None),
                        ([[failed_part], [failed_part],
                          [failed_part, 'asked 1 (nifeos/s#1 starts)']], ['comment', 'label'],
                         'Cause: the launcher refused three starts of the Opus senior; the log of '
