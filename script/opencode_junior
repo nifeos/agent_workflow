@@ -367,17 +367,16 @@ orchestrator row of the seat `<S>` for that repository (`repo-owner:<owner>/<rep
 owner is the seat's own owner string, so `per_owner` bounds the lanes one seat runs at once, and
 its lane is the issue, so `status` lists it as `row <session> owner=opencode@<host>/<seat uuid>
 lane=<owner>/<repo>#<N> ...` for its whole run.
-The same `per_owner` value bounds seats per repository and a seat's lanes at once, so a host
-whose `per_owner` is below `[ledger] wip_limit` fills a seat's lanes only that far (the built-in
-default, 1, allows one). It is never queued: a refusal prints
-`opencode_junior: not admitted (<reason>); a seat lane is never queued` and exits 1, with
-nothing recorded. One such reason is `slots kept <n> for waiting work, <m> free`: a pass keeps
-those slots from new work (`script/orchestrator_pass.py`, "THE KEPT SLOTS"). The state names the
-issue under `issue` and the seat's session under `seat_session`. The name `--issue` and the term
-seat lane are provisional, minted 2026-12-21 (UTC) in nifeos/agent_workflow#320.
-When the seat's run ends, however it ends, its launcher stops every seat lane still running
-(`stop_seat_lanes`), so a seat launches nothing that outlives it. Its `wait` brief opens
-`lane <session> <succeeded|failed> <owner>/<repo>#<N>` and wakes no senior.
+The same `per_owner` value bounds seats per repository and a seat's lanes at once, so a host whose
+`per_owner` is below the free slots fills a seat's lanes only that far (the built-in default, 1,
+allows one). It is never queued: a refusal prints `opencode_junior: not admitted (<reason>); a seat
+lane is never queued` and exits 1, with nothing recorded. One such reason is `slots kept <n> for
+waiting work, <m> free`: a pass keeps those slots from new work (`script/orchestrator_pass.py`, "THE
+KEPT SLOTS"). The state names the issue under `issue` and the seat's session under `seat_session`.
+The name `--issue` and the term seat lane are provisional, minted 2026-12-21 (UTC) in
+nifeos/agent_workflow#320. When the seat's run ends, however it ends, its launcher stops every seat
+lane still running (`stop_seat_lanes`), so a seat launches nothing that outlives it. Its `wait`
+brief opens `lane <session> <succeeded|failed> <owner>/<repo>#<N>` and wakes no senior.
 
 `start <dir> <brief> --agent pull-request-reviewer --parent <uuid> [--model M]` is the other start
 allowed inside a launcher session (nifeos/agent_workflow#294): a lane's senior starts its plan or
@@ -763,11 +762,12 @@ scripts it calls in-process (`triage.py`, `deps.py`, `trust.py`) run `gh` withou
 stalled read there holds the line until `gh` gives up. When no count is kept, every session on the
 host waits for the one reader, so a stalled read holds `status --line` for all of them until `gh`
 gives up; nifeos/agent_workflow#417 is to bound those calls. The slots count is the runs the
-launcher admitted; a lane a seated owner launches with opencode's `subagent` action is not among
-them (nifeos/agent_workflow#306). The `tool_output` and `compaction` settings in
-`opencode/opencode.json` are global to every role run with this configuration directory, and when
-opencode's own model table gives a window not larger than the buffer, opencode falls back to its
-default threshold.
+launcher admitted, a seat's lanes among them (`skills/queue/SKILL.md`, "Seating owners"); an agent
+that an opencode `subagent` call starts inside a run is not. The `tool_output` and `compaction`
+settings in `opencode/opencode.json` are global to every role run with this configuration directory,
+and when opencode's
+own model table gives a window not larger than the buffer, opencode falls back to its default
+threshold.
 A Claude Code run writes an empty `.commands` file or none, since it is not opencode and its result
 object holds no command log; its session id (`--session-id`) is not one Claude Code can resume
 through `continue`, so a Claude Code session is never continued; Claude Code's own hook mints a
