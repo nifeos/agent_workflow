@@ -455,6 +455,14 @@ Apply these in nifeos and partsfoundry repositories; elsewhere apply only the re
 - **Blocking**: a verified defect, a broken repository rule, or an undecided question that fails
   the two-way test (`skills/writing/SKILL.md`, "Asking for a ruling"); the question is put on the
   item as an ask, never brought to a person in chat.
+
+  A finding that a standing ruling or a ratified convention already decides is work that applies the
+  standard: list it so, with the link, at the severity of the defect, and not as an open one-way
+  door. When the change itself fails the two-way test, name the category in the finding. The verdict
+  is then `needs the architect`, and the ask names the ruling, until a `Ruling:` with no
+  `(provisional)` mark covers the change. In dependency mode, flag every item that the checks flag,
+  whatever was ruled before. An outside review and a release review list such a finding the same
+  way.
 - **Should fix**: a real weakness that does not make the result wrong (a missing test for a stated
   behavior, a doc that misleads, a name that breaks the rules).
 - **Nit**: wording, style. Keep these few.

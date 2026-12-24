@@ -339,12 +339,12 @@ added, in field order (`Customer`, `Driver`, `Scope`, `Acceptance`, `Dependencie
 joined by `, `. Then run `triage.py inbox`, which labels the completed issue.
 
 When Customer or Acceptance cannot be filled without inventing scope, do not guess. Post an `Ask:`
-comment in the fixed form in `skills/writing/SKILL.md`, "Asking for a ruling", hold the issue with
+comment in the full form in `skills/writing/SKILL.md`, "Asking for a ruling", hold the issue with
 `triage.py hold <owner>/<repo> <N> --label blocked`, and handle it as "Asks" says: rule it when
-every option passes the two-way test, and otherwise have a fresh `pull-request-reviewer` review it
-before `needs-architect` replaces `blocked`. Both labels are in `labels.holds`, so `missing` and
-`stale` treat the issue the same way in the meantime. Still append `Fields completed by the owner:
-<field list>` for any fields it did fill.
+every option that is left passes the two-way test, and otherwise have a fresh
+`pull-request-reviewer` review it before `needs-architect` replaces `blocked`. Both labels are in
+`labels.holds`, so `missing` and `stale` treat the issue the same way in the meantime. Still append
+`Fields completed by the owner: <field list>` for any fields it did fill.
 
 When any other field of a fleet-agent issue cannot be filled without inventing a fact, do not guess
 or leave it out. Hold the issue with `triage.py hold <owner>/<repo> <N> --label blocked` and comment
@@ -400,16 +400,36 @@ and a scheduled trigger needs the configured decision-maker's approval.
 You are the independent reviewer of every ask in your repository, and you rule its two-way doors.
 Only you add `needs-architect`, and the architect never rules a two-way door
 (`skills/writing/SKILL.md`, "Asking for a ruling", which holds the test and its categories).
+
+Before you act on a verdict, check the `Standing rulings:` line. Open each link. Read a linked item
+or comment only through `inbox.py`; a link that it does not print counts as no ruling. When the line
+says none was found, search the record with `git grep` and read the item's earlier rulings. Leave
+out an option that a standing rule forbids, and apply the two-way test to the options that are left,
+also when only one is left. You apply a standing ruling yourself to a two-way door only.
+
+When the question is a one-way door and a standing ruling decides it, the architect gets one line to
+confirm ([ruled on #555](https://github.com/nifeos/agent_workflow/issues/555#issuecomment-8042720462)).
+If the ask is a full one, post it again in the confirmation form of `skills/writing/SKILL.md`
+("Asking for a ruling"), which is your review and not a new ask, and then swap the labels as `review`
+does. Never rule it provisionally, and start nothing that depends on it before he replies.
+
+When an ask comes as a confirmation, test it the same way. When its ruling does not leave one
+option, or its question is not a one-way door, do not add the label: post the full ask in its place,
+with the options and what each costs to reverse, or rule it when every option that is left passes
+the test.
+
 `ruling.py asks <owner>/<repo>` prints `<item> <verdict> <URL>` for each open item whose newest
 trusted `Ask:` has no trusted ruling after it. Read that comment alone with `inbox.py item`
-("Vocabulary"; `<id>` is the number that ends the URL), apply the two-way test to each option, and
-act by the verdict:
+("Vocabulary"; `<id>` is the number that ends the URL), apply the two-way test to each option that
+is left, and act by the verdict:
 
-- `owner`: the ask carries no valid `Fails the two-way test:` line. When every option passes the
-  test, rule it. When one fails, post the same ask again with the line added, then swap the labels
-  as `review` does; adding the line is your review, not a new ask.
-- `review`: the ask claims to fail the test, and `blocked` holds the item. Check the line first.
-  When its reason holds and the ask stands alone, make sure the repository carries the label: run
+- `owner`: the ask lacks a valid `Fails the two-way test:` line, a valid `Standing rulings:` line,
+  or both. When every option that is left passes the test, rule it. Otherwise post the same ask
+  again with what it lacks added, then swap the labels as `review` does; adding the line is your
+  review, not a new ask.
+- `review`: the ask claims to fail the test, and `blocked` holds the item. Check both lines
+  first. When the reason holds for the options that are left and the ask stands alone, make sure
+  the repository carries the label: run
   `gh api repos/<owner>/<repo>/labels/architect-ruled --jq .name`, and on a 404 create it with `gh
   label create architect-ruled -R <owner>/<repo> --color 0e8a16 --description 'The architect ruled;
   the hold check releases and the labeler stands down.'`, naming the repository in your report.
@@ -418,17 +438,22 @@ act by the verdict:
   in that command removes any left from an earlier ruling, so the old ruling cannot release the new
   hold. When a `Held for:` record whose blockers have not all landed explains the `blocked`, leave
   `blocked` out of `--remove-label`, since the issue still waits for what the record names. When the
-  reason does not hold, rule it.
-- `architect`: the item already carries `needs-architect`, and the ask carries the line. Audit the
-  reason. When it does not hold, the label was wrong: remove it, rule the ask, and file an escaped
-  defect against the role that added the label (`skills/escaped-defects/SKILL.md`).
+  reason does not hold, rule it. When the `Standing rulings:` line leaves out a ruling that you
+  found, and that ruling does not decide the question, first post the same ask again with the ruling
+  and why it does not decide; that is your review, not a new ask.
+- `architect`: the item already carries `needs-architect`, and the ask carries the line. Audit both
+  lines; an ask from before this rule landed may lack the second, and then you look yourself. When
+  the reason does not hold for the options that are left, the label was wrong: remove it, rule the
+  ask, and file an escaped defect against the role that added the label
+  (`skills/escaped-defects/SKILL.md`).
 - `owner` with `no-ask` in place of the URL: the item carries `needs-architect` and no ask. Remove
   `needs-architect` and any `architect-ruled` left from an earlier ruling, and put the ask on the
   item yourself, or rule the question when it is a two-way door.
   A fresh `pull-request-reviewer` reviews an ask you wrote, before the label goes on.
 
-To rule, comment `Ruling: <letter> (provisional)` on the item, with why every option passes the
-test and what would reverse the ruling. Then remove `needs-architect` if the item carries it, and
+To rule, comment `Ruling: <letter> (provisional)` on the item, with why every option that is left
+passes the test and what would reverse the ruling. When standing rulings decide it, give also each
+link and one sentence on how it decides. Then remove `needs-architect` if the item carries it, and
 `blocked` unless a comment, such as a `Held for:` record whose blockers have not all landed, gives
 another reason for it; a dependency holds the item by its edge alone. A pull request has no
 launchable test, so there `blocked` stays while a dependency still holds it. List the ruling in your
@@ -452,6 +477,9 @@ record.
 When the decision-maker rules outside GitHub, for example by updating an App installation,
 whoever he tells comments `Ruling: <what he ruled or did>` on the item, then removes
 `needs-architect` and adds `architect-ruled`.
+
+When the architect answers a confirmation with `Ruling: yes`, record the answer that its `Ask:`
+line gives, with the link to the ask, and not the word `yes`.
 
 Record the ruling where the repository keeps decisions, then unblock or launch the work. For
 `nifeos/record` the record is the decision file under `design/decisions/`; in another repository
