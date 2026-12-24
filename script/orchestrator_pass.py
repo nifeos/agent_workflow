@@ -235,16 +235,16 @@ started no lane, save one that the cap stopped), has not changed since the full 
 (`nothing-new`: `RECHECK_MINUTES`, or `CHANGED_MINUTES` whatever changed), or has nothing counted
 (`no-work`); save a repository with a due `main-red` issue, which is never dropped for `resting`,
 `nothing-new` or `no-work`. The others are taken one at a time, one never tried first and the one
-tried longest ago next. A repository qualifies for a ready issue that passes tests 1 to 4 of the launchable test, for
-an ask that waits on the owner or, when it has neither, for an untriaged issue that an owner can act
-on (`triage.for_owner`). Over a `claude_seniors` of 0, a ready issue with the label `security` gives
-no work, since no seat can start a senior for it. So there are two rounds over the candidates in the same order: the first
-for ready issues and asks, the second, over those it found nothing in, for untriaged issues. The
-same untriaged issues, with the same bodies and labels, get `UNTRIAGED_SEATS` seats and then none
-for `UNTRIAGED_HOURS` (`untriaged-rests`), since a seat that starts no lane would otherwise be
-started again at every rest. Just before a start the slots are read again. Each seat starts with the
-launcher of the checkout that `run_root` gives, in it. A start that does not answer with a session
-ends the step.
+tried longest ago next. A repository qualifies for a ready issue that passes tests 1 to 4 of the
+launchable test, for an ask that waits on the owner or, when it has neither, for an untriaged issue
+that an owner can act on (`triage.for_owner`). Over a `claude_seniors` of 0, a ready issue with the
+label `security` gives no work, since no seat can start a senior for it. So there are two rounds
+over the candidates in the same order: the first for ready issues and asks, the second, over those
+it found nothing in, for untriaged issues. The same untriaged issues, with the same bodies and
+labels, get `UNTRIAGED_SEATS` seats and then none for `UNTRIAGED_HOURS` (`untriaged-rests`), since a
+seat that starts no lane would otherwise be started again at every rest. Just before a start the
+slots are read again. Each seat starts with the launcher of the checkout that `run_root` gives, in
+it. A start that does not answer with a session ends the step.
 
 A red main lifts a rest. An open issue with the label `main-red`, by an author that
 `trust.author_trusted` accepts, says that main is red in its repository. It is due when it has none
@@ -273,15 +273,15 @@ a listed repository is left out before the lease issue, the probe and the holds,
 it for no issue and no ask, reads nothing of it and writes no hold issue there; when no repository
 is left, the step ends. A seat that is already queued is still started. `seat_first`: the listed
 repositories that pass the tests above come first, in the list's order, save a repository with a due
-`main-red` issue, which comes before them, and the others follow as before; a listed one that is left out stays left out. `seats_max`: while that many owner seats run
-or are queued on the host, whoever started them, each candidate is left out, for an ask too. The cap
-on unfinished pull requests (`unfinished_limit` and `unfinished_exempt`,
-`script/unfinished_cap.py`): a ready or an untriaged issue gives a repository work only when the
-launcher would start its lane, so it is exempt, or the count that the pass reads once is under the
-limit, or another exception of the launcher holds. A count that cannot be read is at the limit. An
-ask still seats an owner at the cap. A repository whose check the cap cut short is not checked in
-full again while the pass is at the cap and its entry of `checked` would stand, and is checked in
-the first pass under it.
+`main-red` issue, which comes before them, and the others follow as before; a listed one that is
+left out stays left out. `seats_max`: while that many owner seats run or are queued on the host,
+whoever started them, each candidate is left out, for an ask too. The cap on unfinished pull
+requests (`unfinished_limit` and `unfinished_exempt`, `script/unfinished_cap.py`): a ready or an
+untriaged issue gives a repository work only when the launcher would start its lane, so it is
+exempt, or the count that the pass reads once is under the limit, or another exception of the
+launcher holds. A count that cannot be read is at the limit. An ask still seats an owner at the cap.
+A repository whose check the cap cut short is not checked in full again while the pass is at the cap
+and its entry of `checked` would stand, and is checked in the first pass under it.
 
 The words for a repository that these leave out are `seat-skip`, `seats-max` and `cap`. A dry run
 prints `skip <repository> <word>`, and the line of the pass has, after the tally, one part for each
