@@ -47,8 +47,8 @@ Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#526: this mo
 `SONNET_ASK`, `REFUSED`, `CAUSES`, `SECURITY`, `RUNS`, `REASONS`, `EVENT`, `cause_of`, `event_of`,
 `sonnet_text`, `asked`, `post` and the words `asked`, `ask-failed`, `ask-label-failed` and
 `ask-cap`. Provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495: `OPUS_ASK`,
-`ASKED_BY`, `NAMES`, `FULL`, `cause_text`, `plain`, `passes_by`, `opus_text`, `text_of` and the
-cause `list`.
+`ASKED_BY`, `NAMES`, `FULL`, `CLOSE`, `CLEAR`, `cause_text`, `plain`, `passes_by`, `opus_text`,
+`text_of` and the cause `list`.
 """
 
 import re
@@ -93,7 +93,6 @@ REASONS = (
 # `None` stands where the state of a junior whose launcher died keeps no end time
 EVENT = re.compile(r'stop [0-9TZ:-]+|(?:plan|final)-review https://github\.com/[\w./#-]+'
                    r'|junior ses_[0-9a-f]{26} (?:[0-9TZ:-]+|None)')
-
 
 # the last option of each ask, and the recommendation to clear the cause
 CLOSE = '- C. Close the pull request. Cost to reverse: reopening it.'
@@ -178,10 +177,10 @@ def opus_text(key, event):
     options = ('Options:',
                '- A. Clear the cause, then post the ruling, and a pass starts the Opus senior. For '
                'a missing worktree, add one of the branch on that host. For two seniors that '
-               'ended, '
-               'say in the ruling what is left to do. For three refused starts, read the log of '
-               'the pass on that host and remove the reason it gives. For a list that is too long, '
-               'divide the pull request. Cost to reverse: nothing outside this pull request.',
+               'ended, say in the ruling what is left to do. For three refused starts, read the '
+               'log of the pass on that host and remove the reason it gives. For a list that is '
+               'too long, divide the pull request. Cost to reverse: nothing outside this pull '
+               'request.',
                '- B. A person takes the lane over with a Claude Opus senior that the person '
                'starts, and puts the new owner on the owner line before the ruling is posted. '
                'Cost to reverse: nothing outside this pull request.',
