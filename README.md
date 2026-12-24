@@ -176,6 +176,104 @@ fails when a role has no route, when a routed model has no `TRAILERS` row, or wh
 `opencode/opencode.json` does not pin it to one host. A role or model outside the table is refused,
 never replaced by a default. `agents/README.md` carries the same table.
 
+## What serves the Flash routes
+
+`flash_host`, in `[host]` of the host's policy file (`~/.config/agent_workflow/orchestrator.toml`),
+names what on the Vercel AI Gateway serves both Flash models. It covers every run that
+the launcher starts or continues on that machine, and the subagents inside them. No host
+outside the value is ever tried.
+
+| value | what pays |
+|---|---|
+| `token-pass` (the default) | the monthly Token Pass |
+| `token-pass-then-deepinfra` | the Token Pass first, on each call; the prepaid AI Gateway Credits, at DeepInfra's price, for each call that the pass does not serve |
+| `deepinfra` | the prepaid AI Gateway Credits, at DeepInfra's price |
+
+Any other value makes the policy file bad: nothing starts or continues, and the message names the
+values that are allowed. To allow another host, add a value to `FLASH_HOSTS` in
+`script/orchestrator.py`.
+
+With `token-pass-then-deepinfra` the gateway moves a call on to DeepInfra after any error from the pass:
+the used-up month, but also a rate limit or an overload. That call spends credit although the pass
+still has some left, and it pays for its whole input uncached, about 0.01 USD for 100,000 tokens. The
+next call tries the pass first again. The launcher turns the gateway's session affinity off for this,
+which would otherwise keep a session on DeepInfra after one such call. When the pass renews, it pays
+again by itself.
+
+### Turning prepaid credit on
+
+Check first:
+
+1. The code is there. `script/opencode_junior status` ends its `policy` line with
+   `flash_host=token-pass`, run from the commit that the fleet runs ("The promoted commit") and from
+   every other checkout on the machine that starts runs. A checkout without the key refuses the
+   whole file once the key is in it.
+2. There is credit. The AI Gateway tab of Vercel's dashboard shows the balance at the top right.
+3. The balance is the limit. On the same page auto-reload is off, or has a monthly limit you accept.
+   The launcher does not read this balance, so a budget on the API key is a second limit. Once it is
+   reached, the gateway refuses every call on that key with a 402, which may include calls that the
+   pass would pay for, until the budget resets or is raised. The request that crosses it can still
+   finish. Note the balance: you compare with it below.
+4. The API key that opencode uses is a standard AI Gateway key. A key scoped to the Token Pass is
+   refused on every other host.
+5. The team's settings allow DeepInfra. Vercel does not promise zero data retention at a host other
+   than the Token Pass unless team-wide zero data retention is on. If it is on, or if the team has a
+   provider allowlist, check that DeepInfra is still allowed, or the calls it should serve are refused.
+
+Then add the line to the policy file, under `[host]`:
+
+    flash_host = "token-pass-then-deepinfra"
+
+It can go in before the pass is used up, so that nothing is refused on the day. `"deepinfra"` instead
+leaves the pass alone and spends credit at once. Run `script/opencode_junior status` and read the value
+at the end of the `policy` line.
+A run that is already going keeps the host it began with. Every later start and `continue` uses the
+new one, and nothing needs a restart. The first call of a continued session pays the full input
+price, since the new host has none of it cached.
+
+Where the passes start the work, wait for them: after the provider has refused a run, a pass starts
+nothing new for up to 30 minutes after the last refusal, and then makes one start to see that it is
+answered. The rest follows in the next passes.
+
+### The first check: cached input is billed as cached
+
+About 97 of every 100 tokens the fleet sends are cached input, so a host that does not cache, or
+bills cached input at the full price, costs about fourteen times as much for the same work. Check
+this on the first run that has made ten calls or more at DeepInfra, before the fleet runs on:
+
+1. Open the Logs page of the AI Gateway tab. A request appears there after about 90 seconds. The
+   Provider column says who served it: DeepInfra, or Vercel Token Pass while the pass still pays. With
+   `token-pass-then-deepinfra`, a request at DeepInfra before the pass is used up is one that the pass
+   failed; more than a few of them means that credit is being spent early.
+2. Open one of the run's later requests, not its first. Under Usage, the cache-read tokens must be
+   most of the input. If they are zero or small on each later request, the host is not caching.
+3. Under Cost, the cache-read line must be about 0.003 USD per million tokens, not 0.098. As an
+   example, 100,000 cached, 3,000 uncached and 500 output tokens cost about 0.0007 USD, and about
+   0.0102 USD when the cache is not used.
+4. After an hour, compare the balance with the one you noted.
+
+The `tokens` line that the launcher prints at the end of a run gives the same split for the whole
+run (`input=` is the uncached part, `cache_read=` the cached part). Do not use its `cost` line,
+which is opencode's own sum at another price. If cache reads
+are low under `token-pass-then-deepinfra` and the pass is used up, set `flash_host = "deepinfra"` and
+check again: that value leaves the gateway's session affinity on, which keeps a session on the account
+that holds its cache. Set it back when the pass renews. If any of the four is still wrong, turn it off.
+
+### Turning it off
+
+Delete the line, or set `flash_host = "token-pass"`, and read `flash_host=token-pass` in
+`script/opencode_junior status`. Runs that are going finish on the host they began with, and so keep
+spending credit until they end; `script/opencode_junior status` lists them. Take the line out
+before a rollback to a commit that does not have the key.
+
+### What it does not cover
+
+- The orchestrator's own session ("The orchestrator"), which a person starts without the launcher.
+  It carries no pin, so the gateway chooses its host, and it can spend prepaid credit when there is
+  any, whatever `flash_host` says.
+- A run on another model that a person names with `--model`, such as one on OpenRouter.
+- The canary ("The canary"), which stays on `token-pass` and fails while the pass is used up.
+
 ## The rule hook
 
 `script/hooks/refuse-rule-breaks` is a Claude Code `PreToolUse` hook on Bash. Before the command
