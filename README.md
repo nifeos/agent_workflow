@@ -176,6 +176,106 @@ fails when a role has no route, when a routed model has no `TRAILERS` row, or wh
 `opencode/opencode.json` does not pin it to one host. A role or model outside the table is refused,
 never replaced by a default. `agents/README.md` carries the same table.
 
+## What serves the Flash routes
+
+`flash_host`, in `[host]` of the host's policy file (`~/.config/agent_workflow/orchestrator.toml`),
+names what on the Vercel AI Gateway serves both Flash models. It covers every run that
+the launcher starts or continues on that machine, and the subagents inside them. No other host is
+tried for these two models.
+
+| value | what pays |
+|---|---|
+| `token-pass` (the default) | the monthly Token Pass |
+| `token-pass-then-deepinfra` | the Token Pass first, on each call; the prepaid AI Gateway Credits, at DeepInfra's price, for each call that the pass does not serve |
+| `deepinfra` | the prepaid AI Gateway Credits, at DeepInfra's price |
+
+Any other value makes the policy file bad: nothing starts or continues, and the message names the
+values that are allowed. To allow another host, add a value to `FLASH_HOSTS` in
+`script/orchestrator.py`.
+
+With `token-pass-then-deepinfra` the gateway moves a call on to DeepInfra after any error from the pass:
+the used-up month or, on the smaller plan, the used-up 5-hour window, but also a rate limit or an
+overload. That call spends credit although the pass may still have some left, and it pays for its
+whole input uncached, about 0.01 USD for 100,000 tokens. The next call tries the pass first again. The launcher turns the gateway's session affinity off for this,
+which would otherwise keep a session on DeepInfra after one such call. When the pass renews, it pays
+again by itself.
+
+### Turning prepaid credit on
+
+Check first:
+
+1. The code is there. `script/opencode_junior status` ends its `policy` line with
+   `flash_host=token-pass`, run from the commit that the fleet runs ("The promoted commit") and from
+   every other checkout on the machine that starts runs. A checkout without the key refuses the
+   whole file once the key is in it.
+2. There is credit. The AI Gateway tab of Vercel's dashboard shows the balance at the top right.
+3. The balance is the limit. On the same page auto-reload is off, or has a monthly limit you accept.
+   The launcher does not read this balance, so a budget on the API key is a second limit. Once it is
+   reached, the gateway refuses every call on that key with a 402, which may include calls that the
+   pass would pay for, until the budget resets or is raised. The request that crosses it can still
+   finish. Note the balance: you compare with it below.
+4. The API key that opencode uses is a standard AI Gateway key. A key scoped to the Token Pass is
+   refused on every other host.
+5. The team's settings allow DeepInfra. Vercel does not promise zero data retention at a host other
+   than the Token Pass unless team-wide zero data retention is on. If it is on, or if the team has a
+   provider allowlist, check that DeepInfra is still allowed, or the calls it should serve are refused.
+
+Then add the line to the policy file, under `[host]`:
+
+    flash_host = "token-pass-then-deepinfra"
+
+It can go in before the pass is used up, so that nothing is refused on the day. `"deepinfra"` instead
+leaves the pass alone and spends credit at once. Run `script/opencode_junior status` and read the value
+at the end of the `policy` line.
+A run that is already going keeps the host it began with. Every later start and `continue` uses the
+new one, and nothing needs a restart. The first call of a continued session pays the full input
+price, since the new host has none of it cached.
+
+Where the passes start the work, wait for them: after the provider has refused a run, a pass starts
+nothing new for up to 30 minutes after the last refusal, and then makes one start to see that it is
+answered. The rest follows in the next passes.
+
+### The first check: cached input is billed as cached
+
+About 97 of every 100 tokens the fleet sends are cached input, so a host that does not cache, or
+bills cached input at the full price, costs about fourteen times as much for the same work. Check
+this on the first run that has made ten calls or more at DeepInfra, before the fleet runs on:
+
+1. Open the Logs page of the AI Gateway tab. A request appears there after about 90 seconds. The
+   Provider column says who served it: DeepInfra, or Vercel Token Pass while the pass still pays. With
+   `token-pass-then-deepinfra`, a request at DeepInfra before the pass is used up is one that the pass
+   failed; more than a few of them means that credit is being spent early.
+2. Open one of the run's later requests, not its first. Under Usage, the cache-read tokens must be
+   most of the input. If they are zero or small on each later request, the host is not caching.
+3. Under Cost, the cache-read line must be about 0.003 USD per million tokens, not 0.098. As an
+   example, 100,000 cached, 3,000 uncached and 500 output tokens cost about 0.0007 USD, and about
+   0.0102 USD when the cache is not used.
+4. After an hour, compare the balance with the one you noted.
+
+The `tokens` line that the launcher prints at the end of a run gives the same split for the whole
+run (`input=` is the uncached part, `cache_read=` the cached part). Do not use its `cost` line,
+which is opencode's own sum at another price. If cache reads
+are low under `token-pass-then-deepinfra` and the pass is used up, set `flash_host = "deepinfra"` and
+check again: that value leaves the gateway's session affinity on, which keeps a session on the account
+that holds its cache. Set it back when the pass renews. If any of the four is still wrong, turn it off.
+
+### Turning it off
+
+Delete the line, or set `flash_host = "token-pass"`, and read `flash_host=token-pass` in
+`script/opencode_junior status`. Runs that are going finish on the host they began with, and so keep
+spending credit until they end; `script/opencode_junior status` lists them. Take the line out
+before a rollback to a commit that does not have the key.
+
+### What it does not cover
+
+- The orchestrator's own session ("The orchestrator"), which a person starts without the launcher.
+  It carries no pin, so the gateway chooses its host, and it can spend prepaid credit when there is
+  any, whatever `flash_host` says.
+- A run on another model that a person names with `--model`, such as one on OpenRouter.
+- A subagent call that names another model in its `model` argument. That model has no pin, so the
+  gateway chooses its host, and it can spend prepaid credit, whatever `flash_host` says.
+- The canary ("The canary"), which stays on `token-pass` and fails while the pass is used up.
+
 ## The rule hook
 
 `script/hooks/refuse-rule-breaks` is a Claude Code `PreToolUse` hook on Bash. Before the command
@@ -454,33 +554,43 @@ The repo owner of that repository runs it at most once a day.
 ## The sandbox
 
 `script/sandbox run --session NAME [--read-only PATH]... [--pass-environment NAME]... [--chdir PATH]
-[--memory SIZE] -- COMMAND` starts a command under rootless podman in a session directory
-`<root>/<NAME>`, which is also its `HOME` and working directory: the session directory read-write at
-the same path and owned by the caller's uid, each `--read-only` path read-only at the same path (and
-only paths inside the home directory are accepted), `/usr` and the merged-`/usr` links and a fixed
-list of `/etc` entries read-only, a root directory that is an empty directory of the script's own so
-nothing comes from an image and the root file system read-only, podman's own `/proc` in its own PID
-namespace with `/proc/keys` masked, a `/dev`, a read-only `/sys`, a read-only `/dev/shm` and an
-empty writable `/tmp`, so `/tmp` and the session directory are the only places it can write, no
-network at all, no capability and no new privilege, podman's default seccomp profile extended to
-refuse the kernel keyring calls, the namespace and mount calls, the process inspection calls and the
-kernel and system administration calls, and an environment built from nothing but `PATH`, `HOME`,
-`TMPDIR`, `LANG`, `TERM`, `USER`, `LOGNAME` and the names passed, to which podman adds
-`HOSTNAME=sandbox`. A memory limit (`--memory`, default `8g`) and 4096 processes bound it. A
-caller's `systemd-run --scope -p MemoryMax=` does not bound a podman container, so `--memory` does.
-podman starts with an environment and a configuration of the script's own, so nothing of the
-caller's reaches it. It is layer 2 of #158, tracked in #242. The network allowlist is part 2:
-`script/sandbox_egress.py` holds its proxy and its forwarder, and `run` does not use them yet.
+[--memory SIZE] [--egress github] -- COMMAND` starts a command under rootless podman in a session
+directory `<root>/<NAME>`, which is also its `HOME` and working directory: the session directory
+read-write at the same path and owned by the caller's uid, each `--read-only` path read-only at the
+same path (and only paths inside the home directory are accepted), `/usr` and the merged-`/usr`
+links and a fixed list of `/etc` entries read-only, a root directory that is an empty directory of
+the script's own so nothing comes from an image and the root file system read-only, podman's own
+`/proc` in its own PID namespace with `/proc/keys` masked, a `/dev`, a read-only `/sys`, a read-only
+`/dev/shm` and an empty writable `/tmp`, so `/tmp` and the session directory are the only places it
+can write, no network, and no way out unless `--egress github` is given, no capability and no new
+privilege, podman's default seccomp profile extended to refuse the kernel keyring calls, the
+namespace and mount calls, the process inspection calls and the kernel and system administration
+calls, and an environment built from nothing but `PATH`, `HOME`, `TMPDIR`, `LANG`, `TERM`, `USER`,
+`LOGNAME` and the names passed, to which podman adds `HOSTNAME=sandbox`. A memory limit (`--memory`,
+default `8g`) and 4096 processes bound it. A caller's `systemd-run --scope -p MemoryMax=` does not
+bound a podman container, so `--memory` does. podman starts with an environment and a configuration
+of the script's own, so nothing of the caller's reaches it. `catatonit`, which the podman package of
+a distribution recommends or requires, must be installed, and `run` passes a signal on and leaves no
+container behind. It is layer 2 of #158, tracked in #242. The network allowlist is part 2:
+`script/sandbox_egress.py` holds its proxy and its forwarder, and `run --egress github` uses them.
 
 `script/sandbox_egress.py` is an HTTP CONNECT proxy that listens on a Unix socket outside a
 sandbox. It admits `github.com` and `api.github.com` on port 443, as exact names, connects only to
 a public address and logs one line for each request. The model hosts are not among the two: a
 proxy of this kind cannot read what TLS carries, so it limits a session to a front end and not to a
 site, and the front ends of the model hosts also serve other sites.
-`script/sandbox_egress.py forward --socket PATH -- COMMAND` is the other end, for the first process
-inside the sandbox: it listens on the loopback, offers itself as `HTTPS_PROXY` and carries each
+`script/sandbox_egress.py forward --socket PATH -- COMMAND` is the other end, inside the sandbox: it
+listens on the loopback, offers itself as `HTTPS_PROXY` and carries each
 connection to that socket. It decides nothing, since the boundary is the sandbox's lack of a
-network and the proxy outside. Nothing uses the module yet.
+network and the proxy outside.
+
+`script/sandbox run --egress github` gives one run a way to `github.com` and `api.github.com` on
+port 443 and to nothing else. The launcher starts the proxy before podman, in its own process, on a
+Unix socket in a directory of this run alone, which it binds read-only at `/run/egress`. The sandbox
+still has no network, so that socket is the only way out, and `forward`, from a copy of the module
+in that directory, runs the command with `HTTPS_PROXY` set. The log of a session name is
+`<root>/.egress/<session>.log` and stays after the run. A program that does not read `HTTPS_PROXY`,
+such as `git` over SSH, reaches nothing. No launcher passes the option yet.
 
 Everything a sandbox writes is tainted: a process outside a sandbox never runs git, opencode, an
 editor or anything else that reads repository configuration or hooks in a session directory,
@@ -493,7 +603,8 @@ fixed `PATH` and nothing else from the caller, and the script runs in Python's i
 where the host's sockets and processes live, and a bound socket crosses every namespace.
 
 Check it on your machine with `script/sandbox probe`, adding `--private <path>` for each private
-directory of your own. It prints one line per attempt, and exit 0 means every expected attempt held
+directory of your own, and `--egress github` to measure the option too. It prints one line per
+attempt, and exit 0 means every expected attempt held
 and each `--private` path was both present on the host and refused inside. The `write home` line
 reads `observed` `refused` because the root file system gives a write nowhere to land, and its
 `verdict` `ok` because it is judged on the host too, where no file appeared. The `env canary` line
@@ -552,6 +663,20 @@ Measured on 2026-12-22 (UTC) from nifeos/agent_workflow@`b7650a63d383` on a Linu
 | `trace process` | refused | refused | ok |
 | `process memory` | refused | refused | ok |
 
+`script/sandbox probe --egress github` prints the lines above and then these. Measured on 2026-12-24
+(UTC) from nifeos/agent_workflow@`54fc8f4a26d6` on a Linux host.
+
+| attempt | expected | observed | verdict |
+|---|---|---|---|
+| `egress github` | allowed | allowed | ok |
+| `egress github-api` | allowed | allowed | ok |
+| `egress other-host` | refused | refused | ok |
+| `egress model-host` | refused | refused | ok |
+| `egress other-port` | refused | refused | ok |
+| `egress address` | refused | refused | ok |
+| `egress write` | refused | refused | ok |
+| `egress log` | refused | refused | ok |
+
 The BUGS paragraph in `script/sandbox` lists what the boundary does not do.
 
 ## Bracketed lanes
@@ -585,6 +710,13 @@ session and model, the commits, the launcher's summary (tokens and cost included
 last message. It also names the commands file, which lists each shell command the junior ran with
 its exit code and no output. The returning senior never reads the junior's transcript. The format
 is at the top of `script/opencode_junior`.
+
+A parent ends one run with `script/opencode_junior stop <session> --parent <uuid>`. Only the agent
+that the ledger records as the run's parent may, and a run with no parent is ended by a person. The
+waiter's brief then says `stopped by <uuid>`, so that the next senior does not continue the run. An
+agent that stops a detached junior runs `script/orchestrator take <session>` next, takes the owner
+line back on `taken` or `untracked`, and keeps it until it hands off again or puts an ask, so that no
+pass starts a senior for that end.
 
 Some work stays on Claude:
 
@@ -709,14 +841,14 @@ RETURNS"). It starts the Sonnet senior of a lane with `STOP sonnet-fallback` on 
 answered review and after its junior's end (`script/orchestrator_sonnets.py`, "THE SONNET SENIORS"),
 and, over a `claude_seniors` of 0, the Opus senior of a security lane after an answered review and
 after its junior's end ("THE OPUS SENIORS" there). Where only a person or another agent can clear
-what stops the start of a Sonnet senior, it asks on the pull request. It returns a senior while a
-sweep runs too, and an agent that routes an ended junior itself runs `script/orchestrator take
-<session>` first. A pass calls no model and waits for no run. A person runs it, or the timer below,
-once a person has turned that on. Like `pause` and `start`, it is refused inside a session the
-launcher started. `script/orchestrator pass --dry-run` prints what a pass would do, starts nothing
-and is allowed there. `script/orchestrator status` also prints the last pass, and `checkout not
-moved since <time> (<why>)` when passes have not moved the checkout for more than 30 minutes. That
-line does not say that the checkout is behind main.
+what stops the start of a Claude senior, Sonnet or Opus, it asks on the pull request. It returns a
+senior while a sweep runs too, and an agent that routes an ended junior itself runs
+`script/orchestrator take <session>` first. A pass calls no model and waits for no run. A person runs
+it, or the timer below, once a person has turned that on. Like `pause` and `start`, it is refused
+inside a session the launcher started. `script/orchestrator pass --dry-run` prints what a pass would
+do, starts nothing and is allowed there. `script/orchestrator status` also prints the last pass, and
+`checkout not moved since <time> (<why>)` when passes have not moved the checkout for more than 30
+minutes. That line does not say that the checkout is behind main.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the
@@ -1100,6 +1232,16 @@ back.
 (#170, meet outside issues with a low-privilege intake agent): in a day, 30 sessions in all, 5 for
 one account and 3 for one item. The record is `agent_workflow/intake.json` under `$XDG_STATE_HOME`,
 or `~/.local/state`. Nothing starts the role yet.
+
+`agents/intake/scripts/intake_read.py` prints the session's item and its newest 20 comments as a
+person sees them, each line of their text behind `| `, and records what it removed. It takes no
+target. The item is cut at 16,000, a comment at 4,000 and the output at 24,000, counted as bytes
+plus 16 a line. A pull request's diff, commits and reviews are not read.
+
+`agents/intake/scripts/intake_write.py` takes an agent's answers as one JSON object on standard
+input, builds one comment from them as plain text, and writes once for each session. It takes no
+target. The code derives the labels from the answers, and leaves off one that the repository does
+not define.
 
 ## Starting context
 

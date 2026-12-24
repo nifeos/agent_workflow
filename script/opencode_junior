@@ -27,6 +27,7 @@
                                  --pull-request OWNER/REPO#N [--timeout SECONDS]
     script/opencode_junior junior-start <session>
     script/opencode_junior withdraw <session>
+    script/opencode_junior stop <session> --parent <uuid>
     script/opencode_junior status [--line]
     script/opencode_junior --selftest
 
@@ -38,7 +39,12 @@ with `OPENCODE_CONFIG_DIR` at this repository's `opencode/`, which holds the mod
 agents this repository runs under opencode and the `rule_hook` plugin. It removes
 `OPENCODE_CONFIG_CONTENT` from the environment of every opencode run it starts: the orchestrator's
 own session is started with that variable naming its default agent, its shells pass it on, and a
-run it started would otherwise load the orchestrator as its default.
+run it started would otherwise load the orchestrator as its default. When the policy's `flash_host`
+names another host than `token-pass` (`script/orchestrator.py`, `FLASH_HOSTS`), the launcher sets
+the variable itself, to JSON that pins every `vercel` model of `opencode/opencode.json` to the hosts
+of that value, in order, with the gateway's session affinity off where there is more than one. A
+`start` and a `continue` read the value when they run, so a queued start reads it when `drain` lets
+it go, and a bad policy file stops both.
 
 The opencode binary is `$OPENCODE_BIN` when set, else `opencode` on `PATH`, else
 `~/.opencode/bin/opencode`; none found is exit 1 with `opencode_junior: opencode not found`.
@@ -235,14 +241,32 @@ one after the reviews, as `hand-off <session> owner=<owner> pull_request=<pr> ki
 requested=<time> worktree=<path>`, and each taken one that has not finished as `hand-off-starting
 ...`.
 
+`stop <session> --parent <uuid>` ends a run of this launcher for the agent that started it, and
+prints `stopped <session>` when the run has ended. Only the agent that the ledger records as the
+run's parent may: an ancestor further up is refused, and so is the agent of a session that only
+continued the run. Inside a session that the launcher started, `--parent` must be that session's own
+agent, read from the process table as `hand-off` reads it; outside one, nothing proves the name.
+`--parent none` is refused, since a run with no parent was started by a person or a pass, and a
+person ends it. Refused too are a session the ledger does not know, a run that is not going (one
+that waits in the queue, is handed off or is only just admitted among them), a run whose launcher
+the process table does not show and a launcher pid that a row of another session holds. `stop` sends
+that launcher SIGTERM, never SIGKILL, with the functions of `script/orchestrator_stop.py`, and waits
+up to its `ENDING_SECONDS` for the run to end.
+A launcher ends its own tree on SIGTERM, and a seat's lanes end with it. Before the signal, `stop`
+writes `<session>.stop` beside the session states, `{"by", "at", "pid"}`, so that no waiter sees the
+end without it: `wait` then prints `exit <x>, stopped by <uuid>`, and with `--line`
+`stopped-by=<uuid>`, for a run whose launcher has the mark's pid and whose exit is not 0. A second
+`stop` within `ENDING_SECONDS` of the mark sends no second signal and waits. The exit code is 0 when
+the run ended, and 1 for every refusal and for a run that still runs at the limit.
+
 `start` is the host's one fork point and takes its limits from the orchestrator
 (`script/orchestrator.py`, imported through `load_orchestrator()`). The gate comes first: while
 `script/orchestrator pause` holds, `start`, `continue`, `drain` and `junior-start` refuse before
 they read or rename a file, read the credit or mint an agent, with the first line on stderr saying
 `the fleet is paused since <time>; a person runs script/orchestrator start` and exit 2; a gate that
 closes between that test and `admit` or `drain` refuses the same way. `mint`, `hand-off`,
-`withdraw`, `wait`, `status`, `agent` and `check` read no gate, since they start nothing, and a
-start that `drain` admitted does not test the gate again. The policy is the TOML file
+`withdraw`, `stop`, `wait`, `status`, `agent` and `check` read no gate, since they start nothing,
+and a start that `drain` admitted does not test the gate again. The policy is the TOML file
 `$AGENT_WORKFLOW_ORCHESTRATOR` names, else `$XDG_CONFIG_HOME/agent_workflow/orchestrator.toml`,
 else the built-in defaults (slots 4, one session per owner, a 10 GB floor, a 1.00 USD reserve, no
 prune command). Before minting, `start` reads the provider credit and refuses a remaining amount
@@ -326,12 +350,13 @@ queue counts are those `status` prints. The launchable count is the issues that 
 of the launchable test in `agents/repo-owner.md` ("The top-up"), across every repository in nifeos
 and partsfoundry with an open `repo-ledger` issue. The tests are read by calling `triage.py`,
 `deps.py` and `trust.py` in `agents/repo-owner/scripts/` in-process. The cost is one search; one
-issue-list read per repository with a ledger; two more reads (open issues and open pull requests)
-per repository with a ready issue; one member-list read per trust organization; and up to two
-reads per ready issue that passes test 3 (more only for an outside issue carrying the accepting
-label). The reads run on up to `LAUNCHABLE_WORKERS` threads, and the time grows with the ready
-issues. That read costs about 113 GraphQL points and 45 REST requests and no start is decided on
-it, so it is read at most once every `LAUNCHABLE_SECONDS` for the whole host: `kept_launchable`
+issue-list read per repository with a ledger; one member-list read per trust organization and at
+most `pull_request_reads_per_run` reads of outside pull requests, for the whole run; two more
+reads (open issues and open pull requests) per repository with a ready issue, and there one read
+per distinct blocker; and up to two reads per ready issue that passes test 3 (more for each open
+outside issue carrying the accepting label). The reads run on up to `LAUNCHABLE_WORKERS`
+threads, and the time and the cost grow with the ready issues. No start is decided on the count, so
+it is read at most once every `LAUNCHABLE_SECONDS` for the whole host: `kept_launchable`
 keeps the count in `launchable.json` beside the orchestrator's state file, with the times it was
 read and tried, and returns it until then, whether the last try succeeded or was refused. The line
 prints a kept count with its age, `launchable 12 (3 min old)`; a count this run read prints
@@ -673,22 +698,47 @@ leaves an orphan that exits at once, which must be gone while the run still last
 that run must report opencode's own exit code, 3. On Linux it also runs `run_junior` in process with
 opencode's exit status left uncollected for 1.5 s, and the run must still report 3.
 
+It also runs `stop` against detached and foreground runs of `fake_opencode`: the parent ending its
+run and `wait` saying who stopped it, each refusal (another agent, a grandparent, no parent, a run
+that has ended, one only minted and an unknown one), a launched session held to its own runs over a
+made-up process table with an opencode and a Claude Code senior, no second signal within the limit,
+the mark written before the signal, a launcher the table does not show, a pid that another session
+holds, a signal that is not permitted, a launcher that is gone at the signal, a damaged
+orchestrator state, a ledger that cannot be read, a mark of an earlier run, and the parser.
+
 It also runs the following of the promoted commit over stand-ins for `enter`, `keep`, `line` and
 `execv`: which commands ask, a paused fleet, the arguments of the `exec`, its failures, where each
 role's start runs (queued and drained too), the continued session that is kept, and the second line
 of `status`.
+
+It also runs `fake_opencode` under each kind of `flash_host`: what `OPENCODE_CONFIG_CONTENT` a
+started, detached, drained and continued run is given, what a bad value refuses, and the check of
+the tracked pins against the default.
 
 Exit 0 on success, 2 when `wait` times out, `continue` cannot find the session under the worktree
 or the fleet is paused, and 1 on bad usage or any failure.
 
 Name: provisional, minted 2026-12-13 (UTC) in nifeos/agent_workflow#37.
 
-BUGS. `opencode run` with stdin left open hangs at start with no output, so the launcher gives it
+BUGS. Outside a launched session, `stop` takes the caller's `--parent` as given. A run whose parent
+has ended can be stopped by no agent. `stop` does not take back a start that waits. On macOS a job
+that a command left in the background goes on after a `stop`. A `stop` that arrives after the model
+has ended, while the launcher exports the session, ends the launcher without a result: `wait` says
+`launcher gone, stopped by <uuid>` although the work may be complete, so read the branch. Inside a
+launched session the check trusts the caller's environment: `AGENT_WORKFLOW_LEDGER` and
+`OPENCODE_BIN` can defeat it. It catches a mistake and is not a boundary against a session that sets
+them. A stale pid that another launcher without a row now has is still signalled. The names `stop`,
+`STOP_MARK`, `run_stop`, `with_stop_mark` and `stopped_by` are provisional, minted 2026-12-24 (UTC)
+by lane/276-stop-session.
+`opencode run` with stdin left open hangs at start with no output, so the launcher gives it
 /dev/null. `--model` other than the default runs without a pinned provider unless
 `opencode/opencode.json` pins it. The cost line is opencode's own sum at the price opencode holds
 for the model, not the Token Pass's list price, so it overstates the use of the allowance: 2 times
-for 1017 and 1.67 times for 1214. The Flash routes are pinned to `token-pass`, the host that
-Vercel's monthly Token Pass pays for. A pin that names any other host spends the gateway's prepaid
+for 1017 and 1.67 times for 1214. Unless the policy's `flash_host` names another host, the Flash
+routes are pinned to `token-pass`, the host that Vercel's monthly Token Pass pays for. The reserve
+(`reserve_usd`) reads OpenRouter's balance only, so nothing here stops a start when the gateway's
+prepaid credit runs low, and the orchestrator's own session, which a person starts without this
+launcher, carries no pin and does not follow the setting. A pin that names any other host spends the gateway's prepaid
 credit instead, and is refused when that is empty. The pass's monthly allowance and, on its smaller
 plan, its five-hour window are shared by the whole fleet; once either is used up, every Flash call
 is refused until it resets. At the five-hour limit the gateway answers 429 with the time to wait,
@@ -761,11 +811,10 @@ arguments with spaces. No check this script makes holds against a caller that ch
 interpreter (`PATH` picks the `python3` that the first line names, and a wrapper of the caller's can
 run code of its own before the script), nor against one that edits or copies the script, its
 stand-in or the ledger.
-`status --line` bounds each `gh` call of its own at `GH_TIMEOUT` seconds, but the repo-owner
-scripts it calls in-process (`triage.py`, `deps.py`, `trust.py`) run `gh` without a timeout, so a
-stalled read there holds the line until `gh` gives up. When no count is kept, every session on the
-host waits for the one reader, so a stalled read holds `status --line` for all of them until `gh`
-gives up; nifeos/agent_workflow#417 is to bound those calls. The slots count is the runs the
+`status --line` bounds each `gh` call, its own and those of the repo-owner scripts it calls
+in-process, at `GH_TIMEOUT` seconds. The bound is on one call, so many slow calls still add up.
+When no count is kept, every session on the host waits for the one reader.
+The slots count is the runs the
 launcher admitted, a seat's lanes among them (`skills/queue/SKILL.md`, "Seating owners"); an agent
 that an opencode `subagent` call starts inside a run is not. The `tool_output` and `compaction`
 settings in `opencode/opencode.json` are global to every role run with this configuration directory,
@@ -852,6 +901,7 @@ PS_PATHS = ('/bin/ps', '/usr/bin/ps')
 LAUNCHER_COMMANDS = ('start', 'continue', 'drain', 'junior-start')
 AGENT_ID_PATH = os.path.join(ROOT, 'script', 'agent_id')
 ORCHESTRATOR_PATH = os.path.join(ROOT, 'script', 'orchestrator.py')
+ORCHESTRATOR_STOP_PATH = os.path.join(ROOT, 'script', 'orchestrator_stop.py')
 UNFINISHED_CAP_PATH = os.path.join(ROOT, 'script', 'unfinished_cap.py')
 STABLE_WORKTREE_PATH = os.path.join(ROOT, 'script', 'stable_worktree')
 SONNET_FALLBACK_PATH = os.path.join(ROOT, 'script', 'sonnet_fallback.py')
@@ -867,16 +917,12 @@ REPO_CONFIG_PATH = os.path.join(ROOT, 'agents', 'repo-owner', 'config.toml')
 REPO_CONFIG_LOADER = os.path.join(ROOT, 'agents', 'repo-owner', 'scripts', 'config.py')
 LEDGER_OWNERS = ('nifeos', 'partsfoundry')
 LAUNCHABLE_WORKERS = 8
-# The launchable count is information for a person: no start is decided on it, and reading it costs
-# about 113 GraphQL points and 45 REST requests (nifeos/agent_workflow#448). One reader keeps it for
+# The launchable count is information for a person: no start is decided on it, and its reads grow
+# with the ready issues (nifeos/agent_workflow#448). One reader keeps it for
 # the whole host this long, and a refused read is kept for as long too, so an allowance that is
 # spent is not probed by every session.
 LAUNCHABLE_SECONDS = 300
 GH_TIMEOUT = 60
-TEST_FOUR_QUERY = (
-    'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name)'
-    '{issue(number:$number){blockedBy(first:20){nodes{state}} '
-    'closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state}}}}}')
 
 
 def ps_path():
@@ -1013,6 +1059,8 @@ RESULT_LIMIT = 200
 HAND_OFF = '.hand-off'
 HAND_OFF_TEXT = '.hand-off.md'
 HAND_OFF_STARTING = '.hand-off.starting'
+# The suffix of the mark that `stop` writes beside a session: `{"by", "at", "pid"}`.
+STOP_MARK = '.stop'
 # the keys of a hand-off record; a record that lacks one is not one `hand-off` wrote
 HAND_OFF_KEYS = frozenset(('session', 'owner', 'kind', 'worktree', 'pull_request', 'timeout', 'text',
                            'requested', 'by', 'role'))
@@ -1325,6 +1373,7 @@ def pinned(provider, body):
 def config_problems(config, models=None):
     """The problems of the shared opencode configuration: each route's pin and the depth."""
     problems = []
+    default_hosts = load_orchestrator().FLASH_HOSTS['token-pass']
     try:
         with open(config, encoding='utf-8') as f:
             body = json.load(f)
@@ -1343,6 +1392,12 @@ def config_problems(config, models=None):
         if not pinned(provider, request):
             problems.append(f'opencode_junior: opencode/opencode.json does not pin {model} to '
                             'one host with no fallback')
+        elif provider == 'vercel':
+            only = request['providerOptions']['gateway']['only']
+            if tuple(only) != default_hosts:
+                problems.append(f'opencode_junior: opencode/opencode.json pins {model} to '
+                                f'{only[0]}, not to token-pass, which is what the default '
+                                'flash_host means')
     if depth != 2:
         problems.append('opencode_junior: opencode/opencode.json does not set '
                         'experimental.subagent_depth to 2')
@@ -1571,9 +1626,44 @@ def with_session_path(path, folder=None):
     return os.pathsep.join([folder, *(entry for entry in entries if entry != folder)])
 
 
-def opencode_env(worktree):
+def host_override(host, config=None):
+    """The `OPENCODE_CONFIG_CONTENT` that sends every `vercel` model of `config` (the tracked
+    `opencode/opencode.json` when None) where the `flash_host` value `host` says, as compact JSON;
+    None at `token-pass`, which the tracked pins already say."""
+    if host == 'token-pass':
+        return None
+    hosts = list(load_orchestrator().FLASH_HOSTS[host])
+    routing = {'only': hosts}
+    if len(hosts) > 1:
+        # Without `sessionAffinity` false the gateway puts the host that answered a session last
+        # ahead of `order`, so credit would go on being spent after one failed call to the pass.
+        routing.update(order=hosts, sessionAffinity=False)
+    try:
+        with open(config or os.path.join(CONFIG_DIR, 'opencode.json'), encoding='utf-8') as f:
+            names = list(json.load(f)['providers']['vercel']['models'])
+    except (OSError, ValueError, KeyError, TypeError):
+        names = []
+    if not names:
+        raise Failure(f'opencode/opencode.json names no model to pin to {host}')
+    models = {name: {'body': {'providerOptions': {'gateway': routing}}} for name in names}
+    return json.dumps({'providers': {'vercel': {'models': models}}}, sort_keys=True,
+                      separators=(',', ':'))
+
+
+def flash_override(orchestrator):
+    """`host_override` of the host's policy, which `orchestrator` reads."""
+    try:
+        host = orchestrator.load_policy(announce=False)['flash_host']
+    except orchestrator.Error as err:
+        raise Failure(str(err))
+    return host_override(host)
+
+
+def opencode_env(worktree, override=None):
     env = dict(os.environ)
     env.pop('OPENCODE_CONFIG_CONTENT', None)
+    if override is not None:
+        env['OPENCODE_CONFIG_CONTENT'] = override
     env['OPENCODE_CONFIG_DIR'] = CONFIG_DIR
     env['OPENCODE_JUNIOR_LAUNCHED'] = '1'
     env['PWD'] = os.path.abspath(worktree)
@@ -2085,13 +2175,13 @@ def run_child(command, worktree, env, timeout, stdin=None, seat=None):
     return code, interrupted, log, err
 
 
-def run_junior(binary, worktree, args, timeout, agent=AGENT):
+def run_junior(binary, worktree, args, timeout, agent=AGENT, override=None):
     command = [binary, 'run', '--standalone', '--agent', agent, '--format', 'json', *args]
     seat = None
     if agent == SEAT_ROLE and '--session' in args:
         seat = args[args.index('--session') + 1]
-    code, interrupted, log, err = run_child(command, worktree, opencode_env(worktree), timeout,
-                                            stdin=None, seat=seat)
+    code, interrupted, log, err = run_child(command, worktree, opencode_env(worktree, override),
+                                            timeout, stdin=None, seat=seat)
     events = read_events(log)
     with open(commands_path(log), 'w', encoding='utf-8') as f:
         for line in command_log(events):
@@ -3061,6 +3151,7 @@ def start_run(args, admitted, held):
         raise Failure('a Claude Code reviewer runs in the foreground; drop --detach')
     binary = find_claude() if model in CLAUDE_CODE_MODELS else find_binary()
     line = trailer(model)
+    override = None if model in CLAUDE_CODE_MODELS else flash_override(orchestrator)
     if ids.parse_brief_line(brief) is not None:
         raise Failure('the brief begins with an Agent line; the launcher writes it')
     if args.session:
@@ -3157,7 +3248,7 @@ def start_run(args, admitted, held):
                                                        role, prompt, args.timeout)
                 else:
                     text, exit_code, code = run_junior(binary, args.worktree, run_args,
-                                                       args.timeout, role)
+                                                       args.timeout, role, override=override)
             finally:
                 os.close(fd)
             if getattr(args, 'line', False):
@@ -3188,7 +3279,7 @@ def start_run(args, admitted, held):
     def work():
         if model in CLAUDE_CODE_MODELS:
             return run_claude(binary, args.worktree, session, model, role, prompt, args.timeout)
-        return run_junior(binary, args.worktree, run_args, args.timeout, role)
+        return run_junior(binary, args.worktree, run_args, args.timeout, role, override=override)
 
     try:
         return detach(session_path(session, '.json'), state, work)
@@ -3285,41 +3376,30 @@ def ledger_repositories(label, run=None):
     return sorted({line.strip() for line in out.splitlines() if line.strip()})
 
 
-def github_clear(repository, number, run=None):
-    """True when test 4 of the launchable test holds: no open blocker, no open or merged closer."""
-    run = run or gh_read
-    owner, name = repository.split('/', 1)
-    out = run('api', 'graphql', '-f', f'owner={owner}', '-f', f'name={name}', '-F',
-              f'number={number}', '-f', 'query=' + TEST_FOUR_QUERY)
-    malformed = Failure(f'{repository}#{number}: test 4 read is malformed')
-    try:
-        issue = json.loads(out)['data']['repository']['issue']
-        blockers = issue['blockedBy']['nodes']
-        closers = issue['closedByPullRequestsReferences']['nodes']
-    except (KeyError, TypeError, ValueError):
-        raise malformed
-    if not isinstance(issue, dict) or not isinstance(blockers, list) \
-            or not isinstance(closers, list):
-        raise malformed
-    if any(isinstance(n, dict) and n.get('state') == 'OPEN' for n in blockers):
-        return False
-    return not any(isinstance(n, dict) and n.get('state') in ('OPEN', 'MERGED') for n in closers)
+def github_clear(repository, number, run=None, deps=None):
+    """True when test 4 of the launchable test holds: `deps.refusals` names nothing that refuses
+    the issue. `deps` is that module when the caller has loaded it."""
+    deps = deps or load_repo_script('deps')
+    return not deps.refusals(repository, number, run or gh_read)
 
 
 def launchable_issues(repositories, ready_of, edges_of, trusted, clear, workers=1):
     """The `<owner>/<repo>#<N>` issues that pass tests 1 to 4 of the launchable test.
 
     `agents/repo-owner.md` ("The top-up") gives the tests: 1, the issue is ready (`ready_of`);
-    2, its author is trusted or accepted (`trusted`); 3, `deps.py graph` prints no edge into it,
-    whether its blocker is open or closed (`edges_of`); 4, GitHub shows no open blocker and no
-    open or merged closing pull request (`clear`). They run in the order 1, 3, 4, 2, and a cheap
+    2, its author is trusted or accepted (`trusted`); 3, `deps.py graph` prints no active edge into
+    it and does not withhold it (`edges_of`); 4, nothing that `deps.py refusals` reads refuses it
+    (`clear`). They run in the order 1, 3, 4, 2, and a cheap
     one stops the rest. Tests 5 and 6 need reading and stay the owner's. Reads run on up to
     `workers` threads and the result keeps the input order.
     """
     def candidates(repo):
         numbers = ready_of(repo)
-        blocked = {b for _a, b in edges_of(repo)} if numbers else set()
-        return [(repo, n) for n in numbers if f'{repo}#{n}' not in blocked]
+        if not numbers:
+            return []
+        edges, withheld = edges_of(repo)
+        refused = {blocked for _blocker, blocked in edges} | set(withheld)
+        return [(repo, n) for n in numbers if f'{repo}#{n}' not in refused]
 
     def passes(pair):
         return bool(clear(*pair) and trusted(*pair))
@@ -3332,25 +3412,41 @@ def launchable_issues(repositories, ready_of, edges_of, trusted, clear, workers=
 
 def launchable_count(root=ROOT):
     """How many issues pass tests 1 to 4, read by calling the repo-owner scripts in-process."""
-    triage = load_repo_script('triage', root)
     deps = load_repo_script('deps', root)
-    trust = load_repo_script('trust', root)
+    triage, trust = deps.triage, deps.trust
     settings = triage.config.load()
     lock = threading.Lock()
-    cache = []
+    loaded = []
+
+    def shared():
+        """The trust lists and the one budget of outside pull request reads for this run."""
+        with lock:
+            if not loaded:
+                try:
+                    lists = trust.load_trust(settings)
+                    loaded.append(((lists, trust.ReadBudget(lists)), None))
+                except Exception as err:
+                    loaded.append((None, err))
+        pair, failure = loaded[0]
+        if failure is not None:
+            raise failure
+        return pair
 
     def ready_of(repo):
         return [i['number'] for i in triage.ready(triage.issues(repo), settings['labels'])]
 
     def trusted(repo, number):
-        with lock:
-            if not cache:
-                cache.append(trust.load_trust(settings))
-        reason = trust.acceptance(repo, trust.item(repo, number), cache[0]).reason
+        reason = trust.acceptance(repo, trust.item(repo, number), shared()[0]).reason
         return reason in (trust.TRUSTED, trust.ACCEPTED)
 
+    def edges_of(repo):
+        return deps.edges_and_withheld(repo, settings, *shared())
+
+    def clear(repo, number):
+        return github_clear(repo, number, deps=deps)
+
     repositories = ledger_repositories(settings['labels']['ledger'])
-    return len(launchable_issues(repositories, ready_of, deps.graph, trusted, github_clear,
+    return len(launchable_issues(repositories, ready_of, edges_of, trusted, clear,
                                  workers=LAUNCHABLE_WORKERS))
 
 
@@ -3605,7 +3701,7 @@ def run_status(args, count=None, now=None):
     print(f"policy {policy['source']} slots={policy['slots']} per_owner={policy['per_owner']} "
           f"disk_floor_gb={policy['disk_floor_gb']} reserve_usd={policy['reserve_usd']} "
           f"prune_command={json.dumps(policy['prune_command'])} order={policy['order']} "
-          f"minutes_per_rank={policy['minutes_per_rank']}")
+          f"minutes_per_rank={policy['minutes_per_rank']} flash_host={policy['flash_host']}")
     kept = read_unfinished(unfinished_path(orchestrator)) or {'count': 'unread', 'read': 'none'}
     print(f"unfinished {kept['count']}/{policy['unfinished_limit']} read={kept['read']} "
           f"exempt={json.dumps(policy['unfinished_exempt'])}")
@@ -3769,6 +3865,7 @@ def run_continue(args):
     refuse_continue_claude(row_model)
     if args.model is not None:
         trailer(args.model)
+    override = flash_override(load_orchestrator())
     binary = find_binary()
     stable = load_stable_worktree()
     try:
@@ -3797,7 +3894,7 @@ def run_continue(args):
             text, exit_code, code = run_junior(
                 binary, args.worktree,
                 ['--session', args.session, *model_args(args.model), '--', message],
-                args.timeout, role)
+                args.timeout, role, override=override)
         finally:
             os.close(fd)
         if getattr(args, 'line', False):
@@ -3814,7 +3911,8 @@ def run_continue(args):
     state.update(runs=state['runs'] + 1, status='running', agent=role, model=model,
                  started=utc_now(), ended=None, exit=None, summary=None, launcher_pid=None)
     return detach(session_path(args.session, '.json'), state,
-                  lambda: run_junior(binary, args.worktree, run_args, args.timeout, role))
+                  lambda: run_junior(binary, args.worktree, run_args, args.timeout, role,
+                                     override=override))
 
 
 def write_hand_off(session, record, text):
@@ -4016,6 +4114,69 @@ def run_withdraw(args, table=None, pid=None):
     return 0
 
 
+def run_stop(args, table=None, pid=None, state_path=None, stopping=None, grace=None):
+    """End the run of `args.session` for the agent that started it. Every refusal sends nothing.
+    `table`, `pid`, `state_path`, `stopping` (the loaded `orchestrator_stop`) and `grace` (its
+    `ENDING_SECONDS` when not given) are for the self-test."""
+    parent = parent_arg(args.parent)
+    if parent is None:
+        raise Failure('stop needs the agent that started the run; a person ends a run that has '
+                      'no parent')
+    session = args.session
+    if inside_lane_session(table=table, pid=pid):
+        seen = process_arguments() if table is None else table
+        caller = launched_session(seen, pid) or launched_claude(seen, pid)
+        if caller is None or agent_of_session(caller[2]) != parent:
+            raise Failure('a launched session stops only a run that its own agent started')
+    ids = load_agent_id()
+    ledger = ids.default_ledger()
+    try:
+        record = ledger_record(ids, session)
+    except OSError as err:
+        raise Failure(f'cannot read the agent ledger {ledger}: {err.strerror}')
+    if record is None:
+        raise Failure(f'no agent for session {session}')
+    if record['parent'] != parent:
+        raise Failure(f"session {session} was started by {record['parent'] or 'none'}, "
+                      f'not by {parent}')
+    if not launcher_running(session):
+        raise Failure(f'session {session} is not running; a start of it that waits still begins')
+    orchestrator = load_orchestrator()
+    try:
+        snapshot = orchestrator.snapshot(state_path or orchestrator.default_state_path())
+    except orchestrator.Error as err:
+        raise Failure(str(err))
+    row = next((r for r in snapshot['rows'] if r.get('session') == session), None)
+    if stopping is None:
+        stopping = load_beside('orchestrator_stop', ORCHESTRATOR_STOP_PATH)
+    processes = process_arguments() if table is None else table
+    launcher = stopping.launcher_pid(sys.modules[__name__], session, row, processes)
+    if launcher is None:
+        raise Failure(f'cannot tell which process runs session {session}; nothing signalled')
+    if any(r.get('pid') == launcher and r.get('session') != session for r in snapshot['rows']):
+        raise Failure(f'pid {launcher} runs another session; nothing signalled')
+    mark_path = session_path(session, STOP_MARK)
+    mark = read_state(mark_path) or {}
+    now = datetime.datetime.now(datetime.timezone.utc)
+    ending = datetime.timedelta(seconds=stopping.ENDING_SECONDS)
+    # A second signal that arrives while the launcher ends would end it without a result.
+    if not (mark.get('pid') == launcher and stopping.younger(mark.get('at'), now, ending)):
+        write_state(mark_path, {'by': parent, 'at': utc_now(), 'pid': launcher})
+        try:
+            stopping.kill_process(launcher, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            raise Failure(f'may not signal pid {launcher}')
+    deadline = time.monotonic() + (stopping.ENDING_SECONDS if grace is None else grace)
+    while launcher_running(session):
+        if time.monotonic() >= deadline:
+            raise Failure(f'session {session} still runs, pid {launcher}; it was told to end')
+        time.sleep(0.1)
+    print(f'stopped {session}')
+    return 0
+
+
 def run_mint(args):
     ids = load_agent_id()
     session = mint_session()
@@ -4119,6 +4280,17 @@ def running_line(state):
     return f"sweep {state['session']} running"
 
 
+def with_stop_mark(state):
+    """`state`, or a copy with `stopped_by` when `stop` ended this run of the session: the mark's
+    pid is the state's `launcher_pid` and the exit is not 0. A mark of an earlier run has another
+    pid."""
+    mark = read_state(session_path(state['session'], STOP_MARK))
+    pid = state.get('launcher_pid')
+    if mark is None or pid is None or mark.get('pid') != pid or state.get('exit') == 0:
+        return state
+    return dict(state, stopped_by=mark.get('by'))
+
+
 def return_brief(state, head):
     def show(value):
         return value if value else 'unknown'
@@ -4161,7 +4333,8 @@ def return_brief(state, head):
              f"{'Seat' if repository else 'Lane' if state.get('issue') else 'Sweep' if sweep else name}: "
              f"session {state['session']}, owner "
              f"{state['owner']}, model {state['model']}, "
-             f"run {state['runs']}, exit {'none' if state['exit'] is None else state['exit']}",
+             f"run {state['runs']}, exit {'none' if state['exit'] is None else state['exit']}"
+             + (f", stopped by {state['stopped_by']}" if state.get('stopped_by') else ''),
              f"Commits: {show(state['base'])}..{show(head)}"]
     head_lines = []
     if isinstance(state['summary'], str):
@@ -4218,8 +4391,9 @@ def result_line(state):
     if text is None:
         text = '(no message)'
     text = ' '.join(text.split())
+    stopped = f' stopped-by={state["stopped_by"]}' if state.get('stopped_by') else ''
     line = (f'{role} {state["session"]} {word} {target} '
-            f'exit={"none" if exit_code is None else exit_code} \u00b7 {text}')
+            f'exit={"none" if exit_code is None else exit_code}{stopped} \u00b7 {text}')
     return line if len(line) <= RESULT_LIMIT else line[:RESULT_LIMIT - 3] + '...'
 
 
@@ -4249,6 +4423,7 @@ def run_wait(args):
         if state is None:
             raise Failure(f'no detached session {args.session}')
         if state['status'] == 'ended':
+            state = with_stop_mark(state)
             if args.line:
                 print(line_report(state), end='')
             else:
@@ -4261,6 +4436,7 @@ def run_wait(args):
                 raise Failure(f'no detached session {args.session}')
             if state['status'] != 'ended':
                 state = dict(state, status='ended', exit='launcher gone', summary=None)
+            state = with_stop_mark(state)
             if args.line:
                 print(line_report(state), end='')
             else:
@@ -4467,7 +4643,7 @@ def parse(argv):
     positional = {'start': ('worktree', 'brief'), 'continue': ('worktree', 'session', 'message'),
                   'mint': (), 'wait': ('session',), 'agent': (), 'check': (), 'drain': (),
                   'status': (), 'hand-off': ('worktree', 'text'),
-                  'junior-start': ('session',), 'withdraw': ('session',)}
+                  'junior-start': ('session',), 'withdraw': ('session',), 'stop': ('session',)}
     if command not in positional:
         raise Failure(f'unknown subcommand {command!r}')
     flags = {'start': ('--model', '--title', '--timeout', '--session', '--detach',
@@ -4478,7 +4654,7 @@ def parse(argv):
              'mint': ('--parent',), 'agent': (), 'check': (), 'drain': (),
              'status': ('--line',),
              'hand-off': ('--session', '--pull-request', '--timeout'), 'junior-start': (),
-             'withdraw': ()}[command]
+             'withdraw': (), 'stop': ('--parent',)}[command]
     ns = Namespace()
     values = []
     i = 0
@@ -4574,6 +4750,10 @@ def parse(argv):
     if (command in ('junior-start', 'withdraw')
             and not re.fullmatch(SESSION_FORM, ns.session)):
         raise Failure(f'bad session {ns.session!r}')
+    if command == 'stop' and not re.fullmatch(ANY_SESSION_FORM, ns.session):
+        raise Failure(f'bad session {ns.session!r}')
+    if command == 'stop' and ns.parent is None:
+        raise Failure('stop needs --parent')
     if command == 'junior-start' and inside_lane_session():
         raise Failure('junior-start is refused inside a lane session: a session the launcher '
                       'started cannot start another; put its WAITING junior-start line in the '
@@ -4616,6 +4796,8 @@ def main(argv):
             return run_junior_start(ns)
         if command == 'withdraw':
             return run_withdraw(ns)
+        if command == 'stop':
+            return run_stop(ns)
         if command == 'wait':
             return run_wait(ns)
         if command == 'agent':
@@ -6243,7 +6425,7 @@ def selftest_busy(expect):
             orchestrator = load_orchestrator()
             path = orchestrator.default_state_path()
             ids = load_agent_id()
-            globals()['run_junior'] = lambda *a: ('', 0, 0)
+            globals()['run_junior'] = lambda *a, override=None: ('', 0, 0)
 
             def state_of(rows=(), queue=()):
                 orchestrator.save_state(path, {'rows': list(rows), 'queue': list(queue),
@@ -6498,6 +6680,626 @@ def selftest_busy(expect):
                 os.environ[name] = value
 
 
+def selftest_flash_host(expect):
+    """`flash_host` against fake_opencode: what `OPENCODE_CONFIG_CONTENT` each run is given, and
+    what a bad value refuses."""
+    script = os.path.abspath(__file__)
+    both = [model.partition('/')[2] for model in (FLASH, FLASH_STRONG)]
+    sessions = ['ses_' + digit * 26 for digit in '1234']
+    first, second, third, detached = sessions
+
+    def override_of(gateway):
+        return {'providers': {'vercel': {'models': {
+            name: {'body': {'providerOptions': {'gateway': gateway}}} for name in both}}}}
+
+    def parsed(text):
+        """The JSON of `text`, or `text` itself when it holds none, such as `unset`."""
+        try:
+            return json.loads(text)
+        except (TypeError, ValueError):
+            return text
+
+    def models_of(text):
+        try:
+            return parsed(text)['providers']['vercel']['models']
+        except (KeyError, TypeError):
+            return {}
+
+    with tempfile.TemporaryDirectory() as tmp:
+        brief = os.path.join(tmp, 'brief.md')
+        with open(brief, 'w', encoding='utf-8') as f:
+            f.write('do the thing')
+        policy = os.path.join(tmp, 'policy.toml')
+        seen = os.path.join(tmp, 'seen')
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith('FAKE_OPENCODE_') and not key.startswith('GIT_')
+               and key not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID',
+                               'OPENROUTER_API_KEY', 'REPO_OWNER_CONFIG')}
+        env.update(OPENCODE_BIN=STAND_IN,
+                   XDG_CACHE_HOME=os.path.join(tmp, 'cache'),
+                   XDG_STATE_HOME=os.path.join(tmp, 'state'),
+                   XDG_CONFIG_HOME=os.path.join(tmp, 'config'),
+                   AGENT_WORKFLOW_ORCHESTRATOR=policy,
+                   AGENT_WORKFLOW_LEDGER=os.path.join(tmp, 'agents.jsonl'),
+                   INSTALLATION_TOKEN_CONFIG=os.path.join(tmp, 'no-installation-tokens.toml'),
+                   GIT_CEILING_DIRECTORIES=os.path.dirname(os.path.realpath(tmp)),
+                   OPENCODE_CONFIG_CONTENT='{"default_agent":"orchestrator"}',
+                   FAKE_OPENCODE_EXPORT='1', FAKE_OPENCODE_SAY='done',
+                   FAKE_OPENCODE_RUN=('printf %s "${OPENCODE_CONFIG_CONTENT-unset}" > '
+                                      + shlex.quote(seen)),
+                   FAKE_OPENCODE_RUN_DONE=brief)
+        ids = load_agent_id()
+        for session in sessions:
+            ids.mint(env['AGENT_WORKFLOW_LEDGER'], None, 'opencode', handle=session, model=FLASH,
+                     agent_type=AGENT)
+        cache = os.path.join(env['XDG_CACHE_HOME'], 'agent_workflow', 'opencode', 'sessions')
+        state_file = os.path.join(env['XDG_STATE_HOME'], 'agent_workflow', 'orchestrator.json')
+
+        def set_policy(host=None, slots=1024):
+            with open(policy, 'w', encoding='utf-8') as f:
+                f.write(f'[host]\nslots = {slots}\nper_owner = 1024\ndisk_floor_gb = 0\n'
+                        + ('' if host is None else f'flash_host = "{host}"\n')
+                        + '\n[remediate]\nprune_command = ""\n')
+
+        def run(*args):
+            """The launcher's result, and what opencode was given, or None when none ran."""
+            if os.path.exists(seen):
+                os.remove(seen)
+            r = subprocess.run([script, *args], env=env, stdin=subprocess.DEVNULL,
+                               capture_output=True, text=True, timeout=60)
+            given = None
+            if os.path.exists(seen):
+                with open(seen, encoding='utf-8') as f:
+                    given = f.read()
+            return r, given
+
+        def waited(session, *args):
+            """What opencode was given by the detached run `args` of `session`."""
+            run(*args)
+            subprocess.run([script, 'wait', session, '--timeout', '30'], env=env,
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+            if not os.path.exists(seen):
+                return None
+            with open(seen, encoding='utf-8') as f:
+                return f.read()
+
+        def start(session, *more):
+            return ('start', tmp, brief, '--session', session, *more)
+
+        def resume(session, *more):
+            return ('continue', tmp, session, brief, *more)
+
+        set_policy()
+        expect('flash_host start with no key', run(*start(first))[1], 'unset')
+        set_policy('token-pass')
+        expect('flash_host start at token-pass', run(*start(second))[1], 'unset')
+        set_policy('deepinfra')
+        deepinfra = run(*start(third))[1]
+        models = models_of(deepinfra)
+        expect('flash_host start at deepinfra',
+               (sorted(models),
+                [(pinned('vercel', model.get('body')),
+                  model['body']['providerOptions']['gateway']['only'])
+                 for model in models.values()],
+                'default_agent' in str(deepinfra)),
+               (sorted(both), [(True, ['deepinfra'])] * 2, False))
+        expect('flash_host detached start at deepinfra',
+               waited(detached, *start(detached, '--detach', '--pull-request', 'o/r#1')),
+               deepinfra)
+        set_policy('token-pass-then-deepinfra')
+        expect('flash_host start with two hosts', parsed(run(*start(second))[1]),
+               override_of({'only': ['token-pass', 'deepinfra'],
+                            'order': ['token-pass', 'deepinfra'], 'sessionAffinity': False}))
+
+        nothing, hosts = [], set()
+        for value in load_orchestrator().FLASH_HOSTS:
+            made = host_override(value)
+            if made is None:
+                nothing.append(value)
+            for model in models_of(made).values():
+                gateway = model['body']['providerOptions']['gateway']
+                hosts.update(gateway.get('only', []), gateway.get('order', []))
+        expect('flash_host no value reaches another host',
+               (hosts - {'token-pass', 'deepinfra'}, nothing), (set(), ['token-pass']))
+
+        set_policy('deepinfra')
+        expect('flash_host continue at deepinfra', run(*resume(first))[1], deepinfra)
+        set_policy()
+        expect('flash_host continue with no key', run(*resume(third))[1], 'unset')
+        set_policy('deepinfra')
+        expect('flash_host detached continue at deepinfra',
+               waited(detached, *resume(detached, '--detach')), deepinfra)
+
+        # a start queued at token-pass, behind a row of this process, drained under another value
+        set_policy('token-pass', slots=1)
+        orchestrator = load_orchestrator()
+        state = orchestrator.load_state(state_file)
+        state['rows'] = [{'session': 'ses_held', 'owner': 'alice', 'lane': 'lane-a',
+                          'pid': os.getpid(), 'started': utc_now(), 'heartbeat': utc_now()}]
+        orchestrator.save_state(state_file, state)
+        queued = run('start', tmp, brief, '--parent', 'none')
+        set_policy('deepinfra')
+        drained = run('drain')
+        expect('flash_host drain reads the value of now',
+               ('orchestrator: queued 1' in queued[0].stdout, queued[1], drained[1]),
+               (True, None, deepinfra))
+
+        set_policy(slots=1)
+        run('start', tmp, brief, '--parent', 'none')
+
+        def kept():
+            contents = []
+            for path in (state_file, env['AGENT_WORKFLOW_LEDGER'],
+                         os.path.join(cache, detached + '.json')):
+                with open(path, 'rb') as f:
+                    contents.append(f.read())
+            return contents
+
+        set_policy('deep-infra')
+        before = kept()
+        expect('flash_host refusals have a queued start to keep',
+               len(orchestrator.load_state(state_file)['queue']), 1)
+        message = ("flash_host must be one of 'token-pass', 'token-pass-then-deepinfra', "
+                   "'deepinfra'")
+        for label, words in (('start', ('start', tmp, brief, '--parent', 'none')),
+                             ('detached start', ('start', tmp, brief, '--parent', 'none',
+                                                 '--detach', '--pull-request', 'o/r#1')),
+                             ('continue', resume(detached)),
+                             ('drain', ('drain',)),
+                             ('status', ('status',))):
+            r, given = run(*words)
+            expect(f'flash_host bad value refuses {label}',
+                   (r.returncode, message in r.stderr, given, kept() == before),
+                   (1, True, None, True))
+
+        expect('flash_host host_override at the default', host_override('token-pass'), None)
+        tracked = os.path.join(CONFIG_DIR, 'opencode.json')
+        with open(tracked, encoding='utf-8') as f:
+            body = json.load(f)
+
+        def failure_of(config):
+            try:
+                host_override('deepinfra', config)
+            except Failure as err:
+                return str(err)
+            return None
+
+        other = os.path.join(tmp, 'opencode.json')
+        with open(other, 'w', encoding='utf-8') as f:
+            json.dump({'providers': {'openrouter': {}}}, f)
+        unnamed = 'opencode/opencode.json names no model to pin to deepinfra'
+        expect('flash_host no vercel model, and no file',
+               (failure_of(other), failure_of(os.path.join(tmp, 'absent.json'))),
+               (unnamed, unnamed))
+        body['providers']['vercel']['models'][both[0]]['body']['providerOptions']['gateway'] = {
+            'only': ['deepinfra']}
+        with open(other, 'w', encoding='utf-8') as f:
+            json.dump(body, f)
+        expect('flash_host a tracked pin to another host is a problem', config_problems(other),
+               [f'opencode_junior: opencode/opencode.json pins {FLASH} to deepinfra, not to '
+                'token-pass, which is what the default flash_host means'])
+        expect('flash_host the tracked configuration', config_problems(tracked), [])
+
+
+def selftest_stop(expect):
+    """`stop` ends a run for the agent that started it and refuses everyone else (#276). The first
+    runs are real detached launchers of the stand-in. No model, no network."""
+    script = os.path.abspath(__file__)
+    names = ('XDG_CACHE_HOME', 'XDG_STATE_HOME', 'AGENT_WORKFLOW_ORCHESTRATOR',
+             'AGENT_WORKFLOW_LEDGER')
+    previous = {name: os.environ.get(name) for name in names}
+    watched, grandchildren, launchers, held = [], [], [], []
+
+    def end_all():
+        """End what a failed case left: only the launchers and grandchildren of these cases."""
+        for session in watched:
+            state = read_state(session_path(session, '.json')) if session else None
+            pid = state.get('launcher_pid') if state else None
+            if isinstance(pid, int) and launcher_running(session):
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.kill(pid, signal.SIGTERM)
+                for _ in range(600):
+                    if not launcher_running(session):
+                        break
+                    time.sleep(0.05)
+                else:
+                    with contextlib.suppress(ProcessLookupError, PermissionError):
+                        os.kill(pid, signal.SIGKILL)
+        for launcher in launchers:
+            if launcher.poll() is None:
+                launcher.terminate()
+                try:
+                    launcher.communicate(timeout=30)
+                except subprocess.TimeoutExpired:
+                    launcher.kill()
+                    launcher.communicate()
+        table = process_arguments()
+        for pid in grandchildren:
+            if pid in table and table[pid][1] == ['sleep', '300']:
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.kill(pid, signal.SIGKILL)
+        for handle in held:
+            os.close(handle)
+
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                os.environ['XDG_CACHE_HOME'] = tmp
+                os.environ['XDG_STATE_HOME'] = os.path.join(tmp, 'state')
+                os.environ['AGENT_WORKFLOW_LEDGER'] = os.path.join(tmp, 'agents.jsonl')
+                policy = os.path.join(tmp, 'policy.toml')
+                with open(policy, 'w', encoding='utf-8') as f:
+                    f.write('[host]\nslots = 9\nper_owner = 9\ndisk_floor_gb = 0\n'
+                            'reserve_usd = 1.0\n\n[remediate]\nprune_command = ""\n\n'
+                            '[queue]\norder = "oldest-waiting-first"\n')
+                os.environ['AGENT_WORKFLOW_ORCHESTRATOR'] = policy
+                tree = os.path.join(tmp, 'tree')
+                os.mkdir(tree)
+                env = {key: value for key, value in os.environ.items()
+                       if not key.startswith('FAKE_OPENCODE_') and not key.startswith('GIT_')
+                       and key not in ('OPENCODE_JUNIOR_LAUNCHED', 'OPENCODE_SESSION_ID')}
+                env['OPENCODE_BIN'] = STAND_IN
+                env['FAKE_OPENCODE_EXPORT'] = '1'
+                env['FAKE_OPENCODE_EXPORT_DIRECTORY'] = tree
+                bindir = os.path.join(tmp, 'bin')
+                os.mkdir(bindir)
+                with open(os.path.join(bindir, 'gh'), 'w') as f:
+                    f.write('#!/bin/sh\nexit 1\n')
+                os.chmod(os.path.join(bindir, 'gh'), 0o755)
+                env['PATH'] = bindir + os.pathsep + env['PATH']
+                brief = os.path.join(tmp, 'brief.md')
+                with open(brief, 'w') as f:
+                    f.write('carry it out')
+                ids = load_agent_id()
+                orchestrator = load_orchestrator()
+
+                def agent(parent, session=None, harness='opencode', model=FLASH, role=AGENT):
+                    """`(session, agent id)` of a new ledger row."""
+                    session = mint_session() if session is None else session
+                    handle = session
+                    if harness == 'claude-code':
+                        handle = 'session-' + claude_session_id(session)
+                    return session, ids.mint(ids.default_ledger(), parent, harness, handle=handle,
+                                             model=model, agent_type=role)
+
+                def run(*args, **extra):
+                    return subprocess.run([script, *args], env=dict(env, **extra), text=True,
+                                          stdin=subprocess.DEVNULL, capture_output=True,
+                                          timeout=120)
+
+                def said(r):
+                    return r.returncode, r.stderr.split('\n')[0]
+
+                def grandchild(name):
+                    """The pid of the stand-in's grandchild, once written, else 0."""
+                    for _ in range(400):
+                        with contextlib.suppress(FileNotFoundError, ValueError):
+                            with open(os.path.join(tmp, name)) as f:
+                                grandchildren.append(int(f.read()))
+                            return grandchildren[-1]
+                        time.sleep(0.05)
+                    return 0
+
+                def detached(parent, name):
+                    r = run('start', tree, brief, '--parent', parent, '--detach', '--pull-request',
+                            'o/r#3', FAKE_OPENCODE_PID_FILE=os.path.join(tmp, name))
+                    session = session_of_text(r.stdout)
+                    watched.append(session)
+                    return session, grandchild(name)
+
+                def rows(session):
+                    return [row for row in orchestrator.snapshot(orchestrator.default_state_path())
+                            ['rows'] if row['session'] == session]
+
+                def mark(session):
+                    return read_state(session_path(session, STOP_MARK))
+
+                _, grandparent = agent(None)
+                _, parent = agent(grandparent)
+                _, other = agent(None)
+
+                session, child = detached(parent, 'first.pid')
+                r = run('stop', session, '--parent', parent)
+                state = read_state(session_path(session, '.json')) or {}
+                expect('stop: the parent ends its run',
+                       (r.returncode, r.stdout, state.get('status'), state.get('exit'),
+                        child > 1 and gone(child), rows(session)),
+                       (0, f'stopped {session}\n', 'ended', 'signal SIGTERM', True, []))
+
+                brief_said = run('wait', session, '--timeout', '60').stdout
+                line_said = run('wait', session, '--timeout', '60', '--line').stdout
+                expect('stop: wait says who stopped it',
+                       (f'exit signal SIGTERM, stopped by {parent}\n' in brief_said,
+                        f' exit=signal SIGTERM stopped-by={parent} ' in line_said),
+                       (True, True))
+
+                going, _child = detached(parent, 'second.pid')
+                refused = [said(run('stop', going, '--parent', who))
+                           for who in (other, grandparent, 'none')]
+                expect('stop: another agent is refused',
+                       (refused, mark(going), launcher_running(going)),
+                       ([(1, f'opencode_junior: session {going} was started by {parent}, '
+                             f'not by {other}'),
+                         (1, f'opencode_junior: session {going} was started by {parent}, '
+                             f'not by {grandparent}'),
+                         (1, 'opencode_junior: stop needs the agent that started the run; a person '
+                             'ends a run that has no parent')], None, True))
+                run('stop', going, '--parent', parent)
+
+                minted = run('mint', '--parent', parent).stdout.split()[1]
+                unknown = mint_session()
+
+                def not_running(which):
+                    return (1, f'opencode_junior: session {which} is not running; a start of it '
+                               f'that waits still begins')
+
+                expect('stop: a run that is not going is refused',
+                       [said(run('stop', which, '--parent', parent))
+                        for which in (session, minted, unknown)],
+                       [not_running(session), not_running(minted),
+                        (1, f'opencode_junior: no agent for session {unknown}')])
+
+                def arguments(session, parent):
+                    return parse(['stop', session, '--parent', parent])[1]
+
+                def refusal(session, parent, **options):
+                    try:
+                        with contextlib.redirect_stdout(io.StringIO()):
+                            run_stop(arguments(session, parent), **options)
+                    except Failure as err:
+                        return str(err)
+                    return None
+
+                _, stranger = agent(None)
+                stranger_run = agent(stranger)[0]
+                own_only = 'a launched session stops only a run that its own agent started'
+                got, want = [], []
+                seniors = []
+                for harness in ('opencode', 'claude-code'):
+                    model = FLASH if harness == 'opencode' else CLAUDE_OPUS
+                    senior, senior_agent = agent(None, harness=harness, model=model,
+                                                 role='senior-engineer')
+                    own_run = agent(senior_agent)[0]
+                    if harness == 'opencode':
+                        words = ['opencode', 'run', '--standalone', '--agent', 'senior-engineer',
+                                 '--format', 'json', '--session', senior]
+                    else:
+                        words = ['claude', '-p', '--agent', 'senior-engineer', '--session-id',
+                                 claude_session_id(senior)]
+                    seniors.append((words, senior_agent, own_run))
+                # a session under a launcher whose arguments name no session
+                seniors.append((['sh'], seniors[0][1], seniors[0][2]))
+                launched = os.environ.get('OPENCODE_JUNIOR_LAUNCHED')
+                os.environ['OPENCODE_JUNIOR_LAUNCHED'] = '1'
+                try:
+                    for words, senior_agent, own_run in seniors:
+                        table = {900000001: (1, ['python3', 'script/opencode_junior', 'start']),
+                                 900000002: (900000001, words),
+                                 900000003: (900000002, ['sh'])}
+                        options = {'table': table, 'pid': 900000003}
+                        got.append((refusal(stranger_run, stranger, **options),
+                                    refusal(own_run, senior_agent, **options)))
+                        passes = (f'session {own_run} is not running; a start of it that '
+                                  f'waits still begins')
+                        want.append((own_only, passes if words != ['sh'] else own_only))
+                finally:
+                    if launched is None:
+                        os.environ.pop('OPENCODE_JUNIOR_LAUNCHED', None)
+                    else:
+                        os.environ['OPENCODE_JUNIOR_LAUNCHED'] = launched
+                expect('stop: a launched session stops only its own', got, want)
+
+                real = load_beside('orchestrator_stop', ORCHESTRATOR_STOP_PATH)
+                fake_pid = 900000004
+                sent = []
+
+                def stand_in(session, find):
+                    def kill_process(target, signum):
+                        sent.append((target, signum, mark(session)))
+
+                    return types.SimpleNamespace(
+                        launcher_pid=find, kill_process=kill_process, younger=real.younger,
+                        ENDING_SECONDS=real.ENDING_SECONDS)
+
+                def locked():
+                    session = agent(parent)[0]
+                    held.append(take_lock(session_path(session, '.lock')))
+                    return session
+
+                session = locked()
+                stopping = stand_in(session, lambda *a: fake_pid)
+                write_state(session_path(session, STOP_MARK),
+                            {'by': parent, 'at': utc_now(), 'pid': fake_pid})
+                first = refusal(session, parent, table={}, stopping=stopping, grace=0)
+                before = list(sent)
+                write_state(session_path(session, STOP_MARK),
+                            {'by': parent, 'at': utc_now(), 'pid': fake_pid + 1})
+                refusal(session, parent, table={}, stopping=stopping, grace=0)
+                expect('stop: a second stop sends no second signal',
+                       (first, before,
+                        [(target, signum, (at or {}).get('pid'), (at or {}).get('by'))
+                         for target, signum, at in sent]),
+                       (f'session {session} still runs, pid {fake_pid}; it was told to end', [],
+                        [(fake_pid, signal.SIGTERM, fake_pid, parent)]))
+
+                session = locked()
+                del sent[:]
+                got = refusal(session, parent, table={},
+                              stopping=stand_in(session, real.launcher_pid), grace=0)
+                expect('stop: no process found', (got, sent, mark(session)),
+                       (f'cannot tell which process runs session {session}; nothing signalled', [],
+                        None))
+
+                def refused_after(signalled):
+                    """What `stop` says of a held session when `kill_process` is `signalled`."""
+                    session = locked()
+                    stopping = stand_in(session, lambda *a: fake_pid)
+
+                    def kill_process(target, signum):
+                        signalled()
+
+                    stopping.kill_process = kill_process
+                    return session, refusal(session, parent, table={}, stopping=stopping, grace=0)
+
+                def denied():
+                    raise PermissionError
+
+                def vanished():
+                    os.close(held.pop())
+                    raise ProcessLookupError
+
+                session, got = refused_after(denied)
+                expect('stop: a signal that is not permitted is refused', got,
+                       f'may not signal pid {fake_pid}')
+
+                session, got = refused_after(vanished)
+                expect('stop: a launcher that is gone at the signal has ended', got, None)
+
+                session = locked()
+                damaged = os.path.join(tmp, 'damaged.json')
+                with open(damaged, 'w', encoding='utf-8') as f:
+                    f.write('[]\n')
+                del sent[:]
+                got = refusal(session, parent, table={}, state_path=damaged,
+                              stopping=stand_in(session, lambda *a: fake_pid), grace=0)
+                expect('stop: a damaged orchestrator state is refused', (got, sent),
+                       (f'{damaged}: the state is not an object', []))
+
+                ledger = os.environ['AGENT_WORKFLOW_LEDGER']
+                os.environ['AGENT_WORKFLOW_LEDGER'] = tmp
+                try:
+                    got = refusal(session, parent, table={},
+                                  stopping=stand_in(session, lambda *a: fake_pid), grace=0)
+                finally:
+                    os.environ['AGENT_WORKFLOW_LEDGER'] = ledger
+                expect('stop: a ledger that cannot be read is refused', (got, sent),
+                       (f'cannot read the agent ledger {tmp}: Is a directory', []))
+
+                session = locked()
+                shared = os.path.join(tmp, 'shared.json')
+                with open(shared, 'w', encoding='utf-8') as f:
+                    json.dump({'rows': [{'session': session, 'pid': fake_pid},
+                                        {'session': mint_session(), 'pid': fake_pid}]}, f)
+                del sent[:]
+                got = refusal(session, parent, table={}, state_path=shared,
+                              stopping=stand_in(session, lambda *a: fake_pid), grace=0)
+                expect('stop: a pid that another session holds is refused',
+                       (got, sent, mark(session)),
+                       (f'pid {fake_pid} runs another session; nothing signalled', [], None))
+
+                session = mint_session()
+                ended = {'session': session, 'launcher_pid': fake_pid, 'exit': 'signal SIGTERM'}
+                unmarked = with_stop_mark(ended)
+                write_state(session_path(session, STOP_MARK),
+                            {'by': parent, 'at': utc_now(), 'pid': fake_pid})
+                another = dict(ended, launcher_pid=fake_pid + 1)
+                finished = dict(ended, exit=0)
+                expect('stop: a mark of an earlier run is not shown',
+                       (with_stop_mark(another), with_stop_mark(finished), unmarked),
+                       (another, finished, ended))
+
+                session = run('mint', '--parent', parent).stdout.split()[1]
+                launcher = subprocess.Popen(
+                    [script, 'start', tree, brief, '--session', session],
+                    env=dict(env, FAKE_OPENCODE_PID_FILE=os.path.join(tmp, 'front.pid')),
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    text=True)
+                launchers.append(launcher)
+                grandchild('front.pid')
+                r = run('stop', session, '--parent', parent)
+                out = launcher.communicate(timeout=60)[0]
+                expect('stop: a foreground run',
+                       (r.returncode, r.stdout, 'exit signal SIGTERM' in out.split('\n')),
+                       (0, f'stopped {session}\n', True))
+
+                def parsed(*words):
+                    try:
+                        parse(['stop', *words])
+                    except Failure as err:
+                        return str(err)
+                    return None
+
+                expect('stop: parse',
+                       (parsed(session), parsed('bad', '--parent', parent),
+                        parsed(session, '--parent', parent, '--detach')),
+                       ('stop needs --parent', "bad session 'bad'", 'bad option --detach'))
+            finally:
+                end_all()
+    finally:
+        for name, value in previous.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
+COUNT_STAND_IN = """\
+import json, sys, time
+
+args = sys.argv[1:]
+with open(LOG, 'a', encoding='utf-8') as f:
+    f.write(json.dumps(args) + '\\n')
+fields = dict(arg.split('=', 1) for arg in args if '=' in arg)
+query = fields.get('query', '')
+label = [{'name': 'triaged'}]
+closed = {'state': 'closed', 'state_reason': None, 'closed_at': '2026-12-01T00:00:00Z',
+          'pull_request': None}
+targets = {'11': dict(closed, pull_request={'merged_at': '2026-12-01T00:00:00Z'}),
+           '12': dict(closed, state_reason='completed'),
+           '13': dict(closed, state_reason='not_planned'),
+           '14': dict(closed, pull_request={'merged_at': None})}
+
+
+def answer(value):
+    print(json.dumps(value))
+    sys.exit(0)
+
+
+if args[:2] == ['search', 'issues']:
+    print('\\n'.join(REPOSITORIES))
+    sys.exit(0)
+if args[:2] == ['api', '--paginate'] and args[2].startswith('orgs/'):
+    if STALL:
+        time.sleep(30)
+    print('calef')
+    sys.exit(0)
+if args[:2] == ['api', 'graphql']:
+    repository = fields.get('owner', '') + '/' + fields.get('name', '')
+    if 'issues(first:' in query:
+        nodes = [{'number': number, 'title': 't', 'createdAt': '2026-12-01T00:00:00Z',
+                  'body': body, 'author': {'__typename': 'User', 'login': 'calef'},
+                  'labels': {'nodes': label}, 'assignees': {'nodes': []},
+                  'comments': {'nodes': []}}
+                 for number, body in REPOSITORIES[repository].items()]
+        answer([{'data': {'repository': {'issues': {'nodes': nodes}}}}])
+    if 'closedByPullRequestsReferences' in query:
+        events = []
+        if (repository, fields['number']) == ('o/a', '6'):
+            events = [{'source': {
+                'number': 8, 'state': 'OPEN', 'headRefName': 'lane/x',
+                'body': '**Lane:** `lane/x` \\u00b7 **Owner:** `none`\\n\\nPart of #6',
+                'repository': {'nameWithOwner': 'o/a'}}}]
+        answer({'data': {'repository': {'issue': {
+            'blockedBy': {'nodes': []},
+            'closedByPullRequestsReferences': {'nodes': []},
+            'timelineItems': {'nodes': events}}}}})
+if args[:2] == ['issue', 'list']:
+    answer([{'number': number, 'body': body, 'author': {'login': 'calef', 'is_bot': False},
+             'labels': label, 'blockedBy': {'nodes': []}}
+            for number, body in REPOSITORIES[args[3]].items()])
+if args[:2] == ['pr', 'list']:
+    answer([{'number': 9, 'body': '', 'author': {'login': 'stranger', 'is_bot': False},
+             'labels': []}])
+if args[:1] == ['api'] and args[1].startswith('repos/'):
+    _, owner, name, _, number = args[1].split('/')
+    if owner + '/' + name == 'o/x':
+        answer(targets[number])
+    answer({'number': int(number), 'author': 'calef', 'author_type': 'User',
+            'labels': ['triaged'], 'pull_request': False})
+sys.exit(1)
+"""
+
+
 def selftest_orchestrator(expect):
     """The orchestrator module and the launcher integration: policy lookup and defaults, state,
     admission and the queue, disk remediation, the credit read and reserve, status and drain, and
@@ -6522,6 +7324,13 @@ def selftest_orchestrator(expect):
         try:
             thunk()
         except Failure as err:
+            return str(err)
+        return None
+
+    def repo_failure_of(thunk):
+        try:
+            thunk()
+        except load_repo_script('deps').Failure as err:
             return str(err)
         return None
 
@@ -6636,6 +7445,8 @@ def selftest_orchestrator(expect):
                     'prune_command': 'python3 helpers/prune_worktrees.py --remove && '
                                      'python3 helpers/prune_build_output.py --remove',
                     'order': 'oldest-waiting-first', 'minutes_per_rank': 60})
+            expect('orchestrator example leaves flash_host at token-pass', got['flash_host'],
+                   'token-pass')
             expect('orchestrator example cap keys',
                    (got['unfinished_limit'], got['unfinished_exempt']), (24, ['o/r', 'o/r#7']))
             expect('orchestrator example leaves claude_seniors off', got['claude_seniors'], 0)
@@ -6650,6 +7461,7 @@ def selftest_orchestrator(expect):
             expect('cap 14 the cap keys default',
                    (got['unfinished_limit'], got['unfinished_exempt']), (24, []))
             expect('cap 14 claude_seniors defaults to 0', got['claude_seniors'], 0)
+            expect('flash_host defaults to token-pass', got['flash_host'], 'token-pass')
             expect('orchestrator defaults line', buffer.getvalue(),
                    'orchestrator: using built-in defaults (slots=4 per_owner=1 '
                    'disk_floor_gb=10 reserve_usd=1.0 prune_command="" '
@@ -6687,7 +7499,11 @@ def selftest_orchestrator(expect):
                     ('cap 14 claude_seniors a bool', '[host]\nclaude_seniors = true\n'),
                     ('cap 14 claude_seniors negative', '[host]\nclaude_seniors = -1\n'),
                     ('cap 14 claude_seniors text', '[host]\nclaude_seniors = "2"\n'),
-                    ('cap 14 claude_seniors a float', '[host]\nclaude_seniors = 1.0\n')):
+                    ('cap 14 claude_seniors a float', '[host]\nclaude_seniors = 1.0\n'),
+                    ('flash_host an unknown name', '[host]\nflash_host = "deep-infra"\n'),
+                    ('flash_host empty', '[host]\nflash_host = ""\n'),
+                    ('flash_host a list', '[host]\nflash_host = ["deepinfra"]\n'),
+                    ('flash_host a bool', '[host]\nflash_host = true\n')):
                 bad = os.path.join(work, 'bad-value.toml')
                 with open(bad, 'w', encoding='utf-8') as f:
                     f.write(body)
@@ -6966,7 +7782,7 @@ def selftest_orchestrator(expect):
                         for line in lines),
                     f'policy {policy_source} slots=7 per_owner=2 disk_floor_gb=3 '
                     'reserve_usd=1.0 prune_command="" order=oldest-waiting-first '
-                    'minutes_per_rank=60' in lines,
+                    'minutes_per_rank=60 flash_host=token-pass' in lines,
                     'budget credit unread (measured cost 0.00 USD)' in lines),
                    (0, True, True, True, True, True, True))
             out = io.StringIO()
@@ -7197,12 +8013,13 @@ def selftest_orchestrator(expect):
 
             def launch_calls(workers, failing=None):
                 edges_calls, clear_calls, trusted_calls = [], [], []
-                ready = {'o/a': [1, 2, 3, 4], 'o/b': [5], 'o/c': []}
+                ready = {'o/a': [1, 2, 3, 4, 6], 'o/b': [5], 'o/c': []}
                 edges = {'o/a': [('o/x#9', 'o/a#2')], 'o/b': []}
+                withheld = {'o/a': ['o/a#6'], 'o/b': []}
 
                 def edges_of(repo):
                     edges_calls.append(repo)
-                    return edges[repo]
+                    return edges[repo], withheld[repo]
 
                 def clear(repo, number):
                     clear_calls.append((repo, number))
@@ -7222,8 +8039,9 @@ def selftest_orchestrator(expect):
             expect('orchestrator launchable tests', result, ['o/a#1', 'o/b#5'])
             expect('orchestrator launchable tests stop at the first refusal',
                    (('o/a', 2) in clear_calls, ('o/a', 2) in trusted_calls,
-                    ('o/a', 3) in trusted_calls, 'o/c' in edges_calls),
-                   (False, False, False, False))
+                    ('o/a', 3) in trusted_calls, 'o/c' in edges_calls,
+                    ('o/a', 6) in clear_calls, ('o/a', 6) in trusted_calls),
+                   (False, False, False, False, False, False))
             expect('orchestrator launchable tests keep order on threads',
                    launch_calls(4)[0], ['o/a#1', 'o/b#5'])
             try:
@@ -7233,32 +8051,41 @@ def selftest_orchestrator(expect):
                 read_failure = str(err)
             expect('orchestrator launchable tests raise a read failure', read_failure, 'read')
 
-            graph_calls = []
+            test_four_calls = []
+            refusals_query = load_repo_script('deps').REFUSALS_QUERY
 
-            def fake(*a):
-                graph_calls.append(a)
-                return fake.reply
-
-            def reply(blocker, closer):
-                return json.dumps({'data': {'repository': {'issue': {
+            def test_four(blocker='CLOSED', closer='CLOSED', lanes=()):
+                """`github_clear` of o/r#7, where `lanes` holds `(branch, state, body)` rows."""
+                reply = json.dumps({'data': {'repository': {'issue': {
                     'blockedBy': {'nodes': [{'state': blocker}]},
-                    'closedByPullRequestsReferences': {'nodes': [{'state': closer}]}}}}})
+                    'closedByPullRequestsReferences': {'nodes': [{'state': closer}]},
+                    'timelineItems': {'nodes': [{'source': {
+                        'number': 9, 'state': state, 'headRefName': branch,
+                        'body': f'**Lane:** `{branch}`\n\n{body}',
+                        'repository': {'nameWithOwner': 'o/r'}}}
+                        for branch, state, body in lanes]}}}}})
 
-            fake.reply = reply('CLOSED', 'CLOSED')
-            first = github_clear('o/r', 7, run=fake)
-            first_args = graph_calls[0]
-            fake.reply = reply('OPEN', 'CLOSED')
-            second = github_clear('o/r', 7, run=fake)
-            fake.reply = reply('CLOSED', 'MERGED')
-            third = github_clear('o/r', 7, run=fake)
-            adjacent = any(first_args[k] == '-F' and first_args[k + 1] == 'number=7'
-                           for k in range(len(first_args) - 1))
+                def fake(*a):
+                    test_four_calls.append(a)
+                    return reply
+
+                return github_clear('o/r', 7, run=fake)
+
             expect('orchestrator launchable test 4 reads',
-                   (first, second, third, adjacent,
-                    'query=' + TEST_FOUR_QUERY in first_args), (True, False, False, True, True))
+                   (test_four(), test_four(blocker='OPEN'), test_four(closer='MERGED'),
+                    test_four(lanes=[('lane/8-x', 'MERGED', 'Part of #7')]),
+                    test_four(lanes=[('lane/7-x', 'OPEN', 'Refs #7')]),
+                    test_four(lanes=[('lane/8-x', 'OPEN', 'Part of #8')])),
+                   (True, False, False, False, False, True))
+            first_args = test_four_calls[0] if test_four_calls else ()
+            expect('orchestrator launchable test 4 sends the refusals query',
+                   (any(first_args[k] == '-F' and first_args[k + 1] == 'number=7'
+                        for k in range(len(first_args) - 1)),
+                    'query=' + refusals_query in first_args), (True, True))
             expect('orchestrator launchable test 4 refuses a malformed read',
-                   failure_of(lambda: github_clear('o/r', 7, run=lambda *a: '{"data":{}}')),
-                   'o/r#7: test 4 read is malformed')
+                   repo_failure_of(
+                       lambda: github_clear('o/r', 7, run=lambda *a: '{"data":{}}')),
+                   'o/r#7: the read of test 4 is malformed')
 
             ledger_calls = []
 
@@ -7296,6 +8123,105 @@ def selftest_orchestrator(expect):
             expect('orchestrator gh read times out', timed_out, 'gh timed out after 0.2 s')
             expect('orchestrator gh read failure', failed, 'nope')
 
+            def with_stand_in_gh(folder, source, thunk):
+                """`thunk()` with a `gh` of `source` first on `PATH`."""
+                bindir = os.path.join(work, folder)
+                os.makedirs(bindir, exist_ok=True)
+                stub = os.path.join(bindir, 'gh')
+                with open(stub, 'w', encoding='utf-8') as f:
+                    f.write(source)
+                os.chmod(stub, 0o755)
+                path_before = os.environ['PATH']
+                try:
+                    os.environ['PATH'] = bindir + os.pathsep + path_before
+                    return thunk()
+                finally:
+                    os.environ['PATH'] = path_before
+
+            def with_repo_timeout(seconds, thunk):
+                """`thunk()` with the `GH_TIMEOUT` the repo-owner scripts read set to `seconds`."""
+                repo_config = load_repo_script('deps').config
+                before = repo_config.GH_TIMEOUT
+                try:
+                    repo_config.GH_TIMEOUT = seconds
+                    return thunk()
+                finally:
+                    repo_config.GH_TIMEOUT = before
+
+            stalled = with_stand_in_gh(
+                'stalled-read',
+                '#!/bin/sh\n[ "$1" = search ] && { echo o/r; exit 0; }\nexec sleep 5\n',
+                lambda: with_repo_timeout(
+                    0.2, lambda: line_run(None, folder='status-stalled')))
+            expect('orchestrator status line with a stalled read',
+                   (stalled[0], stalled[1], stalled[2].endswith('gh timed out after 0.2 s\n')),
+                   (1, f'slots 1/7 {sep} launchable unread {sep} queued 1\n', True))
+
+            bounded = with_stand_in_gh(
+                'stalled-scripts', '#!/bin/sh\nexec sleep 5\n',
+                lambda: with_repo_timeout(0.2, lambda: [
+                    repo_failure_of(lambda: load_repo_script(name).gh('x'))
+                    for name in ('triage', 'deps', 'trust')]))
+            expect('orchestrator repo scripts bound gh',
+                   (bounded, load_repo_script('deps').config.GH_TIMEOUT == GH_TIMEOUT),
+                   (['gh timed out after 0.2 s'] * 3, True))
+
+            count_log = os.path.join(work, 'count-gh.log')
+            count_config = os.path.join(work, 'count-config.toml')
+            with open(count_config, 'w', encoding='utf-8') as f:
+                f.write('[trust]\npull_request_reads_per_run = 1\n')
+
+            def counted(folder, repositories, stall, seconds):
+                """The launchable count over a stand-in `gh` that serves `repositories`, a dict of
+                repository to `{number: body}`, and the arguments of every call. With `stall` a
+                member list does not answer."""
+                with contextlib.suppress(OSError):
+                    os.unlink(count_log)
+                world = (f'#!{sys.executable}\n'
+                         f'LOG, REPOSITORIES, STALL = {count_log!r}, {repositories!r}, {stall!r}\n'
+                         + COUNT_STAND_IN)
+
+                def run():
+                    before = os.environ.get('REPO_OWNER_CONFIG')
+                    try:
+                        os.environ['REPO_OWNER_CONFIG'] = count_config
+                        return with_repo_timeout(seconds, launchable_count)
+                    finally:
+                        if before is None:
+                            os.environ.pop('REPO_OWNER_CONFIG', None)
+                        else:
+                            os.environ['REPO_OWNER_CONFIG'] = before
+
+                try:
+                    value = with_stand_in_gh(folder, world, run)
+                except load_repo_script('deps').Failure as err:
+                    value = str(err)
+                calls = []
+                with contextlib.suppress(OSError):
+                    with open(count_log, encoding='utf-8') as f:
+                        calls = [json.loads(line) for line in f]
+                return value, calls
+
+            def member_reads(calls):
+                return sum(1 for args in calls if args[1:2] == ['--paginate']
+                           and args[2].startswith('orgs/'))
+
+            value, calls = counted(
+                'count', {'o/a': {1: 'Blocked-by: o/x#11', 2: 'Blocked-by: o/x#12',
+                                  3: 'Blocked-by: o/x#13', 4: 'Blocked-by: o/x#14', 6: ''},
+                          'o/b': {5: ''}}, False, 60)
+            outside_query = 'query=' + load_repo_script('trust').PULL_REQUEST_QUERY
+            expect('orchestrator launchable count',
+                   (value, member_reads(calls),
+                    sum(1 for args in calls if outside_query in args),
+                    sum(1 for args in calls if args[1:] and args[1].startswith('repos/o/x/'))),
+                   (3, 2, 1, 4))
+
+            value, calls = counted('count-stalled',
+                                   {'o/a': {1: ''}, 'o/b': {2: ''}, 'o/c': {3: ''}}, True, 1)
+            expect('orchestrator launchable count with a stalled member list',
+                   (value, member_reads(calls)), ('gh timed out after 1 s', 1))
+
             expect('orchestrator parse status line',
                    (parse(['status', '--line'])[1].line, parse(['status'])[1].line,
                     failure_of(lambda: parse(['drain', '--line']))),
@@ -7305,7 +8231,8 @@ def selftest_orchestrator(expect):
             expect('orchestrator repo scripts load',
                    (all(hasattr(triage_module, n) for n in ('ready', 'issues', 'config')),
                     trust_module.TRUSTED, trust_module.ACCEPTED,
-                    hasattr(load_repo_script('deps'), 'graph')),
+                    all(hasattr(load_repo_script('deps'), n)
+                        for n in ('graph', 'edges_and_withheld', 'refusals'))),
                    (True, 'trusted author', 'accepted', True))
 
             use('drain-empty', slots=10, per_owner=10)
@@ -10725,7 +11652,7 @@ def selftest_stable(expect):
                 os.makedirs(path)
             started = []
 
-            def run_junior(binary, worktree, run_args, timeout, role):
+            def run_junior(binary, worktree, run_args, timeout, role, override=None):
                 rows = orchestrator.snapshot(state_path)['rows']
                 row = next(r for r in rows if r['session'] == run_args[1])
                 started.append((worktree, row['lane'], run_args[3]))
@@ -11686,6 +12613,8 @@ def selftest_cases():
     selftest_nested_reviewers(expect)
     selftest_hand_off(expect)
     selftest_busy(expect)
+    selftest_flash_host(expect)
+    selftest_stop(expect)
     selftest_claude(expect)
     selftest_sonnet_senior(expect)
     selftest_reap(expect)

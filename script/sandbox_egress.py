@@ -5,7 +5,8 @@
     script/sandbox_egress.py forward --socket PATH -- COMMAND [ARG]...
 
 This is a module: `EgressProxy` is an HTTP CONNECT proxy that listens on a Unix socket outside a
-sandbox. Nothing uses it yet. `--selftest` checks it, and `forward` runs inside the sandbox.
+sandbox. `script/sandbox run --egress github` uses it. `--selftest` checks it, and `forward` runs
+inside the sandbox.
 
 THE HOSTS. It admits `github.com` and `api.github.com` on port 443, as exact names and never as a
 pattern or a suffix. A CONNECT proxy sees the host a client names and then carries TLS that it
@@ -24,13 +25,15 @@ connection is made only to a public address among the answers, and the log line 
 the client is told that the tunnel is open.
 
 THE DIRECTORIES. The socket is in a directory of its own, mode 0700, that no sandboxed process can
-write. The sandbox gets that directory by `--read-only`, which does not stop `connect`. The log is
-outside every directory that the sandbox sees. `start()` refuses a socket directory that is a
-symbolic link, is not a directory, is not the caller's or has any group or other permission. It
-cannot check what a sandbox mounts, so the caller has to.
+write. `script/sandbox` binds that directory read-only at `/run/egress` in the sandbox, and a
+read-only mount does not stop `connect`. The log is outside every directory that the sandbox sees.
+`start()` refuses a socket directory that is a symbolic link, is not a directory, is not the
+caller's or has any group or other permission. It cannot check what a sandbox mounts, so the caller
+has to.
 
 THE FORWARDER. `git`, `gh`, `curl` and opencode reach a proxy at a TCP address and not at a Unix
-socket. `forward` runs as the sandbox's first process. It listens on `127.0.0.1` port 3128, carries
+socket. `forward` is the command that the sandbox's first process starts. It listens
+on `127.0.0.1` port 3128, carries
 each connection to the socket at PATH and runs COMMAND. It sets `HTTPS_PROXY` and `https_proxy` to
 that address and `NO_PROXY` and `no_proxy` to the loopback's names, and it removes `HTTP_PROXY`,
 `http_proxy`, `ALL_PROXY` and `all_proxy`. It is no part of the boundary: a command that kills,
@@ -57,10 +60,9 @@ There is no idle limit and no byte count. `forward` is for a network namespace o
 its port is open to every process on the same loopback, and a second one there exits 3. A program
 that reads none of the variables reaches nothing. A command that itself exits 2, 3, 126 or 127
 reads as one of the exits above. Bytes that the command wrote to a tunnel and did not wait for may
-be lost when it exits. Processes that the command leaves behind end with it when `forward` is
-process 1. As process 1, `forward` does not see a signal that arrives before its handler is
-installed, which is a fraction of a second after the container starts. The command then runs on, so
-a caller that must stop it sends the signal again.
+be lost when it exits. In `script/sandbox`, `catatonit` is process 1 and `forward` is its child,
+and the processes that the command leaves behind end with the sandbox when `forward` exits. A signal
+that arrives before the handler is installed ends `forward`, so the command does not start.
 
 Name: provisional, minted 2026-12-24 (UTC) by lane/242-egress-proxy (#242), and `forward`, minted
 2026-12-24 (UTC) by lane/242-egress-forwarder (#242).
@@ -439,8 +441,8 @@ def _accept_forward(listener, path):
 
 def _wait_for(process):
     """Reap every child until `process` ends, and return its exit code."""
-    # Not `process.wait()`: as process 1 the forwarder inherits every orphan in the sandbox, and
-    # each one stays a zombie until this process reaps it.
+    # Not `process.wait()`: when it is process 1 the forwarder inherits every orphan in the
+    # sandbox, and each one stays a zombie until this process reaps it.
     while True:
         pid, status = os.wait()
         if pid == process.pid:
@@ -463,6 +465,8 @@ def forward(path, command):
             with contextlib.suppress(ProcessLookupError):
                 os.kill(process.pid, signum)
 
+    # An ignored SIGCHLD is inherited, and the kernel then reaps a child before its code is read.
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
     for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(signum, handle)
     try:
@@ -1146,9 +1150,11 @@ def _case_exits(directory):
         handle.write("exit 0\n")
     os.chmod(plain, 0o600)
     ran = _shell("echo ran")
+    ignored = "egress.signal.signal(egress.signal.SIGCHLD, egress.signal.SIG_IGN)"
     taken = _listener().getsockname()[1]
     table = (("exit 37", rig.path, _shell("exit 37"), "", 37, 0),
              ("killed", rig.path, _shell("kill -9 $$"), "", 137, 0),
+             ("SIGCHLD ignored", rig.path, _shell("exit 7"), ignored, 7, 0),
              ("not found", rig.path, [os.path.join(directory, "absent")], "", 127, 1),
              ("not executable", rig.path, [plain], "", 126, 1),
              ("no socket", os.path.join(directory, "absent.sock"), ran, "", 3, 1),

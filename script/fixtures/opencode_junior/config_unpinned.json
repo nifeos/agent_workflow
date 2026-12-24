@@ -9,7 +9,7 @@
             "providerOptions": {
               "gateway": {
                 "only": [
-                  "fireworks"
+                  "token-pass"
                 ]
               }
             }

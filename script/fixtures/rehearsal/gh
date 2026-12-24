@@ -23,7 +23,8 @@ after the start of the reviewer. Every call holds an exclusive `flock` on
 BUGS. The state is the scenario's, not GitHub's: only what `script/rehearsal` writes exists, and a
 change in GitHub's own answers is not seen. `--jq` filters run through the host's `jq`, so a filter
 the host's version cannot read fails here as it would there. No cross-reference is ever reported, so
-the lane rules of test 4 are run here but tested only in `deps.py --selftest`.
+the lane rules of test 4 are run here but tested only in the self-tests of `deps.py` and
+`script/opencode_junior`.
 """
 
 import datetime
@@ -42,8 +43,10 @@ LOCK = STATE + '.lock'
 
 # triage.ISSUES_QUERY in agents/repo-owner/scripts/triage.py
 ISSUES_QUERY = '1758542b3c0a2c65d2995711f41423668d1f39f3421966f702a6dad57920c519'
-# TEST_FOUR_QUERY in script/opencode_junior
-TEST_FOUR_QUERY = '594f98384b8adf7e2f7fbd8fdcf8beceeb1047157d34636ca9c17e368902eff6'
+# triage.NATIVE_QUERY, triage.SET_PRIORITY_MUTATION and triage.SET_TYPE_MUTATION in the same file
+NATIVE_QUERY = 'a2ca34929a1b6ffe75b66304264ea585464eb5de6b4d12b29aba23ac296eecea'
+SET_PRIORITY_MUTATION = '36778f020ed7598f832bdd19fd542bcb3f8c1f1dd12cfb1a3250c65cb65ba5f4'
+SET_TYPE_MUTATION = 'd53e32d86c40006773d1208810ed4b465c919e06db9281119254d5689e6d875b'
 # QUERY in script/pr_wait
 PR_WAIT_QUERY = 'ba9422e1bcbc63dc1b8d540640765bb1e6193e09c32bd5a46605488d7e694202'
 # QUERY in script/stable
@@ -67,7 +70,10 @@ REFUSALS_QUERY = '45b52603aa7a3d0ecafc5ba5c75cccdeb91ede5b8a2d334a6bf5621e4c4a1d
 # What each query's caller sends beside `query`: its `--paginate` and `--slurp`, and each input
 # with the flag it is passed by.
 ISSUES_CALL = (['--paginate', '--slurp'], {'owner': '-f', 'name': '-f'})  # triage.issues
-TEST_FOUR_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # github_clear
+NATIVE_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # triage.write_native
+SET_PRIORITY_CALL = ([], {'issue': '-f', 'field': '-f', 'option': '-f'})  # triage.write_native
+SET_TYPE_CALL = ([], {'issue': '-f', 'type': '-f'})  # triage.write_native
+REFUSALS_CALL = ([], {'owner': '-f', 'name': '-f', 'number': '-F'})  # deps.refusals
 PR_WAIT_CALL = ([], {'owner': '-F', 'name': '-F', 'n': '-F'})  # snapshot; no page follows here
 DELETE_LABEL_CALL = ([], {'id': '-f'})  # drop_lock
 # unfinished_cap.read; no page follows here
@@ -77,6 +83,14 @@ BOARD_CALL = ([], {'q': '-f'})  # read_board; no page follows here
 # What `take_lock` sends after the name of the label it creates.
 LOCK_LABEL_FIELDS = ['-f', 'color=ededed', '-f',
                      'description=Held while lease.py writes the lease table.']
+
+# The issue fields and types of every organization here, as `triage.NATIVE_QUERY` asks for them.
+PRIORITY_FIELD = {'id': 'IFSS_Priority', 'name': 'Priority',
+                  'options': [{'id': f'IFSSO_{name}', 'name': name}
+                              for name in ('Urgent', 'High', 'Medium', 'Low')]}
+ISSUE_TYPES = [{'id': f'IT_{name}', 'name': name, 'isEnabled': True}
+               for name in ('Task', 'Bug', 'Feature')]
+ISSUE_NODE_ID = re.compile(r'I_([^/#]+/[^/#]+)#([0-9]+)')
 
 CLOSES = re.compile(r'(?i)\bcloses\s+#([0-9]+)\b')
 
@@ -245,6 +259,50 @@ def issues_page(state, name):
         'pageInfo': {'hasNextPage': False, 'endCursor': None}, 'nodes': nodes}}}}
 
 
+def native(state, name, number):
+    """The issue's node ID, native Priority and type, as `NATIVE_QUERY` asks. The state keeps them
+    as the issue's `priority` and `type`, each a name."""
+    _repo, found = item(state, name, number)
+    values = []
+    if found.get('priority'):
+        values = [{'name': found['priority'], 'field': {'name': PRIORITY_FIELD['name']}}]
+    return {'data': {'repository': {
+        'owner': {'issueTypes': {'nodes': ISSUE_TYPES},
+                  'issueFields': {'nodes': [PRIORITY_FIELD]}},
+        'issue': {'id': f'I_{name}#{number}', 'viewerCanSetFields': True,
+                  'issueType': {'name': found['type']} if found.get('type') else None,
+                  'issueFieldValues': {'nodes': values}}}}}
+
+
+def node_item(state, node_id):
+    match = ISSUE_NODE_ID.fullmatch(node_id)
+    if not match:
+        raise Unmatched(f'unknown node ID {node_id}')
+    _repo, found = item(state, match.group(1), int(match.group(2)))
+    return found
+
+
+def named(nodes, node_id):
+    for node in nodes:
+        if node['id'] == node_id:
+            return node['name']
+    raise Unmatched(f'unknown node ID {node_id}')
+
+
+def set_priority(state, issue_id, field_id, option_id):
+    if field_id != PRIORITY_FIELD['id']:
+        raise Unmatched(f'unknown node ID {field_id}')
+    node_item(state, issue_id)['priority'] = named(PRIORITY_FIELD['options'], option_id)
+    save_state(state)
+    return {'data': {'setIssueFieldValue': {'issue': {'id': issue_id}}}}
+
+
+def set_type(state, issue_id, type_id):
+    node_item(state, issue_id)['type'] = named(ISSUE_TYPES, type_id)
+    save_state(state)
+    return {'data': {'updateIssueIssueType': {'issue': {'id': issue_id}}}}
+
+
 def unfinished(state, name, number):
     """The issue, and every open pull request of the two organizations, as `ISSUE_QUERY` asks."""
     _repo, found = item(state, name, number)
@@ -334,10 +392,11 @@ def graphql(state, words, jq):
     if query_flag != '-f':
         raise Unmatched('graphql without -f query')
     known = digest(query)
-    calls = {ISSUES_QUERY: ISSUES_CALL, TEST_FOUR_QUERY: TEST_FOUR_CALL,
+    calls = {ISSUES_QUERY: ISSUES_CALL,
              PR_WAIT_QUERY: PR_WAIT_CALL, DELETE_LABEL_QUERY: DELETE_LABEL_CALL,
              UNFINISHED_QUERY: UNFINISHED_CALL, BOARD_QUERY: BOARD_CALL,
-             REFUSALS_QUERY: TEST_FOUR_CALL}
+             REFUSALS_QUERY: REFUSALS_CALL, NATIVE_QUERY: NATIVE_CALL,
+             SET_PRIORITY_MUTATION: SET_PRIORITY_CALL, SET_TYPE_MUTATION: SET_TYPE_CALL}
     wanted = calls.get(known)
     if wanted is None:
         raise Unmatched()
@@ -353,14 +412,20 @@ def graphql(state, words, jq):
         if values['q'] != BOARD_SEARCH:
             raise Unmatched('graphql search')
         return board(state)
+    if known == SET_PRIORITY_MUTATION:
+        return set_priority(state, values['issue'], values['field'], values['option'])
+    if known == SET_TYPE_MUTATION:
+        return set_type(state, values['issue'], values['type'])
     name = f'{values["owner"]}/{values["name"]}'
+    if known == NATIVE_QUERY:
+        return native(state, name, int(values['number']))
     if known == UNFINISHED_QUERY:
         if values['q'] != UNFINISHED_SEARCH:
             raise Unmatched('graphql search')
         return unfinished(state, name, int(values['number']))
     if known == ISSUES_QUERY:
         return [issues_page(state, name)]
-    if known in (TEST_FOUR_QUERY, REFUSALS_QUERY):
+    if known == REFUSALS_QUERY:
         return test_four(state, name, int(values['number']))
     return pull_request(state, name, int(values['n']))
 

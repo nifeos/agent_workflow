@@ -60,6 +60,16 @@
     "owner": "repo-owner",
     "description": "Record each intake session and refuse to start one over the daily caps."
   },
+  "intake_read": {
+    "script": "agents/intake/scripts/intake_read.py",
+    "owner": "repo-owner",
+    "description": "Print the current intake session's item and newest comments as a person sees them."
+  },
+  "intake_write": {
+    "script": "agents/intake/scripts/intake_write.py",
+    "owner": "repo-owner",
+    "description": "Post one intake answer as plain text on the current session's item, with the labels the code derives."
+  },
   "agent_id": {
     "script": "script/agent_id",
     "owner": "senior-engineer",
