@@ -69,22 +69,22 @@ Exit 0 on success, 1 when GitHub, the configuration or the read of one issue fai
 Name: `holds.py`, `landed`, `hold`, `--for`, `release` and the comment forms `Hold kept:`,
 `Held for:` and `Hold released:` are provisional (nifeos/agent_workflow#574).
 
-BUGS. A deleted comment leaves no trace. A hold whose reason names its blocker only in prose has no
-blocker here and is not listed. A blocker closed without landing still blocks and is not listed. At
-most 1000 held issues are read. A `Blocks:` line in an item of another repository is not seen,
-since `deps.graph` reads one repository. A person who adds `blocked` between the read of `hold`
-and its write is not noticed, and the record then explains a hold that has a second reason. When
-the comment fails after the label, or GitHub takes the label from a call that then fails, the issue
-is held with no record, and only the error of that run says so. `hold` does not ask whether the
-issue is accepted, as `triage.py hold` does not, and `landed` reports an issue that is not as
-`untrusted intake`. A hold whose only edge is a `Blocks:` line in another item is not listed once
-that item closes, since `deps.graph` reads open items. In `release`, a change between the second
-read and the removal of the label is not seen; that is the time of two calls. The second read is of
-the issue alone, so a `Blocks:` line added to another item after the graph was read, or a blocker
-opened again after it was read, is not seen. A comment or a new title in the same second as the last
-change before the list is not seen. A deleted comment leaves no trace, so a second reason that was
-deleted before the run holds nothing. Every agent of one account looks the same, so the record says
-which account held the issue and not which agent.
+BUGS. A hold whose reason names its blocker only in prose has no blocker here and is not listed. A
+blocker closed without landing still blocks and is not listed. At most 1000 held issues are read. A
+`Blocks:` line in an item of another repository is not seen, since `deps.graph` reads one
+repository. A person who adds `blocked` between the read of `hold` and its write is not noticed, and
+the record then explains a hold that has a second reason. When the comment fails after the label, or
+GitHub takes the label from a call that then fails, the issue is held with no record, and only the
+error of that run says so. `hold` does not ask whether the issue is accepted, as `triage.py hold`
+does not, and `landed` reports an issue that is not as `untrusted intake`. A hold whose only edge is
+a `Blocks:` line in another item is not listed once that item closes, since `deps.graph` reads open
+items. In `release`, a change between the second read and the removal of the label is not seen; that
+is the time of two calls. The second read is of the issue alone, so a `Blocks:` line added to
+another item after the graph was read, or a blocker opened again after it was read, is not seen. A
+comment or a new title in the same second as the last change before the list is not seen. A deleted
+comment leaves no trace, so a second reason that was deleted before the run holds nothing. Every
+agent of one account looks the same, so the record says which account held the issue and not which
+agent.
 """
 
 import collections
@@ -1164,6 +1164,12 @@ def selftest_cases(fake):
          lambda ref: fake.items[ref].update(body='New.', edited=t3)),
         ('a new title', changed, lambda ref: event(ref, 'renamed', t3, None)),
         ('another label', changed, lambda ref: event(ref, 'labeled', t3, 'extra')),
+        ('a comment in the same second', commented,
+         lambda ref: fake.comment(ref, t1, 'Please wait.')),
+        ('a body edited in the same second', 'the body changed after the hold',
+         lambda ref: fake.items[ref].update(edited=t1)),
+        ('another label in the same second', changed,
+         lambda ref: event(ref, 'labeled', t1, 'extra')),
     ]
     for place, (name, reason, change) in enumerate(doubts):
         repo = f'nifeos/d{place}'
