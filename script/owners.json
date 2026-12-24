@@ -55,6 +55,11 @@
     "owner": "repo-owner",
     "description": "Load and check the repo-owner configuration; --selftest checks the loader."
   },
+  "intake_sessions": {
+    "script": "agents/intake/scripts/intake_sessions.py",
+    "owner": "repo-owner",
+    "description": "Record each intake session and refuse to start one over the daily caps."
+  },
   "agent_id": {
     "script": "script/agent_id",
     "owner": "senior-engineer",
