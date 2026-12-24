@@ -8,6 +8,7 @@ There is no target argument: the item is the one the session's record names, so 
 hostile text cannot be talked into reading another. It prints the item and its newest `COMMENTS`
 comments through `script/visible_text`, never their Markdown source. Every line of that text starts
 with `| `, so no line of it can pass for a header, a note or a count of this reader's own.
+A comment hidden on GitHub is left out and named.
 
 Sizes are UTF-8 bytes plus `LINE_COST` for each line, because a harness cuts a long output by bytes
 or characters and by lines. Text over `ITEM_LIMIT` or `COMMENT_LIMIT` is cut, and the oldest
@@ -152,6 +153,8 @@ def _login(document):
 
 def _block(header, render, document, limit):
     """One block's text, its removed counts and whether any of its text is missing."""
+    if document.get('minimized') is not None:
+        return f'{header} hidden on GitHub', {}, True
     try:
         visible = render(document)
     except visible_text.NotRendered:
@@ -352,13 +355,13 @@ def selftest():
 
     def six():
         other = 'https://api.github.com/repos/nifeos/other'
-        bare = said(1)
-        del bare['id']
+        bare, nobody = said(1), said(1)
+        del bare['id'], nobody['user']
         bad = [{item_call: '{'}, serve(doc(number=8)), serve(doc(comments=True)),
                serve(doc(repository_url=other)),
                serve(comments=[said(1)]) | {page_call(1): '{}'}, serve(doc(user='calef'))]
         bad.extend(serve(comments=[one]) for one in (
-            bare, said(1, user='calef'), said(1, body=3), said(True),
+            bare, said(1, user='calef'), nobody, said(1, body=3), said(1, body_html=3), said(True),
             said(1, issue_url=f'{other}/issues/7')))
         bad.append({item_call: Failure('gh failed')})
         for index, answers in enumerate(bad):
@@ -410,7 +413,23 @@ def selftest():
                'refusal')
         expect(got.removed, {}, 'recorded')
 
-    cases = (one, two, three, four, five, six, seven, eight, nine, ten, eleven, twelve)
+    def thirteen():
+        hidden = {'body': 'HIDDEN', 'body_html': '<p>HIDDEN</p>'}
+        item = '#7 issue by calef\n| Title: t\n| \n| b\n\nremoved: nothing\n\n'
+        got = ran(serve(comments=[said(1, minimized={'reason': 'spam'}, **hidden)]))
+        expect(got.out, f'{item}#7 comment 1 by calef hidden on GitHub\n', 'hidden')
+        expect(('HIDDEN' in got.out + got.err, got.partial), (False, True), 'left out')
+        got = ran(serve(comments=[said(1, minimized=None)]))
+        expect(got.out, f'{item}#7 comment 1 by calef\n| c\n\nremoved: nothing\n', 'shown')
+
+    def fourteen():
+        shouted = 'https://api.github.com/repos/NifeOS/Nife'
+        got = ran(serve(doc(repository_url=shouted),
+                        [said(1, issue_url=f'{shouted}/issues/7')]))
+        expect((got.status, '#7 comment 1 by calef' in got.out), (0, True), 'letter case')
+
+    cases = (one, two, three, four, five, six, seven, eight, nine, ten, eleven, twelve, thirteen,
+             fourteen)
     bad = 0
     for number, case in enumerate(cases, 1):
         try:
