@@ -514,7 +514,8 @@ starts. `script/stale_lanes` does not list a lane whose body was edited after th
 
 The same command waits on a session of another role that names a pull request, a senior or a watch
 run. Its first line is then `<role> <session> <ended|failed> <owner>/<repo>#<N>`, for example
-`senior-engineer <session> ended ...`. `ended` says only that the session exited 0. `failed` says
+`senior-engineer <session> ended ...`. `ended` says only that the session exited 0, or recovered from
+an error and finished. `failed` says
 that it timed out, was killed or ended in an error. Neither is a junior's end, so its output is no
 senior's brief: route it by the row for that role in "Routing". Read only a `WAITING` or `STOP` line
 newer than the start that the output's last line names, since an older one is an earlier session's.
