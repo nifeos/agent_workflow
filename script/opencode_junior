@@ -234,8 +234,14 @@ inside a `senior-engineer`, `lane` or `shepherd` session that this launcher star
 start of the junior `--session` names, or the continuation of one that has run, and starts nothing.
 It refuses a worktree that is not on a branch, a brief that begins with an Agent line, a session
 that is not a `junior-engineer` minted under the caller, a junior that still runs or that worked on
-another worktree or pull request, and a pull request that is not the caller's: the one its state
-names, or, for a seat lane, whose state names an issue, one in that issue's repository. A caller
+another worktree or pull request, and a pull request that is not the caller's. The caller's pull
+request is the one its state names, or, for a seat lane, whose state names an issue, one in that
+issue's repository. A session may also hand off on another pull request that it opened: the pull
+request was created at or after the `start` of the caller's agent in the ledger, it is open with its
+head branch in the same repository and that branch is the worktree's current branch, and the first
+owner line its description ever had names, in backticks, as its last part, the caller's agent or one
+that has the caller's agent among its ancestors in the ledger; an owner line without backticks, or
+one naming `none`, is the first owner line and refuses. A caller
 that ran in the foreground has no state file, so any pull request passes. It prints
 `WAITING junior-start <session> on <owner>/<repo>#<N>`, exit 0. The record is
 `sessions/<session>.hand-off`, with the brief copied to `<session>.hand-off.md`; one session has one
@@ -826,7 +832,9 @@ detached junior outlives its caller only when the caller runs without a process-
 `wait` reports `launcher gone`, so a session the launcher started refuses `--detach`, `start`,
 `continue`, `drain` and `junior-start`. A hand-off record is a file in the user's cache directory:
 no comment can write one, but any process of the same user can, as it can write the queue. What
-`junior-start` checks catches a mistake, not a process set on forging a record. A caller that sets
+`junior-start` checks catches a mistake, not a process set on forging a record. A session that adds
+the first owner line to a pull request that another agent opened, without one, after the session
+began counts as its opener. A caller that sets
 `OPENCODE_BIN` to the self-test's stand-in is not checked by ancestry, so a launched session that
 also unsets the two variables can withdraw or use up a hand-off that is not its own; no model runs.
 Meanwhile the
@@ -1144,6 +1152,11 @@ HAND_OFF_KEYS = frozenset(('session', 'owner', 'kind', 'worktree', 'pull_request
                            'requested', 'by', 'role'))
 # The owner on a lane's first line (skills/queue/SKILL.md, "The owner line").
 OWNER_LINE = re.compile(r'\A\*\*Lane:\*\*[^\n]*\*\*Owner:\*\* `([^`\n]+)`')
+# Name: provisional, minted 2026-12-24 (UTC) by lane/494-hand-off-opened.
+OPENED_QUERY = (
+    'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name)'
+    '{pullRequest(number:$number){state createdAt isCrossRepository headRefName body '
+    'userContentEdits(first:100){totalCount nodes{editedAt diff}}}}}')
 PASSED_PREFIXES = ('WAITING ', 'STOP ', 'MAINTAINER ')
 SEAT_ROLE = 'repo-owner'
 SWEEP_ROLE = 'shepherd'
@@ -4320,15 +4333,98 @@ def minted_under(ids, records, junior, session):
                                          for record in ids.ancestors(records, junior['agent'])]
 
 
+def first_owner(found):
+    """The owner of the first version of a pull request's description that holds an owner line:
+    `OWNER_LINE`'s first group, or None when that line has no backticked owner, or when no version
+    holds `**Owner:**`, or when the history is incomplete (a `diff` is null, or `totalCount` is
+    more than the nodes given). The versions are the nodes sorted by `editedAt`, oldest first;
+    when `totalCount` is 0 the body alone is the one version.
+    Name: provisional, minted 2026-12-24 (UTC) by lane/494-hand-off-opened."""
+    edits = found.get('userContentEdits')
+    if not isinstance(edits, dict):
+        return None
+    total = edits.get('totalCount')
+    if not isinstance(total, int):
+        return None
+    if total == 0:
+        body = found.get('body')
+        texts = [body if isinstance(body, str) else '']
+    else:
+        nodes = edits.get('nodes')
+        if not isinstance(nodes, list) or total > len(nodes):
+            return None
+        if any(not isinstance(node, dict) or node.get('diff') is None for node in nodes):
+            return None
+        ordered = sorted(nodes, key=lambda node: node.get('editedAt') or '')
+        texts = [node['diff'] for node in ordered]
+    for text in texts:
+        if not isinstance(text, str):
+            return None
+        if '**Owner:**' not in text:
+            continue
+        match = OWNER_LINE.search(text)
+        return match.group(1) if match else None
+    return None
+
+
+def is_opened_by(ids, records, session, pull_request, branch):
+    """Whether `session`, whose state names another pull request, opened `pull_request`: the
+    caller's agent is in the ledger, the pull request was created at or after that agent's `start`,
+    it is open with a head branch in the same repository that is `branch`, and the first owner line
+    of its description names the caller's agent or one that has the caller's agent among its
+    ancestors. An answer without the history is Failure.
+    Name: provisional, minted 2026-12-24 (UTC) by lane/494-hand-off-opened."""
+    caller = agent_of_session(session)
+    if caller is None or caller not in records:
+        return False
+    repository, _, number = pull_request.partition('#')
+    owner, _, name = repository.partition('/')
+    out = gh_read('api', 'graphql', '-f', 'query=' + OPENED_QUERY, '-f', 'owner=' + owner,
+                  '-f', 'name=' + name, '-F', 'number=' + number)
+    try:
+        answer = json.loads(out)
+        found = answer['data']['repository']['pullRequest']
+    except (KeyError, TypeError, ValueError):
+        raise Failure(f'{pull_request}: gh gave no history')
+    fields = ('state', 'createdAt', 'isCrossRepository', 'headRefName', 'body',
+              'userContentEdits')
+    if not isinstance(found, dict) or any(key not in found for key in fields):
+        raise Failure(f'{pull_request}: gh gave no history')
+    edits = found['userContentEdits']
+    if (not isinstance(edits, dict) or 'totalCount' not in edits
+            or not isinstance(edits.get('nodes'), list)):
+        raise Failure(f'{pull_request}: gh gave no history')
+    try:
+        created = parse_utc(found['createdAt'])
+        started = parse_utc(records[caller]['start'])
+    except (TypeError, ValueError):
+        return False
+    if created < started:
+        return False
+    if (found['state'] != 'OPEN' or found['isCrossRepository'] is not False
+            or found['headRefName'] != branch):
+        return False
+    first = first_owner(found)
+    if first is None:
+        return False
+    opener = ids.resolve(records, first.rsplit('/', 1)[-1])
+    if opener is None:
+        return False
+    return opener['agent'] == caller or caller in [
+        record['agent'] for record in ids.ancestors(records, opener['agent'])]
+
+
 def run_hand_off(args, table=None, pid=None, state_path=None):
     """Record a junior's start or continuation for a session outside this one to run. A caller
     whose state names neither a pull request nor an issue, or that has no state file (a foreground
-    run), may name any pull request."""
+    run), may name any pull request; a caller whose state names another pull request may name it
+    only when `is_opened_by` finds that the caller's session opened it."""
     if not re.fullmatch(SESSION_FORM, args.session):
         raise Failure(f'bad --session {args.session!r}')
     need_directory(args.worktree)
     worktree = os.path.realpath(args.worktree)
-    if not git_out(worktree, 'branch', '--show-current'):
+    branch = git_out(worktree, 'branch', '--show-current')
+    if not branch:
         raise Failure(f'{args.worktree} is not a git worktree on a branch')
     text = read_text(args.text, 'brief')
     ids = load_agent_id()
@@ -4346,7 +4442,9 @@ def run_hand_off(args, table=None, pid=None, state_path=None):
         raise Failure(f'session {args.session} is not a {AGENT} that mint wrote')
     own = read_state(session_path(caller[2], '.json')) or {}
     if own.get('pull_request') not in (None, args.pull_request):
-        raise Failure(f"this session works on {own['pull_request']}, not {args.pull_request}")
+        if not is_opened_by(ids, records, caller[2], args.pull_request, branch):
+            raise Failure(f"this session works on {own['pull_request']}, not {args.pull_request}, "
+                          f"and did not open {args.pull_request}")
     if (own.get('issue') is not None
             and own['issue'].split('#')[0] != args.pull_request.split('#')[0]):
         raise Failure(f"this session works on {own['issue']}, not in the repository of "
@@ -6900,10 +6998,15 @@ def selftest_hand_off(expect):
             env['FAKE_OPENCODE_EXPORT_DIRECTORY'] = tree
             env['FAKE_OPENCODE_PID_FILE'] = os.path.join(tmp, 'pid')
             answer = os.path.join(tmp, 'answer.json')
+            opened = os.path.join(tmp, 'opened.json')
             bindir = os.path.join(tmp, 'bin')
             os.mkdir(bindir)
             with open(os.path.join(bindir, 'gh'), 'w') as f:
-                f.write(f'#!/bin/sh\nexec cat {q(answer)}\n')
+                f.write(f'#!/bin/sh\n'
+                        f'if [ "$1 $2" = "api graphql" ]; then\n'
+                        f'  if [ -f {q(opened)} ]; then exec cat {q(opened)}; else exit 1; fi\n'
+                        f'fi\n'
+                        f'exec cat {q(answer)}\n')
             os.chmod(os.path.join(bindir, 'gh'), 0o755)
             env['PATH'] = bindir + os.pathsep + env['PATH']
 
@@ -6966,6 +7069,65 @@ def selftest_hand_off(expect):
                 return ('hand-off', q(where), q(brief), '--session', session, '--pull-request',
                         q(pull_request))
 
+            writer = os.path.join(tmp, 'opened_answer.py')
+            with open(writer, 'w', encoding='utf-8') as f:
+                f.write('import json, sys\n'
+                        'template, output = sys.argv[1:3]\n'
+                        'text = open(template, encoding="utf-8").read()\n'
+                        'for pair in sys.argv[3:]:\n'
+                        '    key, sep, value = pair.partition("=")\n'
+                        '    if sep:\n'
+                        '        text = text.replace("@" + key + "@", value)\n'
+                        'json.loads(text)\n'
+                        'open(output, "w", encoding="utf-8").write(text)\n')
+
+            def owner_line(owner, backticks=True):
+                shown = f'`{owner}`' if backticks else owner
+                return (f'**Lane:** `lane/x` · **Owner:** {shown} since '
+                        '2026-12-24T00:00:00Z\n')
+
+            def opened_answer(body, nodes=(), total=None, state='OPEN', created='@NOW@',
+                              fork=False, head='lane/x'):
+                return {'data': {'repository': {'pullRequest': {
+                    'state': state, 'createdAt': created, 'isCrossRepository': fork,
+                    'headRefName': head, 'body': body,
+                    'userContentEdits': {
+                        'totalCount': len(nodes) if total is None else total,
+                        'nodes': [{'editedAt': at, 'diff': diff} for at, diff in nodes]}}}}}
+
+            templates = [0]
+
+            def template_of(answer):
+                templates[0] += 1
+                path = os.path.join(tmp, f'opened-{templates[0]}.json')
+                with open(path, 'w', encoding='utf-8') as f:
+                    json.dump(answer, f)
+                return path
+
+            def put_opened(answer, values=()):
+                text = json.dumps(answer)
+                for key, value in values:
+                    text = text.replace('@' + key + '@', value)
+                with open(opened, 'w', encoding='utf-8') as f:
+                    f.write(text)
+
+            def open_line(template, extra=()):
+                pairs = ['ME="$ME"', 'J="$J"', 'JA="$JA"',
+                         'SESSION="$FAKE_OPENCODE_SESSION"',
+                         'NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"', *extra]
+                return (f'python3 -I {q(writer)} {q(template)} {q(opened)} '
+                        + ' '.join(pairs))
+
+            def mint_at(name):
+                return (f'J=$({q(script)} mint --parent "$ME" | '
+                        f'awk \'$1=="session"{{print $2}}\'); '
+                        f'JA=$({q(agent_id)} show "$J" | '
+                        f'awk \'$1=="agent"{{print $2; exit}}\'); '
+                        f'echo "$J" > {q(os.path.join(tmp, name))}')
+
+            stranger_owner = f"opencode@{local_host()}/{agent_of_session(stranger)}"
+            put_opened(opened_answer(owner_line(stranger_owner),
+                                     created='2999-01-01T00:00:00Z'))
             said = {'FAKE_OPENCODE_SAY': 'done'}
             mint = (f'J=$({q(script)} mint --parent $ME | awk \'$1=="session"{{print $2}}\'); '
                     f'echo $J > {q(tmp)}/junior')
@@ -6993,7 +7155,8 @@ def selftest_hand_off(expect):
             expect('hand-off 5 a junior minted elsewhere is refused', result('stranger'),
                    ('1', f'opencode_junior: session {stranger} was not minted under this session'))
             expect('hand-off 6 another pull request is refused', result('other'),
-                   ('1', 'opencode_junior: this session works on o/r#3, not o/r#4'))
+                   ('1', 'opencode_junior: this session works on o/r#3, not o/r#4, and did not '
+                         'open o/r#4'))
             expect('hand-off 7 a directory that is no worktree is refused', result('nogit'),
                    ('1', f'opencode_junior: {tmp} is not a git worktree on a branch'))
             r = run(*[w.strip("'") for w in offer(junior)])
@@ -7240,6 +7403,161 @@ def selftest_hand_off(expect):
                    (2, f'opencode_junior: the fleet is paused since {since}; a person runs '
                        f'script/orchestrator start', ([kept], False),
                     0, kept, []))
+
+            # A session started for one pull request may hand off on another that it, or an agent
+            # under it, opened; GitHub's description history and the ledger prove it.
+            child_answer = template_of(opened_answer(
+                owner_line('@JA@'),
+                nodes=[('2026-12-24T00:00:02Z', owner_line('@JA@')),
+                       ('2026-12-24T00:00:01Z', owner_line('@CHILD@'))]))
+            inside('senior-engineer', 'opened-child', [
+                mint_at('opened-child-junior'),
+                f'C=$({q(agent_id)} new --parent "$ME" --harness opencode)',
+                open_line(child_answer, ['CHILD="$C"']),
+                call('opened-child', *offer('$J', 'o/r#4'))])
+            opened_junior = read('opened-child-junior')
+            watched.append(opened_junior)
+            expect('hand-off: a pull request that an agent under the session opened',
+                   result('opened-child'),
+                   ('0', f'WAITING junior-start {opened_junior} on o/r#4'))
+            answers(f"opencode@{local_host()}/{agent_of_session(opened_junior)}")
+            gate = os.path.join(tmp, 'opened-gate')
+            waiting = os.path.join(tmp, 'opened-waiting')
+            r = run('junior-start', opened_junior, **said,
+                    FAKE_OPENCODE_RUN=(f'touch {q(waiting)}; while [ ! -f {q(gate)} ]; do '
+                                       f'sleep 0.05; done'),
+                    FAKE_OPENCODE_RUN_DONE=gate)
+            for _ in range(200):
+                if os.path.exists(waiting):
+                    break
+                time.sleep(0.05)
+            rows = run('status').stdout.split('\n')
+            row = next((line for line in rows if line.startswith(f'row {opened_junior} ')), '')
+            with open(gate, 'w', encoding='utf-8') as f:
+                f.write('open\n')
+            run('wait', opened_junior, '--timeout', '60')
+            expect('hand-off: the junior of an opened pull request starts on it',
+                   (r.returncode, session_of_text(r.stdout), 'target=o/r#4' in row),
+                   (0, opened_junior, True))
+
+            self_answer = template_of(opened_answer(
+                owner_line('@JA@'),
+                nodes=[('2026-12-24T00:00:02Z', owner_line('@JA@')),
+                       ('2026-12-24T00:00:01Z', owner_line('@ME@'))]))
+            handle_answer = template_of(opened_answer(
+                owner_line('@JA@'),
+                nodes=[('2026-12-24T00:00:02Z', owner_line('@JA@')),
+                       ('2026-12-24T00:00:01Z',
+                        owner_line(f'opencode@{local_host()}/@SESSION@'))]))
+            never_answer = template_of(opened_answer(owner_line('@ME@')))
+            inside('senior-engineer', 'opened-same', [
+                mint_at('self-junior'), open_line(self_answer),
+                call('self-owner', *offer('$J', 'o/r#4')),
+                mint_at('handle-junior'), open_line(handle_answer),
+                call('handle-owner', *offer('$J', 'o/r#4')),
+                mint_at('never-junior'), open_line(never_answer),
+                call('never-edited', *offer('$J', 'o/r#4'))])
+            same = [read(name) for name in ('self-junior', 'handle-junior', 'never-junior')]
+            expect('hand-off 2: the caller itself, its session handle, or an unedited description',
+                   [result(name) for name in ('self-owner', 'handle-owner', 'never-edited')],
+                   [('0', f'WAITING junior-start {session} on o/r#4') for session in same])
+            for session in same:
+                run('withdraw', session)
+
+            stranger_first = template_of(opened_answer(
+                owner_line('@JA@'),
+                nodes=[('2026-12-24T00:00:02Z', owner_line('@ME@')),
+                       ('2026-12-24T00:00:01Z', owner_line(stranger_owner))]))
+            no_backticks = template_of(opened_answer(
+                owner_line('@JA@'),
+                nodes=[('2026-12-24T00:00:02Z', owner_line('@ME@')),
+                       ('2026-12-24T00:00:01Z',
+                        owner_line(stranger_owner, backticks=False))]))
+            none_first = template_of(opened_answer(
+                owner_line('@JA@'),
+                nodes=[('2026-12-24T00:00:02Z', owner_line('@ME@')),
+                       ('2026-12-24T00:00:01Z', owner_line('none'))]))
+            early = template_of(opened_answer(
+                owner_line('@JA@'), created='2000-01-01T00:00:00Z',
+                nodes=[('2026-12-24T00:00:01Z', owner_line('@ME@'))]))
+            other_branch = template_of(opened_answer(
+                owner_line('@JA@'), head='lane/other',
+                nodes=[('2026-12-24T00:00:01Z', owner_line('@ME@'))]))
+            fork = template_of(opened_answer(
+                owner_line('@JA@'), fork=True,
+                nodes=[('2026-12-24T00:00:01Z', owner_line('@ME@'))]))
+            merged = template_of(opened_answer(
+                owner_line('@JA@'), state='MERGED',
+                nodes=[('2026-12-24T00:00:01Z', owner_line('@ME@'))]))
+            no_owner = template_of(opened_answer(
+                'no owner line here\n',
+                nodes=[('2026-12-24T00:00:01Z', 'no owner line in this version\n')]))
+            too_many = template_of(opened_answer(
+                owner_line('@JA@'), total=101,
+                nodes=[('2026-12-24T00:00:01Z', owner_line('@ME@'))]))
+            denied = ('1', 'opencode_junior: this session works on o/r#3, not o/r#4, and did not '
+                            'open o/r#4')
+
+            def refused_group(name, cases):
+                inside('senior-engineer', name, [
+                    line for call_name, _label, template in cases for line in (
+                        mint_at(call_name + '-j'), open_line(template),
+                        call(call_name, *offer('$J', 'o/r#4')))])
+                present = {record['session'] for record in hand_offs()}
+                for call_name, label, _template in cases:
+                    expect(f'hand-off 3 {label} is refused',
+                           (result(call_name), read(call_name + '-j') in present),
+                           (denied, False))
+
+            refused_group('refuse-a', [
+                ('r-stranger', 'the stranger', stranger_first),
+                ('r-nobt', 'the one without backticks', no_backticks),
+                ('r-none', 'the one named none', none_first)])
+            refused_group('refuse-b', [
+                ('r-early', 'the early one', early),
+                ('r-branch', 'the other branch', other_branch),
+                ('r-fork', 'the fork', fork)])
+            refused_group('refuse-c', [
+                ('r-merged', 'the MERGED one', merged),
+                ('r-noowner', 'the one with no owner line', no_owner),
+                ('r-total', 'the one with totalCount 101', too_many)])
+
+            null_answer = template_of({'data': {'repository': {'pullRequest': None}}})
+            inside('senior-engineer', 'refuse-gh', [
+                mint_at('r-ghfail-j'),
+                f'rm -f {q(opened)}',
+                call('r-ghfail', *offer('$J', 'o/r#4')),
+                mint_at('r-null-j'),
+                open_line(null_answer),
+                call('r-null', *offer('$J', 'o/r#4'))])
+            present = {record['session'] for record in hand_offs()}
+            expect('hand-off 4: gh exiting 1 refuses and records nothing',
+                   (result('r-ghfail'), read('r-ghfail-j') in present),
+                   (('1', 'opencode_junior: gh exited 1'), False))
+            expect('hand-off 4: a null pullRequest refuses with gh gave no history',
+                   (result('r-null'), read('r-null-j') in present),
+                   (('1', 'opencode_junior: o/r#4: gh gave no history'), False))
+
+            old_line, new_line = owner_line('first'), owner_line('later')
+
+            def both(nodes):
+                return {'userContentEdits': {'totalCount': 2, 'nodes': nodes}, 'body': new_line}
+
+            newest_first = both([
+                {'editedAt': '2026-12-24T00:00:02Z', 'diff': new_line},
+                {'editedAt': '2026-12-24T00:00:01Z', 'diff': old_line}])
+            oldest_first = both([
+                {'editedAt': '2026-12-24T00:00:01Z', 'diff': old_line},
+                {'editedAt': '2026-12-24T00:00:02Z', 'diff': new_line}])
+            deleted = {'userContentEdits': {'totalCount': 1, 'nodes': [
+                {'editedAt': '2026-12-24T00:00:01Z', 'diff': None}]}, 'body': ''}
+            crlf = {'userContentEdits': {'totalCount': 1, 'nodes': [
+                {'editedAt': '2026-12-24T00:00:01Z',
+                 'diff': owner_line('crlf').replace('\n', '\r\n')}]}, 'body': ''}
+            expect('hand-off 5 first_owner: oldest in either order, null diff, and CRLF',
+                   (first_owner(newest_first), first_owner(oldest_first),
+                    first_owner(deleted), first_owner(crlf)),
+                   ('first', 'first', None, 'crlf'))
     finally:
         for session in watched:
             state = read_state(session_path(session, '.json')) if session else None
