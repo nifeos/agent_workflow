@@ -10468,6 +10468,8 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                        refused_issue('nifeos/agent_workflow#158', body=None),
                        refused_issue('o/r#7', body=yes_body),
                        refused_issue('o/r#7', body=yes_body, user=app_user),
+                       refused_issue('o/r#7', body='Text.\n\n**Security:** yes (it changes a '
+                                     'trust boundary)\n'),
                        refused_issue('o/r#7', pull_request={}),
                        refused_issue('o/r#7', without_key='labels')]
             open(os.path.join(tmp, 'gh-fails'), 'w').close()
@@ -10477,7 +10479,8 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                    [told(labelled_refusal),
                     told('senior refused: its issue is nifeos/agent_workflow#158, a security '
                          f'lane; {security_lane}'),
-                    told(says_yes), told(says_yes), told(unread_issue), told(unread_issue),
+                    told(says_yes), told(says_yes), told(says_yes), told(unread_issue),
+                    told(unread_issue),
                     told('senior refused: gh: no')])
 
             # 2
@@ -10489,8 +10492,9 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                    [started_issue(body=yes_body, user={'login': 'stranger'}),
                     started_issue(body=yes_body, user={'login': 'dependabot[bot]'}),
                     started_issue(body='Security: no\nIt is not Security: yes work.\n'),
+                    started_issue(body='**Security:** no\nIt is not Security: yes work.\n'),
                     started_issue(), started_issue(body=None)],
-                   [(0, '')] * 5)
+                   [(0, '')] * 6)
 
             # 3
             bound(0)

@@ -48,8 +48,12 @@ them, though an Opus senior is refused for the long list. The class is read at t
 again while the senior runs. `continue` of an opencode senior does not read it. A pull request that
 cannot be read refuses an opencode senior while the bound of the host is over 0, so a GitHub outage
 refuses such starts, and `drain` drops every queued one, a standard lane's too, until a sweep or a
-pass starts it again. An issue is refused only for what is on it now, so a lane whose issue is
-labelled later goes on; the pull request's own rules hold it once it has a draft.
+pass starts it again. An issue that cannot be read drops its queued start too, and no sweep finds a
+draft of it, so it waits for the next top-up. An issue is refused only for what is on it now, so a
+lane whose issue is labelled later goes on; the pull request's own rules hold it once it has a draft
+that closes the issue. The label of an issue that a pull request only names as `Part of` is not read.
+`--issue` names the first issue of a bundle, so the others are not read here, and only the seat's
+test 6 looks at them.
 
 Name: provisional, minted 2026-12-23 (UTC) in nifeos/agent_workflow#495, with its functions
 `refusal`, `opencode_refusal` and `class_reason`. The functions `issue_opencode_refusal` and
@@ -103,8 +107,9 @@ def opencode_refusal(node, pull_request, fallback, wait_trusted, classes):
 def issue_opencode_refusal(repository, number, item, trusted, classes, fallback):
     """One line that says why no opencode senior starts on issue `number` of `repository`, or None.
     `number` is an integer, `item` is `{'body': <text or None>, 'labels': [<names>]}` and `trusted`
-    says whether the issue's author may state its class."""
-    body = (item['body'] or '') if trusted else ''
+    says whether the issue's author may state its class. Bold marks are left out, since issues
+    state the class as `**Security:** yes`."""
+    body = (item['body'] or '').replace('**', '') if trusted else ''
     reason = classes.security_reason(repository, body, item['labels'], [(repository, number)], (),
                                      ())
     return opencode_line(reason, body, classes, fallback)
