@@ -23,13 +23,13 @@ The last line of the output is an end code, which `intake_sessions.record_read` 
 is read and rendered, so no text of the item can hold it. `intake_write.py` says that the item was
 read in full only when the agent hands that code back.
 
-`--titles` lists the newest open issues of the session's repository, so that an agent on an issue can
-name a duplicate. It lists only those that a member of the organizations wrote, because an outsider's
-title would otherwise reach the agent in every later session of the repository, and so could steer
-the answers to everyone else.
+`--titles` lists the newest open issues of the session's repository, so that an agent on an issue
+can name a duplicate. It lists only those that a member of the organizations wrote, because an
+outsider's title would otherwise reach the agent in every later session of the repository, and so
+could steer the answers to everyone else.
 
-Exit 0 is a printed item or list of titles. Exit 1 is a failure, printed on standard error, with nothing on standard
-output except when the print itself fails. Exit 2 is bad usage.
+Exit 0 is a printed item or list of titles. Exit 1 is a failure, printed on standard error, with
+nothing on standard output except when the print itself fails. Exit 2 is bad usage.
 
 Names: all provisional, minted by lane/170-intake-read (#170). lane/170-intake-end-code minted the
 `end code: ` line, `--titles`, `titles`, `TITLES_PAGE`, `TITLES_PAGES`, `TITLE_LIMIT`,
@@ -53,7 +53,8 @@ BUGS.
    them, and when it reads none, `--titles` fails and the agent answers without a duplicate.
 7. `--titles` leaves out an issue that a bot or an outsider wrote, an accepted one included, and an
    open issue past the newest 300 issues and pull requests. What `visible_text` takes out of a title
-   is not counted.
+   is not counted. It checks who wrote the issue, not whose words the title holds, so a member's
+   title that repeats an outsider's words is listed.
 """
 
 import collections
