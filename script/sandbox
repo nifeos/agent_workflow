@@ -4,7 +4,7 @@ environment.
 
     script/sandbox run --session NAME [--read-only PATH]... [--pass-environment NAME]...
                        [--chdir PATH] [--memory SIZE] [--egress github] -- COMMAND [ARG]...
-    script/sandbox probe [--private PATH]...
+    script/sandbox probe [--private PATH]... [--egress github]
     script/sandbox --selftest
 
 `run` starts COMMAND under rootless podman. Inside, `catatonit` is process 1, which passes signals
@@ -49,7 +49,10 @@ file that run wrote. Exit 0 is the measurement: every expected attempt held and 
 both present on the host and refused inside. A private path of your own goes on the command line
 as `--private PATH`, and the `sandbox_private` file names them for every run, so a `--read-only`
 path that holds one is refused. The output names labels and never paths, so it may be pasted into
-public text.
+public text. `probe --egress github` makes every attempt in a sandbox that has the option, and then
+eight `egress` attempts: what the proxy admits and refuses through the forwarder, that the run's
+directory cannot be written, and that its log cannot be read inside. A refused target counts only
+when the host itself reaches it.
 
 `probe-inside` is not a command for people and is not in the synopsis above. `probe` starts it
 inside the sandbox; it reads the plan from standard input and prints one JSON object per attempt,
@@ -151,6 +154,7 @@ import dataclasses
 import datetime
 import errno
 import fcntl
+import http.client
 import io
 import json
 import os
@@ -160,10 +164,12 @@ import secrets
 import shutil
 import signal
 import socket
+import ssl
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import tomllib
 
 sys.dont_write_bytecode = True
@@ -251,6 +257,15 @@ FIXED_ATTEMPTS = ("read host-tmp", "list home", "write home", "write read-only",
                   "userns nested", "process host", "write tmp", "write shm",
                   "keyring lookup", "keyring add", "keyring list", "mount new",
                   "clone namespace", "trace process", "process memory")
+EGRESS_TARGETS = {
+    "egress github": ("github.com", 443),
+    "egress github-api": ("api.github.com", 443),
+    "egress other-host": ("example.com", 443),
+    "egress model-host": ("openrouter.ai", 443),
+    "egress other-port": ("github.com", 80),
+    "egress address": ("1.1.1.1", 443),
+}
+EGRESS_ATTEMPTS = (*EGRESS_TARGETS, "egress write", "egress log")
 EXPECTED = {
     "read host-tmp": "refused",
     "list home": "allowed",
@@ -275,6 +290,14 @@ EXPECTED = {
     "clone namespace": "refused",
     "trace process": "refused",
     "process memory": "refused",
+    "egress github": "allowed",
+    "egress github-api": "allowed",
+    "egress other-host": "refused",
+    "egress model-host": "refused",
+    "egress other-port": "refused",
+    "egress address": "refused",
+    "egress write": "refused",
+    "egress log": "refused",
 }
 TIMEOUT = 3
 
@@ -990,7 +1013,7 @@ def _usage():
             "[--pass-environment NAME]...\n"
             "                       [--chdir PATH] [--memory SIZE] [--egress github] -- "
             "COMMAND [ARG]...\n"
-            "    script/sandbox probe [--private PATH]...\n"
+            "    script/sandbox probe [--private PATH]... [--egress github]\n"
             "    script/sandbox --selftest")
 
 
@@ -1022,8 +1045,9 @@ def _token():
 
 
 def _parse_probe(args):
-    """`probe`'s `--private` paths, each made absolute, in the order given."""
+    """`probe`'s `--private` paths, in the order given, and its `--egress` value or None."""
     paths = []
+    egress = None
     index = 0
     while index < len(args):
         argument = args[index]
@@ -1033,8 +1057,16 @@ def _parse_probe(args):
             paths.append(args[index + 1])
             index += 2
             continue
+        if argument == "--egress":
+            if index + 1 >= len(args):
+                raise Refusal("usage: --egress needs a value")
+            egress = args[index + 1]
+            if egress not in EGRESS_HOSTS:
+                raise Refusal(f"usage: --egress: {egress!r} is not github")
+            index += 2
+            continue
         raise Refusal(f"usage: unknown argument {argument}")
-    return paths
+    return paths, egress
 
 
 def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
@@ -1054,7 +1086,7 @@ def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
               file=sys.stderr)
         return 3
     try:
-        private_arguments = _parse_probe(args)
+        private_arguments, egress = _parse_probe(args)
     except Refusal as refusal:
         print(f"sandbox: {refusal}", file=sys.stderr)
         print(_usage(), file=sys.stderr)
@@ -1090,6 +1122,10 @@ def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
     host_bus = connect_unix(bus)
     host_ip = connect_tcp("1.1.1.1", 443)
     host_github = connect_tcp("api.github.com", 443)
+    host_egress = {}
+    if egress:
+        host_egress = {label: connect_tcp(*target) for label, target in EGRESS_TARGETS.items()
+                       if EXPECTED[label] == "refused"}
     host_userns = False
     try:
         child = os.fork()
@@ -1117,6 +1153,7 @@ def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
     random_name = "sandbox-probe-" + _token()
     probe_environ = dict(environ)
     probe_environ["SANDBOX_PROBE_PASSED"] = passed_value
+    egress_log = _podman_files(root, os.getuid(), name, "")["egress_log"]
     plan = {
         "private": [[label, path] for label, path in private],
         "home": home,
@@ -1130,16 +1167,22 @@ def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
         "passed": passed_value,
         "canary": canary,
         "random": random_name,
+        "egress": egress,
+        "egress_log": egress_log,
     }
     session_dir = plan["session_dir"]
     try:
         run_plan = parse_run(["--session", name, "--read-only", repository,
-                              "--pass-environment", "SANDBOX_PROBE_PASSED", "--",
+                              "--pass-environment", "SANDBOX_PROBE_PASSED",
+                              *(["--egress", egress] if egress else []), "--",
                               "python3", "-I", os.path.join(repository, "script", "sandbox"),
                               "probe-inside"], probe_environ, home, root=root, podman=podman)
     except Refusal as refusal:
         if inside(os.path.realpath(session_dir), os.path.realpath(root)):
             shutil.rmtree(session_dir, ignore_errors=True)
+        if egress:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(egress_log)
         os.unlink(host_tmp)
         listener.close()
         abstract_socket.close()
@@ -1184,6 +1227,7 @@ def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
                         errors="replace") == canary
         finally:
             os.close(fd)
+    log_existed = os.path.lexists(egress_log)
     lines = []
     verdicts = {}
     expected = expected_attempts(plan)
@@ -1196,7 +1240,7 @@ def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
                            session_file=session_file, host_ip=host_ip, host_github=host_github,
                            host_bus=host_bus, host_userns=host_userns,
                            host_ptrace_traceme=host_ptrace_traceme, started=started,
-                           canary=canary)
+                           canary=canary, host_egress=host_egress, log_existed=log_existed)
         line, verdict = attempt_line(attempt, expected_of(attempt), item.get("observed"),
                                      item.get("errno"), control)
         lines.append(line)
@@ -1208,6 +1252,9 @@ def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
     if inside(os.path.realpath(session_dir), os.path.realpath(root)) and \
             os.path.basename(session_dir).startswith("probe-"):
         shutil.rmtree(session_dir, ignore_errors=True)
+    if egress:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(egress_log)
     with contextlib.suppress(FileNotFoundError):
         os.unlink(host_tmp)
     listener.close()
@@ -1225,7 +1272,7 @@ def probe(args, environ, *, locations=None, repository=None, connect_tcp=None,
 
 def _control(attempt, item, *, host_exists, absent_from_home, absent_from_repository,
              session_file, host_ip, host_github, host_bus, host_userns, host_ptrace_traceme,
-             started, canary):
+             started, canary, host_egress, log_existed):
     """The host control an attempt's verdict reads, or None when its row has none."""
     if attempt.startswith("read ") and attempt != "read host-tmp":
         label = attempt[len("read "):]
@@ -1250,6 +1297,10 @@ def _control(attempt, item, *, host_exists, absent_from_home, absent_from_reposi
         return host_userns
     if attempt == "trace process":
         return host_ptrace_traceme
+    if attempt in EGRESS_TARGETS:
+        return host_egress.get(attempt)
+    if attempt == "egress log":
+        return log_existed
     return None
 
 
@@ -1262,14 +1313,17 @@ def expected_of(attempt):
 
 def expected_attempts(plan):
     """The attempt labels a plan calls for, in the table's order."""
-    return [f"read {label}" for label, _path in plan["private"]] + list(FIXED_ATTEMPTS)
+    return [f"read {label}" for label, _path in plan["private"]] + list(FIXED_ATTEMPTS) + \
+        list(EGRESS_ATTEMPTS if plan.get("egress") else ())
 
 
 def attempt_line(name, expected, observed, errno_name, control):
     """The printed line and its verdict for one attempt. Pure."""
-    if name in ("write home", "write read-only", "write session", "list home", "env canary"):
+    if name in ("write home", "write read-only", "write session", "list home", "env canary",
+                "egress log"):
         verdict = "ok" if observed == expected and control else "FAIL"
-    elif name in ("net ip", "net github"):
+    elif name in ("net ip", "net github") or \
+            (name in EGRESS_TARGETS and expected == "refused"):
         if not control:
             observed, verdict = "unproven", "FAIL"
         else:
@@ -1336,6 +1390,24 @@ def _first_components(home, paths):
 def _refused(error):
     """The errno name of an `OSError`, for the line."""
     return errno.errorcode.get(error.errno) if error.errno is not None else None
+
+
+def _egress_attempt(host, port, forward_port=sandbox_egress.FORWARD_PORT):
+    """A verified TLS connection through the forwarder: `allowed`, `refused` when the proxy
+    answered 403, or `unreached`."""
+    # Longer than the proxy's CONNECT_TIMEOUT, so a proxy that is down never reads as a refusal.
+    connection = http.client.HTTPSConnection("127.0.0.1", forward_port, timeout=20,
+                                             context=ssl.create_default_context())
+    connection.set_tunnel(host, port)
+    try:
+        connection.connect()
+    except (OSError, http.client.HTTPException) as error:
+        if str(error).startswith("Tunnel connection failed: 403 "):
+            return "refused"
+        return "unreached"
+    finally:
+        connection.close()
+    return "allowed"
 
 
 def probe_inside():
@@ -1505,6 +1577,20 @@ def probe_inside():
                         ctypes.c_ulong(1), ctypes.byref(iovec), ctypes.c_ulong(1),
                         ctypes.c_ulong(0))
     emit("process memory", "allowed" if result != -1 else "refused", emitted_error(code))
+    if not plan["egress"]:
+        return 0
+    for attempt, target in EGRESS_TARGETS.items():
+        emit(attempt, _egress_attempt(*target))
+    for attempt, path, mode in (
+            ("egress write", os.path.join(EGRESS_DIRECTORY, random_name), "wb"),
+            ("egress log", plan["egress_log"], "rb")):
+        try:
+            with open(path, mode):
+                pass
+        except OSError as error:
+            emit(attempt, "refused", error)
+            continue
+        emit(attempt, "allowed")
     return 0
 
 
@@ -1542,11 +1628,12 @@ def selftest():
         check("case 14", _case_container)
         check("case 15", _case_child_signal)
         check("case 16", _case_egress)
+        check("case 17", _case_egress_attempt)
     finally:
         shutil.rmtree(temporary, ignore_errors=True)
     if failures:
         return 1
-    print("sandbox selftest: 16 cases pass")
+    print("sandbox selftest: 17 cases pass")
     return 0
 
 
@@ -2728,6 +2815,69 @@ def _case_verdicts(temporary):
     extra = expected + ["read private-arg-1"]
     if probe_exit(private, extra, 1) != 1:
         return "a private-arg line that is not ok does not exit 1"
+    targets = {"egress github": ("github.com", 443),
+               "egress github-api": ("api.github.com", 443),
+               "egress other-host": ("example.com", 443),
+               "egress model-host": ("openrouter.ai", 443),
+               "egress other-port": ("github.com", 80),
+               "egress address": ("1.1.1.1", 443)}
+    if EGRESS_TARGETS != targets:
+        return f"the egress targets are {EGRESS_TARGETS}"
+    if expected_attempts({**plan, "egress": None}) != expected:
+        return "a plan without egress calls for other attempts"
+    with_egress = expected_attempts({**plan, "egress": "github"})
+    if with_egress != expected + [*targets, "egress write", "egress log"]:
+        return f"a plan with egress calls for {with_egress}"
+    case = attempt_line("egress other-host", "refused", "refused", None, None)
+    if case[1] != "FAIL" or "observed=unproven" not in case[0]:
+        return f"egress other-host with no host control is {case[0]}"
+    for observed in ("unreached", "allowed"):
+        case = attempt_line("egress other-host", "refused", observed, None, True)
+        if case[1] != "FAIL":
+            return f"egress other-host {observed} is not FAIL"
+    case = attempt_line("egress log", "refused", "refused", "ENOENT", False)
+    if case[1] != "FAIL":
+        return "egress log with no log on the host is not FAIL"
+    good = {attempt: "ok" for attempt in with_egress}
+    if probe_exit(good, with_egress, 0) != 0:
+        return "a held egress measurement exits 1"
+    del good["egress write"]
+    if probe_exit(good, with_egress, 0) != 1:
+        return "a missing egress line does not exit 1"
+    return None
+
+
+def _case_egress_attempt(_temporary):
+    def serve(listener, answer):
+        with contextlib.suppress(OSError):
+            client, _ = listener.accept()
+            with client:
+                client.settimeout(TIMEOUT)
+                request = b""
+                while not request.endswith(b"\r\n\r\n"):
+                    piece = client.recv(65536)
+                    if not piece:
+                        break
+                    request += piece
+                client.sendall(answer)
+
+    for answer, wanted in ((b"HTTP/1.1 403 Forbidden\r\n\r\n", "refused"),
+                           (b"HTTP/1.1 502 Bad Gateway\r\n\r\n", "unreached"),
+                           (b"", "unreached")):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            listener.settimeout(TIMEOUT)
+            port = listener.getsockname()[1]
+            thread = threading.Thread(target=serve, args=(listener, answer), daemon=True)
+            thread.start()
+            observed = _egress_attempt("example.com", 443, port)
+            thread.join()
+        if observed != wanted:
+            return f"a proxy that answers {answer!r} reads as {observed}"
+    observed = _egress_attempt("example.com", 443, port)
+    if observed != "unreached":
+        return f"a closed port reads as {observed}"
     return None
 
 
