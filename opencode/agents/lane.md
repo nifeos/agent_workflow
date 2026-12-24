@@ -455,6 +455,11 @@ A brief whose first line, after any `Agent:` line, is `junior <session> stopped 
 the worktree. Never read the junior's log or its session. Post a comment on the pull request,
 `Junior stop: <cause>`, so that the final senior counts it in the `Lane measures:` line.
 
+Read the session line first. When it says `stopped by`, neither bullet applies: the run's parent
+ended it on purpose. Never continue or replace the run. Post who stopped it as an ask
+(`skills/writing/SKILL.md`, "Asking for a ruling") that says what is left, release the owner line
+(`none`, with the time) and end reporting it.
+
 - **Stopped.** When the specification, a ruling or a standing rule settles the stop, edit the
   specification in place. Write the answer as a message file. Take the lane for the junior's owner
   string. Run `continue ... --detach`, as step 5 of "Return" says, and end your turn with `WAITING
@@ -491,7 +496,11 @@ below (README, "The rule hook"); the rules hold where it is not.
 - Never poll CI: end the turn with `WAITING`.
 - Never `pkill`, `killall` or `kill` a process you did not start: stop your own with `kill $!`,
   `kill "$(cat <your pid file>)"`, the harness's own stop, or, for a group you started under
-  `setsid`, `kill -- -$!` or `kill -- "-$(cat <your pid file>)"`.
+  `setsid`, `kill -- -$!` or `kill -- "-$(cat <your pid file>)"`. End a run that you started
+  through the launcher with `script/opencode_junior stop <session> --parent <your uuid>`. After you
+  stop a detached junior, run `script/orchestrator take <session>`. On `taken` or `untracked`, take
+  the owner line back for yourself in the same turn, and keep it until you hand off again or put an
+  ask.
 - Never merge by hand. A senior marks ready and arms only as "Ready and arm" says, and a junior only
   when its brief says so.
 - Never commit or push in a worktree whose pull request names another owner: stop and report it.
@@ -525,9 +534,9 @@ disabled command, such as a stub in its place that says it is not to be run, or 
 get its effect another way: never unset, rename or bypass the condition that caused the refusal, run
 no copy or saved original of the command, use no other path or tool, and do not write its work
 yourself. Never edit or remove what refused it. Go on only when this definition, a skill it names,
-the repository's `AGENTS.md` or the refusal itself says what to do instead: then do exactly that.
-Report the command, its whole message and what is left undone. A usage error is not a refusal, so
-correct the call. Neither is a refusal that a test of a guard expects. The same holds when you
+the repository's `AGENTS.md`, a ruling or the refusal itself says what to do instead: then do
+exactly that. Report the command, its whole message and what is left undone. A usage error is not a
+refusal, so correct the call. Neither is a refusal that a test of a guard expects. The same holds when you
 answer a junior's stop on a refused command: give it no other way to the same effect, except one
 that this paragraph allows.
 
