@@ -226,27 +226,28 @@ session, since `here` means that session. Act on each line by its route:
 - `new-lane`: the owner's session has ended and nothing it waits on is running, or the owner is
   `none` and its review wait is answered. First run `script/opencode_junior status`, and go no
   further on this route while it prints a `row` with `agent=senior-engineer` whose `target=` is this
-  pull request or the issue it closes, or a `queued` line whose `worktree=` is this pull request's
-  worktree: an earlier start runs or waits there. Then, when the owner is a junior of this host's
-  launcher, run `script/orchestrator take <session>`, with the session that
-  `script/agent_id show <its UUID>` prints, and act on its answer as "The junior waiter"
-  (`skills/queue/SKILL.md`) says: on `taken`, read the body again, and release the owner and start
-  the senior only when its owner line still names the junior. In one turn, release the owner line
-  when it names an owner (`none`, with the time), and start the next agent by the routing table,
-  with a brief that names the previous owner, when there was one, and says to take the line first.
-  When the owner line already says `none`, do not edit the body, whether a `stale_lanes` line, a
-  `review-landed` line or a `review-ended` brief brought you here: an edit after the review hides
-  the lane from the next sweep. Release the line, here and in the `sonnet` and `opus` arms below,
-  only when it names an owner. The senior that you start takes the line. When the line shows an
-  answered review wait (`answered waiting plan-review ...` or `answered waiting final-review ...`),
-  start a fresh senior on the lane's arm (`sonnet` when the pull request carries a
-  `STOP sonnet-fallback` line by a trusted author (`skills/queue/SKILL.md`, "Routing"), `opus` for a
-  security lane, else `flash`) with the URL of the newest comment or review that opens a review and
-  is by a trusted author (a member of nifeos or partsfoundry, or the reviewer's App,
-  `nifeos-reviewer[bot]`), read from `gh api --paginate repos/<owner>/<repo>/issues/<N>/comments`
-  and `gh api --paginate repos/<owner>/<repo>/pulls/<N>/reviews`, whose `.user.login` is the author
-  and `.html_url` the URL; or the URL that a `review-landed` line or a `review-ended` brief gives,
-  and a brief whose first line is `plan-review <review URL> <owner>/<repo>#<N>` or
+  pull request, or whose `target=` or `lane=` is an issue it closes, or a `queued` line whose
+  `worktree=` is this pull request's worktree: an earlier start runs or waits there. Then, when the
+  owner is a junior of this host's launcher, run `script/orchestrator take <session>`, with the
+  session that `script/agent_id show <its UUID>` prints, and act on its answer as "The junior
+  waiter" (`skills/queue/SKILL.md`) says: on `taken`, read the body again, and release the owner and
+  start the senior only when its owner line still names the junior. In one turn, release the owner
+  line when it names an owner (`none`, with the time), and start the next agent by the routing
+  table, with a brief that names the previous owner, when there was one, and says to take the line
+  first. When the owner line already says `none`, do not edit the body, whether a `stale_lanes`
+  line, a `review-landed` line or a `review-ended` brief brought you here: an edit after the review
+  hides the lane from the next sweep. Release the line, here and in the `sonnet` and `opus` arms
+  below, only when it names an owner. The senior that you start takes the line. When the line shows
+  an answered review wait (`answered waiting plan-review ...` or
+  `answered waiting final-review ...`), start a fresh senior on the lane's arm (`sonnet` when the
+  pull request carries a `STOP sonnet-fallback` line by a trusted author (`skills/queue/SKILL.md`,
+  "Routing"), `opus` for a security lane, else `flash`) with the URL of the newest comment or review
+  that opens a review and is by a trusted author (a member of nifeos or partsfoundry, or the
+  reviewer's App, `nifeos-reviewer[bot]`), read from
+  `gh api --paginate repos/<owner>/<repo>/issues/<N>/comments` and
+  `gh api --paginate repos/<owner>/<repo>/pulls/<N>/reviews`, whose `.user.login` is the author and
+  `.html_url` the URL; or the URL that a `review-landed` line or a `review-ended` brief gives, and a
+  brief whose first line is `plan-review <review URL> <owner>/<repo>#<N>` or
   `final-review <review URL> <owner>/<repo>#<N>`: a `flash` arm starts a Flash senior as the Work
   section says, and a start that is queued or finds the worktree busy is recorded as "The junior
   waiter" (`skills/queue/SKILL.md`) says. A `sonnet` arm starts as "The Sonnet senior"
