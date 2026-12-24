@@ -9972,6 +9972,9 @@ Recommendation: A, because the work so far stays and only this cause holds it.
                     "- Claim as the repository's `AGENTS.md` says, on `lane/1-<slug>`, in a new "
                     'worktree of a clone of that repository on this host. The directory you start '
                     "in is the launcher's: write nothing there.\n"
+                    '- Just before you claim, look for an open pull request of nifeos/s#1 and for '
+                    'a pushed branch `lane/1-*` in its repository. When either is there, another '
+                    'lane has the issue: say so in a comment on the issue and end, with no claim.\n'
                     '- When this host has no clone of the repository, clone it into a new '
                     'directory outside every checkout. Where the repository has no `AGENTS.md`, '
                     'claim with an empty `claim:` commit on the branch and a draft pull request '

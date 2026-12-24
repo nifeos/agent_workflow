@@ -32,12 +32,14 @@ ITS WORDS. `opus` for a start; `opus-rests`, `opus-held`, `opus-failed`, `opus-o
 `ask-failed`, `ask-label-failed` and `ask-cap`. A dry run prints `would start opus <issue>`, `skip
 opus <issue> <reason>` or `would ask <issue> <cause>`.
 
-BUGS. The search shows the first 100 issues. A lane in a repository of which no session on this host
-names a directory becomes `opus-elsewhere` once it has a draft, until a junior or a senior of it ran
-here. The class is not read again while the senior runs. An issue whose first part merged as
-`Part of` is refused by test 4 as any other is, and a person continues it. A label that no trusted
-account set, or an issue that the proof refuses for another reason that lasts, is shown by a dry run
-only.
+BUGS. Nothing on GitHub shows a start before the senior's draft, so two hosts with a
+`claude_seniors` over 0 can each start a senior on one issue, and the counts of runs and refused
+starts are of one host. Set the key over 0 on one host only. The search shows the first 100 issues.
+A lane in a repository of which no session on this host names a directory becomes `opus-elsewhere`
+once it has a draft, until a junior or a senior of it ran here. The class is not read again while
+the senior runs. An issue whose first part merged as `Part of` is refused by test 4 as any other is,
+and a person continues it. A label that no trusted account set, or an issue that the proof refuses
+for another reason that lasts, is shown by a dry run only.
 
 Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495: this module,
 `opus_issues`, `ISSUE_RUNS`, `PROOFS`, `START_TRIES`, `SEARCH`, `COMMENTS_QUERY`, `brief_text`,
@@ -81,6 +83,9 @@ def brief_text(issue, may_arm):
         f"- Claim as the repository's `AGENTS.md` says, on `lane/{number}-<slug>`, in a new "
         'worktree of a clone of that repository on this host. The directory you start in is the '
         "launcher's: write nothing there.",
+        f'- Just before you claim, look for an open pull request of {issue} and for a pushed '
+        f'branch `lane/{number}-*` in its repository. When either is there, another lane has the '
+        'issue: say so in a comment on the issue and end, with no claim.',
         '- When this host has no clone of the repository, clone it into a new directory outside '
         'every checkout. Where the repository has no `AGENTS.md`, claim with an empty `claim:` '
         'commit on the branch and a draft pull request that opens with the lane line.',
