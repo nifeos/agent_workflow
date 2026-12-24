@@ -175,7 +175,8 @@ BUGS.
 
 Name: the command security is provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495,
 and so are NATIVE_QUERY, SET_PRIORITY_MUTATION, SET_TYPE_MUTATION and write_native, minted
-2026-12-24 (UTC) in nifeos/agent_workflow#571.
+2026-12-24 (UTC) in nifeos/agent_workflow#571. read_native, native_writes, set_priority and
+set_type are provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#586.
 """
 
 import argparse
@@ -710,6 +711,86 @@ def apply_ready_label(repo, number, labels):
     return primary
 
 
+def read_native(repo, number):
+    """What the native writes need of an issue, or a `Failure` when the read fails, the answer is
+    not what the query asks for, or the login cannot set fields."""
+    owner, _, name = repo.partition('/')
+    out = gh('api', 'graphql', '-f', f'owner={owner}', '-f', f'name={name}',
+             '-F', f'number={number}', '-f', 'query=' + NATIVE_QUERY)
+    try:
+        answer = json.loads(out)
+    except ValueError:
+        raise Failure('the answer is not JSON')
+    try:
+        repository = answer['data']['repository']
+        issue = repository['issue']
+        if not issue['viewerCanSetFields']:
+            raise Failure('viewerCanSetFields is false')
+        fields = {}
+        for field in ((repository['owner'].get('issueFields') or {}).get('nodes') or []):
+            if field == {}:  # not single-select
+                continue
+            fields[field['name']] = (field['id'], {
+                option['name'].lower(): option['id'] for option in field['options']})
+        types = {}
+        for kind in ((repository['owner'].get('issueTypes') or {}).get('nodes') or []):
+            if kind['isEnabled']:
+                types[kind['name']] = kind['id']
+        values = issue['issueFieldValues']['nodes']
+        if not isinstance(values, list) or None in values:
+            raise Failure('the answer is malformed')
+        # A named value with no field would read as an unset field.
+        if any('name' in value and value.get('field') is None for value in values):
+            raise Failure('the answer is malformed')
+        value = native_priority(issue)
+        kind = issue['issueType']
+        return {
+            'id': issue['id'],
+            'value': None if value is None else value.lower(),
+            'type': None if kind is None else kind['name'],
+            'field': fields.get('Priority'),
+            'types': types,
+        }
+    except (KeyError, TypeError, AttributeError, IndexError, ValueError):
+        raise Failure('the answer is malformed')
+
+
+def native_writes(issue, found):
+    """`(level, option, type_name, type_id)`: what is to be written to an issue, given what
+    `read_native` found. `issue` carries the `priority` just read. Sends nothing.
+
+    `level` is None when the field needs no write, and `option`, the field's and the option's ID,
+    is then None too, as it is when the organization lacks either. `type_name` is None when the
+    issue has a type, and `type_id` is None when no enabled type has that name."""
+    value = found['value']
+    level = priority_for(issue)
+    outside = value is not None and value not in LEVELS
+    if level == issue['priority'] or outside:
+        level = None
+    option = None
+    if level is not None and found['field'] is not None:
+        field, options = found['field']
+        if level in options:
+            option = (field, options[level])
+    type_name = None
+    if found['type'] is None:
+        type_name = 'Bug' if ESCAPED_DEFECT_LABEL in names(issue) else 'Task'
+    return level, option, type_name, found['types'].get(type_name)
+
+
+def set_priority(issue_id, option):
+    """Set the native `Priority` field; `option` is the field's ID and the option's."""
+    field, option_id = option
+    gh('api', 'graphql', '-f', f'issue={issue_id}', '-f', f'field={field}',
+       '-f', f'option={option_id}', '-f', 'query=' + SET_PRIORITY_MUTATION)
+
+
+def set_type(issue_id, type_id):
+    """Set the issue type."""
+    gh('api', 'graphql', '-f', f'issue={issue_id}', '-f', f'type={type_id}',
+       '-f', 'query=' + SET_TYPE_MUTATION)
+
+
 def write_native(repo, issue):
     """Write the native `Priority` field and the issue type of an issue being triaged.
 
@@ -720,75 +801,27 @@ def write_native(repo, issue):
         first = next(iter(str(reason).strip().splitlines()), '')
         print(f'#{number} native {step} not written: {first}')
 
-    def read():
-        """What the writes need of the issue, or a `Failure` when the read fails, the answer is
-        not what the query asks for, or the login cannot set fields."""
-        owner, _, name = repo.partition('/')
-        out = gh('api', 'graphql', '-f', f'owner={owner}', '-f', f'name={name}',
-                 '-F', f'number={number}', '-f', 'query=' + NATIVE_QUERY)
-        try:
-            answer = json.loads(out)
-        except ValueError:
-            raise Failure('the answer is not JSON')
-        try:
-            repository = answer['data']['repository']
-            issue = repository['issue']
-            if not issue['viewerCanSetFields']:
-                raise Failure('viewerCanSetFields is false')
-            fields = {}
-            for field in ((repository['owner'].get('issueFields') or {}).get('nodes') or []):
-                if field == {}:  # not single-select
-                    continue
-                fields[field['name']] = (field['id'], {
-                    option['name'].lower(): option['id'] for option in field['options']})
-            types = {}
-            for kind in ((repository['owner'].get('issueTypes') or {}).get('nodes') or []):
-                if kind['isEnabled']:
-                    types[kind['name']] = kind['id']
-            values = issue['issueFieldValues']['nodes']
-            if not isinstance(values, list) or None in values:
-                raise Failure('the answer is malformed')
-            value = native_priority(issue)
-            kind = issue['issueType']
-            return {
-                'id': issue['id'],
-                'value': None if value is None else value.lower(),
-                'type': None if kind is None else kind['name'],
-                'field': fields.get('Priority'),
-                'types': types,
-            }
-        except (KeyError, TypeError, AttributeError, IndexError, ValueError):
-            raise Failure('the answer is malformed')
-
     try:
-        found = read()
+        found = read_native(repo, number)
     except Failure as err:
         not_written('field', err)
         return
     value = found['value']
     fresh = dict(issue, priority=value if value in LEVELS else None)
-    level = priority_for(fresh)
+    _, option, _, type_id = native_writes(fresh, found)
     raised = priority_raise(fresh)
     wrote = False
-    outside = value is not None and value not in LEVELS
-    if level is not None and level != fresh['priority'] and not outside:
-        if found['field'] is not None:
-            field, options = found['field']
-            if level in options:
-                try:
-                    gh('api', 'graphql', '-f', f"issue={found['id']}", '-f', f'field={field}',
-                       '-f', f'option={options[level]}', '-f', 'query=' + SET_PRIORITY_MUTATION)
-                    wrote = True
-                except Failure as err:
-                    not_written('field', err)
-    wanted = 'Bug' if ESCAPED_DEFECT_LABEL in names(issue) else 'Task'
-    if found['type'] is None:
-        if wanted in found['types']:
-            try:
-                gh('api', 'graphql', '-f', f"issue={found['id']}",
-                   '-f', f"type={found['types'][wanted]}", '-f', 'query=' + SET_TYPE_MUTATION)
-            except Failure as err:
-                not_written('type', err)
+    if option is not None:
+        try:
+            set_priority(found['id'], option)
+            wrote = True
+        except Failure as err:
+            not_written('field', err)
+    if type_id is not None:
+        try:
+            set_type(found['id'], type_id)
+        except Failure as err:
+            not_written('type', err)
     if wrote and raised is not None:
         stated, level = raised
         try:
@@ -2206,6 +2239,12 @@ def selftest():
                  unread(raw=with_field_values({'nodes': [None]}))],
                 [unwritten('gh: refused'), unwritten('the answer is not JSON')]
                 + [unwritten('the answer is malformed')] * 8))
+            cases.append((
+                'a named value with a null or absent field is malformed, and {} is skipped',
+                [unread(values=[{'name': 'High', 'field': None}]),
+                 unread(values=[{'name': 'High'}]), unread(values=[{}])],
+                [unwritten('the answer is malformed')] * 2
+                + [([priority_write('High'), ('type', 'T_Task')], [], done_lines(128), True)]))
 
             recorded = triage(129, severe('medium'), priority='low', label_names=defect)[4]
             native_calls = [c for c in recorded if 'query=' + NATIVE_QUERY in c]

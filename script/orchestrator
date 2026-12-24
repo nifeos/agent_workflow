@@ -72,7 +72,9 @@ ends there when it moved it. Then it starts the waiting reviews, the juniors who
 this host, oldest first, the starts that the launcher queued, a senior for each junior that ended
 and that nobody took, and the Claude Sonnet senior of each lane that is due, and, over a
 `claude_seniors` of 0 in the policy's `[host]`, the Claude Opus senior of each security lane that is
-due (`script/orchestrator_sonnets.py`), within the limits of `script/orchestrator_pass.py`, which
+due (`script/orchestrator_sonnets.py`), and, over it too, the first Claude Opus senior of a security
+issue that has no pull request (`script/orchestrator_opus_issues.py`), which `[pass]` `seat_skip`
+keeps out of the repositories it lists, within the limits of `script/orchestrator_pass.py`, which
 says each step, its limits and its files. It then starts a repository owner in each repository that
 passes the seating tests of `skills/queue/SKILL.md`, within the policy's `[pass]` `seat_first`,
 `seat_skip` and `seats_max` and the cap on unfinished pull requests ("THE SEATS" in
@@ -80,8 +82,9 @@ passes the seating tests of `skills/queue/SKILL.md`, within the policy's `[pass]
 request>` for each review it starts, one line for each record, `junior <session> <pull request>` or
 `skip <session> <reason>`, `queued <session> <lane>` or `queued foreground <lane>` for each queued
 start, `return <session> <pull request>` for each senior it returns to a lane, `sonnet <session>
-<pull request>` for each Sonnet senior, `opus <session> <pull request>` for each Opus senior, `asked
-<pull request> <cause>` for each ask it posts about a Claude senior, `sweep <session>` for the sweep
+<pull request>` for each Sonnet senior, `opus <session> <pull request>` for each Opus senior of a
+lane and `opus <session> <issue>` for one of an issue, `asked <pull request or issue> <cause>` for
+each ask it posts about a Claude senior, `sweep <session>` for the sweep
 that was due, `watch <session> <pull request>` for each watch run it starts, `hold
 <repository>#<number>` for each repository it puts on hold, one line `seat <session> <repository>`
 for each owner it starts, and then the line it adds to `pass.log`. `pass --dry-run`
@@ -89,7 +92,8 @@ prints what a pass would do, as `would start review <pull request>`, `would star
 <pull request>`, `would start queued <owner> <lane>`, `would return <pull request>` or `skip return
 <pull request> <why>`, `would start sonnet <pull request>`, `would release <pull request>`, `skip
 sonnet <pull request> <reason>`, `would start opus <pull request>`, `skip opus <pull request>
-<reason>`, `would ask <pull request> <cause>`, `would sweep` or `skip sweep <word>`, `would watch
+<reason>`, `would start opus <issue>`, `skip opus <issue> <reason>`, `would ask <pull request or
+issue> <cause>`, `would sweep` or `skip sweep <word>`, `would watch
 <pull request>`, `would hold <repository> (<session> <session>)`, `would seat <repository>
 (<reference>)`, `skip <repository> <reason>` and a last line that begins `dry-run`; it starts
 nothing and writes no file of the pass.
