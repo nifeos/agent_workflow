@@ -9,7 +9,8 @@
 This is a module with two parts: the broker for outside a sandbox, where `TokenBroker` serves one
 installation token on a Unix socket, `github_broker` makes one for a role and a repository and
 `serve` holds one in a process of its own, and `fetch` and the commands for inside it, which read
-that token. Nothing calls it yet.
+that token. `script/sandbox run --token` starts `serve`, and no launcher may pass that option before
+the check with a real token has passed (#242).
 
 THE BROKER. The role and the repository are fixed for the broker's life. `start()` mints the first
 token and listens on a socket, mode 0600, in a directory that must be the caller's alone: a real
@@ -72,7 +73,8 @@ here knows, valid for up to an hour. A handler that raises while a failed `start
 that clean-up: the token can live on for up to an hour, the socket stays, and `stop()` returns
 `False` and cannot try again. The broker takes the environment of the process that makes it, which
 decides the configuration, the trust store and `openssl`. A launcher that a session starts must give
-it an environment of its own. The broker cannot check what a sandbox mounts. The host's clock
+it an environment of its own, as `script/sandbox` does. The broker cannot check what a
+sandbox mounts. The host's clock
 decides expiry, so a clock set back can serve a dead token, and a clock set forward can leave a live
 token that `stop()` does not revoke and does not report. The role's row is read at each mint, so a
 change to `script/role_permissions.toml` in the broker's checkout reaches a running session at its
@@ -1214,6 +1216,7 @@ def _case_serve(directory):
         _expect(not select.select([process.stdout], [], [], 0.2)[0], "ready before the mint")
         _go(home)
         _expect_ready(process)
+        process.stdin.write(b"x")  # so that what follows shows that `serve` reads to the end
         for signum in BLOCKED_SIGNALS:
             process.send_signal(signum)
         time.sleep(0.2)
