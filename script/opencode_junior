@@ -759,11 +759,9 @@ arguments with spaces. No check this script makes holds against a caller that ch
 interpreter (`PATH` picks the `python3` that the first line names, and a wrapper of the caller's can
 run code of its own before the script), nor against one that edits or copies the script, its
 stand-in or the ledger.
-`status --line` bounds each `gh` call of its own at `GH_TIMEOUT` seconds, but the repo-owner
-scripts it calls in-process (`triage.py`, `deps.py`, `trust.py`) run `gh` without a timeout, so a
-stalled read there holds the line until `gh` gives up. When no count is kept, every session on the
-host waits for the one reader, so a stalled read holds `status --line` for all of them until `gh`
-gives up; nifeos/agent_workflow#417 is to bound those calls. The slots count is the runs the
+`status --line` bounds each `gh` call, its own and those of the repo-owner scripts it calls
+in-process, at `GH_TIMEOUT` seconds. The bound is on one call, so many slow calls still add up.
+When no count is kept, every session on the host waits for the one reader. The slots count is the runs the
 launcher admitted, a seat's lanes among them (`skills/queue/SKILL.md`, "Seating owners"); an agent
 that an opencode `subagent` call starts inside a run is not. The `tool_output` and `compaction`
 settings in `opencode/opencode.json` are global to every role run with this configuration directory,
@@ -6486,6 +6484,13 @@ def selftest_orchestrator(expect):
             return str(err)
         return None
 
+    def repo_failure_of(thunk):
+        try:
+            thunk()
+        except load_repo_script('deps').Failure as err:
+            return str(err)
+        return None
+
     def pol(**fields):
         values = dict(orchestrator.DEFAULTS)
         values['disk_floor_gb'] = 0
@@ -7256,6 +7261,49 @@ def selftest_orchestrator(expect):
                 globals()['GH_TIMEOUT'] = saved_timeout
             expect('orchestrator gh read times out', timed_out, 'gh timed out after 0.2 s')
             expect('orchestrator gh read failure', failed, 'nope')
+
+            def with_stand_in_gh(folder, source, thunk):
+                """`thunk()` with a `gh` of `source` first on `PATH`."""
+                bindir = os.path.join(work, folder)
+                os.makedirs(bindir, exist_ok=True)
+                stub = os.path.join(bindir, 'gh')
+                with open(stub, 'w', encoding='utf-8') as f:
+                    f.write(source)
+                os.chmod(stub, 0o755)
+                path_before = os.environ['PATH']
+                try:
+                    os.environ['PATH'] = bindir + os.pathsep + path_before
+                    return thunk()
+                finally:
+                    os.environ['PATH'] = path_before
+
+            def with_repo_timeout(seconds, thunk):
+                """`thunk()` with the `GH_TIMEOUT` the repo-owner scripts read set to `seconds`."""
+                repo_config = load_repo_script('deps').config
+                before = repo_config.GH_TIMEOUT
+                try:
+                    repo_config.GH_TIMEOUT = seconds
+                    return thunk()
+                finally:
+                    repo_config.GH_TIMEOUT = before
+
+            stalled = with_stand_in_gh(
+                'stalled-read',
+                '#!/bin/sh\n[ "$1" = search ] && { echo o/r; exit 0; }\nexec sleep 5\n',
+                lambda: with_repo_timeout(
+                    0.2, lambda: line_run(None, folder='status-stalled')))
+            expect('orchestrator status line with a stalled read',
+                   (stalled[0], stalled[1], stalled[2].endswith('gh timed out after 0.2 s\n')),
+                   (1, f'slots 1/7 {sep} launchable unread {sep} queued 1\n', True))
+
+            bounded = with_stand_in_gh(
+                'stalled-scripts', '#!/bin/sh\nexec sleep 5\n',
+                lambda: with_repo_timeout(0.2, lambda: [
+                    repo_failure_of(lambda: load_repo_script(name).gh('x'))
+                    for name in ('triage', 'deps', 'trust')]))
+            expect('orchestrator repo scripts bound gh',
+                   (bounded, load_repo_script('deps').config.GH_TIMEOUT == GH_TIMEOUT),
+                   (['gh timed out after 0.2 s'] * 3, True))
 
             expect('orchestrator parse status line',
                    (parse(['status', '--line'])[1].line, parse(['status'])[1].line,

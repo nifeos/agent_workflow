@@ -148,7 +148,11 @@ TIMELINE_PAGES = 5
 
 
 def gh(*args):
-    run = subprocess.run(['gh', *args], capture_output=True, text=True)
+    try:
+        run = subprocess.run(['gh', *args], capture_output=True, text=True,
+                             timeout=config.GH_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise Failure(f'gh timed out after {config.GH_TIMEOUT} s')
     if run.returncode != 0:
         raise Failure(run.stderr.strip() or f'gh exited {run.returncode}')
     return run.stdout
