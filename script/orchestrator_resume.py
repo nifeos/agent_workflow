@@ -11,9 +11,11 @@ lane still names the run.
 BUGS. A reason is read once: a run that starts a moment later is not seen. A line with no reason
 does not promise that opencode knows the session, as for a run whose signal came before opencode
 made one. A foreground `continue` writes no state, so a reason for one that `stop` ended is that of
-the run before it. A foreground `continue` is not seen when it names its worktree by a relative
-path or by one with a space, nor is the program that a killed foreground launcher left once an
-admission has reclaimed its row.
+the run before it. A foreground `continue` is not seen when it names its worktree by a relative path
+or by one with a space, nor is the program that a killed foreground launcher left once an admission
+has reclaimed its row. A `continue` of a reviewer in the worktree gives a reason too, while it runs.
+Neither a queued `start --issue` in the worktree nor a lane of a seat on an issue that the pull
+request closes is seen; the next pull request looks for both.
 
 Name: provisional, minted 2026-12-23 (UTC) by lane/387-status-reasons, with its functions.
 """
@@ -62,8 +64,8 @@ def program_pid(record, junior, stopping, look):
     leave a program."""
     here = os.path.realpath(record['worktree'])
     # a foreground run has no state file, and its row outlives a killed launcher
-    lane = {record['session'], *(row.get('session') for row in look['rows'] if row.get('writes')
-                                 and isinstance(row.get('dir'), str)
+    lane = {record['session'], *(row.get('session') for row in look['rows']
+                                 if isinstance(row.get('dir'), str)
                                  and os.path.realpath(row['dir']) == here)}
     for other in look['states']:
         if (other.get('agent') in junior.WRITING_ROLES
@@ -110,22 +112,30 @@ def local_reason(record, junior, module, passes, stopping, look):
 
 
 def read_look(junior, module, passes, state, now, table):
-    """What `local_reason` reads: the process `table`, the session `states`, all the `rows` of the
-    orchestrator's state, that `state` with the rows and requests that can have a lane, the
+    """What `local_reason` reads: the process `table`, the session `states`, the `rows` of the
+    orchestrator's state that can have a lane, that `state` with such rows and requests alone, the
     `memory` of the passes, and `ids` and `records` of the agent ledger. A damaged `pass.json` or
-    an unreadable ledger raises `junior.Failure`. `state` keeps the rows whose pid is a launcher
-    run in the table: a row outlives a power loss, and any process may have its pid after the boot.
-    It leaves out the row and the request of a review, which writes nothing."""
+    an unreadable ledger raises `junior.Failure`. A review writes nothing, so its request is left
+    out, and so is a row that says so, unless the ledger gives its session a role that writes or
+    does not know it. `state` keeps of the rows only those whose pid is a launcher run in the
+    table: a row outlives a power loss, and any process may have its pid after the boot."""
     round_ = passes.Round(junior, module, None, False, lambda: now, None, None, None, None, None)
     round_.read_memory()
     ids, records = passes.ledger_agents(junior)
     table = table()
-    rows = [row for row in state['rows']
-            if row.get('writes') is not False
-            and row.get('pid') in table and junior.is_launcher_run(table[row['pid']][1])]
+
+    def may_write(row):
+        # a foreground `start --issue` of a lane's role says `writes` false too, and does write
+        agent = ids.by_handle(records, row.get('session'))
+        return (row.get('writes') is not False or agent is None
+                or agent['agent_type'] in junior.WRITING_ROLES)
+
+    writing = [row for row in state['rows'] if may_write(row)]
+    rows = [row for row in writing
+            if row.get('pid') in table and junior.is_launcher_run(table[row['pid']][1])]
     queue = [entry for entry in state['queue']
              if (entry.get('args') or {}).get('agent') != junior.REVIEW_ROLE]
-    return {'table': table, 'states': passes.session_states(junior), 'rows': state['rows'],
+    return {'table': table, 'states': passes.session_states(junior), 'rows': writing,
             'state': dict(state, rows=rows, queue=queue), 'memory': round_.memory, 'ids': ids,
             'records': records}
 
@@ -278,11 +288,25 @@ def selftest(expect, junior, module, passes, stopping, say, scratch, person):
                 each(made)
         return change
 
+    def known(role):
+        """The ledger gives the session that role."""
+        ids = junior.load_agent_id()
+        ids.mint(ids.default_ledger(), None, 'opencode', handle=name('b'), agent_type=role)
+
     def reviewed(made):
         """A review of the pull request that runs in the run's worktree."""
+        known(junior.REVIEW_ROLE)
         another('2099-01-01T00:00:00Z', junior.REVIEW_ROLE)(made)
         row_of('b', launcher, writes=False)(made)
         made.hold(name('b'))
+
+    def on_issue(words):
+        """A foreground `start --issue` of a senior in the run's worktree: its row says that it
+        does not write."""
+        def change(made):
+            known('senior-engineer')
+            row_of('b', words, writes=False)(made)
+        return change
 
     def child(made):
         """The run is a child of a session that runs."""
@@ -318,6 +342,10 @@ def selftest(expect, junior, module, passes, stopping, say, scratch, person):
              both(continued('a'), row_of('b', None, writes=True)), still),
             ('a killed foreground launcher', {},
              both(standing('b'), row_of('b', None, writes=True)), still),
+            ('a killed foreground launcher on an issue', senior,
+             both(standing('b'), on_issue(None)), still),
+            ('a foreground start on an issue', senior, on_issue(launcher),
+             'a run or a waiting start has its lane'),
             ('a later run', {}, another('2099-01-01T00:00:00Z'), 'a later run has its lane'),
             ('an earlier run', {}, another(old), None),
             ('a later reviewer', {}, another('2099-01-01T00:00:00Z', junior.REVIEW_ROLE), None),
