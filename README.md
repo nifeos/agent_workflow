@@ -454,16 +454,16 @@ The repo owner of that repository runs it at most once a day.
 ## The sandbox
 
 `script/sandbox run --session NAME [--read-only PATH]... [--pass-environment NAME]... [--chdir PATH]
-[--memory SIZE] -- COMMAND` starts a command under rootless podman in a session directory
-`<root>/<NAME>`, which is also its `HOME` and working directory: the session directory read-write at
+[--memory SIZE] [--egress github] -- COMMAND` starts a command under rootless podman in a session
+directory `<root>/<NAME>`, which is also its `HOME` and working directory: the session directory read-write at
 the same path and owned by the caller's uid, each `--read-only` path read-only at the same path (and
 only paths inside the home directory are accepted), `/usr` and the merged-`/usr` links and a fixed
 list of `/etc` entries read-only, a root directory that is an empty directory of the script's own so
 nothing comes from an image and the root file system read-only, podman's own `/proc` in its own PID
 namespace with `/proc/keys` masked, a `/dev`, a read-only `/sys`, a read-only `/dev/shm` and an
 empty writable `/tmp`, so `/tmp` and the session directory are the only places it can write, no
-network at all, no capability and no new privilege, podman's default seccomp profile extended to
-refuse the kernel keyring calls, the namespace and mount calls, the process inspection calls and the
+network unless `--egress github` is given, no capability and no new privilege, podman's default
+seccomp profile extended to refuse the kernel keyring calls, the namespace and mount calls, the process inspection calls and the
 kernel and system administration calls, and an environment built from nothing but `PATH`, `HOME`,
 `TMPDIR`, `LANG`, `TERM`, `USER`, `LOGNAME` and the names passed, to which podman adds
 `HOSTNAME=sandbox`. A memory limit (`--memory`, default `8g`) and 4096 processes bound it. A
@@ -472,7 +472,7 @@ podman starts with an environment and a configuration of the script's own, so no
 caller's reaches it. `catatonit`, which the podman package of a distribution recommends or
 requires, must be installed, and `run` passes a signal on and leaves no container behind. It is
 layer 2 of #158, tracked in #242. The network allowlist is part 2:
-`script/sandbox_egress.py` holds its proxy and its forwarder, and `run` does not use them yet.
+`script/sandbox_egress.py` holds its proxy and its forwarder, and `run --egress github` uses them.
 
 `script/sandbox_egress.py` is an HTTP CONNECT proxy that listens on a Unix socket outside a
 sandbox. It admits `github.com` and `api.github.com` on port 443, as exact names, connects only to
@@ -482,7 +482,15 @@ site, and the front ends of the model hosts also serve other sites.
 `script/sandbox_egress.py forward --socket PATH -- COMMAND` is the other end, inside the sandbox: it
 listens on the loopback, offers itself as `HTTPS_PROXY` and carries each
 connection to that socket. It decides nothing, since the boundary is the sandbox's lack of a
-network and the proxy outside. Nothing uses the module yet.
+network and the proxy outside.
+
+`script/sandbox run --egress github` gives one run a way to `github.com` and `api.github.com` on
+port 443 and to nothing else. The launcher starts the proxy before podman, in its own process, on a
+Unix socket in a directory of this run alone, which it binds read-only at `/run/egress`. The sandbox
+still has no network, so that socket is the only way out, and `forward`, from a copy of the module
+in that directory, runs the command with `HTTPS_PROXY` set. The log of a session name is
+`<root>/.egress/<session>.log` and stays after the run. A program that does not read `HTTPS_PROXY`,
+such as `git` over SSH, reaches nothing. No launcher passes the option yet.
 
 Everything a sandbox writes is tainted: a process outside a sandbox never runs git, opencode, an
 editor or anything else that reads repository configuration or hooks in a session directory,
@@ -495,7 +503,8 @@ fixed `PATH` and nothing else from the caller, and the script runs in Python's i
 where the host's sockets and processes live, and a bound socket crosses every namespace.
 
 Check it on your machine with `script/sandbox probe`, adding `--private <path>` for each private
-directory of your own. It prints one line per attempt, and exit 0 means every expected attempt held
+directory of your own, and `--egress github` to measure the option too. It prints one line per
+attempt, and exit 0 means every expected attempt held
 and each `--private` path was both present on the host and refused inside. The `write home` line
 reads `observed` `refused` because the root file system gives a write nowhere to land, and its
 `verdict` `ok` because it is judged on the host too, where no file appeared. The `env canary` line
@@ -553,6 +562,20 @@ Measured on 2026-12-22 (UTC) from nifeos/agent_workflow@`b7650a63d383` on a Linu
 | `clone namespace` | refused | refused | ok |
 | `trace process` | refused | refused | ok |
 | `process memory` | refused | refused | ok |
+
+`script/sandbox probe --egress github` prints the lines above and then these. Measured on 2026-12-24
+(UTC) from nifeos/agent_workflow@`54fc8f4a26d6` on a Linux host.
+
+| attempt | expected | observed | verdict |
+|---|---|---|---|
+| `egress github` | allowed | allowed | ok |
+| `egress github-api` | allowed | allowed | ok |
+| `egress other-host` | refused | refused | ok |
+| `egress model-host` | refused | refused | ok |
+| `egress other-port` | refused | refused | ok |
+| `egress address` | refused | refused | ok |
+| `egress write` | refused | refused | ok |
+| `egress log` | refused | refused | ok |
 
 The BUGS paragraph in `script/sandbox` lists what the boundary does not do.
 
