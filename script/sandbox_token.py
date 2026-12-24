@@ -20,7 +20,7 @@ every revocation. A `stop()` during `start()` makes `start()` raise, and returns
 token is left. Every process of a session may read the token, which is what the session is
 allowed to do; the boundary is the token's grant, which `installation_tokens` checks.
 
-THE TOKEN. It is only in the broker's memory: it is minted with `cache=False`, because `revoke`
+THE TOKEN. The broker holds it in memory alone: it is minted with `cache=False`, because `revoke`
 ends a cached token for every session that shares it, and it is in no argument, file or log line.
 The broker renews on demand, when 600 seconds or less are left, and tries at most once in 30
 seconds. While a renewal fails it serves the token it holds for as long as that lives, and then an
