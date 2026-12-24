@@ -11,7 +11,8 @@ An agent definition is `agents/<name>.md`; a skill is `skills/<name>/SKILL.md`. 
 - `name` equals the file name (`agents/<name>.md`) or the directory name (`skills/<name>/`);
 - an agent sets `model`;
 - `description` is set and not empty;
-- an agent's `tools`, when set, is a `, `-separated list of known tool names, none twice.
+- an agent's `tools`, when set, is a `, `-separated list of known tool names, none twice; the three
+  tools of an intake session are known in `agents/intake.md` only.
 
 `agents/lane.md` and `agents/senior-engineer.md` are one definition under two launch names, so
 they must agree apart from the frontmatter `name:` line and the paragraph opening `Name:`, which
@@ -139,7 +140,7 @@ def check_definition(path, text, kind, expected):
         for name in names:
             if name not in allowed:
                 problems.append(f"{path}: unknown tool {name!r} in tools; known tool names are "
-                                f"{', '.join(TOOL_NAMES)}")
+                                f"{', '.join(allowed)}")
         for name in sorted({n for n in names if names.count(n) > 1}):
             problems.append(f"{path}: tool {name!r} is listed twice in tools")
     return problems
