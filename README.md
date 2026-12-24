@@ -424,7 +424,8 @@ names at that moment, and the provider is in both forms of `opencode.json`.
   it, which `script/agent_id show <session>` prints. `stop` refuses a repository owner that a pass
   started, since it has no parent. A person ends that one by sending SIGTERM to the `launcher_pid`
   in its state file, after `ps -ww -o args= -p <launcher_pid>` has shown `script/opencode_junior`
-  with that session or its repository. The launcher then ends the whole run.
+  with that session or its repository, or with `drain` alone when the start had waited in the queue.
+  The launcher then ends the whole run.
 - After the undo of step 1, the next `continue` of a session that began on the gateway, such as a
   junior sent back to work, runs on the role's shipped route, says so on stderr, and its note names
   that route's trailer. After the undo of step 2 alone, a continued owner session stays on the
