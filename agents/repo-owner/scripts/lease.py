@@ -278,7 +278,7 @@ def find_issue(lease, create=False):
     if not create:
         return None, ''
     try:
-        gh('label', 'create', label, '-R', repo, '--color', 'fbca04',
+        gh('label', 'create', label, '-R', repo, '--color', 'bb9977',
            '--description', 'One row per repository and its single-threaded owner.')
     except Failure:
         pass

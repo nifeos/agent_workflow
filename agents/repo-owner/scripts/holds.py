@@ -931,7 +931,7 @@ def selftest_cases(fake):
     cases += [
         ('hold 1: the hold', made, done(repo, f'{repo}#100')),
         ('hold 1: the writes in order', writes,
-         [('label', 'create', HOLD, '-R', repo, '--color', 'd93f0b', '--description',
+         [('label', 'create', HOLD, '-R', repo, '--color', '554400', '--description',
            'Held: not claimable until the hold is cleared.'),
           ('issue', 'edit', '1', '-R', repo, '--add-label', HOLD),
           ('api', f'repos/{repo}/issues/1/comments', '-f',

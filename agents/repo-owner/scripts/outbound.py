@@ -164,13 +164,13 @@ def outbox(args, settings, env=None):
 
 
 def ensure_labels(repo, settings):
-    for name, description in (
-            (settings['pending_label'],
+    for name, color, description in (
+            (settings['pending_label'], 'ff1177',
              'An outbound message waiting for the configured approver.'),
-            (settings['sent_label'],
+            (settings['sent_label'], '444433',
              'An outbound message the configured approver approved and the owner posted.')):
         try:
-            gh('label', 'create', name, '-R', repo, '--color', 'fbca04',
+            gh('label', 'create', name, '-R', repo, '--color', color,
                '--description', description)
         except Failure:
             pass

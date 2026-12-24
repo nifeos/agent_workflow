@@ -1193,7 +1193,7 @@ def main(argv):
             print(f'#{args.number}: {primary}')
             return 0
         if args.command == 'security':
-            ensure_label(args.repo, 'security', 'b60205',
+            ensure_label(args.repo, 'security', '00bbee',
                          'Security work: its lane takes a Claude Opus senior '
                          '(script/senior_model).')
             gh('issue', 'edit', str(args.number), '-R', args.repo, '--add-label', 'security')
@@ -1203,7 +1203,9 @@ def main(argv):
             print(f'{args.command} needs --label', file=sys.stderr)
             return 2
         if args.command == 'hold':
-            ensure_label(args.repo, args.label, 'd93f0b',
+            color = {'needs-architect': 'b60205', 'needs-bench': '667788', 'blocked': '554400',
+                     'held-by-lane': 'ffaa77'}.get(args.label, 'd93f0b')
+            ensure_label(args.repo, args.label, color,
                          'Held: not claimable until the hold is cleared.')
         action = '--add-label' if args.command == 'hold' else '--remove-label'
         gh('issue', 'edit', str(args.number), '-R', args.repo, action, args.label)
@@ -1350,7 +1352,7 @@ def selftest():
             os.environ['REPO_OWNER_CONFIG'] = saved_env
     cases += [
         ('hold label created on demand', (hold_rc, calls[:2], len(calls)),
-         (0, [('label', 'create', labels['holds'][0], '-R', 'o/r', '--color', 'd93f0b',
+         (0, [('label', 'create', labels['holds'][0], '-R', 'o/r', '--color', 'b60205',
                '--description', 'Held: not claimable until the hold is cleared.'),
               ('issue', 'edit', '4', '-R', 'o/r', '--add-label', labels['holds'][0])], 2)),
     ]
@@ -1372,7 +1374,7 @@ def selftest():
     cases.append(
         ('security creates the label and then adds it', run_security(['security', 'o/r', '4']),
          (0, '#4: security\n',
-          [('label', 'create', 'security', '-R', 'o/r', '--color', 'b60205', '--description',
+          [('label', 'create', 'security', '-R', 'o/r', '--color', '00bbee', '--description',
             'Security work: its lane takes a Claude Opus senior (script/senior_model).'),
            ('issue', 'edit', '4', '-R', 'o/r', '--add-label', 'security')])))
     cases.append(
