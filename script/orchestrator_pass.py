@@ -10118,7 +10118,6 @@ Recommendation: A, because the work so far stays and only this cause holds it.
             expect('opus issue subscription refused', got,
                    [([], ['claude-rests 1 (usage limit)'])] * 2)
 
-            queued_said = 'session ses_q\norchestrator: queued 1 (slots full 4/4)\n'
             with lanes(claude_seniors=1):
                 gh = issue_board(1, world=security_world(1).add('o/r'))
                 queued = Commands()
@@ -10128,6 +10127,27 @@ Recommendation: A, because the work so far stays and only this cause holds it.
                 expect('opus issue queued start ends the starts',
                        (issue_parts(r), seated_in(r)),
                        (['opus-queued 1 (nifeos/s#1 1 (slots full 4/4))'], []))
+
+            def unreadable(self):
+                names = real_names(self)
+
+                def fails(_junior):
+                    raise junior.Failure('cannot read the session states')
+
+                names.session_states = fails
+                return names
+
+            with lanes(claude_seniors=1):
+                gh = issue_board(1, world=security_world(1).add('o/r'))
+                real_names = Round.passing_names
+                Round.passing_names = unreadable
+                try:
+                    r = passing(gh)
+                finally:
+                    Round.passing_names = real_names
+                expect('opus issue ledger unread',
+                       (issue_parts(r), gh.searches, r.commands.calls),
+                       (['opus-ledger-unread 1'], [], []))
 
             # -- the asks about an issue --
 
@@ -10719,7 +10739,7 @@ Recommendation: A, because the class of the issue stands and only this cause hol
                    refused_as('test 4 refuses it: o/r#9 OPEN'))
             many = [dict(part_of, number=number) for number in range(100, 130)]
             expect('issue proof: a long test 4 refusal is cut',
-                   len(proved(ProofGh(closers=many))[0]), len('test 4 refuses it: ') + 200)
+                   len(proved(ProofGh(closers=many))[0] or ''), len('test 4 refuses it: ') + 200)
             expect('issue proof: gh fails',
                    proved(ProofGh(fails=True))[0], 'raised')
         finally:

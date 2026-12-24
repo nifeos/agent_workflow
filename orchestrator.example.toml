@@ -12,8 +12,9 @@ unfinished_limit = 24
 unfinished_exempt = ["o/r", "o/r#7"]
 # The Claude Code seniors this host runs at once, Opus and Sonnet together; 0 when absent, which
 # starts no Opus senior. Over 0 a pass also starts the first Opus senior of an issue labelled
-# `security`, and an opencode senior is refused on a lane or an issue shown to be security work. A checkout older than this key refuses the file ("unknown key"), so add it only
-# once every checkout on the host that starts runs has it, and take it out before one goes back.
+# `security`, and an opencode senior is refused on a lane or an issue shown to be security work. A
+# checkout older than this key refuses the file ("unknown key"), so add it only once every checkout
+# on the host that starts runs has it, and take it out before one goes back.
 # claude_seniors = 1
 
 [remediate]
