@@ -68,6 +68,9 @@ and no network, and fails when an issue does not get from filed to merged or whe
 is left behind. `script/rehearsal --list` prints its scenarios:
 
 - `filed-to-merged`: one seat takes an issue filed and an issue triaged to merged pull requests.
+- `issues-bundled`: a seat gives three documentation issues to one lane and a code issue to
+  another. It fails when a bundle's pull request does not close every issue of it, when a bundled
+  issue gets a lane of its own, or when one stays launchable while its lane is held.
 - `slots-refilled`: the lanes of two repositories fill the slot pool, two of them end, and the
   lanes of a third repository fill it again while a lane of the second still runs. It fails when
   seat lanes cannot run at once, are not counted, or stop with another seat.
@@ -116,14 +119,14 @@ success. Each of those shell scripts, and `claude`, marks each command it takes 
 with `# from <file>: <text>`, and a scenario fails before it runs when that text is no longer in the
 file.
 
-What it cannot show: whether a model follows its definition. No junior runs, so the hand-off is not
-rehearsed. Of `script/orchestrator pass` only the dry run is run, in `provider-refuses` and
-`slots-kept`, since a real pass refuses to run inside a session the launcher started and a scenario
-must pass there; `reviewer-refused` runs `script/review_wait next` and
-`script/opencode_junior drain` in place of a pass. Its returning senior is a child process of the
-shepherd's script, since the stand-in for opencode has no `subagent` tool. `read.py`, `ruling.py`
-and `deps.py migrate` are not run; and the stand-in knows only what is written in it, so a change in
-GitHub's own answers is not seen.
+What it cannot show: whether a model follows its definition, or which issues it judges to belong
+together. No junior runs, so the hand-off is not rehearsed. Of `script/orchestrator pass` only the
+dry run is run, in `provider-refuses` and `slots-kept`, since a real pass refuses to run inside a
+session the launcher started and a scenario must pass there; `reviewer-refused` runs
+`script/review_wait next` and `script/opencode_junior drain` in place of a pass. Its returning
+senior is a child process of the shepherd's script, since the stand-in for opencode has no
+`subagent` tool. `read.py`, `ruling.py` and `deps.py migrate` are not run; and the stand-in knows
+only what is written in it, so a change in GitHub's own answers is not seen.
 
 ## The canary
 

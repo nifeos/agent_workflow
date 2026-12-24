@@ -70,9 +70,10 @@ moves to a Claude Sonnet senior, which `script/opencode_junior` starts, as
 
 ## Quota mode
 
-When the Claude subscription's limit is reached (Claude Code then starts no session;
-`skills/queue/SKILL.md`, "Routing"), a Flash lane's plan and final review waits stand and no
-reviewer is launched, and a security lane waits whole, senior and reviewer, until the limit resets. The other roles run under opencode on the models in the table
+When the Claude subscription's limit is reached (the docstring of
+`script/opencode_junior`, "THE CLAUDE LIMIT", states the test), a Flash lane's plan and final review
+waits stand and no reviewer is launched, and a security lane waits whole, senior and reviewer, until
+the limit resets. The other roles run under opencode on the models in the table
 above, the junior included. The generated definitions in `opencode/agents/` take their
 model from `ROUTES`, and `script/opencode_junior agent` rewrites them from the sources here;
 `script/opencode_junior check`, which `script/lint` runs, fails when one is stale or its route is
