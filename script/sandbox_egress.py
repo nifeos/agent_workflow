@@ -779,8 +779,45 @@ def _case_loopback(directory):
     try:
         listener.accept()[0].close()
     except TimeoutError:
-        return
-    raise AssertionError("the listener accepted a connection")
+        pass
+    else:
+        raise AssertionError("the listener accepted a connection")
+    _resolves_once()
+
+
+def _resolves_once():
+    """The name is public when first resolved and the loopback ever after. No socket is made."""
+    resolutions, connected = [], []
+
+    def rebinding(*args, **kwargs):
+        resolutions.append(args)
+        address = "8.8.8.8" if len(resolutions) == 1 else "127.0.0.1"
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 443))]
+
+    class Recorder:
+        def __init__(self, *args):
+            pass
+
+        def connect(self, address):
+            connected.append(address)
+
+        def settimeout(self, value):
+            pass
+
+        def setsockopt(self, *args):
+            pass
+
+        def close(self):
+            pass
+
+    resolve, make = socket.getaddrinfo, socket.socket
+    try:
+        socket.getaddrinfo, socket.socket = rebinding, Recorder
+        connect_public("github.com")
+    finally:
+        socket.getaddrinfo, socket.socket = resolve, make
+    _expect(len(resolutions) == 1, f"resolved {len(resolutions)} times")
+    _expect(connected == [("8.8.8.8", 443)], f"connected to {connected}")
 
 
 CASES = (_case_hosts, _case_admitted, _case_refused, _case_addresses, _case_tunnel,
