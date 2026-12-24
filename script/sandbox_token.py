@@ -32,23 +32,24 @@ log that cannot be written stops nothing.
 EXITS. `--selftest`: 0 when every case passes, 1 otherwise. Any other use prints the synopsis and
 exits 2.
 
-BUGS. Every process of the session can read the token and send it out by any way the session has.
-It then works until `stop()` or its hour ends. The limits of the token do not hold for a credential
-of a workflow that its holder starts. Revoking a token does not undo what was done with it, and a
-role that writes contents and pull requests may be able to merge its own change. A process killed
-with `SIGKILL` revokes nothing, and a mint or a revocation that GitHub does not answer in time
-leaves a token too. Each is valid for up to an hour. `stop()` returns `False` for the last two. It
-cannot know of a token whose mint lost its answer (`installation_tokens`, BUGS). A command that
-started with a token within ten minutes of its end can outlive it. A token that somebody else
-revokes is served until its renewal is due. One token is one repository, so a session that needs to
-write to two needs two brokers. `start()` waits for GitHub, up to about a minute, and the caller's
-signal handlers run but do not end that wait. The broker takes the environment of the process that
-makes it, which decides the configuration, the trust store and `openssl`. A launcher that a session
-starts must give it an environment of its own. The broker cannot check what a sandbox mounts. The
-host's clock decides expiry, so a clock set back can serve a dead token, and a clock set forward
-can leave a live token that `stop()` does not revoke and does not report. The role's row is read at
-each mint, so a change to `script/role_permissions.toml` in the broker's checkout reaches a running
-session at its next renewal.
+BUGS. Every process of the session can read the token and send it out by any way the session has. It
+then works until `stop()` or its hour ends. The limits of the token do not hold for a credential of
+a workflow that its holder starts. Revoking a token does not undo what was done with it, and a role
+that writes contents and pull requests may be able to merge its own change. A process killed with
+`SIGKILL` revokes nothing, and a mint or a revocation that GitHub does not answer in time leaves a
+token too. Each is valid for up to an hour. `stop()` returns `False` for the last two. It cannot
+know of a token whose mint lost its answer (`installation_tokens`, BUGS). A command that started
+with a token within ten minutes of its end can outlive it. A token that somebody else revokes is
+served until its renewal is due. One token is one repository, so a session that needs to write to
+two needs two brokers. `start()` waits for GitHub, up to about a minute, and the caller's signal
+handlers run but end that wait only when they raise. GitHub may then have made a token that nothing
+here knows, valid for up to an hour. The broker takes the environment of the process that makes it,
+which decides the configuration, the trust store and `openssl`. A launcher that a session starts
+must give it an environment of its own. The broker cannot check what a sandbox mounts. The host's
+clock decides expiry, so a clock set back can serve a dead token, and a clock set forward can leave
+a live token that `stop()` does not revoke and does not report. The role's row is read at each mint,
+so a change to `script/role_permissions.toml` in the broker's checkout reaches a running session at
+its next renewal.
 
 Name: provisional, minted 2026-12-24 (UTC) by lane/242-token-broker (#242).
 """
@@ -576,6 +577,17 @@ def _refuses_directories(directory):
             raise AssertionError(f"start accepted: {label}") from None
         _expect_nothing_left(rig, before)
         _expect(rig.attempts == 0, f"{label}: a token was minted")
+
+    rig = _Rig(directory, "another", start=False)
+    before = set(os.listdir("/dev/fd"))
+    other = os.getuid() + 1
+    with _patched(os, getuid=lambda: other):
+        try:
+            _raised(rig.broker.start)
+        except AssertionError:
+            raise AssertionError("start accepted a directory of another user") from None
+    _expect_nothing_left(rig, before)
+    _expect(rig.attempts == 0, "another user: a token was minted")
 
 
 def _refuses_a_failed_mint(directory):
