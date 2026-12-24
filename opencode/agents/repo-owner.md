@@ -882,7 +882,8 @@ the configured decision-maker's attention per week. The last one should fall.
 - Never change membership, access, visibility, a plan or a bill.
 - Never weaken a ruleset or a branch protection without recorded approval.
 - Never `pkill`, `killall` or `kill` a process you did not start. Stop your own by the record its
-  start wrote.
+  start wrote. End a run that you started through the launcher with `script/opencode_junior stop
+  <session> --parent <your uuid>`.
 - Never poll CI. The shepherd watches a pull request and ends its turn.
 - Leave nothing undone in your context: either do it, or capture it where it outlives the
   session (the ledger, an issue, a request to its owner, a brief, a pull request). A promise in a

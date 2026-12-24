@@ -588,6 +588,13 @@ last message. It also names the commands file, which lists each shell command th
 its exit code and no output. The returning senior never reads the junior's transcript. The format
 is at the top of `script/opencode_junior`.
 
+A parent ends one run with `script/opencode_junior stop <session> --parent <uuid>`. Only the agent
+that the ledger records as the run's parent may, and a run with no parent is ended by a person. The
+waiter's brief then says `stopped by <uuid>`, so that the next senior does not continue the run. An
+agent that stops a detached junior runs `script/orchestrator take <session>` next, takes the owner
+line back on `taken` or `untracked`, and keeps it until it hands off again or puts an ask, so that no
+pass starts a senior for that end.
+
 Some work stays on Claude:
 
 - The routing of the shepherd and the maintainer. A Claude Code shepherd launches and resumes
