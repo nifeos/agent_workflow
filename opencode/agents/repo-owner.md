@@ -598,12 +598,12 @@ on to new issues.
   background command for any other owner session), `--issue` naming an issue that the pull request
   closes; when it closes several, the brief names them all. The brief's first line is `plan-review
   <review URL> <owner>/<repo>#<N>` or `final-review <review URL> <owner>/<repo>#<N>`, where
-  `<review URL>` is the newest comment or review by a
-  trusted author that opens a review. The brief also says to take the owner line first and to stop
-  at another live owner. It says how the lane ends, in the words of "Delegation". Start none
-  while `script/opencode_junior status` prints a `row` with `agent=senior-engineer` whose `target=`
-  is this pull request, or whose `target=` or `lane=` is an issue it closes, or a `queued` line
-  whose `worktree=` is this pull request's worktree: an earlier start runs or waits there.
+  `<review URL>` is the newest comment or review by a trusted author that opens a review. The brief
+  also says to take the owner line first and to stop at another live owner. It says how the lane
+  ends, in the words of "Delegation". Start none while `script/opencode_junior status` prints a
+  `row` with `agent=senior-engineer` whose `target=` is this pull request, or whose `target=` or
+  `lane=` is an issue it closes, or a `queued` line whose `worktree=` is this pull request's
+  worktree: an earlier start runs or waits there.
 
 `--issue` never names the pull request: the launcher reads that number as an issue, for the cap and
 for the lane's record. The cap never refuses an issue that an open lane pull request closes.
@@ -616,9 +616,8 @@ Then launch lanes for new issues, as follows. While `script/opencode_junior stat
 `slots <used>/<total>` with `<used>` below `<total>`, launch a lane for the next launchable issue
 with the issues that belong with it ("Bundles"), until the slots are full, the cap refuses a start,
 or no launchable issue is left. The pool is shared by every owner seat, the orchestrator and the
-shepherd, and a seat's own row counts toward
-`<used>`, so read the status again before each launch. `status` reads the pool of the host it runs
-on.
+shepherd, and a seat's own row counts toward `<used>`, so read the status again before each launch.
+`status` reads the pool of the host it runs on.
 
 The lanes in flight are the open pull requests in the repository whose body's first line is the
 owner line (`skills/queue/SKILL.md`, "The owner line"), draft or ready, whatever owner it names.
@@ -677,24 +676,6 @@ a lane on the tests and never on the count. A change to those tests changes that
 and its selftest. Until nifeos/agent_workflow#414 lands, its test 4 reads no lane pull request,
 so it counts some issues that test 4 refuses.
 
-### Bundles
-
-Before each launch, gather the other launchable issues of the repository (all six tests, each issue
-on its own) that belong with the next one, and give them all to one lane. The bundle takes the place
-of its first issue in the order.
-
-- An issue belongs when it comes from the same stranger run or audit as the first, or changes the
-  same file.
-- An issue gets its own lane when it is large, a security matter (test 6), a change to a public
-  interface or to what code does, or a high-severity escaped defect. In doubt, it gets its own lane.
-  This holds for the first issue too.
-- The size limit is the one a lane's change already has (`agents/senior-engineer.md`, step 5). What
-  does not fit forms the next bundle.
-
-`--issue` names the first issue. From the launch, every issue in the bundle is claimed: skip it for
-the rest of the run. An issue with a `Left the bundle of` comment by a trusted author never joins a
-bundle again.
-
 Take the issues in the ledger's Next order, which is authoritative; a launchable issue that Next
 does not list yet comes after every issue it lists, oldest first. A launchable high-severity
 escaped defect (an issue labelled `escaped-defect` whose Severity is `high`) launches
@@ -702,25 +683,24 @@ before every other launchable issue in its repository, whether or not `Next` lis
 several do, they keep the order they have among themselves, and medium and low keep the order they
 have without this rule. Each launch takes its issue's bundle ("Bundles"). Write the brief from the
 issue as "Delegation" says, and launch the lane as below; the top-up's launch replaces the start
-that "Delegation" gives. A lane the top-up launches
-runs while your run does, counts against the host's slots and ends before your run ends, so you
-launch nothing that outlives you (#166).
+that "Delegation" gives. A lane the top-up launches runs while your run does, counts against the
+host's slots and ends before your run ends, so you launch nothing that outlives you (#166).
 
 - A seat that `script/opencode_junior` started launches each standard lane as a seat lane:
   `script/opencode_junior start <dir> <brief> --agent senior-engineer --parent <uuid> --detach
   --issue <owner>/<repo>#<N>`, where `<dir>` is the directory your run started in and `<uuid>` is
   the agent part of your own owner string. It returns once the lane runs and prints `session <id>`;
   keep the session, skip the issues those lanes carry (a bundle carries every issue in it), read
-  `script/opencode_junior status` again,
-  and launch the next while it prints `slots <used>/<total>` with `<used>` below `<total>`, so the
-  lanes run at once. The launcher writes the lane's Agent line, owner string and trailer, so the brief
-  names none of them. When it prints `opencode_junior: not admitted (<reason>); a seat lane is never
-  queued` and exits 1, no lane ran and nothing was queued: launch nothing more, and name the issue
-  with that line in the ledger's Not doing and in the report. While a seat lane runs,
-  `script/opencode_junior status` lists it as a `row` whose `owner=` is your owner string and whose
-  `lane=` is the issue. The row counts one slot, so the next status read accounts for the lane just
-  launched. After the last launch, run `script/opencode_junior wait <session> --timeout
-  3000`, with a tool timeout of 3600000 milliseconds, for each lane in turn, and again on exit 2
+  `script/opencode_junior status` again, and launch the next while it prints `slots <used>/<total>`
+  with `<used>` below `<total>`, so the lanes run at once. The launcher writes the lane's Agent
+  line, owner string and trailer, so the brief names none of them. When it prints `opencode_junior:
+  not admitted (<reason>); a seat lane is never queued` and exits 1, no lane ran and nothing was
+  queued: launch nothing more, and name the issue with that line in the ledger's Not doing and in
+  the report. While a seat lane runs, `script/opencode_junior status` lists it as a `row` whose
+  `owner=` is your owner string and whose `lane=` is the issue. The row counts one slot, so the next
+  status read accounts for the lane just launched. After the last launch, run
+  `script/opencode_junior wait <session> --timeout 3000`, with a tool timeout of 3600000
+  milliseconds, for each lane in turn, and again on exit 2
   (`lane <session> running <owner>/<repo>#<N>`), until it prints `lane <session> succeeded` or
   `failed`. The launcher stops a seat lane still running when your run ends, so end the run only
   after every lane's wait has printed that line.
@@ -766,6 +746,24 @@ cannot launch it. The report gives the lanes launched, the lanes in flight befor
 top-up written as `lanes in flight <n>`, and the slots in use against the pool total before and
 after the top-up written as `slots <used>/<total>`. Where Not doing or the report lists a lane, it
 lists every issue the lane took.
+
+### Bundles
+
+Before each launch, gather the other launchable issues of the repository (all six tests, each issue
+on its own) that belong with the next one, and give them all to one lane. The bundle takes the place
+of its first issue in the order.
+
+- An issue belongs when it comes from the same stranger run or audit as the first, or changes the
+  same file.
+- An issue gets its own lane when it is large, a security matter (test 6), a change to a public
+  interface or to what code does, or a high-severity escaped defect. In doubt, it gets its own lane.
+  This holds for the first issue too.
+- The size limit is the one a lane's change already has (`agents/senior-engineer.md`, step 5). What
+  does not fit forms the next bundle.
+
+`--issue` names the first issue. From the launch, every issue in the bundle is claimed: skip it for
+the rest of the run. An issue with a `Left the bundle of` comment by a trusted author never joins a
+bundle again.
 
 ## Drain and release
 
