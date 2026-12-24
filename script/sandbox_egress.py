@@ -30,7 +30,8 @@ symbolic link, is not a directory, is not the caller's or has any group or other
 cannot check what a sandbox mounts, so the caller has to.
 
 THE FORWARDER. `git`, `gh`, `curl` and opencode reach a proxy at a TCP address and not at a Unix
-socket. `forward` runs as the sandbox's first process. It listens on `127.0.0.1` port 3128, carries
+socket. `forward` is the command that the sandbox's first process starts. It listens
+on `127.0.0.1` port 3128, carries
 each connection to the socket at PATH and runs COMMAND. It sets `HTTPS_PROXY` and `https_proxy` to
 that address and `NO_PROXY` and `no_proxy` to the loopback's names, and it removes `HTTP_PROXY`,
 `http_proxy`, `ALL_PROXY` and `all_proxy`. It is no part of the boundary: a command that kills,
@@ -463,6 +464,8 @@ def forward(path, command):
             with contextlib.suppress(ProcessLookupError):
                 os.kill(process.pid, signum)
 
+    # An ignored SIGCHLD is inherited, and the kernel then reaps a child before its code is read.
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
     for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(signum, handle)
     try:
@@ -1146,9 +1149,11 @@ def _case_exits(directory):
         handle.write("exit 0\n")
     os.chmod(plain, 0o600)
     ran = _shell("echo ran")
+    ignored = "egress.signal.signal(egress.signal.SIGCHLD, egress.signal.SIG_IGN)"
     taken = _listener().getsockname()[1]
     table = (("exit 37", rig.path, _shell("exit 37"), "", 37, 0),
              ("killed", rig.path, _shell("kill -9 $$"), "", 137, 0),
+             ("SIGCHLD ignored", rig.path, _shell("exit 7"), ignored, 7, 0),
              ("not found", rig.path, [os.path.join(directory, "absent")], "", 127, 1),
              ("not executable", rig.path, [plain], "", 126, 1),
              ("no socket", os.path.join(directory, "absent.sock"), ran, "", 3, 1),

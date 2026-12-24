@@ -400,23 +400,43 @@ for a start that a session, a shell or a shepherd makes:
 
 ## The Opus senior
 
-Over a `claude_seniors` of 0 in the host policy's `[host]` (0 when absent), `script/orchestrator
-pass` starts the Claude Opus senior of a security lane, one labelled `security` or whose body states
-`Security: yes`, after an answered plan or final review and after its junior's end, and releases the
-owner line of an ended junior first (`script/orchestrator_sonnets.py`, "THE OPUS SENIORS"). At 0 the
-maintainer starts it as before. In `pass.log`, `claude-rests` says that a Claude senior did not
-start within the last 60 minutes, so the pass starts none; `opus-bound` that as many Claude seniors
-run as the host allows; `opus-held` why the pass holds the lane. The launcher refuses a second
-senior on the pull request.
+Over a `claude_seniors` of 0 in the host policy's `[host]` (0 when absent),
+`script/orchestrator pass` starts the Claude Opus senior of a security lane, one labelled `security`
+or whose body states `Security: yes`, after an answered plan or final review and after its junior's
+end, and releases the owner line of an ended junior first (`script/orchestrator_sonnets.py`, "THE
+OPUS SENIORS"). At 0 the maintainer starts it as before. In `pass.log`, `claude-rests` says that a
+Claude senior did not start within the last 60 minutes, so the pass starts none; `opus-bound` that
+as many Claude seniors run as the host allows; `opus-held` why the pass holds the lane. The launcher
+refuses a second senior on the pull request. When only a person or another agent can clear what
+holds the lane (no worktree on this host, two runs that did not move it, three refused starts, or a
+list on the pull request that is longer than one read shows), a pass also posts one `Ask:` on the
+pull request and adds `blocked`, and the lane waits for its ruling, which the repository owner gives
+as for any other ask.
 
 A sweep still reports such a lane to the maintainer. On a host whose policy sets `claude_seniors`,
 the maintainer leaves it to the pass, save a lane that the pass will not start, whose senior the
 maintainer still starts by hand, after taking the owner line. Such a lane is, for example, security
-work only by a file or by the issue it closes, which the pass does not find; or its owner line names
-an ended senior; or the pass holds it (`opus-held`); or the pass counts it as `opus-elsewhere`,
-since this host has no session or worktree of it, and no pass on its own host starts it.
+work only by a file or by the issue it closes, until it has the label `security`; or its owner line
+names an ended senior; or the pass holds it (`opus-held`) and no `Ask:` on it waits for a ruling; or
+the pass counts it as `opus-elsewhere`, since this host has no session or worktree of it, and no
+pass on its own host starts it. While an `Ask:` waits, the maintainer starts the senior only to take
+its option B: the new owner goes on the owner line first, and the ruling is posted after that.
 `script/orchestrator pass --dry-run` prints `skip opus` with the reason for a lane that is not due
 or whose owner line names an agent.
+
+On such a host, the agent that routes an `opus` arm, or whose start with `--pull-request` the
+launcher answers with `senior refused: <reason>; a security lane takes a Claude Opus senior`, makes
+the lane one that a pass finds. When a listed file or the closed issue shows the class
+(`it changes <path>`, `its issue is <issue>`, or `it carries the security label` where only the
+issue has it), it adds the label with
+`gh api -X POST repos/<owner>/<repo>/issues/<N>/labels -f 'labels[]=security'`, after
+`gh label create security -R <owner>/<repo>` where the repository has no such label. When the reason
+is `its body says Security: yes` and the body does not state the class on one line of its own
+(`Security: yes`, with nothing more than a full stop or a reason in parentheses), it adds no label:
+it applies the test in `script/senior_model` and puts one such line, `Security: yes` or
+`Security: no`, in the body, in place of any other line that states the class. After `Security: no`
+it runs the refused start again in the same turn, since the edit hides the lane from the next sweep.
+It still names the lane in its report.
 
 An issue that is security work and has no pull request carries the label `security`, which a
 repository owner sets (`agents/repo-owner.md`, test 6). The maintainer starts its first senior.
