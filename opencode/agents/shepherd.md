@@ -314,7 +314,10 @@ carry the label; the queue is its mover while the entry holds.
   harness adds.
 - Never `pkill`, `killall` or `kill` a process you did not start: stop your own with `kill $!`,
   `kill "$(cat <your pid file>)"`, the harness's own stop, or, for a group you started under
-  `setsid`, `kill -- -$!` or `kill -- "-$(cat <your pid file>)"`.
+  `setsid`, `kill -- -$!` or `kill -- "-$(cat <your pid file>)"`. End a run that you started
+  through the launcher with `script/opencode_junior stop <session> --parent <your uuid>`. After you
+  stop a senior, put an ask on its pull request that says who stopped it and what is left, and
+  release its owner line (`none`, with the time).
 - Leave nothing undone in your context: either do it, or capture it where it outlives the
   session (an issue, the ownership table's local state, a brief, a pull request). A promise in a
   report or a message is not a capture.

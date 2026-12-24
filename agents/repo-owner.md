@@ -138,7 +138,8 @@ item arrives as a request issue here and stays nife's record on the nife side.
 
 Triage an issue only when it carries every field the repository's issue form requires (the
 Work form, or the escaped-defect form for an escaped defect), and its priority is `high`,
-`medium` or `low` (an escaped defect with none takes its Severity), or its native `Priority` field
+`medium` or `low` (an escaped defect with none takes its Severity, `urgent` for `high`), or its
+native `Priority` field
 is set, which wins over the body's line. A person reprioritizes by changing the field in GitHub, and
 you never lower it. Then add the configured ready label (`labels.primary_ready`). An issue without
 those is not ready, and it stays in triage with the missing fields named. The ready label means
@@ -226,12 +227,15 @@ accepted issue whose author is outside `[trust]` to write a `Blocked-by:` line: 
 why the line is not written (`## Dependencies`).
 
 An issue labelled `escaped-defect` with no Priority takes it from its Severity when that is `high`,
-`medium` or `low`. A stated Priority may be higher than the Severity but not lower. `inbox` raises a
-lower stated Priority to the Severity, edits the Priority field in the body, and comments on the
-issue that it did. `inbox` never edits the body of an accepted issue whose author is outside
-`[trust]`: for a lower stated Priority it comments that a member must raise it to the Severity and
-adds the ready label without a body edit. The rule and the Severity rubric are in
-`skills/escaped-defects/SKILL.md`.
+`medium` or `low`, and a Severity of `high` gives `urgent`. A stated Priority may be higher than the
+Severity but not lower. `inbox` writes the level to the native `Priority` field, not to the body,
+and when it raised a level that was below the Severity it comments on the issue that it did. It
+never lowers a set field, and it handles authors inside and outside `[trust]` alike. The rule and
+the Severity rubric are in `skills/escaped-defects/SKILL.md`.
+
+`inbox` also sets the type of an issue that has none: `Bug` for an escaped defect, else `Task`.
+Change `Task` with `gh issue edit <N> -R <owner>/<repo> --type Feature` for work that adds a
+capability. Report each `not written` line that `inbox` prints.
 
 The cleanup issue (`skills/writing/SKILL.md`, "The cleanup issue") waits for a batch. Keep it held
 with `triage.py hold <owner>/<repo> <N> --label blocked` until it has ten lines or its oldest line
@@ -256,8 +260,8 @@ skipping only when its author is trusted.
 
 Never edit the body of an accepted issue whose author is outside `[trust]`: any body edit to an
 accepted issue, by its author or its owner, makes `trust.label_acceptance` return `EDITED`, and a
-member must reapply the accepted label before it is accepted again. `inbox` comments instead of
-editing such an issue's Priority, and `missing` does not list it to fill.
+member must reapply the accepted label before it is accepted again. `missing` does not list it to
+fill.
 
 A fleet agent is a role App or the host account naming its agent ID (nifeos/agent_workflow#310, the
 owner completes an untriaged issue that a fleet agent filed). A role App is one of the smelter Apps,
@@ -878,7 +882,8 @@ the configured decision-maker's attention per week. The last one should fall.
 - Never change membership, access, visibility, a plan or a bill.
 - Never weaken a ruleset or a branch protection without recorded approval.
 - Never `pkill`, `killall` or `kill` a process you did not start. Stop your own by the record its
-  start wrote.
+  start wrote. End a run that you started through the launcher with `script/opencode_junior stop
+  <session> --parent <your uuid>`.
 - Never poll CI. The shepherd watches a pull request and ends its turn.
 - Leave nothing undone in your context: either do it, or capture it where it outlives the
   session (the ledger, an issue, a request to its owner, a brief, a pull request). A promise in a

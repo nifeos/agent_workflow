@@ -70,7 +70,8 @@ Read each result, and count a defect once, only when it has the two lines in the
 above and no labelled issue of its own. A line moved to the next cleanup issue is still one defect.
 
 Severity sets the floor for Priority: an escaped defect with no Priority takes its Priority from
-its Severity, and a stated Priority may be higher but not lower.
+its Severity, and a stated Priority may be higher but not lower. A Severity of `high` gives
+`Urgent`, also when the body states `high`; a field already set to `High` is kept.
 
 ## Severity
 
