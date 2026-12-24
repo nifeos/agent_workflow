@@ -741,6 +741,9 @@ def write_native(repo, issue):
             for kind in ((repository['owner'].get('issueTypes') or {}).get('nodes') or []):
                 if kind['isEnabled']:
                     types[kind['name']] = kind['id']
+            values = issue['issueFieldValues']['nodes']
+            if not isinstance(values, list) or None in values:
+                raise Failure('the answer is malformed')
             value = native_priority(issue)
             kind = issue['issueType']
             return {
@@ -2178,15 +2181,27 @@ def selftest():
             cases.append((
                 'a login that cannot set fields writes nothing and says so',
                 unread(can_set=False), unwritten('viewerCanSetFields is false')))
+            def with_field_values(*given):
+                """An answer whose issue has `issueFieldValues` as given, or no such key."""
+                answer = native_answer({'number': 128}, values=[])
+                found = answer['data']['repository']['issue']
+                del found['issueFieldValues']
+                if given:
+                    found['issueFieldValues'] = given[0]
+                return json.dumps(answer)
+
             cases.append((
                 'a failed or malformed read writes nothing and says so',
                 [unread(fail={'read': 'gh: refused\nmore'}), unread(raw='not json'),
                  unread(raw=json.dumps({'data': {'repository': None}})),
                  unread(raw=json.dumps({'data': {'repository': {'owner': {}}}})),
                  unread(owner={'issueFields': {'nodes': 'x'}}),
-                 unread(values=['x'])],
+                 unread(values=['x']),
+                 unread(raw=with_field_values(None)), unread(raw=with_field_values()),
+                 unread(raw=with_field_values({'nodes': None})),
+                 unread(raw=with_field_values({'nodes': [None]}))],
                 [unwritten('gh: refused'), unwritten('the answer is not JSON')]
-                + [unwritten('the answer is malformed')] * 4))
+                + [unwritten('the answer is malformed')] * 8))
 
             recorded = triage(129, severe('medium'), priority='low', label_names=defect)[4]
             native_calls = [c for c in recorded if 'query=' + NATIVE_QUERY in c]
