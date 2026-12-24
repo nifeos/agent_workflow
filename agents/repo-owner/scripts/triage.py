@@ -4,6 +4,7 @@
     triage.py list <owner>/<repo>              open issues that are not triaged
     triage.py ready <owner>/<repo>             triaged issues that are claimable
     triage.py label <owner>/<repo> <N>         add the triaged label
+    triage.py security <owner>/<repo> <N>      state that its lane is security work
     triage.py hold <owner>/<repo> <N> --label L
     triage.py release <owner>/<repo> <N> --label L
     triage.py inbox <owner>/<repo> [--dry-run] triage the inbox within the configured budget
@@ -129,6 +130,12 @@ a person or the orchestrator running `triage.py stale <owner>/<repo>...` and lau
 for each listed repository; no unattended timer or polling agent is added, and a scheduled trigger
 needs the configured decision-maker's approval.
 
+`security` adds the label `security` to an issue, creating the label first when the repository has
+none, and prints `#<N>: security`. A repository owner runs it when the issue's lane is security
+work (`agents/repo-owner.md`, test 6), and `script/opencode_junior` then refuses an opencode senior
+on the issue where its host runs Claude seniors. It takes no `--label` and no `--dry-run`.
+`release --label security` takes the label off again.
+
 `script/orchestrator pass` reads `for_owner`, not `stale`, and starts a full owner run, never a
 triage-only run.
 
@@ -138,6 +145,8 @@ BUGS.
 
 1. `inbox` reads an issue's first 100 comments; a `Triage: missing` comment past them is not seen,
    and the issue is commented again.
+
+Name: the command security is provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495.
 """
 
 import argparse
@@ -738,8 +747,8 @@ def main(argv):
             return 1
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument('command',
-                        choices=('list', 'ready', 'label', 'hold', 'release', 'inbox',
-                                 'missing'))
+                        choices=('list', 'ready', 'label', 'security', 'hold', 'release',
+                                 'inbox', 'missing'))
     parser.add_argument('repo')
     parser.add_argument('number', nargs='?', type=int)
     parser.add_argument('--label')
@@ -754,6 +763,9 @@ def main(argv):
         print(usage, file=sys.stderr)
         return 2
     if args.dry_run and args.command != 'inbox':
+        print(usage, file=sys.stderr)
+        return 2
+    if args.command == 'security' and (args.number is None or args.label is not None):
         print(usage, file=sys.stderr)
         return 2
     try:
@@ -787,6 +799,13 @@ def main(argv):
         if args.command == 'label':
             primary = apply_ready_label(args.repo, args.number, labels)
             print(f'#{args.number}: {primary}')
+            return 0
+        if args.command == 'security':
+            ensure_label(args.repo, 'security', 'b60205',
+                         'Security work: its lane takes a Claude Opus senior '
+                         '(script/senior_model).')
+            gh('issue', 'edit', str(args.number), '-R', args.repo, '--add-label', 'security')
+            print(f'#{args.number}: security')
             return 0
         if not args.label:
             print(f'{args.command} needs --label', file=sys.stderr)
@@ -943,6 +962,33 @@ def selftest():
                '--description', 'Held: not claimable until the hold is cleared.'),
               ('issue', 'edit', '4', '-R', 'o/r', '--add-label', labels['holds'][0])], 2)),
     ]
+
+    def run_security(argv):
+        del calls[:]
+        saved_env = os.environ.pop('REPO_OWNER_CONFIG', None)
+        out, err = io.StringIO(), io.StringIO()
+        globals()['gh'] = fake_hold_gh
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = main(argv)
+        finally:
+            globals()['gh'] = saved_gh
+            if saved_env is not None:
+                os.environ['REPO_OWNER_CONFIG'] = saved_env
+        return rc, out.getvalue(), list(calls)
+
+    cases.append(
+        ('security creates the label and then adds it', run_security(['security', 'o/r', '4']),
+         (0, '#4: security\n',
+          [('label', 'create', 'security', '-R', 'o/r', '--color', 'b60205', '--description',
+            'Security work: its lane takes a Claude Opus senior (script/senior_model).'),
+           ('issue', 'edit', '4', '-R', 'o/r', '--add-label', 'security')])))
+    cases.append(
+        ('security refuses no number, --label and --dry-run',
+         [run_security(argv) for argv in (
+             ['security', 'o/r'], ['security', 'o/r', '4', '--label', 'blocked'],
+             ['security', 'o/r', '4', '--dry-run'])],
+         [(2, '', [])] * 3))
 
     def error_of(thunk):
         try:
