@@ -469,7 +469,9 @@ kernel and system administration calls, and an environment built from nothing bu
 `HOSTNAME=sandbox`. A memory limit (`--memory`, default `8g`) and 4096 processes bound it. A
 caller's `systemd-run --scope -p MemoryMax=` does not bound a podman container, so `--memory` does.
 podman starts with an environment and a configuration of the script's own, so nothing of the
-caller's reaches it. It is layer 2 of #158, tracked in #242. The network allowlist is part 2:
+caller's reaches it. `catatonit`, which the podman package of a distribution recommends or
+requires, must be installed, and `run` passes a signal on and leaves no container behind. It is
+layer 2 of #158, tracked in #242. The network allowlist is part 2:
 `script/sandbox_egress.py` holds its proxy and its forwarder, and `run` does not use them yet.
 
 `script/sandbox_egress.py` is an HTTP CONNECT proxy that listens on a Unix socket outside a
@@ -477,8 +479,8 @@ sandbox. It admits `github.com` and `api.github.com` on port 443, as exact names
 a public address and logs one line for each request. The model hosts are not among the two: a
 proxy of this kind cannot read what TLS carries, so it limits a session to a front end and not to a
 site, and the front ends of the model hosts also serve other sites.
-`script/sandbox_egress.py forward --socket PATH -- COMMAND` is the other end, for the first process
-inside the sandbox: it listens on the loopback, offers itself as `HTTPS_PROXY` and carries each
+`script/sandbox_egress.py forward --socket PATH -- COMMAND` is the other end, inside the sandbox: it
+listens on the loopback, offers itself as `HTTPS_PROXY` and carries each
 connection to that socket. It decides nothing, since the boundary is the sandbox's lack of a
 network and the proxy outside. Nothing uses the module yet.
 
