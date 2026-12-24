@@ -1822,7 +1822,8 @@ def check_route_file(env=None):
         made = json.loads(data.decode('utf-8'), object_pairs_hook=route_pairs,
                           parse_constant=route_constant)
     except (OSError, ValueError, RecursionError):
-        raise route_failure('the file cannot be read as UTF-8 strict JSON with no key twice')
+        message = 'the file cannot be read as UTF-8 strict JSON with no key twice'
+        raise route_failure(message) from None
     top = {key: (value, at) for key, value, at
            in route_object(made, '', ('providers', 'agents'))}
     models = []
@@ -7215,6 +7216,16 @@ def selftest_route_file(expect):
                        (words if words in message else message,
                         any(one in message for one in secrets_of)), (words, False))
 
+            expect('route file the form is as specified',
+                   (ROUTE_FILE_ROLES, ROUTE_FILE_PROVIDER, ROUTE_FILE_PACKAGE,
+                    ROUTE_FILE_REASONING, ROUTE_FILE_MAX_TOKENS, ROUTE_FILE_MEDIA,
+                    ROUTE_FILE_LIMIT),
+                   (('junior-engineer', 'repo-owner'), 'gateway',
+                    '@opencode/ai/providers/openai-compatible',
+                    ('reasoning', 'reasoning_content', 'reasoning_text'),
+                    ('max_tokens', 'max_completion_tokens'),
+                    ('text', 'image', 'audio', 'video', 'pdf'), 9007199254740991))
+
             refused = []
 
             def refuse(label, path, value, words):
@@ -7484,7 +7495,8 @@ def selftest_route_file(expect):
             done, lines = os.path.join(tmp, 'done'), os.path.join(tmp, 'senior.sh')
             write(lines, f"ME=$({q(agent_id)} show $FAKE_OPENCODE_SESSION"
                          " | awk '$1==\"agent\"{print $2; exit}')\n"
-                         f'J=$({q(script)} mint --parent $ME | awk \'$1=="session"{{print $2}}\')\n'
+                         f'J=$(OPENCODE_CONFIG={q(bad)} {q(script)} mint --parent $ME'
+                         ' | awk \'$1=="session"{print $2}\')\n'
                          f'echo $J > {q(junior_file)}\n'
                          f'OPENCODE_CONFIG={q(bad)} {q(script)} hand-off {q(tree)} {q(brief)} '
                          f'--session $J --pull-request o/r#3\necho $? > {q(code)}\n'
@@ -7512,6 +7524,10 @@ def selftest_route_file(expect):
                    ([1, 1], 1, [junior_session]))
             orchestrator.save_state(state_path, dict(state, rows=[], queue=[]))
             set_policy(9)
+            r = run('withdraw', junior_session, named=bad)
+            expect('route file withdraw takes no note of a bad file',
+                   (r.returncode, r.stdout, hand_offs()),
+                   (0, f'withdrawn {junior_session}\n', []))
 
             ids = load_agent_id()
             parent = ids.mint(ids.default_ledger(), None, 'opencode', handle=mint_session(),
