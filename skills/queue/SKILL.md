@@ -65,7 +65,7 @@ reviews".
 Marking a pull request ready asks for it to be armed. The sweep arms one that is ready, CLEAN, not
 held and not armed, whoever its owner line names, and changes no owner line: `script/stale_lanes`
 prints it with the route `arm`, and its header gives the exact test. It never prints one whose author
-is not trusted, one from a fork, or one that waits for a review nobody has answered. Six kinds are
+is not trusted, one from a fork, or one that waits for a review nobody has answered. Seven kinds are
 not armed by this rule:
 
 - a pull request Dependabot opened routes by "Dependency reviews";
@@ -74,6 +74,10 @@ not armed by this rule:
   "Routing";
 - one with an unresolved review thread, which the script does not read, takes the threads-open row in
   "Routing";
+- one recorded `parked: sweep (main red)`, or that the merge queue removed for the failure that an
+  open `main-red` issue names, while such an issue by a trusted author stands in its repository,
+  takes the `main-red` row in "Routing" (`agents/shepherd.md`, "Stalled lanes", says how to read the
+  removal);
 - one whose review wait was answered by anything but a final review that is clean on the current head
   (`agents/senior-engineer.md`, "Ready and arm") goes to a senior. The shepherd reads the review first
   (`agents/shepherd.md`, "Stalled lanes");
@@ -534,6 +538,7 @@ threads-open row instead of arming it. List the threads with the first query in
 |---|---|
 | `check-failed`, and the log shows a flake or an infrastructure failure (a lost runner, a network timeout, a rate limit, or an `actions/checkout` that could not reach github.com) | re-run the failed jobs once (`gh run rerun <run> --failed`); a second failure on the same check routes as a real one, unless its log still shows the infrastructure signature. A job that failed in checkout did not read the change, so its name is not evidence about it |
 | `behind`, `dirty`, `check-failed`, `queue-unmergeable`, `ejected` or `threads-open`, on a pull request Dependabot opened | `behind` or `dirty`: first run `script/dependency_verdict stall` ("Dependency reviews"); when it prints `clear` and `script/dependency_verdict read` does not print `flagged` or `needs-lane`, comment `@dependabot rebase` on it, and its new head waits for a new review. When `read` prints `flagged`, act on that row, and comment `@dependabot rebase` only once its ruling accepts the head. `check-failed`: run `script/dependency_verdict stall` and then `read`, as "Dependency reviews" says. On `needs-lane`, `flagged` or `none`, act on that row. On `nothing-flagged`, do not arm it: when the log shows that code in this repository fails to compile or fails a test because of the new version, act on the `needs-lane` row; for any other cause, report it to the maintainer. Any other event: report it to the maintainer. Never push to it, and never brief an agent to push to it or arm it |
+| `check-failed`, `queue-unmergeable` or `ejected`, and an open `main-red` issue by a trusted author in that repository names the failure in the log: the same check and, where the issue names a section or a test, the same one; or a sweep reads an open pull request recorded `parked: sweep (main red)` that has one of these events, or that `script/stale_lanes` prints with the route `arm` | the exceptions first: a pull request that closes such an issue or whose body says `Part of` it, and one whose log shows another failure too, take their own rows below. While any open `main-red` issue by a trusted author stands in that repository, start nothing, arm nothing, and record `parked: sweep (main red)`. At the first sweep that finds none open, act as follows, and clear the record only once the junior has started or the pull request is armed; when a start is refused, keep the record for the next sweep. When the head already contains the fix, or the pull request is a draft, clear the record at once and route it by its own row. For `check-failed`, start a `junior-engineer` to merge main in, and arm the pull request when its checks are green; for `queue-unmergeable` or `ejected` with green checks on the head, arm it again by the table above; when GitHub reports a conflict, use the `dirty` row. A failure after that takes its own row |
 | `unarmed` or `auto-merge-off`, and the pull request is ready and green, and Dependabot did not open it | report one from a fork to the maintainer; otherwise arm it, by the table above; with an unresolved review thread, take the threads-open row instead |
 | `unarmed` or `auto-merge-off` on a pull request Dependabot opened (`dependabot[bot]`) | "Dependency reviews" below |
 | `behind` or `dirty` with a mechanical cause (main to merge in, a CHANGELOG conflict, a pin bump) | a `junior-engineer`, with a short specification in its brief |
@@ -702,12 +707,12 @@ it holds); `parked: sweep` (nothing runs on it: the next sweep reads it and rout
 may follow in parentheses as `parked: sweep (<reason>)`, for example `parked: sweep (no watch
 run)`, `parked: sweep (no launcher slot)`, `parked: sweep (per_owner cap)`, `parked: sweep (watch
 queued)`, `parked: sweep (start refused)`, `parked: sweep (watcher timeout)`, `parked: sweep
-(dependabot command)` or `parked: sweep (behind)`); `parked: architect <link>` (a decision waiting
-on its ruling); `parked: bench <issue>` (a `needs-bench` item); `none (unclaimed)` (no owner line,
-one that names `none`, or a pull request that is not accepted). A `parked: sweep` row keeps its
-owner line; only a pull request parked for the architect or the bench has its owner released
-("The owner line"). A running junior waiter is not recorded in local state; its pull request
-renders `lane <session>` from the owner line the senior wrote.
+(dependabot command)`, `parked: sweep (main red)` or `parked: sweep (behind)`); `parked: architect
+<link>` (a decision waiting on its ruling); `parked: bench <issue>` (a `needs-bench` item); `none
+(unclaimed)` (no owner line, one that names `none`, or a pull request that is not accepted). A
+`parked: sweep` row keeps its owner line; only a pull request parked for the architect or the bench
+has its owner released ("The owner line"). A running junior waiter is not recorded in local state;
+its pull request renders `lane <session>` from the owner line the senior wrote.
 
 The renderer derives `queue` and `lane <agent id>`, and the owner column, from GitHub on every
 render. The shepherd and its launcher record the two movers GitHub does not record in the local
