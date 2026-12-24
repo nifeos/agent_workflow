@@ -314,7 +314,7 @@ def take_lock(lease):
     while True:
         taken_at = monotonic()
         try:
-            out = gh('api', f'repos/{repo}/labels', '-f', f'name={name}', '-f', 'color=ededed',
+            out = gh('api', f'repos/{repo}/labels', '-f', f'name={name}', '-f', 'color=88cc44',
                      '-f', 'description=Held while lease.py writes the lease table.')
             return json.loads(out)['node_id'], taken_at
         except Failure as err:
