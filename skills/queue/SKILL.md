@@ -632,14 +632,16 @@ before arming it. An ask about anything else is not overtaken, and holds the pul
 A withdrawn ask neither waits nor covers a head. A ruling that comes after the withdrawal is the
 repository owner's to carry out.
 
-An ask that is already ruled is not withdrawn, and its hold still has to come off. When the word is
-`nothing-flagged` or `needs-lane`, and the newest `Ask:` about a flagged review or a stalled command
-has its ruling and is about an older head, first carry that ruling out as far as it still applies.
-When it is about a flagged review that the first paragraph above does not hold, and the ruling says
-to close the pull request, close it. A ruling about a stalled command does not apply to a newer
-head, which answers the ask. Unless you closed it, remove `blocked` when no other hold in "Arming"
-explains it and, on `nothing-flagged`, mark the pull request ready if it is a draft, before arming
-it.
+An ask that is already ruled is not withdrawn, and its hold still has to come off. This paragraph
+never applies while the first paragraph above holds a flagged item: the `flagged` row alone decides
+then. Otherwise, when the word is `nothing-flagged` or `needs-lane`, and the newest `Ask:` about a
+flagged review or a stalled command has its ruling and is about an older head, act on that ruling
+first. When it answers a flagged review and says to close the pull request, close it and stop. When
+it answers a flagged review and says neither to accept nor to close, it is the repository owner's to
+carry out: change no label, arm nothing and stop. A ruling to accept an older version, or about a
+stalled command, has nothing left to do at this head. Then, when no other ask waits, remove
+`blocked` when no other hold in "Arming" explains it and, on `nothing-flagged`, mark the pull
+request ready if it is a draft, before arming it.
 
 Leave the label on: a push disarms the pull request and needs a new review, which `read` reports
 as `older-head`. Arm a pull request with the label on only by this table. In
