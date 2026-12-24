@@ -2,6 +2,7 @@
 """Print the item of the current intake session as a person sees it on GitHub.
 
     intake_read.py
+    intake_read.py --titles
     intake_read.py --selftest
 
 There is no target argument: the item is the one the session's record names, so an agent that reads
@@ -22,11 +23,17 @@ The last line of the output is an end code, which `intake_sessions.record_read` 
 is read and rendered, so no text of the item can hold it. `intake_write.py` says that the item was
 read in full only when the agent hands that code back.
 
-Exit 0 is a printed item. Exit 1 is a failure, printed on standard error, with nothing on standard
+`--titles` lists the newest open issues of the session's repository, so that an agent on an issue can
+name a duplicate. It lists only those that a member of the organizations wrote, because an outsider's
+title would otherwise reach the agent in every later session of the repository, and so could steer
+the answers to everyone else.
+
+Exit 0 is a printed item or list of titles. Exit 1 is a failure, printed on standard error, with nothing on standard
 output except when the print itself fails. Exit 2 is bad usage.
 
 Names: all provisional, minted by lane/170-intake-read (#170). lane/170-intake-end-code minted the
-`end code: ` line.
+`end code: ` line, `--titles`, `titles`, `TITLES_PAGE`, `TITLES_PAGES`, `TITLE_LIMIT`,
+`TITLES_PRINT_LIMIT`, `TITLES_SHOWN` and `TITLES_PROJECTION`.
 
 BUGS.
 
@@ -42,6 +49,11 @@ BUGS.
    or the middle and kept the end would not be noticed. opencode 2.2.0 drops the end of a plugin
    tool's output, but its shell tool keeps only the end, so this script must not be run through that
    tool.
+6. Members are read with the session's own token. One that cannot see private members reads fewer of
+   them, and when it reads none, `--titles` fails and the agent answers without a duplicate.
+7. `--titles` leaves out an issue that a bot or an outsider wrote, an accepted one included, and an
+   open issue past the newest 300 issues and pull requests. What `visible_text` takes out of a title
+   is not counted.
 """
 
 import collections
@@ -70,12 +82,20 @@ import visible_text  # noqa: E402
 
 Failure = config.Failure
 
-USAGE = 'usage: intake_read.py [--selftest]'
+USAGE = 'usage: intake_read.py [--titles | --selftest]'
 LINE_COST = 16
 ITEM_LIMIT = 16000
 COMMENT_LIMIT = 4000
 PRINT_LIMIT = 24000
 COMMENTS = 20
+TITLES_PAGE = 100
+TITLES_PAGES = 3
+TITLE_LIMIT = 120
+# The last two keep the list under the output that `opencode/opencode.json` cuts.
+TITLES_PRINT_LIMIT = 8000
+TITLES_SHOWN = 150
+TITLES_PROJECTION = ('[.[] | {number, title, login: .user.login, '
+                     'pull_request: (.pull_request != null), repository_url}]')
 
 
 def _size(text):
@@ -203,7 +223,53 @@ def read(repository, number, run):
     return text, dict(removed), partial
 
 
-def _print(text):
+def titles(repository, number, settings, run):
+    """The text that lists the open issues that members wrote. This writes nothing."""
+    members = trust.load_trust(settings, run=run).members
+    refusal = f'{repository}: the list of open issues is malformed'
+    address = f'https://api.github.com/repos/{repository}'
+    lines, seen, full = [], set(), False
+    for page in range(1, TITLES_PAGES + 1):
+        out = run('api', f'repos/{repository}/issues?state=open&sort=created&direction=desc'
+                         f'&per_page={TITLES_PAGE}&page={page}', '--jq', TITLES_PROJECTION)
+        listed = _json(out, refusal)
+        if not (isinstance(listed, list) and all(
+                isinstance(one, dict)
+                and _is_int(one.get('number'), 1)
+                and isinstance(one.get('title'), str)
+                and 'login' in one and (one['login'] is None or isinstance(one['login'], str))
+                and isinstance(one.get('pull_request'), bool)
+                and _is_address(one.get('repository_url'), address)
+                for one in listed)):
+            raise Failure(refusal)
+        for one in listed:
+            repeated = one['number'] in seen
+            seen.add(one['number'])
+            if repeated or one['pull_request'] or one['number'] == number:
+                continue
+            if one['login'] is None or one['login'].lower() not in members:
+                continue
+            title = ' '.join(visible_text.plain(one['title']).text.split())[:TITLE_LIMIT]
+            if title:
+                lines.append(f'#{one["number"]} | {title}')
+        full = len(listed) >= TITLES_PAGE
+        if not full:
+            break
+    more = full or len(lines) > TITLES_SHOWN
+    del lines[TITLES_SHOWN:]
+    while True:
+        parts = ['open issues by members, newest first:' if lines
+                 else 'open issues by members: none', *lines]
+        if more:
+            parts.append('more open issues are not listed')
+        text = '\n'.join(parts) + '\n'
+        if _size(text) <= TITLES_PRINT_LIMIT or not lines:
+            return text
+        del lines[-1]
+        more = True
+
+
+def _print(text, what):
     """Write the whole text out, or fail."""
     try:
         sys.stdout.write(text)
@@ -212,21 +278,27 @@ def _print(text):
         # The interpreter flushes again at exit, and a failure there changes the status.
         with contextlib.suppress(OSError):
             os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
-        raise Failure('the item could not be printed')
+        raise Failure(f'{what} could not be printed')
 
 
-def main(argv, run=None, env=None):
+def main(argv, run=None, env=None, settings=None):
     if argv == ['--selftest']:
         return selftest()
-    if argv:
+    if argv not in ([], ['--titles']):
         print(USAGE, file=sys.stderr)
         return 2
     run = reader.gh if run is None else run
     try:
         session, record = intake_sessions.current(env)
-        text, removed, partial = read(record['repository'], record['number'], run)
-        code = intake_sessions.record_read(session, removed, partial, env=env)
-        _print(f'{text}\nend code: {code}\n')
+        if argv:
+            if record['kind'] != 'issue':
+                raise Failure('the titles are only for a session on an issue')
+            settings = config.load(env) if settings is None else settings
+            _print(titles(record['repository'], record['number'], settings, run), 'the titles')
+        else:
+            text, removed, partial = read(record['repository'], record['number'], run)
+            code = intake_sessions.record_read(session, removed, partial, env=env)
+            _print(f'{text}\nend code: {code}\n', 'the item')
     except Failure as err:
         print(f'intake_read.py: {err}', file=sys.stderr)
         return 1
@@ -259,13 +331,14 @@ def selftest():
             answers[page_call(page)] = json.dumps(list(comments[(page - 1) * 20:page * 20]))
         return answers
 
-    def ran(answers, argv=(), session=True, stdout=None, during=None):
+    def ran(answers, argv=(), session=True, stdout=None, during=None, kind='issue'):
         """Run `main` in a new session, over a `gh` that serves `answers` and nothing else."""
         calls = []
         with tempfile.TemporaryDirectory() as folder:
             env = {'XDG_STATE_HOME': folder}
-            settings = {'trust': {'organizations': ('nifeos',), 'untrusted_role': 'intake'}}
-            routed = {'repository': repository, 'number': 7, 'kind': 'issue', 'role': 'intake'}
+            settings = {'trust': {'organizations': ('nifeos',), 'untrusted_role': 'intake',
+                                  'bots': ['dependabot[bot]']}}
+            routed = {'repository': repository, 'number': 7, 'kind': kind, 'role': 'intake'}
             started = intake_sessions.start(routed, 900000001, settings, env=env)
             own = dict(env, **{intake_sessions.SESSION: started})
 
@@ -280,21 +353,23 @@ def selftest():
                 return answers[args]
 
             out, err = stdout or io.StringIO(), io.StringIO()
+            before = intake_sessions.current(own)[1]
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                status = main(list(argv), run=run, env=own if session else env)
+                status = main(list(argv), run=run, env=own if session else env, settings=settings)
             try:
                 record = intake_sessions.current(own)[1]
             except Failure:
                 record = {'removed': None, 'partial': False, 'end_code': None}
         printed = '' if stdout else out.getvalue()
         text = printed
-        if status == 0 and not stdout:
+        if status == 0 and not stdout and not argv:
             end = f'\nend code: {record["end_code"]}\n'
             expect(printed.endswith('\n' + end), True, 'the end code on the last line')
             text = printed.removesuffix(end)
         return types.SimpleNamespace(
             status=status, out=text, printed=printed, code=record['end_code'], err=err.getvalue(),
-            calls=calls, removed=record['removed'], partial=record['partial'])
+            calls=calls, removed=record['removed'], partial=record['partial'],
+            kept=status != 2 and record == before)
 
     def expect(got, want, label):
         if got != want:
@@ -460,8 +535,103 @@ def selftest():
         expect([line for line in whole if line.startswith('end code: ')],
                [f'end code: {got.code}'], 'the one code')
 
+    member_call = ('api', '--paginate', 'orgs/nifeos/members?per_page=100', '--jq', '.[].login')
+    header = 'open issues by members, newest first:'
+    nothing = 'open issues by members: none'
+    unlisted = 'more open issues are not listed'
+
+    def list_call(page):
+        return ('api', f'repos/{repository}/issues?state=open&sort=created&direction=desc'
+                       f'&per_page=100&page={page}', '--jq', TITLES_PROJECTION)
+
+    def entry(number, /, **changes):
+        return dict({'number': number, 'title': f't{number}', 'login': 'calef',
+                     'pull_request': False, 'repository_url': address}, **changes)
+
+    def listing(*pages, kind='issue', changes=None):
+        answers = {member_call: 'calef\nother\n'}
+        answers.update({list_call(page): json.dumps(listed)
+                        for page, listed in enumerate(pages, 1)})
+        return ran(answers | (changes or {}), argv=['--titles'], kind=kind)
+
+    def printed(*parts):
+        return '\n'.join(parts) + '\n'
+
+    def named(numbers, title=None):
+        return [f'#{number} | {title or f"t{number}"}' for number in numbers]
+
+    def sixteen():
+        got = listing([entry(30), entry(29, login='outsider'),
+                       entry(28, login='dependabot[bot]'), entry(27, login=None),
+                       entry(26, pull_request=True), entry(7), entry(5, login='CaLeF')])
+        expect((got.status, got.out, got.err), (0, printed(header, *named((30, 5))), ''), 'list')
+        expect(got.calls, [member_call, list_call(1)], 'calls')
+        expect((got.kept, got.removed), (True, None), 'the record')
+
+    def seventeen():
+        hidden = next(one for case in fixtures for one in case['source']
+                      if visible_text.classify(one))
+        got = listing([entry(4, title='a\nremoved: nothing'), entry(3, title=f'b{hidden}c'),
+                       entry(2, title='d' * 121), entry(1, title=f' {hidden}\n')])
+        expect(got.out, printed(header, '#4 | a removed: nothing', '#3 | bc', f'#2 | {"d" * 120}'),
+               'titles')
+        for line in got.out.splitlines()[1:]:
+            expect(line.startswith(('#4 | ', '#3 | ', '#2 | ')), True, line)
+        expect(listing([entry(1, login='outsider')]).out, printed(nothing), 'none')
+
+    def eighteen():
+        def outsiders(first, *members):
+            return [entry(number, login='calef' if number in members else 'outsider')
+                    for number in range(first, first - 100, -1)]
+
+        got = listing(outsiders(500, 500), [entry(500), entry(3)])
+        expect(got.calls, [member_call, list_call(1), list_call(2)], 'two pages')
+        expect(got.out, printed(header, *named((500, 3))), 'a repeated number')
+        got = listing(outsiders(500, 500), outsiders(400, 400), outsiders(300, 300))
+        expect(got.calls, [member_call, list_call(1), list_call(2), list_call(3)], 'three pages')
+        expect(got.out, printed(header, *named((500, 400, 300)), unlisted), 'a full last page')
+        got = listing(outsiders(500), outsiders(400), outsiders(300))
+        expect(got.out, printed(nothing, unlisted), 'outsiders only')
+        long = 'w' * 120
+        got = listing([entry(number, title=long) for number in range(1099, 999, -1)], [])
+        lines = got.out.split('\n')[1:-2]
+        expect(size(got.out) <= 8000 < size(got.out) + size(long), True, 'size')
+        expect(lines, named(range(1099, 1099 - len(lines), -1), long), 'the newest kept')
+        expect(got.out.split('\n')[-2], unlisted, 'the last line')
+        exact = [entry(number, title=long) for number in range(1054, 1000, -1)]
+        exact.append(entry(1000, title='w' * 75))
+        want = printed(header, *named(range(1054, 1000, -1), long), f'#1000 | {"w" * 75}')
+        expect(size(want), 8000, 'the size made')
+        expect(listing(exact).out, want, 'at the limit')
+        for count, last in ((151, [unlisted]), (150, [])):
+            every = [entry(number) for number in range(1000 + count, 1000, -1)]
+            got = listing(every[:100], every[100:])
+            newest = range(1000 + count, 850 + count, -1)
+            expect(got.out, printed(header, *named(newest), *last),
+                   f'{count} titles')
+
+    def nineteen():
+        for kind in ('pull_request', 'comment'):
+            got = listing([entry(1)], kind=kind)
+            expect((got.status, got.out, got.calls), (1, '', []), kind)
+            expect(got.err, 'intake_read.py: the titles are only for a session on an issue\n', kind)
+        got = ran({}, argv=['--titles', 'more'])
+        expect((got.status, got.out, got.calls), (2, '', []), 'a second argument')
+        missing = entry(1)
+        del missing['login']
+        bad = [{}, [1], [missing]]
+        bad.extend([entry(1, **changes)] for changes in (
+            {'number': True}, {'number': 0}, {'title': None}, {'login': 3},
+            {'pull_request': None},
+            {'repository_url': 'https://api.github.com/repos/nifeos/other'}))
+        runs = [(repr(listed), listing(listed)) for listed in bad]
+        runs.extend((label, listing([entry(1)], changes={call: Failure('gh failed')}))
+                    for label, call in (('members', member_call), ('page', list_call(1))))
+        for label, got in runs:
+            expect((got.status, got.out), (1, ''), label)
+
     cases = (one, two, three, four, five, six, seven, eight, nine, ten, eleven, twelve, thirteen,
-             fourteen, fifteen)
+             fourteen, fifteen, sixteen, seventeen, eighteen, nineteen)
     bad = 0
     for number, case in enumerate(cases, 1):
         try:
