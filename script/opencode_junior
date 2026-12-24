@@ -7298,7 +7298,7 @@ def selftest_orchestrator(expect):
                     test_four(lanes=[('lane/7-x', 'OPEN', 'Refs #7')]),
                     test_four(lanes=[('lane/8-x', 'OPEN', 'Part of #8')])),
                    (True, False, False, False, False, True))
-            first_args = test_four_calls[0]
+            first_args = test_four_calls[0] if test_four_calls else ()
             expect('orchestrator launchable test 4 sends the refusals query',
                    (any(first_args[k] == '-F' and first_args[k + 1] == 'number=7'
                         for k in range(len(first_args) - 1)),
