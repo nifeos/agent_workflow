@@ -38,7 +38,7 @@
   "holds": {
     "script": "agents/repo-owner/scripts/holds.py",
     "owner": "repo-owner",
-    "description": "Record what a hold waits for, and list the held issues whose blockers have all landed."
+    "description": "Record what a hold waits for, list the held issues whose blockers have all landed, and release a hold that its record explains."
   },
   "read": {
     "script": "agents/repo-owner/scripts/read.py",
