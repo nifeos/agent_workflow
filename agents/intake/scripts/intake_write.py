@@ -11,7 +11,8 @@ holds it with a fixed label. The counts come from the session's record, and the 
 answers, never from a name the agent gives. Each session writes once.
 
 Exit 0 is a posted comment, 1 a failure on standard error and 2 bad usage.
-Names: all provisional, minted by lane/170-intake-write (#170).
+Names: all provisional, minted by lane/170-intake-write (#170). lane/170-intake-end-code minted the
+key `end_code`.
 
 BUGS.
 
@@ -38,6 +39,8 @@ BUGS.
    on one ends without an answer. Part 5 must not route pull requests to this role until the role's
    row in `script/role_permissions.toml` allows the comment and `script/permission_probe` has
    measured it.
+10. An agent that copies the end code wrongly, or that the item misleads into handing back another
+    one, makes the comment say that the item was not read in full when it was.
 """
 
 import contextlib
@@ -72,7 +75,7 @@ TEXT_LIMIT = 600
 MISSING = 5
 REFERENCE = re.compile(r'(?:#|GH-)\d', re.IGNORECASE)
 KEYS = ('summary', 'reply', 'missing', 'reproduction', 'duplicate_of', 'size', 'security',
-        'suspicious', 'complete')
+        'suspicious', 'complete', 'end_code')
 REPRODUCTION = {'present': 'the report has one, and it has not been run',
                 'missing': 'the report has none', 'not-applicable': 'not applicable'}
 SIZES = ('small', 'medium', 'large')
@@ -137,7 +140,11 @@ def _answers(data):
              and all(_is_one_of(one, SUSPICIOUS) for one in suspicious)
              and len(set(suspicious)) == len(suspicious),
              'a list, with no repeats, of the known values'),
-            ('complete', isinstance(answers['complete'], bool), 'a boolean')):
+            ('complete', isinstance(answers['complete'], bool), 'a boolean'),
+            ('end_code', answers['end_code'] is None
+             or isinstance(answers['end_code'], str)
+             and bool(intake_sessions.END_CODE.fullmatch(answers['end_code'])),
+             'null or 8 hexadecimal digits')):
         if not good:
             raise Failure(f'{key} is not {want}')
     if answers['complete'] and (missing or answers['reproduction'] == 'missing'):
@@ -181,8 +188,8 @@ def _comment(answers, record, pull_request, accepted_label):
     whole_item = record['kind'] != 'comment'
     removed = ', '.join(f'{name} {record["removed"][name]}' for name in visible_text.CLASSES
                         if record['removed'].get(name))
-    in_full = 'no, some of the item was cut, left out or not rendered' if record['partial'] \
-        else 'yes'
+    in_full = 'yes' if not record['partial'] and answers['end_code'] == record['end_code'] \
+        else 'no, some of the item was cut, left out or not rendered'
     if pull_request:
         in_full += '; the diff, the commits and the reviews are never read'
     blocks = [OPENING, f'**Answer:** {_escaped(answers["reply"])}']
@@ -275,6 +282,7 @@ def selftest():
     labels_address = f'repos/{repository}/issues/7/labels'
     hidden = next(one for case in visible_text._fixture_cases() for one in case['source']
                   if visible_text.classify(one))
+    session_code = 'the code of the session'
 
     def item_call(number=7):
         accept = f'Accept: {intake_read.reader.FULL}'
@@ -290,7 +298,8 @@ def selftest():
     def answered(**changes):
         return dict({'summary': 'a summary', 'reply': 'a reply', 'missing': [],
                      'reproduction': 'present', 'duplicate_of': None, 'size': 'small',
-                     'security': False, 'suspicious': [], 'complete': False}, **changes)
+                     'security': False, 'suspicious': [], 'complete': False,
+                     'end_code': session_code}, **changes)
 
     def doc(number=7, **changes):
         return json.dumps(dict({'number': number, 'title': 't', 'body': 'x',
@@ -307,8 +316,6 @@ def selftest():
     def ran(answers=None, served=None, kind='issue', read=({}, False), session=True, argv=(),
             times=1, during=None):
         """Run `main` `times` times in one new session, over a `gh` that serves `served`."""
-        data = answers if isinstance(answers, bytes) else json.dumps(
-            answered() if answers is None else answers).encode()
         served = serve() if served is None else served
         runs = []
         with tempfile.TemporaryDirectory() as folder:
@@ -316,8 +323,16 @@ def selftest():
             routed = {'repository': repository, 'number': 7, 'kind': kind, 'role': 'intake'}
             started = intake_sessions.start(routed, 900000001, settings, env=env)
             own = dict(env, **{intake_sessions.SESSION: started})
+            code = None
             if read is not None:
-                intake_sessions.record_read(started, *read, env=env)
+                code = intake_sessions.record_read(started, *read, env=env)
+            if isinstance(answers, bytes):
+                data = answers
+            else:
+                given = answered() if answers is None else dict(answers)
+                if given.get('end_code') == session_code:
+                    given['end_code'] = code
+                data = json.dumps(given).encode()
 
             def run(*args):
                 runs[-1].calls.append(args)
@@ -415,7 +430,8 @@ it, a member's too."""
                 (number, 'duplicate_of', ['nine', True, 0, -1]),
                 (sizes, 'size', [17, 'huge']), (flag, 'security', ['yes']),
                 (known, 'suspicious', ['words', [['words']], [17], ['x'], ['links-to-run'] * 2]),
-                (flag, 'complete', [1])):
+                (flag, 'complete', [1]),
+                ('null or 8 hexadecimal digits', 'end_code', [17, 'words', '0A1B2C3D'])):
             for value in values:
                 refused(answered(**{key: value}), f'{key} is not {want}', f'{key} {value!r}')
         for changes in ({'missing': ['words']}, {'reproduction': 'missing'}):
@@ -523,7 +539,9 @@ it, a member's too."""
             nothing_written(ran(served=serve({item_call(): doc(**changes)})), str(changes))
 
     def ten():
-        nothing_written(ran(read=None), 'not read')
+        got = ran(read=None)
+        nothing_written(got, 'not read')
+        expect(got.err, 'intake_write.py: intake: read the item before writing\n', 'message')
         nothing_written(ran(session=False), 'no session')
 
     def eleven():
@@ -557,8 +575,25 @@ it, a member's too."""
         got = ran(argv=['nifeos/nife#9'])
         expect((got.status, got.calls, got.written), (2, [], False), 'refused')
 
+    def fifteen():
+        full = '- **Read in full:** yes'
+        partly = '- **Read in full:** no, some of the item was cut, left out or not rendered'
+
+        def again(session, env):
+            intake_sessions.record_read(session, {}, False, env=env)
+
+        expect(full in ran().body.split('\n'), True, 'the code of the session')
+        for label, got in (
+                ('null', ran(answered(end_code=None))),
+                ('another code', ran(answered(end_code='0a1b2c3d'))),
+                ('an earlier code', ran(during=again)),
+                ('partial', ran(read=({}, True)))):
+            expect(partly in got.body.split('\n'), True, label)
+            expect((got.status, got.out, got.err),
+                   (0, 'commented on nifeos/nife#7\nlabels: none\n', ''), label)
+
     cases = (one, two, three, four, five, six, seven, eight, nine, ten, eleven, twelve, thirteen,
-             fourteen)
+             fourteen, fifteen)
     bad = 0
     for number, case in enumerate(cases, 1):
         try:

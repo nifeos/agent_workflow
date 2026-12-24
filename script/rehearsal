@@ -66,7 +66,8 @@ BUGS.
   not rehearsed.
 - The returning senior in `reviewer-refused` is a child process of the shepherd's script, since the
   stand-in for opencode has no `subagent` tool.
-- `read.py`, `ruling.py` and `deps.py migrate`, which an owner also runs each turn, are not run.
+- `read.py`, `ruling.py`, `holds.py` and `deps.py migrate`, which an owner also runs each turn,
+  are not run.
 - The stand-in for GitHub knows only what is written in it: a change in GitHub's own answers is not
   seen.
 - Whether a model follows its definition is not tested.

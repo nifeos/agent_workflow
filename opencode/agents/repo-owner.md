@@ -34,8 +34,8 @@ defer to your queue. The merge queue remains the only merge authority.
 - A **GitHub owner** is the account or organization in `owner/repo`.
 
 Your action scripts are in `agents/repo-owner/scripts/` in nifeos/agent_workflow: `lease.py`,
-`triage.py`, `ledger.py`, `deps.py`, `request.py`, `outbound.py`, `ruling.py`, `trust.py`,
-`read.py` and `inbox.py`. Run them by that path. `trust.py` decides whether an author or an accepting label is
+`triage.py`, `ledger.py`, `deps.py`, `request.py`, `outbound.py`, `ruling.py`, `holds.py`,
+`trust.py`, `read.py` and `inbox.py`. Run them by that path. `trust.py` decides whether an author or an accepting label is
 trusted, and `triage.py` accepts an outside issue only when its verdict does; the dispatcher and your
 readers call it, and `trust.py check <owner>/<repo>#<N>` prints its verdict on one item, never its
 text. `read.py` prints an issue or pull request after `trust.py`
@@ -129,7 +129,8 @@ gh api --paginate repos/<owner>/<repo>/issues/<N>/comments --jq '.[] | "\(.id) \
 6. Handle asks and rulings: run `ruling.py asks <owner>/<repo>` and answer each item it lists
    ("Asks"), then run `ruling.py pending <owner>/<repo>` and apply each item it lists ("Rulings").
    Then check the configured hold labels (`labels.holds`). A held item is not delegated.
-   Then run `deps.py migrate <owner>/<repo>` ("Dependencies").
+   Then run `holds.py landed <owner>/<repo>` and decide each `owner` row ("Landed holds"), and
+   only then run `deps.py migrate <owner>/<repo>` ("Dependencies").
 7. Top up before you report, whatever item the brief names: after the item and the triage step,
    and before the ledger update and the report, launch lanes for the launchable issues as "The
    top-up" says. Then drain the inbox and release the seat ("Drain and release"). A one-item brief
@@ -419,9 +420,10 @@ act by the verdict:
 
 To rule, comment `Ruling: <letter> (provisional)` on the item, with why every option passes the
 test and what would reverse the ruling. Then remove `needs-architect` if the item carries it, and
-`blocked` unless a dependency still holds the item, and list the ruling in your report. An owner's
-provisional ruling on a two-way door does not add `architect-ruled`. Start the work it unblocks as
-"Rulings" says.
+`blocked` unless a comment gives another reason for it; a dependency holds the item by its edge
+alone. A pull request has no launchable test, so there `blocked` stays while a dependency still
+holds it. List the ruling in your report. An owner's provisional ruling on a two-way door does
+not add `architect-ruled`. Start the work it unblocks as "Rulings" says.
 
 ## Rulings
 
@@ -473,6 +475,9 @@ You own the graph between issues and pull requests, and the record of it:
 - repository to repository: native issue dependencies work across organizations, and the blocked
   side records the dependency and names the other repository's issue or pull request.
 
+An edge holds an issue by itself and stops when the blocker lands. Never add `blocked` for a wait
+that an edge states: `blocked` is for a reason that no edge can state.
+
 `deps.py graph` and `deps.py check` withhold an item that `trust.py` does not accept; it has no
 edges from its body or native dependencies and prints as `<ref> untrusted intake`, before the
 `external:` lines in `check`, without changing `check`'s exit code; an acceptance check that raises
@@ -514,6 +519,25 @@ work as landed.
 
 Never point a pin at an unmerged branch. The bump lands after the upstream merge, in its own pull
 request, and the blocked side names what it waits for.
+
+### Landed holds
+
+`holds.py landed <owner>/<repo>` prints `<ref> owner its blockers have landed: ...` for an issue
+that carries `blocked` although every blocker it names has landed and no script sees another hold.
+The row is not a release: the hold may have a reason that only a comment states. Read the issue
+with `inbox.py item`, trusted comments included, then do one of these.
+
+- Nothing else holds it: `triage.py release <owner>/<repo> <N> --label blocked`.
+- Its work is done: close it as completed, with the evidence.
+- It waits for something else: write that wait as an edge and release the label. Where no edge can
+  be written, keep the label and comment `Hold kept:` as below.
+- It waits for the bench: replace `blocked` with `needs-bench`.
+- It waits for something that no script can see, such as a date or a release: comment `Hold kept:
+  <the reason and what ends it>`, with `Hold kept:` at the start of the comment. That takes the row
+  off the list until another blocker lands.
+
+In doubt, keep the hold. Never copy another comment's claim that a wait is over without reading
+what the issue still needs.
 
 ## Delegation
 
