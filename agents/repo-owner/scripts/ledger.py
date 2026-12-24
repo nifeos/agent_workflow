@@ -23,20 +23,20 @@ The `Now` header prints the number of work in progress items as `## Now (WIP <n>
 per-repository limit: the throttle is the organization's launcher slot pool (`agents/repo-owner.md`,
 "The top-up").
 
-Sections, in order: Now, Next, Blocked, Requests from, Dependencies, Not doing, Health. The script
-fills what GitHub records. Blocked and Dependencies render the active graph from `deps.py` (native
-and text edges, cleared edges omitted); a still-blocking closed target is named in Blocked. The
-owner edits the prose that GitHub does not record, such as a refusal
-reason or the settings state, in the issue itself. Issues carrying the
+Sections, in order: Now, Next, Blocked, Requests from, Dependencies, Not doing, Health. Next is in
+priority order, as `triage.by_priority` sorts it. The script fills what GitHub records. Blocked and
+Dependencies render the active graph from `deps.py` (native and text edges, cleared edges omitted);
+a still-blocking closed target is named in Blocked. The owner edits the prose that GitHub does not
+record, such as a refusal reason or the settings state, in the issue itself. Issues carrying the
 configured ledger label are not counted or listed, and neither are issues carrying a label in the
-configured ignore list (`labels.ignore`); the configured `[lease] label` and `[outbox]` pending
-and sent labels are added to that list. Health's `untriaged` count uses `triage.py`'s `untriaged`
+configured ignore list (`labels.ignore`); the configured `[lease] label` and `[outbox]` pending and
+sent labels are added to that list. Health's `untriaged` count uses `triage.py`'s `untriaged`
 definition, so it excludes ready, claimed, closed-label, ledger-label and ignored issues exactly as
 `triage.py` does. An issue carrying a label in `labels.closed` is not listed in Next and is not
 counted in Health's `ready` count, as `triage.ready` excludes it. `Now` lists assigned issues and
 every lane: an open pull request whose body starts with the owner line, draft or ready, whatever
-owner it names. Open issues are read through
-`triage.py`'s paginated `issues()`, so every open issue is read.
+owner it names. Open issues are read through `triage.py`'s paginated `issues()`, so every open issue
+is read.
 
 An open issue or pull request is read under `trust.py`'s verdict, taken from `deps.items`. One that
 is not accepted, or whose check fails, has only the line `- #<number> untrusted intake`, under
@@ -160,7 +160,7 @@ def sections(repo, issues, pulls, labels, accepted, edges=()):
         elif not is_ready:
             continue
         else:
-            next_items.append(f"- #{issue['number']} {issue['title']}")
+            next_items.append((issue, f"- #{issue['number']} {issue['title']}"))
     for pull in pulls:
         if pull['number'] not in accepted:
             blocked.append(f"- #{pull['number']} untrusted intake")
@@ -173,7 +173,8 @@ def sections(repo, issues, pulls, labels, accepted, edges=()):
     out += now_items or ['- none']
     out.append('')
     out.append('## Next (ordered)')
-    out += sorted(next_items, key=lambda line: int(line.split()[1].lstrip('#'))) or ['- none']
+    ordered = sorted(next_items, key=lambda pair: triage.by_priority(pair[0]))
+    out += [line for _, line in ordered] or ['- none']
     out.append('')
     out.append('## Blocked')
     out += sorted(blocked) or ['- none']
@@ -588,6 +589,14 @@ def selftest():
          and merged.count('- open issues:') == 1, True),
         ('health does not duplicate settings drift',
          merged.count('- settings drift:') == 1, True),
+        ('next is in priority order',
+         sections('o/r', [
+             {'number': number, 'title': title, 'labels': [{'name': 'triaged'}],
+              'assignees': [], 'body': body}
+             for number, title, body in ((20, 'none', ''), (21, 'low', '**Priority:** low'),
+                                         (22, 'high', '**Priority:** high'))
+         ], [], labels, everyone).split('## Next (ordered)\n')[1].split('\n\n')[0],
+         '- #22 high\n- #21 low\n- #20 none'),
         ('default ledger label', labels['ledger'], 'repo-ledger'),
         ('default ledger title', labels['ledger_title'], 'Repo ledger'),
         ('default ledger description', labels['ledger_description'],
