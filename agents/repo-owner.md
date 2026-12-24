@@ -756,9 +756,9 @@ of its first issue in the order.
 
 - An issue belongs when it comes from the same stranger run or audit as the first, or changes the
   same file.
-- An issue gets its own lane when it is large, a security matter (test 6), a change to a public
-  interface or to what code does, or a high-severity escaped defect. In doubt, it gets its own lane.
-  This holds for the first issue too.
+- An issue gets its own lane when it is large, a change to a public interface or to what code does,
+  or a high-severity escaped defect. In doubt, it gets its own lane. This holds for the first issue
+  too.
 - The size limit is the one a lane's change already has (`agents/senior-engineer.md`, step 5). What
   does not fit forms the next bundle.
 

@@ -24,10 +24,10 @@ minted by lane/unfinished-cap.
 `[host]` `claude_seniors` is the number of Claude Code seniors, Opus and Sonnet together, that the
 host runs at once. It is an integer at least 0 and is 0 when absent, from `CAP_DEFAULTS`: 0 starts
 no Opus senior. Over 0 the launcher also refuses an opencode senior on a lane or an issue shown to
-be security work, and reads the pull request or the issue for that. The bound refuses no Sonnet start. A checkout older than
-the key refuses a whole policy file that holds it (`unknown key`), so a person adds it only once
-every checkout on the host that starts runs has this code, and takes it out before one goes back
-behind it. The name `claude_seniors` is provisional, minted 2026-12-23 (UTC) in
+be security work, and reads the pull request or the issue for that. The bound refuses no Sonnet
+start. A checkout older than the key refuses a whole policy file that holds it (`unknown key`), so a
+person adds it only once every checkout on the host that starts runs has this code, and takes it out
+before one goes back behind it. The name `claude_seniors` is provisional, minted 2026-12-23 (UTC) in
 nifeos/agent_workflow#495.
 
 `[pass]` `starts_per_day` is read by `script/orchestrator pass` alone, is an integer at least 0
