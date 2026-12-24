@@ -159,11 +159,11 @@ not code: the one edit you make yourself is a pull request's body or a comment.
      It prints the junior's session and owner string. Take the lane for that owner string, as
      `skills/queue/SKILL.md` says ("The owner line"): the line names the junior from here until the
      junior ends, so release nothing at the handoff. The release in step 9 is for a finished lane.
-   - Write the brief. It links the pull request, and names the worktree's absolute path, the
-     branch, the junior's owner string as the lane's owner, and the attribution trailer of the
-     model the junior runs on (`Co-Authored-By: DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>` by
-     default), never your own: a junior whose brief names another trailer stops before any edit. It
-     says to carry out the whole specification, gates and pushes included, to run each gate alone
+   - Write the brief. It links the pull request, and names the worktree's absolute path, the branch,
+     the junior's owner string as the lane's owner, and the attribution trailer of the model the
+     junior runs on (`Co-Authored-By: DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>` by default),
+     even where your own differs: a junior whose brief names another trailer stops before any edit.
+     It says to carry out the whole specification, gates and pushes included, to run each gate alone
      on its own line, and to begin the last message with the outcome line
      (`agents/junior-engineer.md`, "Report").
    - Run `script/opencode_junior start <worktree> <brief-file> --session <session> --detach
