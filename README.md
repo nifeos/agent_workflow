@@ -1236,7 +1236,13 @@ or `~/.local/state`. Nothing starts the role yet.
 `agents/intake/scripts/intake_read.py` prints the session's item and its newest 20 comments as a
 person sees them, each line of their text behind `| `, and records what it removed. It takes no
 target. The item is cut at 16,000, a comment at 4,000 and the output at 24,000, counted as bytes
-plus 16 a line. A pull request's diff, commits and reviews are not read.
+plus 16 a line. A pull request's diff, commits and reviews are not read. The last line is a code.
+The writer says that the item was read in full only when the agent hands that code back, so a
+harness that cut the end of the output cannot make the comment wrong.
+
+`intake_read.py --titles` lists the newest open issues of the session's repository, so that the
+agent can name a duplicate. It lists only issues that a member of the organizations wrote: an
+outsider's title would otherwise reach the agent in every later session.
 
 `agents/intake/scripts/intake_write.py` takes an agent's answers as one JSON object on standard
 input, builds one comment from them as plain text, and writes once for each session. It takes no
