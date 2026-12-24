@@ -406,7 +406,10 @@ or whose body states `Security: yes`, after an answered plan or final review and
 end, and releases the owner line of an ended junior first (`script/orchestrator_sonnets.py`, "THE
 OPUS SENIORS"). At 0 the maintainer starts it as before. In `pass.log`, `claude-rests` says that a
 Claude senior did not start within the last 60 minutes, so the pass starts none; `opus-bound` that
-as many Claude seniors run as the host allows; `opus-held` why the pass holds the lane. The launcher
+as many Claude seniors run as the host allows; `opus-held` why the pass holds the lane or the
+issue. For an issue that has no pull request, `opus-rests` says that it was tried or refused within
+the last 60 minutes, `opus-failed` that its proof or its start failed, and `opus-owner-cap` that the
+pass's own owner has no admission to spare. The launcher
 refuses a second senior on the pull request. When only a person or another agent can clear what
 holds the lane (no worktree on this host, two runs that did not move it, three refused starts, or a
 list on the pull request that is longer than one read shows), a pass also posts one `Ask:` on the
@@ -434,13 +437,21 @@ issue has it), it adds the label with
 is `its body says Security: yes` and the body does not state the class on one line of its own
 (`Security: yes`, with nothing more than a full stop or a reason in parentheses), it adds no label:
 it applies the test in `script/senior_model` and puts one such line, `Security: yes` or
-`Security: no`, in the body, in place of any other line that states the class. After `Security: no`
+`Security: no` (`no` takes a reason in parentheses and no full stop), in the body, in place of any
+other line that states the class. After `Security: no`
 it runs the refused start again in the same turn, since the edit hides the lane from the next sweep.
 It still names the lane in its report.
 
 An issue that is security work and has no pull request carries the label `security`, which a
-repository owner sets (`agents/repo-owner.md`, test 6). The maintainer starts its first senior.
-Over a `claude_seniors` of 0 the launcher refuses an opencode senior on it.
+repository owner sets (`agents/repo-owner.md`, test 6). Over a `claude_seniors` of 0 the launcher
+refuses an opencode senior on it, and that label, set by a trusted account, is the proof for its
+first Opus senior. A pass alone starts it on such a host (`script/orchestrator_opus_issues.py`), one
+in a pass and at most two runs for one labelling. Then, as after three refused starts, the pass posts
+an `Ask:` on the issue and adds `blocked`. Setting the label again permits two more runs:
+`triage.py release <owner>/<repo> <N> --label security`, then `triage.py security <owner>/<repo>
+<N>`, since GitHub records no event for a label that is already there. A lane that a pass started
+from an issue is counted `opus-elsewhere` after its first draft when no session state on the host
+names a clone of its repository; the maintainer starts its next senior.
 
 ## The junior waiter
 

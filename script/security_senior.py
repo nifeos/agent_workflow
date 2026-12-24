@@ -1,10 +1,11 @@
-"""The proof that a security lane may start a Claude Opus senior, and that an opencode senior may
-not start on one.
+"""The proof that a security lane, or a security issue that has no pull request, may start a Claude
+Opus senior, and that an opencode senior may not start on one.
 
-`script/opencode_junior` imports this module through `load_beside`; it is not a command. It loads
-nothing and runs nothing by itself: the caller passes the pull request node that `read` of
-`script/sonnet_fallback.py` gives, that module, the `stale_lanes` module, the `senior_model` module
-as `classes`, and the functions that decide trust.
+`script/opencode_junior` and `script/orchestrator_opus_issues.py` import this module through
+`load_beside`; it is not a command. It loads nothing and runs nothing by itself: the caller passes
+what a function reads, such as the pull request node that `read` of `script/sonnet_fallback.py`
+gives, that module, the `stale_lanes` module, the `senior_model` module as `classes`, the repo-owner
+modules and the functions that decide trust.
 
 THE PROOF. An Opus senior starts only from what the pull request itself shows. `refusal` returns one
 line that says why no senior starts, or None. The first rule that holds decides:
@@ -36,10 +37,35 @@ THE CLASS, IN EACH DIRECTION. The two questions fail in opposite directions.
   sentence does not refuse one whose body states `Security: no` on a line; the label, the issue and
   a listed path still do.
 
+THE PROOF OF AN ISSUE. An issue that is security work and has no pull request has nothing that a
+pull request could show. `issue_refusal` returns one line that says why no senior starts on it, or
+None, with the time at which the label was set and the issue. The first rule that holds decides:
+
+1. the issue is not an open issue of its repository;
+2. it does not carry the label `security`;
+3. it is not ready: it is not triaged, is held, or is claimed;
+4. `label_time` gives a reason: the history of the issue is too long to read, the newest event of
+   the label is not a `labeled` one, or the account that set it is not trusted;
+5. its author is not trusted and nobody has accepted it;
+6. test 4 of the launchable test refuses it (`deps.refusals`);
+7. another issue blocks it, or its Dependencies field was not read (test 3). This is last, since it
+   reads every open item of the repository.
+
+It catches nothing: the caller turns an exception into a refusal. No reason holds text of the issue.
+
+The label, set on the issue by a trusted account, is the only proof of an issue's class. A line
+`Security: yes` in the body is not one: a body can be edited after a trusted person read it, and the
+text of an issue form is not a statement of the class. Every role whose token the `agents` App mints
+can set the label, `intake` included. That is accepted: the label starts a senior only on an issue
+that is triaged, not held, and by a trusted author or accepted, and the work of the senior still
+needs both reviews.
+
 WHO IS TRUSTED. These repositories are public. The Opus proof refuses a pull request from a fork or
 by an author that `wait_author_trusted` of `script/stale_lanes` does not accept (a member of a
 trusted organization, or a bot in `[trust] wait_bots`), and only such an author's comments and only
-a trusted reviewer's reviews answer a wait. `opencode_refusal` and `issue_opencode_refusal` read
+a trusted reviewer's reviews answer a wait. The label of an issue counts only from such an account
+(`trust.wait_trust`), and not from the wider list `[trust] bots`, which holds bots that label by
+rule. `opencode_refusal` and `issue_opencode_refusal` read
 such a stranger's body, of a pull request or of an issue, as empty, so that a stranger's words
 cannot turn a lane away from its senior; the labels, issues and paths still count.
 
@@ -53,16 +79,67 @@ draft of it, so it waits for the next top-up. An issue is refused only for what 
 lane whose issue is labelled later goes on; the pull request's own rules hold it once it has a draft
 that closes the issue. The label of an issue that a pull request only names as `Part of` is not read.
 `--issue` names the first issue of a bundle, so the others are not read here, and only the seat's
-test 6 looks at them.
+test 6 looks at them. Tests 5 and 6 of the launchable test need reading, so no script checks that
+a Dependencies field names nothing open: the seat does that before it labels an issue, and the
+senior again.
 
 Name: provisional, minted 2026-12-23 (UTC) in nifeos/agent_workflow#495, with its functions
 `refusal`, `opencode_refusal` and `class_reason`. The functions `issue_opencode_refusal` and
-`opencode_line` are provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495.
+`opencode_line` are provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495. So are
+`SECURITY_LABEL`, `label_time` and `issue_refusal`.
 """
 
+SECURITY_LABEL = 'security'
 NOT_SHOWN = ('it is not shown to be a security lane; apply the test in script/senior_model, then '
              'add a Security: yes line or start a senior on the default model')
 NOT_ONE_LINE = 'its class is not stated by one line that begins Security: yes'
+
+
+def label_time(repository, number, trust, lists, run):
+    """`(reason, time)`: the time at which a trusted account last set the label `security` on issue
+    `number` of `repository`, or a line that says why there is none. `trust` is the repo-owner
+    module, `lists` its trust lists and `run` runs `gh`."""
+    events = trust.timeline(repository, number, run=run)
+    if events is None:
+        return 'its history is too long to read', None
+    found = [event for event in events if event['label'] == SECURITY_LABEL
+             and event['event'] in ('labeled', 'unlabeled')]
+    if not found or found[-1]['event'] == 'unlabeled':
+        return f'no event shows who set the label {SECURITY_LABEL}', None
+    # the login of an untrusted account is never printed
+    if not trust.author_trusted(found[-1]['actor']['login'], trust.wait_trust(lists)):
+        return f'the label {SECURITY_LABEL} was not set by a trusted account', None
+    return None, found[-1]['created_at']
+
+
+def issue_refusal(repository, number, triage, deps, trust, settings, lists, run):
+    """`(reason, time, issue)`: why no Opus senior starts on issue `number` of `repository`, or
+    None with the time of the label `security` and the issue as `triage.issues` gives it; the
+    last two are None when there is a reason. `triage`, `deps` and `trust` are the repo-owner
+    modules, `settings` their configuration, `lists` the trust lists and `run` runs `gh`."""
+    issue = next((one for one in triage.issues(repository) if one['number'] == number), None)
+    if issue is None:
+        return 'it is not an open issue', None, None
+    if SECURITY_LABEL not in [label['name'] for label in issue['labels']]:
+        return f'it does not carry the label {SECURITY_LABEL}', None, None
+    if not triage.ready([issue], settings['labels']):
+        return 'it is not ready: it is not triaged, is held, or is claimed', None, None
+    reason, time = label_time(repository, number, trust, lists, run)
+    if reason is not None:
+        return reason, None, None
+    verdict = trust.acceptance(repository, trust.item(repository, number, run=run), lists, run=run)
+    if verdict.reason not in (trust.TRUSTED, trust.ACCEPTED):
+        return 'its author is not trusted and nobody has accepted it', None, None
+    found = deps.refusals(repository, number, run)
+    if found:
+        return f"test 4 refuses it: {', '.join(found)[:200]}", None, None
+    edges, withheld = deps.edges_and_withheld(repository, settings, lists, trust.ReadBudget(lists))
+    name = f'{repository}#{number}'.lower()
+    if any(blocked.lower() == name for _blocker, blocked in edges):
+        return 'another issue blocks it', None, None
+    if any(reference.lower() == name for reference in withheld):
+        return 'its Dependencies field was not read', None, None
+    return None, time, issue
 
 
 def class_reason(node, pull_request, fallback, classes, body=None):
