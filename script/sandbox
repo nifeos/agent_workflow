@@ -1470,11 +1470,12 @@ def selftest():
         check("case 12", _case_verdicts)
         check("case 13", _case_temporary_alias)
         check("case 14", _case_container)
+        check("case 15", _case_child_signal)
     finally:
         shutil.rmtree(temporary, ignore_errors=True)
     if failures:
         return 1
-    print("sandbox selftest: 14 cases pass")
+    print("sandbox selftest: 15 cases pass")
     return 0
 
 
@@ -2475,7 +2476,24 @@ def _case_verdicts(temporary):
     return None
 
 
+def _case_child_signal(_temporary):
+    saved = signal.getsignal(signal.SIGCHLD)
+    try:
+        signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+        with contextlib.redirect_stderr(io.StringIO()):
+            code = main(["sandbox"])
+        if code != 2:
+            return f"main returned {code} with no command"
+        if signal.getsignal(signal.SIGCHLD) != signal.SIG_DFL:
+            return "main left SIGCHLD ignored"
+    finally:
+        signal.signal(signal.SIGCHLD, saved)
+    return None
+
+
 def main(argv):
+    # An ignored SIGCHLD is inherited, and the kernel then reaps a child before its code is read.
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
     if argv[1:] == ["--selftest"]:
         return selftest()
     if not argv[1:]:
