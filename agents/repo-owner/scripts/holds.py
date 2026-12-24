@@ -510,7 +510,7 @@ def hold(repo, number, values, settings):
                 or target.get('merged_at')):
             raise config.Failure(f'{value}: not open, so there is nothing to wait for')
     trusted = trust.load_trust(settings, run=gh)
-    triage.ensure_label(repo, HOLD, 'd93f0b', 'Held: not claimable until the hold is cleared.')
+    triage.ensure_label(repo, HOLD, '554400', 'Held: not claimable until the hold is cleared.')
     gh('issue', 'edit', number, '-R', repo, '--add-label', HOLD)
     refs = ', '.join(wanted)
     try:
