@@ -8,31 +8,30 @@ environment.
     script/sandbox --selftest
 
 `run` starts COMMAND under rootless podman. Inside, `catatonit` is process 1, which passes signals
-on to COMMAND and reaps orphans. COMMAND sees its session directory
-`<root>/<NAME>` read-write at the same path and owned by the caller's uid, and that directory is
-`HOME` and the working directory unless `--chdir` names a directory inside it; each `--read-only`
-path read-only at the same path, and only paths inside the home directory are accepted; `/usr`, the
-merged-`/usr` links and a fixed list of `/etc` entries read-only; a root directory that is an empty
-directory of the script's own, holding only the mount points and those links, so nothing comes from
-an image, and a root file system that is read-only; podman's own `/proc` in its own PID namespace,
-with `/proc/keys` masked, a `/dev`, a read-only `/sys`, a read-only `/dev/shm` and an empty writable
-`/tmp`, so `/tmp` and the session directory are the only places it can write; no network unless
-`--egress github` is given, since the sandbox has only a loopback interface; no capability and no
-new privilege; podman's
-default seccomp profile extended to refuse the kernel keyring calls, the namespace and mount calls,
-the process inspection calls and the kernel and system administration calls, so no nested namespace
-exists, no process can attach to another with `ptrace` or read its memory with `process_vm_readv`,
-and none can load a module or set the clock or the host name; a process can still read a
-descendant's memory through `/proc/<pid>/mem`; and an environment built from nothing, with `PATH`,
-`HOME`, `TMPDIR`, `LANG`, `TERM`, `USER` and `LOGNAME` set as this script sets them and each
-`--pass-environment NAME` copied from the host when it is set there, so a token in the host's
-environment does not reach the command. podman adds `HOSTNAME=sandbox` to it, and Python's locale
-coercion may add `LC_CTYPE` inside. A memory limit (`--memory`, default `8g`, with no swap beyond
-it) and 4096 processes bound the command. The boundary is measured against the caller's home
-directory as the passwd database records it, which must be an existing directory that is not `/`,
-not `/tmp` and not inside a system tree; `HOME` is not read, so no value in the caller's environment
-can move it. podman itself starts with an environment and a configuration the script builds, and
-reads none of the caller's. `run` exits with the command's own exit code.
+on to COMMAND and reaps orphans. COMMAND sees its session directory `<root>/<NAME>` read-write at
+the same path and owned by the caller's uid, and that directory is `HOME` and the working directory
+unless `--chdir` names a directory inside it; each `--read-only` path read-only at the same path,
+and only paths inside the home directory are accepted; `/usr`, the merged-`/usr` links and a fixed
+list of `/etc` entries read-only; a root directory that is an empty directory of the script's own,
+holding only the mount points and those links, so nothing comes from an image, and a root file
+system that is read-only; podman's own `/proc` in its own PID namespace, with `/proc/keys` masked, a
+`/dev`, a read-only `/sys`, a read-only `/dev/shm` and an empty writable `/tmp`, so `/tmp` and the
+session directory are the only places it can write; no network, since the sandbox has only a
+loopback interface, and no way out unless `--egress github` is given; no capability and no new
+privilege; podman's default seccomp profile extended to refuse the kernel keyring calls, the
+namespace and mount calls, the process inspection calls and the kernel and system administration
+calls, so no nested namespace exists, no process can attach to another with `ptrace` or read its
+memory with `process_vm_readv`, and none can load a module or set the clock or the host name; a
+process can still read a descendant's memory through `/proc/<pid>/mem`; and an environment built
+from nothing, with `PATH`, `HOME`, `TMPDIR`, `LANG`, `TERM`, `USER` and `LOGNAME` set as this script
+sets them and each `--pass-environment NAME` copied from the host when it is set there, so a token
+in the host's environment does not reach the command. podman adds `HOSTNAME=sandbox` to it, and
+Python's locale coercion may add `LC_CTYPE` inside. A memory limit (`--memory`, default `8g`, with
+no swap beyond it) and 4096 processes bound the command. The boundary is measured against the
+caller's home directory as the passwd database records it, which must be an existing directory that
+is not `/`, not `/tmp` and not inside a system tree; `HOME` is not read, so no value in the caller's
+environment can move it. podman itself starts with an environment and a configuration the script
+builds, and reads none of the caller's. `run` exits with the command's own exit code.
 
 `--egress github` gives one run a way to `github.com` and `api.github.com` on port 443 and to
 nothing else. Before podman starts, the launcher starts the proxy of `script/sandbox_egress.py` in
@@ -94,6 +93,7 @@ EXAMPLES.
 
     script/sandbox run --session lane --read-only ~/projects/nife -- true
     script/sandbox run --session lane --pass-environment GH_TOKEN -- sh -c 'test -n "$GH_TOKEN"'
+    script/sandbox run --session lane --egress github -- git ls-remote https://github.com/nifeos/agent_workflow
     script/sandbox probe --private ~/notes
 
 BUGS. Linux only, with rootless podman and crun; podman, conmon, crun, `catatonit` and podman's
