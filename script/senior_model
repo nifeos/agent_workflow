@@ -14,8 +14,8 @@ from a `STOP sonnet-fallback` line (`script/opencode_junior`).
 
 THE SECURITY TEST. A lane is `security` when any of these holds:
 
-- (a) its issue or pull request carries the `security` label. Creating it is a repository settings
-  action; until it exists, conditions (b) to (d) decide;
+- (a) its issue or pull request carries the `security` label. `triage.py security`
+  (`agents/repo-owner/scripts/triage.py`) creates the label and sets it on an issue;
 - (b) it comes from a private security advisory or a fuzz finding;
 - (c) its diff will change a listed path or section:
   - in nifeos/agent_workflow:

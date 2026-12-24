@@ -19,7 +19,9 @@ untriaged issue is stale for `triage.py stale`); `[governance]`
 (`organizations`, the organizations whose members are trusted; `bots`, the bot logins trusted as
 authors; `review_bots`, the bot logins whose review counts as a lane's review, trusted for
 nothing else; `wait_bots`, the bot logins whose `WAITING` line counts as a lane's wait and whose
-own pull request is read as a lane, trusted for nothing else; `accepted_label`, the label a human
+own pull request is read as a lane, and who also counts as an author whose pull request or issue
+states its security class (`script/security_senior.py`), trusted for nothing else;
+`accepted_label`, the label a human
 member applies to accept an outside issue; `acceptance_not_before`, the UTC time after which an
 accepting label event can count, empty when none counts; `untrusted_role`, the role untrusted
 events are routed to; `untrusted_label`, the label written on an untrusted item;
@@ -62,6 +64,9 @@ DEFAULT_PATH = Path(__file__).resolve().parent.parent / 'config.toml'
 # ROLES assignment is read as a literal.
 LAUNCHER_NAME = 'script/opencode_junior'
 LAUNCHER = Path(__file__).resolve().parents[3] / LAUNCHER_NAME
+# The bound in seconds on one `gh` call of triage.py, deps.py and trust.py. A call that writes may
+# have reached GitHub before the bound ended it.
+GH_TIMEOUT = 60
 
 DEFAULTS = {
     'lease': {

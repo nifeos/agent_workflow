@@ -55,6 +55,11 @@
     "owner": "repo-owner",
     "description": "Load and check the repo-owner configuration; --selftest checks the loader."
   },
+  "intake_sessions": {
+    "script": "agents/intake/scripts/intake_sessions.py",
+    "owner": "repo-owner",
+    "description": "Record each intake session and refuse to start one over the daily caps."
+  },
   "agent_id": {
     "script": "script/agent_id",
     "owner": "senior-engineer",
@@ -159,6 +164,11 @@
     "script": "script/sandbox",
     "owner": "repo-owner",
     "description": "Run a command in a session directory that sees no home directory, no host network and no host environment, and probe that boundary."
+  },
+  "sandbox_egress": {
+    "script": "script/sandbox_egress.py",
+    "owner": "repo-owner",
+    "description": "Carry a sandboxed session's connections to GitHub, and refuse every other."
   },
   "senior_model": {
     "script": "script/senior_model",
