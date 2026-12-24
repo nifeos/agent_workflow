@@ -286,8 +286,7 @@ they read or rename a file, read the credit or mint an agent, with the first lin
 `the fleet is paused since <time>; a person runs script/orchestrator start` and exit 2; a gate that
 closes between that test and `admit` or `drain` refuses the same way. `mint`, `hand-off`,
 `withdraw`, `stop`, `wait`, `status`, `agent`, `check` and `routes` read no gate, since they start
-nothing,
-and a start that `drain` admitted does not test the gate again. The policy is the TOML file
+nothing, and a start that `drain` admitted does not test the gate again. The policy is the TOML file
 `$AGENT_WORKFLOW_ORCHESTRATOR` names, else `$XDG_CONFIG_HOME/agent_workflow/orchestrator.toml`,
 else the built-in defaults (slots 4, one session per owner, a 10 GB floor, a 1.00 USD reserve, no
 prune command). Before minting, `start` reads the provider credit and refuses a remaining amount
@@ -7744,7 +7743,7 @@ def selftest_flash_host(expect):
         expect('flash_host the tracked configuration', config_problems(tracked), [])
 
 
-def readme_gateway(expect, folder):
+def readme_gateway(folder):
     """The README's section "A gateway of the host": its text and its fenced blocks, each as
     `(language, body)` without the indentation of a list item, with the placeholders filled with
     made-up values for the files in `folder`.
@@ -7781,7 +7780,7 @@ def selftest_routes_command(expect):
         os.mkdir(folder)
         route, settings, environment, key = (os.path.join(folder, name) for name in (
             'opencode.json', 'repo-owner.toml', 'environment', 'key'))
-        section, blocks = readme_gateway(expect, folder)
+        section, blocks = readme_gateway(folder)
 
         def block(label, language, holds):
             found = [body for given, body in blocks if given == language and holds(body)]
