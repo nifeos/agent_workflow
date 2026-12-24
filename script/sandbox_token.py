@@ -113,6 +113,7 @@ class TokenBroker:
         self._log_descriptor = os.open(
             self.log_path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         listener = None
+        thread = None
         bound = False
         try:
             listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -120,29 +121,34 @@ class TokenBroker:
             bound = True
             os.chmod(self.socket_path, 0o600)
             self._revoked = False  # a `stop()` from here on cannot say that no token lives
+            # After that line, not before: `stop()` sets the flag before it reads `_revoked`, so one
+            # that returned `True` is seen here, and nothing is minted.
+            if self._stopped:
+                raise OSError("the broker was stopped")
             self._renew()
             listener.listen(64)
             self._listener = listener
-            self._thread = threading.Thread(target=self._run, args=(listener,), daemon=True)
+            thread = threading.Thread(target=self._run, args=(listener,), daemon=True)
             # The thread inherits the blocked mask, so a signal reaches the main thread. The old
             # mask is read first, since the call that blocks can itself raise.
             mask = signal.pthread_sigmask(signal.SIG_BLOCK, ())
             try:
                 signal.pthread_sigmask(signal.SIG_BLOCK, BLOCKED_SIGNALS)
                 try:
-                    self._thread.start()
+                    thread.start()
                 except RuntimeError as error:
                     raise OSError(str(error)) from error
+                self._thread = thread  # only now, so that `stop()` can join it
             finally:
                 signal.pthread_sigmask(signal.SIG_SETMASK, mask)
             # A `stop()` during the first mint found no thread to end, so this start ends here.
             if self._stopped:
                 raise OSError("the broker was stopped")
         except BaseException:
-            if self._thread is not None and self._thread.ident is not None:
+            if thread is not None and thread.ident is not None:
+                self._thread = thread
                 self.stop()  # the thread runs, so it alone revokes and closes
                 raise
-            self._thread = None
             self._stopped = True
             self._revoke_all()
             if listener is not None:
@@ -551,6 +557,7 @@ def _case_stop_during_mint(directory):
     _expect(again is True and rig.revoked == both, f"called again: {again}, {rig.revoked}")
 
     _stops_during_first_mint(directory)
+    _stops_around_first_mint(directory)
 
     rig = _Rig(directory, "queued")
     rig.held()
@@ -596,6 +603,44 @@ def _stops_during_first_mint(directory):
         _expect(not rig.broker._thread.is_alive(), f"{name}: a thread was left")
         _expect(not os.path.lexists(rig.path), f"{name}: a socket was left")
         _expect(rig.broker.stop() is True, f"{name}: a later stop()")
+
+
+def _stops_around_first_mint(directory):
+    # As `start()` sets `_revoked` to `False`, before the assignment: `stop()` still answers True.
+    rig = _Rig(directory, "before-mint", start=False)
+    result = []
+
+    def assign(broker, name, value):
+        if name == "_revoked" and value is False and not result:
+            result.append(broker.stop())
+        object.__setattr__(broker, name, value)
+
+    before = set(os.listdir("/dev/fd"))
+    with _patched(TokenBroker, __setattr__=assign):
+        error = _raised(rig.broker.start)
+    _expect(str(error) == "the broker was stopped", f"before the mint: {error}")
+    _expect(result == [True], f"before the mint: stop() was {result}")
+    _expect(rig.attempts == 0, "before the mint: a token was minted")
+    _expect(rig.broker._thread is None, "before the mint: a thread was made")
+    _expect_nothing_left(rig, before)
+    _expect(rig.broker.stop() is True, "before the mint: a later stop()")
+
+    rig = _Rig(directory, "at-the-start", start=False)
+    real, threads, result = threading.Thread.start, [], []
+
+    def start(thread):
+        result.append(rig.broker.stop())
+        threads.append(thread)
+        real(thread)
+
+    with _patched(threading.Thread, start=start):
+        error = _raised(rig.broker.start)
+    _expect(str(error) == "the broker was stopped", f"at the thread's start: {error}")
+    _expect(result == [False], f"at the thread's start: stop() was {result}")
+    _expect(rig.revoked == ["made-up-1"], f"at the thread's start: revoked {rig.revoked}")
+    _expect(not threads[0].is_alive(), "at the thread's start: a thread was left")
+    _expect(not os.path.lexists(rig.path), "at the thread's start: a socket was left")
+    _expect(rig.broker.stop() is True, "at the thread's start: a later stop()")
 
 
 def _case_refused(directory):
@@ -787,7 +832,8 @@ def selftest():
             failures += 1
         finally:
             while OPENED:
-                with contextlib.suppress(OSError):
+                # RuntimeError: a `stop()` that joins a thread that never started.
+                with contextlib.suppress(OSError, RuntimeError):
                     OPENED.pop()()
             shutil.rmtree(directory, ignore_errors=True)
     if failures:
