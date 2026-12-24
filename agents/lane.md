@@ -359,7 +359,8 @@ Under opencode the specifying senior and the fresh senior that judges run on
 `vercel/deepseek/deepseek-v4.1-flash-1214`, the stronger snapshot, and the junior carries the work
 out on `vercel/deepseek/deepseek-v4.1-flash-1017`. Claude runs under Claude Code, never through a
 gateway: the launcher starts a reviewer with `--model claude-code/claude-opus-5.6`, starts a senior
-only when the pull request proves it due, and refuses any other role on Claude. A Claude
+only when the pull request, or the issue of a security lane that has none, proves it due, and
+refuses any other role on Claude. A Claude
 senior is a Claude Code session that the maintainer starts, or
 that a pass starts on a host whose policy sets `claude_seniors` (`skills/queue/SKILL.md`, "The Opus
 senior"). The judge is a new launch of this definition, not the senior that specified: the

@@ -23,7 +23,8 @@ minted by lane/unfinished-cap.
 
 `[host]` `claude_seniors` is the number of Claude Code seniors, Opus and Sonnet together, that the
 host runs at once. It is an integer at least 0 and is 0 when absent, from `CAP_DEFAULTS`: 0 starts
-no Opus senior. Over 0 the launcher also refuses an opencode senior on a lane or an issue shown to
+no Opus senior. Over 0 a pass also starts the first Opus senior of a security issue that has no pull
+request (`script/orchestrator_opus_issues.py`). Over 0 the launcher also refuses an opencode senior on a lane or an issue shown to
 be security work, and reads the pull request or the issue for that. The bound refuses no Sonnet
 start. A checkout older than the key refuses a whole policy file that holds it (`unknown key`), so a
 person adds it only once every checkout on the host that starts runs has this code, and takes it out
@@ -44,7 +45,7 @@ are provisional.
 for the repository owners it seats, from `PASS_DEFAULTS`. `seat_first` and `seat_skip` are lists of
 `<owner>/<repo>` strings, compared without case, and are `[]` when absent: a pass seats the
 repositories of `seat_first` before the others, in that order, and seats none of `seat_skip`, which
-wins over `seat_first`. `seats_max` is an integer at least 0 (0 seats nobody) and is no limit when
+wins over `seat_first`. `seat_skip` also keeps a pass from starting a lane from an issue there. `seats_max` is an integer at least 0 (0 seats nobody) and is no limit when
 absent: a pass starts no seat while that many run or are queued on the host, whoever started them.
 A launcher and a pass from a checkout older than the one that added these keys refuse a policy file
 that holds one (`unknown key`), so a person adds them only once every checkout on the host that
