@@ -1095,8 +1095,10 @@ answers (after the waiting reviews), or when GitHub's hourly allowance is low.
 `script/orchestrator_pass.py` states each limit and what each refusal of `junior-start` and `drain`
 does to a pass, and every pass adds one line to `pass.log`, beside the orchestrator's state file.
 
-An idle pass costs 1 REST request and 1 GraphQL point, and once an hour 1 search request; at a pass
-every 5 minutes that is 288 of each a day. With a slot free, a start left and the credit, it also
+An idle pass costs 1 REST request and, for each full 50 repositories with a ledger, 4 GraphQL points
+and about 1 for a small remainder, and once an hour 1 search request; at a pass every 5 minutes that
+is 288 REST requests a day and 288 times those GraphQL points. With a slot free, a start left and
+the credit, it also
 reads the draft pull requests for the Sonnet seniors, about 3 GraphQL points for each 50, and, while
 a lane has a STOP or, over a `claude_seniors` of 0, a security lane is open, 2 REST requests for
 the member lists. Over a `claude_seniors` of 0, each pass that has a slot free makes one search
@@ -1110,6 +1112,8 @@ for its issues and asks and more for each blocker, ready issue, held issue and o
 reads. An untriaged issue by an author who is not trusted costs the reads of its acceptance. A
 repository rests 30 minutes after a pass tried to seat it or its seat ended, and 120 minutes after a
 seat that failed or started no lane, because the seating tests do not see the whole launchable test.
+An open issue with the label `main-red` by a trusted author, which says that main is red there, lifts
+both rests and puts its repository first, for up to two seats that end.
 A seat that exited 0, started no lane and ran while the cap on unfinished pull requests was full is
 the exception: its repository rests 10 minutes after the attempt, and after that only while the
 count is at the limit. The cap does this once for a repository: while a second such seat is still
@@ -1142,11 +1146,12 @@ that the fleet runs from has it. The names `pass` and `starts_per_day` are provi
 
 `[pass]` may also hold `seat_first` and `seat_skip`, lists of `<owner>/<repo>` that are empty when
 absent, and `seats_max`, which is no limit when absent: passes seat the first list before the other
-repositories and the second never, and start no owner while `seats_max` of them run or are queued on
-the host, whoever started them (0 seats nobody). A checkout from before these keys refuses the whole
-file ("unknown key"), so add them only once every checkout on the host that starts runs has them,
-and take them out before one goes back behind them. `script/orchestrator pass --dry-run` shows what
-they do. The three names are provisional.
+repositories, save a repository with a due `main-red` issue, which comes first, and the second
+never, and start no owner while `seats_max` of them run or are queued on the host, whoever started
+them (0 seats nobody). A checkout from before these keys refuses the whole file ("unknown key"), so
+add them only once every checkout on the host that starts runs has them, and take them out before
+one goes back behind them. `script/orchestrator pass --dry-run` shows what they do. The three names
+are provisional.
 
 ### The timer
 
