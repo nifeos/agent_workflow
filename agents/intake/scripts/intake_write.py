@@ -592,8 +592,45 @@ it, a member's too."""
             expect((got.status, got.out, got.err),
                    (0, 'commented on nifeos/nife#7\nlabels: none\n', ''), label)
 
+    def lines_of(*path):
+        """A definition's text, frontmatter lines, `description` lines and the text after them."""
+        with open(os.path.join(ROOT, *path), encoding='utf-8', newline='') as handle:
+            text = handle.read()
+        front, rest = text.removeprefix('---\n').split('\n---\n', 1)
+        front = front.split('\n')
+        description = []
+        for line in front[front.index('description: >-') + 1:]:
+            if not line.startswith('  '):
+                break
+            description.append(line)
+        return text, front, description, rest
+
+    def sixteen():
+        text = lines_of('agents', 'intake.md')[0]
+        blocks = re.findall(r'^```json\n(.*?)^```$', text, re.MULTILINE | re.DOTALL)
+        expect(len(blocks), 1, 'json blocks')
+        _answers(blocks[0].encode())
+        for word in (*KEYS, *REPRODUCTION, *SIZES, *SUSPICIOUS):
+            expect(f'`{word}`' in text, True, word)
+        for words in (f'1 to {TEXT_LIMIT} characters', f'at most {MISSING} things'):
+            expect(words in text, True, words)
+
+    def seventeen():
+        _, source, description, body = lines_of('agents', 'intake.md')
+        _, front, _, rest = lines_of('opencode', 'agents', 'intake.md')
+        tools = ('intake_read', 'intake_titles', 'intake_write')
+        expect([line for line in source if line.startswith('tools:')],
+               [f'tools: {", ".join(tools)}'], 'tools')
+        allow = [f'  - {{ action: {tool}, resource: "*", effect: allow }}' for tool in tools]
+        expect(front, ['description: >-', *description, 'mode: primary',
+                       'model: vercel/deepseek/deepseek-v4.1-flash-1017', 'permissions:',
+                       '  - { action: "*", resource: "*", effect: deny }', *allow], 'frontmatter')
+        comment = ('<!-- Copied from agents/intake.md. The self-test of '
+                   'agents/intake/scripts/intake_write.py compares the two. -->')
+        expect(rest, f'{comment}\n\n' + body.lstrip('\n'), 'comment and body')
+
     cases = (one, two, three, four, five, six, seven, eight, nine, ten, eleven, twelve, thirteen,
-             fourteen, fifteen)
+             fourteen, fifteen, sixteen, seventeen)
     bad = 0
     for number, case in enumerate(cases, 1):
         try:

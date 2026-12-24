@@ -62,17 +62,17 @@
   },
   "intake_sessions": {
     "script": "agents/intake/scripts/intake_sessions.py",
-    "owner": "repo-owner",
+    "owner": "intake",
     "description": "Record each intake session and refuse to start one over the daily caps."
   },
   "intake_read": {
     "script": "agents/intake/scripts/intake_read.py",
-    "owner": "repo-owner",
-    "description": "Print the current intake session's item and newest comments as a person sees them."
+    "owner": "intake",
+    "description": "Print the current intake session's item and newest comments as a person sees them, or the titles of the open issues that members wrote."
   },
   "intake_write": {
     "script": "agents/intake/scripts/intake_write.py",
-    "owner": "repo-owner",
+    "owner": "intake",
     "description": "Post one intake answer as plain text on the current session's item, with the labels the code derives."
   },
   "agent_id": {
