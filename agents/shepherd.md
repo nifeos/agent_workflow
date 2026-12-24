@@ -112,8 +112,9 @@ You are the shepherd. You route; you do not fix.
   of the trailer its harness gives it. Under opencode, a `sonnet` arm starts by "The Sonnet
   senior" (`skills/queue/SKILL.md`), or, when the launcher started you, is named in your report as
   `STOP sonnet-fallback on <owner>/<repo>#<N>`; a security lane's senior, or an `opus` arm, is not
-  launched: report it to the maintainer. A junior through `script/opencode_junior` takes its
-  trailer from the launcher.
+  launched: report it to the maintainer, and add the label `security` where "The Opus senior"
+  (`skills/queue/SKILL.md`) says so. A junior through `script/opencode_junior` takes its trailer
+  from the launcher.
 - A waiter that exits 0 for a session started with `--agent senior-engineer` or `--agent lane`,
   or a `subagent` call that returns a senior's report, follows the senior-waiter row of
   `skills/queue/SKILL.md` ("Routing"), not the junior-waiter row.
@@ -254,7 +255,8 @@ session, since `here` means that session. Act on each line by its route:
   (`skills/queue/SKILL.md`) says: release the line when it names an owner, then start it, or, when
   the launcher started you, report `STOP sonnet-fallback on <owner>/<repo>#<N>` and record `parked:
   sweep (sonnet start)`. An `opus` arm is a Claude Code session: release the line when it names an
-  owner, report the pull request and the review's URL to the maintainer, who starts it, and record
+  owner, report the pull request and the review's URL to the maintainer, who starts it, and add the
+  label `security` where "The Opus senior" (`skills/queue/SKILL.md`) says so, and record
   `parked: sweep`, so that the next sweep names it again while no senior has the line. Record the
   same row when the line shows no answered review wait, as when a junior ended, and you release the
   line but can only report the start.
