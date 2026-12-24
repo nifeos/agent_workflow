@@ -126,8 +126,8 @@ dry run is run, in `provider-refuses` and `slots-kept`, since a real pass refuse
 session the launcher started and a scenario must pass there; `reviewer-refused` runs
 `script/review_wait next` and `script/opencode_junior drain` in place of a pass. Its returning
 senior is a child process of the shepherd's script, since the stand-in for opencode has no
-`subagent` tool. `read.py`, `ruling.py` and `deps.py migrate` are not run; and the stand-in knows
-only what is written in it, so a change in GitHub's own answers is not seen.
+`subagent` tool. `read.py`, `ruling.py`, `holds.py` and `deps.py migrate` are not run; and the
+stand-in knows only what is written in it, so a change in GitHub's own answers is not seen.
 
 ## The canary
 
@@ -1404,6 +1404,13 @@ a valid `Fails the two-way test:` line, and otherwise replaces it with `blocked`
 comment. In both cases it removes an `architect-ruled` left from an earlier ruling. `ruling.py asks
 <owner>/<repo>` lists the asks that wait on the repository's owner, and the labelled items
 whose reason the owner audits.
+
+## Landed holds
+
+`agents/repo-owner/scripts/holds.py landed <owner>/<repo>` lists the open issues labelled `blocked`
+whose blockers have all landed and that nothing else it reads holds, for the repository's owner to
+decide. It changes nothing on GitHub. It reads only the comments of trusted authors, so an
+outsider's comment neither lists an issue nor takes one off the list.
 
 ## Dependency reviews
 
