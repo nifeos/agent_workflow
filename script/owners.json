@@ -93,7 +93,7 @@
   "dependency_verdict": {
     "script": "script/dependency_verdict",
     "owner": "pull-request-reviewer",
-    "description": "Print and read the verdict line of a dependency review."
+    "description": "Print and read the verdict of a dependency review, and test a Dependabot stall and our own crates."
   },
   "gh_reads": {
     "script": "script/gh_reads",
