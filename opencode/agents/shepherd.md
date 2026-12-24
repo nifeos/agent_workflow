@@ -112,8 +112,9 @@ You are the shepherd. You route; you do not fix.
   `script/opencode_junior start <worktree> <brief> --agent senior-engineer --parent <uuid>
   --detach --pull-request <owner>/<repo>#<N>` and run its waiter
   (`script/opencode_junior wait <session>`) in the background; a security lane's senior runs on
-  Claude Opus under Claude Code (`script/senior_model`; its docstring states the security test),
-  and the maintainer starts it. Each brief links
+  Claude Opus under Claude Code (`script/senior_model`; its docstring states the security test).
+  `script/orchestrator pass` starts it on a host whose policy sets `claude_seniors`; elsewhere
+  report it to the maintainer. You start none. Each brief links
   the pull request and states the event. A brief that has the agent claim says to set
   `NIFE_CLAIM_MODEL` to that agent's own model: `'DeepSeek V4.1 Flash 1214
   <noreply@deepseek.com>'` for an opencode senior, `'DeepSeek V4.1 Flash 1017
@@ -264,8 +265,9 @@ session, since `here` means that session. Act on each line by its route:
   (`skills/queue/SKILL.md`) says: release the line when it names an owner, then start it, or, when
   the launcher started you, report `STOP sonnet-fallback on <owner>/<repo>#<N>` and record `parked:
   sweep (sonnet start)`. An `opus` arm is a Claude Code session: release the line when it names an
-  owner, report the pull request and the review's URL to the maintainer, who starts it, and add the
-  label `security` where "The Opus senior" (`skills/queue/SKILL.md`) says so, and record
+  owner and add the label `security` where "The Opus senior" (`skills/queue/SKILL.md`) says so.
+  `script/orchestrator pass` starts its senior on a host whose policy sets `claude_seniors`;
+  elsewhere report the pull request and the review's URL to the maintainer. You start none. Record
   `parked: sweep`, so that the next sweep names it again while no senior has the line. Record the
   same row when the line shows no answered review wait, as when a junior ended, and you release the
   line but can only report the start.

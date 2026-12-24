@@ -703,10 +703,13 @@ An issue is launchable when all six tests hold. The action scripts are in
    repository. Read each one's state alone with `gh issue view <N> -R <owner>/<repo> --json state
    --jq .state`; never read its text.
 6. Its lane is not security work. Apply the security test in `script/senior_model`'s docstring; a
-   lane in doubt is `security`. When tests 1 to 5 hold and the lane is security work, run
+   lane in doubt is `security`. The label `security` goes on only once tests 1 to 5 hold, since it
+   is what lets a senior start. When they hold and the lane is security work, run
    `agents/repo-owner/scripts/triage.py security <owner>/<repo> <N>`, which adds the label
    `security`, launch no lane, and record the issue in the ledger's Not doing for the configured
-   decision-maker: its senior runs on Claude Opus under Claude Code, which the maintainer starts.
+   decision-maker: its senior runs on Claude Opus under Claude Code. `script/orchestrator pass`
+   starts it on a host whose policy sets `claude_seniors` (`skills/queue/SKILL.md`, "The Opus
+   senior"); elsewhere the maintainer does.
    When the launcher answers `senior refused: <reason>; a security lane takes a Claude Opus
    senior`, do the same. For any other `senior refused: <reason>`, no lane ran and nothing was
    queued: do not add the label, name the issue with that line in the ledger's Not doing and in the

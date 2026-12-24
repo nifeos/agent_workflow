@@ -380,6 +380,8 @@ never `seat`.
 
 Without `--detach`, `--issue` names the issue for the cap on unfinished pull requests and for the
 refusal of an opencode senior on a security issue ("THE OPUS SENIOR"), and makes no seat lane.
+A detached Claude Opus senior with `--issue` is no seat lane either: no seat is asked for, its
+owner is that of `--parent`, `none` for a root, and it may be queued.
 
 `start <dir> <brief> --agent senior-engineer|lane --parent <uuid> --detach --issue
 <owner>/<repo>#<N>` starts a seat lane: the one start a repository owner seat may run inside its
@@ -489,9 +491,13 @@ THE OPUS SENIOR (nifeos/agent_workflow#495). A security lane takes a Claude Opus
 Opus and Sonnet together, that it runs at once. Only an Opus start is refused by it. `senior_bound`
 reads it as `claude_seniors` of `[host]` in the host policy, which is 0 when absent: at 0 the start
 is refused as it is for any other role, and no start reads GitHub for this. A pass starts it
-(`script/orchestrator_sonnets.py`, "THE OPUS SENIORS"). Over 0, the start needs `--detach` and
-`--pull-request` and takes no `--issue`: `a Claude Opus senior needs --detach and --pull-request`.
-No senior runs on Opus 5.5.
+(`script/orchestrator_sonnets.py`, "THE OPUS SENIORS", and `script/orchestrator_opus_issues.py`).
+A security lane with no pull request yet is started from its issue: `start --agent
+senior-engineer|lane --model claude-code/claude-opus-5.6 --detach --issue <owner>/<repo>#<N>`.
+There the positive reason is the label `security`, set by a trusted account, with the rest of
+`issue_refusal` in `script/security_senior.py`. Over 0, the start needs `--detach` and one of
+`--pull-request` and `--issue`: `a Claude Opus senior needs --detach, and --pull-request or
+--issue`. No senior runs on Opus 5.5.
 
 The class, in both directions. An Opus start needs a positive reason that the lane is security work.
 Over a bound of 0, an opencode start of a lane role with `--pull-request` is refused with `senior
@@ -503,9 +509,10 @@ refused in the same way when the issue gives such a reason, and the message is t
 Before admission, and again when `drain` starts a queued entry, `refuse_opus_start` takes a slot of
 the bound, an exclusive `flock` on `claude-senior-<k>.opus-slot` beside the session states, which
 the launcher holds as long as it lives, and counts the live Sonnet seniors against the bound too.
-It then does what `refuse_sonnet_start` does, with the Opus proof: the pull request's lock, the one
-file of a Sonnet senior's, so that two Claude seniors never hold one pull request; no other senior;
-and at most 10 starts of Opus seniors on the pull request in 24 hours. A refusal is exit 2 and one
+It then does what `refuse_sonnet_start` does, with the Opus proof: the lock of the pull request or
+the issue, the one file of a Sonnet senior's, so that two Claude seniors never hold one; no other
+senior; and at most 10 starts of Opus seniors on it in 24 hours. The proof of an issue is read
+again when `drain` starts a queued entry, as that of a pull request is. A refusal is exit 2 and one
 line, `opencode_junior: opus senior refused: <reason>`, and leaves no session, row, queue entry or
 ledger row. `drain` drops a queued entry that is refused, one queued before the bound went to 0
 among them, and goes on to the next.
@@ -514,7 +521,7 @@ The session is the Sonnet senior's: the same session id, ledger row, owner strin
 permissions, settings and note, which differs only in the model's name. A declined run has no
 second run: its message opens `Result: declined by claude-code/claude-opus-5.6`. A start that the
 subscription refuses ends `launcher error` with `Claude Code did not start the <role>` and its
-reason, frees the slot, the lock and the row, and leaves the pull request as it was.
+reason, frees the slot, the lock and the row, and leaves the lane as it was.
 
 Every run holds that lock, detached or not: a foreground `start` or `continue` takes
 `<session>.lock` before opencode starts and lets it go when opencode ends, and refuses with
@@ -538,11 +545,12 @@ skills/queue/SKILL.md routes the end, and when the run started. A state with no 
 that `ROLES` lacks, is a junior's. A seat's is
 `repo-owner <session> <outcome> <owner>/<repo>`, and its outcome is `succeeded` when opencode
 exited 0 and `failed` otherwise. A seat lane's is `lane <session> <outcome> <owner>/<repo>#<N>`,
-with the seat's outcomes. A sweep's, for a state that names none of a pull request, an issue or a
-repository, is `sweep <session> <succeeded|failed>`, with the seat's outcomes; its brief has no
-target line, begins its session line `Sweep:`, heads the last message `The sweep's last message:`
-and ends by saying that no senior returns to it. A state that reads running while its lock is
-free counts as `failed`, with `exit launcher gone`. After the first line the brief gives the pull request's URL,
+with the seat's outcomes, and so is that of a senior that no seat launched for an issue. A sweep's,
+for a state that names none of a pull request, an issue or a repository, is `sweep <session>
+<succeeded|failed>`, with the seat's outcomes; its brief has no target line, begins its session line
+`Sweep:`, heads the last message `The sweep's last message:` and ends by saying that no senior
+returns to it. A state that reads running while its lock is free counts as `failed`, with `exit
+launcher gone`. After the first line the brief gives the pull request's URL,
 the worktree, the branch, the junior's session, owner, model, run and exit, the commits
 `<base>..<head>`, the launcher's summary lines, the junior's last message, and one line saying what
 the senior it wakes does. At the timeout it prints `junior <session> running <owner>/<repo>#<N>`,
@@ -1082,6 +1090,10 @@ REVIEW_PARENTS = LANE_ROLES + ('shepherd',)
 LANE_INSTRUCTION = ('A seat lane that the repo-owner seat {seat} launched for {issue} ended. No '
                     'senior returns to it: the seat that waits on it reads the issue\'s pull '
                     'request as agents/repo-owner.md ("The top-up") says.')
+# Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495.
+ISSUE_SENIOR_INSTRUCTION = ('A senior that no seat launched for {issue} ended. Read its last '
+                            'WAITING or STOP line on the pull request of the issue; a pass goes '
+                            'on from there.')
 SEAT_INSTRUCTION = ('A repo-owner seat for {repository} ended. No senior returns to it; its '
                     'report is the last message above.')
 
@@ -2846,14 +2858,14 @@ def refuse_new_lane(orchestrator, issue):
         raise Capped(f'{count} unfinished pull requests, {refused}')
 
 
-def senior_lock(pull_request, name):
-    """The descriptor of an exclusive `flock` on the Claude senior of `pull_request`, beside the
-    session states; `name` is `Sonnet` or `Opus`, and both take the one file. SeniorRefused when
-    another holds it. The descriptor is not inherited across an `exec`, and a forked launcher
-    shares it, so the lock lasts as long as that launcher. Its name does not end in `.lock`, since
-    `script/canary` counts each such name there as a session. Name: provisional, minted 2026-12-23
-    (UTC)."""
-    owner, repo, number = re.fullmatch(PULL_REQUEST_FORM, pull_request.lower()).groups()
+def senior_lock(lane, name):
+    """The descriptor of an exclusive `flock` on the Claude senior of `lane`, a pull request or an
+    issue, beside the session states; `name` is `Sonnet` or `Opus`, and both take the one file.
+    SeniorRefused when another holds it. The descriptor is not inherited across an `exec`, and a
+    forked launcher shares it, so the lock lasts as long as that launcher. Its name does not end in
+    `.lock`, since `script/canary` counts each such name there as a session. Name: provisional,
+    minted 2026-12-23 (UTC)."""
+    owner, repo, number = re.fullmatch(PULL_REQUEST_FORM, lane.lower()).groups()
     path = session_path(f'{owner}-{repo}-{number}', '.sonnet-lock')
     os.makedirs(os.path.dirname(path), exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
@@ -2863,14 +2875,14 @@ def senior_lock(pull_request, name):
         os.close(fd)
         running = 'Sonnet' if name == 'Sonnet' else 'Claude'
         raise SeniorRefused(f'{name.lower()} senior refused: a {running} senior already runs on '
-                            f'{pull_request}')
+                            f'{lane}')
     return fd
 
 
-def senior_starts(pull_request, hours, model):
-    """The seniors on `model` this host started on `pull_request` in the last `hours` hours, from
-    the session states, leaving out those that ended `launcher error`. A state whose `started`
-    cannot be read counts. Name: provisional, minted 2026-12-23 (UTC)."""
+def senior_starts(lane, hours, model):
+    """The seniors on `model` this host started on `lane`, a pull request or an issue, in the last
+    `hours` hours, from the session states, leaving out those that ended `launcher error`. A state
+    whose `started` cannot be read counts. Name: provisional, minted 2026-12-23 (UTC)."""
     directory = os.path.dirname(session_path('x', '.json'))
     try:
         names = os.listdir(directory)
@@ -2881,7 +2893,8 @@ def senior_starts(pull_request, hours, model):
     for name in names:
         state = read_state(os.path.join(directory, name)) if name.endswith('.json') else None
         if (state is None or state.get('model') != model
-                or str(state.get('pull_request')).lower() != pull_request.lower()
+                or lane.lower() not in (str(state.get('pull_request')).lower(),
+                                        str(state.get('issue')).lower())
                 or state.get('exit') == 'launcher error'):
             continue
         try:
@@ -2903,12 +2916,13 @@ def junior_state(session):
     return 'running'
 
 
-def senior_present(pull_request, session):
-    """Whether a senior other than `session` runs or waits on `pull_request` on this host: a
-    session state of a lane role whose launcher runs, or a queued start of a lane role. Name:
-    provisional, minted 2026-12-23 (UTC)."""
-    def same(found):
-        return str(found).lower() == pull_request.lower()
+def senior_present(lane, session):
+    """Whether a senior other than `session` runs or waits on `lane`, a pull request or an issue, on
+    this host: a session state of a lane role whose launcher runs, or a queued start of a lane role.
+    Name: provisional, minted 2026-12-23 (UTC)."""
+    def same(record):
+        return lane.lower() in (str(record.get('pull_request')).lower(),
+                                str(record.get('issue')).lower())
 
     directory = os.path.dirname(session_path('x', '.json'))
     try:
@@ -2919,14 +2933,14 @@ def senior_present(pull_request, session):
         state = read_state(os.path.join(directory, name)) if name.endswith('.json') else None
         other = name[:-len('.json')]
         if (state is not None and other != session and state.get('agent') in LANE_ROLES
-                and same(state.get('pull_request')) and launcher_running(other)):
+                and same(state) and launcher_running(other)):
             return True
     orchestrator = load_orchestrator()
     queue = orchestrator.snapshot(orchestrator.default_state_path())['queue']
     for entry in queue:
         queued = entry.get('args') or {}
         if (queued.get('session') != session and queued.get('agent') in LANE_ROLES
-                and same(queued.get('pull_request'))):
+                and same(queued)):
             return True
     return False
 
@@ -2944,34 +2958,53 @@ def proof_modules():
     return stale, classes, security
 
 
-def refuse_claude_start(model, pull_request, session):
-    """The lock of the Claude senior `session` on `pull_request`, once no other senior runs or
-    waits there and the pull request proves a senior on `model` due; SeniorRefused otherwise.
-    `script/sonnet_fallback.py` holds the rules for Sonnet and `script/security_senior.py` those
-    for Opus. Name: provisional, minted 2026-12-23 (UTC)."""
+def issue_proof(lane):
+    """One line that says why no Opus senior starts on the issue `lane`, or None, by
+    `issue_refusal` of `script/security_senior.py`. Name: provisional, minted 2026-12-24 (UTC) in
+    nifeos/agent_workflow#495."""
+    triage = load_repo_script('triage')
+    deps = load_repo_script('deps')
+    trust = load_repo_script('trust')
+    security = load_beside('security_senior', SECURITY_SENIOR_PATH)
+    settings = triage.config.load()
+    lists = trust.load_trust(settings, run=gh_read)
+    repository, _, number = lane.rpartition('#')
+    return security.issue_refusal(repository, int(number), triage, deps, trust, settings, lists,
+                                  run=gh_read)[0]
+
+
+def refuse_claude_start(model, lane, session, issue=False):
+    """The lock of the Claude senior `session` on `lane`, once no other senior runs or waits there
+    and the lane proves a senior on `model` due; SeniorRefused otherwise. `lane` is a pull request,
+    or with `issue` an issue, which only an Opus senior starts from. `script/sonnet_fallback.py`
+    holds the rules for Sonnet and `script/security_senior.py` those for Opus. Name: provisional,
+    minted 2026-12-23 (UTC)."""
     name = CLAUDE_SENIORS[model]
     refused = f'{name.lower()} senior refused: '
     fallback = load_sonnet_fallback()
-    fd = senior_lock(pull_request, name)
+    fd = senior_lock(lane, name)
     try:
         try:
-            present = senior_present(pull_request, session)
+            present = senior_present(lane, session)
         except Exception as err:
             raise SeniorRefused(refused + ' '.join(str(err).split())[:200])
         if present:
-            raise SeniorRefused(f'{refused}a senior already runs or waits on {pull_request}')
-        if senior_starts(pull_request, fallback.START_HOURS, model) >= fallback.START_LIMIT:
+            raise SeniorRefused(f'{refused}a senior already runs or waits on {lane}')
+        if senior_starts(lane, fallback.START_HOURS, model) >= fallback.START_LIMIT:
             raise SeniorRefused(f'{refused}{fallback.START_LIMIT} {name} seniors started on '
-                                f'{pull_request} in {fallback.START_HOURS} hours')
+                                f'{lane} in {fallback.START_HOURS} hours')
         try:
-            stale, classes, security = proof_modules()
-            node = fallback.read(pull_request, gh_read)
-            if model == CLAUDE_OPUS:
-                reason = security.refusal(node, pull_request, fallback, stale,
-                                          stale.wait_author_trusted, classes, junior_state)
+            if issue:
+                reason = issue_proof(lane)
             else:
-                reason = fallback.refusal(node, pull_request, stale, stale.wait_author_trusted,
-                                          classes.security_refusal, junior_state)
+                stale, classes, security = proof_modules()
+                node = fallback.read(lane, gh_read)
+                if model == CLAUDE_OPUS:
+                    reason = security.refusal(node, lane, fallback, stale,
+                                              stale.wait_author_trusted, classes, junior_state)
+                else:
+                    reason = fallback.refusal(node, lane, stale, stale.wait_author_trusted,
+                                              classes.security_refusal, junior_state)
         except Exception as err:
             reason = ' '.join(str(err).split())[:200]
         if reason is not None:
@@ -2982,10 +3015,10 @@ def refuse_claude_start(model, pull_request, session):
     return fd
 
 
-def refuse_sonnet_start(pull_request, session):
+def refuse_sonnet_start(lane, session):
     """`refuse_claude_start` for a Claude Sonnet senior. Name: provisional, minted 2026-12-22
     (UTC)."""
-    return refuse_claude_start(CLAUDE_SONNET, pull_request, session)
+    return refuse_claude_start(CLAUDE_SONNET, lane, session)
 
 
 def opus_slot(seniors):
@@ -3034,13 +3067,13 @@ def opus_slot(seniors):
     return kept
 
 
-def refuse_opus_start(pull_request, session, seniors):
-    """The descriptors a Claude Opus senior holds, its slot of the bound `seniors` and its pull
-    request's lock; SeniorRefused otherwise. The slot is taken first, so that a full host reads
+def refuse_opus_start(lane, session, seniors, issue=False):
+    """The descriptors a Claude Opus senior holds, its slot of the bound `seniors` and its lane's
+    lock; SeniorRefused otherwise. The slot is taken first, so that a full host reads
     nothing from GitHub. Name: provisional, minted 2026-12-23 (UTC)."""
     slot = opus_slot(seniors)
     try:
-        return [slot, refuse_claude_start(CLAUDE_OPUS, pull_request, session)]
+        return [slot, refuse_claude_start(CLAUDE_OPUS, lane, session, issue)]
     except BaseException:
         os.close(slot)
         raise
@@ -3145,8 +3178,8 @@ def start_run(args, admitted, held):
     refuse_model(model, role, seniors)
     # Here and not in `parse`, so that at a bound of 0 the refusal of the model comes first.
     if model == CLAUDE_OPUS and claude_senior(model, role) and (
-            not args.detach or args.pull_request is None or issue is not None):
-        raise Failure('a Claude Opus senior needs --detach and --pull-request')
+            not args.detach or (args.pull_request is None and issue is None)):
+        raise Failure('a Claude Opus senior needs --detach, and --pull-request or --issue')
     if args.detach and model in CLAUDE_CODE_MODELS and role == REVIEW_ROLE:
         raise Failure('a Claude Code reviewer runs in the foreground; drop --detach')
     binary = find_claude() if model in CLAUDE_CODE_MODELS else find_binary()
@@ -3165,7 +3198,8 @@ def start_run(args, admitted, held):
     if model == CLAUDE_SONNET:
         held.append(refuse_sonnet_start(args.pull_request, session))
     elif model == CLAUDE_OPUS and claude_senior(model, role):
-        held.extend(refuse_opus_start(args.pull_request, session, seniors))
+        held.extend(refuse_opus_start(args.pull_request or issue, session, seniors,
+                                      issue=args.pull_request is None))
     elif (model not in CLAUDE_CODE_MODELS and role in LANE_ROLES
           and args.pull_request is not None and seniors > 0):
         refuse_security_lane(args.pull_request)
@@ -4310,8 +4344,11 @@ def return_brief(state, head):
         word = 'succeeded' if state['status'] != 'running' and state['exit'] == 0 else 'failed'
         first = f"lane {state['session']} {word} {state['issue']}"
         target = f'Issue: https://github.com/{owner}/{repo}/issues/{number}'
-        instruction = LANE_INSTRUCTION.format(seat=state.get('seat_session'),
-                                              issue=state['issue'])
+        if state.get('seat_session'):
+            instruction = LANE_INSTRUCTION.format(seat=state['seat_session'],
+                                                  issue=state['issue'])
+        else:
+            instruction = ISSUE_SENIOR_INSTRUCTION.format(issue=state['issue'])
     elif sweep:
         word = 'succeeded' if state['status'] != 'running' and state['exit'] == 0 else 'failed'
         first = f"sweep {state['session']} {word}"
@@ -4722,7 +4759,7 @@ def parse(argv):
                           '--session')
         if ns.agent not in LANE_ROLES:
             raise Failure('--issue needs --agent senior-engineer or --agent lane')
-        if ns.detach:
+        if ns.detach and ns.model != CLAUDE_OPUS:
             ns.seat_session = seat_of_caller(ns.issue, ns.parent)
     if (command == 'start' and ns.agent == REVIEW_ROLE and ns.seat_session is None
             and inside_lane_session()):
@@ -5911,10 +5948,26 @@ def selftest_nested_reviewers(expect):
             seat_call = nested(unset, 'secure', 'start', q(tmp), q(brief), '--agent',
                                'senior-engineer', '--model', CLAUDE_OPUS, '--parent', '"$SEAT"',
                                '--detach', '--issue', 'o/r#9')
+            # the same seat again under a host that allows one Claude Code senior
+            bounded = os.path.join(tmp, 'bounded-policy.toml')
+            with open(policy, encoding='utf-8') as f, \
+                    open(bounded, 'w', encoding='utf-8') as g:
+                g.write(f.read().replace('[host]\n', '[host]\nclaude_seniors = 1\n'))
+            forms = {'issue-detached': ('--detach', '--issue', 'o/r#9'),
+                     'issue': ('--issue', 'o/r#9'),
+                     'pull-detached': ('--detach', '--pull-request', "'o/r#9'"),
+                     'pull': ('--pull-request', "'o/r#9'")}
+            bounded_calls = []
+            for name, form in forms.items():
+                call = nested(f'{unset} AGENT_WORKFLOW_ORCHESTRATOR={q(bounded)}', name, 'start',
+                              q(tmp), q(brief), '--agent', 'senior-engineer', '--model',
+                              CLAUDE_OPUS, '--parent', '"$SEAT"', *form)
+                bounded_calls.append(f'{call} > {mark(name + ".out")} 2> {mark(name + ".err")}; '
+                                     f'echo $? > {mark(name + ".code")}')
             seat = write_script('seat.sh', [
                 f"SEAT=$({q(agent_id)} show {who} | awk '$1==\"agent\"{{print $2; exit}}')",
                 f'{seat_call} > {mark("secure.out")} 2> {mark("secure.err")}; '
-                f'echo $? > {mark("secure.code")}', f'touch {q(seat_done)}'])
+                f'echo $? > {mark("secure.code")}', *bounded_calls, f'touch {q(seat_done)}'])
             shep_done = os.path.join(tmp, 'shep.done')
             shep = write_script('shep.sh', [
                 self_line, f'echo "$ME" > {mark("shep.me")}',
@@ -5981,11 +6034,20 @@ def selftest_nested_reviewers(expect):
                     run('wait', seat_session, '--timeout', '30')
                 secure = session_of_text(text('secure.out'))
                 watched.append(secure)
+                no_detach = ('opencode_junior: --detach is refused inside a lane session: the '
+                             'detached launcher dies with this tool call; launch the child from '
+                             'the session that started this one')
+                no_start = ('opencode_junior: start is refused inside a lane session: a session '
+                            'the launcher started cannot start another')
                 expect('nested reviewer 9 an owner seat cannot start a Claude senior',
                        (first('secure.code'), first('secure.err'), secure),
-                       ('1', 'opencode_junior: only a pull-request-reviewer runs on Claude '
-                             'Opus through this launcher; the maintainer starts an Opus senior '
-                             'from a Claude Code session', None))
+                       ('1', no_detach, None))
+                started_by_seat = [session_of_text(text(name + '.out')) for name in forms]
+                watched.extend(started_by_seat)
+                expect('nested reviewer 9 nor at a bound of 1, from an issue or a pull request',
+                       ([(first(name + '.code'), first(name + '.err')) for name in forms],
+                        started_by_seat),
+                       ([('1', no_detach), ('1', no_start)] * 2, [None] * 4))
                 r = run('start', tmp, brief, '--agent', 'shepherd', '--parent', 'none',
                         '--detach', '--pull-request', 'o/r#3', FAKE_OPENCODE_SAY='done',
                         FAKE_OPENCODE_RUN=f'sh {q(shep)}', FAKE_OPENCODE_RUN_DONE=shep_done)
@@ -10213,9 +10275,54 @@ def selftest_sonnet_senior(expect):
 import json, os, re, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 args = sys.argv[1:]
+with open(os.path.join(ROOT, 'gh-calls'), 'a') as f:
+    f.write(' '.join(args[:2]) + '\n')
 if args[:2] == ['api', '--paginate']:
+    if os.path.exists(os.path.join(ROOT, 'gh-fails')):
+        sys.exit('gh: no')
     print('member')
     sys.exit(0)
+
+
+def proof_answer(one):
+    number = one['number']
+    names = [{'name': name} for name in one['labels']]
+    query = next((word for word in args if word.startswith('query=')), '')
+    if 'issues(first:' in query:
+        node = {'number': number, 'title': 't', 'labels': {'nodes': names},
+                'assignees': {'nodes': []}, 'createdAt': '2026-01-01T00:00:00Z',
+                'body': one['body'], 'comments': {'nodes': []},
+                'author': {'__typename': 'User', 'login': 'member'}}
+        return json.dumps([{'data': {'repository': {'issues': {'nodes': [node]}}}}])
+    if 'closedByPullRequestsReferences' in query:
+        empty = {'nodes': []}
+        return json.dumps({'data': {'repository': {'issue': {
+            'blockedBy': empty, 'closedByPullRequestsReferences': empty,
+            'timelineItems': empty}}}})
+    if args[:2] == ['issue', 'list']:
+        return json.dumps([{'number': number, 'body': one['body'], 'blockedBy': {'nodes': []},
+                            'author': {'login': 'member', 'is_bot': False}, 'labels': names}])
+    if args[:2] == ['pr', 'list']:
+        return '[]'
+    path = 'repos/o/r/issues/%d' % number
+    if args[:2] == ['api', path]:
+        return json.dumps({'number': number, 'author': 'member', 'author_type': 'User',
+                           'labels': one['labels'], 'pull_request': False})
+    if args[0] == 'api' and args[1].startswith(path + '/timeline?'):
+        events = [{'event': 'labeled', 'created_at': '2026-01-01T01:00:00Z',
+                   'label': 'security', 'actor': {'login': one['actor'], 'type': 'User'},
+                   'app': False}]
+        return ''.join(json.dumps(found) + '\n' for found in [len(events), *events])
+    return None
+
+
+if os.path.exists(os.path.join(ROOT, 'proof.json')) \
+        and not os.path.exists(os.path.join(ROOT, 'gh-fails')):
+    with open(os.path.join(ROOT, 'proof.json')) as f:
+        answer = proof_answer(json.load(f))
+    if answer is not None:
+        print(answer)
+        sys.exit(0)
 issue = len(args) == 2 and args[0] == 'api' and args[1].startswith('repos/')
 if issue:
     with open(os.path.join(ROOT, 'issue-calls'), 'a') as f:
@@ -11264,7 +11371,8 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                    (junior_one, watch), (started_well, started_well))
 
             # opus 12: the form
-            needs = (1, 'opencode_junior: a Claude Opus senior needs --detach and --pull-request')
+            needs = (1, 'opencode_junior: a Claude Opus senior needs --detach, and --pull-request '
+                        'or --issue')
             words = opus_words('o/r#41')
             put(41, secured())
             bare = without(words, '--detach', '--pull-request')
@@ -11277,6 +11385,9 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                         'except with --agent shepherd'),
                     (1, 'opencode_junior: --issue names a seat lane; drop --pull-request, '
                         '--repository and --session')])
+            expect('opus 12 an issue in place of the pull request is a form',
+                   raises_failure(lambda: parse(
+                       [*without(words, '--pull-request'), '--issue', 'o/r#1'])), None)
             expect('opus 12 no other model and no other role',
                    [said_by(forged(form)) for form in (
                        [*flash_words('o/r#41'), '--model', CLAUDE_OPUS_FALLBACK],
@@ -11340,17 +11451,27 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                            'pull-request-reviewer', '--model', CLAUDE_OPUS),
                     nested('opus_senior', 'start', *start_words, '--agent', 'senior-engineer',
                            '--model', CLAUDE_OPUS, '--detach', '--pull-request', "'o/r#65'"),
+                    nested('opus_issue', 'start', *start_words, '--agent', 'senior-engineer',
+                           '--model', CLAUDE_OPUS, '--detach', '--issue', "'o/r#66'"),
+                    nested('opus_issue_foreground', 'start', *start_words, '--agent',
+                           'senior-engineer', '--model', CLAUDE_OPUS, '--issue', "'o/r#66'"),
                     f'touch {q(done)}']) + '\n')
             ran = finished(opus_words('o/r#65'), FAKE_CLAUDE_RUN=f'sh {q(inside)}')
             expect('opus 14 an Opus senior starts no reviewer and no senior',
-                   (ran, os.path.exists(done), result('opus_reviewer'), result('opus_senior')),
+                   (ran, os.path.exists(done), result('opus_reviewer'), result('opus_senior'),
+                    result('opus_issue'), result('opus_issue_foreground')),
                    (started_well, True,
                     ('1', f'opencode_junior: --agent {REVIEW_ROLE} inside a lane session is '
                           'allowed only to the senior-engineer, lane or shepherd that the '
                           'launcher started, which waits for it'),
                     ('1', 'opencode_junior: --detach is refused inside a lane session: the '
                           'detached launcher dies with this tool call; launch the child from the '
-                          'session that started this one')))
+                          'session that started this one'),
+                    ('1', 'opencode_junior: --detach is refused inside a lane session: the '
+                          'detached launcher dies with this tool call; launch the child from the '
+                          'session that started this one'),
+                    ('1', 'opencode_junior: start is refused inside a lane session: a session '
+                          'the launcher started cannot start another')))
 
             # THE SECURITY ISSUE (#495). The repositories are exempt from the cap on unfinished
             # pull requests, so that it reads nothing.
@@ -11486,6 +11607,166 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
                         '--agent', role]))
                     for role in ('technical-writer', 'junior-engineer')],
                    ['--issue needs --agent senior-engineer or --agent lane'] * 2)
+
+            # THE OPUS SENIOR OF AN ISSUE (#495).
+            def put_proof(number, labels=('triaged', 'security'), actor='member',
+                          body='A task.'):
+                with open(os.path.join(tmp, 'proof.json'), 'w') as f:
+                    json.dump({'number': number, 'labels': list(labels), 'actor': actor,
+                               'body': body}, f)
+
+            def of_issue(number):
+                return ['start', tree, brief, '--agent', 'senior-engineer', '--parent', 'none',
+                        '--model', CLAUDE_OPUS, '--detach', '--issue', f'o/r#{number}']
+
+            def refused_start(number):
+                return (*refused_by(f'opus senior refused: {number}'), None)
+
+            # issue opus 2: the start
+            host_lines[0] = 'unfinished_exempt = ["o/r", "nifeos/agent_workflow"]\n'
+            bound(1)
+            put_proof(71)
+            forget('runs', 'opus.release')
+            r, held_session = begin(of_issue(71), FAKE_CLAUDE_RUN=holding)
+            until(lambda: read('runs'))
+            state = read_state(session_path(held_session or mint_session(), '.json')) or {}
+            snapshot = orchestrator.snapshot(orchestrator.default_state_path())
+            got = (r.returncode, state.get('issue'), state.get('pull_request'),
+                   state.get('seat_session'), state.get('model'),
+                   [(row['owner'], row['lane']) for row in snapshot['rows']],
+                   free(lambda: held_file('claude-senior-1', '.opus-slot')),
+                   free(lambda: senior_lock('o/r#71', 'Opus')))
+            # issue opus 4: a second start while it runs
+            bound(2)
+            second = finished(of_issue(71), FAKE_CLAUDE_RUN=holding)
+            bound(1)
+            open(release, 'w').close()
+            state = ended(held_session)
+            forget('opus.release')
+            expect('issue opus 2 a labelled issue starts an Opus senior', got,
+                   (0, 'o/r#71', None, None, CLAUDE_OPUS, [('none', 'o/r#71')], False, False))
+            expect('issue opus 4 a second start while the first runs is refused', second,
+                   refused_start('a Claude senior already runs on o/r#71'))
+
+            # issue opus 6: the return brief and `wait`
+            returned = ('A senior that no seat launched for o/r#71 ended. Read its last WAITING '
+                        'or STOP line on the pull request of the issue; a pass goes on from there.')
+            expect('issue opus 6 the return brief of the run',
+                   [bool(state) and return_brief(one, one.get('base')).rstrip('\n').split(
+                       '\n')[-1]
+                    for one in (state, dict(state, stopped_by='member'))],
+                   [returned] * 2)
+            waited = run('wait', held_session or mint_session(), '--timeout', '30')
+            expect('issue opus 6 wait prints it',
+                   (waited.returncode, waited.stdout.rstrip('\n').split('\n')[-1]),
+                   (0, returned))
+
+            # issue opus 3: the proof, through a start
+            forget('runs')
+            before = recorded()
+            answers = []
+            for number, changes in ((72, {'labels': ['triaged']}), (72, {'actor': 'stranger'}),
+                                    (72, {'labels': ['triaged'], 'body': yes_body})):
+                put_proof(number, **changes)
+                answers.append(finished(of_issue(number)))
+            put_proof(72)
+            open(os.path.join(tmp, 'gh-fails'), 'w').close()
+            answers.append(finished(of_issue(72)))
+            forget('gh-fails')
+            no_label = refused_start('it does not carry the label security')
+            expect('issue opus 3 the proof of an issue refuses a start',
+                   (answers, recorded() == before, read('runs')),
+                   ([no_label,
+                     refused_start('the label security was not set by a trusted account'),
+                     no_label, refused_start('gh: no')], True, ''))
+
+            # issue opus 4: another senior, the start limit, the full bound
+            put_proof(73)
+            flash_one = 'ses_' + '8' * 26
+            held = live(flash_one, model=FLASH_STRONG, agent='senior-engineer',
+                        pull_request=None, issue='o/r#73')
+            try:
+                present = finished(of_issue(73))
+            finally:
+                gone_live(flash_one, held)
+            expect('issue opus 4 a running senior on the issue holds the start', present,
+                   refused_start('a senior already runs or waits on o/r#73'))
+
+            slots(1)
+            with subprocess.Popen(['sleep', '60']) as sleeper:
+                try:
+                    orchestrator.admit(orchestrator.load_policy(),
+                                       orchestrator.default_state_path(), {}, blocker, 'none',
+                                       'lane', pid=sleeper.pid)
+                    place = forged(of_issue(73)).stdout.split(' (')[0]
+                    again = finished(of_issue(73))
+                finally:
+                    sleeper.kill()
+            orchestrator.release(blocker, orchestrator.default_state_path())
+            r, session = begin(['drain'])
+            state = ended(session)
+            slots(9)
+            expect('issue opus 4 a queued senior on the issue holds the start',
+                   (place, again, state.get('issue'), rows()),
+                   ('orchestrator: queued 1',
+                    refused_start('a senior already runs or waits on o/r#73'), 'o/r#73', (0, 0)))
+
+            put_proof(74)
+            started(9, model=CLAUDE_OPUS, pull_request=None, issue='o/r#74')
+            tenth = finished(of_issue(74))
+            expect('issue opus 4 the tenth start is allowed and the eleventh refused',
+                   (tenth, finished(of_issue(74))),
+                   (started_well, refused_start('10 Opus seniors started on o/r#74 in 24 hours')))
+
+            put_proof(75)
+            held = held_file('claude-senior-1', '.opus-slot')
+            forget('gh-calls')
+            try:
+                taken = finished(of_issue(75))
+            finally:
+                os.close(held)
+            expect('issue opus 4 the full bound refuses before any read',
+                   (taken, read('gh-calls')), ((*full(1, 1), None), ''))
+
+            # issue opus 5: the bound of 0
+            bound(0)
+            forget('gh-calls')
+            unbounded = finished(of_issue(75))
+            expect('issue opus 5 at a bound of 0 it is refused and nothing is read',
+                   (unbounded, read('gh-calls')),
+                   ((1, f'opencode_junior: {opus_only}', None), ''))
+
+            def dropped_issue(reason, pull_request, model):
+                return (['orchestrator: queued 1', 'orchestrator: queued 2'], 0,
+                        'opencode_junior: dropped the queued start of o/r#75: opus senior '
+                        f'refused: {reason}', pull_request, model, 'run\n', (0, 0))
+
+            bound(1)
+            put_proof(75)
+            put(76, pull())
+            expect('issue opus 5 drain drops an issue once the bound is 0',
+                   queued(of_issue(75), words_of('o/r#76'), lambda: bound(0)),
+                   dropped_issue('this host allows 0 Claude Code seniors', 'o/r#76',
+                                 CLAUDE_SONNET))
+            bound(1)
+            put(77, secured())
+            expect('issue opus 5 drain drops an issue once its label is gone',
+                   queued(of_issue(75), opus_words('o/r#77'),
+                          lambda: put_proof(75, labels=['triaged'])),
+                   dropped_issue('it does not carry the label security', 'o/r#77', CLAUDE_OPUS))
+            forget('proof.json')
+
+            # issue opus 7: from inside a seat's session
+            real = inside_lane_session, seat_of_caller
+            globals().update(inside_lane_session=lambda: True,
+                             seat_of_caller=lambda *_args: 'ses_' + '9' * 26)
+            try:
+                inside_seat = raises_failure(lambda: parse(of_issue(78)))
+            finally:
+                globals().update(inside_lane_session=real[0], seat_of_caller=real[1])
+            expect('issue opus 7 the Opus form is refused inside a seat', inside_seat,
+                   '--detach is refused inside a lane session: the detached launcher dies with '
+                   'this tool call; launch the child from the session that started this one')
     finally:
         for session in watched:
             state = read_state(session_path(session, '.json'))
