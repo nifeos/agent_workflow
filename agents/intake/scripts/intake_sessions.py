@@ -27,6 +27,8 @@ BUGS.
 3. One account can use up an item's three sessions with three comments, and nobody else's comment
    on that item then starts a session for up to a day.
 4. Six accounts can use up `SESSIONS_PER_DAY`, and every other outsider then waits as long.
+5. A session whose start is in the future, after the clock went back, counts until a day after that
+   time.
 """
 
 import contextlib
@@ -302,7 +304,8 @@ def selftest():
 
     def four(env):
         fill_item(env)
-        refusal(lambda: begin(env, author=account + 3, repository='NifeOS/Nife'), Refused)
+        other = dict(routed(repository='NifeOS/Nife'), kind='comment')
+        refusal(lambda: start(other, account + 3, settings, env=env, now=now), Refused)
 
     def five(env):
         fill_all(env)
@@ -340,7 +343,12 @@ def selftest():
         session = begin(env)
         short = json.loads(contents(env))
         del short['sessions'][session]['partial']
-        for text in ('{"sessions": ', json.dumps(short)):
+        texts = ['{"sessions": ', json.dumps(short)]
+        for key, value in (('author', str(account)), ('removed', {'control': -1})):
+            state = json.loads(contents(env))
+            state['sessions'][session][key] = value
+            texts.append(json.dumps(state))
+        for text in texts:
             with open(state_path(env), 'w', encoding='utf-8') as handle:
                 handle.write(text)
             for number, author in ((1, account), (2, account + 1)):
@@ -390,8 +398,10 @@ def selftest():
         expect(os.stat(state_path(env)).st_mode & 0o777, 0o600, 'file mode')
         before = contents(env)
         refusal(lambda: record_read(str(uuid.uuid4()), {}, False, env=env))
-        for removed, partial in (({'spoken': 1}, False), ({'control': True}, False), ({}, None)):
+        for removed, partial in (({'spoken': 1}, False), ({'control': True}, False),
+                                 ({'control': -1}, False), ({}, None)):
             refusal(lambda: record_read(first, removed, partial, env=env))
+        refusal(lambda: _save(state_path(env), {}))
         expect(contents(env), before, 'state')
 
     cases = (one, two, three, four, five, six, seven, eight, nine, ten, eleven)
