@@ -42,16 +42,16 @@ An issue is listed when it has a blocker and nothing below holds it:
 
 `release` takes `blocked`, and no other label, off each issue that `landed` would list and whose
 hold has a record that explains all of it. It prints nothing for an issue that stays held, that is
-not accepted, or whose hold has no record. For each other one it reads the closer of each blocker
-that is an issue, and the edit time of the issue. It prints `<ref> owner <reason>`, and writes
-nothing, for the first of these doubts that is true:
+not accepted, or whose hold has no record. For each other one it reads the edit time of the issue.
+It prints `<ref> owner <reason>`, and writes nothing, for the first of these doubts that is true:
 
 1. `the time of the label is unknown`;
 2. `the record is not the label's`: the account that wrote the record is not the one that put the
    label on, the record came more than `RECORDED_WITHIN_MINUTES` after the label, or it was edited;
 3. `<ref> is not in the trusted organizations`, of a blocker;
-4. `<ref> was closed by an untrusted account`, of a blocker that is an issue, since the author of a
-   public issue can close it as completed and that must not start work;
+4. `<ref> is an issue, not a merged pull request`, of a blocker: a merge needs write access to the
+   repository, but an author can close an issue of their own, so the owner reads who closed it and
+   whether its work is done;
 5. `a comment came after the hold`: a trusted comment other than the record was written or edited
    since the label, and is not a `Dependency cleared:` or a `Hold released:` comment with nothing
    after its list;
@@ -244,7 +244,8 @@ def record(comments, since):
 
 
 def landing(ref):
-    """`(reason, time)` when the blocker has landed, or None while it still blocks."""
+    """`(reason, time, merged)` when the blocker has landed, or None while it still blocks.
+    `merged` is true when the blocker is a pull request."""
     target = deps.target_state(ref)
     if target['kind'] != 'missing' and (
             target.get('state') not in ('open', 'closed')
@@ -256,7 +257,7 @@ def landing(ref):
     at = target.get('merged_at') or target.get('closed_at')
     if not isinstance(at, str):
         raise config.Failure(f'{ref}: the blocker has no time of landing')
-    return reason, at
+    return reason, at, target['kind'] == 'pull-request'
 
 
 class Graph:
@@ -310,14 +311,14 @@ def examine(repo, issue, labels, trusted, graph):
         landed_on.append((target, *found))
     if graph.blocks(ref):
         return None
-    newest = max(at for _, _, at in landed_on)
+    newest = max(at for _, _, at, _ in landed_on)
     if not recorded and since is not None and newest < since:
         return None
     floor = newest if since is None else max(newest, since)
     if any(comment['body'].startswith(KEPT) and comment['body'][len(KEPT):].strip()
            and comment['created_at'] > floor for comment in comments):
         return None
-    listed = ', '.join(f'{target} ({reason})' for target, reason, _ in landed_on)
+    listed = ', '.join(f'{target} ({reason})' for target, reason, _, _ in landed_on)
     return Finding(listed, landed_on, comments, events, since, recorded)
 
 
@@ -343,27 +344,6 @@ def answered(out, what):
     return found
 
 
-def closers(landed_on):
-    """For each blocker that is an issue, the login that closed it, or None when none is named."""
-    found = {}
-    for ref, _, _ in landed_on:
-        owner_repo, _, number = ref.partition('#')
-        item = answered(gh('api', f'repos/{owner_repo}/issues/{number}'), ref)
-        if item.get('pull_request') is not None:
-            if not isinstance(item['pull_request'], dict):
-                raise config.Failure(f'{ref}: the blocker cannot be read')
-            continue
-        if 'closed_by' not in item:
-            raise config.Failure(f'{ref}: the answer does not say who closed it')
-        closer = item['closed_by']
-        if closer is not None and (
-                not isinstance(closer, dict) or 'login' not in closer
-                or not isinstance(closer['login'], (str, type(None)))):
-            raise config.Failure(f'{ref}: the account that closed it cannot be read')
-        found[ref] = None if closer is None else closer['login']
-    return found
-
-
 def update_time(comment):
     """When a comment was last written."""
     if not isinstance(comment.get('updated_at'), str):
@@ -371,7 +351,7 @@ def update_time(comment):
     return comment['updated_at']
 
 
-def doubt(finding, closed_by, edited_at, settings, trusted):
+def doubt(finding, edited_at, settings):
     """Why the record does not explain the whole hold, or None. It makes no call to GitHub."""
     since = finding.since
     if since is None:
@@ -387,12 +367,12 @@ def doubt(finding, closed_by, edited_at, settings, trusted):
             or updated != recorded['created_at']):
         return "the record is not the label's"
     organizations = {org.lower() for org in settings['trust']['organizations']}
-    for target, _, _ in finding.landed_on:
+    for target, _, _, _ in finding.landed_on:
         if target.split('/')[0].lower() not in organizations:
             return f'{target} is not in the trusted organizations'
-    for target, login in closed_by.items():
-        if not trust.author_trusted(login, trusted):
-            return f'{target} was closed by an untrusted account'
+    for target, _, _, merged in finding.landed_on:
+        if not merged:
+            return f'{target} is an issue, not a merged pull request'
     for comment in finding.comments:
         if comment is recorded:
             continue
@@ -434,7 +414,7 @@ def let_go(repo, issue, settings, trusted, graph):
     number = str(issue['number'])
     ref = f'{repo}#{number}'
     edited_at, _ = trust.issue_edits(repo, issue['number'], run=gh)
-    reason = doubt(finding, closers(finding.landed_on), edited_at, settings, trusted)
+    reason = doubt(finding, edited_at, settings)
     if reason is not None:
         return f'{ref} owner {reason}'
     if not unchanged(repo, issue):
@@ -596,7 +576,7 @@ class FakeGitHub:
             'author': author,
             'native': list(native), 'unread': 0, 'state': 'open', 'state_reason': None,
             'closed_at': None,
-            'merged_at': None, 'comments': [], 'events': [], 'long': False, 'closed_by': None,
+            'merged_at': None, 'comments': [], 'events': [], 'long': False,
             'edited': None}
         self.touch(ref)
         return self.items[ref]
@@ -613,10 +593,10 @@ class FakeGitHub:
              'actor': {'login': 'member', 'type': 'User'}, 'app': False})
         self.touch(ref)
 
-    def close(self, ref, at, merged=False, reason='completed', by='member'):
+    def close(self, ref, at, merged=False, reason='completed'):
         item = self.items[ref]
         item.update(state='closed', closed_at=at, state_reason=None if item['pull'] else reason,
-                    merged_at=at if merged else None, closed_by={'login': by})
+                    merged_at=at if merged else None)
         self.touch(ref)
 
     def listed(self, repo, pull, label=None):
@@ -703,8 +683,6 @@ class FakeGitHub:
                     found['labels'] = [{'name': name} for name in item['labels']]
                 if item['pull']:
                     found['pull_request'] = {'merged_at': item['merged_at']}
-                if 'closed_by' in item:
-                    found['closed_by'] = item['closed_by']
                 return json.dumps(found)
         if args[:2] == ('api', '--paginate') and args[2].startswith('orgs/'):
             return 'member\nother\n'
@@ -1149,11 +1127,8 @@ def selftest_cases(fake):
         ('an edited record', not_the_labels, lambda ref: edit(ref, 0, updated_at=t3)),
         ('a blocker in another organization', 'other/repo#5 is not in the trusted organizations',
          lambda ref: native(ref, 'other/repo#5', at=t2)),
-        ('closed by a stranger', '{repo}#2 was closed by an untrusted account',
-         lambda ref: native(ref, ref.replace('#1', '#2'), at=t2, by='stranger')),
-        ('closed by no one', '{repo}#2 was closed by an untrusted account',
-         lambda ref: (native(ref, ref.replace('#1', '#2'), at=t2),
-                      fake.items[ref.replace('#1', '#2')].update(closed_by=None))),
+        ('a blocker that is an issue', '{repo}#2 is an issue, not a merged pull request',
+         lambda ref: native(ref, ref.replace('#1', '#2'), at=t2)),
         ('a plain comment', commented, lambda ref: fake.comment(ref, t3, 'Please wait.')),
         ('text after Dependency cleared', commented, lambda ref: fake.comment(
             ref, t3, f'Dependency cleared: #100 (merged {t2}) but not the driver (yet)')),
@@ -1254,13 +1229,15 @@ def selftest_cases(fake):
         cases.append((f'release 8: an answer without {field}', refused(repo, why), failed))
         fake.omit_view = set()
 
-    repo = 'nifeos/r8'
+    repo = 'nifeos/r4b'
     fake.add(f'{repo}#2')
     waits(repo, f'{repo}#2')
     fake.close(f'{repo}#2', t2)
-    del fake.items[f'{repo}#2']['closed_by']
-    cases.append(('release 8: an answer without closed_by',
-                  (refused(repo, 'who closed it'), run('landed', repo)[0]), (failed, 0)))
+    cases.append(('release 4: a hold that waits for an issue alone',
+                  (run('landed', repo), release(repo)),
+                  ((0, row(repo, 1, (f'{repo}#2', f'completed {t2}')), ''),
+                   ((0, f'{repo}#1 owner {repo}#2 is an issue, not a merged pull request\n', ''),
+                    []))))
 
     repo = 'nifeos/r8b'
     del fake.items[due(repo)]['comments'][0]['updated_at']
