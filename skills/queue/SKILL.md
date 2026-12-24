@@ -65,7 +65,7 @@ reviews".
 Marking a pull request ready asks for it to be armed. The sweep arms one that is ready, CLEAN, not
 held and not armed, whoever its owner line names, and changes no owner line: `script/stale_lanes`
 prints it with the route `arm`, and its header gives the exact test. It never prints one whose author
-is not trusted, one from a fork, or one that waits for a review nobody has answered. Five kinds are
+is not trusted, one from a fork, or one that waits for a review nobody has answered. Six kinds are
 not armed by this rule:
 
 - a pull request Dependabot opened routes by "Dependency reviews";
@@ -76,7 +76,9 @@ not armed by this rule:
   "Routing";
 - one whose review wait was answered by anything but a final review that is clean on the current head
   (`agents/senior-engineer.md`, "Ready and arm") goes to a senior. The shepherd reads the review first
-  (`agents/shepherd.md`, "Stalled lanes").
+  (`agents/shepherd.md`, "Stalled lanes");
+- one where a body line or a comment by a trusted author keeps the arming for someone is reported to
+  the maintainer.
 
 ## The owner line
 
@@ -393,7 +395,7 @@ for a start that a session, a shell or a shepherd makes:
 | `orchestrator: queued` | record `parked: sweep (sonnet start)`. `drain` starts it, and tests the pull request again. The next sweep clears the row when the owner line names the senior, leaves it while `script/opencode_junior status` prints the queued line, and otherwise runs the command again |
 | `the <role> <session> still runs in <directory>; nothing started` | leave the owner line as it is, and record `parked: sweep (sonnet start)`; the next sweep runs the command again |
 | `sonnet senior refused` for a missing `Security: no` line | apply the test in `script/senior_model`; add the line and start again, or report a security lane to the maintainer |
-| `sonnet senior refused` for a cause that ends without this start: another senior runs or waits there; the owner line names an agent; it waits on `needs-architect` or `needs-bench`; an `Ask:` waits for its ruling; it waits on a review that nobody has answered, or on a junior that still runs on this host; or GitHub could not be read | leave the lane as it is, and record `parked: sweep (sonnet start)` |
+| `sonnet senior refused` for a cause that ends without this start: another senior runs or waits there; the owner line names an agent; it waits on `needs-architect` or `needs-bench`; an `Ask:` waits for its ruling; it waits on a review that nobody has answered, or on a junior that still runs on this host; or GitHub could not be read | leave the lane as it is, and record `parked: sweep (sonnet start)`, unless its row already reads `parked: architect` or `parked: bench` |
 | `sonnet senior refused: it is not an open draft`, and the pull request is closed or merged | clear its row |
 | any other `sonnet senior refused`, such as a security lane, a ready pull request, a list longer than one read shows, 10 starts in 24 hours, or a wait on a junior for which `script/opencode_junior wait <session> --timeout 0` prints `no detached session` | report it to the maintainer with the reason, clear any `parked: sweep (sonnet start)` row, and record none. The `sonnet` route lists the lane again at each sweep while its STOP stands, unless the body was edited after a review that followed the STOP: then record `parked: sweep (sonnet start)` instead of clearing it. Do not start it again for a cause that still holds: name it in the report with that cause |
 | ended with `Claude Code did not start the senior-engineer` | record `parked: sweep (sonnet start)`; the next sweep runs the command again |
@@ -1008,8 +1010,9 @@ nifeos/agent_workflow. Step 0 comes first, once for each check and before that c
    above says how far behind main those last runs are, and no others of the pass.
 1. `agents/repo-owner/scripts/lease.py status <owner>/<repo>` prints `<owner>/<repo>: free`, or a
    line that ends `, stale`.
-2. `script/opencode_junior status` prints no `row` or `queued` line with
-   `owner=repo-owner:<owner>/<repo>`.
+2. `script/opencode_junior status` prints no `queued` line, and no `row` line with `alive=yes`, with
+   `owner=repo-owner:<owner>/<repo>`. The row of a dead seat, `alive=no`, stays until the next
+   admission and does not count.
 3. The organization has a free launcher slot: `script/opencode_junior status` prints
    `slots <used>/<total>` with `<used>` below `<total>`.
 4. At least one issue passes tests 1 to 4 of that section's launchable test, including test 4's
