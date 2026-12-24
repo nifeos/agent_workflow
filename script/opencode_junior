@@ -178,12 +178,13 @@ lock that can be taken means the launcher is gone, whatever became of its pid. `
 needs `--pull-request <owner>/<repo>#<N>`, `--repository <owner>/<repo>` or
 `--issue <owner>/<repo>#<N>`, except with `--agent shepherd`: a detached sweep names none of the
 three, and its state holds null for each. `continue --detach`
-needs a session that a detached `start` made and whose launcher is gone; a `--model` it is
-given is recorded, and without one it keeps the session's model. A session the launcher started
-cannot start another, nor run or detach one: `start`, `continue`, `drain`, `junior-start` and
-`--detach` are refused in any process that belongs to it, because the child would die with the
-tool call that ran it, and a detached launcher with that call's process namespace; launch the
-child from the session that started this one. The exceptions are a seat lane and a lane's reviewer
+needs a session that a detached `start` made and whose launcher is gone; a `--model` it is given is
+recorded, and without one it keeps the session's model, and opencode is given that model either way,
+since without `--model` it runs the one it last stored for the session. A session the launcher
+started cannot start another, nor run or detach one: `start`, `continue`, `drain`, `junior-start`
+and `--detach` are refused in any process that belongs to it, because the child would die with the
+tool call that ran it, and a detached launcher with that call's process namespace; launch the child
+from the session that started this one. The exceptions are a seat lane and a lane's reviewer
 (below). Any one of three signals refuses. `OPENCODE_JUNIOR_LAUNCHED=1`,
 which the launcher writes into opencode's environment and its shells inherit, is the fast path.
 `OPENCODE_SESSION_ID` naming a handle with a launch row in the agent ledger is the second; a
@@ -3770,7 +3771,7 @@ def run_continue(args):
             sys.stdout.write(text)
         return exit_code
     run_args = ['--session', args.session,
-                *model_args(model if model != role_model(role) else None), '--', message]
+                *model_args(model), '--', message]
     state.update(runs=state['runs'] + 1, status='running', agent=role, model=model,
                  started=utc_now(), ended=None, exit=None, summary=None, launcher_pid=None)
     return detach(session_path(args.session, '.json'), state,
@@ -4971,6 +4972,50 @@ def selftest_detach(expect):
                 state = read_state(session_path(U, '.json'))
                 expect('detach 11', (r.returncode, r2.stdout.split('\n')[0], state['runs']),
                        (0, f'junior {U} done o/r#3', 3))
+
+                def continued_model(*words):
+                    """Run a detached continue of U to its end; its exit code and the word after
+                    `--model` in the arguments opencode was run with, else None."""
+                    args_file = os.path.join(tmp, 'U.args')
+                    done = os.path.join(tmp, 'U.done')
+                    for path in (args_file, done):
+                        with contextlib.suppress(FileNotFoundError):
+                            os.remove(path)
+                    r = run('continue', tmp, U, message, '--detach', *words,
+                            FAKE_OPENCODE_EXPORT='1', FAKE_OPENCODE_SAY='Outcome: done',
+                            FAKE_OPENCODE_RUN=(f'ps -ww -o args= -p $PPID > '
+                                               f'{shlex.quote(args_file)}; '
+                                               f'touch {shlex.quote(done)}'),
+                            FAKE_OPENCODE_RUN_DONE=done)
+                    run('wait', U, '--timeout', '30')
+                    args = []
+                    with contextlib.suppress(FileNotFoundError):
+                        with open(args_file) as f:
+                            args = f.read().split()
+                    if '--' in args:
+                        args = args[:args.index('--')]
+                    word = args[args.index('--model') + 1] if '--model' in args else None
+                    return r.returncode, word
+
+                other = 'openrouter/deepseek/deepseek-v4.1-flash-1017'
+
+                def set_model(model):
+                    state = read_state(session_path(U, '.json'))
+                    state['model'] = model
+                    write_state(session_path(U, '.json'), state)
+
+                set_model(other)
+                code, word = continued_model('--model', FLASH)
+                expect('detach 11a a continue passes a --model equal to the route',
+                       (code, word, read_state(session_path(U, '.json'))['model']),
+                       (0, FLASH, FLASH))
+                expect('detach 11b a continue without --model passes the session\'s model',
+                       continued_model(), (0, FLASH))
+                set_model(other)
+                code, word = continued_model()
+                expect('detach 11c a continue without --model keeps a model that is not the route',
+                       (code, word, read_state(session_path(U, '.json'))['model']),
+                       (0, other, other))
 
                 r = run('wait', 'ses_' + '0' * 26)
                 expect('detach 12', (r.returncode, r.stderr.startswith(
