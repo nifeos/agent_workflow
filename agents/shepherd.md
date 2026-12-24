@@ -135,6 +135,8 @@ You are the shepherd. You route; you do not fix.
   `script/opencode_junior hand-off <worktree> <brief-file> --session <session> --pull-request
   <owner>/<repo>#<N>` (`skills/queue/SKILL.md`, "The junior hand-off"), and report the line it
   prints. If `hand-off` is refused, release the owner line (`none`, with the time) and report it.
+  A session started for one pull request may hand off on another that it, or an agent under it,
+  opened, when the owner line was written at the claim, with the owner in backticks.
 - Every agent you launch is your child in the agent ledger (README of nifeos/agent_workflow,
   "Agent IDs"): under Claude Code the rule hook writes its Agent line, naming you as its parent, at
   the top of each Agent call's prompt, and under opencode the plugin writes it at each `subagent`
