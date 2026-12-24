@@ -20,7 +20,7 @@ An issue is listed when it has a blocker and nothing below holds it:
 - another hold label, which has its own mover;
 - an open trusted `Ask:`, which `ruling.py asks` lists;
 - a blocker that has not landed, or an edge into the issue that `deps.graph` prints, which covers a
-  `Blocks:` line in another item;
+  `Blocks:` line in another item of the repository;
 - a label put on after the newest landing, since it was put on for another reason;
 - a trusted comment `Hold kept: <reason>` newer than the newest landing and the label: the owner
   has decided. A later landing puts the issue back on the list.
@@ -32,7 +32,8 @@ Name: `holds.py`, `landed` and the comment form `Hold kept:` are provisional
 
 BUGS. A deleted comment leaves no trace. A hold whose reason names its blocker only in prose has no
 blocker here and is not listed. A blocker closed without landing still blocks and is not listed. At
-most 1000 held issues are read.
+most 1000 held issues are read. A `Blocks:` line in an item of another repository is not seen,
+since `deps.graph` reads one repository.
 """
 
 import contextlib
@@ -134,6 +135,9 @@ def blockers(repo, issue, comments, since):
     nodes = native.get('nodes') if isinstance(native, dict) else None
     if not isinstance(nodes, list):
         raise config.Failure('the issue has no list of native dependencies')
+    total = native.get('totalCount')
+    if not isinstance(total, int) or isinstance(total, bool) or total > len(nodes):
+        raise config.Failure('GitHub gave only some of its native dependencies')
     found = set()
     for node in nodes:
         url = node.get('url') if isinstance(node, dict) else None
@@ -272,7 +276,7 @@ class FakeGitHub:
     def add(self, ref, pull=False, labels=(), body='', author='member', native=()):
         self.items[ref] = {
             'pull': pull, 'labels': list(labels), 'body': body, 'author': author,
-            'native': list(native), 'state': 'open', 'state_reason': None, 'closed_at': None,
+            'native': list(native), 'unread': 0, 'state': 'open', 'state_reason': None, 'closed_at': None,
             'merged_at': None, 'comments': [], 'events': [], 'long': False}
         return self.items[ref]
 
@@ -302,7 +306,8 @@ class FakeGitHub:
             found.append({'number': int(number), 'body': item['body'],
                           'labels': [{'name': name} for name in item['labels']],
                           'author': {'login': item['author'], 'is_bot': False},
-                          'blockedBy': {'nodes': nodes}})
+                          'blockedBy': {'nodes': nodes,
+                                        'totalCount': len(nodes) + item['unread']}})
         return found[::-1]
 
     def __call__(self, *args, input_text=None):
@@ -510,6 +515,14 @@ def selftest_cases(fake):
     fake.items['o/shape#1']['body'] = None
     cases.append(('8: a value of the wrong type', run('landed', 'o/shape'),
                   (1, '', 'holds.py: o/shape#1: the issue has no body\n')))
+
+    fake.add('o/cut#2')
+    fake.close('o/cut#2', t2)
+    held('o/cut', native=['o/cut#2'])
+    fake.items['o/cut#1']['unread'] = 1
+    cases.append(('8: a cut list of native dependencies', run('landed', 'o/cut'),
+                  (1, '', 'holds.py: o/cut#1: GitHub gave only some of its native '
+                          'dependencies\n')))
 
     fake.calls.clear()
     usage = [run(*argv)[0] for argv in
