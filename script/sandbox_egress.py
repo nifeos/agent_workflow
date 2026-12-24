@@ -2,9 +2,10 @@
 """Carry a sandboxed session's connections to GitHub, and refuse every other.
 
     script/sandbox_egress.py --selftest
+    script/sandbox_egress.py forward --socket PATH -- COMMAND [ARG]...
 
 This is a module: `EgressProxy` is an HTTP CONNECT proxy that listens on a Unix socket outside a
-sandbox. Nothing uses it yet. The one command checks it.
+sandbox. Nothing uses it yet. `--selftest` checks it, and `forward` runs inside the sandbox.
 
 THE HOSTS. It admits `github.com` and `api.github.com` on port 443, as exact names and never as a
 pattern or a suffix. A CONNECT proxy sees the host a client names and then carries TLS that it
@@ -28,32 +29,54 @@ outside every directory that the sandbox sees. `start()` refuses a socket direct
 symbolic link, is not a directory, is not the caller's or has any group or other permission. It
 cannot check what a sandbox mounts, so the caller has to.
 
+THE FORWARDER. `git`, `gh`, `curl` and opencode reach a proxy at a TCP address and not at a Unix
+socket. `forward` runs as the sandbox's first process. It listens on `127.0.0.1` port 3128, carries
+each connection to the socket at PATH and runs COMMAND. It sets `HTTPS_PROXY` and `https_proxy` to
+that address and `NO_PROXY` and `no_proxy` to the loopback's names, and it removes `HTTP_PROXY`,
+`http_proxy`, `ALL_PROXY` and `all_proxy`. It is no part of the boundary: a command that kills,
+replaces or goes around it reaches the same socket and gets the same answers, or reaches nothing.
+The boundary is the sandbox's lack of a network and the proxy outside. So it decides nothing,
+parses nothing and logs nothing.
+
 THE LOG. One line for each request, `<YYYY-MM-DDTHH:MM:SSZ> <method> <target> <outcome>`. It never
 holds a header, a path, a query or a byte that the request pattern did not accept. After 10000
 refused lines, one line says that further refused requests are not logged; admitted requests always
 are.
 
-EXITS. `--selftest`: 0 when every case passes, 1 otherwise. Any other use prints the synopsis and
-exits 2.
+EXITS. `--selftest`: 0 when every case passes, 1 otherwise. `forward`: the command's own exit
+code, 128 plus the number of the signal that ended it, 127 when it is not found, 126 when it cannot
+run, 2 on a usage error and 3 when the socket does not answer or the port is taken. Any other use
+prints the synopsis and exits 2.
 
 BUGS. The tunnel is TLS from end to end, so the proxy sees the host and not the path, and a session
 can send what it can read to any repository its token may write, to a gist, or to an account of its
 own on an admitted host. The name in the TLS handshake is not compared with the target, so the
 boundary is what an admitted front end serves, and GitHub can change that. Model hosts,
 `raw.githubusercontent.com`, run logs, artifacts, the cargo registry and `rustup` are refused.
-There is no idle limit and no byte count.
+There is no idle limit and no byte count. `forward` is for a network namespace of its own, because
+its port is open to every process on the same loopback, and a second one there exits 3. A program
+that reads none of the variables reaches nothing. A command that itself exits 2, 3, 126 or 127
+reads as one of the exits above. Bytes that the command wrote to a tunnel and did not wait for may
+be lost when it exits. Processes that the command leaves behind end with it when `forward` is
+process 1. As process 1, `forward` does not see a signal that arrives before its handler is
+installed, which is a fraction of a second after the container starts. The command then runs on, so
+a caller that must stop it sends the signal again.
 
-Name: provisional, minted 2026-12-24 (UTC) by lane/242-egress-proxy (#242).
+Name: provisional, minted 2026-12-24 (UTC) by lane/242-egress-proxy (#242), and `forward`, minted
+2026-12-24 (UTC) by lane/242-egress-forwarder (#242).
 """
 
 import contextlib
 import ipaddress
+import json
 import os
 import re
 import select
 import shutil
+import signal
 import socket
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -67,6 +90,11 @@ CONNECT_TIMEOUT = 15
 DRAIN_TIMEOUT = 1
 CONNECTION_LIMIT = 256
 REFUSED_LOG_LIMIT = 10000
+FORWARD_PORT = 3128
+PROXY_VARIABLES = ("HTTPS_PROXY", "https_proxy")
+NO_PROXY_VARIABLES = ("NO_PROXY", "no_proxy")
+REMOVED_VARIABLES = ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")
+NO_PROXY = "localhost,127.0.0.1,::1"
 
 REQUEST_LINE = re.compile(r"([A-Z]{1,16}) ([^ ]+) HTTP/1\.[01]", re.ASCII)
 TARGET = re.compile(r"([A-Za-z0-9.-]{1,253}):([0-9]{1,5})", re.ASCII)
@@ -359,6 +387,109 @@ class EgressProxy:
             line = f"{moment} {method} {target} {outcome}\n".encode("ascii")
             if os.write(self._log_descriptor, line) != len(line):
                 raise OSError("the log line was cut short")
+
+
+def forward_environment(environ, port):
+    """A copy of `environ` that names the forwarder at `port` as the one proxy."""
+    environment = dict(environ)
+    for name in PROXY_VARIABLES:
+        environment[name] = f"http://127.0.0.1:{port}"
+    for name in NO_PROXY_VARIABLES:
+        environment[name] = NO_PROXY
+    for name in REMOVED_VARIABLES:
+        environment.pop(name, None)
+    return environment
+
+
+def _connect_unix(path):
+    connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        connection.connect(path)
+    except BaseException:
+        connection.close()
+        raise
+    return connection
+
+
+def _carry(client, path):
+    upstream = None
+    try:
+        upstream = _connect_unix(path)
+        relay(client, upstream)
+    except (OSError, RuntimeError):
+        pass
+    finally:
+        if upstream is not None:
+            upstream.close()
+        client.close()
+
+
+def _accept_forward(listener, path):
+    while True:
+        try:
+            client, _ = listener.accept()
+        except OSError:
+            time.sleep(0.05)
+            continue
+        try:
+            threading.Thread(target=_carry, args=(client, path), daemon=True).start()
+        except RuntimeError:
+            client.close()
+
+
+def _wait_for(process):
+    """Reap every child until `process` ends, and return its exit code."""
+    # Not `process.wait()`: as process 1 the forwarder inherits every orphan in the sandbox, and
+    # each one stays a zombie until this process reaps it.
+    while True:
+        pid, status = os.wait()
+        if pid == process.pid:
+            process.returncode = os.waitstatus_to_exitcode(status)
+            return process.returncode
+
+
+def forward(path, command):
+    """Run `command` with a loopback proxy that leads to the socket at `path`: its exit code."""
+    holder = {"process": None, "signal": None}
+
+    # This does not call `poll()`, which would reap the command behind `_wait_for`. No signal is
+    # blocked while the command starts, since a child inherits a blocked mask.
+    def handle(signum, _frame):
+        process = holder["process"]
+        if process is None:
+            holder["signal"] = signum
+            return
+        if process.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(process.pid, signum)
+
+    for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(signum, handle)
+    try:
+        _connect_unix(path).close()
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.bind(("127.0.0.1", FORWARD_PORT))
+        listener.listen(64)
+        port = listener.getsockname()[1]
+        threading.Thread(target=_accept_forward, args=(listener, path), daemon=True).start()
+    except (OSError, RuntimeError) as error:
+        reason = getattr(error, "strerror", None) or error
+        print(f"sandbox egress: did not start ({reason})", file=sys.stderr)
+        return 3
+    if holder["signal"] is not None:
+        return 128 + holder["signal"]
+    try:
+        process = subprocess.Popen(command, env=forward_environment(os.environ, port))
+    except OSError as error:
+        print(f"sandbox egress: did not run {command[0]} ({error.strerror or error})",
+              file=sys.stderr)
+        return 127 if isinstance(error, FileNotFoundError) else 126
+    holder["process"] = process
+    if holder["signal"] is not None:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(process.pid, holder["signal"])
+    code = _wait_for(process)
+    return 128 - code if code < 0 else code
 
 
 # The self-test. Every case talks to the loopback and to Unix sockets in a temporary directory.
@@ -885,9 +1016,232 @@ def _resolves_once():
     _expect(sockets[0].closed and not sockets[1].closed, "the socket that failed is not closed")
 
 
+# Runs the command line in a child, so that signals and exit codes are the real ones.
+_DRIVER = """import sys
+sys.path.insert(0, sys.argv[1])
+import sandbox_egress as egress
+egress.FORWARD_PORT = 0
+{before}
+sys.exit(egress.main(sys.argv[2:]))
+"""
+
+
+def _forward(path, command, before="", **options):
+    """A child that runs `forward`, in a process group of its own."""
+    child = subprocess.Popen(
+        [sys.executable, "-I", "-B", "-c", _DRIVER.format(before=before),
+         os.path.dirname(os.path.abspath(__file__)), "forward", "--socket", path, "--", *command],
+        start_new_session=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, **options)
+
+    def end():
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(child.pid, signal.SIGKILL)
+        child.wait()
+        for pipe in (child.stdin, child.stdout, child.stderr):
+            with contextlib.suppress(OSError):
+                pipe.close()
+
+    OPENED.append(end)
+    return child
+
+
+def _finish(child, send=None):
+    """`(exit code, standard output, standard error)`."""
+    output, errors = child.communicate(send, timeout=4 * WAIT)
+    return child.returncode, output, errors
+
+
+def _ready(child):
+    _expect(select.select([child.stdout], [], [], 4 * WAIT)[0], "no `ready` in time")
+    line = child.stdout.readline()
+    _expect(line == b"ready\n", f"read {line!r} and not `ready`")
+
+
+def _shell(script):
+    return ["/bin/sh", "-c", script]
+
+
+def _python(script):
+    return [sys.executable, "-I", "-c", script]
+
+
+def _case_variables(directory):
+    _expect(FORWARD_PORT == 3128, f"the port is {FORWARD_PORT}")
+    environment = {name: "http://old.example:1"
+                   for name in ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")}
+    environment.update(PATH=os.environ.get("PATH", os.defpath), NO_PROXY="old", no_proxy="old",
+                       https_proxy="old", KEEP="1")
+    script = "import json, os; print(json.dumps(dict(os.environ)))"
+    code, output, errors = _finish(_forward(_Rig(directory).path, _python(script),
+                                            env=environment))
+    _expect(code == 0, f"exit {code}: {errors!r}")
+    found = json.loads(output)
+    proxies = {name: value for name, value in found.items() if name.lower().endswith("proxy")}
+    address = proxies.get("HTTPS_PROXY", "")
+    _expect(re.fullmatch(r"http://127\.0\.0\.1:[1-9][0-9]*", address), f"{proxies}")
+    local = "localhost,127.0.0.1,::1"
+    _expect(proxies == {"HTTPS_PROXY": address, "https_proxy": address, "NO_PROXY": local,
+                        "no_proxy": local}, f"{proxies}")
+    _expect(found.get("KEEP") == "1", "another variable did not arrive")
+
+
+_TWO_HOPS = """
+import os, socket, sys
+port = int(os.environ["HTTPS_PROXY"].rsplit(":", 1)[1])
+
+def connect(target):
+    made = socket.create_connection(("127.0.0.1", port), timeout=5)
+    made.sendall(f"CONNECT {target} HTTP/1.1\\r\\n\\r\\n".encode())
+    return made
+
+def read(connection, size):
+    data = b""
+    while len(data) < size:
+        piece = connection.recv(size - len(data))
+        assert piece, data
+        data += piece
+    return data
+
+first = connect("github.com:443")
+opened = b"HTTP/1.1 200 Connection established\\r\\n\\r\\n"
+assert read(first, len(opened)) == opened
+first.sendall(b"ping")
+assert read(first, 4) == b"pong"
+second = connect("example.net:443")
+while piece := second.recv(65536):
+    sys.stdout.buffer.write(piece)
+try:
+    socket.create_connection(("127.0.0.2", port), timeout=5)
+except ConnectionRefusedError:
+    pass
+else:
+    sys.exit("127.0.0.2 answered")
+first.shutdown(socket.SHUT_WR)
+assert read(first, 5) == b"after"
+"""
+
+
+def _case_two_hops(directory):
+    rig = _Rig(directory)
+    child = _forward(rig.path, _python(_TWO_HOPS))
+    upstream = rig.accept()
+    _expect(_read_exact(upstream, 4) == b"ping", "command to upstream")
+    upstream.sendall(b"pong")
+    _expect(upstream.recv(1) == b"", "the command's end of file did not arrive")
+    upstream.sendall(b"after")
+    code, output, errors = _finish(child)
+    _expect(code == 0, f"exit {code}: {errors[-200:]!r}")
+    _expect_answer(output, 403, "refused host")
+    _expect(rig.calls == ["github.com"], f"connected to {rig.calls}")
+    found = [line.split(" ", 1)[1] for line in rig.lines()]
+    _expect(found == ["CONNECT github.com:443 admitted",
+                      "CONNECT example.net:443 refused host"], f"{found}")
+
+
+def _case_exits(directory):
+    rig = _Rig(directory)
+    plain = os.path.join(directory, "plain")
+    with open(plain, "w", encoding="ascii") as handle:
+        handle.write("exit 0\n")
+    os.chmod(plain, 0o600)
+    ran = _shell("echo ran")
+    taken = _listener().getsockname()[1]
+    table = (("exit 37", rig.path, _shell("exit 37"), "", 37, 0),
+             ("killed", rig.path, _shell("kill -9 $$"), "", 137, 0),
+             ("not found", rig.path, [os.path.join(directory, "absent")], "", 127, 1),
+             ("not executable", rig.path, [plain], "", 126, 1),
+             ("no socket", os.path.join(directory, "absent.sock"), ran, "", 3, 1),
+             ("port taken", rig.path, ran, f"egress.FORWARD_PORT = {taken}", 3, 1))
+    for label, path, command, before, expected, lines in table:
+        code, output, errors = _finish(_forward(path, command, before))
+        _expect(code == expected, f"{label}: exit {code}: {errors[-200:]!r}")
+        _expect(len(errors.splitlines()) == lines, f"{label}: standard error {errors!r}")
+        _expect(output == b"", f"{label}: the command printed {output!r}")
+    start = ["forward", "--socket", rig.path]
+    for args in ([], ["forward"], [*start, "true"], [*start, "--"],
+                 [*start, "--verbose", "--", "true"]):
+        with open(os.devnull, "w", encoding="ascii") as quiet, contextlib.redirect_stderr(quiet):
+            code = main(args)
+        _expect(code == 2, f"{args}: {code}")
+
+
+def _case_signals(directory):
+    rig = _Rig(directory)
+    wait = _shell('trap "exit 7" TERM INT HUP; echo ready; i=0; '
+                  "while [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done")
+    for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        child = _forward(rig.path, wait)
+        _ready(child)
+        child.send_signal(signum)
+        code, _, errors = _finish(child)
+        _expect(code == 7, f"{signum.name}: exit {code}: {errors[-200:]!r}")
+
+    before_start = """
+connect = egress._connect_unix
+def signal_then_connect(path):
+    egress.os.kill(egress.os.getpid(), egress.signal.SIGTERM)
+    return connect(path)
+egress._connect_unix = signal_then_connect
+popen = egress.subprocess.Popen
+def announce(*args, **kwargs):
+    print("started", flush=True)
+    return popen(*args, **kwargs)
+egress.subprocess.Popen = announce
+"""
+    code, output, _ = _finish(_forward(rig.path, _shell("exit 0"), before_start))
+    _expect((code, output) == (143, b""), f"before the start: exit {code}, {output!r}")
+
+    during_start = """
+popen = egress.subprocess.Popen
+def start_then_signal(*args, **kwargs):
+    process = popen(*args, **kwargs)
+    egress.os.kill(egress.os.getpid(), egress.signal.SIGTERM)
+    return process
+egress.subprocess.Popen = start_then_signal
+"""
+    code, _, errors = _finish(_forward(rig.path, _shell("exec sleep 60"), during_start))
+    _expect(code == 143, f"during the start: exit {code}: {errors[-200:]!r}")
+
+
+def _case_orphans(directory):
+    other = """
+other = egress.subprocess.Popen(["/bin/sh", "-c", "exit 9"])
+egress.os.environ["OTHER"] = str(other.pid)
+"""
+    script = ("i=0; while [ $i -lt 100 ]; do kill -0 $OTHER 2>/dev/null || exit 5; "
+              "sleep 0.05; i=$((i+1)); done; exit 8")
+    code, _, errors = _finish(_forward(_Rig(directory).path, _shell(script), other))
+    _expect(code == 5, f"exit {code}: {errors[-200:]!r}")
+
+
+_UNTIL_THE_END = """
+import os, socket, sys
+port = int(os.environ["HTTPS_PROXY"].rsplit(":", 1)[1])
+print("ready", flush=True)
+sys.stdin.readline()
+try:
+    made = socket.create_connection(("127.0.0.1", port), timeout=5)
+    while made.recv(65536):
+        pass
+except ConnectionResetError:
+    pass
+"""
+
+
+def _case_gone(directory):
+    rig = _Rig(directory)
+    child = _forward(rig.path, _python(_UNTIL_THE_END))
+    _ready(child)
+    rig.proxy.stop()
+    code, _, errors = _finish(child, b"go\n")
+    _expect(code == 0, f"exit {code}: {errors[-200:]!r}")
+
+
 CASES = (_case_hosts, _case_admitted, _case_refused, _case_addresses, _case_tunnel,
          _case_no_connect, _case_failures, _case_head, _case_limit, _case_log, _case_start,
-         _case_stop, _case_loopback)
+         _case_stop, _case_loopback, _case_variables, _case_two_hops, _case_exits, _case_signals,
+         _case_orphans, _case_gone)
 
 
 def selftest():
@@ -913,7 +1267,11 @@ def selftest():
 def main(args):
     if args == ["--selftest"]:
         return selftest()
-    print("usage: script/sandbox_egress.py --selftest", file=sys.stderr)
+    if len(args) > 4 and args[:2] == ["forward", "--socket"] and args[3] == "--":
+        return forward(args[2], args[4:])
+    print("usage: script/sandbox_egress.py --selftest\n"
+          "       script/sandbox_egress.py forward --socket PATH -- COMMAND [ARG]...",
+          file=sys.stderr)
     return 2
 
 
