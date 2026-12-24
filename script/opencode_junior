@@ -101,7 +101,8 @@ pin, and the refusal says to name the snapshot in the row. A brief whose first l
 Agent line is refused: the launcher alone writes it. The title defaults to
 `junior <basename of worktree>`; with a title, opencode calls no title model.
 opencode is always given `--model`, with the model that the launcher records: `--model`, else the
-role's route, the junior's being `vercel/deepseek/deepseek-v4.1-flash-1017` as shipped. It never passes `--auto`: the agent's
+role's route, the junior's being `vercel/deepseek/deepseek-v4.1-flash-1017` as shipped. It never
+passes `--auto`: the agent's
 permissions deny every tool they do not allow, so nothing asks.
 
 `continue` first runs `opencode session export <session>` in the worktree and refuses, with exit 2
@@ -763,12 +764,10 @@ launched session the check trusts the caller's environment: `AGENT_WORKFLOW_LEDG
 them. A stale pid that another launcher without a row now has is still signalled. The names `stop`,
 `STOP_MARK`, `run_stop`, `with_stop_mark` and `stopped_by` are provisional, minted 2026-12-24 (UTC)
 by lane/276-stop-session.
-An agent ID minted by a session
-without the host's variables, for a junior that a pass then starts, has the shipped model in the
-agent ledger. The session's state has the right one.
-A run reads the launcher's checked copy of the route file, not the host's file. The rule does not
-contain a session of the same user, which can write the copy, as the paragraph on the caller's
-interpreter says.
+An agent ID minted by a session without the host's variables, for a junior that a pass then starts,
+has the shipped model in the agent ledger. The session's state has the right one. A run reads the
+launcher's checked copy of the route file, not the host's file. The rule does not contain a session
+of the same user, which can write the copy, as the paragraph on the caller's interpreter says.
 `opencode run` with stdin left open hangs at start with no output, so the launcher gives it
 /dev/null. `--model` other than the default runs without a pinned provider unless
 `opencode/opencode.json` pins it. The cost line is opencode's own sum at the price opencode holds
@@ -6510,6 +6509,14 @@ def selftest_routes(expect):
         expect('routes: a foreground continue with --model',
                continued(FLASH, FLASH, '--model', FLASH_STRONG),
                (0, FLASH_STRONG, FLASH_STRONG, plain(FLASH_STRONG), ''))
+        expect('routes: a continue with --model after the host\'s routes are gone says nothing',
+               continued(moved, moved, '--model', FLASH),
+               (0, FLASH, FLASH, plain(FLASH), ''))
+        got = continued(CLAUDE_OPUS, CLAUDE_OPUS)
+        expect('routes: a foreground continue of a Claude Opus session is refused',
+               (*got[:4], got[4].split('\n')[0]),
+               (1, None, CLAUDE_OPUS, '',
+                'opencode_junior: a Claude Code session is not continued; start a new one'))
 
     with tempfile.TemporaryDirectory() as tmp:
         selftest_host_routes(expect, tmp)
@@ -6651,6 +6658,19 @@ def selftest_host_routes(expect, tmp):
     expect('routes: a continue of a session that began on the shipped route stays there',
            (model_word(at), told), (FLASH, trailer_note(trailer(FLASH))))
 
+    for flags in (('--detach',), ()):
+        write_state(os.path.join(sessions, session + '.json'),
+                    {'session': session, 'worktree': os.path.realpath(tree), 'agent': AGENT,
+                     'model': moved, 'runs': 1, 'status': 'ended', 'pull_request': 'o/r#1'})
+        run('continue', tree, session, brief, *flags, **both)
+        if flags:
+            run('wait', session, '--timeout', '30')
+        at, told = seen(session)[:2]
+        expect(f'routes: a continue of a session on the host\'s route {flags}',
+               (model_word(at), told),
+               (moved, trailer_note('Co-Authored-By: DeepSeek V4.1 Flash 1214 '
+                                    '<noreply@deepseek.com>', True)))
+
     orchestrator = load_orchestrator()
     state_path = os.path.join(env['XDG_STATE_HOME'], 'agent_workflow', 'orchestrator.json')
     held = mint_session()
@@ -6717,11 +6737,15 @@ def selftest_host_routes(expect, tmp):
                        'cache': {'read': 0, 'write': 0}}}
     idle = {'tokens': dict(info['tokens'], input=0)}
     costs = []
-    for found in (dict(info, cost=0), dict(info, cost=0.25), info, dict(idle, cost=0)):
+    none, cache = idle['tokens'], idle['tokens']['cache']
+    alone = [dict(none, **{count: 1}) for count in ('input', 'output', 'reasoning')]
+    alone += [dict(none, cache=dict(cache, **{count: 1})) for count in ('read', 'write')]
+    for found in (dict(info, cost=0), dict(info, cost=0.25), info, dict(idle, cost=0),
+                  *({'tokens': tokens, 'cost': 0} for tokens in alone)):
         text = summary([{'sessionID': 's'}], 0, '/l.jsonl', found, '/none')[0]
         costs.append(next(line for line in text.split('\n') if line.startswith('cost ')))
     expect('routes: the cost of a run with and without a price', costs,
-           ['cost unknown', 'cost 0.25', 'cost unknown', 'cost 0'])
+           ['cost unknown', 'cost 0.25', 'cost unknown', 'cost 0', *['cost unknown'] * 5])
 
 
 def selftest_hand_off(expect):

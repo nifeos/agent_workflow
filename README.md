@@ -413,12 +413,18 @@ names at that moment, and the provider is in both forms of `opencode.json`.
 **What happens to sessions in either undo.**
 
 - One that is running goes on with the model it began with until it ends, and no edit of the files
-  moves it. It also keeps the environment it began with, and so does each run that it starts,
-  detached ones included; such a run takes `repo-owner.toml` as it is then, and the route file as
-  the running session began with it. So after the undo of step 1 a running session can still start a
-  run on the gateway. The gateway is out of use only when no session's state is `running` with a
-  gateway model. When the gateway is down, end it with `script/opencode_junior stop`. A pass that is
-  running when the drop-in goes keeps the variables until it ends.
+  moves it. It also keeps the route file it began with, and so does each run that it starts. So a
+  junior engineer or a repository owner that it launches as a subagent still runs on the gateway
+  after the undo, whatever model the session itself runs on, and no state shows it. The gateway is
+  out of use only when every opencode session that began with the files, and every run that such a
+  session started, has ended. A pass that is running when the drop-in goes keeps the variables until
+  it ends.
+- When the gateway is down, end the sessions that run on it. For a junior engineer:
+  `script/opencode_junior stop <session> --parent <uuid>`, with the uuid of the agent that started
+  it, which `script/agent_id show <session>` prints. `stop` refuses a repository owner that a pass
+  started, since it has no parent. A person ends that one by sending SIGTERM to the `launcher_pid`
+  in its state file, after `ps -ww -o args= -p <launcher_pid>` has shown `script/opencode_junior`
+  with that session or its repository. The launcher then ends the whole run.
 - After the undo of step 1, the next `continue` of a session that began on the gateway, such as a
   junior sent back to work, runs on the role's shipped route, says so on stderr, and its note names
   that route's trailer. After the undo of step 2 alone, a continued owner session stays on the
@@ -454,9 +460,9 @@ with `--model` runs on the model it names.
   on both providers shows only the Vercel part, as if it were the whole. For a lane with any run on
   the gateway, leave `--api-usd` out of `script/trial_cost`: the cell is then `missing`, and never
   `0`.
-- Before the address, or the gateway's name for the model, changes in the files, let the sessions on
-  the gateway end: a run that they start would take the new `repo-owner.toml` with their old route
-  file.
+- Before the address, or the gateway's name for the model, changes in the files, let the sessions
+  that began with the files end: a run that they start would take the new `repo-owner.toml` with
+  their old route file.
 - A gateway that answers 402 ends the run at once, and the pass then reports `credit refused` and
   starts nothing new on any provider for 30 minutes, the roles on Vercel included, since it keeps
   one judgment for all opencode runs.
