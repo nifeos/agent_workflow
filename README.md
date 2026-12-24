@@ -1101,6 +1101,11 @@ back.
 one account and 3 for one item. The record is `agent_workflow/intake.json` under `$XDG_STATE_HOME`,
 or `~/.local/state`. Nothing starts the role yet.
 
+`agents/intake/scripts/intake_read.py` prints the session's item and its newest 20 comments as a
+person sees them, each line of their text behind `| `, and records what it removed. It takes no
+target. The item is cut at 16,000, a comment at 4,000 and the output at 24,000, counted as bytes
+plus 16 a line. A pull request's diff, commits and reviews are not read.
+
 ## Starting context
 
 Every agent starts with a good deal in context before it reads its brief (#40): the system prompt,
