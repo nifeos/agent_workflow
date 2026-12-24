@@ -6511,7 +6511,6 @@ def selftest_routes(expect):
                continued(FLASH, FLASH, '--model', FLASH_STRONG),
                (0, FLASH_STRONG, FLASH_STRONG, plain(FLASH_STRONG), ''))
 
-
     with tempfile.TemporaryDirectory() as tmp:
         selftest_host_routes(expect, tmp)
 
@@ -10786,7 +10785,8 @@ def selftest_recovered(expect):
         ('no idle', [user, turn()]),
         ('the only idle before the answer', [user, idle(), turn()]),
         ('idle failed then succeeded', [user, turn(), idle('failed'), idle()]),
-        ('idle interrupted then succeeded', [user, turn(), idle('interrupted'), idle()])]
+        ('idle interrupted then succeeded', [user, turn(), idle('interrupted'), idle()]),
+        ('idle succeeded then failed', [user, turn(), idle(), idle('failed')])]
     for label, messages in ran:
         expect(f'not recovered: {label}', told(messages), False)
     for label, messages, events in (
@@ -10803,7 +10803,8 @@ def selftest_recovered(expect):
             ('an answer made after the end', [user, turn(4000), idle()], None),
             ('a message that is not an object', [*good, 5], None),
             ('no time', [user, {'type': 'assistant', 'finish': 'stop'}, idle()], None),
-            ('a time that is a text', [user, turn('2000'), idle()], None)):
+            ('a time that is a text', [user, turn('2000'), idle()], None),
+            ('an error in the same millisecond', good, [error(2000)])):
         expect(f'not recovered: {label}', told(messages, events), False)
     for label, document in (('no export', None), ('no messages', {'info': {}}),
                             ('messages that are not a list', {'messages': {}})):
