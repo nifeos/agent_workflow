@@ -377,15 +377,15 @@ on the pull request. A session which the launcher started cannot start
 it: it ends its report with `STOP sonnet-fallback on <owner>/<repo>#<N>` instead. When the first
 event was lost, the `sonnet` route of `script/stale_lanes` finds such a lane at each sweep.
 
-A pass starts it on the STOP, after an answered plan or final review and after its junior's end,
-and releases the owner line of an ended junior first (`script/orchestrator_sonnets.py`, "THE SONNET
+A pass starts it on the STOP, after an answered plan or final review and after its junior's end, and
+releases the owner line of an ended junior first (`script/orchestrator_sonnets.py`, "THE SONNET
 SENIORS"). After a refusal, a run that Claude Code did not start, or a lane it holds, it tries again
 after 60 minutes, and the reason is in `pass.log`. When only a person or another agent can clear the
 reason, a pass also posts one `Ask:` on the pull request and adds `blocked`
 (`script/orchestrator_asks.py`), and the lane waits for its ruling. The repository owner reads it as
 any other ask: it clears a cause that an agent can clear, such as a missing `Security: no` line, by
-the test in `script/senior_model`, and then posts the ruling. It records no row. The table is for a
-start that a session, a shell or a shepherd makes:
+the test in `script/senior_model`, and then posts the ruling. A pass records no row. The table is
+for a start that a session, a shell or a shepherd makes:
 
 | outcome | next |
 |---|---|
