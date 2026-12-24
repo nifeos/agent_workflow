@@ -988,6 +988,7 @@ def arm_facts():
         'jobs': {7: [{'id': 70, 'name': 'arm / judge', 'conclusion': 'success'},
                      {'id': 71, 'name': 'arm / act', 'conclusion': 'success'}]},
         'logs': {70: arm_log()},
+        'log_code': 0,
         'state': {'draft': False, 'merge_state': 'BLOCKED', 'armed': False, 'queue': None,
                   'failed': []},
         'settings': {'mergeCommitAllowed': False, 'squashMergeAllowed': True,
@@ -1011,8 +1012,7 @@ def arm_of(facts, command=('arm-run', TARGET_NAME)):
     def run(args):
         if args[:5] == ['run', 'view', '-R', 'o/r', '--job'] and args[6:] == ['--log']:
             reads.append('log')
-            found = facts['logs'][int(args[5])]
-            return failing(args) if found is None else said(0, found)
+            return said(facts['log_code'], facts['logs'][int(args[5])], 'HTTP 502: Bad Gateway')
         reads.append('jobs' if '/jobs?' in args[-1] else args[1])
         return said(0, json.dumps(answers[tuple(args)]))
 
@@ -1124,7 +1124,7 @@ def arm_run_cases(add):
     case('closed', f'closed {t}', lambda f: f['pull'].update(state='closed'), 5)
     case('not Dependabot', f'refused {t} someone',
          lambda f: f['pull'].update(user={'login': 'someone'}), 6)
-    case('the log read fails', '', lambda f: f['logs'].update({70: None}), 1)
+    case('the log read fails', '', lambda f: f.update(log_code=1), 1)
     case('no snapshot', '', lambda f: f.update(state=None), 1)
     case('101 runs', '', lambda f: f.update(total=101), 1)
     add('arm-run, bad target', arm_of(arm_facts(), ('arm-run', 'o/r'))[0], ('', 2))
