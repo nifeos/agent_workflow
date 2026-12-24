@@ -2048,13 +2048,33 @@ def _case_refusals(temporary):
                 name.startswith(failure_session + "-")
                 for name in os.listdir(environment_dir)):
             return "a failed start left its environment file"
-    if host_files:
+    if sys.platform.startswith("linux") and os.uname().machine in MACHINES:
         signal_root = os.path.join(temporary, "signal-root")
         signal_session = "selftest-signal-" + os.urandom(4).hex()
         plan = dataclasses.replace(_case_plan(temporary), root=signal_root,
                                    session_dir=os.path.join(signal_root, signal_session),
                                    chdir=os.path.join(signal_root, signal_session))
-        environment_dir = os.path.join(runtime_parent, RUNTIME_NAME, "environment")
+        # Stand-ins for what the host may lack, so that these runs of `start` need no podman.
+        runtime_stand_in = os.path.join(temporary, "runtime")
+        os.mkdir(runtime_stand_in, 0o700)
+        seccomp_stand_in = os.path.join(temporary, "seccomp-source.json")
+        with open(seccomp_stand_in, "w", encoding="utf-8") as handle:
+            json.dump({"syscalls": []}, handle)
+        present = (PODMAN, CONMON, CRUN, CATATONIT, seccomp_stand_in)
+        real = {name: globals()[name] for name in
+                ("_check_system_file", "_podman_files", "SECCOMP_SOURCE")}
+        real_stat = os.stat
+
+        def stand_in_files(*arguments):
+            return {name: path.replace(runtime_parent, runtime_stand_in, 1)
+                    if path.startswith(runtime_parent + "/") else path
+                    for name, path in real["_podman_files"](*arguments).items()}
+
+        def stand_in_stat(path, *arguments, **keywords):
+            return real_stat(runtime_stand_in if path == runtime_parent else path,
+                             *arguments, **keywords)
+
+        environment_dir = os.path.join(runtime_stand_in, RUNTIME_NAME, "environment")
         seen = {}
         stub = {}
         removals = []
@@ -2088,6 +2108,10 @@ def _case_refusals(temporary):
         saved_remove = globals()["_remove_container"]
         saved_init = CATATONIT
         subprocess.Popen = StubPopen
+        globals().update(_podman_files=stand_in_files, SECCOMP_SOURCE=seccomp_stand_in,
+                         _check_system_file=lambda path: path in present or
+                         real["_check_system_file"](path))
+        os.stat = stand_in_stat
         globals()["_remove_container"] = record_removal
         try:
             for label, sent, result, calls, exit_code in (
@@ -2123,6 +2147,8 @@ def _case_refusals(temporary):
                 return f"a held lock gave exit {code}, {said!r}"
         finally:
             subprocess.Popen = saved_popen
+            os.stat = real_stat
+            globals().update(real)
             globals()["_remove_container"] = saved_remove
             globals()["CATATONIT"] = saved_init
         if not seen.get("environment_file"):
@@ -2169,7 +2195,9 @@ def _case_container(temporary):
             for _arguments, keywords in calls:
                 if keywords.get("env") != _podman_environment(files, os.getuid()) or \
                         keywords.get("start_new_session") is not True or \
-                        keywords.get("timeout") != 60:
+                        keywords.get("timeout") != 60 or \
+                        any(keywords.get(name) != subprocess.DEVNULL
+                            for name in ("stdin", "stdout", "stderr")):
                     return f"{outcomes}: a command is run with {keywords}"
             if errors.getvalue() != said:
                 return f"{outcomes}: standard error is {errors.getvalue()!r}"
