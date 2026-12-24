@@ -180,8 +180,8 @@ never replaced by a default. `agents/README.md` carries the same table.
 
 `flash_host`, in `[host]` of the host's policy file (`~/.config/agent_workflow/orchestrator.toml`),
 names what on the Vercel AI Gateway serves both Flash models. It covers every run that
-the launcher starts or continues on that machine, and the subagents inside them. No host
-outside the value is ever tried.
+the launcher starts or continues on that machine, and the subagents inside them. No other host is
+tried for these two models.
 
 | value | what pays |
 |---|---|
@@ -194,9 +194,9 @@ values that are allowed. To allow another host, add a value to `FLASH_HOSTS` in
 `script/orchestrator.py`.
 
 With `token-pass-then-deepinfra` the gateway moves a call on to DeepInfra after any error from the pass:
-the used-up month, but also a rate limit or an overload. That call spends credit although the pass
-still has some left, and it pays for its whole input uncached, about 0.01 USD for 100,000 tokens. The
-next call tries the pass first again. The launcher turns the gateway's session affinity off for this,
+the used-up month or, on the smaller plan, the used-up 5-hour window, but also a rate limit or an
+overload. That call spends credit although the pass may still have some left, and it pays for its
+whole input uncached, about 0.01 USD for 100,000 tokens. The next call tries the pass first again. The launcher turns the gateway's session affinity off for this,
 which would otherwise keep a session on DeepInfra after one such call. When the pass renews, it pays
 again by itself.
 
@@ -272,6 +272,8 @@ before a rollback to a commit that does not have the key.
   It carries no pin, so the gateway chooses its host, and it can spend prepaid credit when there is
   any, whatever `flash_host` says.
 - A run on another model that a person names with `--model`, such as one on OpenRouter.
+- A subagent call that names another model in its `model` argument. That model has no pin, so the
+  gateway chooses its host, and it can spend prepaid credit, whatever `flash_host` says.
 - The canary ("The canary"), which stays on `token-pass` and fails while the pass is used up.
 
 ## The rule hook
