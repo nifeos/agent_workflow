@@ -696,14 +696,14 @@ RETURNS"). It starts the Sonnet senior of a lane with `STOP sonnet-fallback` on 
 answered review and after its junior's end (`script/orchestrator_sonnets.py`, "THE SONNET SENIORS"),
 and, over a `claude_seniors` of 0, the Opus senior of a security lane after an answered review and
 after its junior's end ("THE OPUS SENIORS" there). Where only a person or another agent can clear
-what stops the start of a Sonnet senior, it asks on the pull request. It returns a senior while a
-sweep runs too, and an agent that routes an ended junior itself runs `script/orchestrator take
-<session>` first. A pass calls no model and waits for no run. A person runs it, or the timer below,
-once a person has turned that on. Like `pause` and `start`, it is refused inside a session the
-launcher started. `script/orchestrator pass --dry-run` prints what a pass would do, starts nothing
-and is allowed there. `script/orchestrator status` also prints the last pass, and `checkout not
-moved since <time> (<why>)` when passes have not moved the checkout for more than 30 minutes. That
-line does not say that the checkout is behind main.
+what stops the start of a Claude senior, Sonnet or Opus, it asks on the pull request. It returns a
+senior while a sweep runs too, and an agent that routes an ended junior itself runs
+`script/orchestrator take <session>` first. A pass calls no model and waits for no run. A person runs
+it, or the timer below, once a person has turned that on. Like `pause` and `start`, it is refused
+inside a session the launcher started. `script/orchestrator pass --dry-run` prints what a pass would
+do, starts nothing and is allowed there. `script/orchestrator status` also prints the last pass, and
+`checkout not moved since <time> (<why>)` when passes have not moved the checkout for more than 30
+minutes. That line does not say that the checkout is behind main.
 
 A pass that leaves work waiting with no slot free keeps the slots that this work needs: for 10
 minutes the launcher refuses new work those slots, so that a new lane does not take one before the

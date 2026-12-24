@@ -79,7 +79,7 @@ request>` for each review it starts, one line for each record, `junior <session>
 `skip <session> <reason>`, `queued <session> <lane>` or `queued foreground <lane>` for each queued
 start, `return <session> <pull request>` for each senior it returns to a lane, `sonnet <session>
 <pull request>` for each Sonnet senior, `opus <session> <pull request>` for each Opus senior, `asked
-<pull request> <cause>` for each ask it posts about a Sonnet senior, `sweep <session>` for the sweep
+<pull request> <cause>` for each ask it posts about a Claude senior, `sweep <session>` for the sweep
 that was due, `watch <session> <pull request>` for each watch run it starts, `hold
 <repository>#<number>` for each repository it puts on hold, one line `seat <session> <repository>`
 for each owner it starts, and then the line it adds to `pass.log`. `pass --dry-run`

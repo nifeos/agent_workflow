@@ -8945,8 +8945,8 @@ def selftest(junior, module):
                         gh = Board(one)
                         r = passing(gh)
                         got.append((r.commands.calls, entries(), opus_parts(r),
-                                    gh.reads == empty.reads))
-            expect('opus at a bound of 0', got, [([], {}, [], True)] * 4)
+                                    gh.reads == empty.reads, gh.posts))
+            expect('opus at a bound of 0', got, [([], {}, [], True, [])] * 4)
 
             got = {}
             for case, one in (
@@ -9039,8 +9039,7 @@ def selftest(junior, module):
                        ([], [], [f'opus-held 1 ({sonnet_pr} it has more files than one read '
                                  'shows)']))
                 r = passing(gh, returning(), at=later(30))
-                expect('opus release refused rests', opus_parts(r),
-                       [f'opus-rests 1 ({sonnet_pr})'])
+                expect('opus release refused rests', opus_parts(r), [])
 
             did_not_start = 'Claude Code did not start the senior-engineer: x'
 
@@ -9131,7 +9130,7 @@ def selftest(junior, module):
                 held_now = [f'opus-held 1 ({sonnet_pr} 2 runs did not move it)']
                 expect('opus two runs over a release', (given_up_at, seen),
                        ([62], [ran_once, [f'opus-released {sonnet_pr}'], ran_once, held_now,
-                               held_now]))
+                               []]))
 
             def opus_dry(gh, commands):
                 before = read('pass.json')
@@ -9182,7 +9181,8 @@ def selftest(junior, module):
                 'security-body': 'its body says Security: yes'}
             refusals = dict(security_reasons, **{'class-line': (
                 'its body has no Security: no line; apply the test in script/senior_model, then '
-                'add the line or start an Opus senior')})
+                'add the line or start an Opus senior'), 'list': (
+                'it has more files than one read shows')})
 
             def refusing(message):
                 return Commands({('start', tree): refuse(message)})
@@ -9197,7 +9197,8 @@ def selftest(junior, module):
             def told(gh):
                 """The causes of the asks that `gh` was sent, by their `Cause:` lines; a text
                 that is no cause stands for itself."""
-                by_text = {text: key for key, text in asks.CAUSES.items()}
+                by_text = {asks.cause_text(kind, key): key
+                           for kind in asks.NAMES for key in asks.CAUSES}
                 found = [re.search(r'^Cause: (.*)\.$', one[2], re.MULTILINE)[1]
                          for one in gh.posts if one[0] == 'comment']
                 return [by_text.get(text, text) for text in found]
@@ -9308,43 +9309,6 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                        (len(opus_starts_in(r)), before == gh.posts, len(before), gh.unexpected),
                        (1, True, 2, []))
 
-            got = {}
-            for case in ('no worktree', 'two runs', 'three refusals'):
-                with lanes(seniors=case != 'no worktree', claude_seniors=1):
-                    if case == 'no worktree':
-                        senior_ran(worktree=gone)
-                    gh = Board(secure())
-                    if case == 'no worktree':
-                        read_before = 0
-                        r = passing(gh)
-                    elif case == 'two runs':
-                        passing(gh)
-                        senior_ran('s', tree, junior.CLAUDE_OPUS, 0)
-                        senior_ran('t', tree, junior.CLAUDE_OPUS, 0)
-                        read_before = len(gh.reads)
-                        r = passing(gh, at=later(61))
-                    else:
-                        for minutes in (0, 61):
-                            passing(gh, refusing('nope'), at=later(minutes))
-                        read_before = len(gh.reads)
-                        r = passing(gh, refusing('nope'), at=later(122))
-                    got[case] = (gh.posts, any('query=' + proof_query in call
-                                               for call in gh.reads[read_before:]),
-                                 'failed' in entries()[sonnet_key], gh.unexpected,
-                                 [part for part in opus_parts(r)
-                                  if part.startswith(('opus-held', 'opus-failed'))] != [])
-            expect('ask never about an Opus lane', got,
-                   dict.fromkeys(got, ([], False, False, [], True)))
-
-            with lanes(claude_seniors=1):
-                one, state = handed_off()
-                gh = ManyFiles(one)
-                r = passing(gh, returning())
-                expect('ask never about a refused Opus release',
-                       (gh.posts, gh.unexpected,
-                        [part for part in opus_parts(r) if part.startswith('opus-held')] != []),
-                       ([], [], True))
-
             with lanes(seniors=False):
                 senior_ran(worktree=gone)
                 gh = Board(lane())
@@ -9368,8 +9332,9 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                     'class-line']
             expect('ask causes of the real security test',
                    ([asks.cause_of(one) for one in found],
-                    [asks.cause_of('sonnet senior refused: ' + one) for one in found]),
-                   (want, want))
+                    [asks.cause_of('sonnet senior refused: ' + one) for one in found],
+                    [asks.cause_of('opus senior refused: ' + one) for one in found]),
+                   (want, want, want))
 
             with lanes():
                 gh = Board(lane())
@@ -9655,6 +9620,153 @@ Recommendation: B, because the Sonnet senior may not have a security lane.
                        (gh.posts == both(text), f'Event: `junior {sid("e")} None`.' in
                         text.split('\n'), gh.unexpected),
                        (True, True, []))
+
+            # -- the asks about an Opus lane --
+
+            opus_event = f'plan-review {review_url}'
+            opus_worktree_text = """Ask: how does this lane go on, since an unattended pass cannot start its Claude Opus senior?
+
+Background: the lane is security work, its Claude Opus senior is due, and nothing else moves it. A pass tries again once a `Ruling:` answers this comment. It does not ask twice about one cause of one event.
+
+Cause: the host that runs the pass has no worktree of the lane.
+
+Event: `plan-review https://github.com/nifeos/r/pull/3#r9`.
+
+Options:
+- A. Clear the cause, then post the ruling, and a pass starts the Opus senior. For a missing worktree, add one of the branch on that host. For two seniors that ended, say in the ruling what is left to do. For three refused starts, read the log of the pass on that host and remove the reason it gives. For a list that is too long, divide the pull request. Cost to reverse: nothing outside this pull request.
+- B. A person takes the lane over with a Claude Opus senior that the person starts, and puts the new owner on the owner line before the ruling is posted. Cost to reverse: nothing outside this pull request.
+- C. Close the pull request. Cost to reverse: reopening it.
+
+Recommendation: A, because the work so far stays and only this cause holds it.
+"""
+
+            def asked_parts(result):
+                return [part for part in result.parts if part.startswith('ask')]
+
+            got, want = {}, {}
+            for key in ('worktree', 'runs', 'starts', 'list'):
+                with lanes(seniors=key != 'worktree', claude_seniors=1):
+                    if key == 'worktree':
+                        senior_ran(worktree=gone)
+                    gh = Board(secure())
+                    commands = [Commands()]
+                    if key == 'list':
+                        commands = [refusing('opus senior refused: ' + refusals[key])]
+                    elif key == 'starts':
+                        commands = [refusing('nope') for _ in range(3)]
+                    if key == 'runs':
+                        passing(gh)
+                        senior_ran('s', tree, junior.CLAUDE_OPUS, 0)
+                        senior_ran('t', tree, junior.CLAUDE_OPUS, 0)
+                        results = [passing(gh, at=later(61))]
+                    else:
+                        results = [passing(gh, one, at=later(61 * index))
+                                   for index, one in enumerate(commands)]
+                    named = any('needs-architect' in str(part)
+                                for call in (*gh.posts, *gh.calls) for part in call)
+                    got[key] = (gh.posts, asked_parts(results[-1])[-1:], named, gh.unexpected)
+                    want[key] = (both(asks.opus_text(key, opus_event)),
+                                 [f'asked 1 ({sonnet_pr} {key})'], False, [])
+            expect('ask each cause of an Opus lane', got, want)
+            expect('ask whole text of an Opus lane',
+                   [one[2] for one in got['worktree'][0] if one[0] == 'comment'],
+                   [opus_worktree_text])
+
+            with lanes(claude_seniors=1):
+                one, state = handed_off()
+                gh = ManyFiles(one)
+                r = passing(gh, returning())
+                event = f"junior {state['session']} {state['ended']}"
+                expect('ask about a refused Opus release',
+                       (gh.posts, [part for part in opus_parts(r) if part.startswith('opus')],
+                        gh.edits, gh.unexpected),
+                       (both(asks.opus_text('list', event)),
+                        [f'opus-held 1 ({sonnet_pr} it has more files than one read shows)'], [],
+                        []))
+
+            with lanes(seniors=False, claude_seniors=1):
+                senior_ran(worktree=gone)
+                gh = Board(secure())
+                passing(gh)
+                seen = [opus_parts(passing(gh, at=later(minutes))) for minutes in (61, 122)]
+                posted = [list(gh.posts)]
+                gh.put(secure(comments=ruled(gh), labels=['blocked']))
+                seen.append(opus_parts(passing(gh, at=later(183))))
+                posted.append(list(gh.posts))
+                os.remove(os.path.join(folder(module), 'pass.json'))
+                seen.append(opus_parts(passing(gh, at=later(244))))
+                posted.append(list(gh.posts))
+                held_part = [f'opus-held 1 ({sonnet_pr} no worktree)']
+                expect('ask of an Opus lane once, and again after a ruling',
+                       (seen, posted, gh.unexpected),
+                       ([[], [], held_part, held_part],
+                        [both(asks.opus_text('worktree', opus_event))] * 3, []))
+
+            got = {}
+            for message in (f'a senior already runs or waits on {sonnet_pr}',
+                            f'a Claude senior already runs on {sonnet_pr}',
+                            '1 Claude Code seniors run and this host allows 1'):
+                with lanes(claude_seniors=1):
+                    gh = Board(secure())
+                    starts = [len(opus_starts_in(passing(
+                        gh, refusing(f'opus senior refused: {message}'), at=later(61 * index))))
+                        for index in range(4)]
+                    got[message] = (starts, gh.posts, 'failed' in entries()[sonnet_key],
+                                    gh.unexpected)
+            expect('ask not about an Opus lane that moves', got,
+                   dict.fromkeys(got, ([1] * 4, [], False, [])))
+
+            got, want = {}, {}
+            for case, key, lanes_fields in (
+                    ('after security-file', 'security-file', {'claude_seniors': 1}),
+                    ('after worktree', 'worktree', {'claude_seniors': 1, 'seniors': False})):
+                with lanes(**lanes_fields):
+                    if key == 'worktree':
+                        senior_ran(worktree=gone)
+                    gh = Board(lane(comments=[stop_comment, plan_wait], reviews=[reviewed()]))
+                    passing(gh, refused_for(key) if key in refusals else None)
+                    senior_ran(worktree=gone)
+                    put_back(gh, ruled(gh), ['blocked', 'security'], [reviewed()])
+                    passing(gh, at=later(61))
+                    got[case] = (gh.posts, gh.unexpected)
+                    want[case] = ([*both(asks.sonnet_text(key, opus_event, True)),
+                                   *both(asks.opus_text('worktree', opus_event))], [])
+            expect('ask of the one kind does not count for the other', got, want)
+
+            got, want = {}, {}
+            for case, change in (
+                    ('owner', lambda gh: gh.put(secure(owner='claude-code@h/y'))),
+                    ('ready', lambda gh: gh.put(secure(draft=False))),
+                    ('not security', lambda gh: gh.put(secure(stated='Security: no'))),
+                    ('ask', lambda gh: gh.put(secure(
+                        comments=[plan_wait, said('Ask: which?', 11, 40)])))):
+                with lanes(seniors=False, claude_seniors=1):
+                    senior_ran(worktree=gone)
+                    gh = Changed(secure())
+                    gh.change = change
+                    r = passing(gh)
+                    got[case] = (any('query=' + proof_query in call for call in gh.reads),
+                                 gh.posts, asked_parts(r), gh.unexpected)
+                    want[case] = (True, [], [], [])
+            expect('ask read again before the post of an Opus lane', got, want)
+
+            with lanes(seniors=False, claude_seniors=1):
+                senior_ran(worktree=gone)
+                gh = Board(secure())
+                before = read('pass.json')
+                r = passing(gh, dry=True)
+                expect('ask of an Opus lane in a dry run',
+                       ([line for line in r.lines if line.startswith('would ask')], gh.posts,
+                        read('pass.json') == before, gh.unexpected),
+                       ([f'would ask {sonnet_pr} worktree'], [], True, []))
+
+            with lanes(claude_seniors=1):
+                gh = Board(secure())
+                passing(gh)
+                r = passing(gh, at=later(30))
+                expect('opus rests after a start',
+                       (len(opus_starts_in(r)), opus_parts(r)),
+                       (0, [f'opus-rests 1 ({sonnet_pr})']))
 
             # -- the kept slots --
 
