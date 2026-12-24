@@ -696,8 +696,9 @@ It also runs `stop` against detached and foreground runs of `fake_opencode`: the
 run and `wait` saying who stopped it, each refusal (another agent, a grandparent, no parent, a run
 that has ended, one only minted and an unknown one), a launched session held to its own runs over a
 made-up process table with an opencode and a Claude Code senior, no second signal within the limit,
-the mark written before the signal, a launcher the table does not show, a mark of an earlier run,
-and the parser.
+the mark written before the signal, a launcher the table does not show, a signal that is not
+permitted, a launcher that is gone at the signal, a damaged orchestrator state, a ledger that cannot
+be read, a mark of an earlier run, and the parser.
 
 It also runs the following of the promoted commit over stand-ins for `enter`, `keep`, `line` and
 `execv`: which commands ask, a paused fleet, the arguments of the `exec`, its failures, where each
@@ -6864,6 +6865,51 @@ def selftest_stop(expect):
                 expect('stop: no process found', (got, sent, mark(session)),
                        (f'cannot tell which process runs session {session}; nothing signalled', [],
                         None))
+
+                def refused_after(signalled):
+                    """What `stop` says of a held session when `kill_process` is `signalled`."""
+                    session = locked()
+                    stopping = stand_in(session, lambda *a: fake_pid)
+
+                    def kill_process(target, signum):
+                        signalled()
+
+                    stopping.kill_process = kill_process
+                    return session, refusal(session, parent, table={}, stopping=stopping, grace=0)
+
+                def denied():
+                    raise PermissionError
+
+                def vanished():
+                    os.close(held.pop())
+                    raise ProcessLookupError
+
+                session, got = refused_after(denied)
+                expect('stop: a signal that is not permitted is refused', got,
+                       f'may not signal pid {fake_pid}')
+
+                session, got = refused_after(vanished)
+                expect('stop: a launcher that is gone at the signal has ended', got, None)
+
+                session = locked()
+                damaged = os.path.join(tmp, 'damaged.json')
+                with open(damaged, 'w', encoding='utf-8') as f:
+                    f.write('[]\n')
+                del sent[:]
+                got = refusal(session, parent, table={}, state_path=damaged,
+                              stopping=stand_in(session, lambda *a: fake_pid), grace=0)
+                expect('stop: a damaged orchestrator state is refused', (got, sent),
+                       (f'{damaged}: the state is not an object', []))
+
+                ledger = os.environ['AGENT_WORKFLOW_LEDGER']
+                os.environ['AGENT_WORKFLOW_LEDGER'] = tmp
+                try:
+                    got = refusal(session, parent, table={},
+                                  stopping=stand_in(session, lambda *a: fake_pid), grace=0)
+                finally:
+                    os.environ['AGENT_WORKFLOW_LEDGER'] = ledger
+                expect('stop: a ledger that cannot be read is refused', (got, sent),
+                       (f'cannot read the agent ledger {tmp}: Is a directory', []))
 
                 session = mint_session()
                 ended = {'session': session, 'launcher_pid': fake_pid, 'exit': 'signal SIGTERM'}
