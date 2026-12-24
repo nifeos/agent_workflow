@@ -267,6 +267,15 @@ def slot(record, junior, module, passes, policy):
     why they cannot be had, or None. The slot counts under the cap of the agent that started the
     run. On leaving, the row goes, unless a launcher has made it its own."""
     session, path = record['session'], module.default_state_path()
+
+    def leave():
+        # in one hold of the lock: a launcher may take the row over at this moment
+        with module.locked(path):
+            state = module.load_state(path)
+            state['rows'] = [row for row in state['rows']
+                             if (row.get('session'), row.get('pid')) != (session, os.getpid())]
+            module.save_state(path, state)
+
     if junior.launcher_running(session):
         yield 'a launcher runs it'
         return
@@ -286,17 +295,12 @@ def slot(record, junior, module, passes, policy):
     except (junior.Failure, module.Error) as err:
         why = str(err)
     except BaseException:
-        module.release(session)
+        leave()
         raise
     try:
         yield why
     finally:
-        # in one hold of the lock: a launcher may take the row over at this moment
-        with module.locked(path):
-            state = module.load_state(path)
-            state['rows'] = [row for row in state['rows']
-                             if (row.get('session'), row.get('pid')) != (session, os.getpid())]
-            module.save_state(path, state)
+        leave()
 
 
 @contextlib.contextmanager
@@ -730,6 +734,20 @@ def selftest(expect, junior, module, passes, stopping, say, scratch, person):
                                                 module.load_policy(announce=False)):
             pass
         expect('resume slot: an unforeseen error leaves no row', module.snapshot()['rows'], [])
+
+    with host() as made:
+        made.run('a', 1)
+        module.set_gate(module.STARTED)
+
+        def taken_then_broken(*_words):
+            module.register_pid(name('a'), os.getppid())
+            raise OSError('no disk')
+        made.patch(junior, 'claim_directory', taken_then_broken)
+        with contextlib.suppress(OSError), slot(made.record(), junior, module, passes,
+                                                module.load_policy(announce=False)):
+            pass
+        expect('resume slot: an unforeseen error leaves the row of a launcher that took it over',
+               [row['pid'] for row in module.snapshot()['rows']], [os.getppid()])
 
     def with_row(letter, owner='o', **fields):
         def change(made):
