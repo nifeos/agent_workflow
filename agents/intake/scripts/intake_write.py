@@ -178,7 +178,7 @@ def _escaped(text):
 
 def _comment(answers, record, pull_request, accepted_label):
     """The whole comment. Each line that holds the agent's text begins with a fixed label."""
-    outside_comment = record['kind'] != 'comment'
+    whole_item = record['kind'] != 'comment'
     removed = ', '.join(f'{name} {record["removed"][name]}' for name in visible_text.CLASSES
                         if record['removed'].get(name))
     in_full = 'no, some of the item was cut, left out or not rendered' if record['partial'] \
@@ -188,21 +188,21 @@ def _comment(answers, record, pull_request, accepted_label):
     blocks = [OPENING, f'**Answer:** {_escaped(answers["reply"])}']
     if answers['missing']:
         blocks.append(f'**Still needed:** {"; ".join(map(_escaped, answers["missing"]))}')
-    if outside_comment and answers['duplicate_of'] is not None:
+    if whole_item and answers['duplicate_of'] is not None:
         blocks.append(f'**Possible duplicate:** #{answers["duplicate_of"]}')
     blocks += ['Checked by the script:',
                f'- **Hidden text removed before reading:** {removed or "nothing"}\n'
                f'- **Read in full:** {in_full}',
                'Judged by the agent, which read this text and can be misled by it:']
     judged = [f'- **Summary:** {_escaped(answers["summary"])}']
-    if outside_comment:
+    if whole_item:
         lane = ', in a security lane' if answers['security'] else ''
         judged += [f'- **Reproduction:** {REPRODUCTION[answers["reproduction"]]}',
                    f'- **If accepted:** {answers["size"]} work in {record["repository"]}{lane}']
     words = ', '.join(SUSPICIOUS[one] for one in answers['suspicious'])
     judged.append(f'- **Suspicious:** {words or "nothing seen"}')
     blocks.append('\n'.join(judged))
-    if outside_comment:
+    if whole_item:
         accept = ACCEPT_PULL_REQUEST if pull_request else ACCEPT_ISSUE.format(label=accepted_label)
         blocks.append(f'**To accept:** {accept}')
     return '\n\n'.join(blocks)
