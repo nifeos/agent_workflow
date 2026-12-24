@@ -1640,10 +1640,10 @@ Limits:
 "Asking for a ruling"). When the label is added in this repository,
 `.github/workflows/needs-architect-gate.yml` runs `agents/repo-owner/scripts/ruling.py gate` on the
 item. It keeps the label when the newest `Ask:` by someone who can write to the repository carries
-a valid `Fails the two-way test:` line, and otherwise replaces it with `blocked` and says so in a
-comment. In both cases it removes an `architect-ruled` left from an earlier ruling. `ruling.py asks
-<owner>/<repo>` lists the asks that wait on the repository's owner, and the labelled items
-whose reason the owner audits.
+a valid `Fails the two-way test:` line and a valid `Standing rulings:` line, and otherwise replaces
+it with `blocked` and says so in a comment. In both cases it removes an `architect-ruled` left
+from an earlier ruling. `ruling.py asks <owner>/<repo>` lists the asks that wait on the repository's
+owner, and the labelled items whose reason the owner audits.
 
 ## Landed holds
 
