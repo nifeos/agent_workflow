@@ -106,6 +106,8 @@ is left behind. `script/rehearsal --list` prints its scenarios:
   later a pass says that it would ask the provider, and a `probe` that is answered ends the hold. It
   fails when a refusal makes no hold, when anything starts while it stands, or when an answer does
   not end it.
+- `local-fault`: three seats end with an error that is not the provider's, such as of opencode's
+  database, and a pass still starts work. It fails when such an error counts as a refusal.
 - `host-restarts`: a seat and its lane are killed, as a restart of the host ends them, while the
   start of a second seat is queued. Both runs stay listed as dead, and the next `drain` takes their
   slots back and starts the queued seat; nothing resumes an interrupted run
@@ -138,8 +140,8 @@ file.
 
 What it cannot show: whether a model follows its definition, or which issues it judges to belong
 together. No junior runs, so the hand-off is not rehearsed. Of `script/orchestrator pass` only the
-dry run is run, in `provider-refuses` and `slots-kept`, since a real pass refuses to run inside a
-session the launcher started and a scenario must pass there; `reviewer-refused` runs
+dry run is run, in `provider-refuses`, `local-fault` and `slots-kept`, since a real pass refuses
+to run inside a session the launcher started and a scenario must pass there; `reviewer-refused` runs
 `script/review_wait next` and `script/opencode_junior drain` in place of a pass. Its returning
 senior is a child process of the shepherd's script, since the stand-in for opencode has no
 `subagent` tool. `inbox.py`, `read.py`, `ruling.py`, `holds.py` and `deps.py migrate` are not run;
@@ -507,7 +509,8 @@ with `--model` runs on the model it names.
   starts nothing new on any provider for 30 minutes, the roles on Vercel included, since it keeps
   one judgment for all opencode runs.
 - A gateway that answers 429 or 503 is asked again by opencode with no limit. A shortage that lasts
-  until the run's timeout ends as `exit timeout`, which the pass reads as `refused` too.
+  until the run's timeout ends as `exit timeout`, which the pass reads as `refused` too when the
+  run had no answered turn.
 - When the provider's entry is missing or the gateway is away, no other provider is tried.
 - An agent ID minted by a session without the variables, for a junior that a pass then starts, has
   the shipped model in the agent ledger. The session's state has the right one.
@@ -1195,6 +1198,8 @@ A pass ends without a start when the fleet is paused, when the checkout that hol
 on a branch, when it moved the checkout, when its checkout has changes or could not be moved, when
 no slot is free, when the daily limit is used up, when the last runs do not show that the provider
 answers (after the waiting reviews), or when GitHub's hourly allowance is low.
+Only an error of the provider, or a time limit with no answered turn, counts against the provider,
+and the line of the pass then names the run and the error.
 `script/orchestrator_pass.py` states each limit and what each refusal of `junior-start` and `drain`
 does to a pass, and every pass adds one line to `pass.log`, beside the orchestrator's state file.
 

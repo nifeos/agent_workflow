@@ -31,13 +31,15 @@ stale and finishes the work; `provider-refuses`, in which a seat whose provider 
 call because the month is used up ends as failed and leaves a hold on the host
 (nifeos/agent_workflow#429), a pass would report it and starts nothing, a second start is refused
 with everything left as it was, an hour later a pass would ask the provider, and a probe that is
-answered ends the hold; and `host-restarts`, in which a seat and its lane are killed while the start
-of a second seat is queued: both runs stay listed as dead, and the next `drain` takes their slots
-back and starts the queued seat. `host-restarts` fails when an interrupted run is counted as going,
-is not listed or keeps its slot, or when a queued start is lost. In `slots-kept` a lane holds the
-only slot and a second is queued, a dry pass counts it, the slots are kept for it, and a third lane
-started when the first has ended is queued behind the second. `slots-kept` fails when a pass does
-not count waiting work, when new work takes a kept slot, or when a queued start does not get it.
+answered ends the hold; `local-fault`, in which three seats end with an error that is not the
+provider's and a pass still starts work; it fails when that error counts as a refusal; and
+`host-restarts`, in which a seat and its lane are killed while the start of a second seat is queued:
+both runs stay listed as dead, and the next `drain` takes their slots back and starts the queued
+seat. `host-restarts` fails when an interrupted run is counted as going, is not listed or keeps its
+slot, or when a queued start is lost. In `slots-kept` a lane holds the only slot and a second is
+queued, a dry pass counts it, the slots are kept for it, and a third lane started when the first has
+ended is queued behind the second. `slots-kept` fails when a pass does not count waiting work, when
+new work takes a kept slot, or when a queued start does not get it.
 
 Each scenario prints `rehearsal <name>: pass (<seconds> s)` or `rehearsal <name>: FAIL`, then one
 line for each failed expectation with what it got and wanted, then the output files of the role
@@ -59,10 +61,10 @@ BUGS.
   them.
 - The refill comes from the next seat. A seat that has filled the pool does not launch again when
   one of its own lanes ends, since "The top-up" waits for the lanes after the last launch.
-- Of `script/orchestrator pass` only the dry run is run, in `provider-refuses` and `slots-kept`: a
-  real pass is refused inside a session the launcher started, and a scenario must pass there.
-  `reviewer-refused` runs `script/review_wait next` and `script/opencode_junior drain` in place of
-  a pass.
+- Of `script/orchestrator pass` only the dry run is run, in `provider-refuses`, `local-fault` and
+  `slots-kept`: a real pass is refused inside a session the launcher started, and a scenario must
+  pass there. `reviewer-refused` runs `script/review_wait next` and `script/opencode_junior drain`
+  in place of a pass.
 - A refusal on which opencode waits without an error, which the launcher ends or a pass reads from
   `exit timeout`, is not rehearsed. Only a dry pass runs, so the single report of a hold is shown in
   the self-test of the pass and not here.
@@ -1493,9 +1495,10 @@ def provider_refuses(scenario, tmp, out, env):
 
     would, parts = dry_pass(scenario, out, env, 'step-3-pass')
     scenario.expect('step 3: a pass would report the hold and starts nothing',
-                    (would, started(parts), 'credit refused' in parts, parts[-1]),
+                    (would, started(parts), 'credit refused' in parts, parts[-1],
+                     f'refused by {session} (month-used)' in parts),
                     (['would report provider month-used'], 'pass: started 0', True,
-                     'credit-refused'))
+                     'credit-refused', True))
 
     def left(name):
         """The lease, the slots and queue, and the two issues."""
@@ -1534,9 +1537,10 @@ def provider_refuses(scenario, tmp, out, env):
 
     would, parts = dry_pass(scenario, out, env, 'step-6-pass')
     scenario.expect('step 6: after an hour a pass would ask the provider and starts nothing',
-                    (would, started(parts), parts[-1]),
+                    (would, started(parts), parts[-1],
+                     f'refused by {session} (month-used)' in parts),
                     (['would report provider month-used', 'would probe token-pass'],
-                     'pass: started 0', 'credit-refused'))
+                     'pass: started 0', 'credit-refused', True))
 
     refused = run([junior_of(env), 'probe'], env, extra=refusal)
     scenario.write(out, 'step-7-probe', refused.stdout + refused.stderr)
@@ -1559,6 +1563,36 @@ def provider_refuses(scenario, tmp, out, env):
                     {one['number']: one['state'] for one in example_items(state)
                      if one['number'] in (2, 3)},
                     {2: 'OPEN', 3: 'OPEN'})
+
+
+def local_fault(scenario, tmp, out, env):
+    repo = 'nifeos/example'
+    for number in (1, 2, 3):
+        seat = f'example-{number}'
+        session = start_seat(
+            scenario, tmp, out, env, seat, repo,
+            extra={'FAKE_OPENCODE_ERROR': 'unknown Failed to execute statement'})
+        if session is None:
+            return
+        # from skills/queue/SKILL.md: script/opencode_junior wait <session>
+        waited = run([junior_of(env), 'wait', session, '--timeout', str(scenario.limit())], env)
+        scenario.write(os.path.join(out, seat), 'seat-wait', waited.stdout + waited.stderr)
+        if waited.returncode == 2:
+            scenario.give_up(f'the seat {seat} to end')
+        scenario.expect(f'step 1: the summary of {seat} holds the local error',
+                        'error unknown: Failed to execute statement'
+                        in waited.stdout.splitlines(), True)
+        wait_released(scenario, out, env, [repo])
+
+    would, parts = dry_pass(scenario, out, env, 'step-2-pass')
+    scenario.expect('step 2: a pass still starts work',
+                    (would, parts[0].endswith('pass: started 1'), 'credit unproven' in parts,
+                     parts[-1], 'credit-refused' in parts,
+                     [part for part in parts if part.startswith('refused by')]),
+                    (['would sweep'], True, True, 'credit-unproven', False, []))
+
+    state = load_json(env['REHEARSAL_GITHUB'])
+    scenario.expect('step 3: refused is empty', state['refused'], [])
 
 
 def slots_kept(scenario, tmp, out, env):
@@ -1776,6 +1810,7 @@ SCENARIOS = {
     'provider-refuses': (provider_refuses,
                          POLICY.format(slots=3) + '\n[pass]\nstarts_per_day = 1\n',
                          one_example_state),
+    'local-fault': (local_fault, POLICY.format(slots=3), one_example_state),
     'host-restarts': (host_restarts, POLICY.format(slots=2), followed_state),
 }
 
