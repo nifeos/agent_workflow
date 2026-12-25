@@ -665,6 +665,8 @@ LAUNCHED = {50: (1, ['sh', 'selftest']),
             1: (0, ['python3', 'script/opencode_junior', 'start', '/w', '/b'])}
 
 # A second process: it enters, starts a child of its own, then `exec`s and waits for its stdin.
+# The child waits for a file, or for that file's folder to go: the scratch folder is removed
+# right after the file is written, and a child that missed it would hold our stderr open.
 ENTERS = """
 import importlib.machinery, importlib.util, os, subprocess, sys
 sys.dont_write_bytecode = True
@@ -679,7 +681,8 @@ module.load('stable').run_gh = refuse
 module.enter(sys.argv[2], True)
 waits = ('import os, sys, time\\n'
          'end = time.time() + 600\\n'
-         'while not os.path.exists(sys.argv[1]) and time.time() < end:\\n'
+         'while (not os.path.exists(sys.argv[1]) and os.path.isdir(os.path.dirname(sys.argv[1]))\\n'
+         '       and time.time() < end):\\n'
          '    time.sleep(0.02)\\n')
 child = subprocess.Popen([sys.executable, '-I', '-c', waits, sys.argv[3]],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
