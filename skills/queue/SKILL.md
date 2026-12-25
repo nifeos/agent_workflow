@@ -135,7 +135,9 @@ Rules:
   handle while you have a UUID is yours: take it again with the UUID. A line that names another
   agent by a handle is refused as missing its UUID; its owner takes it again with the UUID, and
   anyone else stops and reports it. Any other owner is live until the maintainer or the shepherd
-  releases it: stop and report the line.
+  releases it: stop and report the line. An owner that the brief of a pass names as ended
+  (`idle-lane`) is released: take the line from it, with `--from` that owner. When the line names
+  anyone else by then, stop and report it.
 - **Take** the lane: rewrite the line with your owner and the time (`script/pull_request_body owner
   <owner>/<repo>#<N> --from <the owner you read, or none when the line has no owner part> --to <your
   owner>`, which leaves the rest of the body unchanged and refuses (exit 3) when another agent has
@@ -157,9 +159,10 @@ Rules:
   `script/stale_lanes` prints `release` for a stale one and `leave` for a live one, and neither for a
   pull request whose own author is not trusted. On `release` the shepherd reads the pull request
   again, posts `Owner stale: <owner> idle since <time>; released`, with the newest of those times,
-  sets the owner to `none`, and routes the pull request in the same turn as one that nobody owns. One
-  that is armed and can still move is left to the queue, and a fork's owner line is never read this
-  way.
+  sets the owner to `none`, and routes the pull request in the same turn as one that nobody owns. A
+  line that ends in `waiting a comment was edited by another account` is the exception: the shepherd
+  releases the owner and goes no further (`agents/shepherd.md`, "Stalled lanes"). One that is armed
+  and can still move is left to the queue, and a fork's owner line is never read this way.
 - **Juniors** work under the owner their brief names: the senior's, or in a bracketed lane their
   own string. They read the line, confirm it, and never rewrite it or set `lane.owner`. Where the
   rule hook is wired, it lets a `junior-engineer` commit under an owner whose UUID is among its
@@ -559,6 +562,7 @@ threads-open row instead of arming it. List the threads with the first query in
 | a draft | read its hold paragraph (`Held on`, `Blocked on:`, `Blocked-by:`, `needs-architect` and its `Ask:` comment); every item it waits on needs a mover. A stalled draft ("The stalled draft") gets an ask, never a lane. A reviewed draft is never held for demand: route it to finish and merge |
 | a decision, an architect fork included | the item carries an ask (`skills/writing/SKILL.md`, "Asking for a ruling"); put one on it when it has none. With `needs-architect`, park it `parked: architect <the ask's URL>`; without, the repository owner reviews it at its next turn, and the row is `parked: sweep (owner ask)`. Never route it to a lane before its ruling |
 | a credential, a bench session or a crates.io step | report to the maintainer and park it; never route these to a lane. A bench session runs under `bench-operator` (`agents/bench-operator.md`), with the architect at the desk |
+| a senior ended on an open draft and left no `WAITING`, `STOP` or open `Ask:` line | a pass on its host starts the next senior ten minutes later, where the draft has no hold and its owner line names nobody else (`script/orchestrator_idle.py`). The repeats end at two such starts in 24 hours, or at six senior starts of any kind |
 | the waiter on a session started with `--agent senior-engineer` or `--agent lane` exits 0 (`script/agent_id show <session>` names its `agent_type`) | first, before any line is read: when the waiter's output says `Claude Code did not start the <who>`, record `parked: sweep (sonnet start)` and start nothing in this turn. Then, when the pull request is armed or has merged, do nothing, whatever its older lines say; otherwise read its newest `WAITING` or `STOP` line by a trusted author (below) that is newer than the start the output's last line names ("The junior waiter"): `WAITING junior-start <session>` starts that junior ("The junior hand-off"); `WAITING junior <session>` starts that junior's waiter; `WAITING watch <owner>/<repo>#<N>` starts a watch run ("The watch run"); `WAITING plan-review` or `WAITING final-review` does nothing, since the `review` route takes it; `STOP sonnet-fallback` starts the Sonnet senior ("The Sonnet senior"), which a pass does too, so do it only where no timer runs; anything else goes to the maintainer |
 | the waiter on a session started with `--agent shepherd` exits 0 (`script/agent_id show <session>` names its `agent_type` `shepherd`) | read its last message as a shepherd report: start each `WAITING watch` line and each `WAITING junior-start` line it names, start the Sonnet senior for each `STOP sonnet-fallback on <pull request>` line ("The Sonnet senior") where no timer runs, since a pass does it otherwise, and report every maintainer item; no other senior is launched from a report |
 | the junior waiter exits 0 (`junior <session> done`, `stopped` or `failed`) | run `script/orchestrator take <session>` ("The junior waiter"), and only when "The junior waiter" lets you go on: release the junior's owner (`none`, with the time), then launch a fresh `senior-engineer` on the lane's arm (`sonnet` when the pull request carries a `STOP sonnet-fallback` line, `opus` for a security lane, else `flash`) with the waiter's whole output as its brief, and nothing about marking ready or arming (below the table); a `sonnet` arm starts as "The Sonnet senior" says, where no timer runs, since a pass starts it otherwise; a shepherd under opencode reports a security lane's senior, or an `opus` arm, to the maintainer instead of launching it; or a pass does it, for an end that nobody took in ten minutes, or whose taker started no senior within five, and starts the `sonnet` arm, or the `flash` arm on a lane that a Flash senior specified, the latter with a brief that says when that senior may mark ready and arm ("The junior waiter"); a returning Flash senior's start that is queued or finds its worktree busy waits for the next sweep, as "The junior waiter" says |
@@ -819,14 +823,27 @@ The same workflow puts a second label on a pull request that conflicts with its 
 BEHIND, is armed with a failing required check, or is a draft whose body has no `Blocked on:` line.
 It takes the label off when none of these holds. The caller's `blocked-label` input names the label.
 
-- `nifeos/agent_workflow` passes `stuck`. There `stuck` holds nothing, and nobody adds it or takes
-  it off by hand. The workflow never touches `blocked` there, so `blocked` is a hold that somebody
-  set. Take it off only when its reason is over, such as an `Ask:` whose ruling lets the work go on
-  or a blocker that has merged, and say so in a comment. When no comment by a trusted author
-  ("Routing") and no line of the body gives a reason, leave it on: the draft can be a stalled one
-  (below).
-- A repository whose caller names no label gets `blocked`. There the label alone does not say
-  whether somebody holds the pull request. The asks and the hold lines do.
+- **The sweep puts `stuck`** where the caller passes `stuck`, as `nifeos/agent_workflow` does, or
+  names no label and pins a crate-workflows release after v36. There `stuck` holds nothing, and
+  nobody adds it or takes it off by hand. The workflow never touches `blocked` there, so `blocked`
+  is a hold that somebody set. Take it off only when its reason is over, such as an `Ask:` whose
+  ruling lets the work go on or a blocker that has merged, and say so in a comment. When no comment
+  by a trusted author ("Routing") and no line of the body gives a reason, leave it on: the draft can
+  be a stalled one (below).
+- **The sweep puts `blocked`** where the caller passes `blocked`, or names no label and pins v36 or
+  an earlier release. There the label alone does not say whether somebody holds the pull request.
+  The asks and the hold lines do.
+- **The sweep puts neither** where the caller names this repository's own older workflow, as
+  `nifeos/nife`, `nifeos/record`, `nifeos/basalt` and `nifeos/nifeos.org` do, or where the
+  repository has no sweep. There `blocked` is a hold that somebody set, as in the first case.
+
+When a repository's pin moves past v36, no run takes off a `blocked` that an earlier one put on. The
+repository's owner reads each open pull request that carries it and takes it off when no reason
+remains (`docs/stale-pull-requests.md` in crate-workflows). Until then it counts as a hold.
+
+To see which holds, read the caller on the default branch, the file in `.github/workflows/` whose
+`uses:` names a `stale-pull-requests.yml`: the repository that owns that workflow, the
+`blocked-label` input, and the release in the comment after the pin.
 
 The word `stuck` that `script/dependency_verdict arm-run` prints ("Dependency reviews") is not this
 label: it says that the arm workflow ran twice and did not arm the pull request. Neither `arm-run`
@@ -848,7 +865,9 @@ of these hold:
   person newer than its newest `Ask:` (a line that starts `Ruling:`, or a heading that starts
   `Ruling`).
 
-A stalled draft is a decision nobody has written down. The sweep's shepherd writes it: it reads the
+A pass returns a draft whose senior ended on its host with no line, at most twice in 24 hours
+(`script/orchestrator_idle.py`), so one that still fits this list after two hours is one that no pass
+has returned. A stalled draft is a decision nobody has written down. The sweep's shepherd writes it: it reads the
 comments again just before posting, then puts an ask on the pull request
 (`skills/writing/SKILL.md`, "Asking for a ruling") from the newest review's open findings, with what
 to do about each, or from the specification and the last comment when there is no review. The row
@@ -870,11 +889,11 @@ hold, with a comment counted only from a trusted author ("Routing"):
   purpose, the newest run of every check but `lint` is SUCCESS, SKIPPED or NEUTRAL, and `lint` failed
   with `draft: lint not run`;
 - it has no hold ("Arming, per repository") but the draft itself, so no review thread on it is
-  unresolved. In `nifeos/nife` the `lint` above is no hold either. In `nifeos/agent_workflow` the
-  `blocked` label is a hold until its reason is over, and `stuck` is not a hold. In any other
-  repository `blocked` alone is not a hold here ("The stuck label"). A `Blocked on:` line in prose
-  also holds the draft while what it names has not happened. `nothing`, or only the marking ready or
-  the arming that this section does, does not hold it;
+  unresolved. In `nifeos/nife` the `lint` above is no hold either. `stuck` is not a hold. Where the
+  sweep puts `blocked` ("The stuck label"), that label alone is not a hold here either. In every
+  other repository `blocked` is a hold until its reason is over. A `Blocked on:` line in prose also
+  holds the draft while what it names has not happened. `nothing`, or only the marking ready or the
+  arming that this section does, does not hold it;
 - it has no `Ask:` that waits for its ruling, no review wait that nobody has answered, and no brief,
   comment or body line that keeps the arming for someone.
 
