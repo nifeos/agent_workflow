@@ -697,12 +697,14 @@ def assess(node, now, minutes, local_host=None):
     only for an unanswered `plan-review ` or `final-review ` wait, for an answered one whose newest
     review is unread (`review_unread`), and when it waits for a Sonnet senior (`waits_for_sonnet`),
     where `sonnet` is true, the reason None and `answered` False; the last two not with the
-    `needs-bench` label, and with the `needs-architect` label it is skipped. The reason comes from
-    the newest event by a trusted author that states a WAITING line, else the body (`timed_events`
-    and `waiting_state`); `waited` is `waited_owners`
-    of the uncut line the reason comes from. The reason is `cut_reason` of that line and never
-    carries an ` answered` suffix; `answered` is the boolean `waiting_state` returns, measured
-    against the body's time for a body wait.
+    `needs-bench` label, and with the `needs-architect` label it is skipped. When another account
+    edited a comment (`edited_comment`), no event is read: the reason is `EDITED_COMMENT`, `arm` and
+    `sonnet` are False, and an owner of `none` is accepted unless the pull request carries
+    `needs-architect`. Otherwise the reason comes from the newest event by a trusted author that
+    states a WAITING line, else the body (`timed_events` and `waiting_state`); `waited` is
+    `waited_owners` of the uncut line the reason comes from. The reason is `cut_reason` of that line
+    and never carries an ` answered` suffix; `answered` is the boolean `waiting_state` returns,
+    measured against the body's time for a body wait.
     """
     if not node.get('number'):
         return None
@@ -2015,6 +2017,10 @@ def selftest():
                 [edited(wait_said, smelter)], labels=labelled(label))), edited_line)
         check(58, 'a stale remote owner is released first', listed(far(comments={'nodes': [
             edited(comment('Pushed.', '2026-12-13T09:00:00Z'), smelter)]})), by_remote(
+                150, released + ' waiting a comment was edited by another account'))
+        check(58, 'a stale remote owner is released while a check runs', listed(far(
+            comments={'nodes': [edited(comment('Pushed.', '2026-12-13T09:00:00Z'), smelter)]},
+            rollup=rollup(check_runs=[('IN_PROGRESS', 1)]))), by_remote(
                 150, released + ' waiting a comment was edited by another account'))
         check(58, 'a live remote owner keeps the lane', route(
             'claude-code@anvil/a1', st('unknown'), [], 180, reason=EDITED_COMMENT, remote=True),

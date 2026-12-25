@@ -173,8 +173,9 @@ each open draft whose last senior on this host ended and left nothing to wait fo
 (`script/orchestrator_idle.py`, "THE RULE"): no `WAITING`, `STOP` or open `Ask:`, no comment that
 another account edited, no hold in its labels or body, and an owner line that names nobody else. It
 leaves the owner line as it is, starts none while a sweep runs, and starts at most `IDLE_RETURNS` on
-one pull request in 24 hours, within `RETURN_LIMIT` senior starts of any kind. It prints `idle <session> <pull request>` for each, and
-`idle-held <pull request> (over the limit)` in each pass while only a limit holds the lane.
+one pull request in 24 hours, within `RETURN_LIMIT` senior starts of any kind. It prints `idle
+<session> <pull request>` for each, and `idle-held <pull request> (over the limit)` in each pass
+while only a limit holds the lane.
 
 THE SONNET SENIORS. After the returns and before the sweep, a pass starts the Claude Sonnet senior
 of each lane that is due, or releases the lane for the next pass (`script/orchestrator_sonnets.py`,
