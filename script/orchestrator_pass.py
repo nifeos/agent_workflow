@@ -1615,12 +1615,12 @@ def ended_juniors(junior, module, state, memory, now):
 
 
 def senior_starts(junior, pull_request, states=None):
-    """The times at which a session of a senior role that names `pull_request` started, by
-    `states`, or by the session states read now."""
+    """The times at which a session of a senior role that names `pull_request`, compared in lower
+    case, started, by `states`, or by the session states read now."""
     times = (parse_time(state.get('started'))
              for state in (session_states(junior) if states is None else states)
              if state.get('agent') in junior.LANE_ROLES
-             and state.get('pull_request') == pull_request)
+             and str(state.get('pull_request')).lower() == pull_request.lower())
     return [at for at in times if at is not None]
 
 
