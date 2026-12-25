@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+"""Read and write a pull request's body, and refuse a write that would undo another's change.
+
+    script/pull_request_body read <owner>/<repo>#<N> FILE
+    script/pull_request_body write <owner>/<repo>#<N> FILE
+    script/pull_request_body owner <owner>/<repo>#<N> --from OWNER --to OWNER
+    script/pull_request_body --selftest
+
+A session that writes a body from an old copy removes what another wrote since, such as its owner
+line. `read` writes the body to FILE and to FILE.base. `write` sends FILE, and refuses when the
+body is no longer the text in FILE.base, when FILE names another owner than FILE.base does, or when
+FILE holds text the rule hook refuses in `gh pr edit --body-file`; after it, FILE.base holds FILE.
+`owner` changes only the owner and its time on the first line, and only from the owner `--from`
+names. OWNER is `none` or `<harness>@<host>/<agent>`. Two texts are the same when they are equal
+after CRLF becomes LF and white space at the end is dropped.
+
+Exit 0 when done or when there is nothing to do, 1 for a failure (a failed `gh` included), 2 for
+a usage error, and 3 for a refusal, when nothing was sent. `--selftest` uses no network and
+prints `pull_request_body selftest: <n> cases pass`, or one line per failure on stderr and exit 1.
+
+BUGS. GitHub has no conditional write of a body, so an edit that lands between the last read,
+which `write` and `owner` make just before they send, and the send is still lost: about a second,
+not the minutes between an agent's own read and its write. Two sessions that take a free lane in
+that second both read success, so read the line again after taking it. An edit made on
+github.com, or with `gh pr edit`, is not checked. `write` compares the whole body, so a change
+anywhere refuses it: it does not merge.
+
+The name `pull_request_body` is provisional.
+"""
+
+import contextlib
+import datetime
+import difflib
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+
+TARGET = re.compile(r'(?P<repo>[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+)#(?P<number>[0-9]+)')
+OWNER_PART = re.compile(r'\*\*Owner:\*\*[ \t]*`?([^`\s]+)`?'
+                        r'(?:[ \t]+since[ \t]+[0-9][0-9TZ:.+\-]*)?')
+
+
+def loaded_hook():
+    """`script/hooks/refuse-rule-breaks` as a module, without writing `__pycache__`."""
+    saved = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        path = os.path.join(HERE, 'hooks', 'refuse-rule-breaks')
+        loader = importlib.machinery.SourceFileLoader('refuse_rule_breaks', path)
+        spec = importlib.util.spec_from_loader('refuse_rule_breaks', loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
+
+
+def run_gh(args, body=None):
+    """The stdout of `gh` with `args`, `body` on its stdin, or RuntimeError with its stderr."""
+    out = subprocess.run(['gh', *args], capture_output=True,
+                         input=None if body is None else body.encode('utf-8'))
+    if out.returncode != 0:
+        raise RuntimeError(out.stderr.decode('utf-8', 'replace').strip()
+                           or f'gh: exit {out.returncode}')
+    return out.stdout.decode('utf-8')
+
+
+def gh_pr(gh, verb, target, *flags, body=None):
+    repo, number = TARGET.fullmatch(target).group('repo', 'number')
+    return gh(['pr', verb, number, '--repo', repo, *flags], body)
+
+
+def present_body(target, gh):
+    return json.loads(gh_pr(gh, 'view', target, '--json', 'body'))['body'] or ''
+
+
+def send(target, body, gh):
+    gh_pr(gh, 'edit', target, '--body-file', '-', body=body)
+
+
+def normalized(text):
+    return text.replace('\r\n', '\n').rstrip()
+
+
+def owner_of(body):
+    """The owner the first line of `body` names, or None."""
+    matched = OWNER_PART.search(body.split('\n', 1)[0])
+    return matched.group(1) if matched else None
+
+
+def load(path):
+    with open(path, encoding='utf-8', newline='') as source:
+        return source.read()
+
+
+def save(path, text):
+    with open(path, 'w', encoding='utf-8', newline='') as sink:
+        sink.write(text)
+
+
+def fail(status, message):
+    print(f'pull_request_body: {message}', file=sys.stderr)
+    return status
+
+
+def command_read(target, path, gh):
+    body = present_body(target, gh)
+    save(path, body)
+    save(path + '.base', body)
+    print(f'read {target} to {path}; owner {owner_of(body) or "missing"}')
+    return 0
+
+
+def command_write(target, path, gh):
+    if not os.path.exists(path + '.base'):
+        return fail(1, f'{path}.base does not exist: `read` first')
+    text, base = load(path), load(path + '.base')
+    if not text.strip():
+        return fail(1, f'{path} is empty')
+    hook = loaded_hook()
+    if hook.marker_in(text):
+        return fail(1, hook.message('attribution'))
+    if hook.trailer_mismatch(text):
+        return fail(1, hook.message('trailer-address'))
+    if owner_of(base) and owner_of(text) != owner_of(base):
+        return fail(3, f'{path} names owner {owner_of(text) or "missing"}, and the body it was '
+                       f'read from names {owner_of(base)}: change the owner with `owner`')
+    present = present_body(target, gh)
+    if normalized(present) == normalized(text):
+        save(path + '.base', text)
+        print(f'{target} already holds this text')
+        return 0
+    if normalized(present) != normalized(base):
+        fail(3, f'the body of {target} changed since it was read; nothing sent')
+        for line in difflib.unified_diff(normalized(base).split('\n'),
+                                         normalized(present).split('\n'),
+                                         'as read', 'now', lineterm=''):
+            print(line, file=sys.stderr)
+        print('`read` it into another file and make the edit again there', file=sys.stderr)
+        return 3
+    send(target, text, gh)
+    save(path + '.base', text)
+    print(f'wrote {target}')
+    return 0
+
+
+def command_owner(target, old, new, gh):
+    body = present_body(target, gh)
+    line, newline, rest = body.partition('\n')
+    if not line.startswith('**Lane:**'):
+        return fail(1, f'the first line of {target} does not start with `**Lane:**`')
+    matched = OWNER_PART.search(line)
+    owner = matched.group(1) if matched else 'none'
+    if owner == new:
+        print(f'{target} already names {new}')
+        return 0
+    if owner != old:
+        return fail(3, f'{target} names {owner}, not {old}; nothing sent')
+    now = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%MZ')
+    part = f'**Owner:** `{new}` since {now}'
+    if matched:
+        line = line[:matched.start()] + part + line[matched.end():]
+    else:
+        end = '\r' if line.endswith('\r') else ''
+        line = f'{line.removesuffix(end)} · {part}{end}'
+    send(target, line + newline + rest, gh)
+    print(f'{target} names {new}, was {owner}')
+    return 0
+
+
+def usage():
+    print(__doc__.split('\n\n')[1], file=sys.stderr)
+    return 2
+
+
+def main(argv, gh=run_gh):
+    """Run `script/pull_request_body`; the exit codes are in the docstring."""
+    args = argv[1:]
+    if args == ['--selftest']:
+        return selftest()
+    if len(args) < 2 or not TARGET.fullmatch(args[1]):
+        return usage()
+    command, target, rest = args[0], args[1], args[2:]
+    try:
+        if command in ('read', 'write') and len(rest) == 1:
+            handler = command_read if command == 'read' else command_write
+            return handler(target, rest[0], gh)
+        if command == 'owner' and len(rest) == 4:
+            options = dict(zip(rest[::2], rest[1::2]))
+            form = loaded_hook()._OWNER_FORM
+            if set(options) == {'--from', '--to'} and all(
+                    value == 'none' or form.fullmatch(value) for value in options.values()):
+                return command_owner(target, options['--from'], options['--to'], gh)
+    except (RuntimeError, OSError, ValueError) as error:
+        return fail(1, ' '.join(str(error).split()))
+    return usage()
+
+
+class FakeGitHub:
+    """One body in memory: `before[n]` runs just before the n-th read, `sent` records sends."""
+
+    def __init__(self, body):
+        self.body, self.before, self.sent, self.reads, self.calls = body, {}, [], 0, 0
+        self.broken = False
+
+    def __call__(self, args, body=None):
+        self.calls += 1
+        if self.broken:
+            raise RuntimeError('gh: broken\nfor the test')
+        if args[:2] == ['pr', 'view']:
+            self.reads += 1
+            self.before.pop(self.reads, lambda: None)()
+            return json.dumps({'body': self.body})
+        self.body = body
+        self.sent.append(body)
+        return ''
+
+
+def selftest():
+    """Exercise the three commands against a fake `gh`; 0 when every case holds."""
+    target = 'o/r#1'
+    mine, theirs = 'claude-code@host/mine', 'opencode@host/theirs'
+    first = f'**Lane:** `lane/x` · **Owner:** `{mine}` since 2026-01-01T00:00Z'
+    body = first + '\n\n## Specification\n\nOne.\n'
+    stamp = re.compile(r'since \S+Z')
+    checks = []
+
+    def check(label, got, want):
+        checks.append((label, got, want))
+
+    def call(fake, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = main(['pull_request_body', *args], gh=fake)
+        return status, out.getvalue(), err.getvalue()
+
+    with tempfile.TemporaryDirectory() as scratch:
+        path = os.path.join(scratch, 'body.md')
+
+        def fresh(text=body):
+            fake = FakeGitHub(text)
+            call(fake, 'read', target, path)
+            return fake
+
+        def change(fake, old, new):
+            fake.body = fake.body.replace(old, new)
+
+        def take(fake, old, new):
+            return call(fake, 'owner', target, '--from', old, '--to', new)
+
+        for case, old, new, edit in (('1', mine, theirs, 'One.'), ('2', 'One.', 'Two.', 'lane/x')):
+            fake = fresh()
+            save(path, body.replace(edit, 'edited'))
+            fake.before[2] = lambda: change(fake, old, new)
+            status, _, err = call(fake, 'write', target, path)
+            check(f'case {case}: a body changed since the read is refused', status, 3)
+            check(f'case {case}: nothing is sent', fake.sent, [])
+            check(f'case {case}: the change stays', fake.body, body.replace(old, new))
+            check(f'case {case}: stderr holds the change', new in err, True)
+
+        fake = fresh()
+        save(path, body.replace('One.', 'Two.'))
+        check('case 3: an unchanged body is written', call(fake, 'write', target, path)[0], 0)
+        save(path, body.replace('One.', 'Three.'))
+        check('case 3: a second edit needs no read', call(fake, 'write', target, path)[0], 0)
+        check('case 3: exactly FILE is sent', fake.sent,
+              [body.replace('One.', 'Two.'), body.replace('One.', 'Three.')])
+
+        for label, text in (('another owner', body.replace(mine, theirs)),
+                            ('no owner', '**Lane:** `lane/x`\n\nOne.\n')):
+            fake = fresh()
+            calls = fake.calls
+            save(path, text)
+            check(f'case 4: a FILE with {label} is refused',
+                  call(fake, 'write', target, path)[0], 3)
+            check(f'case 4: {label}: no gh call', fake.calls, calls)
+
+        fake = fresh()
+        change(fake, 'One.', 'Two.')
+        check('case 5: owner after a change', take(fake, mine, theirs)[0], 0)
+        check('case 5: only the owner part differs', stamp.sub('since T', fake.body),
+              stamp.sub('since T', body.replace('One.', 'Two.').replace(mine, theirs)))
+
+        fake = FakeGitHub(body)
+        status, _, err = take(fake, 'none', theirs)
+        check('case 6: a wrong --from is refused', (status, fake.sent), (3, []))
+        check('case 6: the present owner is named', mine in err, True)
+
+        fake = FakeGitHub(body)
+        check('case 7: the present owner is nothing to do',
+              (take(fake, 'none', mine)[0], fake.sent), (0, []))
+
+        for label, before, after in (
+                ('no owner part', '**Lane:** `lane/x`\n\nOne.\n',
+                 f'**Lane:** `lane/x` · **Owner:** `{mine}` since T\n\nOne.\n'),
+                ('none without backticks',
+                 '**Lane:** `lane/x` · **Owner:** none since 2026-01-01T00:00Z, kept\nOne.',
+                 f'**Lane:** `lane/x` · **Owner:** `{mine}` since T, kept\nOne.'),
+                ('CRLF',
+                 '**Lane:** `lane/x` · **Owner:** `none` since 2026-01-01T00:00Z\r\nOne.\r\n',
+                 f'**Lane:** `lane/x` · **Owner:** `{mine}` since T\r\nOne.\r\n'),
+                ('CRLF and no owner part', '**Lane:** `lane/x`\r\nOne.\r\n',
+                 f'**Lane:** `lane/x` · **Owner:** `{mine}` since T\r\nOne.\r\n')):
+            fake = FakeGitHub(before)
+            check(f'case 8: {label}: done', take(fake, 'none', mine)[0], 0)
+            check(f'case 8: {label}: the body', stamp.sub('since T', fake.body), after)
+
+        fake = FakeGitHub('One.\n' + first)
+        check('case 9: no Lane line', (take(fake, mine, theirs)[0], fake.sent), (1, []))
+
+        fake = fresh()
+        fake.body = body.replace('\n', '\r\n') + '  \r\n'
+        save(path, body.replace('One.', 'Two.'))
+        check('case 10: CRLF and trailing white space are the same',
+              (call(fake, 'write', target, path)[0], len(fake.sent)), (0, 1))
+
+        footer = body + '\nGenerated with ' + 'Claude Code\n'
+        for label, text in (('an empty FILE', ' \n'), ('a Claude Code footer', footer)):
+            fake = fresh()
+            save(path, text)
+            check(f'case 11: {label}',
+                  (call(fake, 'write', target, path)[0], fake.sent), (1, []))
+        fake = fresh()
+        os.remove(path + '.base')
+        check('case 11: a missing FILE.base',
+              (call(fake, 'write', target, path)[0], fake.sent), (1, []))
+        fake = fresh()
+        save(path, body.replace('One.', 'Two.'))
+        fake.broken = True
+        for args in (('read', target, path), ('write', target, path),
+                     ('owner', target, '--from', mine, '--to', theirs)):
+            status, _, err = call(fake, *args)
+            check(f'case 11: a failed gh in {args[0]}',
+                  (status, err.count('\n'), fake.sent), (1, 1, []))
+        check('case 11: a malformed target', call(fake, 'read', 'o/r', path)[0], 2)
+        check('case 11: a malformed OWNER', take(fake, mine, 'somebody')[0], 2)
+
+    bad = 0
+    for label, got, want in checks:
+        if got != want:
+            print(f'pull_request_body selftest: {label}: got {got!r}, want {want!r}',
+                  file=sys.stderr)
+            bad += 1
+    if bad:
+        return 1
+    print(f'pull_request_body selftest: {len(checks)} cases pass')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))
