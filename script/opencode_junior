@@ -93,7 +93,7 @@ place that says it writes nothing, commits nothing and pushes nothing (see `read
 its last message is its report. A Claude Code reviewer gets the trailer note alone, since it takes
 no lane and so has no owner string. Then a blank line and
 the brief, so the agent knows its ID, its owner string and its trailer. The trailer names the
-snapshot that runs, read from the model id (`DeepSeek V4.1 Flash 1017`), never the floating alias
+snapshot that runs, read from the model id (`DeepSeek V4.1 Flash 1214`), never the floating alias
 (`DeepSeek V4.1 Flash`, which on OpenRouter is a different build; nifeos/agent_workflow#96). A
 model with no row is refused before anything is minted or run (nifeos/agent_workflow#92: the
 launcher supplies a model's whole trailer, and no model fills in a template), and so is a model
@@ -102,7 +102,7 @@ pin, and the refusal says to name the snapshot in the row. A brief whose first l
 Agent line is refused: the launcher alone writes it. The title defaults to
 `junior <basename of worktree>`; with a title, opencode calls no title model.
 opencode is always given `--model`, with the model that the launcher records: `--model`, else the
-role's route, the junior's being `vercel/deepseek/deepseek-v4.1-flash-1017` as shipped. It never
+role's route, the junior's being `vercel/deepseek/deepseek-v4.1-flash-1214` as shipped. It never
 passes `--auto`: the agent's
 permissions deny every tool they do not allow, so nothing asks.
 
@@ -606,18 +606,14 @@ that launches another gets the `subagent` action; a read-only role leaves `edit`
 its allow list. Each role is pinned to its model in `ROUTES`, the routing table, and a role with no
 row there is refused, never given another role's model.
 
-`ROUTES` follows nifeos/agent_workflow#42. The execution and support roles run on DeepSeek V4.1
-Flash 1017 (`vercel/deepseek/deepseek-v4.1-flash-1017`), because they spend most of the tokens on
-work that needs less judgment: `junior-engineer`, `research-gatherer`, `shepherd`,
-`technical-writer` and `organization-steward` for implementation, gates, CI fixes, conflict merges,
-pin bumps, mechanical sweeps, research gathering, routing, prose and the partsfoundry organization
-steward. The decision roles run on DeepSeek V4.1 Flash 1214
-(`vercel/deepseek/deepseek-v4.1-flash-1214`), the stronger snapshot, because a bad specification,
-judgment or review costs a whole lane and they spend few tokens: `senior-engineer`, `lane`,
-`pull-request-reviewer` and `repo-owner` for design, specification, judging finished work, a review
-that is neither a plan nor a final review, and the ownership of a repository. A senior lane is
-bracketed: a senior writes the specification on 1214, a junior carries it out on 1017, and a fresh
-senior judges the result on 1214.
+`ROUTES` follows nifeos/agent_workflow#42. Every role runs on DeepSeek V4.1 Flash 1214
+(`vercel/deepseek/deepseek-v4.1-flash-1214`, nifeos/agent_workflow#621): `junior-engineer`,
+`research-gatherer`, `shepherd`, `technical-writer` and `organization-steward` for implementation,
+gates, CI fixes, conflict merges, pin bumps, mechanical sweeps, research gathering, routing, prose
+and the partsfoundry organization steward, and `senior-engineer`, `lane`, `pull-request-reviewer`
+and `repo-owner` for design, specification, judging finished work, a review that is neither a plan
+nor a final review, and the ownership of a repository. A senior lane is bracketed: a senior writes
+the specification, a junior carries it out and a fresh senior judges the result.
 
 `ROUTES` names no Claude model. Work that runs on Claude runs under Claude Code, and its start names
 the model with `--model`. The class of a lane (`script/senior_model`) decides its senior: a lane
@@ -635,7 +631,7 @@ command runs. An explicit `REPO_OWNER_CONFIG` path that is missing or malformed 
 `check`, `agent` and `routes` are the exceptions: they use the shipped routes, whatever the
 environment says, and `routes` then reads the host's files itself.
 
-`research-gatherer` gathers research on DeepSeek V4.1 Flash 1017 (nifeos/agent_workflow#54): it
+`research-gatherer` gathers research on DeepSeek V4.1 Flash 1214 (nifeos/agent_workflow#54): it
 reads documents, code
 and the web and reports each finding with a citation, and it holds no `edit` and no `shell`, so it
 writes no file, commits nothing and pushes nothing. A senior engineer or the technical writer runs
@@ -1011,15 +1007,14 @@ def ps_path():
             return path
     return PS_PATHS[0]
 
-# The workhorse model for the execution and support roles (nifeos/agent_workflow#42): DeepSeek
-# V4.1 Flash 1017, for the roles that spend most of the tokens on work that needs less judgment. On
-# the hosts pinned in opencode/opencode.json it is not the cheaper of the two. The name
-# FLASH is provisional: it was the workhorse while OPUS bracketed a senior lane.
-FLASH = 'vercel/deepseek/deepseek-v4.1-flash-1017'
-# The stronger snapshot, DeepSeek V4.1 Flash 1214, for the decision roles: a specification, a
-# judgment or a review that goes wrong costs a whole lane, and those roles spend few tokens. The
-# module docstring says which work runs on Claude instead.
-FLASH_STRONG = 'vercel/deepseek/deepseek-v4.1-flash-1214'
+# The model of every role that this launcher routes (nifeos/agent_workflow#621). DeepSeek V4.1
+# Flash 1017 lost its reason: its list price is above that of 1214. The module docstring says which
+# work runs on Claude instead. The name FLASH stays provisional.
+FLASH = 'vercel/deepseek/deepseek-v4.1-flash-1214'
+# The snapshot that the execution and support roles ran on before #621. No role is routed to it;
+# its rows and pins stay so that a session that began on it can go on. Name: provisional, minted
+# 2026-12-24 (UTC).
+FLASH_EARLIER = 'vercel/deepseek/deepseek-v4.1-flash-1017'
 # The Claude model a reviewer runs under Claude Code (maintainer, 2026-12-21 UTC): the launcher
 # starts it through the `claude` program, never through OpenRouter, whose guardrail blocks Claude on
 # purpose. No role is routed to it: a lane that needs one names it with `--model`.
@@ -1062,7 +1057,7 @@ CLAUDE_SETTINGS = {'switchModelsOnFlag': False}
 # The models this launcher runs, keyed by the opencode model it passes, and the parts of each
 # model's whole Co-Authored-By trailer (nifeos/agent_workflow#92, ruled 2026-12-14: the launcher
 # supplies the trailer, and no model fills in a template). The trailer names the snapshot that
-# runs, never the floating alias: `DeepSeek V4.1 Flash 1017`, not `DeepSeek V4.1 Flash`, since on
+# runs, never the floating alias: `DeepSeek V4.1 Flash 1214`, not `DeepSeek V4.1 Flash`, since on
 # OpenRouter the unsuffixed alias is a different build (nifeos/agent_workflow#96). The snapshot is
 # read from the model id at run time; a row states `snapshot` only to override that, or
 # `NO_SNAPSHOT` for a router that names no single build. A model with no row, or a row that names
@@ -1185,23 +1180,20 @@ ROLES = {
     'repo-owner': {'mode': 'all', 'extra': ('subagent',), 'deny': ('edit',)},
 }
 
-# The routing table (nifeos/agent_workflow#42): the model each role starts on. The execution and
-# support roles run on DeepSeek V4.1 Flash 1017, because they spend most of the tokens on work that
-# needs less judgment; the decision roles run on DeepSeek V4.1 Flash 1214, the stronger snapshot,
-# because a bad specification, judgment or review costs a whole lane and they spend few tokens. No
-# role is routed to a Claude model: the module docstring says which work runs on one. A role absent
-# here, a routed model absent from TRAILERS, or one opencode.json does not pin is refused, never
-# replaced by a default.
+# The routing table (nifeos/agent_workflow#42): the model each role starts on. Every role runs on
+# `FLASH`. No role is routed to a Claude model: the module docstring says which work runs on one. A
+# role absent here, a routed model absent from TRAILERS, or one opencode.json does not pin is
+# refused, never replaced by a default.
 BUILTIN_ROUTES = {
     'junior-engineer': FLASH,
     'research-gatherer': FLASH,
     'shepherd': FLASH,
-    'senior-engineer': FLASH_STRONG,
-    'lane': FLASH_STRONG,
+    'senior-engineer': FLASH,
+    'lane': FLASH,
     'technical-writer': FLASH,
-    'pull-request-reviewer': FLASH_STRONG,
+    'pull-request-reviewer': FLASH,
     'organization-steward': FLASH,
-    'repo-owner': FLASH_STRONG,
+    'repo-owner': FLASH,
 }
 # The repo-owner configuration (`REPO_OWNER_CONFIG`, or the shipped
 # `agents/repo-owner/config.toml`) overlays `[models.routes]` and `[models.trailers]` onto these
@@ -2811,6 +2803,11 @@ def trailer_note(line, replaces=False):
                        'trailer replaces the one that your brief names: that difference is no '
                        'reason to stop. The same holds for NIFE_CLAIM_MODEL: give it the name and '
                        'address of this trailer.')
+    if line == trailer(FLASH):
+        return note + ('A brief written before nifeos/agent_workflow#621 names DeepSeek V4.1 Flash '
+                       '1017: this trailer replaces that one, in NIFE_CLAIM_MODEL too, and that '
+                       'difference is no reason to stop. If your brief names any other, stop and '
+                       'report the difference.')
     return note + 'If your brief names another, stop and report the difference.'
 
 
@@ -6622,17 +6619,17 @@ def selftest_routes(expect):
             expect(f'routes: a {label} continue after the host\'s routes are gone',
                    continued(moved, moved, *flags), (0, FLASH, FLASH, plain(FLASH), line))
             expect(f'routes: a {label} continue of a recorded model with a row says nothing',
-                   continued(FLASH, FLASH_STRONG, *flags),
-                   (0, FLASH_STRONG, FLASH_STRONG, plain(FLASH_STRONG), ''))
+                   continued(FLASH, FLASH_EARLIER, *flags),
+                   (0, FLASH_EARLIER, FLASH_EARLIER, plain(FLASH_EARLIER), ''))
         expect('routes: a foreground continue runs on the ledger row\'s model (#557)',
-               continued(FLASH_STRONG),
-               (0, FLASH_STRONG, None, plain(FLASH_STRONG), ''))
+               continued(FLASH_EARLIER),
+               (0, FLASH_EARLIER, None, plain(FLASH_EARLIER), ''))
         expect('routes: a foreground continue reads the state before the ledger row',
-               continued(FLASH, FLASH_STRONG)[:4],
-               (0, FLASH_STRONG, FLASH_STRONG, plain(FLASH_STRONG)))
+               continued(FLASH, FLASH_EARLIER)[:4],
+               (0, FLASH_EARLIER, FLASH_EARLIER, plain(FLASH_EARLIER)))
         expect('routes: a foreground continue with --model',
-               continued(FLASH, FLASH, '--model', FLASH_STRONG),
-               (0, FLASH_STRONG, FLASH_STRONG, plain(FLASH_STRONG), ''))
+               continued(FLASH, FLASH, '--model', FLASH_EARLIER),
+               (0, FLASH_EARLIER, FLASH_EARLIER, plain(FLASH_EARLIER), ''))
         expect('routes: a continue with --model after the host\'s routes are gone says nothing',
                continued(moved, moved, '--model', FLASH),
                (0, FLASH, FLASH, plain(FLASH), ''))
@@ -6743,8 +6740,10 @@ def selftest_host_routes(expect, tmp):
 
     note = 'Launcher note (script/opencode_junior): '
     signed = (note + 'sign every commit with exactly this trailer, as its last line: '
-              'Co-Authored-By: DeepSeek V4.1 Flash {} <noreply@deepseek.com>. If your brief '
-              'names another, stop and report the difference.')
+              'Co-Authored-By: DeepSeek V4.1 Flash {} <noreply@deepseek.com>. A brief written '
+              'before nifeos/agent_workflow#621 names DeepSeek V4.1 Flash 1017: this trailer '
+              'replaces that one, in NIFE_CLAIM_MODEL too, and that difference is no reason to '
+              'stop. If your brief names any other, stop and report the difference.')
     for role in [role for role in ROLES if ROLES[role]['mode'] in ('primary', 'all')]:
         owner = (note + "your own owner string is opencode@h/a. The lane's owner is the one your "
                  'brief names; use your own string only where the brief tells you to take a lane.')
@@ -6759,7 +6758,7 @@ def selftest_host_routes(expect, tmp):
                ([only] if read_only(role) else [owner, trailing],
                 (only if read_only(role) else trailing) + '\n\nm'))
         start('no variable', role, shipped[role], flags=('--detach',))
-        start('no variable, --model', role, FLASH_STRONG, flags=('--detach', '--model'))
+        start('no variable, --model', role, FLASH_EARLIER, flags=('--detach', '--model'))
     expect('routes: the replacing note', trailer_note('T', True),
            note + 'sign every commit with exactly this trailer, as its last line: T. This host '
            'runs your role on another model than the shipped one, so this trailer replaces the '
@@ -7546,7 +7545,7 @@ def selftest_flash_host(expect):
     """`flash_host` against fake_opencode: what `OPENCODE_CONFIG_CONTENT` each run is given, and
     what a bad value refuses."""
     script = os.path.abspath(__file__)
-    both = [model.partition('/')[2] for model in (FLASH, FLASH_STRONG)]
+    both = [model.partition('/')[2] for model in (FLASH, FLASH_EARLIER)]
     sessions = ['ses_' + digit * 26 for digit in '1234']
     first, second, third, detached = sessions
 
@@ -12743,7 +12742,7 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
             expect('opus 2 at a bound of 0 the start is refused as before',
                    answers, [(1, f'opencode_junior: {opus_only}')] * 8)
             expect('opus 2 at a bound of 0 an opencode senior reads nothing',
-                   (flash, ran_on), ([(0, '')] * 2, [(FLASH_STRONG, 0)] * 2))
+                   (flash, ran_on), ([(0, '')] * 2, [(FLASH, 0)] * 2))
             refused = []
             for value in ('true', '-1', '"2"', '1.0'):
                 bound(value)
@@ -12883,7 +12882,7 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
             finally:
                 os.close(held)
             flash_one = 'ses_' + '4' * 26
-            held = live(flash_one, model=FLASH_STRONG, agent='senior-engineer',
+            held = live(flash_one, model=FLASH_EARLIER, agent='senior-engineer',
                         pull_request='o/r#46')
             try:
                 present = finished(opus_words('o/r#46'))
@@ -13298,7 +13297,7 @@ print(json.dumps({'data': prune({'repository': {'pullRequest': node}}, tree)}))
             # issue opus 4: another senior, the start limit, the full bound
             put_proof(73)
             flash_one = 'ses_' + '8' * 26
-            held = live(flash_one, model=FLASH_STRONG, agent='senior-engineer',
+            held = live(flash_one, model=FLASH_EARLIER, agent='senior-engineer',
                         pull_request=None, issue='o/r#73')
             try:
                 present = finished(of_issue(73))
@@ -13999,7 +13998,7 @@ def selftest_cases():
                f'opencode_junior: TRAILERS has no row for the model {FLASH}'
                in check_problems(junior_source, junior_target, real_config), False)
         # A routed model whose id names no snapshot and whose row states none fails the check, so
-        # a lane cannot merge an unpinnable trailer (#96). Flash's own id carries `1017`, so its row
+        # a lane cannot merge an unpinnable trailer (#96). Flash's own id carries `1214`, so its row
         # needs no snapshot key: that is the read-at-run-time path.
         alien = 'openrouter/deepseek/deepseek-v4.1-flash'
         unpinned = {alien: {'name': 'DeepSeek V4.1 Flash', 'address': 'noreply@deepseek.com'}}
@@ -14261,14 +14260,19 @@ def selftest_cases():
            launcher_notes('research-gatherer', 'h', 'ses_x', 'T'),
            [read_only_note('research-gatherer')])
     ROUTER_LINE = 'Co-Authored-By: OpenRouter Free Models Router <noreply@openrouter.ai>'
-    DEFAULT_LINE = 'Co-Authored-By: DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>'
-    expect('the default model id names its snapshot', snapshot_of(FLASH), '1017')
+    DEFAULT_LINE = 'Co-Authored-By: DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>'
+    expect('the default model id names its snapshot', snapshot_of(FLASH), '1214')
     expect('a dated snapshot is read', snapshot_of('openrouter/x/m-20260910'), '20260910')
     expect('an id with no snapshot', snapshot_of('openrouter/openrouter/free'), None)
     expect('trailer of the default',
            raises(lambda: trailer(FLASH)) or trailer(FLASH), DEFAULT_LINE)
     expect('the default trailer names the snapshot, not the alias',
-           trailer(FLASH).endswith('DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>'), True)
+           trailer(FLASH).endswith('DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>'), True)
+    expect('the earlier snapshot still has its trailer and its pin',
+           (raises(lambda: trailer(FLASH_EARLIER)) or trailer(FLASH_EARLIER),
+            config_problems(os.path.join(CONFIG_DIR, 'opencode.json'), [FLASH_EARLIER])),
+           ('Co-Authored-By: DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>', []))
+    expect('every role is routed to one Flash model', set(BUILTIN_ROUTES.values()), {FLASH})
     expect('trailer of the router',
            raises(lambda: trailer('openrouter/openrouter/free'))
            or trailer('openrouter/openrouter/free'), ROUTER_LINE)
@@ -14295,6 +14299,12 @@ def selftest_cases():
     expect('trailer note', trailer_note('T'),
            'Launcher note (script/opencode_junior): sign every commit with exactly this trailer, '
            'as its last line: T. If your brief names another, stop and report the difference.')
+    before_621 = ('A brief written before nifeos/agent_workflow#621 names DeepSeek V4.1 Flash '
+                  '1017: this trailer replaces that one')
+    expect('the note accepts a brief from before #621',
+           [before_621 in trailer_note(line) for line in
+            (trailer(FLASH), trailer(FLASH_EARLIER), trailer(CLAUDE_SONNET))],
+           [True, False, False])
     expect('continue message of the router',
            raises(lambda: continue_message('openrouter/openrouter/free', 'm'))
            or continue_message('openrouter/openrouter/free', 'm'),
