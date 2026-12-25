@@ -42,7 +42,9 @@ STATE = os.environ['REHEARSAL_GITHUB']
 LOCK = STATE + '.lock'
 
 # triage.ISSUES_QUERY in agents/repo-owner/scripts/triage.py
-ISSUES_QUERY = '1758542b3c0a2c65d2995711f41423668d1f39f3421966f702a6dad57920c519'
+ISSUES_QUERY = 'cf32244536be8ded2832300c2341785ea1e3408741eff604fa925ca9d005c7db'
+# EDITORS_QUERY in agents/repo-owner/scripts/trust.py
+EDITORS_QUERY = '682d5944f15d9f083bdb5667cba45f4b5b05302759a8ef8aa166ff1d9143306a'
 # triage.NATIVE_QUERY, triage.SET_PRIORITY_MUTATION and triage.SET_TYPE_MUTATION in the same file
 NATIVE_QUERY = 'a2ca34929a1b6ffe75b66304264ea585464eb5de6b4d12b29aba23ac296eecea'
 SET_PRIORITY_MUTATION = '36778f020ed7598f832bdd19fd542bcb3f8c1f1dd12cfb1a3250c65cb65ba5f4'
@@ -463,13 +465,30 @@ def add_entry(github, found, kind, name, anchor, stamp, body, **fields):
     """Add to the `comments` or `reviews` of the pull request `found`, and give the entry."""
     entries = found.setdefault(kind, [])
     entry = {stamp: datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
-             'body': body,
+             'body': body, 'node_id': f'{name}#{found["number"]} {kind} {len(entries) + 1}',
              'html_url': f'https://github.com/{name}/pull/{found["number"]}'
                          f'#{anchor}-{len(entries) + 1}',
              'user': {'login': 'calef', 'type': 'User'}, **fields}
     entries.append(entry)
     save_state(github)
     return entry
+
+
+def editors(state, words, jq):
+    """The answer to `trust.EDITORS_QUERY` for the node IDs of `words`: nobody edited an entry."""
+    ids = [word.removeprefix('ids[]=') for word in words[1:-2:2]]
+    if (jq != '.data.nodes' or set(words[::2]) != {'-f'} or not words[-1].startswith('query=')
+            or digest(words[-1][len('query='):]) != EDITORS_QUERY
+            or not all(word.startswith('ids[]=') for word in words[1:-2:2])):
+        raise Unmatched('graphql ids call')
+    found = {entry['node_id']: entry for repo in state['repositories'].values()
+             for one in repo['items'] for kind in ('comments', 'reviews')
+             for entry in one.get(kind, [])}
+    if not set(ids) <= set(found):
+        raise Unmatched('graphql ids: an unknown node ID')
+    return {'data': {'nodes': [
+        {'id': one, 'body': found[one]['body'], 'lastEditedAt': None, 'editor': None,
+         'author': {'__typename': 'User', 'login': found[one]['user']['login']}} for one in ids]}}
 
 
 def post_review(state, words):
@@ -511,6 +530,8 @@ def api(state, words):
         return emit({'resources': {name: {'remaining': 5000} for name in ('core', 'graphql')}})
     if words == ['graphql', '--input', '-'] and jq is None:
         return emit(deployments(state, sys.stdin.read()))
+    if words[:1] == ['graphql'] and words[2:3] and words[2].startswith('ids[]='):
+        return emit(editors(state, words[1:], jq), jq)
     if words[:1] == ['graphql']:
         return emit(graphql(state, words[1:], jq), jq)
     if words[:2] == ['--paginate', '--slurp']:

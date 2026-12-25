@@ -21,6 +21,8 @@ lane/451-finish-first (nifeos/agent_workflow#451).
 Name: provisional, `author_counts`, minted 2026-12-22 (UTC) by lane/author-checks
 (nifeos/agent_workflow#483).
 
+Name: provisional, `own_text`, minted 2026-12-25 (UTC) by lane/242-edited-readers (#242).
+
 # THE CONTRACT
 
 1. It takes the time `T` before it starts the launcher, runs the launcher with the arguments after
@@ -30,8 +32,11 @@ Name: provisional, `author_counts`, minted 2026-12-22 (UTC) by lane/author-check
    comments` does not say whether its author is a bot, and its reviews with `gh api --paginate
    --slurp repos/<owner>/<repo>/pulls/<N>/reviews`, since a review from `gh pr view --json
    reviews` has no URL. It looks for a comment or review that opens a review (`script/stale_lanes`
-   `opens_review`), is by an author `review_author_trusted` in `script/stale_lanes` accepts, and is
-   dated `T` or later. It posts nothing and changes nothing.
+   `opens_review`), is by an author `review_author_trusted` in `script/stale_lanes` accepts, holds
+   its author's own text, and is dated `T` or later. The text is not its author's own when another
+   account edited it last, unless that account is a member (`altered` in
+   `agents/repo-owner/scripts/trust.py`, which asks GitHub by GraphQL). It posts nothing and
+   changes nothing.
 3. A run whose result line ends ` · declined by <model>; fallback <model>`, both ids `claude-code/`
    ones, and that left no review, exited other than 0, and has at least `LEAST_SECONDS` of its
    timeout left, runs once more on the fallback. The second run gets a copy of the brief ending,
@@ -41,18 +46,18 @@ Name: provisional, `author_counts`, minted 2026-12-22 (UTC) by lane/author-check
    or raises. A review that landed without that line is still `review-landed`, and this script
    says on stderr `review_wait: the review does not say: <the line>`, so whoever started the wait
    puts it on the pull request. The brief of item 5 then has that message as a second line. The
-   line counts only from an author whose review counts.
+   line counts only from an author whose review counts, and in that author's own text.
 4. It prints one line and exits:
 
 | exit | line | meaning |
 |---|---|---|
 | 0 | `event <pr> review-landed <url>` | the reviewer ended and a review is on the pull request: the lane's `new-lane` route applies now, with no sweep between |
-| 2 | `event <pr> review-missing <launcher result line>` | the reviewer ran and ended without posting a review: routed as a failure, never as an answered wait |
+| 2 | `event <pr> review-missing <launcher result line>` | the reviewer ran and ended and left no review that counts: it posted none, or another account edited it last; routed as a failure, never as an answered wait |
 | 3 | `event <pr> review-refused <launcher message>` | the launcher did not start a reviewer (Claude Code did not start it, a refused form, a refusal that is not queued), or the first run declined and the launcher refused the second (stderr names the decline): the wait stays standing |
 | 3 | `event <pr> review-refused parked: sweep (review missing)` | from `add` only: a reviewer of this pull request ended without a review under `PARKED_HOURS` hours ago, so nothing is queued |
 | 4 | `event <pr> review-queued <position> (<reason>)` or `event <pr> review-queued running` | no slot was free, so the review waits on this host and `next` starts it, or a process runs it already: the wait stays standing |
 | 4 | `event <pr> review-queued <position> (added)` | from `add`: the review waits on this host and `next` starts it |
-| 1 | a message on stderr | bad usage, GitHub did not answer, or the state could not be read, or the trusted reviewers could not be read; from `add`, also a review that cannot be queued or a caller that may not add it |
+| 1 | a message on stderr | bad usage, GitHub did not answer, or the state could not be read, or the trusted reviewers or the edit record could not be read; from `add`, also a review that cannot be queued or a caller that may not add it |
 
 5. With `--wake <checkout> --parent <uuid>`, exit 0 and exit 2 also start one shepherd run for that
    one pull request, detached, from the checkout: `script/opencode_junior start <checkout> <brief>
@@ -68,7 +73,7 @@ A review is found by its opening text, as `script/stale_lanes` finds one, so a r
 posts it as a pull request comment and one that posts it as a review both count. A review older
 than `T` never counts: an answered wait from an earlier round does not answer this one. Its author
 must also be one that counts (a member of a trusted organization, or a bot in `[trust]
-review_bots`); any other author's is ignored.
+review_bots`); any other author's is ignored, and so is one whose text is not its author's own.
 
 # THE QUEUE
 
@@ -284,22 +289,36 @@ def author_counts(user):
         raise Failure(f'review_wait: {error}')
 
 
+def own_text(item, run=None):
+    """True unless another account edited `item` last, a REST comment or review by an author who
+    counts, and that account is no member (`altered` in `agents/repo-owner/scripts/trust.py`). A
+    `Failure` when the edit record cannot be read. `run` stands in for `gh` in the self-test."""
+    triage, trusted = load_stale_lanes().trusted_authors()
+    trust = triage.trust
+    try:
+        return not trust.altered([item], lambda user: trust.human_member(user, trusted),
+                                 run=run or trust.gh)
+    except trust.Failure as error:
+        raise Failure(f'review_wait: {error}')
+
+
 def newest_review(data, since):
     """The URL (`-` when empty) of the newest review or comment that opens a review, is dated
-    `since` or later, and is by an author `review_author_trusted` in `script/stale_lanes` accepts;
-    None when there is none. A `Failure` when the trusted reviewers cannot be read."""
+    `since` or later, is by an author `review_author_trusted` in `script/stale_lanes` accepts, and
+    holds its author's own text (`own_text`); None when there is none. A `Failure` when the trusted
+    reviewers or the edit record cannot be read."""
     stale_lanes = load_stale_lanes()
     found = []
     for comment in data.get('comments') or []:
         found.append((comment.get('created_at') or '', comment.get('body') or '',
-                      comment.get('html_url') or '', comment.get('user')))
+                      comment.get('html_url') or '', comment))
     for review in data.get('reviews') or []:
         found.append((review.get('submitted_at') or '', review.get('body') or '',
-                      review.get('html_url') or '', review.get('user')))
+                      review.get('html_url') or '', review))
     landed = [item for item in found
               if item[0] >= since and stale_lanes.opens_review(item[1])]
-    for _, _, url, user in sorted(landed, key=lambda item: item[:3], reverse=True):
-        if author_counts(user):
+    for _, _, url, item in sorted(landed, key=lambda item: item[:3], reverse=True):
+        if author_counts(item.get('user')) and own_text(item):
             return url or '-'
     return None
 
@@ -311,11 +330,11 @@ def one_line(text, limit=300):
 
 def says_declined(data, since, line):
     """True when a comment or review dated `since` or later, by an author whose review counts
-    (`author_counts`), holds `line`."""
+    (`author_counts`), holds `line` in its author's own text (`own_text`)."""
     for kind, stamp in (('comments', 'created_at'), ('reviews', 'submitted_at')):
         for item in data.get(kind) or []:
             if (item.get(stamp) or '') >= since and line in (item.get('body') or '') \
-                    and author_counts(item.get('user')):
+                    and author_counts(item.get('user')) and own_text(item):
                 return True
     return False
 
@@ -776,8 +795,9 @@ def run_command(command):
 def selftest_queue(check, home):
     """The queue: cases 1 to 22 of the specification, with the launcher, the two GitHub reads and
     `spawn` faked, in the scratch environment `selftest` sets."""
-    global run_launcher, fetch_pull_request, fetch_state, spawn
-    real = (run_launcher, fetch_pull_request, fetch_state, spawn)
+    global run_launcher, fetch_pull_request, fetch_state, spawn, own_text
+    real = (run_launcher, fetch_pull_request, fetch_state, spawn, own_text)
+    own_text = lambda item: True  # noqa: E731
     launcher, orchestrator = load_launcher(), load_orchestrator()
     ids = launcher.load_agent_id()
     model = sorted(launcher.CLAUDE_CODE_MODELS)[-1]
@@ -1537,7 +1557,7 @@ def selftest_queue(check, home):
     finally:
         sleeper.kill()
         sleeper.wait()
-        run_launcher, fetch_pull_request, fetch_state, spawn = real
+        run_launcher, fetch_pull_request, fetch_state, spawn, own_text = real
 
 
 def selftest():
@@ -1583,9 +1603,10 @@ def selftest():
 
 
 def selftest_cases(home):
-    global run_launcher, fetch_pull_request
+    global run_launcher, fetch_pull_request, own_text
     pr = 'nifeos/nife#9'
-    real = (run_launcher, fetch_pull_request)
+    real = (run_launcher, fetch_pull_request, own_text)
+    own_text = lambda item: not item.get('altered')  # noqa: E731
     session = 'ses_' + '0' * 26
     ran = []
     posted = {'data': {}}
@@ -1891,6 +1912,33 @@ def selftest_cases(home):
             {'comments': [comment_of(later, review_body, 'c', stranger)],
              'reviews': [review_of(future, review_body, 'r')]}, since), 'r')
 
+        # A review that another account edited last does not count, and the older one does.
+        spoilt = {**review_of(later, review_body, 'n'), 'altered': True}
+        check('newest_review: an edited review does not hide the older one', newest_review(
+            {'comments': [], 'reviews': [spoilt, review_of(future, review_body, 'r')]}, since), 'r')
+        check('newest_review: an edited review alone', newest_review(
+            {'comments': [], 'reviews': [spoilt]}, since), None)
+        said = comment_of(future, declined_line, 'c')
+        check('says_declined: its author wrote it', says_declined(
+            {'comments': [said]}, since, declined_line), True)
+        check('says_declined: another account edited it', says_declined(
+            {'comments': [{**said, 'altered': True}]}, since, declined_line), False)
+        bot = {'__typename': 'Bot', 'login': 'nifeos-agents'}
+        for label, editor, want in (
+                ('nobody', False, True), ('its author', {'__typename': 'User', **member}, True),
+                ('an App', bot, False), ('a deleted account', None, False)):
+            node = {'id': 'n', 'author': {'__typename': 'User', 'login': member['login']},
+                    'body': review_body, 'editor': editor or None,
+                    'lastEditedAt': None if editor is False else later}
+            check(f'own_text: edited by {label}', real[2](
+                {**review_of(future, review_body, 'r'), 'node_id': 'n'},
+                run=lambda *_args, node=node: json.dumps([node])), want)
+        try:
+            real[2](review_of(future, review_body, 'r'))
+            check('own_text: no edit record', 'read', 'a Failure')
+        except Failure:
+            pass
+
         reply['launcher'] = (0, f'pull-request-reviewer {session} done {pr} exit=0 · reviewed\n')
         posted['data'] = {'comments': [comment_of(future, review_body, 'c', stranger)],
                           'reviews': []}
@@ -1909,7 +1957,7 @@ def selftest_cases(home):
             except Failure:
                 pass
     finally:
-        run_launcher, fetch_pull_request = real
+        run_launcher, fetch_pull_request, own_text = real
         plan['runs'], plan['reads'] = None, None
     selftest_queue(check, home)
     if bad:
