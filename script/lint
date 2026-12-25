@@ -36,8 +36,9 @@ When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass it
 `script/installation_token`, `script/app_installations`, `script/sandbox`,
 `script/sandbox_egress.py`, `script/sandbox_token.py`, `script/visible_text`,
 `script/orchestrator`, `script/gh_reads`, `script/stable`,
-`script/stable_worktree`, `script/canary`, `script/pull_request_body` or `script/heavy` exists, it
-must be executable and `--selftest` must exit 0, and likewise for `script/opencode_junior`'s
+`script/stable_worktree`, `script/canary`, `script/pull_request_body`, `script/heavy` or
+`script/reproduction` exists, it must be executable and `--selftest` must exit 0, and likewise for
+`script/opencode_junior`'s
 `check` and `script/owners`'s `check`.
 It runs `--selftest` of every executable regular file directly under `agents/<role>/scripts/`, so a
 role script's selftest cannot go unrun. Every executable regular file directly under `script/`,
@@ -221,7 +222,7 @@ def scan(root):
                  "ownership_table", "installation_token", "app_installations", "sandbox",
                  "sandbox_egress.py", "sandbox_token.py",
                  "visible_text", "owners", "review_wait", "orchestrator", "gh_reads", "stable",
-                 "stable_worktree", "canary", "pull_request_body", "heavy"):
+                 "stable_worktree", "canary", "pull_request_body", "heavy", "reproduction"):
         script = os.path.join(root, "script", name)
         if os.path.isfile(script):
             if not os.access(script, os.X_OK):
