@@ -477,17 +477,17 @@ orchestrator's state, with three fields: `read`, `status` and `week`; no start r
 `week` comes from `unifiedWindows` and `usageScopes`, which are not documented and may go. The names
 `claude-usage.json`, `read`, `week`, `claude_log`, `claude_reading`, `keep_claude_reading`,
 `claude_week_path` and `read_claude_week` are provisional, minted 2026-12-25 (UTC) in
-nifeos/agent_workflow#556. The limit is reached when a
-Claude Code run ends before its first turn and its reason names the limit. The line is `Claude Code
-did not start the <who>: <reason>`, where `<who>` is `reviewer` or the senior's role and `<reason>`
-is Claude Code's own text, else the last line of its stderr, else its exit code. A reviewer's
-`start` prints the line on stderr and exits 1. The `start` of a senior is detached and has exited 0
-by then, so its line is in the brief that `wait` prints, after `launcher error: `. Any other failure
-before the first turn gives the same line, so read the reason. No other model takes the work: a
-review waits, and so does a Claude senior. A run that ends before its first turn changed nothing on
-the pull request, so the same command is right later. A run that Claude Code ends in the middle with
-no result object gives the same line (BUGS), so read the pull request first; `skills/queue/SKILL.md`
-("Routing") says who runs it again, and when.
+nifeos/agent_workflow#556. The limit is reached when a Claude Code run ends before its first turn
+and its reason names the limit. The line is `Claude Code did not start the <who>: <reason>`, where
+`<who>` is `reviewer` or the senior's role and `<reason>` is Claude Code's own text, else the last
+line of its stderr, else its exit code. A reviewer's `start` prints the line on stderr and exits 1.
+The `start` of a senior is detached and has exited 0 by then, so its line is in the brief that
+`wait` prints, after `launcher error: `. Any other failure before the first turn gives the same
+line, so read the reason. No other model takes the work: a review waits, and so does a Claude
+senior. A run that ends before its first turn changed nothing on the pull request, so the same
+command is right later. A run that Claude Code ends in the middle with no standing result object
+gives the same line (BUGS), so read the pull request first; `skills/queue/SKILL.md` ("Routing") says
+who runs it again, and when.
 
 THE SONNET SENIOR (nifeos/agent_workflow#418). A lane whose pull request carries
 `STOP sonnet-fallback` moves to a Claude Sonnet senior, and `start --agent senior-engineer|lane
@@ -941,10 +941,10 @@ host without the rule hook reads the senior's owner as `unknown`. A queued Sonne
 the OpenRouter credit reserve in `drain`, though it spends none. The section-only entries of the
 security test rest on the `Security:` line, as do the `security` label of an issue that only a `Part
 of` names and a file renamed out of a listed folder, since GraphQL gives its new path only. A run
-that Claude Code ends in the middle with a nonzero exit and no result object reads as one that never
-started, so the start limit does not count it. An `Ask:` older than the last 100 comments is not
-seen, and anyone who may comment can push one out of that window; the `needs-architect` label still
-refuses. The test for another senior reads session states, so it does not see a senior started
+that Claude Code ends in the middle with a nonzero exit and no standing result object reads as one
+that never started, so the start limit does not count it. An `Ask:` older than the last 100 comments
+is not seen, and anyone who may comment can push one out of that window; the `needs-architect` label
+still refuses. The test for another senior reads session states, so it does not see a senior started
 without `--detach`, which writes none, nor a detached one between its admission and its state file;
 the owner line is the guard there. For a Claude Opus senior: a Sonnet start takes no slot, so one
 at the same moment can pass the bound by one; two Opus starts at one moment can both be refused; a
@@ -2693,13 +2693,13 @@ def claude_log(log):
     `rate_limit_info` of the last object whose `type` is `rate_limit_event` and whose
     `rate_limit_info` is an object, else None.
 
-    `result` is the standing result object, else None. It is the last object whose top-level `type` is `result`, unless a later line shows
-    that the run went on: an `assistant` or `user` line with no `parent_tool_use_id`, or a line
-    that is not blank and not a JSON object. Claude Code documents that a turn can start after a
-    result, so a stream cut off in that turn would else end on the success of the turn before. An
-    object of any other `type` changes nothing. What is left: a stream cut off with code 0 after the
-    notice that starts a turn, and before that turn's first line, still ends on the result before
-    it."""
+    `result` is the standing result object, else None. It is the last object whose top-level `type`
+    is `result`, unless a later line shows that the run went on: an `assistant` or `user` line with
+    no `parent_tool_use_id`, or a line that is not blank and not a JSON object. Claude Code
+    documents that a turn can start after a result, so a stream cut off in that turn would else end
+    on the success of the turn before. An object of any other `type` changes nothing. What is left:
+    a stream cut off with code 0 after the notice that starts a turn, and before that turn's first
+    line, still ends on the result before it."""
     result = limit = None
     try:
         with open(log, encoding='utf-8', errors='replace') as f:
@@ -12910,6 +12910,9 @@ def selftest_claude(expect):
                 ('a quoted result and event',
                  stream(good, line('system', text=result(result='quoted') + line(
                      'rate_limit_event'))), 0, None, fine),
+                ('a quoted result and event in an assistant line',
+                 stream(line('assistant', text=result(result='quoted') + line(
+                     'rate_limit_event'))), 0, None, partial),
                 ('killed', stream(), 0, kill, (137, 'log')),
                 ('killed after a result', stream(good), 0, kill, (137, 'Reviewed.')),
                 ('timed out', stream(), 0, sleep, (1, 'log')),
