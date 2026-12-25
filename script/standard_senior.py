@@ -48,8 +48,8 @@ that was refused and is in no queue. The reading is of the whole subscription, s
 sessions and other hosts are in it.
 
 Name: provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#556, for the module, its
-functions `issue_refusal` and `room_refusal` and its constants `START_LIMIT`, `START_HOURS`,
-`REST_HOURS`, `USAGE_HOURS`, `WEEK_SHARE` and `STANDARD`.
+functions `issue_refusal`, `room_refusal` and `usage_refusal` and its constants `START_LIMIT`,
+`START_HOURS`, `REST_HOURS`, `USAGE_HOURS`, `WEEK_SHARE`, `STATUSES` and `STANDARD`.
 """
 
 import datetime
