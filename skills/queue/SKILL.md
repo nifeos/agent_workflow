@@ -333,6 +333,9 @@ for a mechanical cause) mints the junior, takes the lane for it and runs `script
 hand-off`, which records the start on that host and prints `WAITING junior-start <session> on
 <owner>/<repo>#<N>`. The senior posts that line and ends.
 
+A session started for one pull request may hand off on another that it, or an agent under it,
+opened, when the owner line was written at the claim, with the owner in backticks.
+
 The session outside starts it: the one running the orchestrator, a Claude Code session or a shell on
 that host. It finds the hand-off by any of three ways: the `WAITING junior-start` line in the report
 of a session it launched, a `hand-off <session> ...` line of `script/opencode_junior status`, or the
