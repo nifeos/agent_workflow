@@ -8511,7 +8511,7 @@ def selftest_flash_host(expect):
             return lambda providers: providers['vercel'].update(
                 body={'providerOptions': {'gateway': {'only': hosts}}})
 
-        for label, change in (('no provider body', lambda p: p['vercel'].pop('body')),
+        for label, change in (('no provider body', lambda p: p['vercel'].pop('body', None)),
                               ('two hosts', provider_hosts(['token-pass', 'deepinfra'])),
                               ('deepinfra', provider_hosts(['deepinfra']))):
             write_tracked(change)
@@ -8519,7 +8519,7 @@ def selftest_flash_host(expect):
         write_tracked(lambda providers: providers.update(vercel='none'))
         expect('flash_host every other model, vercel no object', unheld in config_problems(other),
                True)
-        write_tracked(lambda providers: providers['vercel'].pop('body'))
+        write_tracked(lambda providers: providers['vercel'].pop('body', None))
         try:
             session_config('token-pass', other)
             refused = None
