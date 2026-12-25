@@ -136,12 +136,11 @@ Rules:
   agent by a handle is refused as missing its UUID; its owner takes it again with the UUID, and
   anyone else stops and reports it. Any other owner is live until the maintainer or the shepherd
   releases it: stop and report the line.
-- **Take** the lane: rewrite the line with your owner and the time
-  (`script/pull_request_body owner <owner>/<repo>#<N> --from <the owner you read> --to <your
+- **Take** the lane: rewrite the line with your owner and the time (`script/pull_request_body owner
+  <owner>/<repo>#<N> --from <the owner you read, or none when the line has no owner part> --to <your
   owner>`, which leaves the rest of the body unchanged and refuses (exit 3) when another agent has
-  written the line since: check it again), then record it in the worktree, where git hooks can
-  read it: `git config extensions.worktreeConfig true` and
-  `git config --worktree lane.owner <owner>`.
+  written the line since: check it again), then record it in the worktree, where git hooks can read
+  it: `git config extensions.worktreeConfig true` and `git config --worktree lane.owner <owner>`.
 - **Hand off**: a lane that ends sets `none` with the time (`script/pull_request_body owner ...
   --from <the present owner> --to none`). The shepherd releases a lane the same way on a `new-lane`
   or `release` route (`agents/shepherd.md`, "Stalled lanes"), and the maintainer one whose owner it
