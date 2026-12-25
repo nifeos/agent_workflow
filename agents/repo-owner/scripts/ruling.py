@@ -31,13 +31,14 @@ architect gave elsewhere. It reads all of its proof at the moment of the release
 review at the current head says to merge and lists each change that needs the architect with the
 comment that rules it, and no other; each comment is a ruling by the decision maker, not
 provisional, not in an `Ask:`, not edited last by another account, and linked in the body of the
-pull request; `github-actions[bot]` put the label on; and no ask waits. It then posts a comment
+pull request; `github-actions[bot]` put the label on; no ask waits; and each ask that claims a
+category of the two-way test has a later ruling that is not provisional. It then posts a comment
 that names the review and the rulings and removes the label. When the head moves meanwhile, it puts
-the label back. It never adds `architect-ruled`, which makes the labelers stand down for every later
-commit: without it the labeler judges the next push again, so the release ends with the head it was
-given at. It refuses nifeos/nife, whose merge drain puts the label back (nifeos/nife#5372), and a
-new correction of error in nifeos/record. With `--dry-run` it prints that it would remove the label,
-and changes nothing. A refusal is on standard error, and the label stays on.
+the label back. It never adds `architect-ruled`, which makes the labelers stand down for every
+later commit: without it the labeler judges the next push again, so the release ends with the head
+it was given at. It refuses nifeos/nife, whose merge drain puts the label back (nifeos/nife#5372),
+and a new correction of error in nifeos/record. With `--dry-run` it prints that it would remove the
+label, and changes nothing. A refusal is on standard error, and the label stays on.
 
 `asks` prints `<owner>/<repo>#<N> <verdict> <URL>` for each open item whose newest trusted `Ask:`
 has no trusted ruling after it, and changes nothing. It reads the open items carrying
@@ -108,9 +109,11 @@ provisional (<date>)`) is read as the owner's, so the item keeps `needs-architec
 `release` reads what its proof says, not who wrote it. Every agent shares one GitHub login with the
 architect, so it cannot tell his ruling from one that an agent wrote, nor a reviewer's review from
 one that the lane wrote. It does not judge that a ruling names the change, that the list is
-complete, or that a later ruling did not narrow the one linked: the final review does. It reads no
-ruling that is written as a heading or in a file. When the head moves during a release, the label
-that it puts back is a person's, so a later release refuses it and the change is asked.
+complete, or that a later ruling did not narrow the one linked: the final review does. A ruling
+with no provisional mark that answers another ask on the pull request counts for each earlier ask
+too. It reads no ruling that is written as a heading or in a file. When the head moves during a
+release, the label that it puts back is a person's, so a later release refuses it and the change is
+asked.
 
 Name: provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#613: `STANDING`, `standing`,
 `lacks`, `earlier_ruling` and the form `Standing rulings:`. Provisional, minted 2026-12-25 (UTC) by
@@ -166,7 +169,8 @@ COMMENT_URL = (r'https://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/(?:issues
                r'#issuecomment-([1-9][0-9]*)')
 COVERED = re.compile(r'Covered by a ruling:[ \t]+(\S.*?)[ \t]*;[ \t]+(' + COMMENT_URL + r')[ \t]*')
 UNCOVERED = 'Not covered by a ruling:'
-LOOSE = re.compile(r'(?:[\s>*_`+#|-]|[0-9]+[.)])*(?:not[\s*_`]+)?covered by a ruling\b', re.I)
+LOOSE = re.compile(r'(?:[\s>*_`+#|-]|[0-9]+[.)]|\[[ xX]\])*(?:not[\s*_`]+)?'
+                   r'covered[\s*_`]+by a ruling\b', re.I)
 MERGES = ('merge as is', 'merge after the should-fix items')
 REPOSITORY = re.compile(r'[A-Za-z0-9-]+/[A-Za-z0-9._-]+')
 TARGET = re.compile(REPOSITORY.pattern + r'#[1-9][0-9]*')
@@ -781,6 +785,17 @@ def release(target, settings, dry_run):
     ask = newest_ask(comments, lambda user: trusted_ask(user, trusted))
     if ask is not None and not ask_ruled(comments, trusted, ask.get('created_at')):
         raise config.Failure(f'{reference}: the ask {ask.get("html_url")} waits for its ruling')
+    for comment in comments:
+        if not (isinstance(comment, dict) and isinstance(comment.get('body'), str)
+                and comment['body'].startswith('Ask:')
+                and trusted_ask(comment.get('user'), trusted)
+                and not withdrawn(comment, comments, lambda user: trusted_ask(user, trusted))
+                and fails_category(comment['body']) is not None):
+            continue
+        created = comment.get('created_at')
+        if not isinstance(created, str) or find_ruling(comments, trusted, created) is None:
+            raise config.Failure(f'{reference}: the ask {comment.get("html_url")} waits for a '
+                                 'ruling of the architect')
     head = pull['head']['sha']
     review, covered = clean_review(repo, number, head, held_since, settings, trusted)
     urls = list(dict.fromkeys(url for _, url in covered))
@@ -1168,6 +1183,33 @@ def release_cases():
     case('a withdrawn ask',
          put('comments', [asked, said(902, f'Ask withdrawn: {ask_url}', '2027-01-02T01:00:00Z')]),
          done())
+
+    claimed = said(901, 'Ask: which?\n\nFails the two-way test: public name; it names.',
+                   '2027-01-02T00:00:00Z', url=ask_url)
+    unruled = refused(f'the ask {ask_url} waits for a ruling of the architect')
+    case('an ask of the architect under an answer to a later ask',
+         put('comments', [claimed, said(902, 'Ask: and this?', '2027-01-02T01:00:00Z'),
+                          said(903, 'Ruling: B (provisional)', '2027-01-02T02:00:00Z')]), unruled)
+    case('an ask of the architect with a provisional ruling',
+         put('comments', [claimed, said(902, 'Ruling: A (provisional)', '2027-01-02T01:00:00Z')]),
+         unruled)
+    case('an ask of the architect that he ruled',
+         put('comments', [claimed, said(902, 'Ruling: A', '2027-01-02T01:00:00Z')]), done())
+    case('a withdrawn ask of the architect',
+         put('comments', [claimed,
+                          said(902, f'Ask withdrawn: {ask_url}', '2027-01-02T01:00:00Z')]),
+         done())
+    case('a label that a person put on again',
+         put('events', [labeled(), labeled(actor='calef', at='2027-01-02T00:00:00Z')]),
+         refused('calef put needs-architect on, not a labeler'))
+    case('two verdicts',
+         body_of(first, second, none, '**Verdict:** needs the architect'), no_merge)
+    edited_comment = said(902, 'Hello.', '2027-01-02T00:00:00Z')
+    edited_comment['editor'] = app
+    case('a comment that another account edited', put('comments', [edited_comment]),
+         refused('another account edited a comment'))
+    loose('an uncovered line bold up to covered', '**Not covered** by a ruling: y')
+    loose('an uncovered line in a task list', '- [ ] Not covered by a ruling: y')
 
     for name, other, message in (
             ('nifeos/nife', 'nifeos/nife#7',
