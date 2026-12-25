@@ -228,8 +228,9 @@ Recommendation: <option>, because <reason>.
 `public name` and `standing approval`. An ask about a two-way door leaves the line out, and an ask
 without the line is never the architect's. In nifeos/agent_workflow a workflow
 (`.github/workflows/needs-architect-gate.yml`) replaces `needs-architect` with `blocked` on an item
-whose newest ask lacks either line. An issue that a script files for the architect carries both
-lines in its body and needs no ask.
+whose newest ask lacks either line, or that has a comment that another account edited (README, "The
+needs-architect gate"). An issue that a script files for the architect carries both lines in its
+body and needs no ask.
 
 Every ask has the `Standing rulings:` line. It is `Standing rulings: <links>; <why they do not
 decide it>`, or `Standing rulings: none found in <where you looked>`. Look in the record (for a

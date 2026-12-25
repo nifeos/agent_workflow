@@ -32,6 +32,13 @@ The blockers of an issue are those of its record, its native dependencies, the `
 that time is unknown. A comment by an author who is not trusted is never used, so it neither lists
 an issue nor takes one off the list.
 
+An issue stays held while an account other than its author and the members of the trusted
+organizations was the last to edit a trusted author's comment (`altered` in `trust.py`): its words
+are nobody's, and dropping it alone could end a hold it states. `landed` does not list the issue,
+`hold` refuses it, and `release` prints `<ref> owner a comment was edited by another account`, also
+when the hold has no record or a blocker is open. With another hold label, which is looked at first,
+`release` prints nothing.
+
 An issue is listed when it has a blocker and nothing below holds it:
 
 - another hold label, which has its own mover;
@@ -45,9 +52,10 @@ An issue is listed when it has a blocker and nothing below holds it:
   has decided. A later landing puts the issue back on the list.
 
 `release` takes `blocked`, and no other label, off each issue that `landed` would list and whose
-hold has a record that explains all of it. It prints nothing for an issue that stays held, that is
-not accepted, or whose hold has no record. For each other one it reads the edit time of the issue.
-It prints `<ref> owner <reason>`, and writes nothing, for the first of these doubts that is true:
+hold has a record that explains all of it. Save for an edited comment as above, it prints nothing
+for an issue that stays held, that is not accepted, or whose hold has no record. For each other one
+it reads the edit time of the issue. It prints `<ref> owner <reason>`, and writes nothing, for the
+first of these doubts that is true:
 
 1. `the time of the label is unknown`;
 2. `the record is not the label's`: the account that wrote the record is not the one that put the
@@ -127,6 +135,7 @@ CLEARED_ALONE = re.compile(f'Dependency cleared: {ITEM}')
 RELEASED_ALONE = re.compile(f'{RELEASED}{ITEM}(?:, {ITEM})*')
 FIELDS = 'number,author,labels,body,blockedBy,updatedAt'
 UNTRUSTED = 'untrusted intake'
+ALTERED = 'a comment was edited by another account'
 Finding = collections.namedtuple('Finding', 'listed landed_on comments events since record')
 USAGE = __doc__.split('\n\n')[1]
 
@@ -178,7 +187,8 @@ def check_issue(issue):
 
 
 def trusted_comments(repo, number, trusted):
-    """The comments of one issue whose author is trusted."""
+    """The comments of one issue whose author is trusted, and whether another account, not a
+    member's, edited one of them last."""
     path = f'repos/{repo}/issues/{number}/comments?per_page=100'
     pages = parsed(gh('api', '--paginate', '--slurp', path), path)
     if not all(isinstance(page, list) for page in pages):
@@ -193,7 +203,8 @@ def trusted_comments(repo, number, trusted):
         if not all(isinstance(comment.get(key), str) for key in ('body', 'created_at')):
             raise config.Failure(f'{path}: a comment has no body or time')
         kept.append(comment)
-    return kept
+    edited = trust.altered(kept, lambda user: trust.human_member(user, trusted), run=gh)
+    return kept, bool(edited)
 
 
 def labelled_since(events):
@@ -292,8 +303,9 @@ class Graph:
 
 
 def examine(repo, issue, labels, trusted, graph):
-    """None when the issue stays held, `UNTRUSTED` when the trust gate does not accept it, and
-    otherwise what was found of a hold that looks over."""
+    """None when the issue stays held, `UNTRUSTED` when the trust gate does not accept it, `ALTERED`
+    when another account edited a trusted author's comment, and otherwise what was found of a hold
+    that looks over."""
     check_issue(issue)
     number = issue['number']
     ref = f'{repo}#{number}'
@@ -301,7 +313,9 @@ def examine(repo, issue, labels, trusted, graph):
         return UNTRUSTED
     if triage.names(issue) & (set(labels['holds']) - {HOLD}):
         return None
-    comments = trusted_comments(repo, number, trusted)
+    comments, altered = trusted_comments(repo, number, trusted)
+    if altered:
+        return ALTERED
     ask = ruling.newest_ask(comments, lambda user: True)
     if ask is not None and not ruling.ask_ruled(comments, trusted, ask['created_at']):
         return None
@@ -334,7 +348,7 @@ def examine(repo, issue, labels, trusted, graph):
 def look(repo, issue, settings, trusted, graph):
     """The line `landed` prints for one held issue, or None when it stays held."""
     finding = examine(repo, issue, settings['labels'], trusted, graph)
-    if finding is None:
+    if finding is None or finding is ALTERED:
         return None
     ref = f'{repo}#{issue["number"]}'
     if finding is UNTRUSTED:
@@ -418,6 +432,8 @@ def unchanged(repo, issue):
 def let_go(repo, issue, settings, trusted, graph):
     """Release one held issue when its record explains the hold, and return the line to print."""
     finding = examine(repo, issue, settings['labels'], trusted, graph)
+    if finding is ALTERED:
+        return f'{repo}#{issue["number"]} owner {ALTERED}'
     if finding is None or finding is UNTRUSTED or finding.record is None:
         return None
     number = str(issue['number'])
@@ -507,6 +523,8 @@ def landed_hold(repo, number, settings, trusted):
     if HOLD not in triage.names(issue):
         raise config.Failure(changed)
     finding = examine(repo, issue, settings['labels'], trusted, Graph(repo, settings, trusted))
+    if finding is ALTERED:
+        raise config.Failure(f'{ref} is already held by {HOLD}, and {ALTERED}')
     if finding is None or finding is UNTRUSTED:
         raise config.Failure(f'{ref} is already held by {HOLD}; say the second reason in a comment')
     if not unchanged(repo, issue):
@@ -621,6 +639,7 @@ class FakeGitHub:
     def comment(self, ref, at, body, user='member'):
         self.items[ref]['comments'].append(
             {'created_at': at, 'updated_at': at, 'body': body,
+             'node_id': f'{ref} {len(self.items[ref]["comments"])}',
              'user': {'login': user, 'type': 'User'}})
         self.touch(ref)
 
@@ -701,6 +720,14 @@ class FakeGitHub:
             return ''
         if args[:2] == ('issue', 'view') and len(args) == 7:
             return self.view(args[4], args[2], args[6])
+        if args[:2] == ('api', 'graphql') and args[3].startswith('ids[]='):
+            nodes = [found for item in self.items.values() for found in item['comments']
+                     if f'ids[]={found["node_id"]}' in args]
+            return json.dumps([
+                {'id': found['node_id'], 'body': found['body'],
+                 'lastEditedAt': (found.get('editor') or found.get('edited')) and 'later',
+                 'author': {'__typename': 'User', 'login': found['user']['login']},
+                 'editor': found.get('editor')} for found in nodes])
         if args[:2] == ('api', 'graphql'):
             values = dict(word.split('=', 1) for word in args[3:10:2])
             item = self.items[f'{values["owner"]}/{values["name"]}#{values["number"]}']
@@ -1149,6 +1176,10 @@ def selftest_cases(fake):
         fake.comment(ref, '2026-12-31T00:00:00Z', 'Waits for the driver.')
         edit(ref, -1, updated_at=t3)
 
+    def edited_by_app(ref):
+        fake.comment(ref, '2026-12-31T00:00:00Z', 'Hello.')
+        edit(ref, -1, editor={'__typename': 'Bot', 'login': 'nifeos-agents'})
+
     six = '2027-01-01T00:06:00Z'
     unknown, not_the_labels = 'the time of the label is unknown', "the record is not the label's"
     commented = 'a comment came after the hold'
@@ -1172,6 +1203,11 @@ def selftest_cases(fake):
         ('text after Hold released', commented, lambda ref: fake.comment(
             ref, t3, f'Hold released: #100 (merged {t2}) was wrong (see above)')),
         ('an older comment edited', commented, edited_older),
+        ('a comment that another account edited', ALTERED, edited_by_app),
+        ('a record that another account edited', ALTERED,
+         lambda ref: edit(ref, 0, editor={'__typename': 'Bot', 'login': 'nifeos-agents'})),
+        ('a record whose words another account took away', ALTERED,
+         lambda ref: edit(ref, 0, body='Hello.', editor=None, edited=True)),
         ('an edited body', 'the body changed after the hold',
          lambda ref: fake.items[ref].update(body='New.', edited=t3)),
         ('a new title', changed, lambda ref: event(ref, 'renamed', t3, None)),
@@ -1188,6 +1224,17 @@ def selftest_cases(fake):
         change(due(repo))
         cases.append((f'release 4: {name}', release(repo),
                       ((0, f'{repo}#1 owner {reason.format(repo=repo)}\n', ''), [])))
+
+    for place, (name, reason, _change) in enumerate(doubts):
+        if reason == ALTERED:
+            repo = f'nifeos/d{place}'
+            cases.append((f'landed: {name}', run('landed', repo), nothing))
+            fake.add(f'{repo}#101', pull=True)
+            fake.writes.clear()
+            cases.append((f'hold: {name}',
+                          (run('hold', repo, '1', '--for', f'{repo}#101'), list(fake.writes)),
+                          ((1, '', f'holds.py: {repo}#1 is already held by {HOLD}, and '
+                            f'{ALTERED}\n'), [])))
 
     repo = 'nifeos/r4'
     event(due(repo), 'labeled', t3, 'triaged')

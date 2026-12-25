@@ -1791,11 +1791,13 @@ Limits:
 `needs-architect` is only for a decision that fails the two-way test (`skills/writing/SKILL.md`,
 "Asking for a ruling"). When the label is added in this repository,
 `.github/workflows/needs-architect-gate.yml` runs `agents/repo-owner/scripts/ruling.py gate` on the
-item. It keeps the label when the newest `Ask:` by someone who can write to the repository carries
-a valid `Fails the two-way test:` line and a valid `Standing rulings:` line, and otherwise replaces
-it with `blocked` and says so in a comment. In both cases it removes an `architect-ruled` left
-from an earlier ruling. `ruling.py asks <owner>/<repo>` lists the asks that wait on the repository's
-owner, and the labelled items whose reason the owner audits.
+item. It keeps the label when the newest `Ask:` by someone who can write to the repository carries a
+valid `Fails the two-way test:` line and a valid `Standing rulings:` line, and otherwise replaces it
+with `blocked` and says so in a comment. It also replaces the label while an account that is neither
+the author nor a person who can write to the repository was the last to edit a comment by someone
+who can write. In both cases it removes an `architect-ruled` left from an earlier ruling.
+`ruling.py asks <owner>/<repo>` lists the asks that wait on the repository's owner, and the labelled
+items whose reason the owner audits.
 
 ## Landed holds
 
@@ -1809,7 +1811,9 @@ any sign of a second reason alone.
 `holds.py landed <owner>/<repo>` lists the open issues labelled `blocked` whose blockers have all
 landed and that nothing else it reads holds, for the repository's owner to decide. It changes
 nothing on GitHub. All three read only the comments of trusted authors, so an
-outsider's comment neither lists an issue, nor releases one, nor takes one off the list.
+outsider's comment neither lists an issue, nor releases one, nor takes one off the list. While an
+account that is neither the author nor a member was the last to edit one of them, the hold is the
+owner's: `release` names the issue with that reason, and `landed` does not list it.
 
 ## Dependency reviews
 
