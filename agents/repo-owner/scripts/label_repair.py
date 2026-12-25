@@ -191,7 +191,7 @@ def selftest():
     real = f'profile: p\n{APPLIED}\n'
 
     def case(argv=('o/r', '--owner', 'me'), body=None, dry=(0, clean), wet=(0, real),
-             platform='linux', issue=True, labels=None):
+             platform='linux', issue=True, labels=None, said='', errors=None):
         """Run `main` with fakes: `(exit code, output, requests, runs, clone still there)`."""
         requests, runs, clones = [], [], []
 
@@ -218,11 +218,11 @@ def selftest():
                 raise result
             if result is None:
                 raise subprocess.TimeoutExpired(command, RUN_SECONDS)
-            return subprocess.CompletedProcess(command, result[0], result[1], '')
+            return subprocess.CompletedProcess(command, result[0], result[1], said)
 
         out = io.StringIO()
         with lease.replaced(gh=fake_gh, now=lambda: at):
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(errors or out):
                 try:
                     code = main(list(argv), run=fake_run, platform=platform)
                 except Exception as err:  # a traceback is a failed case, not the end of the test
@@ -241,6 +241,7 @@ def selftest():
 
     refusals = [
         ('malformed repository', {'argv': ('o', '--owner', 'me')}, 2),
+        ('o/r/x', {'argv': ('o/r/x', '--owner', 'me')}, 2),
         ('one side ..', {'argv': ('o/..', '--owner', 'me')}, 2),
         ('leading -', {'argv': ('o/-r', '--owner', 'me')}, 2),
         ('no --owner', {'argv': ('o/r',)}, 2),
@@ -288,6 +289,16 @@ def selftest():
         code, output, _requests, runs, there = case(**arguments)
         expect(label, (code, dry_runs(runs), there, 'labels repaired' in output),
                (want, made_runs, False, False))
+
+    absent = f'profile: p\n{line(f"absent (PATCH color {new})")}{DRY_COMPLETE}\n'
+    code, output, *_rest = case(argv=dry_argv, dry=(0, absent))
+    expect('a recolor of a label the reading lacks', (code, last_line(output)),
+           (0, f'labels to repair {at}: absent (unknown to {new})'))
+
+    errors = io.StringIO()
+    code, output, *_rest = case(said='a warning\n', errors=errors)
+    expect('standard error', (code, errors.getvalue(), 'a warning' in output),
+           (0, 'a warning\n', False))
 
     for label, arguments, made_runs in [
             ('an apply-settings that cannot start', {'dry': OSError('cannot start')}, [True]),

@@ -1028,8 +1028,9 @@ membership, apps, the organization Actions policy, visibility, rename, archive, 
 organization steward or the configured decision-maker. Never read a secret value. Never weaken a
 ruleset or a branch protection without recorded approval.
 
-A drift between the file and the live repository is a finding: open a pull request that fixes the
-file, or file it as `skills/writing/SKILL.md`, "Filing an issue", says, and record it in `Health`.
+A drift between the file and the live repository, other than a label's ("Labels" below), is a
+finding: open a pull request that fixes the file, or file it as `skills/writing/SKILL.md`, "Filing
+an issue", says, and record it in `Health`.
 
 **Labels.** Each label has one color in every repository, and the palette in
 partsfoundry/crate-workflows holds it. Read your repository's labels when a settings check reports
@@ -1046,13 +1047,15 @@ more than seven days old:
 3. Repair with the same command without `--dry-run`. It changes labels only.
 4. Copy the reading and each entry of the last line it prints to `labels`. Keep the last repair of
    each label there, with its date, also after later repairs of other labels and later clean
-   readings.
+   readings. When the repair exits with a code other than 0, it can have changed some labels: do
+   step 1 again, copy each entry of the earlier plan that the new plan lacks as repaired, and then
+   repair what is left.
 
 **The same label again.** A second repair to the same color would hide what sets it back. Find the
 cause first and record it on the `labels` line. A checkout of an old release that somebody applied,
-or an old pin whose workflow created the label again, goes on the pin drift issue. Any other cause
-is an issue in partsfoundry/crate-workflows with the label, both dates and the colors found. Repair
-again once the cause is recorded.
+or an old pin whose workflow created the label again, goes in a comment on the open issue labeled
+`pin-drift` in nifeos/agent_workflow. Any other cause is an issue in partsfoundry/crate-workflows
+with the label, both dates and the colors found. Repair again once the cause is recorded.
 
 Never choose a color, and never create, edit or recolor a label by hand or with an `apply-settings`
 or `sync-labels` of a release: v36 and older set old colors. `palette.py create <owner>/<repo>
