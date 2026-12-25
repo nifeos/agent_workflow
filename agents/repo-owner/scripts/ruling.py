@@ -40,20 +40,21 @@ author who counts as an ask's author would, that starts `Ask withdrawn: <the ask
 by white space or nothing. That form is provisional, minted 2026-12-24 (UTC) by
 lane/304-dependency-review-results.
 
-`gate` runs when the `needs-architect` label is added. It keeps the label when the newest ask by
-an author who can write to the repository carries a valid `Fails the two-way test:` line and a valid
+`gate` runs when the `needs-architect` label is added. It keeps the label when the newest ask by an
+author who can write to the repository carries a valid `Fails the two-way test:` line and a valid
 `Standing rulings:` line; when there is no ask, the item's own body counts only for an author who
 can write, and needs both lines. A line that says `none found in` is not valid on an item that has
 an earlier ruling by such an author: a comment older than the ask, or any comment when there is no
-ask. A comment with the output of a reproduction is left out by `trust.outside_report`, here and by
-the other commands. Otherwise it adds `blocked`, removes `needs-architect`, and says in a comment
-what the item lacks, in that order, so the item is never without a hold. When the item carries
-`architect-ruled`, a new `needs-architect` label removes it in the same call, in both the kept branch and the branch
+ask. Otherwise it adds `blocked`, removes `needs-architect`, and says in a comment what the item
+lacks, in that order, so the item is never without a hold. When the item carries `architect-ruled`,
+a new `needs-architect` label removes it in the same call, in both the kept branch and the branch
 that replaces the label with `blocked`, so an older ruling cannot release the new hold. It changes
 nothing when the label is absent. Write permission is what it reads, not organization membership:
 the workflow's token sees only public organization members, so an organization read would refuse
-every private member's ask, and an outsider never holds write permission. A withdrawn ask is not read: here the comment `Ask withdrawn:
-<the ask's URL>`, the provisional form `asks` describes, counts when its author can write.
+every private member's ask, and an outsider never holds write permission. A withdrawn ask is not
+read: here the comment `Ask withdrawn: <the ask's URL>`, the provisional form `asks` describes,
+counts when its author can write. A comment with the output of a reproduction is left out by
+`trust.outside_report`, here and by the other commands.
 
 A comment that another account edited last does not speak for its author, unless that account is a
 member of a trusted organization (`altered` in `trust.py`). An item where that happened to a trusted

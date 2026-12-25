@@ -3,6 +3,10 @@
 # applied to an issue. The readers of the agents withhold the comment by `trust.outside_report`, so
 # that no agent takes it for our own words.
 #
+# `reproduce-on-label.yml`, the caller of this repository, is the example to copy. A caller in
+# another repository replaces the `./` path in `uses` with
+# `nifeos/agent_workflow/.github/workflows/reproduce.yml@<commit>`.
+#
 # Who may start a run: a user with `write` or `admin` on the repository (`script/reproduction`
 # checks it). The caller's calling job needs `permissions: issues: write` and the same `if` as the
 # job `extract`.

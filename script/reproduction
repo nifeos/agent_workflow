@@ -539,10 +539,15 @@ def label_selftest(temporary, hosted, check):
 
 
 def workflow_selftest(check):
-    """What `.github/workflows/reproduce.yml` gives each job, read as text without its comments."""
+    """What `.github/workflows/reproduce.yml` gives each job, and what its caller here,
+    `reproduce-on-label.yml`, starts it with and lends it; both read as text without comments."""
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    with open(os.path.join(root, '.github', 'workflows', 'reproduce.yml')) as handle:
-        text = ''.join(line for line in handle if not line.lstrip().startswith('#'))
+
+    def read(name):
+        with open(os.path.join(root, '.github', 'workflows', name)) as handle:
+            return ''.join(line for line in handle if not line.lstrip().startswith('#'))
+
+    text = read('reproduce.yml')
     parts = re.split(r'(?m)^  ([\w-]+):\n', text.partition('\njobs:\n')[2])
     jobs = dict(zip(parts[1::2], parts[2::2]))
     check('workflow: the jobs', list(jobs) == ['extract', 'run', 'report'])
@@ -573,6 +578,25 @@ def workflow_selftest(check):
             r'(?m)^    permissions:(.*(?:\n      .*)*)', job) == [permissions])
         check(f'workflow {name}: its expressions',
               re.findall(r'\$\{\{ *(.*?) *\}\}', job) == expressions)
+
+    caller = read('reproduce-on-label.yml')
+    called = caller.partition('\njobs:\n')[2]
+    check('caller: what starts it', [
+        block.strip() for block in re.findall(r'(?m)^on:(.*(?:\n(?:  .*)?)*)', caller)]
+        == ['issues:\n    types: [labeled]'])
+    check('caller: the jobs', re.findall(r'(?m)^  (?! )(.*)', called) == ['reproduce:'])
+    check('caller: no permission of its own', '\npermissions: {}\n' in caller)
+    check('caller: what it lends', re.findall(
+        r'(?m)^    permissions:(.*(?:\n      .*)*)', called) == ['\n      issues: write'])
+    check('caller: the cache is closed',
+          '\ncache-mode: none\n' in caller and caller.count('cache-mode') == 1)
+    conditions = [re.findall(r'(?m)^    if:.*', job) for job in (jobs.get('extract', ''), called)]
+    check('caller: the condition of extract', len(conditions[0]) == 1
+          and conditions[0] == conditions[1])
+    check('caller: what it calls',
+          re.findall(r'uses:(.*)', caller) == [' ./.github/workflows/reproduce.yml'])
+    check('caller: no secret, expression or step of its own',
+          not any(word in caller for word in ('secrets', '${{', 'run:', 'steps:')))
 
 
 # The selftest's `docker`: it logs each call and acts as STAND_IN names.
