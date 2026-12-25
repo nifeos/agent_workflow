@@ -515,6 +515,10 @@ below (README, "The rule hook"); the rules hold where it is not.
   command: start it again in the background with `--wait 3600`. Never start it another way because
   it waits. On a host without systemd it exits 69 and starts nothing: run one heavy command at a
   time there (README, "Heavy commands").
+- Put a clone, a build's `target` folder and any other large scratch file outside your worktree under
+  `${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tmp}`, in a folder of your own (`mkdir -p` it first),
+  and remove that folder when you are done. The system's own temporary folder is memory on many
+  hosts, and a file there takes it from every lane.
 - Never poll CI: end the turn with `WAITING`.
 - Never `pkill`, `killall` or `kill` a process you did not start: stop your own with `kill $!`,
   `kill "$(cat <your pid file>)"`, the harness's own stop, or, for a group you started under
