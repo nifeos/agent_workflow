@@ -35,8 +35,8 @@ the landed holds of its last seat for them, `seats`, how many it has had for tha
 the time of the newest; and `holds`, `since`, the time from which failed seats count, and
 `repositories`, per repository `since`, `issue` (its hold issue, or null) and `tried` (the time the
 issue last could not be written, or null). `seats`, `checked` and `untriaged` drop every name that
-is not in a list that has names; the names under `holds` stay. It is written through a temporary file
-and `os.replace`.
+is not in a list that has names; the names under `holds` stay. It is written through a temporary
+file and `os.replace`.
 `pass.log` has one line for each pass. A `pass.json` that cannot be parsed refuses the pass, because
 the count of starts is unknown. A pass that holds the lock and fails writes `<time> pass: failed
 <error>` there and exits 1. The folder `pass-briefs/` (0700) holds one brief for each repository a
@@ -439,11 +439,11 @@ can name the issue), and only the five newest `main-red` issues of a repository 
 counted from when the issue was opened and not from when it got the label, so the label does nothing
 on an issue older than `MAIN_RED_SEATS` ended seats of its repository. A read of a held issue that
 fails in one pass and not in the next changes the digest of `untriaged`, so its count of seats
-starts again. A held issue that could not be read is read again only when the repository is next checked in
-full, up to `RECHECK_MINUTES` later. The entry of `untriaged` keeps one digest. Where a repository
-has other such work, a landed hold that comes and goes, because its blocker is opened and closed,
-changes the digest each time and starts the count of seats again. Each held issue that the second
-round reads takes up to about 5 seconds, with no limit on their number, and the pass holds
+starts again. A held issue that could not be read is read again only when the repository is next
+checked in full, up to `RECHECK_MINUTES` later. The entry of `untriaged` keeps one digest. Where a
+repository has other such work, a landed hold that comes and goes, because its blocker is opened and
+closed, changes the digest each time and starts the count of seats again. Each held issue that the
+second round reads takes up to about 5 seconds, with no limit on their number, and the pass holds
 `pass.lock` meanwhile, so a `take` can answer `left` for it.
 
 Name: provisional, `orchestrator_pass`, its constants and `pass.lock`, `pass.json` and `pass.log`,
