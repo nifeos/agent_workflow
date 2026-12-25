@@ -52,7 +52,8 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/ownership_table --selftest`,
 `script/visible_text --selftest`, `script/owners --selftest`, `script/gh_reads --selftest`,
 `script/stable --selftest`, `script/stable_worktree --selftest`, `script/canary --selftest`,
-`script/heavy --selftest`, `script/reproduction --selftest`, `script/scratch_sweep --selftest`,
+`script/heavy --selftest`, `script/reproduction --selftest`, `script/rework_report --selftest`,
+`script/scratch_sweep --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
 duplicate action or a missing owner definition is a red run.
@@ -1343,6 +1344,20 @@ author, so a lane whose body becomes its merge message is still counted.
 
 The cost is one GraphQL query per 25 pull requests, about 11 points each, and one search per day of
 the range.
+
+## Rework report
+
+`script/rework_report` prints for one week the lines that a change put back, the share of new lines
+deleted within 7 days, the files rewritten most, the finished roadmap milestones, and the merged
+pull requests of the factory's repositories against all others. The maintainer runs it each week
+beside `script/lane_measures summary`. Fetch each checkout first, because the script does not:
+
+```
+git -C <checkout> fetch origin
+script/rework_report <checkout>...
+```
+
+It costs one point of the GraphQL allowance, whatever the number of checkouts.
 
 ## Pull request bodies
 
