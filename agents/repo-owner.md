@@ -448,9 +448,9 @@ labeler hold as a recommendation:
 - No ask about the hold waits: first act on any other waiting ask by its verdict, since `asks` reads
   only the newest, but do not wait for the architect's ruling on it. Then post one in the full form
   of `skills/writing/SKILL.md`, "Asking for a ruling", with your reading as its `Recommendation:`
-  and `Fails the two-way test: security and trust; only the architect releases a hold that a labeler
-  rule put on.` The label is on already, so a fresh `pull-request-reviewer` reviews the ask after
-  you post it.
+  and
+  `Fails the two-way test: security and trust; only the architect releases a hold that a labeler rule put on.`
+  The label is on already, so a fresh `pull-request-reviewer` reviews the ask after you post it.
 
 Do this once for each head whose matches differ: when your newest reading names the same matches,
 post nothing. When text can prove that a match is false, file an issue in nifeos/nife to correct the
