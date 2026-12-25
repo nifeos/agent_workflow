@@ -20,8 +20,8 @@ it prints the number of cases that pass and exits 0.
 
 BUGS. The context is a stand-in, so a change in opencode's own plugin interface is not seen, and
 neither is whether opencode loads the plugin. `execute.after` is not tested. The hook's 15 second
-limit is not tested, since that would take 15 seconds. The event's `parent_session`, `prompt` and
-`agent_type` are not checked.
+limit is not tested, since that would take 15 seconds. The event's `parent_session` and `prompt` are
+not checked.
 
 Provisional name, minted 2026-12-23 (UTC) under nifeos/agent_workflow#446.
 """
@@ -154,6 +154,12 @@ def runs(tmp):
                 lambda r, _: refused(r[0], 'refuse-rule-breaks [stash]:')),
                ('git push --force is refused', 'a refusal by the rule force-push',
                 lambda r, _: refused(r[1], 'refuse-rule-breaks [force-push]:'))])
+    settings = ['shell', {'command': 'script/apply-settings o/r'}]
+    yield (tmp / 'settings', real, [[*settings, 'repo-owner'], [*settings, 'junior-engineer']], [
+        ('the repository owner is refused apply-settings',
+         'a refusal by the rule repo-owner-settings',
+         lambda r, _: refused(r[0], 'refuse-rule-breaks [repo-owner-settings]:')),
+        ('a junior is allowed apply-settings', 'it allowed', lambda r, _: r[1]['ok'])])
     # The hook reads a message file from the call's directory, so these show which one it was given.
     folder = tmp / 'messages'
     inner = commit_messages(folder)

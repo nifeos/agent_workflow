@@ -568,7 +568,7 @@ threads-open row instead of arming it. List the threads with the first query in
 | the junior waiter exits 0 (`junior <session> done`, `stopped` or `failed`) | run `script/orchestrator take <session>` ("The junior waiter"), and only when "The junior waiter" lets you go on: release the junior's owner (`none`, with the time), then launch a fresh `senior-engineer` on the lane's arm (`sonnet` when the pull request carries a `STOP sonnet-fallback` line, `opus` for a security lane, else `flash`) with the waiter's whole output as its brief, and nothing about marking ready or arming (below the table); a `sonnet` arm starts as "The Sonnet senior" says, where no timer runs, since a pass starts it otherwise; a shepherd under opencode reports a security lane's senior, or an `opus` arm, to the maintainer instead of launching it; or a pass does it, for an end that nobody took in ten minutes, or whose taker started no senior within five, and starts the `sonnet` arm, or the `flash` arm on a lane that a Flash senior specified, the latter with a brief that says when that senior may mark ready and arm ("The junior waiter"); a returning Flash senior's start that is queued or finds its worktree busy waits for the next sweep, as "The junior waiter" says |
 | the junior waiter exits 2 (`running`) | not an event; start the waiter again |
 | `script/review_wait` prints `review-landed <url>` (exit 0), or a shepherd's brief opens `review-ended <owner>/<repo>#<N> landed <url>` | the reviewer ended and its review is on the pull request: take the `new-lane` route for that one pull request in the same turn, without waiting for the sweep or for the lane to read as idle, and read no other pull request |
-| `script/review_wait` prints `review-missing <result line>` (exit 2), or a brief opens `review-ended <owner>/<repo>#<N> missing` | the reviewer ended without posting a review: a failure, never an answered wait. A review that Opus 5.6 declined has already run once more on Opus 5.5 when its time allowed, so start no second reviewer for this wait; record `parked: sweep (review missing)` and report the result line to the maintainer |
+| `script/review_wait` prints `review-missing <result line>` (exit 2), or a brief opens `review-ended <owner>/<repo>#<N> missing` | the reviewer ended and left no review that counts: it posted none, or another account edited it last. It is a failure, never an answered wait. A review that Opus 5.6 declined has already run once more on Opus 5.5 when its time allowed, so start no second reviewer for this wait; record `parked: sweep (review missing)` and report the result line to the maintainer |
 | `script/review_wait` prints `review-refused <message>` (exit 3) | the launcher started no reviewer, or Opus 5.6 declined and the run on Opus 5.5 was refused (stderr names the decline); leave the wait standing for the sweep, which starts on Opus 5.6 again. A message that begins `parked:` comes from `add`: a reviewer ended without posting a review under 24 hours ago and nothing was queued, so leave the row as it is, with its time, and report the line |
 | `script/review_wait` prints `review-queued <position> (<reason>)` or `review-queued running` (exit 4) | the review waits on this host, or runs already, and starts without you. A shepherd wakes when a queued one ends; one that already runs in someone's own foreground run is acted on by its starter. Start no other reviewer, and leave the wait standing |
 | a `junior-start` route, or a `hand-off` line in `script/opencode_junior status` | "The junior hand-off" |
@@ -642,7 +642,7 @@ judge from a dependency's name whether it is ours, and never arm on this table:
 | `rebase` | comment `@dependabot rebase`; the row is `parked: sweep (dependabot command)` |
 | `check` | read the failed checks' logs. A flake or an infrastructure failure is re-run once, by its row in "Routing". A check that fails on the default branch too is a bug that has already merged. When an open `main-red` issue by a trusted author (by the test in "Seating owners") names the failure, start nothing and push nothing; the row is `parked: sweep (main red)`, and this row, not the `main-red` row in "Routing", decides at the next sweep. Otherwise, when a trusted comment on the pull request opens `Escaped defect:` and names the check, start nothing; when, besides, no open `escaped-defect` issue names the check and `script/owner_state show <the owner string in that comment>` prints neither `running` nor `idle`, report it to the maintainer. When no such comment is there, route it as an escaped defect and, only once the senior has started, comment `Escaped defect: <the failed checks> in <the arm run's URL>, with <the senior's owner string>`. When the start is refused, post no comment, and the next sweep tries again. The row is `parked: sweep (escaped defect)`. When the default branch has the fix and this head does not contain it, comment `@dependabot rebase`; the row is `parked: sweep (dependabot command)`. Any other failure is work for a lane: file the issue and the `Dependency lane:` comment as the `needs-lane` row below says, with the arm run's URL as printed in place of the review's in the `Dependency lane:` comment, with the failed runs linked in the issue, and with a lane ordered to make the bump and to fix what fails. The row is `parked: sweep (lane issue)` |
 | `armed` | the mover is `queue` |
-| `setting` | the arm workflow arms only where the repository allows auto-merge and exactly one merge method. When no trusted comment on the pull request opens `Arming setting:`, file an issue in the repository with the Work form. It links the pull request and the arm run, gives what the line prints as allowed, and asks its repository owner to run `script/apply-settings <owner>/<repo>`, with `--member <crate>` for each crate of a workspace, from a checkout of partsfoundry/crate-workflows. Then comment `Arming setting: <the issue's URL>`. The row is `parked: sweep (setting issue)`. When the issue in that comment is closed and the word is still `setting`, report it to the maintainer |
+| `setting` | the arm workflow arms only where the repository allows auto-merge and exactly one merge method. When no trusted comment on the pull request opens `Arming setting:`, file an issue in the repository with the Work form, titled `Settings request: auto-merge and one merge method`, with the label `blocked`. It links the pull request and the arm run and gives what the line prints as allowed ("Settings requests"). Then comment `Arming setting: <the issue's URL>`. The row is `parked: sweep (setting issue)`. When the issue in that comment is closed and the word is still `setting`, report it to the maintainer |
 | `label` | the label is left from an older head or an older judgment, and the arm workflow does not arm while it is on: remove `dependency-review`, then `gh run rerun <run id> -R <owner>/<repo>`; the row is `parked: sweep (arm run)` |
 | `rerun` | `gh run rerun <run id> -R <owner>/<repo>`, without `--failed`, so that it judges the head again; the row is `parked: sweep (arm run)`. When GitHub refuses the re-run, report it to the maintainer |
 | `stuck` | the arm workflow ran twice and did not arm it: report the run's URL to the maintainer |
@@ -655,7 +655,7 @@ on its row instead, so that no review is started and no `Ask:` is posted for an 
 | first word | action |
 |---|---|
 | `none`, with `no-review` or `older-head` | launch a `pull-request-reviewer` with the brief `dependency <pull request URL>`; the mover is `lane <its agent id>`; when it ends, run `read` again. A reviewer start refused for a slot is not queued: start it again at the next check. One review per head: when a reviewer you launched for this head has ended and `read` still gives `none`, report the pull request to the maintainer and launch no other |
-| `none`, with `malformed` | report the review's URL to the maintainer; launch no second review |
+| `none`, with `malformed`: the newest review at the head has no verdict line, or another account edited it last | report the review's URL to the maintainer; launch no second review |
 | `nothing-flagged` | first withdraw an overtaken ask, as below the table; then when the repository calls the arm workflow (`gh api repos/<owner>/<repo>/contents/.github/workflows/arm.yml` succeeds), arm at the commit it names: `gh pr merge <N> -R <owner>/<repo> --auto --<method> --match-head-commit <sha>`, with `--merge` or `--squash` as the table under "Arming, per repository" gives; then start `script/pr_wait` where its exit reaches you ("The watcher"), and the mover is `queue`. Otherwise, or in a repository whose row there is not a `gh pr merge` command, report it to the maintainer instead: without the arm workflow nothing disarms the pull request when Dependabot pushes a newer version to it |
 | `flagged` | never arm it on the verdict. First look for a ruling that covers the head `read` prints. A ruling counts when its `Ruling:` line is by a trusted person, has no `(provisional)` mark, is newer than the trusted `Ask:` it answers and than every other trusted `Ask:` for a flagged review on the pull request, and the item carries `architect-ruled`. It covers the head that ask names, and a newer head whose own `flagged` review names the same dependencies, old and new versions, checksums or commits, and flagged items. An ask with no ruling yet covers a newer head by the same test: comment the new review's URL and head, post no second ask, and change no label. When neither a ruling nor a waiting ask covers the head, post one (`skills/writing/SKILL.md`, "Asking for a ruling") with `Fails the two-way test: security and trust; <why>` and a `Standing rulings:` line. The ask gives the review's URL, the head, each dependency with its old and new version and checksum or commit, and each flagged item, and asks whether to accept the bump at that head or to close the pull request; then add `blocked`. When an ask waits for its ruling, route it as "a decision" in "Routing". When it accepts and covers the head `read` prints: when the review has a section `## Work for a lane`, act as the `needs-lane` row says; otherwise mark the pull request ready if it is a draft, remove `blocked` when no other hold in "Arming" explains it, and act as the `nothing-flagged` row says. Any other newer head needs a new review and a new ask. When the ruling that answers the newest such ask says to close the pull request, close it. Any other ruling is the repository owner's to carry out |
 | `needs-lane` | nothing is flagged, and callers in this repository must change for the new version. First withdraw an overtaken ask, as below the table. Never arm it, never push to it and never park it as `architect`. When no trusted comment on it opens `Dependency lane:`, file an issue in its repository with the Work form: it links the pull request and the review, names each dependency with its new version and `Cargo.lock` checksum or commit, and orders a lane to make the bump and fix the callers in a pull request of its own. Copy no upstream text into it. Then comment `Dependency lane: <the issue's URL> for <the review's URL>`. When such a comment is there but its newest names another review, comment the new versions, checksums or commits and the new review's URL on that issue, or file a new one if it is closed, and post the line again with the new review's URL. The row is `parked: sweep (lane issue)`; Dependabot closes its pull request once the default branch has the version |
@@ -713,7 +713,7 @@ on the first word it prints:
 | `rebase` | it has moved: comment `@dependabot rebase`, and the test runs again from the start; the row is `parked: sweep (dependabot command)` |
 | `ask` | a second stall: post an `Ask:` (`skills/writing/SKILL.md`, "Asking for a ruling") that names the commands and times it prints, and asks whether to close the pull request (A) or to keep it open and try `@dependabot rebase` again (B). For a group update the next scheduled Dependabot run opens it again. For one dependency Dependabot does not propose a closed version again, so the option to close comes with an issue for a lane, as the `needs-lane` row files it. It is a two-way door: leave out the `Fails the two-way test:` line, add `blocked`, and the repository owner rules it. The row is `parked: sweep (owner ask)` |
 | `asked` | when no trusted `Ruling:` is newer than the ask, route it as "a decision" in "Routing". When one is, remove `blocked` when no other hold in "Arming" explains it, and carry the ruling out: close the pull request, after filing the lane's issue where the `ask` row requires one; or, when it stays open, mark it ready if it is a draft and comment `@dependabot rebase`, and the test runs again from the start |
-| `closed`, `refused`, or no line with exit 1 or 2 | as the table above says |
+| `closed`, `refused`, or no line with exit 1 or 2 | as the table above says. Exit 1 is also the answer when another account edited last a comment by your login that is newer than the head; the error line names it |
 
 The cause of a stall is a command that never reached Dependabot. It puts a thumbs-up on a command
 within seconds of receiving it. In 18 commands on 12 pull requests (2026-11-25 to 2026-12-21), each
@@ -1050,9 +1050,12 @@ Each sweep runs these steps:
    update time past the merge, so the row leaves the next sweep. A comment never ends a hold. Leave
    the label `blocked` to the repository's owner, whom a pass seats, where it may, once every
    blocker of the issue that a script can read has landed ("Seating owners").
-8. Open `weekly-failure` issues in both organizations each need a lane. Which crate repositories
-   are behind the newest crate-workflows tag is read from the open `pin-drift` issue in
-   nifeos/agent_workflow, not remembered: the weekly pin drift workflow maintains it.
+8. Open `weekly-failure` issues in both organizations each need a lane. Which crate repositories are
+   behind the newest crate-workflows tag is read from the open `pin-drift` issue in
+   nifeos/agent_workflow, not remembered: the weekly pin drift workflow maintains it. List the open
+   settings requests with
+   `gh search issues --owner nifeos --owner partsfoundry --state open --label blocked "Settings request" in:title`,
+   and report each as `MAINTAINER <issue URL> settings request` ("Settings requests").
 9. Any row without a mover gets one in the same turn, by the routing table. A pull request
    `script/stale_lanes` listed is such a row. When the routing table gives a mover GitHub does not
    record (`parked: ...` or `watcher on ...`), record it in the local state with
@@ -1083,6 +1086,34 @@ the others with `--timeout 0` between calls. It answers a message that arrived b
 again. The repeated calls are one wait: the report line comes before the first of them. The `wait`
 that ends prints the run's report. A sweep whose `wait` was cut short is read with
 `script/opencode_junior wait <session> --line --timeout 0`.
+
+### Settings requests
+
+An issue titled `Settings request: ...` asks for a repository's settings to be applied. A repository
+owner opens it for drift that is not a label, and a sweep opens it for the `setting` row. The
+session that runs the orchestrator answers it; no seat, lane or sweep does. At each check for a due
+sweep, that session lists the open requests with the search in step 8 of "The hourly sweep" and
+answers each one it has not answered yet.
+
+1. Read it with `agents/repo-owner/scripts/inbox.py item`, and leave one that prints
+   `untrusted intake`.
+2. In a fresh clone of partsfoundry/crate-workflows, check out the commit that the repository's
+   `weekly.yml` pins, or `main` when it pins none, to read only, and run
+   `script/check-settings <owner>/<repo>`, with `--member <crate>` for each crate of a workspace.
+   When it exits 0, say so on the issue and close it. When it exits 2, nothing was judged: comment
+   that, and leave the issue open. Otherwise put its whole output on the issue as a comment; step 3
+   counts it as part of the issue.
+3. Apply only when the repository pins a commit, the issue names every difference and the apply does
+   not weaken a ruleset or a branch protection. Otherwise comment what is in the way; a weakening is
+   an ask (`skills/writing/SKILL.md`, "Asking for a ruling").
+4. Run `script/apply-settings` with the same arguments and `--dry-run`, read the plan, and run it
+   again without `--dry-run`. After an apply from a pinned commit, run
+   `script/apply-settings <owner>/<repo> --labels-only` from `main`, because releases up to v36 set
+   old label colors.
+5. Run `check-settings` again, comment its output and the commit of crate-workflows, and close the
+   issue when it reports no difference. When a difference is left that the apply cannot clear, such
+   as an environment to remove, name it on the issue, leave the issue open, and report it as
+   `MAINTAINER <issue URL> <the difference>`. Do not write the setting by hand.
 
 ## Seating owners
 

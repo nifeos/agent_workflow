@@ -287,7 +287,7 @@ gets neither a label nor a comment, is printed as `#<number> untrusted intake` w
 or comment, and does not count against the budget. An acceptance check that fails with
 `config.Failure` withholds the issue. The `intake-untrusted` label never decides withholding: an
 accepted issue that still carries it is triaged normally. A `Triage: missing` comment counts for
-skipping only when its author is trusted.
+skipping only when its author is trusted and its words are still its author's.
 
 Never edit the body of an accepted issue whose author is outside `[trust]`: any body edit to an
 accepted issue, by its author or its owner, makes `trust.label_acceptance` return `EDITED`, and a
@@ -1030,8 +1030,23 @@ organization steward or the configured decision-maker. Never read a secret value
 ruleset or a branch protection without recorded approval.
 
 A drift between the file and the live repository, other than a label's ("Labels" below), is a
-finding: open a pull request that fixes the file, or file it as `skills/writing/SKILL.md`, "Filing
-an issue", says, and record it in `Health`.
+finding. When the file is wrong, open a pull request that fixes it. When the live repository is
+wrong, open an issue titled `Settings request: <the settings>` with the Work form, put the whole
+output of `check-settings` in it, hold it with `triage.py hold <owner>/<repo> <N> --label blocked`,
+and record it in `Health`. It waits for the session that runs the orchestrator, which applies it
+(`skills/queue/SKILL.md`, "Settings requests"), so brief no lane on it. When one is open already,
+comment on it instead.
+
+Read settings with `script/check-settings <owner>/<repo>`, with `--member <crate>` for each crate of
+a workspace, from partsfoundry/crate-workflows at the commit that your repository's `weekly.yml`
+pins, or from its current `main` when the repository pins none. When it pins none, open no request:
+record the differences in `Health`. Whether that repository takes the template's settings is the
+maintainer's decision. When the pinned commit reports a difference, read `main` too. A difference
+that only one of the two reports is not drift: it waits for the pin. An exit status of 2 means that
+nothing was judged. For a repository that the pinned file does not classify, open no request, note
+it in `Health`, and wait for the pin. Labels are read as "Labels" says. Never run `apply-settings`
+or `sync-labels` yourself, with `--dry-run` or without, and never write one setting by hand with
+`gh api` or `gh repo edit`. The rule hook refuses the first two (rule `repo-owner-settings`).
 
 **Labels.** Each label has one color in every repository, and the palette in
 partsfoundry/crate-workflows holds it. Read your repository's labels when a settings check reports
@@ -1055,7 +1070,8 @@ more than seven days old:
 **The same label again.** A second repair to the same color would hide what sets it back. Find the
 cause first and record it on the `labels` line. A checkout of an old release that somebody applied,
 or an old pin whose workflow created the label again, goes in a comment on the open issue labeled
-`pin-drift` in nifeos/agent_workflow. Any other cause is an issue in partsfoundry/crate-workflows
+`pin-drift` in nifeos/agent_workflow. When none is open, open an issue in
+partsfoundry/crate-workflows instead. Any other cause is an issue in partsfoundry/crate-workflows
 with the label, both dates and the colors found. Repair again once the cause is recorded.
 
 Never choose a color, and never create, edit or recolor a label by hand or with an `apply-settings`
