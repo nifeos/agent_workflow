@@ -52,6 +52,7 @@ None, with the time at which the label was set and the issue. The first rule tha
    reads every open item of the repository.
 
 It catches nothing: the caller turns an exception into a refusal. No reason holds text of the issue.
+Rules 5 to 7 are `work_refusal`, through which `script/standard_senior.py` shares them.
 
 The label, set on the issue by a trusted account, is the only proof of an issue's class. A line
 `Security: yes` in the body is not one: a body can be edited after a trusted person read it, and the
@@ -86,7 +87,8 @@ senior again.
 Name: provisional, minted 2026-12-23 (UTC) in nifeos/agent_workflow#495, with its functions
 `refusal`, `opencode_refusal` and `class_reason`. The functions `issue_opencode_refusal` and
 `opencode_line` are provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#495. So are
-`SECURITY_LABEL`, `label_time` and `issue_refusal`.
+`SECURITY_LABEL`, `label_time` and `issue_refusal`. `work_refusal`: provisional, minted 2026-12-25
+(UTC) in nifeos/agent_workflow#556.
 """
 
 SECURITY_LABEL = 'security'
@@ -127,19 +129,29 @@ def issue_refusal(repository, number, triage, deps, trust, settings, lists, run)
     reason, time = label_time(repository, number, trust, lists, run)
     if reason is not None:
         return reason, None, None
+    reason = work_refusal(repository, number, deps, trust, settings, lists, run)
+    if reason is not None:
+        return reason, None, None
+    return None, time, issue
+
+
+def work_refusal(repository, number, deps, trust, settings, lists, run):
+    """Why issue `number` of `repository` cannot be worked on, or None: its author is trusted or
+    it was accepted, test 4 of the launchable test does not refuse it, and no issue blocks it.
+    The arguments are as `issue_refusal` takes them."""
     verdict = trust.acceptance(repository, trust.item(repository, number, run=run), lists, run=run)
     if verdict.reason not in (trust.TRUSTED, trust.ACCEPTED):
-        return 'its author is not trusted and nobody has accepted it', None, None
+        return 'its author is not trusted and nobody has accepted it'
     found = deps.refusals(repository, number, run)
     if found:
-        return f"test 4 refuses it: {', '.join(found)[:200]}", None, None
+        return f"test 4 refuses it: {', '.join(found)[:200]}"
     edges, withheld = deps.edges_and_withheld(repository, settings, lists, trust.ReadBudget(lists))
     name = f'{repository}#{number}'.lower()
     if any(blocked.lower() == name for _blocker, blocked in edges):
-        return 'another issue blocks it', None, None
+        return 'another issue blocks it'
     if any(reference.lower() == name for reference in withheld):
-        return 'its Dependencies field was not read', None, None
-    return None, time, issue
+        return 'its Dependencies field was not read'
+    return None
 
 
 def class_reason(node, pull_request, fallback, classes, body=None):
