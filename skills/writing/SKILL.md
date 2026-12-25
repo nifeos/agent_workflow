@@ -178,13 +178,13 @@ closes. The owner decides when the batch is worth a lane (`agents/repo-owner.md`
 `label:needs-architect org:nifeos org:partsfoundry` and picks items in their own order. No session
 brings a decision in chat or keeps a buffer of them.
 
-Only a decision that fails the two-way test goes to the architect. It fails when it is one of
-these: a one-way door, security and trust, money, an outward step, a public name, or a standing
-approval. Any other decision is a two-way door: it never carries `needs-architect`, and the
-repository owner rules it provisionally (`agents/repo-owner.md`, "Asks"). The one exception is a
-hold that nife's labeler or merge drain put on a pull request: while a rule still fires, only the
-architect releases it, and the owner posts its reading as a recommendation (the same section, "A
-labeler hold is the architect's alone").
+Only a decision that fails the two-way test goes to the architect. It fails when it is one of these:
+a one-way door, security and trust, money, an outward step, a public name, or a standing approval.
+Any other decision is a two-way door: it never carries `needs-architect`, and the repository owner
+rules it provisionally (`agents/repo-owner.md`, "Asks"). The one exception is a hold that a labeler
+of nifeos/nife or nifeos/record, or nife's merge drain, put on a pull request: while what it matched
+is still there, only the architect releases it, and the owner posts its reading as a recommendation
+(the same section, "A labeler hold is the architect's alone").
 
 1. The ask's author posts the `Ask:` comment in the form below, then adds `blocked`, which keeps the
    item out of every lane while the ask waits. On a ready pull request the author also makes it a
