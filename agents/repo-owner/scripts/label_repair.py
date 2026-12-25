@@ -152,7 +152,7 @@ def main(argv, run=subprocess.run, platform=sys.platform):
         return 3
     try:
         return repair(args.repo, args.owner, args.dry_run, run)
-    except Failure as err:
+    except (Failure, OSError, ValueError) as err:
         print(f'label_repair.py: {err}', file=sys.stderr)
         return 1
 
@@ -191,7 +191,7 @@ def selftest():
     real = f'profile: p\n{APPLIED}\n'
 
     def case(argv=('o/r', '--owner', 'me'), body=None, dry=(0, clean), wet=(0, real),
-             platform='linux', issue=True):
+             platform='linux', issue=True, labels=None):
         """Run `main` with fakes: `(exit code, output, requests, runs, clone still there)`."""
         requests, runs, clones = [], [], []
 
@@ -201,6 +201,8 @@ def selftest():
                 found = {'number': 1, 'body': table() if body is None else body}
                 return json.dumps([found] if issue else [])
             if args == ('api', 'repos/o/r/labels?per_page=100'):
+                if labels is not None:
+                    return labels
                 return json.dumps([{'name': 'help wanted', 'color': old}])
             raise AssertionError(args)
 
@@ -212,6 +214,8 @@ def selftest():
             if 'rev-parse' in command:
                 return subprocess.CompletedProcess(command, 0, sha + '\n', '')
             result = dry if '--dry-run' in command else wet
+            if isinstance(result, OSError):
+                raise result
             if result is None:
                 raise subprocess.TimeoutExpired(command, RUN_SECONDS)
             return subprocess.CompletedProcess(command, result[0], result[1], '')
@@ -219,7 +223,10 @@ def selftest():
         out = io.StringIO()
         with lease.replaced(gh=fake_gh, now=lambda: at):
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-                code = main(list(argv), run=fake_run, platform=platform)
+                try:
+                    code = main(list(argv), run=fake_run, platform=platform)
+                except Exception as err:  # a traceback is a failed case, not the end of the test
+                    code = f'traceback: {type(err).__name__}'
         applies = [(command, limit) for command, limit in runs if command[0] != 'git']
         for command, limit in applies:
             expect('apply-settings command and limit',
@@ -281,6 +288,16 @@ def selftest():
         code, output, _requests, runs, there = case(**arguments)
         expect(label, (code, dry_runs(runs), there, 'labels repaired' in output),
                (want, made_runs, False, False))
+
+    for label, arguments, made_runs in [
+            ('an apply-settings that cannot start', {'dry': OSError('cannot start')}, [True]),
+            ('an answer that is not JSON', {'labels': 'not json'}, [])]:
+        code, output, _requests, runs, there = case(**arguments)
+        named = any(text.startswith('label_repair.py: ') for text in output.splitlines())
+        expect(label, (code, dry_runs(runs), there, named, 'labels repaired' in output),
+               (1, made_runs, False, True, False))
+        if not made_runs:
+            expect(f'{label}: no run', runs, [])
 
     if not ok:
         return 1
