@@ -15,7 +15,10 @@ request of the trusted organizations. The record is a comment of this one form:
     `blocked` comes off when all of these have landed and nothing else holds this issue.
 
 The record of a hold is the newest trusted comment that is exactly that text and is not older than
-the label. `hold` refuses an issue that is already held.
+the label. On an issue that `blocked` alone holds and that `landed` would list, `hold` records the
+new wait and leaves the label on. It refuses every other issue that is already held. A record that
+comes later than `RECORDED_WITHIN_MINUTES` after the label is one that `release` leaves to the
+owner.
 
 `landed` reads the open issues of one repository that carry `blocked`, in number order, and prints
 `<ref> owner its blockers have landed: <ref> (<reason>)[, ...]` for each one whose hold looks over,
@@ -36,7 +39,8 @@ An issue is listed when it has a blocker and nothing below holds it:
 - a blocker that has not landed, or an edge into the issue that `deps.graph` prints, which covers a
   `Blocks:` line in another item of the repository;
 - in a hold with no record, a label put on after the newest landing, since it was put on for
-  another reason. `hold` read each blocker of its record as open just before it wrote the label;
+  another reason. `hold` read each blocker of its record as open just before it wrote the label, or
+  the record alone on an issue that was held already;
 - a trusted comment `Hold kept: <reason>` newer than the newest landing and the label: the owner
   has decided. A later landing puts the issue back on the list.
 
@@ -75,16 +79,20 @@ blocker closed without landing still blocks and is not listed. At most 1000 held
 repository. A person who adds `blocked` between the read of `hold` and its write is not noticed, and
 the record then explains a hold that has a second reason. When the comment fails after the label, or
 GitHub takes the label from a call that then fails, the issue is held with no record, and only the
-error of that run says so. `hold` does not ask whether the issue is accepted, as `triage.py hold`
-does not, and `landed` reports an issue that is not as `untrusted intake`. A hold whose only edge is
-a `Blocks:` line in another item is not listed once that item closes, since `deps.graph` reads open
-items. In `release`, a change between the second read and the removal of the label is not seen; that
-is the time of two calls. The second read is of the issue alone, so a `Blocks:` line added to
-another item after the graph was read, or a blocker opened again after it was read, is not seen. A
-comment or a new title in the same second as the last change before the list is not seen. A deleted
-comment leaves no trace, so a second reason that was deleted before the run holds nothing. Every
-agent of one account looks the same, so the record says which account held the issue and not which
-agent.
+error of that run says so. When `hold` records a new wait on an issue that is held already, a
+release between its last read and the comment is not seen, and the record then stands on an issue
+that nothing holds. Another `hold` in that moment is not seen either, and only the newer of the two
+records counts. When `hold` records a wait within `RECORDED_WITHIN_MINUTES` of a label that was put
+on with no record, `release` takes that record as the whole reason of the hold. On an issue that
+nothing holds, `hold` does not ask whether the issue is accepted, as `triage.py hold` does not, and
+`landed` reports an issue that is not as `untrusted intake`. A hold whose only edge is a `Blocks:`
+line in another item is not listed once that item closes, since `deps.graph` reads open items. In
+`release`, a change between the second read and the removal of the label is not seen; that is the
+time of two calls. The second read is of the issue alone, so a `Blocks:` line added to another item
+after the graph was read, or a blocker opened again after it was read, is not seen. A comment or a
+new title in the same second as the last change before the list is not seen. A deleted comment
+leaves no trace, so a second reason that was deleted before the run holds nothing. Every agent of
+one account looks the same, so the record says which account held the issue and not which agent.
 """
 
 import collections
@@ -462,7 +470,8 @@ def waited_for(values, ref, organizations):
 
 
 def check_holdable(repo, number, labels):
-    """Refuse what `hold` cannot put on hold: all but an open issue that nothing holds."""
+    """Refuse what `hold` cannot take: all but an open issue that nothing holds, or that `blocked`
+    alone holds. True when the issue is held already."""
     ref = f'{repo}#{number}'
     try:
         found = json.loads(gh('api', f'repos/{repo}/issues/{number}'))
@@ -479,9 +488,29 @@ def check_holdable(repo, number, labels):
     if found['state'] != 'open':
         raise config.Failure(f'{ref} is not open')
     holding = sorted(triage.names(found) & {*labels['holds'], HOLD})
-    if holding:
+    if holding and holding != [HOLD]:
         raise config.Failure(f'{ref} is already held by {", ".join(holding)}; say the second '
                              'reason in a comment')
+    return bool(holding)
+
+
+def landed_hold(repo, number, settings, trusted):
+    """The issue that `blocked` holds, as `gh issue view` answers it, when `landed` would list it.
+    Every other issue, and one that changes while it is read, is a Failure."""
+    ref = f'{repo}#{number}'
+    changed = f'{ref} changed while it was read; run `hold` again'
+    issue = answered(gh('issue', 'view', number, '-R', repo, '--json', FIELDS), ref)
+    check_issue(issue)
+    if issue.get('number') != int(number):
+        raise config.Failure('the read has another number')
+    if HOLD not in triage.names(issue):
+        raise config.Failure(changed)
+    finding = examine(repo, issue, settings['labels'], trusted, Graph(repo, settings, trusted))
+    if finding is None or finding is UNTRUSTED:
+        raise config.Failure(f'{ref} is already held by {HOLD}; say the second reason in a comment')
+    if not unchanged(repo, issue):
+        raise config.Failure(changed)
+    return issue
 
 
 def write_record(repo, number, refs, trusted):
@@ -503,22 +532,29 @@ def hold(repo, number, values, settings):
     """Put one issue on hold for `values`, and record them."""
     ref = f'{repo}#{number}'
     wanted = waited_for(values, ref, settings['trust']['organizations'])
-    check_holdable(repo, number, settings['labels'])
+    held_already = check_holdable(repo, number, settings['labels'])
     for value in wanted:
         target = deps.target_state(value)
         if (target['kind'] == 'missing' or target.get('state') != 'open'
                 or target.get('merged_at')):
             raise config.Failure(f'{value}: not open, so there is nothing to wait for')
     trusted = trust.load_trust(settings, run=gh)
-    triage.ensure_label(repo, HOLD, '554400', 'Held: not claimable until the hold is cleared.')
-    gh('issue', 'edit', number, '-R', repo, '--add-label', HOLD)
+    if held_already:
+        landed_hold(repo, number, settings, trusted)
+    else:
+        triage.ensure_label(repo, HOLD, '554400',
+                            'Held: not claimable until the hold is cleared.')
+        gh('issue', 'edit', number, '-R', repo, '--add-label', HOLD)
     refs = ', '.join(wanted)
     try:
         write_record(repo, number, refs, trusted)
     except config.Failure as err:
+        then = 'run `hold` again'
+        if not held_already:
+            then = (f'take it off with `triage.py release {repo} {number} --label {HOLD}`, '
+                    f'then {then}')
         raise config.Failure(
-            f'{ref}: the reason is not recorded: {err}. `{HOLD}` stays on; take it off with '
-            f'`triage.py release {repo} {number} --label {HOLD}`, then run `hold` again')
+            f'{ref}: the reason is not recorded: {err}. `{HOLD}` stays on; {then}')
     print(f'{ref} held for {refs}')
     return 0
 
@@ -1250,6 +1286,96 @@ def selftest_cases(fake):
     cases.append(('release 8: both reads without updatedAt', refused(repo, 'no update time'),
                   failed))
     fake.omit = set()
+
+    def again(repo, *found):
+        """Hold the issue of `repo` again for the open `#101`, then merge it at `t4`."""
+        ref = f'{repo}#1'
+        fake.add(f'{repo}#101', pull=True)
+        fake.now = t3
+        fake.writes.clear()
+        made = run('hold', repo, '1', '--for', f'{repo}#101')
+        writes = list(fake.writes)
+        before = (run('landed', repo), release(repo),
+                  [i['number'] for i in triage.ready(fake.listed(repo, False),
+                                                     settings['labels'])])
+        on = HOLD in fake.items[ref]['labels']
+        fake.close(f'{repo}#101', t4, merged=True)
+        return ((made, writes, on, before, run('landed', repo), release(repo)),
+                (done(repo, f'{repo}#101'),
+                 [('api', f'repos/{repo}/issues/1/comments', '-f',
+                   f'body={HELD.format(refs=f"{repo}#101")}')],
+                 True, (nothing, (nothing, []), []),
+                 (0, row(repo, 1, *found, (f'{repo}#101', f'merged {t4}')), ''),
+                 ((0, f'{ref} owner {not_the_labels}\n', ''), [])))
+
+    repo = 'nifeos/h13'
+    due(repo)
+    cases.append(('hold 13: a new wait after the landing', *again(repo)))
+    repo = 'nifeos/h14'
+    held(repo)
+    cases.append(('hold 14: a hold with no record',
+                  *again(repo, (f'{repo}#100', f'merged {t2}'))))
+
+    def second_wait(repo):
+        """Run `hold` for the open `#101` on an issue that is held already."""
+        fake.add(f'{repo}#101', pull=True)
+        fake.now = t3
+        fake.writes.clear()
+        return run('hold', repo, '1', '--for', f'{repo}#101')
+
+    def refusal(repo, why):
+        code, out, err = second_wait(repo)
+        return code, out, why in err, list(fake.writes)
+
+    one_hold = f'already held by {HOLD};'
+    stands = [
+        ('the first blocker is still open', one_hold, waits),
+        ('Hold kept after the landing', one_hold,
+         lambda repo: fake.comment(due(repo), t3, 'Hold kept: x')),
+        ('an open ask', one_hold,
+         lambda repo: fake.comment(due(repo), t3, 'Ask: which option?')),
+        ('an issue nobody accepted', one_hold, lambda repo: due(repo, author='stranger')),
+        ('needs-bench beside blocked', f'already held by {HOLD}, needs-bench;',
+         lambda repo: fake.items[due(repo)]['labels'].append('needs-bench')),
+    ]
+    for place, (name, why, setup) in enumerate(stands):
+        repo = f'nifeos/k{place}'
+        setup(repo)
+        cases.append((f'hold 15: {name}', refusal(repo, why), (1, '', True, [])))
+
+    def between(change):
+        """Act on the second `issue view`, not on the first."""
+        def first():
+            fake.before_view = change
+        return first
+
+    moves = [
+        ('blocked taken off before the first view',
+         lambda ref: lambda: relabel(ref, list.remove, HOLD)),
+        ('blocked taken off between the views',
+         lambda ref: between(lambda: relabel(ref, list.remove, HOLD))),
+        ('a new comment between the views',
+         lambda ref: between(lambda: fake.comment(ref, t3, 'Wait.'))),
+    ]
+    for place, (name, change) in enumerate(moves):
+        repo = f'nifeos/c{place}'
+        fake.before_view = change(due(repo))
+        cases.append((f'hold 16: {name}', refusal(repo, 'changed while it was read'),
+                      (1, '', True, [])))
+        fake.before_view = None
+
+    repo = 'nifeos/h17'
+    ref = due(repo)
+    comment = ('api', f'repos/{repo}/issues/1/comments')
+    fake.failing.add(comment)
+    code, out, err = second_wait(repo)
+    cases.append(('hold 17: a failed comment',
+                  (code, out, 'run `hold` again' in err, 'triage.py release' in err,
+                   fake.items[ref]['labels']),
+                  (1, '', True, False, ['triaged', HOLD])))
+    fake.failing.discard(comment)
+    cases.append(('hold 17: the next run records the wait',
+                  run('hold', repo, '1', '--for', f'{repo}#101'), done(repo, f'{repo}#101')))
 
     fake.calls.clear()
     usage = [run('release', *words)[0] for words in ((), ('o/one', '--all'), ('--all',))]

@@ -1411,6 +1411,7 @@ CASES = [
     (HEREDOC_MSG.format("Co-Authored-By: DeepSeek V4.1 Flash <noreply@deepseek.com>"), None),
     (HEREDOC_MSG.format(ROUTER), None),
     (HEREDOC_MSG.format("Co-Authored-By: DeepSeek V4.1 Flash 1017 <noreply@deepseek.com>"), None),
+    (HEREDOC_MSG.format("Co-Authored-By: DeepSeek V4.1 Flash 1214 <noreply@deepseek.com>"), None),
     (HEREDOC_MSG.format("Co-Authored-By: GLM 5.3 <noreply@z.ai>"), None),
     (HEREDOC_MSG.format("Co-Authored-By: Jane Doe <jane@example.com>"), None),
     ("gh pr edit 3 --body-file indented.md", None),

@@ -5,7 +5,7 @@ description: >-
   tools, none of which takes a target, and no file, shell, web or agent tool. Never launch it as a
   subagent; only a launcher that starts an intake session can give it an item.
 mode: primary
-model: vercel/deepseek/deepseek-v4.1-flash-1017
+model: vercel/deepseek/deepseek-v4.1-flash-1214
 permissions:
   - { action: "*", resource: "*", effect: deny }
   - { action: intake_read, resource: "*", effect: allow }
