@@ -99,7 +99,8 @@ def brief_text(issue, may_arm):
 
 
 def read_issues(round_):
-    """`(repository, number)` of each issue that the search lists, the oldest first."""
+    """`(found, whole)`: `found` is `(repository, number)` of each issue that the search lists,
+    the oldest first, and `whole` is whether they are all that it counts."""
     answer = json.loads(round_.gh_read(
         'api', '-X', 'GET', 'search/issues', '-f', 'q=' + SEARCH, '-f', 'sort=created', '-f',
         'order=asc', '-f', 'per_page=100'))
@@ -113,14 +114,20 @@ def read_issues(round_):
                 and type(number) is int and number > 0):
             raise ValueError('the search answer is malformed')
         found.append((repository, number))
-    return found
+    total = answer.get('total_count')
+    return found, type(total) is int and total == len(answer['items'])
 
 
 def opus_issues(round_, passing, sonnets_step, asks, scripts_of, free, limit, allowed):
     """Start the Claude Opus senior of one security issue with no pull request:
     `(free, allowed, stop)`, where `stop` ends the pass's new starts. `sonnets_step` is
     `script/orchestrator_sonnets.py`, `asks` is `script/orchestrator_asks.py` and `scripts_of`
-    gives the repo-owner scripts. `allowed` is only tested, as in `sonnets`."""
+    gives the repo-owner scripts. `allowed` is only tested, as in `sonnets`.
+
+    Sets `round_.claude_live`, the Claude seniors that run, once the bound was tested. Sets
+    `round_.security_issues` at its last `return`, when no start was tried and the search showed
+    every issue: the `(repository, number)` of each listed issue outside `seat_skip` for which
+    neither the proof of this pass gave a reason nor a senior was found present."""
     seniors = round_.policy['claude_seniors']
     if seniors == 0 or not round_.room(free, limit, allowed):
         return free, allowed, False
@@ -146,8 +153,9 @@ def opus_issues(round_, passing, sonnets_step, asks, scripts_of, free, limit, al
     live = step.live()
     if (step.probing() and live > 0) or live >= seniors:
         return free, allowed, False
+    round_.claude_live = live
     try:
-        found = round_.read(read_issues, round_)
+        found, whole = round_.read(read_issues, round_)
     except passing.ReadFailed as err:
         round_.notes.append(f'github-failed {err}')
         return free, allowed, False
@@ -163,6 +171,8 @@ def opus_issues(round_, passing, sonnets_step, asks, scripts_of, free, limit, al
             skip(f'{repository}#{number}', 'seat-skip')
         else:
             listed.append((repository, number))
+    # the issues that nothing has shown to wait for no start of this host
+    left = list(listed)
     names = {f'{repository}#{number}'.lower() for repository, number in found}
     memory = round_.memory['opus_issues'] = {
         key: entry for key, entry in round_.memory.get('opus_issues', {}).items() if key in names}
@@ -229,6 +239,7 @@ def opus_issues(round_, passing, sonnets_step, asks, scripts_of, free, limit, al
             continue
         if junior.senior_present(issue, ''):
             skip(issue, 'a senior runs or waits there')
+            left.remove((repository, number))
             continue
         if scripts is None:
             # one admission of the passes' own owner stays for the next sweep
@@ -255,6 +266,7 @@ def opus_issues(round_, passing, sonnets_step, asks, scripts_of, free, limit, al
         if reason is not None:
             # not counted: a lane with a draft is refused by test 4 at every proof
             skip(issue, reason)
+            left.remove((repository, number))
             settle(key, entry or {})
             continue
         if entry is None or entry.get('since') != since:
@@ -310,4 +322,6 @@ def opus_issues(round_, passing, sonnets_step, asks, scripts_of, free, limit, al
                     ask(issue, entry, 'starts')
             return free, allowed, False
         return free, allowed, True
+    if whole:
+        round_.security_issues = left
     return free, allowed, False
