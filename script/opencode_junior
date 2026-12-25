@@ -23,6 +23,7 @@
     script/opencode_junior agent
     script/opencode_junior check
     script/opencode_junior routes
+    script/opencode_junior session-config
     script/opencode_junior drain
     script/opencode_junior probe
     script/opencode_junior hand-off <worktree> <brief-file> --session ID
@@ -37,16 +38,17 @@ A senior engineer runs `start` as a background command and is notified when it e
 names the session, the exit code, the log, the tokens, the cost and the junior's last message (its
 report). `continue` sends the same junior another message, as SendMessage continues a Claude Code
 agent. Nothing in the machine's global opencode configuration changes: the launcher runs opencode
-with `OPENCODE_CONFIG_DIR` at this repository's `opencode/`, which holds the model pins, the
-agents this repository runs under opencode and the `rule_hook` plugin. It removes
-`OPENCODE_CONFIG_CONTENT` from the environment of every opencode run it starts: the orchestrator's
-own session is started with that variable naming its default agent, its shells pass it on, and a
-run it started would otherwise load the orchestrator as its default. When the policy's `flash_host`
-names another host than `token-pass` (`script/orchestrator.py`, `FLASH_HOSTS`), the launcher sets
-the variable itself, to JSON that pins every `vercel` model of `opencode/opencode.json` to the hosts
-of that value, in order, with the gateway's session affinity off where there is more than one. A
-`start` and a `continue` read the value when they run, so a queued start reads it when `drain` lets
-it go, and a bad policy file stops both.
+with `OPENCODE_CONFIG_DIR` at this repository's `opencode/`, which holds the model pins, the agents
+this repository runs under opencode and the `rule_hook` plugin. It removes `OPENCODE_CONFIG_CONTENT`
+from the environment of every opencode run it starts: the orchestrator's own session is started with
+that variable holding what `session-config` prints, its shells pass it on, and a run it started
+would otherwise load the orchestrator as its default. When the policy's `flash_host` names another
+host than `token-pass` (`script/orchestrator.py`, `FLASH_HOSTS`), the launcher sets the variable
+itself, to JSON that pins every `vercel` model of `opencode/opencode.json` to the hosts of that
+value, in order, with the gateway's session affinity off where there is more than one. A `start` and
+a `continue` read the value when they run, so a queued start reads it when `drain` lets it go, and a
+bad policy file stops both. Every other `vercel` model is held to `token-pass`, whatever
+`flash_host` says, by the pin on the provider (`providers.vercel.body`).
 
 The host's route file, which `OPENCODE_CONFIG` names, may set routes and nothing else: the provider
 `gateway` and a model for `junior-engineer` and `repo-owner`, in the closed form that
@@ -295,9 +297,10 @@ the run ended, and 1 for every refusal and for a run that still runs at the limi
 they read or rename a file, read the credit or mint an agent, with the first line on stderr saying
 `the fleet is paused since <time>; a person runs script/orchestrator start` and exit 2; a gate that
 closes between that test and `admit` or `drain` refuses the same way. `mint`, `hand-off`,
-`withdraw`, `stop`, `wait`, `status`, `agent`, `check` and `routes` read no gate, since they start
-nothing, and a start that `drain` admitted does not test the gate again. The policy is the TOML file
-`$AGENT_WORKFLOW_ORCHESTRATOR` names, else `$XDG_CONFIG_HOME/agent_workflow/orchestrator.toml`,
+`withdraw`, `stop`, `wait`, `status`, `agent`, `check`, `routes` and `session-config` read no gate,
+since they start nothing, and a start that `drain` admitted does not test the gate again. The policy
+is the TOML file `$AGENT_WORKFLOW_ORCHESTRATOR` names, else
+`$XDG_CONFIG_HOME/agent_workflow/orchestrator.toml`,
 else the built-in defaults (slots 4, one session per owner, a 10 GB floor, a 1.00 USD reserve, no
 prune command). Before minting, `start` reads the provider credit and refuses a remaining amount
 under the reserve, then asks `admit` for a slot: the state file is flocked, its stale rows are
@@ -644,8 +647,8 @@ The built-in `ROUTES` and `TRAILERS` tables are the fallback when no repo-owner 
 exists. When `agents/repo-owner/config.toml` is present, or `REPO_OWNER_CONFIG` names a file, its
 `[models.routes]` and `[models.trailers]` entries overlay the built-in tables key by key before any
 command runs. An explicit `REPO_OWNER_CONFIG` path that is missing or malformed is refused.
-`check`, `agent` and `routes` are the exceptions: they use the shipped routes, whatever the
-environment says, and `routes` then reads the host's files itself.
+`check`, `agent`, `routes` and `session-config` are the exceptions: they use the shipped routes,
+whatever the environment says, and `routes` then reads the host's files itself.
 
 `research-gatherer` gathers research on DeepSeek V4.1 Flash 1214 (nifeos/agent_workflow#54): it
 reads documents, code
@@ -686,6 +689,12 @@ or a trailer is shown: read the output before you share it.
 It judges the files of a gateway. A role that `REPO_OWNER_CONFIG` moves to any other model is
 reported too, although a `start` follows it: the route file cannot name that model, so a subagent of
 that role stays on the shipped one.
+
+`session-config` prints one line, the JSON that `OPENCODE_CONFIG_CONTENT` holds for the
+orchestrator's own session: `default_agent`, the pin of the `vercel` provider and both Flash models,
+pinned as `flash_host` says. Both models are named at every value, `token-pass` included, because
+opencode runs its default model in place of one that it does not know. A bad policy file is exit 1
+with nothing on stdout. It starts nothing and writes nothing.
 
 `start` and `continue` put `--` right before the brief or message, so a text that begins with `--`
 is sent as text, not read as a flag.
@@ -786,7 +795,8 @@ of `status`.
 
 It also runs `fake_opencode` under each kind of `flash_host`: what `OPENCODE_CONFIG_CONTENT` a
 started, detached, drained and continued run is given, what a bad value refuses, and the check of
-the tracked pins against the default.
+the tracked pins against the default. It runs `session-config` at each value and the README's
+command that starts the orchestrator's session, and holds the provider's pin in the tracked file.
 
 It also holds the route file to its form over a table of files, and runs the stand-in to see the
 copy a run reads and the commands that refuse a file of another form.
@@ -824,14 +834,20 @@ has the shipped model in the agent ledger. The session's state has the right one
 launcher's checked copy of the route file, not the host's file. The rule does not contain a session
 of the same user, which can write the copy, as the paragraph on the caller's interpreter says.
 `opencode run` with stdin left open hangs at start with no output, so the launcher gives it
-/dev/null. `--model` other than the default runs without a pinned provider unless
-`opencode/opencode.json` pins it. The cost line is opencode's own sum at the price opencode holds
+/dev/null. A `vercel` model that `opencode/opencode.json` does not name is held to `token-pass`; a
+model of another provider has no pin unless that file pins it. A launched run on such another
+`vercel` model that the pass refuses, or a run or child on one that waits at the pass's five-hour
+limit, makes a hold on the host that `flash_host` names, although that host refused nothing. While
+the hold stands, no run starts on that host; the next probe that is answered ends it. Nobody has
+seen the gateway refuse a model that the pass does not serve; its documentation says that `only`
+limits the hosts. The cost line is opencode's own sum at the price opencode holds
 for the model, not the Token Pass's list price, so it overstates the use of the allowance: 2 times
 for 1017 and 1.67 times for 1214. Unless the policy's `flash_host` names another host, the Flash
 routes are pinned to `token-pass`, the host that Vercel's monthly Token Pass pays for. The reserve
 (`reserve_usd`) reads OpenRouter's balance only, so nothing here stops a start when the gateway's
 prepaid credit runs low, and the orchestrator's own session, which a person starts without this
-launcher, carries no pin and does not follow the setting. A pin that names any other host spends the gateway's prepaid
+launcher, keeps the pins it was started with, so a changed `flash_host` reaches it only when a
+person starts it again. A pin that names any other host spends the gateway's prepaid
 credit instead, and is refused when that is empty. The pass's monthly allowance and, on its smaller
 plan, its five-hour window are shared by the whole fleet; once either is used up, every Flash call
 is refused until it resets. At the five-hour limit the gateway answers 429 with the time to wait,
@@ -1861,6 +1877,48 @@ def host_override(host, config=None):
     models = {name: {'body': {'providerOptions': {'gateway': routing}}} for name in names}
     return json.dumps({'providers': {'vercel': {'models': models}}}, sort_keys=True,
                       separators=(',', ':'))
+
+
+def session_config(host, config=None):
+    """The `OPENCODE_CONFIG_CONTENT` of the orchestrator's own session under the `flash_host` value
+    `host`, as compact JSON: its default agent, the provider pin of `config` (the tracked
+    `opencode/opencode.json` when None) and each `vercel` model of that file, pinned as `host` says.
+    Every model is named at every value, since opencode runs its default model in place of one that
+    it does not know.
+
+    Name: provisional, minted 2026-12-25 (UTC) in nifeos/agent_workflow#585."""
+    problem = 'opencode/opencode.json does not pin every other vercel model to token-pass'
+    override = host_override(host, config)
+    try:
+        with open(config or os.path.join(CONFIG_DIR, 'opencode.json'), encoding='utf-8') as f:
+            vercel = json.load(f)['providers']['vercel']
+        body = vercel['body']
+        if override is None:
+            models = {name: {'body': model['body']} for name, model in vercel['models'].items()}
+        else:
+            models = json.loads(override)['providers']['vercel']['models']
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        raise Failure(problem)
+    if not pass_pinned(body):
+        raise Failure(problem)
+    return json.dumps({'default_agent': 'orchestrator',
+                       'providers': {'vercel': {'body': body, 'models': models}}},
+                      sort_keys=True, separators=(',', ':'))
+
+
+def run_session_config():
+    """Print the configuration that the orchestrator's own session is started with; 0. It takes no
+    slot, writes nothing, and asks neither the gate nor a provider hold.
+
+    Name: provisional, `session-config` and `run_session_config`, minted 2026-12-25 (UTC) in
+    nifeos/agent_workflow#585."""
+    orchestrator = load_orchestrator()
+    try:
+        setting = orchestrator.load_policy(announce=False)['flash_host']
+    except orchestrator.Error as err:
+        raise Failure(str(err))
+    print(session_config(setting))
+    return 0
 
 
 def flash_override(orchestrator, model):
@@ -3356,9 +3414,9 @@ def resolve_models(env=None, config_path=REPO_CONFIG_PATH):
 def configure_models(env=None):
     """Overlay ROUTES and TRAILERS from the repo-owner configuration for this command.
 
-    `check`, `agent` and `routes` pass `env={}`, so they use the shipped routes. A missing or bad
-    `REPO_OWNER_CONFIG` is not noticed by `check` or `agent`; `routes` reads the host's files itself
-    and reports it; every other command refuses it."""
+    `check`, `agent`, `routes` and `session-config` pass `env={}`, so they use the shipped routes. A
+    missing or bad `REPO_OWNER_CONFIG` is not noticed by `check` or `agent`; `routes` reads the
+    host's files itself and reports it; every other command refuses it."""
     routes, trailers = resolve_models(env)
     ROUTES.clear()
     ROUTES.update(routes)
@@ -5538,7 +5596,7 @@ def parse(argv):
     command, rest = argv[0], argv[1:]
     positional = {'start': ('worktree', 'brief'), 'continue': ('worktree', 'session', 'message'),
                   'mint': (), 'wait': ('session',), 'agent': (), 'check': (), 'drain': (),
-                  'probe': (), 'routes': (),
+                  'probe': (), 'routes': (), 'session-config': (),
                   'status': (), 'hand-off': ('worktree', 'text'),
                   'junior-start': ('session',), 'withdraw': ('session',), 'stop': ('session',)}
     if command not in positional:
@@ -5549,7 +5607,7 @@ def parse(argv):
              'continue': ('--model', '--timeout', '--detach', '--line'),
              'wait': ('--timeout', '--line'),
              'mint': ('--parent',), 'agent': (), 'check': (), 'drain': (), 'probe': (),
-             'routes': (),
+             'routes': (), 'session-config': (),
              'status': ('--line',),
              'hand-off': ('--session', '--pull-request', '--timeout'), 'junior-start': (),
              'withdraw': (), 'stop': ('--parent',)}[command]
@@ -5681,7 +5739,7 @@ def main(argv):
     if argv[1:] == ['--selftest']:
         return selftest()
     try:
-        if argv[1:2] in (['check'], ['agent'], ['routes']):
+        if argv[1:2] in (['check'], ['agent'], ['routes'], ['session-config']):
             configure_models({})
         else:
             configure_models()
@@ -5716,6 +5774,8 @@ def main(argv):
             return run_status(ns)
         if command == 'routes':
             return run_routes()
+        if command == 'session-config':
+            return run_session_config()
         return run_check()
     except Refusal as err:
         print(f'opencode_junior: {err}', file=sys.stderr)
@@ -8454,6 +8514,75 @@ def selftest_flash_host(expect):
         write_tracked(lambda providers: providers.update(vercel='none'))
         expect('flash_host every other model, vercel no object', unheld in config_problems(other),
                True)
+        write_tracked(lambda providers: providers['vercel'].pop('body'))
+        try:
+            session_config('token-pass', other)
+            refused = None
+        except Failure as err:
+            refused = str(err)
+        expect('flash_host session_config without the provider body', refused,
+               'opencode/opencode.json does not pin every other vercel model to token-pass')
+
+        def printed(gateway):
+            """What `session-config` must print when both Flash models have `gateway`."""
+            return {'default_agent': 'orchestrator', 'providers': {'vercel': {
+                'body': {'providerOptions': {'gateway': {'only': ['token-pass']}}},
+                'models': {name: {'body': {'providerOptions': {'gateway': gateway}}}
+                           for name in both}}}}
+
+        values = ((None, {'only': ['token-pass']}),
+                  ('token-pass', {'only': ['token-pass']}),
+                  ('token-pass-then-deepinfra',
+                   {'only': ['token-pass', 'deepinfra'], 'order': ['token-pass', 'deepinfra'],
+                    'sessionAffinity': False}),
+                  ('deepinfra', {'only': ['deepinfra']}))
+        for value, gateway in values:
+            set_policy(value)
+            r, given = run('session-config')
+            lines = r.stdout.splitlines()
+            expect(f'flash_host session-config at {value}',
+                   (r.returncode, r.stderr, given, len(lines), parsed(r.stdout)),
+                   (0, '', None, 1, printed(gateway)))
+
+        # the README's own command, with a stand-in for opencode
+        with open(os.path.join(ROOT, 'README.md'), encoding='utf-8') as f:
+            command = [line for line in f.read().splitlines() if line.startswith('config=$(')]
+        expect('flash_host the README has one start command', len(command), 1)
+        folder = os.path.join(tmp, 'bin')
+        os.mkdir(folder)
+        record = os.path.join(tmp, 'session')
+        with open(os.path.join(folder, 'opencode'), 'w', encoding='utf-8') as f:
+            f.write('#!/bin/sh\nprintf \'%s\\n\' "$@" "$OPENCODE_CONFIG_CONTENT" > '
+                    + shlex.quote(record) + '\n')
+        os.chmod(os.path.join(folder, 'opencode'), 0o755)
+
+        def readme_command():
+            if os.path.exists(record):
+                os.remove(record)
+            r = subprocess.run(['sh', '-c', ''.join(command)], cwd=ROOT, stdin=subprocess.DEVNULL,
+                               env=dict(env, PATH=folder + os.pathsep + env['PATH']),
+                               capture_output=True, text=True, timeout=60)
+            lines = None
+            if os.path.exists(record):
+                with open(record, encoding='utf-8') as f:
+                    lines = f.read().splitlines()
+            return r, lines
+
+        set_policy('deepinfra')
+        r, lines = readme_command()
+        expect('flash_host README command at deepinfra', (r.returncode, lines),
+               (0, ['--standalone', *run('session-config')[0].stdout.splitlines()]))
+        set_policy('deep-infra')
+        r, lines = readme_command()
+        expect('flash_host README command at a bad value', (r.returncode != 0, lines),
+               (True, None))
+        r, given = run('session-config')
+        expect('flash_host session-config with a bad value',
+               (r.returncode, message in r.stderr, r.stdout, given), (1, True, '', None))
+        set_policy()
+        r, given = run('session-config', 'x')
+        expect('flash_host session-config takes no argument',
+               (r.returncode, r.stdout, given), (1, '', None))
 
 
 def selftest_provider(expect):
