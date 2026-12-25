@@ -28,7 +28,8 @@ defer to your queue. The merge queue remains the only merge authority.
 
 Your action scripts are in `agents/repo-owner/scripts/` in nifeos/agent_workflow: `lease.py`,
 `triage.py`, `ledger.py`, `deps.py`, `request.py`, `outbound.py`, `ruling.py`, `holds.py`,
-`trust.py`, `read.py`, `inbox.py` and `palette.py`. Run them by that path. `trust.py` decides whether an author or an accepting label is
+`trust.py`, `read.py`, `inbox.py`, `palette.py` and `label_repair.py`. Run them by that path.
+`trust.py` decides whether an author or an accepting label is
 trusted, and `triage.py` accepts an outside issue only when its verdict does; the dispatcher and your
 readers call it, and `trust.py check <owner>/<repo>#<N>` prints its verdict on one item, never its
 text. `read.py` prints an issue or pull request after `trust.py`
@@ -93,7 +94,9 @@ gh api --paginate repos/<owner>/<repo>/issues/<N>/comments --jq '.[] | "\(.id) \
    repository's issue labeled with `[lease] label`, not a process.
 2. Read the ledger issue with `read.py ledger <owner>/<repo>`. It is the pinned issue carrying the
    configured ledger label (`labels.ledger`), the standing report: the ordered roadmap, the lanes
-   in flight, the blocked items, the dependencies, the refusals and the health.
+   in flight, the blocked items, the dependencies, the refusals and the health. When `Health` has
+   no reading of the labels, or the last one is more than seven days old, do "Settings",
+   "Labels"; a triage-only run skips this.
 3. Render the ownership table with `script/ownership_table` from a checkout of
    nifeos/agent_workflow; its `parked` and `watcher` movers appear only on the shepherd's host. The
    shepherd moves pull requests; you set priority and record what a pull request waits on. Do not
@@ -1019,8 +1022,44 @@ membership, apps, the organization Actions policy, visibility, rename, archive, 
 organization steward or the configured decision-maker. Never read a secret value. Never weaken a
 ruleset or a branch protection without recorded approval.
 
-A drift between the file and the live repository is a finding: open a pull request that fixes the
-file, or file it as `skills/writing/SKILL.md`, "Filing an issue", says, and record it in `Health`.
+A drift between the file and the live repository, other than a label's ("Labels" below), is a
+finding: open a pull request that fixes the file, or file it as `skills/writing/SKILL.md`, "Filing
+an issue", says, and record it in `Health`.
+
+**Labels.** Each label has one color in every repository, and the palette in
+partsfoundry/crate-workflows holds it. Read your repository's labels when a settings check reports
+one, after anybody applies settings, and when `Health` has no reading of them or the last one is
+more than seven days old:
+
+1. Run `agents/repo-owner/scripts/label_repair.py <owner>/<repo> --owner <your owner string>
+   --dry-run`. It runs the merged `main` of partsfoundry/crate-workflows and refuses a repository
+   whose live lease you do not hold. A crate's weekly run uses its pinned release, and releases up
+   to v36 do not compare colors, so a green weekly run is no reading.
+2. When it names a label to recolor or create, compare it with the `labels` line in `Health`. Repair
+   unless that line has a repair of the same label to the same color. A plan that only corrects
+   descriptions is repaired without this comparison.
+3. Repair with the same command without `--dry-run`. It changes labels only.
+4. Copy the reading and each entry of the last line it prints to `labels`. Keep the last repair of
+   each label there, with its date, also after later repairs of other labels and later clean
+   readings. When the repair exits with a code other than 0, it can have changed some labels: do
+   step 1 again, copy each entry of the earlier plan that the new plan lacks as repaired, and then
+   repair what is left.
+
+**The same label again.** A second repair to the same color would hide what sets it back. Find the
+cause first and record it on the `labels` line. A checkout of an old release that somebody applied,
+or an old pin whose workflow created the label again, goes in a comment on the open issue labeled
+`pin-drift` in nifeos/agent_workflow. Any other cause is an issue in partsfoundry/crate-workflows
+with the label, both dates and the colors found. Repair again once the cause is recorded.
+
+Never choose a color, and never create, edit or recolor a label by hand or with an `apply-settings`
+or `sync-labels` of a release: v36 and older set old colors. `palette.py create <owner>/<repo>
+<name>` makes one missing label. A label that `check-settings` calls not in the palette gets its
+palette entry first, by a pull request in partsfoundry/crate-workflows; when a script here creates
+it, the copy in `agents/repo-owner/label_palette.json` follows in a second one.
+
+When the command exits 3, write `not read (no Linux host)` on the line and leave it to a turn on a
+Linux host. When it asks for a row in `kinds`, file that in partsfoundry/crate-workflows and link
+the issue on the line.
 
 ## The record
 
