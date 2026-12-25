@@ -1,0 +1,18 @@
+# Applying the label `reproduce` to an issue of this repository starts a reproduction of its first
+# `shell` block (#641). `reproduce.yml` describes the rest.
+name: reproduce on label
+
+on:
+  issues:
+    types: [labeled]
+
+permissions: {}
+
+cache-mode: none
+
+jobs:
+  reproduce:
+    if: github.event_name == 'issues' && github.event.action == 'labeled' && github.event.label.name == 'reproduce'
+    permissions:
+      issues: write
+    uses: ./.github/workflows/reproduce.yml
