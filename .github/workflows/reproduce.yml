@@ -1,7 +1,7 @@
 # Run the first `shell` code block of an outside issue in a container that reaches nothing, and post
 # what it printed on the issue (#639, part of #171). A caller runs it when the label `reproduce` is
-# applied to an issue. No caller is added before #640 closes, so that the agents that read issues
-# never take the comment for our own words.
+# applied to an issue. The readers of the agents withhold the comment by `trust.outside_report`, so
+# that no agent takes it for our own words.
 #
 # Who may start a run: a user with `write` or `admin` on the repository (`script/reproduction`
 # checks it). The caller's calling job needs `permissions: issues: write` and the same `if` as the

@@ -302,9 +302,11 @@ neither while one of these holds, and say in your report which one:
   (`skills/queue/SKILL.md`, "Routing") keeps the arming for someone;
 - it carries `needs-architect` or `needs-bench`, or another hold that the queue skill lists
   ("Arming, per repository"). Being a draft is not one here, and neither is the `lint` that
-  nifeos/nife fails on a draft. In nifeos/agent_workflow `blocked` is one until its reason is over,
-  and `stuck` is not one ("The stuck label"). In any other repository the `blocked` label alone is
-  not one either: remove it when you mark the pull request ready;
+  nifeos/nife fails on a draft. `stuck` is not one. Where the stale sweep puts `blocked`
+  (`skills/queue/SKILL.md`, "The stuck label"), as in a crate repository that names no label and
+  pins crate-workflows v36 or earlier, that label alone is not one either: remove it when you mark
+  the pull request ready. In every other repository, nifeos/agent_workflow and nifeos/nife included,
+  `blocked` is one until its reason is over;
 - its newest `Ask:` comment by a trusted author has no later ruling by a trusted person. The ask's
   author adds `blocked` and not `needs-architect`, so here that label is a hold: leave it on;
 - its body names a wait that is not met, in whatever words;
@@ -505,9 +507,15 @@ below (README, "The rule hook"); the rules hold where it is not.
   it is killed above that: `2G` for `script/lint` of nifeos/agent_workflow, `8G` (the default) for a
   build or a test suite, `16G` for proofs and mutation testing. All of them share one limit on the
   host, so a call may wait. It says so, and after 90 seconds it exits 75 without starting the
-  command: start it again in the background with `--wait 3600`. Never start it another way because
-  it waits. On a host without systemd it exits 69 and starts nothing: run one heavy command at a
-  time there (README, "Heavy commands").
+  command. Then start it again as your harness needs, whatever its message says:
+  - under Claude Code, in the background with `--wait 3600` and a tool timeout of 7200000 ms: its
+    end wakes you;
+  - under opencode, in the foreground with `--wait 1800` and a tool timeout of 3600000 ms, and never
+    in the background: nothing wakes you there, and the command is lost when your turn ends.
+
+  Under opencode give the first call that tool timeout too, since the default is 120000 ms. Never
+  start it another way because it waits. On a host without systemd it exits 69 and starts nothing:
+  run one heavy command at a time there (README, "Heavy commands").
 - Put a clone, a build's `target` folder and any other large scratch file outside your worktree under
   `${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tmp}`, in a folder of your own (`mkdir -p` it first),
   and remove that folder when you are done. The system's own temporary folder is memory on many

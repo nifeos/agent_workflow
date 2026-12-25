@@ -20,7 +20,9 @@ item prints through `visible_text.item`, and each of its comments by a trusted a
 comment's text is never asked for. A comment read whose `updated_at` is before the one its item's
 timeline listed is an old copy, and is refused: printed, it would be recorded as the edit. A comment
 that another account, not a member's, edited last prints `edited by another account, not printed`
-under its author, and counts as printed (`altered` in `trust.py`).
+under its author, and counts as printed (`altered` in `trust.py`). A comment with the output of a
+reproduction is left out by `trust.outside_report`: one line, with the link of its run, stands for
+it.
 
 Each line of an item's or a comment's text starts with `| `, and no line of this reader's own does,
 so text cannot pass for a header, a note or the last line.
@@ -333,7 +335,7 @@ def _comment_document(repository, number, comment, run):
 
 def _comment_blocks(repository, number, comments, loaded, run):
     """Print each comment under its author, and only a mark for one that another account, not a
-    member's, edited last."""
+    member's, edited last, or for one with the output of a reproduction."""
     documents = [_comment_document(repository, number, one, run) for one in comments]
     # Asked after the text is read, so an edit in between is seen.
     dropped = trust.altered(documents, lambda user: trust.human_member(user, loaded), run=run)
@@ -342,6 +344,12 @@ def _comment_blocks(repository, number, comments, loaded, run):
         header = f'#{number} comment {document["id"]} by {document["user"]["login"]}'
         if any(document is one for one in dropped):
             blocks.append(f'{header}: edited by another account, not printed')
+        elif trust.outside_report(document['user']['login'], document['body'], loaded.bots):
+            link = re.search(
+                rf'https://github\.com/(?i:{re.escape(repository)})/actions/runs/[0-9]+',
+                document['body'])
+            blocks.append(f'{header}: the output of a reproduction, not printed'
+                          + (f': {link[0]}' if link else ''))
         else:
             blocks.append(_block(header, visible_text.body, document))
     return blocks
@@ -1142,6 +1150,27 @@ def case_old_copy(home):
     return found, [refused, refused, None] * 2 + [(0, out, '')]
 
 
+def case_report(home):
+    url = 'https://github.com/o/r/actions/runs/12'
+    bot, report = 'github-actions[bot]', trust.HOSTILE_REPORT
+    fake = _Fake([_issue(7)], {7: [
+        _comment(70, bot, report, RECENT),
+        _comment(71, bot, report.replace('/o/r/', '/other/repo/'), RECENT),
+        _comment(72, bot, at=RECENT), _comment(73, body=trust.REPORT_OPENS, at=RECENT)]})
+    note = 'the output of a reproduction, not printed'
+    out = (_printed('#7 trusted author', 'T7', 'B7')
+           + f'#7 comment 70 by {bot}: {note}: {url}\n\n'
+           + f'#7 comment 71 by {bot}: {note}\n\n'
+           + _said(7, 72, author=bot) + _said(7, 73, trust.REPORT_OPENS) + _end(1))
+    first, second = home.run(fake), home.run(fake)
+    typed = _comment_blocks(
+        'O/R', 7, [{'id': 70, 'author': bot, 'at': NEW}],
+        trust.load_trust(home.settings, run=fake),
+        lambda *args: fake(*(arg.replace('repos/O/R/', 'repos/o/r/') for arg in args)))
+    return ((first, second, typed),
+            ((0, out, ''), (0, _end(0), ''), [f'#7 comment 70 by {bot}: {note}: {url}']))
+
+
 def case_item(home):
     fake = _Fake([_issue(7)], {7: [
         _comment(100, body='old', at=OLD), _comment(101, 'stranger', 'SECRET', RECENT),
@@ -1300,6 +1329,7 @@ CASES = [
     ('a fetched comment by another author is refused', case_other_author),
     ('a comment read older than its listed edit is refused, and the next read prints the edit',
      case_old_copy),
+    ('the output of a reproduction is not printed, and its run is linked', case_report),
     ('item prints the item and its trusted comments and leaves state unchanged', case_item),
     ('item prints untrusted intake for an item that is not accepted', case_item_untrusted),
     ('item withholds an issue edited during the body read', case_item_edited),
