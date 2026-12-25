@@ -28,8 +28,15 @@ skill links to them and never restates them.
 ## Checks
 
 `script/lint` checks that each definition's frontmatter parses, that its `name` matches its file,
-that an agent sets `model`, and that no Markdown file holds a contraction or an em dash. CI runs it
-on every pull request, and a pull request merges only when it passes. `script/lint` also runs
+that an agent sets `model`, and that no Markdown file holds a contraction or an em dash. It also
+refuses a label color literal outside its listed exceptions and a label creation by hand in every
+text file under `agents/`, `opencode/`, `script/`, `skills/` and `.github/` and in `README.md`:
+only `agents/repo-owner/scripts/palette.py` may create a label, and every script takes its color
+from the checked copy `agents/repo-owner/label_palette.json`. `script/lint` runs
+`agents/repo-owner/scripts/palette.py check-copy`, which clones partsfoundry/crate-workflows, so a
+full lint reads GitHub once; when the palette cannot be read, lint fails and says that the palette
+could not be read. CI runs it on every pull request, and a pull request merges only when it passes.
+`script/lint` also runs
 `script/hooks/refuse-rule-breaks --selftest`, `script/lane_measures --selftest`,
 `script/starting_context --selftest`, `script/opencode_junior --selftest`,
 `script/opencode_junior check`, `script/orchestrator --selftest`, `script/agent_id --selftest`,
@@ -1195,13 +1202,13 @@ the exception: its repository rests 10 minutes after the attempt, and after that
 count is at the limit. The cap does this once for a repository: while a second such seat is still
 recorded, which ends 2 hours after a pass last recorded it, the repository rests as usual. A pass
 seats owners for ready issues and asks first, and then, in the repositories where it found neither,
-for untriaged issues that an owner can act on. The same untriaged issues, unchanged, get two seats
-and then none for 24 hours. A pass first runs `script/stable_worktree move`, and one that moved the
-checkout ends there, so the next runs the new code. Where following `stable` is off, a pass starts
-its reviews, sweeps, watch runs and owners from a worktree of current main, which
-`script/stable_worktree make` makes, so a checkout that a session keeps behind holds none of them
-back; the pass itself, its hand-offs, its queued starts and the seniors it returns still use the
-checkout's code.
+for untriaged issues that an owner can act on and for issues whose hold looks over because every
+blocker has landed. The same such work, unchanged, gets two seats and then none for 24 hours. A pass
+first runs `script/stable_worktree move`, and one that moved the checkout ends there, so the next
+runs the new code. Where following `stable` is off, a pass starts its reviews, sweeps, watch runs
+and owners from a worktree of current main, which `script/stable_worktree make` makes, so a checkout
+that a session keeps behind holds none of them back; the pass itself, its hand-offs, its queued
+starts and the seniors it returns still use the checkout's code.
 
 When two owner seats in a row fail in one repository, passes seat it no more and open one issue
 there, "Unattended passes hold this repository: two owner seats in a row failed", or add a comment

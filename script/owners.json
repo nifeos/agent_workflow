@@ -60,6 +60,11 @@
     "owner": "repo-owner",
     "description": "Load and check the repo-owner configuration; --selftest checks the loader."
   },
+  "palette": {
+    "script": "agents/repo-owner/scripts/palette.py",
+    "owner": "repo-owner",
+    "description": "Create labels and check the copy of the shared label palette."
+  },
   "intake_sessions": {
     "script": "agents/intake/scripts/intake_sessions.py",
     "owner": "intake",

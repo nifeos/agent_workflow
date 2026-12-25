@@ -732,7 +732,6 @@ def selftest_body():
             'ledger_description': 'The roadmap, dependencies and health of this repository.',
             'request': 'request',
             'request_description': 'A request from another repository of the project.',
-            'ready_color': 'fbca04',
             'ready_description':
                 'Assessed, ordered and claimable unless a hold label says otherwise.',
         },
