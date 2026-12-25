@@ -231,27 +231,28 @@ may take the slot kept for a seat's lane. A pass ends this step with `seat-slots
 `SEAT_SLOTS` slots are free, with `daily-limit` or `credit-<word>` at those limits, with
 `seat-daily-limit` once `SEAT_SHARE_PERCENT` (80) percent of `starts_per_day` are used, rounded up,
 so that the rest of the day's starts finish work that is already open (reviews, juniors, queued
-starts, returns, Claude seniors, sweeps and watch runs; a seat that is already queued still starts),
-and with `github-failed <message>` when a read fails; what already started stays started. It reads
-the repositories that have a ledger (kept `REPOSITORIES_MINUTES`), the lease issue, and one probe
-query for each `PROBE_SIZE` repositories that counts the ready and held issues, the open issues and
-the open pull requests and gives the newest update, the repository's activity. It drops a repository
-that has a seat running or queued (`seated`), has a live lease (`leased`), rests (`resting`:
-`REST_MINUTES` after an attempt or a seat, and `IDLE_REST_MINUTES` after a seat that failed or
-started no lane, save one that the cap stopped), has not changed since the full check found no work
-(`nothing-new`: `RECHECK_MINUTES`, or `CHANGED_MINUTES` whatever changed), or has nothing counted
-(`no-work`); save a repository with a due `main-red` issue, which is never dropped for `resting`,
-`nothing-new` or `no-work`. The others are taken one at a time, one never tried first and the one
-tried longest ago next. A repository qualifies for a ready issue that passes tests 1 to 4 of the
-launchable test, for an ask that waits on the owner or, when it has neither, for an untriaged issue
-that an owner can act on (`triage.for_owner`). Over a `claude_seniors` of 0, a ready issue with the
-label `security` gives no work, since no seat can start a senior for it. So there are two rounds
-over the candidates in the same order: the first for ready issues and asks, the second, over those
-it found nothing in, for untriaged issues. The same untriaged issues, with the same bodies and
-labels, get `UNTRIAGED_SEATS` seats and then none for `UNTRIAGED_HOURS` (`untriaged-rests`), since a
-seat that starts no lane would otherwise be started again at every rest. Just before a start the
-slots are read again. Each seat starts with the launcher of the checkout that `run_root` gives, in
-it. A start that does not answer with a session ends the step.
+starts, returns, Claude seniors, sweeps and watch runs; a seat that is already queued still starts,
+and so does the first Claude senior of a security issue, which is new work), and with `github-failed
+<message>` when a read fails; what already started stays started. It reads the repositories that
+have a ledger (kept `REPOSITORIES_MINUTES`), the lease issue, and one probe query for each
+`PROBE_SIZE` repositories that counts the ready and held issues, the open issues and the open pull
+requests and gives the newest update, the repository's activity. It drops a repository that has a
+seat running or queued (`seated`), has a live lease (`leased`), rests (`resting`: `REST_MINUTES`
+after an attempt or a seat, and `IDLE_REST_MINUTES` after a seat that failed or started no lane,
+save one that the cap stopped), has not changed since the full check found no work (`nothing-new`:
+`RECHECK_MINUTES`, or `CHANGED_MINUTES` whatever changed), or has nothing counted (`no-work`); save
+a repository with a due `main-red` issue, which is never dropped for `resting`, `nothing-new` or
+`no-work`. The others are taken one at a time, one never tried first and the one tried longest ago
+next. A repository qualifies for a ready issue that passes tests 1 to 4 of the launchable test, for
+an ask that waits on the owner or, when it has neither, for an untriaged issue that an owner can act
+on (`triage.for_owner`). Over a `claude_seniors` of 0, a ready issue with the label `security` gives
+no work, since no seat can start a senior for it. So there are two rounds over the candidates in the
+same order: the first for ready issues and asks, the second, over those it found nothing in, for
+untriaged issues. The same untriaged issues, with the same bodies and labels, get `UNTRIAGED_SEATS`
+seats and then none for `UNTRIAGED_HOURS` (`untriaged-rests`), since a seat that starts no lane
+would otherwise be started again at every rest. Just before a start the slots are read again. Each
+seat starts with the launcher of the checkout that `run_root` gives, in it. A start that does not
+answer with a session ends the step.
 
 A red main lifts a rest. An open issue with the label `main-red`, by an author that
 `trust.author_trusted` accepts, says that main is red in its repository. It is due when it has none
@@ -263,9 +264,9 @@ be read counts in both); its author is trusted; the launcher would start its lan
 refuses it (`github_clear`). A repository with a due issue is seated before any other, `seat_first`
 included, whatever rest or `nothing-new` stands, and its brief ends with `MAIN_RED_BRIEF`; the line
 of the pass has `main-red <reference>`. `seat_skip`, a hold, `seats_max`, the slots, the daily
-limit and the cap still apply, and a repository with no due issue is treated as any other. When the
-reads of an issue fail, the pass counts `main-red-unread` and seats the repository by the ordinary
-tests.
+limit, the seats' share of it and the cap still apply, and a repository with no due issue is treated
+as any other. When the reads of an issue fail, the pass counts `main-red-unread` and seats the
+repository by the ordinary tests.
 
 A seat that only the cap on unfinished pull requests stopped does not rest as idle. Each pass, one
 that ends early too, reads the count that the launcher keeps and, when it is at the limit, records
