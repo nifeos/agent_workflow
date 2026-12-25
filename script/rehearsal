@@ -61,9 +61,9 @@ BUGS.
 - The refill comes from the next seat. A seat that has filled the pool does not launch again when
   one of its own lanes ends, since "The top-up" waits for the lanes after the last launch.
 - Of `script/orchestrator pass` only the dry run is run, in `provider-refuses`, `local-fault` and
-  `slots-kept`: a real pass is refused inside a session the launcher started, and a scenario must pass there.
-  `reviewer-refused` runs `script/review_wait next` and `script/opencode_junior drain` in place of
-  a pass.
+  `slots-kept`: a real pass is refused inside a session the launcher started, and a scenario must
+  pass there. `reviewer-refused` runs `script/review_wait next` and `script/opencode_junior drain`
+  in place of a pass.
 - A refusal on which opencode waits without an error, which a pass reads from `exit timeout`, is
   not rehearsed.
 - The returning senior in `reviewer-refused` is a child process of the shepherd's script, since the

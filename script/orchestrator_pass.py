@@ -4102,7 +4102,8 @@ def selftest(junior, module):
             ends('pass daily limit reads nothing', 'daily-limit', arrange=used_up)
             ends('pass credit reads nothing', 'credit-refused', credit='refused',
                  arrange=lambda: ran('8', minutes=5, code=1,
-                                     summary=f'session {sid("8")}\nexit 1\nerror provider.quota: x\n'))
+                                     summary=f'session {sid("8")}\nexit 1\n'
+                                             'error provider.quota: x\n'))
 
             with scratch():
                 hand_off(a)
