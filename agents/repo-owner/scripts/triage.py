@@ -59,10 +59,12 @@ A role App is `nife-smelter[bot]` or `partsfoundry-smelter[bot]`, trusted under 
 other trusted bots are not role Apps. The host account is `governance.decision_maker` when it is a
 GitHub login and not an `org/team` slug. The issue names its filer's agent ID only on a line of the
 exact form `Agent ID: <lowercase UUIDv7>` (`script/agent_id`'s form), in its body or in a comment by
-a trusted author. A UUID not on such a line (an owner string, a cited ID) does not count. A comment
-with the output of a reproduction is left out by `trust.outside_report`. An
-incomplete fleet-agent issue with a trusted `Triage: missing` comment is not waiting on its author:
-`missing` lists it for the owner to fill, and `stale` reports it as waiting on its owner.
+a trusted author. A comment that another account edited last does not count, here or as a
+`Triage: missing` comment, unless that account is a member (`edited_by_another` in `trust.py`). A
+UUID not on such a line (an owner string, a cited ID) does not count. A comment with the output of a
+reproduction is left out by `trust.outside_report`. An incomplete fleet-agent issue with a trusted
+`Triage: missing` comment is not waiting on its author: `missing` lists it for the owner to fill,
+and `stale` reports it as waiting on its owner.
 
 An issue carrying any configured hold label (`labels.holds`) is skipped by `missing`, which cannot
 finish it, and an incomplete held issue is not reported by `stale`. A complete held issue is still
@@ -84,7 +86,7 @@ renders it (a `### <name>` heading whose section, up to the next heading, holds 
 them gets one comment, `Triage: missing <names>.`, with the missing names in field order joined by a
 comma and a space, and no ready label. An issue with the six labelled fields gets the configured
 primary ready label even when it carries a hold label. An incomplete issue already carrying a
-`Triage: missing` comment from a trusted author is skipped; once its fields are added, by its author
+`Triage: missing` comment that counts is skipped; once its fields are added, by its author
 or its owner, a later run labels it, comment or not. A fleet-agent issue with a trusted
 `Triage: missing` comment is left for the owner, as a human-filed one is. An issue labelled
 `escaped-defect` is also missing Severity when the body lacks a Severity field and Origin when it
@@ -158,9 +160,9 @@ runs (`agents/repo-owner.md`, "Triage").
 author is trusted or `trust.py` accepts it. An acceptance check that raises `config.Failure`
 withholds the issue, and an unaccepted issue is never labelled, commented on or printed with its
 title. The `intake-untrusted` label never decides withholding. A `Triage: missing` comment counts
-only when its author is trusted; a GraphQL `Bot` comment
-author is mapped to `<login>[bot]`, as the issue author is, while a user comment author is
-checked as given.
+only when its author is trusted and its words are its author's, as above; a GraphQL `Bot` comment
+author is mapped to `<login>[bot]`, as the issue author is, while a user comment author is checked
+as given.
 Never edit the body of an accepted issue whose author is outside `[trust]`: any body edit to an
 accepted issue, by its author or its owner, voids its acceptance until a member reapplies the
 accepted label. `missing` does not list such an issue to fill.
@@ -220,7 +222,8 @@ and so are NATIVE_QUERY, SET_PRIORITY_MUTATION, SET_TYPE_MUTATION and write_nati
 set_type are provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#586, and so is the
 command migrate with `--write <count>`, minted 2026-12-24 (UTC) in nifeos/agent_workflow#594. The
 command raise with `--priority <word>`, and raise_to, are provisional, minted 2026-12-24 (UTC) in
-nifeos/agent_workflow#602.
+nifeos/agent_workflow#602. own_words is provisional, minted 2026-12-25 (UTC) by
+lane/242-edited-readers.
 """
 
 import argparse
@@ -302,7 +305,9 @@ ISSUES_QUERY = '''query($owner: String!, $name: String!, $endCursor: String) {
         author { __typename login }
         labels(first: 100) { nodes { name } }
         assignees(first: 100) { nodes { login } }
-        comments(first: 100) { nodes { author { __typename login } body } }
+        comments(first: 100) {
+          nodes { author { __typename login } body lastEditedAt editor { __typename login } }
+        }
       }
     }
   }
@@ -406,7 +411,8 @@ def _issue_from_node(node):
         'comments': [
             {'author': ({'login': author_login(comment['author'])}
                         if comment.get('author') else None),
-             'body': comment.get('body')}
+             'body': comment.get('body'),
+             'edit': {key: comment.get(key) for key in ('author', 'lastEditedAt', 'editor')}}
             for comment in comments.get('nodes', [])
         ],
         'author': mapped_author,
@@ -652,10 +658,16 @@ def issue_accepted(repo, issue, trusted, run=gh):
     return isinstance(verdict, trust.Verdict) and verdict.accepted
 
 
+def own_words(comment, trusted):
+    """True when a trusted author wrote `comment` and no other account edited it last
+    (`trust.edited_by_another`)."""
+    return (trust.author_trusted(author_login(comment.get('author')), trusted)
+            and not trust.edited_by_another(comment.get('edit') or {}, trusted))
+
+
 def has_triage_comment(issue, trusted):
     for comment in issue.get('comments', []):
-        login = author_login(comment.get('author'))
-        if not trust.author_trusted(login, trusted):
+        if not own_words(comment, trusted):
             continue
         body = comment.get('body')
         if isinstance(body, str) and body.startswith(TRIAGE_MISSING_PREFIX):
@@ -680,8 +692,7 @@ def is_fleet_agent(issue, trusted, settings):
     for comment in issue.get('comments', []):
         login = author_login(comment.get('author'))
         body = comment.get('body')
-        if (trust.author_trusted(login, trusted)
-                and not trust.outside_report(login, body, trusted.bots)):
+        if own_words(comment, trusted) and not trust.outside_report(login, body, trusted.bots):
             texts.append(body or '')
     return any(AGENT_ID_LINE.search(text) for text in texts)
 
@@ -1765,6 +1776,27 @@ def selftest():
         ]
 
         triage_comment = comment('Triage: missing Acceptance, Priority.')
+
+        def edited_issue(body, editor):
+            """An issue of the host account whose one comment, an App's, `editor` edited last."""
+            app = {'__typename': 'Bot', 'login': 'nife-smelter'}
+            return {**_issue_from_node({
+                'number': 1, 'author': {'__typename': 'User', 'login': 'calef'}, 'comments': {
+                    'nodes': [{'author': app, 'body': body, 'editor': editor,
+                               'lastEditedAt': '2026-12-25T00:00:00Z'}]}})}
+
+        for editor, counts in (({'__typename': 'Bot', 'login': 'nife-smelter'}, True),
+                               ({'__typename': 'User', 'login': 'member'}, True),
+                               ({'__typename': 'Bot', 'login': 'nifeos-agents'}, False),
+                               (None, False)):
+            who = (editor or {}).get('login', 'a deleted account')
+            cases += [
+                (f'triage comment: edited by {who}', has_triage_comment(
+                    edited_issue('Triage: missing Priority.', editor), fleet_trust), counts),
+                (f'fleet agent: the agent ID in a comment edited by {who}', is_fleet_agent(
+                    edited_issue(f'Agent ID: {fleet_id}', editor), fleet_trust, settings),
+                 counts),
+            ]
         cases += [
             ('triage comment: trusted App comment author counts',
              has_triage_comment(agent_issue(
@@ -1923,7 +1955,7 @@ def selftest():
                           gh_reads.moves(list(query_call or ())), False))
             cases += [
                 ('issues query requests __typename for comment authors',
-                 'comments(first: 100) { nodes { author { __typename login } body } }'
+                 'nodes { author { __typename login } body lastEditedAt editor { __typename login } }'
                  in ISSUES_QUERY, True),
                 ('inbox complete issue is labelled',
                  (rc, called(recorded, 'issue', 'edit', '30', '-R', 'o/r',
@@ -2033,7 +2065,9 @@ def selftest():
                   'createdAt': '2026-12-19T00:00:00Z',
                   'body': 'body text',
                   'comments': [{'author': {'login': 'member'},
-                                'body': 'Triage: missing Priority.'}],
+                                'body': 'Triage: missing Priority.',
+                                'edit': {'author': {'__typename': 'User', 'login': 'member'},
+                                         'lastEditedAt': None, 'editor': None}}],
                   'author': {'login': 'app/github-actions', 'is_bot': True},
                   'priority': None}]))
 

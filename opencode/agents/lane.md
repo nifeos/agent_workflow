@@ -95,7 +95,8 @@ not code: the one edit you make yourself is a pull request's body or a comment.
    pull-request-reviewer --parent <your uuid> --model claude-code/claude-opus-5.6 --line
    --timeout 3000`, which is the launcher's start with a waiter on the reviewer's exit. It prints
    `review-landed <url>` when a review is on the pull request, `review-missing` when the reviewer
-   ended without posting one (a failure: report it and start no second reviewer for that wait),
+   ended and left no review that counts (a failure: report it and start no second reviewer for that
+   wait),
    `review-queued` when no slot is free and `review-refused` when the launcher started none for
    another reason. A review that Opus 5.6 declines it starts once
    more itself, on Opus 5.5, and that review says so; when `review_wait` prints that it does not
