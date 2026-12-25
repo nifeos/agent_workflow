@@ -276,11 +276,20 @@ opened is under `REST_MINUTES` old and no seat that started since then ended und
 ago; fewer than `MAIN_RED_SEATS` seats that started since then have ended (a seat whose start cannot
 be read counts in both); its author is trusted; the launcher would start its lane; and nothing
 refuses it (`github_clear`). A repository with a due issue is seated before any other, `seat_first`
-included, whatever rest or `nothing-new` stands, and its brief ends with `MAIN_RED_BRIEF`; the line
-of the pass has `main-red <reference>`. `seat_skip`, a hold, `seats_max`, the slots, the daily
-limit, the seats' share of it and the cap still apply, and a repository with no due issue is treated
-as any other. When the reads of an issue fail, the pass counts `main-red-unread` and seats the
-repository by the ordinary tests.
+included, whatever rest or `nothing-new` stands, and its brief has `MAIN_RED_BRIEF` after the usual
+lines; the line of the pass has `main-red <reference>`. `seat_skip`, a hold, `seats_max`, the slots,
+the daily limit, the seats' share of it and the cap still apply, and a repository with no due issue
+is treated as any other. When the reads of an issue fail, the pass counts `main-red-unread` and
+seats the repository by the ordinary tests.
+
+The directions file, `directions.md` beside the host's policy file, orders issues with one line
+(`script/orchestrator_directions.py`). Repositories with a due `main-red` issue come first, then
+those of `seat_first`, then those of that line in its order, and then the others. A seat's brief has
+`FIRST_ISSUES_BRIEF` with the listed issues of its repository, and the dry run and the full check
+take those first. The line orders and does nothing else: it lifts no rest, hold, lease,
+`nothing-new`, `no-work`, launchable test or trust test, and raises no limit, so `seat_skip`,
+`seats_max`, `slots`, `starts_per_day` and the cap hold as before. A file or line that cannot be
+used is ignored whole, and the line of the pass has `directions-ignored (<why>)`.
 
 A seat that only the cap on unfinished pull requests stopped does not rest as idle. Each pass, one
 that ends early too, reads the count that the launcher keeps and, when it is at the limit, records
@@ -478,7 +487,9 @@ checked in full, up to `RECHECK_MINUTES` later. The entry of `untriaged` keeps o
 repository has other such work, a landed hold that comes and goes, because its blocker is opened and
 closed, changes the digest each time and starts the count of seats again. Each held issue that the
 second round reads takes up to about 5 seconds, with no limit on their number, and the pass holds
-`pass.lock` meanwhile, so a `take` can answer `left` for it.
+`pass.lock` meanwhile, so a `take` can answer `left` for it. The step for the Opus seniors of issues
+does not follow the line of the directions file. The two rounds of seats stand, so a repository with
+ready work comes before a listed one that has only untriaged issues.
 
 Name: provisional, `orchestrator_pass`, its constants and `pass.lock`, `pass.json` and `pass.log`,
 minted 2026-12-22 (UTC) by lane/388-orchestrator-pass; `SEAT_SLOTS`, `REST_MINUTES`,
@@ -535,7 +546,9 @@ nifeos/agent_workflow#495; `Round.main_red`, `Round.red`, `MAIN_RED_LABEL`, `MAI
 `Round.age` and `Round.provider`, provisional, minted 2026-12-24 (UTC) in nifeos/agent_workflow#579;
 `launcher_part`, `error_lines`, `turn_answered`, `verdict`, `reason_text`, `REASON_CHARACTERS`,
 `Round.why` and the part `refused by`, provisional, minted 2026-12-25 (UTC) in
-nifeos/agent_workflow#634.
+nifeos/agent_workflow#634; `FIRST_ISSUES_BRIEF`, `Round.first_issues`, `Round.read_directions`,
+`Round.listed` and the part `directions-ignored`, provisional, minted 2026-12-25 (UTC) in
+nifeos/agent_workflow#502.
 """
 
 import contextlib
@@ -670,6 +683,11 @@ MAIN_RED_ISSUES = 5
 MAIN_RED_BRIEF = (
     'The one exception is {reference}, which says that main is red: triage it and start its\n'
     'lane before any other.\n')
+# and those of one whose issues the directions file orders
+FIRST_ISSUES_BRIEF = (
+    'The directions file orders these issues: put them first in Next, in this order, after a '
+    'main-red\n'
+    'issue and a high-severity escaped defect. This lifts no test, hold or limit: {references}\n')
 # a name that goes into a query and a file name
 REPOSITORY_NAME = re.compile(r'[A-Za-z0-9-]+/[A-Za-z0-9._-]+')
 SESSION_LINE = re.compile(r'session (ses_[A-Za-z0-9]+)')
@@ -1708,6 +1726,8 @@ class Round:
         self.holding = set()
         # the due `main-red` issue of a repository, as `<owner>/<repo>#<N>`
         self.red = {}
+        # the issues that the directions file orders, as `(<owner>/<repo> in lower case, <N>)`
+        self.first_issues = []
         # per reason, the repositories that the line of the pass names
         self.left_out = {}
         # what `trust` and `at_cap` read, once in a pass
@@ -1752,6 +1772,20 @@ class Round:
         day_ago = self.clock() - datetime.timedelta(hours=24)
         memory['starts'] = [at for at in memory['starts'] if parse_time(at) > day_ago]
         self.memory = memory
+
+    def read_directions(self):
+        """Keep in `first_issues` what `directions.md` beside the host's policy file orders, and
+        note why a file was ignored (`script/orchestrator_directions.py`)."""
+        step = self.load_step('orchestrator_directions')
+        path = os.path.join(os.path.dirname(self.module.policy_path()), step.FILE_NAME)
+        self.first_issues, problem = step.first_issues(path)
+        if problem is not None:
+            self.notes.append(f'directions-ignored ({problem})')
+
+    def listed(self, repository):
+        """The numbers that `first_issues` orders in `repository`, in its order."""
+        lower = repository.lower()
+        return [number for name, number in self.first_issues if name == lower]
 
     def save(self):
         if self.dry:
@@ -1876,6 +1910,7 @@ class Round:
         policy = self.policy = self.module.load_policy()
         self.slots = policy['slots']
         self.read_memory()
+        self.read_directions()
         state = self.module.snapshot()
         # before every end of a pass, since a seat is seen only for a few passes
         self.record_capped(state)
@@ -3184,9 +3219,11 @@ class Round:
 
     def candidates(self, scripts, names, probed, leased):
         """The names that may have work: those with a due `main-red` issue, which it puts in
-        `red`, before the others; among each, those of `seat_first` in its order, then the rest,
-        one never tried first and the longest ago next."""
+        `red`, before the others; among each, those of `seat_first` in its order, then those of
+        `first_issues` in the order of their first issue, then the rest, one never tried first and
+        the longest ago next."""
         first = [name.lower() for name in self.policy['seat_first']]
+        ordered = [name for name, _number in self.first_issues]
         state = self.module.snapshot()
         # read again, after the snapshot: a seat can end while a hold is written
         states = session_states(self.junior)
@@ -3235,7 +3272,8 @@ class Round:
             times = [at for at in (tried, seat and seat[0]) if at is not None]
             lower = repository.lower()
             position = first.index(lower) if lower in first else len(first)
-            order.append((repository not in self.red, position, bool(times),
+            directed = ordered.index(lower) if lower in ordered else len(ordered)
+            order.append((repository not in self.red, position, directed, bool(times),
                           max(times) if times else None, repository))
         return [entry[-1] for entry in sorted(order)]
 
@@ -3339,7 +3377,10 @@ class Round:
             kept = [issue for issue in found if self.lane_starts(
                 scripts, f"{repository}#{issue['number']}", issue)]
             capped = len(kept) < len(found)
-            numbers = sorted(issue['number'] for issue in kept)
+            listed = self.listed(repository)
+            numbers = sorted(
+                (issue['number'] for issue in kept),
+                key=lambda n: (listed.index(n) if n in listed else len(listed), n))
             blocked = set()
             if numbers:
                 blocked = {b for _a, b in self.read(scripts.deps.graph, repository)}
@@ -3472,6 +3513,10 @@ class Round:
         text = SEAT_BRIEF.format(repository=repository)
         if repository in self.red:
             text += MAIN_RED_BRIEF.format(reference=self.red[repository])
+        listed = self.listed(repository)
+        if listed:
+            text += FIRST_ISSUES_BRIEF.format(
+                references=' '.join(f'{repository}#{number}' for number in listed))
         brief = self.write_brief(repository.replace('/', '--') + '.md', text)
         return self.begin(['start', root, brief, '--agent', self.junior.SEAT_ROLE,
                            '--repository', repository, '--parent', 'none', '--detach'], at,
@@ -5300,6 +5345,163 @@ def selftest(junior, module):
                 r = seat_pass(World(*three), seat_first=['o/c'])
                 expect('seat first', (seated_in(r), 'resting 1' in r.parts),
                        (['o/a', 'o/b'], True))
+
+            # -- the directions file --
+
+            steps = junior.load_beside('orchestrator_directions', os.path.join(
+                os.path.dirname(os.path.abspath(__file__)), 'orchestrator_directions.py'))
+
+            def directions_path():
+                return os.path.join(os.path.dirname(os.environ['AGENT_WORKFLOW_ORCHESTRATOR']),
+                                    steps.FILE_NAME)
+
+            def write_directions(text):
+                with open(directions_path(), 'wb') as f:
+                    f.write(text if isinstance(text, bytes) else text.encode('utf-8'))
+
+            def read_of(text):
+                write_directions(text)
+                return steps.first_issues(directions_path())
+
+            def ignored(why):
+                return ([], why)
+
+            def bad_form(number=1):
+                return ignored(f'line {number} is not in the form '
+                               '"Issues first: <owner>/<repo>#<N> ..."')
+
+            def references(count):
+                return 'Issues first: ' + ' '.join(f'o/a#{n}' for n in range(1, count + 1)) + '\n'
+
+            with scratch():
+                expect('directions form', steps.first_issues(directions_path()), ([], None))
+                got = [read_of(text) for text in (
+                    'Issues first: o/a#2 o/b#1\n', 'Issues first: O/A#2 o/a#2 o/B#1\n',
+                    'prose\nissues first is what we want: o/a#1\nFirst o/a#1\n',
+                    'x' * steps.SIZE_MAX, 'x' * (steps.SIZE_MAX + 1), b'\xff\n',
+                    'Issues first: o/a#1\nIssues first: o/a#2\n')]
+                expect('directions form', got, [
+                    ([('o/a', 2), ('o/b', 1)], None), ([('o/a', 2), ('o/b', 1)], None),
+                    ([], None), ([], None), ignored('over 256 KiB'), ignored('not UTF-8'),
+                    ignored('lines 1 and 2 both give an order')])
+                wrong = ('Issues first: o/a#01', 'Issues first: o/a#0', 'Issues first:  o/a#1',
+                         'Issues first: o/a#1 ', 'Issues first: o/a#1, o/a#2',
+                         'Issues first: o/a#1\r', ' Issues first: o/a#1', '- Issues first: o/a#1',
+                         '**Issues first:** o/a#1', 'issues first: o/a#1', '1) Issues first: o/a#1',
+                         '- [ ] Issues first: o/a#1', '"Issues first: o/a#1',
+                         '\ufeffIssues first: o/a#1')
+                expect('directions form', [read_of(f'{line}\n') for line in wrong],
+                       [bad_form()] * len(wrong))
+                expect('directions form',
+                       [(len(read_of(references(n))[0]), read_of(references(n))[1])
+                        for n in (20, 21)],
+                       [(20, None), (0, 'line 1 names over 20 issues')])
+                for make, why in ((os.mkdir, 'not a regular file'),
+                                  (os.mkfifo, 'not a regular file')):
+                    os.unlink(directions_path())
+                    make(directions_path())
+                    expect('directions form', steps.first_issues(directions_path()), ignored(why))
+                    if make is os.mkdir:
+                        os.rmdir(directions_path())
+                        write_directions('')
+                if os.geteuid() != 0:
+                    os.unlink(directions_path())
+                    write_directions('Issues first: o/a#1\n')
+                    os.chmod(directions_path(), 0)
+                    expect('directions form', steps.first_issues(directions_path()),
+                           ignored('cannot read: Permission denied'))
+
+            def directed(text, world, **policy):
+                """A pass over `world` with `text` in the directions file, or none when None."""
+                if text is not None:
+                    write_directions(text)
+                r = seat_pass(world, **policy)
+                r.briefs = [contents(brief_file(name)) for name in seated_in(r)]
+                return r
+
+            got = []
+            for text in (None, 'Prose that names o/c#1 first.\n'):
+                with scratch():
+                    r = directed(text, World(*three))
+                    got.append((seated_in(r), r.briefs, r.line))
+            expect('directions absent', got[1], got[0])
+
+            with scratch():
+                r = directed('Issues first: o/c#1 o/b#1\n', World(*three))
+                expect('directions order', seated_in(r), ['o/c', 'o/b', 'o/a'])
+            with scratch():
+                r = directed('Issues first: o/c#1\n', World(*three), seat_first=['o/b'])
+                expect('directions after seat_first', seated_in(r), ['o/b', 'o/c', 'o/a'])
+            with scratch():
+                world = World(*three)
+                world.repos['o/b']['red'] = {5: {}}
+                r = directed('Issues first: o/c#1\n', world)
+                expect('directions after main red', seated_in(r), ['o/b', 'o/c', 'o/a'])
+
+            with scratch():
+                remember(seats={'o/b': {'at': ago(minutes=5)}})
+                world = World('o/a', 'o/b', 'o/d')
+                world.add('o/c', ready=[])
+                r = directed('Issues first: o/a#1 o/b#1 o/c#1 o/x#1\n', world, seat_skip=['o/a'])
+                expect('directions lift nothing', seated_in(r), ['o/d'])
+            with scratch():
+                r = directed('Issues first: o/c#1 o/b#1\n', World(*three), seats_max=1)
+                expect('directions lift nothing', seated_in(r), ['o/c'])
+
+            def named(**repo):
+                """The dry run and the brief over `o/r` with three ready issues."""
+                got = []
+                for dry in (True, False):
+                    with scratch():
+                        set_policy(slots=16)
+                        write_directions('Issues first: O/R#3 o/a#1 o/r#2\n')
+                        world = World().add('o/r', **{'ready': [1, 2, 3], **repo})
+                        r = once(gh=Allowance(world=world), dry=dry)
+                        got.append([line for line in r.lines if line.startswith('would seat')]
+                                   if dry else contents(brief_file('o/r')))
+                return got
+
+            def ordered_brief(*numbers):
+                return FIRST_ISSUES_BRIEF.format(
+                    references=' '.join(f'o/r#{n}' for n in numbers))
+
+            expect('directions name the issue', named(),
+                   [['would seat o/r (o/r#3)'], brief_of('o/r') + ordered_brief(3, 2)])
+            expect('directions name the issue', named(edges=[('o/x#9', 'o/r#3')])[0],
+                   ['would seat o/r (o/r#2)'])
+            expect('directions name the issue', named(red={5: {}})[1],
+                   brief_of('o/r') + MAIN_RED_BRIEF.format(reference='o/r#5') + ordered_brief(3, 2))
+            with scratch():
+                r = directed('Issues first: o/x#1\n', World('o/r'))
+                expect('directions name the issue', r.briefs, [brief_of('o/r')])
+
+            why = ('directions-ignored (line 1 is not in the form '
+                   '"Issues first: <owner>/<repo>#<N> ...")')
+            with scratch():
+                plain = seated_in(directed(None, World(*three)))
+            with scratch():
+                r = directed('Issues first: o/c#1 SECRET\n', World(*three))
+                expect('directions ignored',
+                       (r.code, seated_in(r), why in r.parts, 'SECRET' in r.out + r.err),
+                       (0, plain, True, False))
+            with scratch():
+                write_directions('Issues first: o/c#1 SECRET\n')
+                state_with(gate={'state': 'paused', 'since': ago(hours=1)})
+                r = once()
+                expect('directions ignored', (why in r.parts, r.parts[-1]), (True, 'paused'))
+            with scratch():
+                os.mkdir(directions_path())
+                r = seat_pass(World(*three))
+                expect('directions ignored',
+                       (seated_in(r), 'directions-ignored (not a regular file)' in r.parts),
+                       (plain, True))
+
+            fenced = re.findall(r'^```\n(The directions file orders.*?\n)```$', contents(
+                os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'skills', 'queue',
+                             'SKILL.md')), re.MULTILINE | re.DOTALL)
+            expect('directions brief is the skill\'s',
+                   [block.replace('<issues>', '{references}') for block in fenced],
+                   [FIRST_ISSUES_BRIEF])
 
             # -- a red main --
 
