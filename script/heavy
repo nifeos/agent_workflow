@@ -1,0 +1,563 @@
+#!/usr/bin/env python3
+"""Start a heavy command inside the host's one memory limit, or wait for room.
+
+    script/heavy [--memory SIZE] [--wait SECONDS] -- COMMAND [ARGUMENT]...
+    script/heavy --selftest
+
+Every heavy command of the fleet starts through this script. It reserves the memory the command may
+use, out of one limit for the host. A call that would pass the limit waits, says that it waits, and
+starts when there is room.
+
+SIZE is `[1-9][0-9]*[MG]`, in units of 1024. `--memory` is the most the command may use, and the
+kernel kills it above that; it defaults to 8G, or to the limit when that is smaller. `--wait` is a
+whole number of seconds, 90 by default, which is under the 120 seconds that a tool call commonly
+gets.
+
+The limit is `limit = "<SIZE>"` in `${XDG_CONFIG_HOME:-~/.config}/agent_workflow/heavy.toml`, and
+half of the host's physical memory when the file is absent. It is read again at each look, so a
+change reaches a waiting call.
+
+Each command runs in a transient scope of the user slice `agent_workflow_heavy.slice`, with
+`MemoryMax` set to what it reserved and no swap. The running scopes are the record: the reserved
+sum is read from the kernel's cgroup files, and there is no ledger file and no daemon. A killed
+command leaves its cgroup empty, so its share is free at once; a reboot leaves nothing. The lock
+file `$XDG_RUNTIME_DIR/<slice name>.lock` makes the check and the start one step, and the kernel
+drops the lock when its holder dies. When XDG_RUNTIME_DIR is unset and `/run/user/<uid>` exists,
+the script sets it to that for itself and the command. HEAVY_SLICE names another slice, for the
+self-test only.
+
+A call made inside a reservation runs its command there, with no second one. A call that waits is
+the head of the queue while it holds the lock, and the others block behind it, so a large request
+is not overtaken by small ones, and a small one can wait behind a large one.
+
+The command is started with `exec`, so the process ID, the terminal, the working directory, signals
+and the exit status are the command's own. `--started DESCRIPTOR` is internal: the script passes it
+to itself inside the new scope, where it closes the descriptor of the lock, which releases the lock
+only once the scope exists, and then executes the command.
+
+Exit statuses, apart from the command's own:
+
+    2    a wrong call, a bad settings file, or `--memory` above the limit; nothing started
+    69   no systemd user manager that can limit memory; nothing started
+    75   no room in the time given; nothing started
+    126  the command cannot be executed
+    127  the command was not found
+
+BUGS.
+- A command that starts its own `systemd-run --scope` (`script/preflight-queue` of nifeos/nife does
+  for its lint) or a podman container leaves the slice, so what that uses is not in the sum.
+- The reservation is what the command may use, not what it uses, so memory can stand idle while a
+  call waits.
+- A call that gives up loses its place.
+- systemd only.
+"""
+
+import contextlib
+import fcntl
+import io
+import os
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+
+SCRIPT = os.path.abspath(__file__)
+SLICE = "agent_workflow_heavy.slice"
+CGROUP_ROOT = "/sys/fs/cgroup"
+MEGABYTE = 1024 ** 2
+GIGABYTE = 1024 ** 3
+DEFAULT_MEMORY = 8 * GIGABYTE
+DEFAULT_WAIT = 90
+USAGE = "script/heavy [--memory SIZE] [--wait SECONDS] -- COMMAND [ARGUMENT]..."
+
+
+class Refusal(Exception):
+    """A call that ends with one line on standard error and nothing started."""
+
+    def __init__(self, status, line):
+        super().__init__(line)
+        self.status = status
+
+
+class OutOfTime(Exception):
+    """The seconds of `--wait` ran out."""
+
+
+def parse_size(text):
+    """A SIZE in bytes, or None."""
+    match = re.fullmatch(r"([1-9][0-9]*)([MG])", text)
+    if not match:
+        return None
+    return int(match.group(1)) * (MEGABYTE if match.group(2) == "M" else GIGABYTE)
+
+
+def size_text(size):
+    if size and size % GIGABYTE == 0:
+        return f"{size // GIGABYTE}G"
+    return f"{size // MEGABYTE}M"
+
+
+def settings_path():
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return os.path.join(base, "agent_workflow", "heavy.toml")
+
+
+def read_limit(path):
+    """The limit in bytes, from the settings file or half of the physical memory."""
+    try:
+        with open(path, "rb") as handle:
+            settings = tomllib.load(handle)
+    except FileNotFoundError:
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 2
+    except (OSError, ValueError) as error:
+        raise Refusal(2, f"heavy: {path}: {' '.join(str(error).split())}") from None
+    for key in settings:
+        if key != "limit":
+            raise Refusal(2, f"heavy: {path}: unknown key {key!r}")
+    value = settings.get("limit")
+    size = parse_size(value) if isinstance(value, str) else None
+    if size is None:
+        raise Refusal(2, f"heavy: {path}: limit must be a SIZE such as \"16G\", not {value!r}")
+    return size
+
+
+def parse_call(arguments):
+    """(memory or None, wait, command) from the arguments of a call."""
+    wrong = Refusal(2, f"heavy: usage: {USAGE}")
+    memory, wait = None, None
+    rest = list(arguments)
+    while rest and rest[0] != "--":
+        if len(rest) < 2:
+            raise wrong
+        option, value = rest.pop(0), rest.pop(0)
+        if option == "--memory" and memory is None:
+            memory = parse_size(value)
+            if memory is None:
+                raise Refusal(2, f"heavy: --memory {value!r} is not a SIZE such as 8G or 512M")
+        elif option == "--wait" and wait is None:
+            if not re.fullmatch(r"[0-9]{1,9}", value):
+                raise Refusal(2, f"heavy: --wait {value!r} is not a whole number of seconds")
+            wait = int(value)
+        else:
+            raise wrong
+    if len(rest) < 2:
+        raise wrong
+    return memory, DEFAULT_WAIT if wait is None else wait, rest[1:]
+
+
+def user_manager():
+    """The directory of the user manager's cgroup. Refuses with exit 69 when it cannot serve."""
+    def unable(why):
+        return Refusal(69, f"heavy: cannot reserve memory: {why}. Nothing was started; on this "
+                           "host run heavy commands one at a time.")
+
+    def output(*command):
+        try:
+            run = subprocess.run(command, capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            raise unable(f"`{' '.join(command)}` did not run") from None
+        if run.returncode != 0:
+            raise unable(f"`{' '.join(command)}` failed with exit {run.returncode}")
+        return run.stdout
+
+    for tool in ("systemctl", "systemd-run"):
+        if shutil.which(tool) is None:
+            raise unable(f"{tool} is missing")
+    group = output("systemctl", "--user", "show", "-p", "ControlGroup", "--value").strip()
+    if not group.startswith("/"):
+        raise unable("the user manager names no control group")
+    directory = CGROUP_ROOT + group
+    try:
+        with open(os.path.join(directory, "cgroup.controllers")) as handle:
+            controllers = handle.read().split()
+    except OSError:
+        raise unable("the user manager's cgroup cannot be read") from None
+    if "memory" not in controllers:
+        raise unable("the user manager has no memory controller")
+    if "--expand-environment" not in output("systemd-run", "--help"):
+        raise unable("systemd-run has no --expand-environment option")
+    if not os.environ.get("XDG_RUNTIME_DIR"):
+        raise unable("XDG_RUNTIME_DIR is not set")
+    return directory
+
+
+def inside(slice_name, cgroup_file="/proc/self/cgroup"):
+    with open(cgroup_file) as handle:
+        return any(slice_name in line.rstrip("\n").split(":", 2)[-1].split("/") for line in handle)
+
+
+def reserved(directory, limit):
+    """The sum of `memory.max` over the populated scopes of the slice at `directory`."""
+    total = 0
+    try:
+        names = os.listdir(directory)
+    except FileNotFoundError:
+        return 0
+    for name in names:
+        scope = os.path.join(directory, name)
+        if not name.endswith(".scope") or not os.path.isdir(scope):
+            continue
+        try:
+            with open(os.path.join(scope, "cgroup.events")) as handle:
+                if "populated 0" in handle.read().split("\n"):
+                    continue
+            with open(os.path.join(scope, "memory.max")) as handle:
+                value = handle.read().strip()
+        except OSError:
+            continue
+        total += limit if value == "max" else int(value)
+    return total
+
+
+def execute(command):
+    """Replace this process with `command`. Returns an exit status only when that fails."""
+    for name in ("SIGPIPE", "SIGXFSZ"):
+        signal.signal(getattr(signal, name), signal.SIG_DFL)
+    try:
+        os.execvp(command[0], command)
+    except FileNotFoundError:
+        print(f"heavy: {command[0]}: command not found", file=sys.stderr)
+        return 127
+    except OSError as error:
+        print(f"heavy: {command[0]}: {error.strerror}", file=sys.stderr)
+        return 126
+
+
+def out_of_time(_number, _frame):
+    raise OutOfTime
+
+
+def take_room(lock, slice_directory, memory, limit, wait, command):
+    """Return with the lock held and room for `memory`, or raise the refusal."""
+    def fits(limit):
+        return reserved(slice_directory, limit) + memory <= limit
+
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        held = True
+    except BlockingIOError:
+        held = False
+    if held and fits(limit):
+        return
+    name = " ".join(shlex.join(command).split("\n"))
+    held_sum = size_text(reserved(slice_directory, limit))
+    print(f"heavy: waiting for {size_text(memory)}: heavy commands hold {held_sum} of "
+          f"{size_text(limit)}. This call gives up after {wait} s without starting {name}.",
+          file=sys.stderr, flush=True)
+    gave_up = Refusal(75, f"heavy: {name} was not started: no room for {size_text(memory)} in "
+                          f"{wait} s. Start it in the background with a longer --wait, or later.")
+    if wait == 0:
+        raise gave_up
+    started = time.monotonic()
+    try:
+        signal.signal(signal.SIGALRM, out_of_time)
+        signal.setitimer(signal.ITIMER_REAL, wait)
+        if not held:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        while not fits(read_limit(settings_path())):
+            time.sleep(1)
+        signal.setitimer(signal.ITIMER_REAL, 0)
+    except OutOfTime:
+        raise gave_up from None
+    print(f"heavy: starting after {round(time.monotonic() - started)} s",
+          file=sys.stderr, flush=True)
+
+
+def call(arguments):
+    memory, wait, command = parse_call(arguments)
+    limit = read_limit(settings_path())
+    if memory is None:
+        memory = min(DEFAULT_MEMORY, limit)
+    if memory > limit:
+        raise Refusal(2, f"heavy: --memory {size_text(memory)} is above the limit of "
+                         f"{size_text(limit)}")
+    runtime = f"/run/user/{os.getuid()}"
+    if not os.environ.get("XDG_RUNTIME_DIR") and os.path.isdir(runtime):
+        os.environ["XDG_RUNTIME_DIR"] = runtime
+    manager = user_manager()
+    slice_name = os.environ.get("HEAVY_SLICE") or SLICE
+    if inside(slice_name):
+        return execute(command)
+    path = os.path.join(os.environ["XDG_RUNTIME_DIR"], f"{slice_name}.lock")
+    lock = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    take_room(lock, os.path.join(manager, slice_name), memory, limit, wait, command)
+    os.set_inheritable(lock, True)
+    return execute(["systemd-run", "--user", "--scope", "--quiet", "--collect",
+                    "--expand-environment=no", f"--slice={slice_name}",
+                    "-p", f"MemoryMax={memory}", "-p", "MemorySwapMax=0", "--",
+                    sys.executable, SCRIPT, "--started", str(lock), "--", *command])
+
+
+def selftest_offline(check):
+    """Part one: the cases that need no systemd."""
+    for text, want in (("1M", MEGABYTE), ("8G", 8 * GIGABYTE), ("512M", 512 * MEGABYTE),
+                       ("0G", None), ("08G", None), ("8", None), ("8g", None), ("1.5G", None),
+                       ("8GB", None), ("", None), ("8G\n", None)):
+        check(f"SIZE {text!r}", parse_size(text) == want)
+    with tempfile.TemporaryDirectory() as directory:
+        path = os.path.join(directory, "heavy.toml")
+        half = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 2
+        check("an absent settings file gives half of the memory", read_limit(path) == half)
+        for label, text, want in (("a good file", 'limit = "3G"\n', 3 * GIGABYTE),
+                                  ("an unknown key", 'limit = "3G"\nmore = 1\n', None),
+                                  ("a bad value", 'limit = "lots"\n', None),
+                                  ("a number", "limit = 3\n", None),
+                                  ("not TOML", "limit 3G\n", None)):
+            with open(path, "w") as handle:
+                handle.write(text)
+            try:
+                got = read_limit(path)
+            except Refusal as refusal:
+                got = None
+                check(f"{label}: exit 2, one line",
+                      refusal.status == 2 and "\n" not in str(refusal))
+            check(f"settings: {label}", got == want)
+        slice_directory = os.path.join(directory, "a.slice")
+        check("a slice that does not exist holds nothing", reserved(slice_directory, 1000) == 0)
+        os.mkdir(slice_directory)
+        check("an empty slice holds nothing", reserved(slice_directory, 1000) == 0)
+        for name, populated, most in (("one.scope", 1, "100"), ("two.scope", 0, "200"),
+                                      ("three.scope", 1, "max"), ("other", 1, "400")):
+            os.mkdir(os.path.join(slice_directory, name))
+            for leaf, text in (("cgroup.events", f"populated {populated}\nfrozen 0\n"),
+                               ("memory.max", f"{most}\n")):
+                with open(os.path.join(slice_directory, name, leaf), "w") as handle:
+                    handle.write(text)
+        os.mkdir(os.path.join(slice_directory, "gone.scope"))
+        check("the sum of the populated scopes", reserved(slice_directory, 1000) == 1100)
+
+
+class Live:
+    """The processes and files of the live cases, all ended and removed by `close`."""
+
+    HOLD = ("import os, sys, time\n"
+            "open(sys.argv[1], 'w').close()\n"
+            "end = time.monotonic() + 120\n"
+            "while not os.path.exists(sys.argv[2]) and time.monotonic() < end:\n"
+            "    time.sleep(0.05)\n")
+    MARK = "import sys\nopen(sys.argv[1], 'w').close()\nsys.exit(int(sys.argv[2]))\n"
+
+    def __init__(self, directory):
+        self.directory = directory
+        self.slice = f"heavyselftest{os.getpid()}.slice"
+        settings = os.path.join(directory, "agent_workflow")
+        os.mkdir(settings)
+        with open(os.path.join(settings, "heavy.toml"), "w") as handle:
+            handle.write('limit = "128M"\n')
+        self.environment = {**os.environ, "XDG_CONFIG_HOME": directory, "HEAVY_SLICE": self.slice}
+        self.processes = []
+        self.count = 0
+
+    def file(self, name):
+        return os.path.join(self.directory, name)
+
+    def start(self, command, memory="64M", wait=60):
+        """Start a call in a process group of its own; `.output` names its output and errors."""
+        self.count += 1
+        output = self.file(f"output{self.count}")
+        with open(output, "w") as handle:
+            process = subprocess.Popen(
+                [sys.executable, SCRIPT, "--memory", memory, "--wait", str(wait), "--", *command],
+                env=self.environment, stdin=subprocess.DEVNULL, stdout=handle, stderr=handle,
+                start_new_session=True)
+        process.output = output
+        self.processes.append(process)
+        return process
+
+    def holder(self, name):
+        """Start a command that holds 64M until `release(name)`, and wait until it runs."""
+        process = self.start([sys.executable, "-c", self.HOLD, self.file(f"ready-{name}"),
+                              self.file(f"release-{name}")])
+        self.until(lambda: os.path.exists(self.file(f"ready-{name}")), process)
+        return process
+
+    def release(self, name):
+        open(self.file(f"release-{name}"), "w").close()
+
+    def marking(self, name, status=0, **options):
+        return self.start([sys.executable, "-c", self.MARK, self.file(name), str(status)],
+                          **options)
+
+    def said(self, process):
+        with open(process.output) as handle:
+            return handle.read()
+
+    def until(self, condition, process):
+        end = time.monotonic() + 30
+        while not condition():
+            if time.monotonic() > end or (process.poll() is not None and not condition()):
+                raise AssertionError(f"not reached; the call printed: {self.said(process)!r}")
+            time.sleep(0.05)
+
+    def waiting(self, process):
+        self.until(lambda: "heavy: waiting for" in self.said(process), process)
+
+    def end(self, process):
+        return process.wait(timeout=30)
+
+    def clear(self):
+        """End every process group this started."""
+        for process in self.processes:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(process.pid, signal.SIGKILL)
+            process.wait(timeout=30)
+        self.processes = []
+        for name in os.listdir(self.directory):
+            if name.startswith(("ready-", "release-")):
+                os.unlink(self.file(name))
+
+    def close(self):
+        self.clear()
+        subprocess.run(["systemctl", "--user", "stop", self.slice], capture_output=True,
+                       timeout=30)
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(os.path.join(os.environ["XDG_RUNTIME_DIR"], f"{self.slice}.lock"))
+
+
+def case_acceptance(live, check):
+    first, _second = live.holder("first"), live.holder("second")
+    third = live.marking("third", status=7)
+    live.waiting(third)
+    time.sleep(2)
+    check("the third has not run while both hold",
+          third.poll() is None and not os.path.exists(live.file("third")))
+    live.release("first")
+    live.end(first)
+    check("the third runs and its status is passed through", live.end(third) == 7)
+    check("the third wrote its marker", os.path.exists(live.file("third")))
+    said = live.said(third)
+    check("the third said that it waited and that it started",
+          "heavy: waiting for 64M: heavy commands hold 128M of 128M." in said
+          and "heavy: starting after" in said)
+
+
+def case_gives_up(live, check):
+    live.holder("first")
+    live.holder("second")
+    late = live.marking("late", wait=1)
+    check("a full limit ends a call with exit 75", live.end(late) == 75)
+    check("it names the command as not started", "was not started: no room for 64M in 1 s"
+          in live.said(late) and live.file("late") in live.said(late))
+    check("its command did not run", not os.path.exists(live.file("late")))
+
+
+def case_killed_holder(live, check):
+    first = live.holder("first")
+    live.holder("second")
+    next_one = live.marking("after-kill", wait=30)
+    live.waiting(next_one)
+    first.kill()
+    check("a killed holder frees its share",
+          live.end(next_one) == 0 and os.path.exists(live.file("after-kill")))
+
+
+def case_nested(live, check):
+    inner = [sys.executable, SCRIPT, "--memory", "64M", "--wait", "5", "--",
+             sys.executable, "-c", live.MARK, live.file("nested"), "0"]
+    outer = live.start(inner, memory="128M", wait=5)
+    status = live.end(outer)
+    check("a call inside a full reservation runs at once",
+          status == 0 and os.path.exists(live.file("nested"))
+          and "waiting" not in live.said(outer))
+
+
+def case_above_the_limit(live, check):
+    over = live.marking("over", memory="256M")
+    check("--memory above the limit exits 2",
+          live.end(over) == 2 and not os.path.exists(live.file("over")))
+
+
+def case_killed_above_its_memory(live, check):
+    greedy = live.start([sys.executable, "-c",
+                         "data = b'x' * (100 * 1024 * 1024); print(len(data))"])
+    check("a command above its memory is killed", live.end(greedy) == -signal.SIGKILL)
+
+
+def case_queue(live, check):
+    live.holder("first")
+    live.holder("second")
+    head = live.marking("head")
+    live.waiting(head)
+    behind = live.marking("behind")
+    live.waiting(behind)
+    head.kill()
+    live.end(head)
+    live.release("first")
+    check("killing the first waiter lets the second start",
+          live.end(behind) == 0 and os.path.exists(live.file("behind"))
+          and not os.path.exists(live.file("head")))
+
+
+def case_arguments(live, check):
+    arguments = ["$HOME", "${HOME}", "a$$b", "%h"]
+    echo = live.start(["printf", "[%s]\\n", *arguments])
+    check("the arguments reach the command unchanged",
+          live.end(echo) == 0
+          and live.said(echo) == "".join(f"[{argument}]\n" for argument in arguments))
+
+
+def selftest_live(check):
+    """Part two: the cases against the user manager."""
+    with tempfile.TemporaryDirectory() as directory:
+        live = Live(directory)
+        try:
+            for case in (case_acceptance, case_gives_up, case_killed_holder, case_nested,
+                         case_above_the_limit, case_killed_above_its_memory, case_queue,
+                         case_arguments):
+                try:
+                    case(live, check)
+                except (AssertionError, subprocess.TimeoutExpired) as error:
+                    check(f"{case.__name__}: {error}", False)
+                finally:
+                    live.clear()
+        finally:
+            live.close()
+
+
+def selftest():
+    failed, passed = [], io.StringIO()
+
+    def check(label, ok):
+        if ok:
+            print(label, file=passed)
+        else:
+            failed.append(label)
+            print(f"heavy: selftest: FAILED: {label}", file=sys.stderr)
+
+    selftest_offline(check)
+    runtime = f"/run/user/{os.getuid()}"
+    if not os.environ.get("XDG_RUNTIME_DIR") and os.path.isdir(runtime):
+        os.environ["XDG_RUNTIME_DIR"] = runtime
+    try:
+        user_manager()
+    except Refusal:
+        print("heavy: selftest: no user manager, the live cases did not run")
+    else:
+        selftest_live(check)
+    if failed:
+        return 1
+    print(f"heavy: selftest: {len(passed.getvalue().splitlines())} checks pass")
+    return 0
+
+
+def main(argv):
+    arguments = argv[1:]
+    if arguments[:1] == ["--started"] and len(arguments) > 3 and arguments[2] == "--":
+        os.close(int(arguments[1]))
+        return execute(arguments[3:])
+    if arguments == ["--selftest"]:
+        return selftest()
+    try:
+        return call(arguments)
+    except Refusal as refusal:
+        print(refusal, file=sys.stderr)
+        return refusal.status
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
