@@ -45,8 +45,9 @@
 #      command substitution becomes `_q_` and its text is appended as a line of its own, so it is
 #      still judged as a command.
 #   2. Split at `;`, newline, `&&`, `||`, `|`, `(`, `)`, a backtick and a lone `&`.
-#   3. Skip assignments and keywords (`if`, `then`, `env`, `sudo`, ...); the program is the next
-#      token. For git, skip global options and read the subcommand.
+#   3. Skip assignments, keywords (`if`, `then`, `exec`, ...) and the wrappers in `WRAPPERS`
+#      (`env`, `timeout`, `script/heavy`, ...) with their options and operands; the program is the
+#      next token. For git, skip global options and read the subcommand.
 #   4. Judge the arguments up to `--`, rule by rule, first match wins. Long options match by
 #      unambiguous prefix, as git accepts them.
 # Kill rules. `kill_refusal` reads the command once more, through `mark_pids` first: that turns
@@ -202,14 +203,21 @@
 #     hide the program `xargs` runs;
 #   - `read pid < file; kill "$pid"` is refused though it is safe; write `kill "$(cat file)"`;
 #   - `kill $(jobs -p)` is refused though it names only this shell's jobs; use `kill %1`;
-#   - a `kill` under a wrapper the hook does not skip (`timeout`, `nice`, `setsid`) passes;
+#   - the program is not found under a wrapper outside `WRAPPERS` (`flock`, `ionice`, `taskset`),
+#     inside the quoted text of `env -S`, behind a keyword with an option or given by its path
+#     (`time -p`, `/usr/bin/time`), behind a wrapper held in a variable or written in quotes (`$H
+#     --memory 2G -- ...`), behind a wrapper's option that takes a separate word and is not in its
+#     row, or behind a redirection written before it (the settings rule drops those);
+#   - a wrapper's folder is read for the owner check alone, and only from `-C`, `--chdir` and
+#     `--working-directory` as words of their own or before `=`; another spelling is judged in the
+#     event's `cwd`, and the `-C` of `sudo` or `systemd-run`, which names no folder, is read as one;
+#     and of two folders in one command only the last is read, from the event's `cwd`;
 #   - the settings rule does not see a command or a program path inside quotes, a renamed copy, a
-#     runner's option that takes its value as a separate word (`timeout -s KILL 10 ...`), a program
-#     held in a variable, a wrapper outside `RUNNERS` (`flock`, `ionice`, `python3.12`), `env` or
-#     `sudo` with an option or after a runner, or a redirection written before the program; it does
-#     not judge a raw `gh api` write or `gh repo edit`; it does not judge a subagent, which has its
-#     own role; and it allows when the ledger cannot be read and the event names no role. The rule
-#     stops a mistake and is no sandbox;
+#     program held in a variable, a runner outside `RUNNERS` (`python3.12`), or a runner's option
+#     that takes its value as a separate word (`xargs -I X ...`); it does not judge a raw `gh api`
+#     write or `gh repo edit`; it does not judge a subagent, which has its own role; and it allows
+#     when the ledger cannot be read and the event names no role. The rule stops a mistake and is
+#     no sandbox;
 #   - `kill -0 <pid>` on a foreign PID is refused though it sends no signal; use `ps -p <pid>`;
 #   - the harness's own stop for a background task is not a Bash command and is not judged;
 #   - in auto mode, Claude Code can deny an Agent call whose input this hook changed, and a repeated
@@ -354,7 +362,7 @@ _ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*")
 _CLUSTER = re.compile(r"-[A-Za-z0-9]+")
 _SPECIAL = set(";&|()`$<>'\"\\ \t\n")
 _SKIP = {"!", "{", "}", "if", "then", "else", "elif", "do", "while", "until", "time", "command",
-         "exec", "nohup", "env", "sudo"}
+         "exec"}
 _GIT_NO_VALUE = {"-P", "--no-pager", "--paginate", "-p", "--bare", "--no-replace-objects",
                  "--literal-pathspecs"}
 
@@ -502,11 +510,70 @@ def before(cluster, wanted, stops):
     return False
 
 
-def program_of(tokens):
-    """(program basename, remaining tokens), or (None, [])."""
-    i = 0
-    while i < len(tokens) and (tokens[i] in _SKIP or _ASSIGN.fullmatch(tokens[i])):
+# A program that runs the command after its own options: (the letters of its short options that take
+# a value, its long options that take one, the count of operands before the command).
+WRAPPERS = {
+    "env": ("uC", ("--unset", "--chdir"), 0),
+    "heavy": ("", ("--memory", "--wait"), 0),
+    "nice": ("n", ("--adjustment",), 0),
+    "nohup": ("", (), 0),
+    "setsid": ("", (), 0),
+    "stdbuf": ("ioe", ("--input", "--output", "--error"), 0),
+    "sudo": ("CDghpRrTtUu", ("--chdir", "--group", "--host", "--prompt", "--user"), 0),
+    "systemd-run": ("CEHMpu", ("--description", "--machine", "--property", "--setenv", "--slice",
+                               "--unit", "--working-directory"), 0),
+    "timeout": ("ks", ("--kill-after", "--signal"), 1),
+}
+
+
+def _takes_next(option, letters, names):
+    """True when `option` takes the next word as its value."""
+    if option.startswith("--"):
+        return option in names
+    at = next((i for i, ch in enumerate(option[1:], 1) if ch in letters), None)
+    return at is not None and at == len(option) - 1
+
+
+def _past_wrapper(tokens, i):
+    """The index of the command that the wrapper at `tokens[i]` runs, or None when it names none."""
+    letters, names, operands = WRAPPERS[os.path.basename(tokens[i])]
+    i += 1
+    while i < len(tokens) and tokens[i].startswith("-"):
+        option = tokens[i]
         i += 1
+        if option == "--":
+            break
+        if _takes_next(option, letters, names):
+            i += 1
+    i += operands
+    return i if i < len(tokens) else None
+
+
+def wrapper_directory(tokens):
+    """The folder that `env -C` or `systemd-run --working-directory` in `tokens`, the words before
+    the program, changes to, or None."""
+    found = None
+    for word, value in zip(tokens, [*tokens[1:], None]):
+        name, equals, joined = word.partition("=")
+        if name in ("-C", "--chdir", "--working-directory"):
+            found = joined if equals else value
+    return found
+
+
+def program_of(tokens):
+    """(program basename, remaining tokens), or (None, []), past keywords, assignments and
+    `WRAPPERS`. A wrapper that runs no command is the program itself."""
+    i = 0
+    while i < len(tokens):
+        if tokens[i] in _SKIP or _ASSIGN.fullmatch(tokens[i]):
+            i += 1
+        elif os.path.basename(tokens[i]) in WRAPPERS:
+            command = _past_wrapper(tokens, i)
+            if command is None:
+                break
+            i = command
+        else:
+            break
     if i >= len(tokens):
         return None, []
     return os.path.basename(tokens[i]), tokens[i + 1:]
@@ -771,8 +838,7 @@ def kill_refusal(command):
     return None
 
 
-RUNNERS = {"python", "python3", "sh", "bash", "dash", "timeout", "nice", "stdbuf", "setsid", "uv",
-           "xargs"}
+RUNNERS = {"python", "python3", "sh", "bash", "dash", "uv", "xargs"}
 _SETTINGS_PROGRAMS = ("apply-settings", "sync-labels")
 _HARMLESS = ("--help", "-h", "--selftest")
 _RUNNER_OPERAND = re.compile(r"\d+(\.\d+)?[smhd]?")
@@ -796,8 +862,8 @@ def runs_settings_command(command):
     `apply-settings` or `sync-labels`, also through one of `RUNNERS`, unless it only asks for help
     or runs its self-test, or `gh label` with `create`, `edit` or `clone`."""
     for tokens in simple_commands(command):
-        program, rest = program_of(tokens)
-        rest, from_input = _without_redirects(rest), False
+        program, rest = program_of(_without_redirects(tokens))
+        from_input = False
         while program in RUNNERS:
             from_input = from_input or program == "xargs"
             i = 0
@@ -807,7 +873,7 @@ def runs_settings_command(command):
             if i >= len(rest):
                 program, rest = None, []
             else:
-                program, rest = os.path.basename(rest[i]), rest[i + 1:]
+                program, rest = program_of(rest[i:])
         if program in _SETTINGS_PROGRAMS:
             if len(rest) == 1 and rest[0] in _HARMLESS:
                 continue
@@ -1118,7 +1184,8 @@ def owner_refusal(command, cwd, event, host, lookup, cache_dir=None, now=None, r
         if ours is None:
             return None
         view = (read_view or ledger_view)(event)
-        directory = owner_dir(command, cwd, cdirs)
+        outer = wrapper_directory(tokens[:len(tokens) - len(rest) - 1])
+        directory = owner_dir(command, cwd, cdirs or ([outer] if outer else []))
         cache_dir = cache_dir or owner_cache_dir()
         now = time.time() if now is None else now
         path = _cache_path(directory, cache_dir)
@@ -1676,6 +1743,42 @@ CASES = [
     ("grep -n 'claude -p' README.md", None),
     ("script/opencode_junior start /w b --agent pull-request-reviewer --parent p", None),
     ("git commit -m 'run claude -p'", None),
+    # each wrapper: a command it hides, and one it may run
+    ("env -i A=1 claude -p x", "bare-session"), ("env -u A git stash", "stash"),
+    ("env --unset A -C /w git stash", "stash"), ("env --chdir=/w git stash", "stash"),
+    ("env -u A git commit -m x", None), ("env", None), ("env -i", None),
+    ("timeout 60 claude -p x", "bare-session"), ("timeout 60 opencode run x", "bare-session"),
+    ("timeout -k 5 -s KILL 60 git stash", "stash"), ("timeout -k5 60 git stash", "stash"),
+    ("timeout --signal KILL 60 git stash", "stash"), ("timeout -- 60 git stash", "stash"),
+    ("timeout 60 git status", None), ("timeout 60", None), ("timeout -k 5 60 claude -v", None),
+    ("nice -n 5 claude -p x", "bare-session"), ("nice -5 git stash", "stash"),
+    ("nice --adjustment 5 git stash", "stash"), ("nice -n 5 git log", None),
+    ("nohup git push --no-verify", "no-verify"), ("nohup git push", None),
+    ("setsid -w git commit --amend", "amend"), ("setsid -w git commit -m x", None),
+    ("stdbuf -oL -e 0 git stash", "stash"), ("stdbuf -oL git status", None),
+    ("sudo -u bob git stash", "stash"), ("sudo -nu bob git stash", "stash"),
+    ("sudo -n systemctl status x", None),
+    ("systemd-run --user --scope -p MemoryMax=8G git stash", "stash"),
+    ("systemd-run --user -p MemoryMax=8G --wait make", None),
+    ("/c/script/heavy --memory 2G -- git stash", "stash"),
+    ("script/heavy --memory 2G --wait 60 -- git stash", "stash"),
+    ("script/heavy --memory 2G -- make", None), ("script/heavy --selftest", None),
+    ("H=/c/script/heavy; git status", None),
+    ("run(){ env -i A=1 timeout 60 claude -p \"$@\"; }; run x", "bare-session"),
+    ("nohup env -i nice -n 5 timeout 9 git stash", "stash"),
+    ("timeout 5 pkill x", "kill-by-name"), ("timeout 5 kill 123", "kill-foreign"),
+    ("sleep 9 & timeout 5 kill $!", None), ("pgrep x | xargs timeout 5 kill", "kill-foreign"),
+    ("timeout 60 grep 'git stash' f", None), ("echo timeout 60 git stash", None),
+    # every option of the table that takes a value, with the value as a separate word
+    ("env -u A -C d --unset A --chdir d git stash", "stash"),
+    ("nice -n 5 --adjustment 5 git stash", "stash"),
+    ("stdbuf -i 0 -o L -e L --input 0 --output L --error L git stash", "stash"),
+    ("sudo -C 3 -D d -g g -h h -p p -R r -r r -T 5 -t t -U u -u u git stash", "stash"),
+    ("sudo --chdir d --group g --host h --prompt p --user u git stash", "stash"),
+    ("systemd-run -C c -E e -H h -M m -p p -u u git stash", "stash"),
+    ("systemd-run --description d --machine m --property p git stash", "stash"),
+    ("systemd-run --setenv e --slice s --unit u --working-directory d git stash", "stash"),
+    ("timeout -k 5 -s KILL --kill-after 5 --signal KILL 60 git stash", "stash"),
 ]
 
 
@@ -1690,6 +1793,13 @@ OWNER_CASES = [
     ("git push", {"agent_id": "a1"}, f"**Owner:** `{OWNER}a2`", "owner", 1),
     ("git -C /w commit -m x", {"agent_id": "a1"}, f"**Owner:** `{OWNER}a2`", "owner", 1),
     ("cd /w && git commit -m x", {"agent_id": "a1"}, f"**Owner:** `{OWNER}a2`", "owner", 1),
+    ("env -C /w git push", {"agent_id": "a1"}, f"**Owner:** `{OWNER}a2`", "owner", 1),
+    ("env --chdir=/w git push", {"agent_id": "a1"}, f"**Owner:** `{OWNER}a2`", "owner", 1),
+    ("systemd-run --user --working-directory /w git push", {"agent_id": "a1"},
+     f"**Owner:** `{OWNER}a2`", "owner", 1),
+    ("env -C /x git -C /w push", {"agent_id": "a1"}, f"**Owner:** `{OWNER}a2`", "owner", 1),
+    ("timeout 60 git push", {"agent_id": "a1"}, f"**Owner:** `{OWNER}a2`", "owner", 1),
+    ("timeout 60 git push", {"agent_id": "a1"}, f"**Owner:** `{OWNER}a1`", None, 1),
     (COMMIT, {"agent_id": "a1"}, "**Lane:** `b` \u00b7 **Owner:** `none` since t", None, 1),
     (COMMIT, {"agent_id": "a1"}, "**Lane:** `b`", None, 1),
     (COMMIT, {"agent_id": "a1"}, "", None, 1),
@@ -1748,7 +1858,7 @@ def owner_selftest():
                                 cache, 1000.0)
             check(f"owner {command!r} {event} {body!r}", "owner" if msg else None, want)
             check(f"owner lookups {command!r} {event}", len(seen), lookups)
-            if command.startswith(("git -C /w", "cd /w")):
+            if "/w " in command:
                 check(f"owner directory {command!r}", seen, ["/w"])
         mine = f"**Owner:** `{OWNER}a1`"
         theirs = f"**Owner:** `{OWNER}a2`"
@@ -1921,6 +2031,10 @@ REPO_OWNER_SETTINGS_CASES = [
     ("python3 -I /c/script/apply-settings o/r", True),
     ("timeout 300 bash /c/script/apply-settings o/r", True),
     ("timeout 5m script/sync-labels o/r", True),
+    ("timeout -s KILL 10 script/apply-settings o/r", True),
+    ("timeout 5 >log script/apply-settings o/r", True),
+    (">log script/apply-settings o/r", True),
+    ("bash env -u A script/apply-settings o/r", True),
     ("uv run script/apply-settings o/r", True),
     ("echo o/r | xargs script/apply-settings", True),
     ("xargs -n1 script/apply-settings < l", True),
