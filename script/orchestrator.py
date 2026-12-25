@@ -51,12 +51,14 @@ because the 24 hours before it was chosen had 99 senior runs and 65 owner seats 
 after the checkout that the fleet runs from has this key. The names `starts_per_day` and `[pass]`
 are provisional.
 
-`[pass]` `seat_first`, `seat_skip` and `seats_max` are read by `script/orchestrator pass` alone,
-for the repository owners it seats, from `PASS_DEFAULTS`. `seat_first` and `seat_skip` are lists of
+`[pass]` `seat_first`, `seat_skip` and `seats_max` are read by `script/orchestrator pass`, for the
+repository owners it seats, from `PASS_DEFAULTS`. `seat_first` and `seat_skip` are lists of
 `<owner>/<repo>` strings, compared without case, and are `[]` when absent: a pass seats the
 repositories of `seat_first` before the others, in that order, save a repository with a due
 `main-red` issue, which comes before them, and seats none of `seat_skip`, which wins over
 `seat_first`. `seat_skip` also keeps a pass from starting a lane from an issue there.
+`script/opencode_junior status --line` leaves the repositories of `seat_skip` out of its launchable
+count.
 `seats_max` is an integer at least 0 (0 seats nobody) and is no limit when absent: a pass starts no
 seat while that many run or are queued on the host, whoever started them. A launcher and a pass from
 a checkout older than the one that added these keys refuse a policy file that holds one (`unknown

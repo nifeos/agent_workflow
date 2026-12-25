@@ -381,7 +381,9 @@ when no count is kept.
 `status --line` prints only `slots <in use>/<limit> · launchable <n> · queued <n>`. The slots and
 queue counts are those `status` prints. The launchable count is the issues that pass tests 1 to 4
 of the launchable test in `agents/repo-owner.md` ("The top-up"), across every repository in nifeos
-and partsfoundry with an open `repo-ledger` issue. The tests are read by calling `triage.py`,
+and partsfoundry with an open `repo-ledger` issue, except those in `seat_skip` of the host's policy,
+where a pass seats no owner and starts no lane from an issue. The tests are read by calling
+`triage.py`,
 `deps.py` and `trust.py` in `agents/repo-owner/scripts/` in-process. The cost is one search; one
 issue-list read per repository with a ledger; one member-list read per trust organization and at
 most `pull_request_reads_per_run` reads of outside pull requests, for the whole run; two more
@@ -4170,8 +4172,9 @@ def launchable_issues(repositories, ready_of, edges_of, trusted, clear, workers=
     return [f'{repo}#{n}' for (repo, n), ok in zip(pairs, verdicts) if ok]
 
 
-def launchable_count(root=ROOT):
-    """How many issues pass tests 1 to 4, read by calling the repo-owner scripts in-process."""
+def launchable_count(root=ROOT, skip=()):
+    """How many issues pass tests 1 to 4, read by calling the repo-owner scripts in-process. A
+    repository in `skip`, compared without case, is not read and not counted."""
     deps = load_repo_script('deps', root)
     triage, trust = deps.triage, deps.trust
     settings = triage.config.load()
@@ -4205,7 +4208,9 @@ def launchable_count(root=ROOT):
     def clear(repo, number):
         return github_clear(repo, number, deps=deps)
 
-    repositories = ledger_repositories(settings['labels']['ledger'])
+    skipped = {name.lower() for name in skip}
+    repositories = [name for name in ledger_repositories(settings['labels']['ledger'])
+                    if name.lower() not in skipped]
     return len(launchable_issues(repositories, ready_of, edges_of, trusted, clear,
                                  workers=LAUNCHABLE_WORKERS))
 
@@ -4365,7 +4370,7 @@ def run_status(args, count=None, now=None):
         raise Failure(str(err))
     if args is not None and args.line:
         clock = now or utc_clock
-        count = count or launchable_count
+        count = count or (lambda: launchable_count(skip=policy['seat_skip']))
         record, fresh = kept_launchable(orchestrator, count, now=clock)
         launchable = record['count']
         age = None if fresh else launchable_age(record, clock)
@@ -10227,13 +10232,15 @@ def selftest_orchestrator(expect):
     try:
         with tempfile.TemporaryDirectory() as work:
             def write_policy(name, slots=1024, per_owner=1024, floor=0, reserve=1.0, prune='',
-                             cap=''):
+                             cap='', skip=()):
                 path = os.path.join(work, 'policy-' + name + '.toml')
                 with open(path, 'w', encoding='utf-8') as f:
                     f.write('[host]\nslots = %d\nper_owner = %d\ndisk_floor_gb = %s\n'
                             'reserve_usd = %r\n%s\n[remediate]\nprune_command = %s\n\n'
                             '[queue]\norder = "oldest-waiting-first"\n'
                             % (slots, per_owner, floor, reserve, cap, json.dumps(prune)))
+                    if skip:
+                        f.write('\n[pass]\nseat_skip = %s\n' % json.dumps(list(skip)))
                 return path
 
             def use(name, **fields):
@@ -10641,8 +10648,8 @@ def selftest_orchestrator(expect):
             def credit_forbidden(*a, **k):
                 raise AssertionError('credit read')
 
-            def line_run(count, now=None, folder='status-line'):
-                where = use(folder, slots=7, per_owner=2, floor=3)
+            def line_run(count, now=None, folder='status-line', skip=()):
+                where = use(folder, slots=7, per_owner=2, floor=3, skip=skip)
                 orchestrator.save_state(where, status_state)
                 out, err = io.StringIO(), io.StringIO()
                 try:
@@ -11011,10 +11018,10 @@ def selftest_orchestrator(expect):
             with open(count_config, 'w', encoding='utf-8') as f:
                 f.write('[trust]\npull_request_reads_per_run = 1\n')
 
-            def counted(folder, repositories, stall, seconds):
+            def counted(folder, repositories, stall, seconds, read=None):
                 """The launchable count over a stand-in `gh` that serves `repositories`, a dict of
                 repository to `{number: body}`, and the arguments of every call. With `stall` a
-                member list does not answer."""
+                member list does not answer. `read` is called in place of `launchable_count`."""
                 with contextlib.suppress(OSError):
                     os.unlink(count_log)
                 world = (f'#!{sys.executable}\n'
@@ -11025,7 +11032,7 @@ def selftest_orchestrator(expect):
                     before = os.environ.get('REPO_OWNER_CONFIG')
                     try:
                         os.environ['REPO_OWNER_CONFIG'] = count_config
-                        return with_repo_timeout(seconds, launchable_count)
+                        return with_repo_timeout(seconds, read or launchable_count)
                     finally:
                         if before is None:
                             os.environ.pop('REPO_OWNER_CONFIG', None)
@@ -11056,6 +11063,13 @@ def selftest_orchestrator(expect):
                     sum(1 for args in calls if outside_query in args),
                     sum(1 for args in calls if args[1:] and args[1].startswith('repos/o/x/'))),
                    (3, 2, 1, 4))
+
+            value, calls = counted(
+                'count-skip', {'o/a': {1: ''}, 'o/b': {2: ''}}, False, 60,
+                read=lambda: line_run(None, folder='launchable-skip', skip=['O/B']))
+            expect('orchestrator launchable count leaves out seat_skip',
+                   (value[:2], any('name=b' in args for args in calls)),
+                   ((0, f'slots 1/7 {sep} launchable 1 {sep} queued 1\n'), False))
 
             value, calls = counted('count-stalled',
                                    {'o/a': {1: ''}, 'o/b': {2: ''}, 'o/c': {3: ''}}, True, 1)

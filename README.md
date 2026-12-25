@@ -1291,8 +1291,9 @@ repositories, save a repository with a due `main-red` issue, which comes first, 
 never, and start no owner while `seats_max` of them run or are queued on the host, whoever started
 them (0 seats nobody). A checkout from before these keys refuses the whole file ("unknown key"), so
 add them only once every checkout on the host that starts runs has them, and take them out before
-one goes back behind them. `script/orchestrator pass --dry-run` shows what they do. The three names
-are provisional.
+one goes back behind them. `script/orchestrator pass --dry-run` shows what they do. The launchable
+count of `script/opencode_junior status --line` leaves the repositories of `seat_skip` out. The three
+names are provisional.
 
 A pass also reads one line of `directions.md` beside the policy file, `Issues first:
 <owner>/<repo>#<N> ...`, and seats those repositories, after `seat_first`, with those issues first. A
