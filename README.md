@@ -194,9 +194,12 @@ never replaced by a default. `agents/README.md` carries the same table.
 ## What serves the Flash routes
 
 `flash_host`, in `[host]` of the host's policy file (`~/.config/agent_workflow/orchestrator.toml`),
-names what on the Vercel AI Gateway serves both Flash models. It covers every run that
-the launcher starts or continues on that machine, and the subagents inside them. No other host is
-tried for these two models.
+names what on the Vercel AI Gateway serves both Flash models. It covers every run that the launcher
+starts or continues on that machine, the subagents inside them, and the orchestrator's own session
+as it was when that session started. No other host is tried for these two models, except as "What it
+does not cover" says. Every other model on the gateway is held to the Token Pass, whatever the
+value, and that includes one that a person names with `--model` and the small model that opencode
+uses for the title of a session.
 
 | value | what pays |
 |---|---|
@@ -267,8 +270,8 @@ It can go in before the pass is used up, so that nothing is refused on the day. 
 leaves the pass alone and spends credit at once. Run `script/opencode_junior status` and read the value
 at the end of the `policy` line.
 A run that is already going keeps the host it began with. Every later start and `continue` uses the
-new one, and nothing needs a restart. The first call of a continued session pays the full input
-price, since the new host has none of it cached.
+new one, and only the orchestrator's own session needs a restart ("The orchestrator"). The first
+call of a continued session pays the full input price, since the new host has none of it cached.
 
 Where the passes start the work, wait for them: a hold that stands for the old value ends at the
 next pass, and the refusals of runs on the old value say nothing of the new one.
@@ -301,17 +304,17 @@ that holds its cache. Set it back when the pass renews. If any of the four is st
 
 Delete the line, or set `flash_host = "token-pass"`, and read `flash_host=token-pass` in
 `script/opencode_junior status`. Runs that are going finish on the host they began with, and so keep
-spending credit until they end; `script/opencode_junior status` lists them. Take the line out
+spending credit until they end; `script/opencode_junior status` lists them. Restart the
+orchestrator's own session ("The orchestrator"), or it goes on spending credit. Take the line out
 before a rollback to a commit that does not have the key.
 
 ### What it does not cover
 
-- The orchestrator's own session ("The orchestrator"), which a person starts without the launcher.
-  It carries no pin, so the gateway chooses its host, and it can spend prepaid credit when there is
-  any, whatever `flash_host` says.
-- A run on another model that a person names with `--model`, such as one on OpenRouter.
-- A subagent call that names another model in its `model` argument. That model has no pin, so the
-  gateway chooses its host, and it can spend prepaid credit, whatever `flash_host` says.
+- A session that a person starts in any other way than "The orchestrator" says.
+- A `vercel` model whose pin another opencode configuration file changes.
+- A model on another provider, such as OpenRouter, that a person names with `--model`, that a
+  subagent call names, or that opencode picks for a subagent whose agent names no model. It is paid
+  at that provider.
 - The canary ("The canary"), which stays on `token-pass` and fails while the pass is used up.
 
 ## A gateway of the host
@@ -1116,7 +1119,7 @@ this repository that nothing else works in, since each check for a due sweep mov
 the commit the fleet runs:
 
 ```
-OPENCODE_CONFIG_CONTENT='{"default_agent":"orchestrator"}' opencode --standalone
+config=$(script/opencode_junior session-config) && OPENCODE_CONFIG_CONTENT=$config opencode --standalone
 ```
 
 Run it from inside that checkout, and check that the line under the input box names Orchestrator
@@ -1124,11 +1127,19 @@ before sending a prompt: from any other folder opencode finds no such agent and 
 without an error. Do not set `OPENCODE_CONFIG_DIR` for it: that loads the rule hook plugin, which
 records the session as a launched one, and the launcher then refuses every start the orchestrator
 makes. The bare `opencode` command opens the full interface and takes no `--agent`, so the variable
-names the default agent; the launcher drops the variable from every run it starts. `--standalone`
-gives the session a private server, so it does not depend on the environment a background service
-started with. The definition is written by hand, outside `ROLES` and `ROUTES`, so
-`script/opencode_junior check` does not read it. The definition names DeepSeek V4.1 Flash 1214, the
-maintainer's choice for this session.
+names the default agent. It also carries the pins of `flash_host` ("What serves the Flash routes"),
+which `session-config` reads from the host's policy file. A policy file that cannot be read stops
+the command there, with the reason on the first line that it prints, which is what the `&&` is for.
+The launcher drops the variable from every run it starts. `--standalone` gives the session a private
+server, so it does not depend on the environment a background service started with. The definition
+is written by hand, outside `ROLES` and `ROUTES`, so `script/opencode_junior check` does not read
+it. The definition names DeepSeek V4.1 Flash 1214, the maintainer's choice for this session.
+
+The session keeps the pins that it began with. After a change of `flash_host`, quit it and run the
+same command, with `--session <id>` at its end to go on in the same session; `opencode session list
+--standalone` prints the IDs. Copy the ID exactly, since opencode begins a new session for an ID
+that it does not know. Change `flash_host` first, or the session starts again on the old value. The
+first call after that pays the full input price.
 
 ### Pausing and stopping the fleet
 
@@ -1296,8 +1307,9 @@ repositories, save a repository with a due `main-red` issue, which comes first, 
 never, and start no owner while `seats_max` of them run or are queued on the host, whoever started
 them (0 seats nobody). A checkout from before these keys refuses the whole file ("unknown key"), so
 add them only once every checkout on the host that starts runs has them, and take them out before
-one goes back behind them. `script/orchestrator pass --dry-run` shows what they do. The three names
-are provisional.
+one goes back behind them. `script/orchestrator pass --dry-run` shows what they do. The launchable
+count of `script/opencode_junior status --line` leaves the repositories of `seat_skip` out. The three
+names are provisional.
 
 A pass also reads one line of `directions.md` beside the policy file, `Issues first:
 <owner>/<repo>#<N> ...`, and seats those repositories, after `seat_first`, with those issues first. A

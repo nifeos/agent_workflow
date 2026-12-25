@@ -909,9 +909,9 @@ An issue is launchable when all six tests hold. The action scripts are in
    report, and go on to the next issue.
 
 `script/opencode_junior status --line` counts the issues that pass tests 1 to 4 across every
-repository with a ledger, by calling these scripts. The count may be up to 5 minutes old, so launch
-a lane on the tests and never on the count. A change to those tests changes that count too,
-and its selftest.
+repository with a ledger except those in `seat_skip` of the host's policy, by calling these scripts.
+The count may be up to 5 minutes old, so launch a lane on the tests and never on the count. A change
+to those tests changes that count too, and its selftest.
 
 Take the issues in the ledger's Next order, which is authoritative; a launchable issue that Next
 does not list yet comes after every issue it lists, in the order `ready` prints. A launchable
