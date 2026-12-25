@@ -364,7 +364,7 @@ SELFTESTED = (
     "pin_drift", "permission_probe", "ownership_table", "installation_token", "app_installations",
     "sandbox", "sandbox_egress.py", "sandbox_token.py", "visible_text", "owners", "review_wait",
     "orchestrator", "gh_reads", "stable", "stable_worktree", "canary", "pull_request_body",
-    "heavy", "reproduction", "standard_senior.py")
+    "heavy", "reproduction", "standard_senior.py", "scratch_sweep")
 
 
 def scan(root):

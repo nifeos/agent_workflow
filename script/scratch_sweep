@@ -1,0 +1,353 @@
+#!/usr/bin/env python3
+"""Remove the folders of ended reviews from the two places a review writes (#633).
+
+    script/scratch_sweep              print what it would remove, and remove nothing
+    script/scratch_sweep --delete     remove it
+    script/scratch_sweep --selftest
+
+It takes no path. It looks at `pr-review` in the scratch root,
+`${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tmp}`, and at `/tmp/pr-review`, and nowhere else. One of
+the two that is a symbolic link, has another owner or lets everyone write is refused.
+
+Of the entries directly in them it removes a real folder of the caller whose name ends `-<number>`.
+It keeps one that holds `.keep`, that has anything changed (content or status) in the last 24 hours,
+that cannot be read in full, that reaches another file system, or that a process of the caller uses.
+
+Exits: 0 done, 1 a folder refused or a removal failed, 2 usage, 69 no /proc, so nothing is removed.
+
+BUGS. A process of another user, or one that hides itself from /proc, is not seen. A review that
+comes back to its folder between the last look and the removal loses it, which the day makes
+unlikely. A loose file beside the folders is left. The parent repository of a removed worktree keeps
+its record until `git worktree prune`. A bind mount of the same file system is not told from a
+folder, and what it holds is removed.
+
+Name: provisional, minted 2026-12-25 (UTC) by lane/633-scratch-on-disk.
+"""
+
+import contextlib
+import io
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import types
+
+SECONDS_KEPT = 24 * 60 * 60
+USAGE = "usage: scratch_sweep [--delete | --selftest]"
+
+
+def places(environment):
+    """The two folders where reviews write: in the scratch root, and where they wrote before."""
+    cache = environment.get("XDG_CACHE_HOME") or os.path.join(
+        environment.get("HOME") or os.path.expanduser("~"), ".cache")
+    root = environment.get("TMPDIR") or os.path.join(cache, "tmp")
+    return [os.path.abspath(os.path.join(root, "pr-review")), "/tmp/pr-review"]
+
+
+def refusal(status, uid):
+    """Why a folder of reviews is not to be swept, or None."""
+    if stat.S_ISLNK(status.st_mode):
+        return "a symbolic link"
+    if not stat.S_ISDIR(status.st_mode):
+        return "not a folder"
+    if status.st_uid != uid:
+        return "owned by another user"
+    if status.st_mode & 0o002:
+        return "everyone may write in it"
+    return None
+
+
+def survey(path, device, lstat):
+    """Read all of a folder: its bytes on disk, its newest change, and what stops a removal."""
+    size, newest, problem, pending = 0, 0, None, [path]
+    while pending:
+        entry = pending.pop()
+        try:
+            status = lstat(entry)
+            if status.st_dev != device:
+                problem = problem or "holds a mount of another file system"
+                continue
+            size += status.st_blocks * 512
+            newest = max(newest, status.st_mtime, status.st_ctime)
+            if stat.S_ISDIR(status.st_mode):
+                pending += [os.path.join(entry, name) for name in os.listdir(entry)]
+        except OSError:
+            problem = problem or "a part of it cannot be read"
+    return size, newest, problem
+
+
+def process_table(uid, proc="/proc"):
+    """What the caller's processes name: folders, program, files, arguments, environment, maps."""
+    found = []
+    for number in filter(str.isdigit, os.listdir(proc)):
+        base = os.path.join(proc, number)
+        try:
+            if os.stat(base).st_uid != uid:
+                continue
+        except OSError:
+            continue
+        links = [os.path.join(base, name) for name in ("cwd", "root", "exe")]
+        with contextlib.suppress(OSError):
+            links += [os.path.join(base, "fd", name)
+                      for name in os.listdir(os.path.join(base, "fd"))]
+        for link in links:
+            with contextlib.suppress(OSError):
+                found.append(os.fsencode(os.readlink(link)))
+        for name in ("cmdline", "environ", "maps"):
+            with contextlib.suppress(OSError), open(os.path.join(base, name), "rb") as handle:
+                found.append(handle.read())
+    return found
+
+
+def in_use(path, table):
+    """Whether a process names the folder. A longer name that starts alike counts, which keeps."""
+    names = {os.fsencode(path), os.fsencode(os.path.realpath(path))}
+    return any(name in value for value in table for name in names)
+
+
+def reason_to_keep(path, newest, problem, table, now):
+    if os.path.lexists(os.path.join(path, ".keep")):
+        return "holds .keep"
+    if problem:
+        return problem
+    if now - newest < SECONDS_KEPT:
+        return "changed in the last 24 hours"
+    if in_use(path, table()):
+        return "a process uses it"
+    return None
+
+
+def size_text(size):
+    return f"{size / 1024 ** 2:.1f}M"
+
+
+def sweep(folders, delete, table, now, uid, lstat):
+    """Judge each entry of each folder, print a line for it, and remove it when asked."""
+    status, seen, totals = 0, set(), {}
+    for folder in folders:
+        try:
+            top = lstat(folder)
+            why = refusal(top, uid)
+            names = [] if why else sorted(os.listdir(folder))
+        except FileNotFoundError:
+            continue
+        except OSError:
+            why = "it cannot be read"
+        if why:
+            print(f"scratch_sweep: {folder} refused: {why}", file=sys.stderr)
+            status = 1
+            continue
+        if (top.st_dev, top.st_ino) in seen:
+            continue
+        seen.add((top.st_dev, top.st_ino))
+        for name in names:
+            path = os.path.join(folder, name)
+            try:
+                entry = lstat(path)
+            except OSError:
+                print(f"scratch_sweep: {path} refused: it cannot be read", file=sys.stderr)
+                status = 1
+                continue
+            if not (stat.S_ISDIR(entry.st_mode) and entry.st_uid == uid
+                    and re.search(r"-[0-9]+\Z", name)):
+                continue
+            size, newest, problem = survey(path, top.st_dev, lstat)
+            why = reason_to_keep(path, newest, problem, table, now)
+            verb = "keep" if why else "would remove"
+            if delete and not why:
+                # `reason_to_keep` has just read the processes, so this is the last look.
+                try:
+                    if not shutil.rmtree.avoids_symlink_attacks:
+                        raise OSError("this Python cannot remove a tree safely")
+                    shutil.rmtree(path)
+                    verb = "removed"
+                except OSError as error:
+                    verb, why, status = "failed", str(error), 1
+            print(f"{verb} {path} {size_text(size)}: {why or 'unchanged for a day and not in use'}")
+            count, total = totals.get(verb, (0, 0))
+            totals[verb] = (count + 1, total + size)
+    parts = [f"{verb} {count} ({size_text(size)})" for verb, (count, size) in totals.items()]
+    print(f"total: {', '.join(parts) or 'no folder'}")
+    return status
+
+
+def main(arguments, folders, proc="/proc"):
+    if arguments not in ([], ["--delete"]):
+        print(USAGE, file=sys.stderr)
+        return 2
+    if not os.path.isdir(os.path.join(proc, "self")):
+        print(f"scratch_sweep: no {proc}, so what is in use is unknown; nothing removed",
+              file=sys.stderr)
+        return 69
+    uid = os.getuid()
+    return sweep(folders, bool(arguments), lambda: process_table(uid, proc), time.time(), uid,
+                 os.lstat)
+
+
+def selftest():
+    """Every case sweeps a fixture of its own, never the folders of `places`."""
+    bad, cases = [], []
+
+    def check(label, got, want=True):
+        cases.append(label)
+        if got != want:
+            bad.append(f"{label}: {got!r}, want {want!r}")
+
+    uid, real, later = os.getuid(), os.lstat, time.time() + SECONDS_KEPT + 3600
+
+    def faked(target, **changes):
+        def lstat(path):
+            status = real(path)
+            if path != target:
+                return status
+            fields = ("st_mode", "st_uid", "st_dev", "st_ino", "st_mtime", "st_ctime", "st_blocks")
+            return types.SimpleNamespace(**{n: getattr(status, n) for n in fields} | changes)
+        return lstat
+
+    def run(folders, delete=True, table=(), now=later, lstat=real):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            status = sweep(folders, delete, lambda: list(table), now, uid, lstat)
+        return status, out.getvalue()
+
+    with tempfile.TemporaryDirectory() as temporary:
+        count = 0
+
+        def fixture(name="o-r-1"):
+            nonlocal count
+            count += 1
+            folder = os.path.join(temporary, str(count), "pr-review")
+            path = os.path.join(folder, name)
+            os.makedirs(os.path.join(path, "sub"))
+            with open(os.path.join(path, "sub", "file"), "w", encoding="utf-8") as handle:
+                handle.write("x")
+            return folder, path, os.path.join(path, "sub", "file")
+
+        def kept(label, reason, folder, path, **how):
+            status, out = run([folder], **how)
+            check(label, (status, os.path.isdir(path), reason in out), (0, True, True))
+
+        folder, path, _ = fixture()
+        status, out = run([folder], delete=False)
+        check("a dry run removes nothing",
+              (status, os.path.isdir(path), "would remove" in out), (0, True, True))
+        status, out = run([folder, folder])
+        check("--delete removes an old folder once",
+              (status, os.path.exists(path), out.count("removed " + path)), (0, False, 1))
+
+        folder, path, _ = fixture()
+        open(os.path.join(path, ".keep"), "w").close()
+        kept("a .keep entry keeps", "holds .keep", folder, path)
+
+        for label, stamp, now in (
+                ("old modification times, new status change", 0, time.time()),
+                ("one new file deep inside keeps", later - 60, later),
+                ("a time in the future is new", later + 10 ** 6, later)):
+            folder, path, inner = fixture()
+            for entry in (inner,) if stamp else (path, os.path.dirname(inner), inner):
+                os.utime(entry, (stamp, stamp))
+            kept(label, "24 hours", folder, path, now=now)
+
+        folder, path, inner = fixture()
+        kept("a mount keeps", "another file system", folder, path,
+             lstat=faked(inner, st_dev=real(inner).st_dev + 1))
+        for label, tail in (("a path in the table keeps", "/sub"),
+                            ("a longer name that starts alike keeps", "2")):
+            folder, path, _ = fixture()
+            kept(label, "a process uses it", folder, path, table=[os.fsencode(path + tail)])
+        folder, path, _ = fixture()
+        status, out = run([folder], lstat=faked(path, st_uid=uid + 1))
+        check("another user's folder inside is left", (status, os.path.isdir(path)), (0, True))
+        for label, changes in (("another user's pr-review is refused", {"st_uid": uid + 1}),
+                               ("a pr-review all may write is refused",
+                                {"st_mode": stat.S_IFDIR | 0o777}),
+                               ("a pr-review that is a file is refused",
+                                {"st_mode": stat.S_IFREG | 0o600})):
+            folder, path, _ = fixture()
+            status, out = run([folder], lstat=faked(folder, **changes))
+            check(label, (status, os.path.isdir(path), "refused" in out), (1, True, True))
+        folder, path, _ = fixture()
+        os.chmod(folder, 0o775)
+        link = folder + "-link"
+        os.symlink(folder, link)
+        status, out = run([link])
+        check("a pr-review that is a link is refused",
+              (status, os.path.isdir(path), "a symbolic link" in out), (1, True, True))
+        status, out = run([folder + "-missing", folder])
+        check("a missing folder is skipped, and a group may write",
+              (status, os.path.exists(path)), (0, False))
+
+        folder, path, _ = fixture("notes")
+        loose = os.path.join(folder, "loose-1")
+        open(loose, "w").close()
+        _, target, survivor = fixture()
+        os.symlink(target, os.path.join(folder, "link-1"))
+        _, out = run([folder])
+        check("a name without a number, a file and a link are left",
+              (os.path.isdir(path), os.path.exists(loose), os.path.islink(folder + "/link-1")),
+              (True, True, True))
+        folder, path, _ = fixture()
+        os.symlink(os.path.dirname(survivor), os.path.join(path, "inside"))
+        run([folder])
+        check("the target of a link inside survives",
+              (os.path.exists(path), os.path.exists(survivor)), (False, True))
+
+        if os.geteuid() == 0:
+            print("scratch_sweep selftest: skipped as root: unreadable folder, failed removal")
+        else:
+            for label, mode, want in (("an unreadable part keeps", 0o000, (0, "cannot be read")),
+                                      ("a removal that fails is reported", 0o500, (1, "failed"))):
+                folder, path, inner = fixture()
+                os.chmod(os.path.dirname(inner), mode)
+                status, out = run([folder])
+                check(label, (status, os.path.isdir(path), want[1] in out), (want[0], True, True))
+                check(label + ", mode unchanged",
+                      stat.S_IMODE(real(os.path.dirname(inner)).st_mode), mode)
+                os.chmod(os.path.dirname(inner), 0o700)
+
+        if not os.path.isdir("/proc/self"):
+            print("scratch_sweep selftest: skipped without /proc: real child processes")
+        else:
+            program = "import time; print(1, flush=True); time.sleep(60)"
+            for label in ("working directory", "argument", "environment", "open file"):
+                folder, path, inner = fixture()
+                with open(inner if label == "open file" else os.devnull, "rb") as handle:
+                    child = subprocess.Popen(
+                        [sys.executable, "-c", program]
+                        + ([path] if label == "argument" else []),
+                        cwd=path if label == "working directory" else temporary, stdin=handle,
+                        env={**os.environ, "HELD": path if label == "environment" else ""},
+                        stdout=subprocess.PIPE)
+                try:
+                    child.stdout.readline()
+                    kept(f"a child's {label} keeps", "a process uses it", folder, path,
+                         table=process_table(uid))
+                finally:
+                    child.kill()
+                    child.communicate()
+
+        folder, path, _ = fixture()
+        with contextlib.redirect_stderr(io.StringIO()):
+            check("no /proc exits 69",
+                  main(["--delete"], [folder], os.path.join(temporary, "none")), 69)
+            check("a path argument is a usage error", main([path], [folder]), 2)
+        check("neither removed anything", os.path.isdir(path))
+
+    check("the scratch root without TMPDIR is on disk",
+          places({"HOME": "/h", "TMPDIR": ""})[0], "/h/.cache/tmp/pr-review")
+    check("XDG_CACHE_HOME moves it", places({"XDG_CACHE_HOME": "/c"})[0], "/c/tmp/pr-review")
+    check("TMPDIR is the scratch root", places({"TMPDIR": "/t"})[0], "/t/pr-review")
+    for line in bad:
+        print(f"scratch_sweep selftest: {line}", file=sys.stderr)
+    if not bad:
+        print(f"scratch_sweep selftest: {len(cases)} cases pass")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(selftest() if sys.argv[1:] == ["--selftest"]
+             else main(sys.argv[1:], places(os.environ)))

@@ -52,7 +52,7 @@ could not be read. CI runs it on every pull request, and a pull request merges o
 `script/ownership_table --selftest`,
 `script/visible_text --selftest`, `script/owners --selftest`, `script/gh_reads --selftest`,
 `script/stable --selftest`, `script/stable_worktree --selftest`, `script/canary --selftest`,
-`script/heavy --selftest`, `script/reproduction --selftest`,
+`script/heavy --selftest`, `script/reproduction --selftest`, `script/scratch_sweep --selftest`,
 and `--selftest` of every executable under `agents/<role>/scripts/`.
 `script/lint` runs `script/owners check` too, so an action script with no registered owner, a
 duplicate action or a missing owner definition is a red run.
@@ -810,6 +810,23 @@ systemd-cgls --user-unit agent_workflow_heavy.slice
 ```
 
 The exit statuses, and what the limit does not count, are in the docstring of `script/heavy`.
+
+## Scratch folders
+
+A clone, a `target` folder or other large scratch file goes under
+`${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tmp}`, which is on disk when `TMPDIR` is unset or names
+a disk. `/tmp` is memory on many hosts. A host whose runs come from a timer should give them a
+`TMPDIR` on disk.
+
+```
+script/scratch_sweep              print what it would remove, and remove nothing
+script/scratch_sweep --delete     remove it
+```
+
+It removes folders whose names end `-<number>` in `pr-review`, in the scratch root and in
+`/tmp/pr-review`. It keeps one that holds `.keep`, has anything changed in the last 24 hours, cannot
+be read in full, reaches another file system, or is used by a process of yours. Nothing runs it by
+itself.
 
 ## The sandbox
 
