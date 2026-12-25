@@ -116,9 +116,10 @@ the session has ended.
 
 ### The stopping rules
 
-There is always one more true defect to find, so the work needs a point where it ends. These three
-rules hold in nifeos/agent_workflow and partsfoundry/crate-workflows. The kernel and the library
-crates keep the standard above without them. None of them narrows work that a person asked for.
+There is always one more true defect to find, so the work needs a point where it ends. Rules 1 and 3
+hold in nifeos/agent_workflow and partsfoundry/crate-workflows, and the kernel and the library
+crates keep the standard above without them. Rule 2 holds in every repository. None of the three
+narrows work that a person asked for.
 
 1. **Show the harm.** A finding gets its own issue only when it also has happened in use, or
    plausibly would in normal use, and the issue says which. An input built to break the code is not
@@ -126,9 +127,22 @@ crates keep the standard above without them. None of them narrows work that a pe
    it. The rule hook (`script/hooks/refuse-rule-breaks`) is not one, because it catches mistakes. A
    finding that shows no harm is handled as a small one, even when its result is wrong.
 2. **Limit the rounds.** The first final review of a pull request reads the whole change. A later
-   one checks only the fixes since, and what those fixes broke. A new finding elsewhere in the
-   change blocks only when it is a security matter, or gives a wrong result and shows the harm by
-   rule 1. The limits on plan send-backs are separate (`agents/senior-engineer.md`, "Work").
+   one is short: it reads only the commits since the last one and what those commits broke, and
+   gives its verdict for the current head. A new finding elsewhere in the change blocks only when it
+   is a security matter, or gives a wrong result and shows the harm by rule 1. In
+   nifeos/agent_workflow and partsfoundry/crate-workflows every later one is short. In every other
+   repository a later one is short only when the last verdict was
+   `merge after the should-fix items`, and it reads the whole change when one of these holds:
+   - the pull request is a security lane, or the change since makes it one;
+   - an earlier final review had a blocking finding or the verdict `needs the architect`;
+   - the commits since do more than answer the findings, or a rebase or a resolved conflict changed
+     the pull request's own diff.
+
+   In every repository it reads the whole change when the last final review cannot be read, when its
+   commit is no longer in the history, or when you cannot tell which kind is due.
+   `script/review_wait kind` makes the choice from what is on the pull request, except for what the
+   later commits do, which the reviewer judges. The limits on plan send-backs are separate
+   (`agents/senior-engineer.md`, "Work").
 3. **Allow "will not fix".** A true finding that shows no harm by rule 1 may be left unfixed. It gets
    one line in the tool's `BUGS` section, or on the cleanup issue when the file has none, and its
    issue, if it has one, is closed as not planned with a link to that line. The repository's owner
