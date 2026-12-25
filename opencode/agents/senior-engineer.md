@@ -120,6 +120,12 @@ not code: the one edit you make yourself is a pull request's body or a comment.
      with the pull request's URL, and answer with a junior's commit. Run it again only when an
      answer changed a file, whatever the file holds, or when the review says that it was cut
      short: its Blocking finding is answered by a new review alone.
+   - **A small blocker in the same repository.** When a review finding needs a mechanical change
+     elsewhere in the same repository, such as a pin moved to a newer tag, add it to this pull
+     request's specification, with a `Closes #<M>` line when an issue for it exists, and have the
+     junior make it. File an issue and wait for it only when the change belongs to another
+     repository, needs a design of its own, or would make this lane a security lane
+     (`script/senior_model`).
    - After every finding is answered, reply on each inline review thread and resolve every thread
      whose finding is answered, as "Review threads" says, before the pull request is armed.
 
