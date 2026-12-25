@@ -333,6 +333,9 @@ for a mechanical cause) mints the junior, takes the lane for it and runs `script
 hand-off`, which records the start on that host and prints `WAITING junior-start <session> on
 <owner>/<repo>#<N>`. The senior posts that line and ends.
 
+A session started for one pull request may hand off on another that it, or an agent under it,
+opened, when the owner line was written at the claim, with the owner in backticks.
+
 The session outside starts it: the one running the orchestrator, a Claude Code session or a shell on
 that host. It finds the hand-off by any of three ways: the `WAITING junior-start` line in the report
 of a session it launched, a `hand-off <session> ...` line of `script/opencode_junior status`, or the
@@ -807,13 +810,32 @@ owner line, running checks and the merge queue, over a far shorter idle time.
 - A pull request waiting in a merge queue can carry the label, since the workflow cannot exempt a
   queue entry. Its mover is the queue while the entry holds.
 
+## The stuck label
+
+The same workflow puts a second label on a pull request that conflicts with its base, is armed and
+BEHIND, is armed with a failing required check, or is a draft whose body has no `Blocked on:` line.
+It takes the label off when none of these holds. The caller's `blocked-label` input names the label.
+
+- `nifeos/agent_workflow` passes `stuck`. There `stuck` holds nothing, and nobody adds it or takes
+  it off by hand. The workflow never touches `blocked` there, so `blocked` is a hold that somebody
+  set. Take it off only when its reason is over, such as an `Ask:` whose ruling lets the work go on
+  or a blocker that has merged, and say so in a comment. When no comment by a trusted author
+  ("Routing") and no line of the body gives a reason, leave it on: the draft can be a stalled one
+  (below).
+- A repository whose caller names no label gets `blocked`. There the label alone does not say
+  whether somebody holds the pull request. The asks and the hold lines do.
+
+The word `stuck` that `script/dependency_verdict arm-run` prints ("Dependency reviews") is not this
+label: it says that the arm workflow ran twice and did not arm the pull request. Neither `arm-run`
+nor the arm workflow reads the label.
+
 ## The stalled draft
 
-The `blocked` label alone does not mean a draft is parked: the hourly stale pull requests workflow
-adds it to every draft whose body has no `Blocked on:` line. A draft is stalled when all of these
-hold:
+Neither `stuck` nor `blocked` alone means that a draft is parked, since the workflow puts its label
+on every draft whose body has no `Blocked on:` line ("The stuck label"). A draft is stalled when all
+of these hold:
 
-- it carries `blocked` and no `needs-architect` or `needs-bench`;
+- it carries `stuck` or `blocked`, and no `needs-architect` or `needs-bench`;
 - no blocker is active: `agents/repo-owner/scripts/deps.py graph <owner>/<repo>` prints no edge
   into it, and its hold paragraph (`Held on`, `Blocked on:`, `Blocked-by:`) names no open item;
 - its owner line has named `none` for more than two hours;
@@ -845,18 +867,19 @@ hold, with a comment counted only from a trusted author ("Routing"):
   purpose, the newest run of every check but `lint` is SUCCESS, SKIPPED or NEUTRAL, and `lint` failed
   with `draft: lint not run`;
 - it has no hold ("Arming, per repository") but the draft itself, so no review thread on it is
-  unresolved. In `nifeos/nife` the `lint` above is no hold either. The `blocked` label is not a hold
-  here, because the stale workflow puts it on every draft whose body has no `Blocked on:` line. A
-  `Blocked on:` line in prose also holds the draft while what it names has not happened. `nothing`, or
-  only the marking ready or the arming that this section does, does not hold it;
+  unresolved. In `nifeos/nife` the `lint` above is no hold either. In `nifeos/agent_workflow` the
+  `blocked` label is a hold until its reason is over, and `stuck` is not a hold. In any other
+  repository `blocked` alone is not a hold here ("The stuck label"). A `Blocked on:` line in prose
+  also holds the draft while what it names has not happened. `nothing`, or only the marking ready or
+  the arming that this section does, does not hold it;
 - it has no `Ask:` that waits for its ruling, no review wait that nobody has answered, and no brief,
   comment or body line that keeps the arming for someone.
 
-Mark it ready in one turn, in this order: take the owner line, remove the `blocked` label, run
-`gh pr ready <N>`, arm it by its row, and set the owner to `none`. In `nifeos/nife` the row waits for
-the ready run, and a sweep starts no watcher, so set the owner to `none` right after `gh pr ready
-<N>`, record `parked: sweep (no watch run)` and report `WAITING watch <owner>/<repo>#<N>`: the watch
-run arms it ("The watch run"), and the `arm` route is the backstop.
+Mark it ready in one turn, in this order: take the owner line, remove the `blocked` label if it has
+one, run `gh pr ready <N>`, arm it by its row, and set the owner to `none`. In `nifeos/nife` the row
+waits for the ready run, and a sweep starts no watcher, so set the owner to `none` right after `gh
+pr ready <N>`, record `parked: sweep (no watch run)` and report `WAITING watch <owner>/<repo>#<N>`:
+the watch run arms it ("The watch run"), and the `arm` route is the backstop.
 
 Two drafts that are nearly finished are left as they are. One whose `Code review:` line says `not
 required (<why>)` is reported to the maintainer as `finished, no code review`, since no reviewed head

@@ -175,6 +175,11 @@
     "owner": "senior-engineer",
     "description": "Run the fleet's own scripts together with no model and no network, and report what broke."
   },
+  "reproduction": {
+    "script": "script/reproduction",
+    "owner": "repo-owner",
+    "description": "Run the shell block of an outside issue in a container without network."
+  },
   "pr_wait": {
     "script": "script/pr_wait",
     "owner": "shepherd",
