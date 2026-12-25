@@ -167,8 +167,8 @@ names is not the pull request's code when you run it from nifeos/agent_workflow'
     in the background: nothing wakes you there, and the command is lost when your turn ends.
 
   Under opencode give the first call that tool timeout too, since the default is 120000 ms. Shorten
-  the wait and the timeout so that both end before the latest time ("The time limit"). Never start
-  it another way because it waits. On a host without systemd it exits 69 and starts nothing: run one
+  the wait and the timeout so that both end before the latest time ("Time limit"). Never start it
+  another way because it waits. On a host without systemd it exits 69 and starts nothing: run one
   heavy command at a time there (README, "Heavy commands"). If the repository's own rules forbid
   local verification in review (tgoskits does), do not run any; read CI instead.
 - Never read secrets, tokens, credentials or the fuzz host's held findings.
