@@ -2,6 +2,7 @@
 """Check every agent definition and skill in this repository.
 
     script/lint            check the tree; exit 0 when clean, 1 with one line per problem
+    script/lint --jobs N   the same, with at most N checks at once (N is 1 or more)
     script/lint --selftest check the checker against known good and bad texts
 
 An agent definition is `agents/<name>.md`; a skill is `skills/<name>/SKILL.md`. For each one:
@@ -55,8 +56,9 @@ and `palette_copy_problems` are provisional, minted in nifeos/agent_workflow#620
 problems. That check clones partsfoundry/crate-workflows, so a full lint reads GitHub once; when the
 palette cannot be read, lint fails and says so. `palette_copy_problems` is the run of that command,
 and `label_problems` is the walk over the files `check_label_colors` reads and the stale-exception
-decision. `scan` calls `label_problems` once. `--selftest` runs neither `scan` nor `main`, so both
-stay offline.
+decision. `scan` calls `label_problems` once. `--selftest` runs `scan` over scratch folders only,
+and `main` only with arguments that it refuses or with stand-ins for `scan` and
+`palette_copy_problems`, so it stays offline.
 
 When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass its own `--selftest`;
 `script/lint --selftest` tests the checker only and does not run it. Likewise, when
@@ -76,6 +78,11 @@ role script's selftest cannot go unrun. Every executable regular file directly u
 `script/hooks/` or `agents/<role>/scripts/` must start with `#!`. Without one, a shell runs a Python
 file as shell, and its docstring's backtick spans as commands.
 
+`scan` runs those checks at the same time, at most 8 at once, or as many as there are processors
+when that is fewer; `--jobs N` sets the bound, and `--jobs 1` runs them one after another. Each
+prints a line with its result and time when it ends, and the problems come in the order of
+`checks`. When a signal ends the lint at once, the checks that are running end by themselves later.
+
 BUGS. The frontmatter parser reads the subset of YAML these files use, not YAML; a definition that
 needs more should extend it, and the self-test with it. A contraction inside a quoted command name
 outside backticks is still flagged. The label color checks do not scan `script/lint` itself, and do
@@ -89,12 +96,17 @@ unpacks a list.
 """
 
 import ast
+import concurrent.futures
+import contextlib
+import glob
+import io
 import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -368,8 +380,115 @@ SELFTESTED = (
     "orchestrator", "gh_reads", "stable", "stable_worktree", "canary", "pull_request_body",
     "heavy", "reproduction", "rework_report", "standard_senior.py", "scratch_sweep")
 
+# The self-tests that take the longest, longest first. They start before the others, so that the
+# longest of all does not start last and add its whole time to the run.
+SLOWEST = ("script/opencode_junior", "script/orchestrator", "script/canary")
+# The checks that run by themselves, before the others. The self-test of `script/stale_lanes` fails
+# when a file in `script/__pycache__` changes while it runs, and other checks write there.
+ALONE = ("script/stale_lanes",)
 
-def scan(root):
+
+def role_scripts(root):
+    """The executable regular files directly under `agents/<role>/scripts/`, sorted by path."""
+    agents = os.path.join(root, "agents")
+    paths = []
+    if os.path.isdir(agents):
+        for role in os.listdir(agents):
+            scripts = os.path.join(agents, role, "scripts")
+            if not os.path.isdir(scripts):
+                continue
+            for name in os.listdir(scripts):
+                path = os.path.join(scripts, name)
+                if os.path.isfile(path) and os.access(path, os.X_OK):
+                    paths.append(path)
+    return sorted(paths)
+
+
+def checks(root):
+    """The commands that `scan` runs under `root`, each a (name relative to `root`, argument)."""
+    commands = [("script/hooks/refuse-rule-breaks", "--selftest")]
+    commands += [(f"script/{name}", "--selftest") for name in SELFTESTED]
+    commands += [(os.path.relpath(path, root), "--selftest") for path in role_scripts(root)]
+    commands += [("script/owners", "check"), ("script/opencode_junior", "--selftest"),
+                 ("script/opencode_junior", "check")]
+    return [(name, argument) for name, argument in commands
+            if os.path.isfile(os.path.join(root, name))]
+
+
+def default_jobs():
+    """The most checks at once: 8, or the processors this process may use when that is fewer."""
+    if hasattr(os, "sched_getaffinity"):
+        processors = len(os.sched_getaffinity(0))
+    else:
+        processors = os.cpu_count() or 1
+    return min(8, processors)
+
+
+def run_check(root, name, argument):
+    """The finished process of one check, and the seconds it took."""
+    env = None
+    if name.startswith("agents/"):
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    start = time.monotonic()
+    result = subprocess.run([sys.executable, os.path.join(root, name), argument],
+                            capture_output=True, text=True, env=env)
+    return result, time.monotonic() - start
+
+
+def report(command, outcome):
+    """Print the line of a check that ended, and return its finished process."""
+    name, argument = command
+    result, seconds = outcome
+    verdict = "passed" if result.returncode == 0 else f"failed (exit {result.returncode})"
+    # One write and a flush, so that the line is whole and a reader of a log sees it at once.
+    sys.stdout.write(f"lint: {name} {argument}: {verdict} in {seconds:.1f} s\n")
+    sys.stdout.flush()
+    return result
+
+
+def start_rank(command):
+    """Where a check stands in the order of starting; the sort keeps the list order otherwise."""
+    name, argument = command
+    if argument == "--selftest" and name in SLOWEST:
+        return SLOWEST.index(name)
+    return len(SLOWEST)
+
+
+def run_checks(root, commands, jobs):
+    """Run `commands`, at most `jobs` at once; the finished processes in the order of `commands`."""
+    results = [None] * len(commands)
+    for index, command in enumerate(commands):
+        if command[0] in ALONE:
+            results[index] = report(command, run_check(root, *command))
+    pooled = sorted((index for index, command in enumerate(commands) if command[0] not in ALONE),
+                    key=lambda index: start_rank(commands[index]))
+    pool = concurrent.futures.ThreadPoolExecutor(jobs)
+    try:
+        futures = {pool.submit(run_check, root, *commands[index]): index for index in pooled}
+        # As they complete, so that an exception is seen when it happens and not only after every
+        # earlier check of the list has ended.
+        for future in concurrent.futures.as_completed(futures):
+            index = futures[future]
+            results[index] = report(commands[index], future.result())
+    finally:
+        # After an exception or an interrupt no further check starts. This waits for the running
+        # ones.
+        pool.shutdown(cancel_futures=True)
+    return results
+
+
+def check_problems(name, argument, result):
+    """The problem lines of one finished check, none when its exit code is 0."""
+    if result.returncode == 0:
+        return []
+    output = result.stderr.split("\n")
+    if (name, argument) == ("script/owners", "check"):
+        output = result.stdout.split("\n") + output
+    return ([f"{name} {argument} failed (exit {result.returncode})"]
+            + [f"  {line}" for line in output if line.strip()])
+
+
+def scan(root, jobs=None):
     problems = []
     problems += label_problems(root)
     for alias, definition in SAME_AGENT:
@@ -415,62 +534,211 @@ def scan(root):
                 with open(path, "rb") as handle:
                     head = handle.read(2)
                 problems += check_interpreter(os.path.relpath(path, root), head)
-    hook = os.path.join(root, "script", "hooks", "refuse-rule-breaks")
-    if os.path.isfile(hook):
-        if not os.access(hook, os.X_OK):
-            problems.append("script/hooks/refuse-rule-breaks: not executable")
-        run = subprocess.run([sys.executable, hook, "--selftest"], capture_output=True, text=True)
-        if run.returncode != 0:
-            problems.append(f"script/hooks/refuse-rule-breaks --selftest failed "
-                            f"(exit {run.returncode})")
-            problems += [f"  {line}" for line in run.stderr.split("\n") if line.strip()]
-    for name in SELFTESTED:
-        script = os.path.join(root, "script", name)
-        if os.path.isfile(script):
-            if not os.access(script, os.X_OK):
-                problems.append(f"script/{name}: not executable")
-            for arg in ("--selftest",):
-                run = subprocess.run([sys.executable, script, arg], capture_output=True,
-                                     text=True)
-                if run.returncode != 0:
-                    problems.append(f"script/{name} {arg} failed (exit {run.returncode})")
-                    problems += [f"  {line}" for line in run.stderr.split("\n") if line.strip()]
-    agents = os.path.join(root, "agents")
-    if os.path.isdir(agents):
-        paths = []
-        for role in sorted(os.listdir(agents)):
-            scripts = os.path.join(agents, role, "scripts")
-            if not os.path.isdir(scripts):
-                continue
-            for name in sorted(os.listdir(scripts)):
-                path = os.path.join(scripts, name)
-                if os.path.isfile(path) and os.access(path, os.X_OK):
-                    paths.append(path)
-        for path in sorted(paths):
-            run = subprocess.run([sys.executable, path, "--selftest"], capture_output=True,
-                                 text=True,
-                                 env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
-            if run.returncode != 0:
-                relative = os.path.relpath(path, root)
-                problems.append(f"{relative} --selftest failed (exit {run.returncode})")
-                problems += [f"  {line}" for line in run.stderr.split("\n") if line.strip()]
-    owners = os.path.join(root, "script", "owners")
-    if os.path.isfile(owners):
-        run = subprocess.run([sys.executable, owners, "check"], capture_output=True, text=True)
-        if run.returncode != 0:
-            problems.append(f"script/owners check failed (exit {run.returncode})")
-            problems += [f"  {line}" for line in run.stdout.split("\n") if line.strip()]
-            problems += [f"  {line}" for line in run.stderr.split("\n") if line.strip()]
-    junior = os.path.join(root, "script", "opencode_junior")
-    if os.path.isfile(junior):
-        if not os.access(junior, os.X_OK):
-            problems.append("script/opencode_junior: not executable")
-        for arg in ("--selftest", "check"):
-            run = subprocess.run([sys.executable, junior, arg], capture_output=True, text=True)
-            if run.returncode != 0:
-                problems.append(f"script/opencode_junior {arg} failed (exit {run.returncode})")
-                problems += [f"  {line}" for line in run.stderr.split("\n") if line.strip()]
+    commands = checks(root)
+    results = run_checks(root, commands, jobs or default_jobs())
+    for (name, argument), result in zip(commands, results):
+        # The scripts of `agents/` are in the list only when they are executable.
+        if (name.startswith("script/") and argument == "--selftest"
+                and not os.access(os.path.join(root, name), os.X_OK)):
+            problems.append(f"{name}: not executable")
+        problems += check_problems(name, argument, result)
     return problems
+
+
+def write_check(root, name, body):
+    """A small executable script at `name` under `root`, in place of a real check."""
+    path = os.path.join(root, name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write("#!/usr/bin/env python3\n"
+                     "import glob, os, sys, time\n"
+                     f"ROOT = {root!r}\n"
+                     "NAME = os.path.basename(sys.argv[0])\n"
+                     "def mark(kind, text=''):\n"
+                     "    with open(os.path.join(ROOT, kind), 'a') as handle:\n"
+                     "        handle.write(text)\n"
+                     "def marks(kind):\n"
+                     "    return len(glob.glob(os.path.join(ROOT, kind + '-*')))\n"
+                     "def wait(done):\n"
+                     "    # The deadline only ends a broken case.\n"
+                     "    deadline = time.monotonic() + 300\n"
+                     "    while not done() and time.monotonic() < deadline:\n"
+                     "        time.sleep(0.02)\n"
+                     + body)
+    os.chmod(path, 0o755)
+
+
+def read_marks(root, pattern):
+    """The texts of the files under `root` that match `pattern`, in the order of their names."""
+    texts = []
+    for path in sorted(glob.glob(os.path.join(root, pattern))):
+        with open(path, encoding="utf-8") as handle:
+            texts.append(handle.read())
+    return texts
+
+
+def list_details():
+    """Case 1: no command that the lint ran when the fixture was made has left the list."""
+    with open(os.path.join(ROOT, "script", "fixtures", "lint", "checks.txt"),
+              encoding="utf-8") as handle:
+        expected = handle.read().splitlines()
+    listed = {f"{name} {argument}" for name, argument in checks(ROOT)}
+    return [("case 1: the commands of the fixture that checks(ROOT) leaves out",
+             [line for line in expected if line not in listed], [])]
+
+
+def problem_details():
+    """Cases 2 and 4: the order and the words of the problems, and the line of each check."""
+    with tempfile.TemporaryDirectory() as tmp:
+        # The first of the list ends after both of the others.
+        write_check(tmp, "script/lane_measures",
+                    "wait(lambda: marks('end') == 2)\n"
+                    "time.sleep(0.5)\n"
+                    "sys.stderr.write('first error\\n\\nmore\\n')\n"
+                    "sys.exit(3)\n")
+        write_check(tmp, "script/owners",
+                    "mark('end-' + sys.argv[1])\n"
+                    "if sys.argv[1] == 'check':\n"
+                    "    print('owners output')\n"
+                    "    sys.stderr.write('owners error\\n')\n"
+                    "    sys.exit(4)\n")
+        labels = label_problems(tmp)
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            found = scan(tmp, 3)
+    lines = printed.getvalue().splitlines()
+    shapes = sorted(re.sub(r" in [0-9]+\.[0-9] s$", " in a time", line) for line in lines)
+    return [
+        ("case 2: the problems of scan, in the order of the list", found[len(labels):],
+         ["script/lane_measures --selftest failed (exit 3)", "  first error", "  more",
+          "script/owners check failed (exit 4)", "  owners output", "  owners error"]),
+        ("case 4: one line for each check, with its name, result and time", shapes,
+         ["lint: script/lane_measures --selftest: failed (exit 3) in a time",
+          "lint: script/owners --selftest: passed in a time",
+          "lint: script/owners check: failed (exit 4) in a time"]),
+    ]
+
+
+def bound_details():
+    """Case 3: the checks run at the same time, and no more of them than the bound."""
+    details = []
+    for jobs in (2, 1):
+        with tempfile.TemporaryDirectory() as tmp:
+            names = [f"script/check{n}" for n in range(4)]
+            for name in names:
+                # The starts are counted before the ends, so that a check that ends between the two
+                # reads can only lower the number.
+                write_check(tmp, name,
+                            "mark('start-' + NAME)\n"
+                            "wait(lambda: marks('start') >= int(sys.argv[1]))\n"
+                            "time.sleep(1)\n"
+                            "started = marks('start')\n"
+                            "ended = marks('end')\n"
+                            "mark('running-' + NAME, str(started - ended))\n"
+                            "mark('end-' + NAME)\n")
+            with contextlib.redirect_stdout(io.StringIO()):
+                run_checks(tmp, [(name, str(min(2, jobs))) for name in names], jobs)
+            running = [int(noted) for noted in read_marks(tmp, "running-*")]
+        details.append((f"case 3: the most that run at once with {jobs} jobs",
+                        max(running, default=0), jobs))
+    return details
+
+
+def alone_details():
+    """Case 5: the checks that run alone, the bytecode variable, and the order of starting."""
+    global ALONE
+    saved_alone, saved_variable = ALONE, os.environ.pop("PYTHONDONTWRITEBYTECODE", None)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            note = ("mark('saw-' + NAME, str(os.path.exists(os.path.join(ROOT, 'end'))))\n"
+                    "mark('variable-' + NAME,\n"
+                    "     os.environ.get('PYTHONDONTWRITEBYTECODE', 'unset'))\n")
+            names = ["script/first", "agents/role/scripts/second", "script/lonely"]
+            for name in names[:2]:
+                write_check(tmp, name, note)
+            write_check(tmp, names[2], note + "time.sleep(1)\nmark('end')\n")
+            ALONE = ("script/lonely",)
+            with contextlib.redirect_stdout(io.StringIO()):
+                run_checks(tmp, [(name, "--selftest") for name in names], 3)
+            saw = read_marks(tmp, "saw-[fs]*")
+            variables = [read_marks(tmp, f"variable-{os.path.basename(name)}") for name in names]
+    finally:
+        ALONE = saved_alone
+        if saved_variable is not None:
+            os.environ["PYTHONDONTWRITEBYTECODE"] = saved_variable
+    with tempfile.TemporaryDirectory() as tmp:
+        names = ["script/other", "script/canary", "script/orchestrator", "script/opencode_junior"]
+        for name in names:
+            write_check(tmp, name, "mark('order', NAME + '\\n')\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            run_checks(tmp, [(name, "--selftest") for name in names], 1)
+        order = "".join(read_marks(tmp, "order")).split()
+    listed = {name for name, _argument in checks(ROOT)}
+    return [
+        ("case 5: the others start after the one that runs alone has ended", saw,
+         ["True", "True"]),
+        ("case 5: the variable is set for a script of agents/ only", variables,
+         [["unset"], ["1"], ["unset"]]),
+        ("case 5: script/stale_lanes runs alone", "script/stale_lanes" in ALONE, True),
+        ("case 5: the names of ALONE and SLOWEST that are no check",
+         [name for name in ALONE + SLOWEST if name not in listed], []),
+        ("case 5: the slowest start first", order,
+         ["opencode_junior", "orchestrator", "canary", "other"]),
+    ]
+
+
+def argument_details():
+    """Case 6: the default bound, and what `main` does with its arguments."""
+    global scan, palette_copy_problems
+    details = [("case 6: default_jobs() is from 1 to 8", 1 <= default_jobs() <= 8, True)]
+    for arguments in (["--jobs", "0"], ["--jobs", "x"], ["--jobs"]):
+        with contextlib.redirect_stderr(io.StringIO()):
+            code = main(["script/lint"] + arguments)
+        details.append((f"case 6: {' '.join(arguments)} is a usage error", code, 1))
+    passed_on = []
+
+    def record(_root, jobs=None):
+        passed_on.append(jobs)
+        return []
+
+    saved = scan, palette_copy_problems
+    scan, palette_copy_problems = record, lambda _root: []
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            main(["script/lint", "--jobs", "1"])
+            main(["script/lint"])
+    finally:
+        scan, palette_copy_problems = saved
+    details.append(("case 6: main passes the bound of --jobs on to scan", passed_on, [1, None]))
+    return details
+
+
+def exception_details():
+    """Case 7: an exception in one check is raised, and starts no further check."""
+    real = subprocess.run
+
+    def run(argv, **kwargs):
+        if argv[1].endswith("check1"):
+            raise OSError("this check does not start")
+        return real(argv, **kwargs)
+
+    raised = False
+    with tempfile.TemporaryDirectory() as tmp:
+        names = [f"script/check{n}" for n in range(8)]
+        for name in names:
+            write_check(tmp, name, "mark('start-' + NAME)\ntime.sleep(float(sys.argv[1]))\n")
+        commands = [(name, "6" if name == names[0] else "0.5") for name in names]
+        subprocess.run = run
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                run_checks(tmp, commands, 2)
+        except OSError:
+            raised = True
+        finally:
+            subprocess.run = real
+        last_started = os.path.exists(os.path.join(tmp, "start-check7"))
+    return [("case 7: the exception is raised", raised, True),
+            ("case 7: the last check has started", last_started, False)]
 
 
 def selftest():
@@ -673,6 +941,13 @@ def selftest():
             print(f"lint selftest: {label}: {got!r}, want {want!r}", file=sys.stderr)
             bad += 1
 
+    for group in (list_details, problem_details, bound_details, alone_details,
+                  argument_details, exception_details):
+        for label, got, want in group():
+            if got != want:
+                print(f"lint selftest: {label}: {got!r}, want {want!r}", file=sys.stderr)
+                bad += 1
+
     if bad:
         return 1
     print(f"lint selftest: {len(cases)} cases pass")
@@ -682,10 +957,13 @@ def selftest():
 def main(argv):
     if argv[1:] == ["--selftest"]:
         return selftest()
-    if argv[1:]:
+    jobs = None
+    if len(argv) == 3 and argv[1] == "--jobs" and re.fullmatch(r"[0-9]+", argv[2]):
+        jobs = int(argv[2])
+    if argv[1:] and not jobs:
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 1
-    problems = scan(ROOT)
+    problems = scan(ROOT, jobs)
     problems += palette_copy_problems(ROOT)
     for p in problems:
         print(p)

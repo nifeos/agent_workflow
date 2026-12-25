@@ -78,7 +78,8 @@ closed, when the run did not test one known commit, or when it names no merged p
 BUGS.
 - An Opus review's tokens are known only when it answers. A count can come after a review's first
   answer, and is dropped while a later turn runs. The Opus limit therefore stops what comes after
-  an answer and never the turn itself, and a review that is stopped before it answers has no count.
+  an answer and never the turn itself, and a review that is stopped before it answers, or in a later
+  turn, has no count.
 - The Flash dollars are opencode's own figure, which was up to 2 times what the provider charged. A
   price that opencode has too low would let the limit pass; `flash_tokens` still holds then.
 - opencode writes tokens at the end of a model step, so a limit is passed by the steps in progress
