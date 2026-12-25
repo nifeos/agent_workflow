@@ -193,8 +193,8 @@ def store_path(env):
 
 
 def waiting_row(data, now):
-    """`(kind, message)` of the retry that the `data` of one assistant row waits out at the five-hour
-    limit, else None."""
+    """`(kind, message)` of the retry that the `data` of one assistant row waits out at the
+    five-hour limit, else None."""
     try:
         row = json.loads(data)
     except (TypeError, ValueError, RecursionError):

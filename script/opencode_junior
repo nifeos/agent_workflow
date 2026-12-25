@@ -51,8 +51,8 @@ it go, and a bad policy file stops both.
 The host's route file, which `OPENCODE_CONFIG` names, may set routes and nothing else: the provider
 `gateway` and a model for `junior-engineer` and `repo-owner`, in the closed form that
 `check_route_file` holds. `start`, `continue`, `drain`, `junior-start`, `probe` and `status` refuse
-any other file, and a run reads a copy of what was checked. A host moves a role to its own route with
-that file and the one `REPO_OWNER_CONFIG` names (README, "A gateway of the host"); the note of a
+any other file, and a run reads a copy of what was checked. A host moves a role to its own route
+with that file and the one `REPO_OWNER_CONFIG` names (README, "A gateway of the host"); the note of a
 role so moved says that its trailer replaces the one the brief names.
 
 The opencode binary is `$OPENCODE_BIN` when set, else `opencode` on `PATH`, else
@@ -796,9 +796,10 @@ or the fleet is paused, and 1 on bad usage or any failure.
 Name: provisional, minted 2026-12-13 (UTC) in nifeos/agent_workflow#37.
 
 BUGS. The store that the launcher reads for a run that waits is opencode's own, and so is its
-schema. A run that a person makes with opencode itself is not held. Outside a launched session, `stop` takes the caller's `--parent` as given. A run whose parent
-has ended can be stopped by no agent. `stop` does not take back a start that waits. On macOS a job
-that a command left in the background goes on after a `stop`. A `stop` that arrives after the model
+schema. A run that a person makes with opencode itself is not held. Outside a launched session,
+`stop` takes the caller's `--parent` as given. A run whose parent has ended can be stopped by no
+agent. `stop` does not take back a start that waits. On macOS a job that a command left in the
+background goes on after a `stop`. A `stop` that arrives after the model
 has ended, while the launcher exports the session, ends the launcher without a result: `wait` says
 `launcher gone, stopped by <uuid>` although the work may be complete, so read the branch. The rule
 for a run that recovered needs the export, so a run whose export fails stays 1. opencode exits 1
@@ -1840,8 +1841,8 @@ def host_override(host, config=None):
 def flash_override(orchestrator, model):
     """`(host, override)` of the host's policy, which `orchestrator` reads, for a run of `model`.
     `override` is `host_override` of the setting for every model, since a role on the host's gateway
-    may start a subagent on a shipped `vercel/` route, which must keep it. `host` is None for a model
-    that does not begin `vercel/`: such a run neither reads nor writes a hold."""
+    may start a subagent on a shipped `vercel/` route, which must keep it. `host` is None for a
+    model that does not begin `vercel/`: such a run neither reads nor writes a hold."""
     try:
         setting = orchestrator.load_policy(announce=False)['flash_host']
     except orchestrator.Error as err:
