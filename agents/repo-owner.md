@@ -443,10 +443,11 @@ fires on it. In a repository that calls `label.yml` of partsfoundry/crate-workfl
 for as long as the label is on. Its matches are what the newest run of the labeler on the current
 head printed in its log. The labeler's comment is posted once for each pull request, so it can be
 older than the head. The commands below, which are for the other two repositories, are not run
-there. nifeos/nife runs that file from its own `main`, and nifeos/record runs it from nife at the
-commit that basalt's `main` pins. Test it in a checkout of the pull request's repository that stands
-at `origin/main`, never at the pull request's head. From its root, in one shell call, run the first
-line for that repository and then the other three, as the labelers and nife's merge drain do:
+there. nifeos/nife runs `helpers/architect-label-rules.py` from its own `main`, and nifeos/record
+runs it from nife at the commit that basalt's `main` pins. Test it in a checkout of the pull
+request's repository that stands at `origin/main`, never at the pull request's head. From its root,
+in one shell call, run the first line for that repository and then the other three, as the labelers
+and nife's merge drain do:
 
 ```sh
 repo=nifeos/nife nife=.                                         # in nifeos/nife
@@ -507,9 +508,9 @@ labeler hold as a recommendation:
   only the newest, but do not wait for the architect's ruling on it. When the body links a ruling of
   the architect that names every match, and the hold is one that `ruling.py release` takes, post
   nothing: the lane releases it after its final review, or you do when the owner line is `none`
-  ("Only a ruling of the architect releases a labeler hold" above). Then post one in the full form
-  of `skills/writing/SKILL.md`, "Asking for a ruling", with your reading as its `Recommendation:`
-  and
+  ("Only a ruling of the architect releases a labeler hold" above). Otherwise post one in the full
+  form of `skills/writing/SKILL.md`, "Asking for a ruling", with your reading as its
+  `Recommendation:` and
   `Fails the two-way test: security and trust; only the architect releases a hold that a labeler rule put on.`
   The label is on already, so a fresh `pull-request-reviewer` reviews the ask after you post it.
 
