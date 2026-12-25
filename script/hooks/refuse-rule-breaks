@@ -203,12 +203,13 @@
 #   - `read pid < file; kill "$pid"` is refused though it is safe; write `kill "$(cat file)"`;
 #   - `kill $(jobs -p)` is refused though it names only this shell's jobs; use `kill %1`;
 #   - a `kill` under a wrapper the hook does not skip (`timeout`, `nice`, `setsid`) passes;
-#   - the settings rule does not see a command inside quotes, a renamed copy, a runner's option that
-#     takes its value as a separate word (`timeout -s KILL 10 ...`), a program held in a variable, a
-#     wrapper outside `RUNNERS` (`flock`, `ionice`, `python3.12`), `env` or `sudo` with an option, or
-#     a redirection written before the program; it does not judge a raw `gh api` write or
-#     `gh repo edit`; it does not judge a subagent, which has its own role; and it allows when the
-#     ledger cannot be read and the event names no role. The rule stops a mistake and is no sandbox;
+#   - the settings rule does not see a command or a program path inside quotes, a renamed copy, a
+#     runner's option that takes its value as a separate word (`timeout -s KILL 10 ...`), a program
+#     held in a variable, a wrapper outside `RUNNERS` (`flock`, `ionice`, `python3.12`), `env` or
+#     `sudo` with an option or after a runner, or a redirection written before the program; it does
+#     not judge a raw `gh api` write or `gh repo edit`; it does not judge a subagent, which has its
+#     own role; and it allows when the ledger cannot be read and the event names no role. The rule
+#     stops a mistake and is no sandbox;
 #   - `kill -0 <pid>` on a foreign PID is refused though it sends no signal; use `ps -p <pid>`;
 #   - the harness's own stop for a background task is not a Bash command and is not judged;
 #   - in auto mode, Claude Code can deny an Agent call whose input this hook changed, and a repeated
@@ -1938,6 +1939,7 @@ REPO_OWNER_SETTINGS_CASES = [
     ("script/apply-settings --help", False),
     ("script/apply-settings --selftest 2>&1", False),
     ("script/apply-settings", False),
+    ("timeout 10", False),
     ("gh label create --help", False),
     ("cat <<'E' > f\nscript/apply-settings o/r\nE\n", False),
     ("gh issue comment 1 -b 'run script/apply-settings o/r'", False),
@@ -1983,6 +1985,18 @@ def repo_owner_settings_selftest():
         check("an unknown handle",
               caller_role(dict(mine, session_id="ses_x"), env=env), None)
         check("no agent_id module", caller_role(mine, load=lambda: None, env=env), None)
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            role = caller_role(mine, load=lambda: 1 // 0, env=env)
+        check("a ledger that cannot be read", (role, "ZeroDivisionError" in said.getvalue()),
+              (None, True))
+        for role, want in (("repo-owner", 2), ("junior-engineer", 0)):
+            event = dict(mine, tool_name="Bash", agent_type=role,
+                         tool_input={"command": "script/apply-settings o/r"})
+            done = subprocess.run([sys.executable, os.path.abspath(__file__)],
+                                  input=json.dumps(event), env={**os.environ, **env},
+                                  capture_output=True, text=True)
+            check(f"the hook run as a program for {role}",
+                  (done.returncode, "[repo-owner-settings]" in done.stderr), (want, want == 2))
     return run, failures
 
 
