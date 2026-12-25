@@ -302,10 +302,11 @@ neither while one of these holds, and say in your report which one:
   (`skills/queue/SKILL.md`, "Routing") keeps the arming for someone;
 - it carries `needs-architect` or `needs-bench`, or another hold that the queue skill lists
   ("Arming, per repository"). Being a draft is not one here, and neither is the `lint` that
-  nifeos/nife fails on a draft. Where the stale sweep puts `stuck`, as in nifeos/agent_workflow and
-  in a crate repository that pins a crate-workflows release after v36, `blocked` is one until its
-  reason is over, and `stuck` is not one ("The stuck label"). In any other repository the `blocked`
-  label alone is not one either: remove it when you mark the pull request ready;
+  nifeos/nife fails on a draft. `stuck` is not one. Where the stale sweep puts `blocked`
+  (`skills/queue/SKILL.md`, "The stuck label"), as in a crate repository that names no label and
+  pins crate-workflows v36 or earlier, that label alone is not one either: remove it when you mark
+  the pull request ready. In every other repository, nifeos/agent_workflow and nifeos/nife included,
+  `blocked` is one until its reason is over;
 - its newest `Ask:` comment by a trusted author has no later ruling by a trusted person. The ask's
   author adds `blocked` and not `needs-architect`, so here that label is a hold: leave it on;
 - its body names a wait that is not met, in whatever words;

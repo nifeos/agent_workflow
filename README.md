@@ -835,8 +835,10 @@ start it again depends on the harness:
 - **opencode**: in the foreground with `--wait 1800` and a tool timeout of 3600000 ms, which leaves
   the command 30 minutes. Never in the background: nothing wakes the session, and the command is
   lost when the run ends. The default tool timeout is 120000 ms, so the first call needs the longer
-  one too. opencode states no maximum, but a run of `script/opencode_junior` ends after 7200 seconds
-  unless `--timeout` gives it longer.
+  one too. opencode states no maximum.
+
+Under either harness a run of `script/opencode_junior` ends after 7200 seconds unless `--timeout`
+says otherwise, and the command ends with it.
 
 It needs a systemd user manager that can limit memory. Without one it exits 69 and starts nothing,
 and heavy commands then run one at a time on that host.
