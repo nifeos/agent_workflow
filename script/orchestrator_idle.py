@@ -30,6 +30,9 @@ THE RULE. A pull request is due when every line below holds.
    is taking the lane is not raced.
 10. Fewer than `IDLE_RETURNS` starts of this step, and fewer than `RETURN_LIMIT` senior starts of
     any kind, in 24 hours. Over either, a pass notes `idle-held <pull request> (over the limit)`.
+11. This pass queued no review of the pull request, and no entry of `module.reviews`, read after
+    the asks, names it in any case of letters ("THE REVIEWS"). This is silent, and it is asked
+    before line 10.
 
 The step reads nothing with no room for a start, after a `github-failed` of the same pass, or with
 no senior that ended here within `RETURN_HOURS`. While the sweep runs, it reads the board for the
@@ -75,6 +78,11 @@ holds the idle lanes only, and the asks go on, since a sweep often runs and `add
 when both ask. The step asks before it starts the idle lanes. It takes no slot, no count of the day
 and nothing from `free` or `allowed`: the next pass starts the review, under the limits that hold
 for every waiting review (`script/orchestrator_pass.py`, "THE REVIEWS").
+
+A lane can be due for both, when the wait line of an earlier senior is still its newest and a later
+senior ended with no line. The review wins, since the line still stands and the landed review starts
+the next senior, and a senior beside it would change the head that the reviewer reads. An ask that
+is held, parked or failed leaves no entry, so the senior starts in the same pass.
 
 BUGS. A senior started with `--issue` that set the owner line to `none` is not found. A session
 whose launcher died without writing its end is left to nifeos/agent_workflow#387. A senior that a
@@ -280,31 +288,32 @@ def review_from(node, step):
 
 def ask_review(round_, passing, sonnets, step, node, kind, at):
     """Put the `kind` review of `node` on the review queue, unless lines 9 to 11 or a fresh read
-    say otherwise. `at` is the time of the line that asks for it."""
+    say otherwise. `at` is the time of the line that asks for it. True when the review is on the
+    list, or in a dry run when its line is printed, else False."""
     pull_request = sonnets.pull_request_of(node)
     parent, worktree = review_from(node, step)
     if worktree is None:
-        return
+        return False
     if parent is None:
         round_.notes.append(f'review-ask-held {pull_request} (no senior in the ledger)')
-        return
+        return False
     if step.moved({'session': '', 'pull_request': pull_request, 'worktree': worktree}):
-        return
+        return False
     try:
         now = round_.read(
             lambda: dict(node, **step.fallback.read(pull_request, round_.gh_read)))
     except passing.ReadFailed as err:
         round_.count('review-ask-failed', f'{pull_request} {err}')
-        return
+        return False
     if (now['state'] != 'OPEN'
             or review_due(now, passing, sonnets, step, round_.module.snapshot()) != (kind, at)):
-        return
+        return False
     if round_.dry:
         print(f'would ask review {pull_request} {kind}')
-        return
+        return True
     root = round_.run_root()
     if root is None:
-        return
+        return False
     # saved before the command, so that a line is asked for once whatever comes of it
     round_.memory.setdefault('review_asks', {})[pull_request.lower()] = at
     round_.save()
@@ -317,11 +326,13 @@ def ask_review(round_, passing, sonnets, step, node, kind, at):
     elif code == 4:
         print(f'review-asked {pull_request} {kind}')
         round_.count('review-asked', f'{pull_request} {kind}')
+        return True
     elif code == 3:
         round_.count('review-ask-parked', pull_request)
     else:
         lines = err.strip().splitlines() or out.strip().splitlines() or ['']
         round_.count('review-ask-failed', f'{pull_request} {lines[-1][:passing.LINE_LIMIT]}')
+    return False
 
 
 def brief(pull_request, last, owner):
@@ -415,12 +426,19 @@ def idle(round_, passing, sonnets, free, limit, allowed):
         if not asked:
             del round_.memory['review_asks']
         round_.save()
+    queued = set()
     for node, kind, at in reviews:
-        ask_review(round_, passing, sonnets, step, node, kind, at)
+        if ask_review(round_, passing, sonnets, step, node, kind, at):
+            queued.add(sonnets.pull_request_of(node).lower())
+    # the list too: another caller may have queued one, and a dry run puts none on it
+    queued.update(str(entry.get('pull_request')).lower()
+                  for entry in round_.module.reviews(round_.module.snapshot()))
     day_ago = round_.clock() - datetime.timedelta(hours=24)
     for node, last, worktree in due:
         pull_request = sonnets.pull_request_of(node)
         key = pull_request.lower()
+        if key in queued:
+            continue
         seniors = [at for at in passing.senior_starts(junior, pull_request, states)
                    if at > day_ago]
         if (len(round_.memory.get('idle', {}).get(key, [])) >= IDLE_RETURNS

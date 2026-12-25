@@ -180,7 +180,8 @@ another account edited, no hold in its labels or body, and an owner line that na
 leaves the owner line as it is, starts none while a sweep runs, and starts at most `IDLE_RETURNS` on
 one pull request in 24 hours, within `RETURN_LIMIT` senior starts of any kind. It prints `idle
 <session> <pull request>` for each, and `idle-held <pull request> (over the limit)` in each pass
-while only a limit holds the lane.
+while only a limit holds the lane. It starts none on a lane whose review is on the list, or that
+the same pass queued.
 
 THE SONNET SENIORS. After the returns and before the sweep, a pass starts the Claude Sonnet senior
 of each lane that is due, or releases the lane for the next pass (`script/orchestrator_sonnets.py`,
@@ -10906,6 +10907,26 @@ def selftest(junior, module):
                     r = passing(Board(waiting_lane()), asking())
                     got.append((r.code, asks_in(r)))
                 expect('ask review pass.json malformed', got, [(1, [])] * 2)
+
+            got = []
+            with lanes(seniors=False):
+                idle_senior(minutes=35, began=60)
+                gh = Board(waiting_lane(waited(hour=10)))
+                r = passing(gh, asking(), dry=True)
+                got.append([line for line in r.lines if line.startswith('would')])
+                r = passing(gh, asking())
+                got.append((len(asks_in(r)), len(idle_starts_in(r))))
+            for code in (1, 3):
+                with lanes(seniors=False):
+                    idle_senior(minutes=35, began=60)
+                    r = passing(Board(waiting_lane(waited(hour=10))), asking(code))
+                    got.append((len(asks_in(r)), len(idle_starts_in(r))))
+            with lanes(seniors=False):
+                idle_senior(minutes=35)
+                listed('Nifeos/R#3')()
+                got.append(len(idle_starts_in(passing(Board(idle_lane_of()), asking()))))
+            expect('ask review or senior', got,
+                   [[f'would ask review {sonnet_pr} final'], (1, 0), (1, 1), (1, 1), 0])
 
             # -- the Opus seniors --
 
