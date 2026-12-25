@@ -512,9 +512,15 @@ below (README, "The rule hook"); the rules hold where it is not.
   it is killed above that: `2G` for `script/lint` of nifeos/agent_workflow, `8G` (the default) for a
   build or a test suite, `16G` for proofs and mutation testing. All of them share one limit on the
   host, so a call may wait. It says so, and after 90 seconds it exits 75 without starting the
-  command: start it again in the background with `--wait 3600`. Never start it another way because
-  it waits. On a host without systemd it exits 69 and starts nothing: run one heavy command at a
-  time there (README, "Heavy commands").
+  command. Then start it again as your harness needs, whatever its message says:
+  - under Claude Code, in the background with `--wait 3600` and a tool timeout of 7200000 ms: its
+    end wakes you;
+  - under opencode, in the foreground with `--wait 1800` and a tool timeout of 3600000 ms, and never
+    in the background: nothing wakes you there, and the command is lost when your turn ends.
+
+  Under opencode give the first call that tool timeout too, since the default is 120000 ms. Never
+  start it another way because it waits. On a host without systemd it exits 69 and starts nothing:
+  run one heavy command at a time there (README, "Heavy commands").
 - Put a clone, a build's `target` folder and any other large scratch file outside your worktree under
   `${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/tmp}`, in a folder of your own (`mkdir -p` it first),
   and remove that folder when you are done. The system's own temporary folder is memory on many

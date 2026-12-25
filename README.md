@@ -826,8 +826,17 @@ limit = "48G"
 ```
 
 A call that would pass the limit says at once on standard error that it waits, and starts when there
-is room. After `--wait` seconds, 90 by default, it exits 75 without starting the command: start it
-again in the background with a longer `--wait`, such as `--wait 3600`.
+is room. After `--wait` seconds, 90 by default, it exits 75 without starting the command. How to
+start it again depends on the harness:
+
+- **Claude Code**: in the background with `--wait 3600` and a tool timeout of 7200000 ms, the most
+  that an unattended session allows. Without the timeout such a session stops the command after 10
+  or 30 minutes. The end of the command wakes the session.
+- **opencode**: in the foreground with `--wait 1800` and a tool timeout of 3600000 ms, which leaves
+  the command 30 minutes. Never in the background: nothing wakes the session, and the command is
+  lost when the run ends. The default tool timeout is 120000 ms, so the first call needs the longer
+  one too. opencode states no maximum, but a run of `script/opencode_junior` ends after 7200 seconds
+  unless `--timeout` gives it longer.
 
 It needs a systemd user manager that can limit memory. Without one it exits 69 and starts nothing,
 and heavy commands then run one at a time on that host.

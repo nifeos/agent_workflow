@@ -89,7 +89,8 @@ minute, and compare. These rules hold for a plan review and a code review alike:
    `Unfinished review, replaced by <the review's URL>.`
 4. **Start no command that can run past the latest time.** Give each long one a limit of its own
    that ends before it (`timeout <seconds>`, or the harness's), and stop your own that still run
-   then. Start the longest first, in the background, and read while it runs.
+   then. Start the longest first: under Claude Code in the background, and read while it runs; under
+   opencode in the foreground.
 5. **A review cut short is never clean.** A step of "Method" or an item of the plan checklist that
    is not done by the latest time is a Blocking finding: it names what is left, and says that a new
    review must do it. A command that did not finish goes under "Not checked", with the result of the
@@ -159,10 +160,17 @@ names is not the pull request's code when you run it from nifeos/agent_workflow'
   it is killed above that: `2G` for `script/lint` of nifeos/agent_workflow, `8G` (the default) for a
   build or a test suite, `16G` for proofs and mutation testing. All of them share one limit on the
   host, so a call may wait. It says so, and after 90 seconds it exits 75 without starting the
-  command: start it again in the background with `--wait 3600`. Never start it another way because
-  it waits. On a host without systemd it exits 69 and starts nothing: run one heavy command at a
-  time there (README, "Heavy commands"). If the repository's own rules forbid local verification in
-  review (tgoskits does), do not run any; read CI instead.
+  command. Then start it again as your harness needs, whatever its message says:
+  - under Claude Code, in the background with `--wait 3600` and a tool timeout of 7200000 ms: its
+    end wakes you;
+  - under opencode, in the foreground with `--wait 1800` and a tool timeout of 3600000 ms, and never
+    in the background: nothing wakes you there, and the command is lost when your turn ends.
+
+  Under opencode give the first call that tool timeout too, since the default is 120000 ms. Shorten
+  the wait and the timeout so that both end before the latest time ("The time limit"). Never start
+  it another way because it waits. On a host without systemd it exits 69 and starts nothing: run one
+  heavy command at a time there (README, "Heavy commands"). If the repository's own rules forbid
+  local verification in review (tgoskits does), do not run any; read CI instead.
 - Never read secrets, tokens, credentials or the fuzz host's held findings.
 - Private material: machine-local facts the maintainers keep off-tree never appear in posted text.
   Do not quote them, link them or name their paths. Posted text follows the documentation
