@@ -31,8 +31,10 @@ skill links to them and never restates them.
 that an agent sets `model`, and that no Markdown file holds a contraction or an em dash. It also
 refuses a label color literal outside its listed exceptions and a label creation by hand in every
 text file under `agents/`, `opencode/`, `script/`, `skills/` and `.github/` and in `README.md`:
-only `agents/repo-owner/scripts/palette.py` may create a label, and every script takes its color
-from the checked copy `agents/repo-owner/label_palette.json`. `script/lint` runs
+only `agents/repo-owner/scripts/palette.py` may hold a call that creates a label
+(`label_repair.py` beside it runs the shared repair of partsfoundry/crate-workflows), and every
+script takes its color from the checked copy `agents/repo-owner/label_palette.json`.
+`script/lint` runs
 `agents/repo-owner/scripts/palette.py check-copy`, which clones partsfoundry/crate-workflows, so a
 full lint reads GitHub once; when the palette cannot be read, lint fails and says that the palette
 could not be read. CI runs it on every pull request, and a pull request merges only when it passes.
@@ -1280,6 +1282,11 @@ them (0 seats nobody). A checkout from before these keys refuses the whole file 
 add them only once every checkout on the host that starts runs has them, and take them out before
 one goes back behind them. `script/orchestrator pass --dry-run` shows what they do. The three names
 are provisional.
+
+A pass also reads one line of `directions.md` beside the policy file, `Issues first:
+<owner>/<repo>#<N> ...`, and seats those repositories, after `seat_first`, with those issues first. A
+file or line that it cannot use is ignored whole, and the line of the pass has
+`directions-ignored (<why>)`. `script/orchestrator_directions.py` states the form and the refusals.
 
 ### The timer
 

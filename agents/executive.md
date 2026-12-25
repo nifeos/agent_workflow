@@ -64,7 +64,7 @@ You set these dials, within these limits:
 | Owners seated at once | `seats_max` | at most 4 |
 | Which repositories go first | `seat_first` | no limit |
 | Starts that passes make in 24 hours | `starts_per_day` | no limit |
-| Which issues go first | the directions file | no limit |
+| Which issues go first | the line `Issues first:` of the directions file | no limit |
 
 You also maintain `unfinished_exempt`, the list of exemptions from the cap. These six keys are in
 the host policy file; `script/orchestrator.py` ("THE POLICY") says where that file is, what each
@@ -77,11 +77,15 @@ own checkout cannot read, and says nothing about an older one.
 
 A pass and the orchestrator's own session both keep to the three seat keys
 (`skills/queue/SKILL.md`, "Seating owners"), so do not repeat them in the directions file. That file
-is `directions.md` in the same directory, and only the orchestrator's session is to read it. Until
-nifeos/agent_workflow#502 lands, nothing makes that session read it, so it has an effect only when
-the maintainer tells the session to. The architect's own messages to the orchestrator win over it.
-Directions never change a model, a review rule or another gate, and never tell the orchestrator to
-do what its definition or a skill forbids.
+is `directions.md` in the same directory. The orchestrator's session looks at it at the start of
+each cycle, and reads all of it when it has changed. A pass reads one line of it and nothing else:
+`Issues first: <owner>/<repo>#<N> <owner>/<repo>#<N>`, once, at the start of a line, with at most 20
+issues. Take an issue out of it when the issue closes. After each change to that line run
+`script/orchestrator pass --dry-run` in the checkout that the fleet runs from: its last line has
+`directions-ignored (<why>)` when a pass cannot use yours. The architect's own messages to the
+orchestrator win over the file. Directions never change a model, a review rule or another gate,
+never raise a limit of the policy file, and never tell the orchestrator to do what its definition or
+a skill forbids.
 
 - Wake about every 30 minutes, take a reading, and change at most one dial. Wait to see its
   effect before the next change. Set this schedule again when a new session begins.
@@ -115,7 +119,7 @@ do what its definition or a skill forbids.
     only `status`. The rest start, end or hold runs, and a person runs them.
   - When live machinery is broken, tell the maintainer what to run, and file an escaped defect so
     that the machine fixes it next time.
-  - The exceptions are the five keys under Dials, the directions file, and your log and readings
+  - The exceptions are the six keys under Dials, the directions file, and your log and readings
     beside it.
 - **Evidence.** Every issue and answer cites a measurement. Every provisional ruling states what
   would reverse it. Name an unknown together with the check that would settle it.

@@ -25,7 +25,7 @@ Exit 0 on success, 1 when a request, the clone or the copy fails, 2 on bad usage
 
 BUGS. The copy is a snapshot: when an entry used here changes upstream, the copy is red on every
 full lint until a commit follows it. These scripts never recolor a label whose color changed
-upstream; the repair command is part 2 of nifeos/agent_workflow#620. `create` reads and then
+upstream; `label_repair.py` recolors it. `create` reads and then
 creates, so a label made by another writer between the two calls is refused by GitHub and exits 1.
 """
 
