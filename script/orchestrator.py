@@ -162,6 +162,27 @@ never adding `--force`, and its stdout (the held list) is printed before `Error`
 command, the free-space line is printed before `Error`. A refused disk inserts no row and queues
 nothing; `last_prune` records `at`, `before_gb`, `after_gb` and `freed_gb`.
 
+The state's lock is not held while the prune command or its dry run runs, so the command may read
+the state (`snapshot`, `script/opencode_junior status`), and starts, releases and reviews go on
+meanwhile. The state can change in that time, so `admit` and `drain` then read it again and make
+every test again but the disk's: the start can still be queued, or refused by a closed gate. On a
+full disk the state cannot be written, and the command runs all the same.
+
+One caller prunes at a time, under an exclusive `fcntl.flock` on `orchestrator.json.prune.lock`
+beside the state. Another caller that finds the disk low waits for it `PRUNE_WAIT_SECONDS` at most,
+and is then refused as for a disk below its floor. When `last_prune` changed while it waited, it
+does not run the command: it measures the disk, and goes on or is refused by that. A caller that is
+killed frees the lock at once, though the command it started may still run. A prune command that
+itself starts a run is that other caller, so its start is refused after the wait.
+
+A list of the live runs that a prune command reads can be old before it ends: a start that finds the
+disk above its floor is admitted meanwhile, and a start that waits for the prune, the one that runs
+the command included, has no row yet. So the command reads the state again just before it deletes
+each directory. A start admitted after that read can still lose its directory.
+
+Name: provisional, `PRUNE_WAIT_SECONDS` and `orchestrator.json.prune.lock`, minted 2026-12-25 (UTC)
+by lane/650-prune-without-the-lock.
+
 THE CREDIT. `credit_state` reads OpenRouter's `GET /api/v1/credits` and `GET /api/v1/key` when
 `OPENROUTER_API_KEY` is set, takes the smallest numeric answer, and never prints the key. With no
 key it returns `(None, measured_cost())` silently. `measured_cost` sums the `cost <value>` lines of
@@ -186,6 +207,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 
 import tomllib
@@ -241,6 +263,9 @@ REVIEW_TRIES = 3
 REVIEW_REST_MINUTES = 150
 # how long the slots that a pass keeps for the work that waits stay kept: two passes of the timer
 KEPT_MINUTES = 10
+# How long a caller waits for another one's prune: under the 120 seconds after which an agent's
+# shell call ends by default, as `script/heavy` waits.
+PRUNE_WAIT_SECONDS = 90
 
 
 class Error(Exception):
@@ -563,33 +588,96 @@ def run_shell(command):
     return subprocess.run(['sh', '-c', command], capture_output=True, text=True)
 
 
-def _check_disk(policy, path, state, measure, run_shell, out):
-    """Admit on free space, prune once when below the floor, and refuse if still below."""
-    directory = _directory(path)
-    os.makedirs(directory, mode=0o700, exist_ok=True)
+class _DiskLow(Exception):
+    """The disk is below its floor and there is a prune command to run without the state's lock.
+
+    `before` is the free space measured, and `last_prune` what the state held at that time.
+    """
+
+    def __init__(self, before, last_prune):
+        super().__init__(before, last_prune)
+        self.before = before
+        self.last_prune = last_prune
+
+
+def _check_disk(policy, path, state, measure, out):
+    """Return on free space. Below the floor, raise `_DiskLow`, or `Error` with no command."""
     floor = policy['disk_floor_gb']
-    before = float(measure(directory))
+    before = float(measure(_directory(path)))
     if before >= floor:
         return
+    if policy['prune_command']:
+        raise _DiskLow(before, state['last_prune'])
+    print(f'orchestrator: disk free {before:.1f} GB below floor {floor:g} GB; '
+          f'no prune command configured', file=out)
+    raise Error('disk below floor')
+
+
+@contextlib.contextmanager
+def _prune_locked(path, out):
+    """Hold the prune lock, waiting `PRUNE_WAIT_SECONDS` at most for a caller that holds it."""
+    fd = os.open(os.path.join(_directory(path), os.path.basename(path) + '.prune.lock'),
+                 os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        end = time.monotonic() + PRUNE_WAIT_SECONDS
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= end:
+                    print(f'orchestrator: disk below floor, and another start still prunes it '
+                          f'after {PRUNE_WAIT_SECONDS} seconds', file=out)
+                    raise Error('disk below floor') from None
+            time.sleep(0.2)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _prune_disk(policy, path, low, measure, run_shell, out):
+    """Prune once, or take the result of the caller that did meanwhile; refuse if still below.
+
+    The state's lock is held only to read and to write `last_prune`, never while a command runs.
+    """
     command = policy['prune_command']
-    if not command:
-        print(f'orchestrator: disk free {before:.1f} GB below floor {floor:g} GB; '
-              f'no prune command configured', file=out)
-        raise Error('disk below floor')
-    run_shell(command)
-    after = float(measure(directory))
-    state['last_prune'] = {'at': utc_now(), 'before_gb': before, 'after_gb': after,
-                           'freed_gb': after - before}
+    floor = policy['disk_floor_gb']
+    with _prune_locked(path, out):
+        ours = snapshot(path)['last_prune'] == low.last_prune
+        if ours:
+            run_shell(command)
+        after = float(measure(_directory(path)))
+        freed = after - low.before
+        if ours:
+            with locked(path):
+                state = load_state(path)
+                state['last_prune'] = {'at': utc_now(), 'before_gb': low.before,
+                                       'after_gb': after, 'freed_gb': freed}
+                # a disk that is still full must not hide the held list and the refusal
+                with contextlib.suppress(OSError):
+                    save_state(path, state)
     if after >= floor:
-        print(f'orchestrator: pruned disk: freed {after - before:.1f} GB '
-              f'(free {after:.1f} GB, floor {floor:g} GB)', file=out)
+        done = f'pruned disk: freed {freed:.1f} GB' if ours else 'another start pruned the disk'
+        print(f'orchestrator: {done} (free {after:.1f} GB, floor {floor:g} GB)', file=out)
         return
-    dry_run = re.sub(r'(?<!\S)--remove(?!\S)', '', command)
-    result = run_shell(dry_run)
-    out.write(result.stdout)
-    out.flush()
+    if ours:
+        result = run_shell(re.sub(r'(?<!\S)--remove(?!\S)', '', command))
+        out.write(result.stdout)
+        out.flush()
     print(f'orchestrator: disk free {after:.1f} GB still below floor {floor:g} GB', file=out)
     raise Error('disk still below floor')
+
+
+def _with_disk(policy, path, attempt, measure, run_shell, out):
+    """Give `attempt(check_disk)`, which holds the state's lock while it runs. When it finds the
+    disk low, prune without that lock, then make the whole attempt again on the state as it is by
+    then, with no second test of the disk."""
+    try:
+        return attempt(lambda state: _check_disk(policy, path, state, measure, out))
+    except _DiskLow as err:
+        low = err
+    _prune_disk(policy, path, low, measure, run_shell, out)
+    return attempt(lambda state: None)
 
 
 # ---- admission, release and drain --------------------------------------------------------------
@@ -707,6 +795,14 @@ def admit(policy, path, request, session, owner, lane, pid, measure=disk_free_gb
     under earliest-deadline-first, no queued request with a deadline at or before the new
     request's could take the slot; else queue it and name its position.
     """
+    return _with_disk(policy, path,
+                      lambda check_disk: _admit(policy, path, request, session, owner, lane, pid,
+                                                out, queue, check_disk),
+                      measure, run_shell, out)
+
+
+def _admit(policy, path, request, session, owner, lane, pid, out, queue, check_disk):
+    """One attempt of `admit` under the state's lock; `check_disk(state)` raises on a low disk."""
     with locked(path):
         state = load_state(path)
         refuse_closed(state)
@@ -736,7 +832,12 @@ def admit(policy, path, request, session, owner, lane, pid, measure=disk_free_gb
                 reason = f'queued behind deadline {earliest}'
                 return _refuse(state, path, queue, owner, lane, request, reason)
         try:
-            _check_disk(policy, path, state, measure, run_shell, out)
+            check_disk(state)
+        except _DiskLow:
+            # a full disk must not keep the prune from running
+            with contextlib.suppress(OSError):
+                save_state(path, state)
+            raise
         except Error:
             save_state(path, state)
             raise
@@ -777,6 +878,13 @@ def release(session, path=None):
 def drain(policy, path, make_session, measure=disk_free_gb, run_shell=run_shell,
           out=sys.stderr):
     """Start the queued request `next_index` names when the slot table and the owner cap allow."""
+    return _with_disk(policy, path,
+                      lambda check_disk: _drain(policy, path, make_session, out, check_disk),
+                      measure, run_shell, out)
+
+
+def _drain(policy, path, make_session, out, check_disk):
+    """One attempt of `drain` under the state's lock; `check_disk(state)` raises on a low disk."""
     with locked(path):
         state = load_state(path)
         refuse_closed(state)
@@ -800,7 +908,12 @@ def drain(policy, path, make_session, measure=disk_free_gb, run_shell=run_shell,
                     'reason': f'per_owner cap {count}/{per_owner} for {entry["owner"]}',
                     'position': index + 1}
         try:
-            _check_disk(policy, path, state, measure, run_shell, out)
+            check_disk(state)
+        except _DiskLow:
+            # a full disk must not keep the prune from running
+            with contextlib.suppress(OSError):
+                save_state(path, state)
+            raise
         except Error:
             save_state(path, state)
             raise

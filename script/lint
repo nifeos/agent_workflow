@@ -68,7 +68,7 @@ When `script/hooks/refuse-rule-breaks` exists, it must be executable and pass it
 `script/sandbox_egress.py`, `script/sandbox_token.py`, `script/visible_text`,
 `script/orchestrator`, `script/gh_reads`, `script/stable`,
 `script/stable_worktree`, `script/canary`, `script/pull_request_body`, `script/heavy`,
-`script/reproduction` or `script/standard_senior.py` exists, it must be executable and `--selftest` must exit 0, and likewise for
+`script/reproduction`, `script/rework_report` or `script/standard_senior.py` exists, it must be executable and `--selftest` must exit 0, and likewise for
 `script/opencode_junior`'s
 `check` and `script/owners`'s `check`.
 It runs `--selftest` of every executable regular file directly under `agents/<role>/scripts/`, so a
@@ -364,7 +364,7 @@ SELFTESTED = (
     "pin_drift", "permission_probe", "ownership_table", "installation_token", "app_installations",
     "sandbox", "sandbox_egress.py", "sandbox_token.py", "visible_text", "owners", "review_wait",
     "orchestrator", "gh_reads", "stable", "stable_worktree", "canary", "pull_request_body",
-    "heavy", "reproduction", "standard_senior.py", "scratch_sweep")
+    "heavy", "reproduction", "rework_report", "standard_senior.py", "scratch_sweep")
 
 
 def scan(root):
