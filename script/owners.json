@@ -115,6 +115,11 @@
     "owner": "senior-engineer",
     "description": "Record a lane's measures line and summarize lane performance."
   },
+  "rework_report": {
+    "script": "script/rework_report",
+    "owner": "senior-engineer",
+    "description": "Report put-back lines, rework, the files rewritten most, finished milestones and the factory's share of merged pull requests for one week."
+  },
   "lane_tokens": {
     "script": "script/lane_tokens",
     "owner": "repo-owner",
